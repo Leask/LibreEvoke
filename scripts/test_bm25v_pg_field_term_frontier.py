@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from argparse import Namespace
+from dataclasses import replace
 
 import benchmark_bm25v_oracle as oracle
 import benchmark_bm25v_pg_readiness_matrix as readiness
@@ -69,7 +70,82 @@ def main() -> None:
     if runtime['upper_bound_rows'] != len(docs):
         raise AssertionError('diagnostic exact upper pass should cover docs')
 
+    stored_ranked, stored_runtime = (
+        readiness.rank_field_term_stored_bound_frontier(
+            directory,
+            query,
+            hits_by_doc_id,
+            exact_ids,
+            Namespace(top_k=3),
+        )
+    )
+    if stored_ranked != exact_ids:
+        raise AssertionError(
+            f'stored-bound frontier mismatch: {stored_ranked} != {exact_ids}'
+        )
+    if stored_runtime['missing_exact_count'] != 0:
+        raise AssertionError('stored-bound frontier must cover exact top-k')
+    if stored_runtime['upper_bound_rows'] != 0:
+        raise AssertionError('stored-bound query path must not scan rows for bounds')
+    if stored_runtime['vector_bound_work'] <= 0:
+        raise AssertionError('stored-bound telemetry did not record bound work')
+
+    bad_range = replace(
+        directory,
+        shards=(
+            replace(directory.shards[0], doc_ids=(9999,)),
+            *directory.shards[1:],
+        ),
+    )
+    expect_validation_error(
+        bad_range,
+        context,
+        'invalid shard range',
+    )
+
+    bad_upper = replace(
+        directory,
+        shards=(
+            replace(directory.shards[0], vector_radius=-1.0),
+            *directory.shards[1:],
+        ),
+    )
+    expect_validation_error(
+        bad_upper,
+        context,
+        'invalid upper section',
+    )
+
+    bad_allocator = replace(
+        directory,
+        metadata={
+            **directory.metadata,
+            'actual_shard_count': len(directory.shards) + 1,
+        },
+    )
+    expect_validation_error(
+        bad_allocator,
+        context,
+        'inconsistent allocator metadata',
+    )
+
     print('BM25v PostgreSQL field/term frontier unit smoke passed')
+
+
+def expect_validation_error(
+    directory: readiness.FieldTermShardDirectory,
+    context: readiness.deep.DatasetContext,
+    message_part: str,
+) -> None:
+    try:
+        readiness.validate_field_term_shard_directory(directory, context)
+    except ValueError as exc:
+        if message_part not in str(exc):
+            raise AssertionError(
+                f'wrong validation error: {exc!s}'
+            ) from exc
+        return
+    raise AssertionError(f'expected validation error containing {message_part}')
 
 
 if __name__ == '__main__':

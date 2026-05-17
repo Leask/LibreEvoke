@@ -73,6 +73,9 @@ def label_variant(variant: str) -> str:
         'bm25v_field_term_frontier': (
             'BM25v field/term fused-frontier diagnostic'
         ),
+        'bm25v_field_term_stored_bound_frontier': (
+            'BM25v field/term stored-bound frontier'
+        ),
     }
     if variant.startswith('bm25v_integrated_tail_'):
         ratio = variant.removeprefix('bm25v_integrated_tail_')
@@ -126,6 +129,11 @@ def dataset_rows(data: dict[str, Any]) -> list[list[str]]:
         source_union_metrics = source_union.get('present_qrels', {})
         field_term = variants.get('bm25v_field_term_frontier', {})
         field_term_metrics = field_term.get('present_qrels', {})
+        stored_bound = variants.get(
+            'bm25v_field_term_stored_bound_frontier',
+            {},
+        )
+        stored_bound_metrics = stored_bound.get('present_qrels', {})
         integrated = variants['bm25v_integrated_tail_0.10']
         integrated_metrics = integrated['present_qrels']
         rows.append([
@@ -140,6 +148,8 @@ def dataset_rows(data: dict[str, Any]) -> list[list[str]]:
             fmt(source_union.get('overlap_vs_exact_hybrid')),
             fmt(field_term_metrics.get('recall@100')),
             fmt(field_term.get('overlap_vs_exact_hybrid')),
+            fmt(stored_bound_metrics.get('recall@100')),
+            fmt(stored_bound.get('overlap_vs_exact_hybrid')),
             fmt(integrated_metrics['recall@100']),
             fmt(integrated.get('overlap_vs_exact_hybrid')),
             fmt(delta(
@@ -189,10 +199,13 @@ def gate_status(data: dict[str, Any]) -> tuple[str, str]:
 
 def field_term_promotion_status(data: dict[str, Any]) -> tuple[str, str]:
     summary = data['summary']
-    if 'bm25v_field_term_frontier' not in summary:
-        return 'missing', 'the field/term fused-frontier diagnostic was not run.'
+    frontier_variant = 'bm25v_field_term_stored_bound_frontier'
+    if frontier_variant not in summary:
+        frontier_variant = 'bm25v_field_term_frontier'
+    if frontier_variant not in summary:
+        return 'missing', 'the field/term frontier diagnostic was not run.'
     source = summary.get('bm25v_source_union_exact')
-    field_term = summary['bm25v_field_term_frontier']
+    field_term = summary[frontier_variant]
     if not source:
         return 'hold', 'source-union gate data is missing.'
 
@@ -219,23 +232,25 @@ def field_term_promotion_status(data: dict[str, Any]) -> tuple[str, str]:
         return (
             'promote-candidate',
             (
-                'field/term frontier matches exact fused output and reduces '
-                'candidate materialization versus source-union.'
+                f'{label_variant(frontier_variant)} matches exact fused '
+                'output and reduces candidate materialization versus '
+                'source-union.'
             ),
         )
     if overlap_ok and recall_ok:
         return (
             'hold',
             (
-                'field/term frontier is correct, but it does not yet reduce '
-                'materialization enough to replace source-union.'
+                f'{label_variant(frontier_variant)} is correct, but it does '
+                'not yet reduce materialization enough to replace '
+                'source-union.'
             ),
         )
     return (
         'hold',
         (
-            'field/term frontier is not yet a safe default candidate; keep it '
-            'as a diagnostic storage-layout line.'
+            f'{label_variant(frontier_variant)} is not yet a safe default '
+            'candidate; keep it as a diagnostic storage-layout line.'
         ),
     )
 
@@ -337,6 +352,8 @@ productization.
         'Source-union overlap',
         'Field/term recall',
         'Field/term overlap',
+        'Stored-bound recall',
+        'Stored-bound overlap',
         'Integrated recall',
         'Integrated overlap',
         'Recall delta',
@@ -359,6 +376,10 @@ productization.
   oracle in this harness. That makes correctness measurable now, but it is not
   a product executor until the same bounds are backed by generation-owned
   vector and lexical metadata.
+- `BM25v field/term stored-bound frontier` is the first generation-owned
+  bound diagnostic. It uses per-shard BM25 term upper maps plus vector
+  centroid/radius bounds for frontier ordering, and only uses exact row scores
+  after a shard is opened.
 - `BM25v integrated tail 0.10` remains in the matrix as a diagnostic for the
   mutable-tail graph path, but it is not the productization gate.
 - If the source-union gate overlap is below `1.0`, the next engineering task

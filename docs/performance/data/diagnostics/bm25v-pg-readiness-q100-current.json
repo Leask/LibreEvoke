@@ -1,5 +1,5 @@
 {
-  "created_at": "2026-05-16T21:04:23+00:00",
+  "created_at": "2026-05-17T02:35:46+00:00",
   "dsn": "dbname=bm25v_snowflake_full",
   "schema": "bm25v",
   "datasets": [
@@ -79,7 +79,7 @@
         "active_shards": 22.81289258028793,
         "bm25_upper_source_bytes": 7211.4,
         "candidate_count": 2109.080728998576,
-        "elapsed_ms": 0.9440321530361593,
+        "elapsed_ms": 1.0695144204443081,
         "exact_covered": 1.0,
         "frontier_upper_bound": 0.7488645104145133,
         "inactive_opened_shards": 55.71929821230818,
@@ -91,6 +91,42 @@
         "topk_threshold": 0.751977475119268,
         "upper_bound_rows": 4908.866666666667,
         "vector_bound_work": 4908.866666666667
+      }
+    },
+    "bm25v_field_term_stored_bound_frontier": {
+      "datasets": 15,
+      "present_qrels": {
+        "ndcg@10": 0.657433854818089,
+        "map@100": 0.6088302527345901,
+        "recall@100": 0.8344825985744613,
+        "precision@10": 0.34170384432842904
+      },
+      "full_qrels": {
+        "ndcg@10": 0.6571944251186689,
+        "map@100": 0.6067437589197416,
+        "recall@100": 0.8144498639417043,
+        "precision@10": 0.34170384432842904
+      },
+      "overlap_vs_exact_hybrid": 1.0,
+      "runtime": {
+        "active_opened_shards": 22.806691029900332,
+        "active_shards": 22.81289258028793,
+        "bm25_upper_source_bytes": 5258128.933333334,
+        "bm25_upper_sum": 92.4162546814198,
+        "candidate_count": 4877.558346780573,
+        "elapsed_ms": 7.732156116519297,
+        "exact_covered": 1.0,
+        "frontier_upper_bound": 0.7691760785285956,
+        "inactive_opened_shards": 225.5726185730106,
+        "missing_exact_count": 0.0,
+        "opened_shards": 248.37930960291092,
+        "rerank_rows": 4877.558346780573,
+        "scored_rows": 4877.558346780573,
+        "skipped_shards": 7.620690397089068,
+        "topk_threshold": 0.751977475119268,
+        "upper_bound_rows": 0.0,
+        "vector_bound_work": 256.0,
+        "vector_upper_sum": 324.91337317819267
       }
     },
     "bm25v_integrated_tail_0.00": {
@@ -107,11 +143,11 @@
         "recall@100": 0.8144720861639265,
         "precision@10": 0.34170384432842904
       },
-      "overlap_vs_exact_hybrid": 0.9943163518430628,
+      "overlap_vs_exact_hybrid": 0.9942827464008859,
       "runtime": {
         "candidate_count": 500.0,
         "entry_count": 372.33411010915995,
-        "traversal_ms": 0.7575216085524864
+        "traversal_ms": 0.585012959929745
       }
     },
     "bm25v_integrated_tail_0.10": {
@@ -128,11 +164,11 @@
         "recall@100": 0.8144720861639265,
         "precision@10": 0.34170384432842904
       },
-      "overlap_vs_exact_hybrid": 0.9942896851763962,
+      "overlap_vs_exact_hybrid": 0.9942760797342192,
       "runtime": {
         "candidate_count": 500.0,
         "entry_count": 372.33411010915995,
-        "traversal_ms": 1.2304132742645713
+        "traversal_ms": 0.5680018183229175
       }
     },
     "bm25v_integrated_tail_0.20": {
@@ -149,11 +185,11 @@
         "recall@100": 0.8144720861639265,
         "precision@10": 0.34170384432842904
       },
-      "overlap_vs_exact_hybrid": 0.9942030185097295,
+      "overlap_vs_exact_hybrid": 0.9942094130675526,
       "runtime": {
         "candidate_count": 500.0,
         "entry_count": 372.33411010915995,
-        "traversal_ms": 1.2637174378905818
+        "traversal_ms": 0.5558174499162386
       }
     },
     "bm25v_source_union_exact": {
@@ -174,7 +210,7 @@
       "runtime": {
         "bm25_prefix_count": 210.86517956019617,
         "candidate_count": 360.4650827400728,
-        "elapsed_ms": 3.6593127491668875,
+        "elapsed_ms": 3.663717687412237,
         "exact_covered": 1.0,
         "expansions": 2.0060971365290303,
         "final_multiplier": 2.1086517956019617,
@@ -210,8 +246,8 @@
       "documents": 5000,
       "queries": 100,
       "corpus_mode": "qrels_window",
-      "load_ms": 17278.263125001104,
-      "elapsed_ms": 76714.53070800635,
+      "load_ms": 581.5301669936161,
+      "elapsed_ms": 61009.65691699821,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 100,
@@ -287,7 +323,7 @@
           "runtime": {
             "bm25_prefix_count": 192.0,
             "candidate_count": 310.13,
-            "elapsed_ms": 3.2132058790011797,
+            "elapsed_ms": 3.6247237598581705,
             "exact_covered": 1.0,
             "expansions": 1.92,
             "final_multiplier": 1.92,
@@ -326,7 +362,7 @@
             "active_shards": 99.31,
             "bm25_upper_source_bytes": 7193.0,
             "candidate_count": 1776.15,
-            "elapsed_ms": 1.0592275398084894,
+            "elapsed_ms": 1.1577683496579994,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.5399268125905023,
             "inactive_opened_shards": 18.15,
@@ -360,7 +396,79 @@
             "largest_shard_ratio": 0.0096,
             "requested_shard_count": 256,
             "actual_shard_count": 256,
-            "average_shard_size": 19.53125
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 6776947,
+            "stored_bound_metadata_bytes_per_doc": 1355.3894
+          }
+        },
+        "bm25v_field_term_stored_bound_frontier": {
+          "queries": 100,
+          "present_qrels": {
+            "ndcg@10": 0.4063337491319543,
+            "ndcg@10_queries": 100,
+            "map@100": 0.27961312328105997,
+            "map@100_queries": 100,
+            "recall@100": 1.0,
+            "recall@100_queries": 100,
+            "precision@10": 0.084,
+            "precision@10_queries": 100
+          },
+          "full_qrels": {
+            "ndcg@10": 0.4063337491319543,
+            "ndcg@10_queries": 100,
+            "map@100": 0.27961312328105997,
+            "map@100_queries": 100,
+            "recall@100": 1.0,
+            "recall@100_queries": 100,
+            "precision@10": 0.084,
+            "precision@10_queries": 100
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_opened_shards": 99.31,
+            "active_shards": 99.31,
+            "bm25_upper_source_bytes": 6776947.0,
+            "bm25_upper_sum": 81.4488771651699,
+            "candidate_count": 4999.85,
+            "elapsed_ms": 14.283185809763381,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.5996841514697508,
+            "inactive_opened_shards": 156.66,
+            "missing_exact_count": 0.0,
+            "opened_shards": 255.97,
+            "rerank_rows": 4999.85,
+            "scored_rows": 4999.85,
+            "skipped_shards": 0.03,
+            "topk_threshold": 0.5423796123831053,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 248.76493431628853,
+            "stop_reasons": {
+              "frontier_exhausted": 97,
+              "certified_topk": 3
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 3363,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.2068,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 48,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.970161520776961,
+            "normalized_family_entropy": 0.9957373601109945,
+            "largest_shard_size": 48,
+            "largest_shard_ratio": 0.0096,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 6776947,
+            "stored_bound_metadata_bytes_per_doc": 1355.3894
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -389,7 +497,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 327.57,
-            "traversal_ms": 2.6880528694891836
+            "traversal_ms": 0.6564796000020579
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -418,7 +526,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 327.57,
-            "traversal_ms": 1.393977110274136
+            "traversal_ms": 0.6286420505784918
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -443,11 +551,11 @@
             "precision@10": 0.084,
             "precision@10_queries": 100
           },
-          "overlap_vs_exact_hybrid": 0.9881,
+          "overlap_vs_exact_hybrid": 0.988,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 327.57,
-            "traversal_ms": 6.834983349690447
+            "traversal_ms": 0.6292136898264289
           }
         }
       }
@@ -462,8 +570,8 @@
       "documents": 5000,
       "queries": 100,
       "corpus_mode": "qrels_window",
-      "load_ms": 19696.693167003104,
-      "elapsed_ms": 54197.60737501201,
+      "load_ms": 451.3437090063235,
+      "elapsed_ms": 35824.045917004696,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 100,
@@ -539,7 +647,7 @@
           "runtime": {
             "bm25_prefix_count": 200.0,
             "candidate_count": 344.55,
-            "elapsed_ms": 3.404452950344421,
+            "elapsed_ms": 3.792024119757116,
             "exact_covered": 1.0,
             "expansions": 1.98,
             "final_multiplier": 2.0,
@@ -578,7 +686,7 @@
             "active_shards": 27.8,
             "bm25_upper_source_bytes": 7204.0,
             "candidate_count": 2212.67,
-            "elapsed_ms": 1.0003258513461333,
+            "elapsed_ms": 1.097505400684895,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.6947032202495016,
             "inactive_opened_shards": 52.07,
@@ -612,7 +720,79 @@
             "largest_shard_ratio": 0.0102,
             "requested_shard_count": 256,
             "actual_shard_count": 256,
-            "average_shard_size": 19.53125
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 3363217,
+            "stored_bound_metadata_bytes_per_doc": 672.6434
+          }
+        },
+        "bm25v_field_term_stored_bound_frontier": {
+          "queries": 100,
+          "present_qrels": {
+            "ndcg@10": 0.5159978522920216,
+            "ndcg@10_queries": 100,
+            "map@100": 0.43584511419390254,
+            "map@100_queries": 100,
+            "recall@100": 0.9488333333333334,
+            "recall@100_queries": 100,
+            "precision@10": 0.16699999999999998,
+            "precision@10_queries": 100
+          },
+          "full_qrels": {
+            "ndcg@10": 0.5159978522920216,
+            "ndcg@10_queries": 100,
+            "map@100": 0.43584511419390254,
+            "map@100_queries": 100,
+            "recall@100": 0.9488333333333334,
+            "recall@100_queries": 100,
+            "precision@10": 0.16699999999999998,
+            "precision@10_queries": 100
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_opened_shards": 27.8,
+            "active_shards": 27.8,
+            "bm25_upper_source_bytes": 3363217.0,
+            "bm25_upper_sum": 83.39057430523843,
+            "candidate_count": 4999.6,
+            "elapsed_ms": 7.438839110109257,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.9001407436844513,
+            "inactive_opened_shards": 228.14,
+            "missing_exact_count": 0.0,
+            "opened_shards": 255.94,
+            "rerank_rows": 4999.6,
+            "scored_rows": 4999.6,
+            "skipped_shards": 0.06,
+            "topk_threshold": 0.6981802987568946,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 372.972621411729,
+            "stop_reasons": {
+              "frontier_exhausted": 96,
+              "certified_topk": 4
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 2854,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.1668,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 51,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.960737469349187,
+            "normalized_family_entropy": 0.9943910670498839,
+            "largest_shard_size": 51,
+            "largest_shard_ratio": 0.0102,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 3363217,
+            "stored_bound_metadata_bytes_per_doc": 672.6434
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -637,11 +817,11 @@
             "precision@10": 0.16699999999999998,
             "precision@10_queries": 100
           },
-          "overlap_vs_exact_hybrid": 0.9742999999999999,
+          "overlap_vs_exact_hybrid": 0.9740000000000001,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.0,
-            "traversal_ms": 0.6353637285064906
+            "traversal_ms": 0.6779099705454428
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -666,11 +846,11 @@
             "precision@10": 0.16699999999999998,
             "precision@10_queries": 100
           },
-          "overlap_vs_exact_hybrid": 0.9741,
+          "overlap_vs_exact_hybrid": 0.9742000000000001,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.0,
-            "traversal_ms": 0.5272337798669469
+            "traversal_ms": 0.542929139919579
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -695,11 +875,11 @@
             "precision@10": 0.16699999999999998,
             "precision@10_queries": 100
           },
-          "overlap_vs_exact_hybrid": 0.9740000000000001,
+          "overlap_vs_exact_hybrid": 0.9742000000000001,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.0,
-            "traversal_ms": 0.4909221289562993
+            "traversal_ms": 0.49997416921542026
           }
         }
       }
@@ -714,8 +894,8 @@
       "documents": 5000,
       "queries": 100,
       "corpus_mode": "qrels_window",
-      "load_ms": 16455.626875002054,
-      "elapsed_ms": 60386.55241699598,
+      "load_ms": 464.1246250102995,
+      "elapsed_ms": 45490.91550000594,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 100,
@@ -791,7 +971,7 @@
           "runtime": {
             "bm25_prefix_count": 200.0,
             "candidate_count": 332.19,
-            "elapsed_ms": 3.4075741496053524,
+            "elapsed_ms": 3.656922960653901,
             "exact_covered": 1.0,
             "expansions": 1.98,
             "final_multiplier": 2.0,
@@ -830,7 +1010,7 @@
             "active_shards": 17.35,
             "bm25_upper_source_bytes": 7260.0,
             "candidate_count": 2228.49,
-            "elapsed_ms": 0.9778437603381462,
+            "elapsed_ms": 1.0559596093662549,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.9337381336469684,
             "inactive_opened_shards": 61.71,
@@ -864,7 +1044,79 @@
             "largest_shard_ratio": 0.0118,
             "requested_shard_count": 256,
             "actual_shard_count": 256,
-            "average_shard_size": 19.53125
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 4004519,
+            "stored_bound_metadata_bytes_per_doc": 800.9038
+          }
+        },
+        "bm25v_field_term_stored_bound_frontier": {
+          "queries": 100,
+          "present_qrels": {
+            "ndcg@10": 0.5276110229478569,
+            "ndcg@10_queries": 100,
+            "map@100": 0.44956455413739943,
+            "map@100_queries": 100,
+            "recall@100": 0.8225912081187416,
+            "recall@100_queries": 100,
+            "precision@10": 0.183,
+            "precision@10_queries": 100
+          },
+          "full_qrels": {
+            "ndcg@10": 0.5276110229478569,
+            "ndcg@10_queries": 100,
+            "map@100": 0.44956455413739943,
+            "map@100_queries": 100,
+            "recall@100": 0.8225912081187416,
+            "recall@100_queries": 100,
+            "precision@10": 0.183,
+            "precision@10_queries": 100
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_opened_shards": 17.35,
+            "active_shards": 17.35,
+            "bm25_upper_source_bytes": 4004519.0,
+            "bm25_upper_sum": 157.68648056651958,
+            "candidate_count": 4996.64,
+            "elapsed_ms": 7.4349479607190005,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.7593878357547523,
+            "inactive_opened_shards": 237.6,
+            "missing_exact_count": 0.0,
+            "opened_shards": 254.95,
+            "rerank_rows": 4996.64,
+            "scored_rows": 4996.64,
+            "skipped_shards": 1.05,
+            "topk_threshold": 0.9367042549626657,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 354.3064818851966,
+            "stop_reasons": {
+              "frontier_exhausted": 21,
+              "certified_topk": 79
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 3621,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.1106,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 59,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.970071714320762,
+            "normalized_family_entropy": 0.9957245306172516,
+            "largest_shard_size": 59,
+            "largest_shard_ratio": 0.0118,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 4004519,
+            "stored_bound_metadata_bytes_per_doc": 800.9038
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -893,7 +1145,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.66,
-            "traversal_ms": 0.5376900499686599
+            "traversal_ms": 0.5165429310000036
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -922,7 +1174,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.66,
-            "traversal_ms": 0.5066837191407103
+            "traversal_ms": 0.511285419925116
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -951,7 +1203,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.66,
-            "traversal_ms": 0.5221829497895669
+            "traversal_ms": 0.520637989975512
           }
         }
       }
@@ -966,8 +1218,8 @@
       "documents": 5000,
       "queries": 100,
       "corpus_mode": "qrels_window",
-      "load_ms": 12003.731290998985,
-      "elapsed_ms": 39845.73191599338,
+      "load_ms": 7349.546625002404,
+      "elapsed_ms": 33795.25862500304,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 100,
@@ -1043,7 +1295,7 @@
           "runtime": {
             "bm25_prefix_count": 178.0,
             "candidate_count": 290.05,
-            "elapsed_ms": 3.5079045794554986,
+            "elapsed_ms": 3.7080441499711014,
             "exact_covered": 1.0,
             "expansions": 1.73,
             "final_multiplier": 1.78,
@@ -1082,7 +1334,7 @@
             "active_shards": 9.55,
             "bm25_upper_source_bytes": 7053.0,
             "candidate_count": 2454.25,
-            "elapsed_ms": 0.9927987511036918,
+            "elapsed_ms": 1.0780570900533348,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.6780091627515816,
             "inactive_opened_shards": 64.61,
@@ -1116,7 +1368,78 @@
             "largest_shard_ratio": 0.0102,
             "requested_shard_count": 256,
             "actual_shard_count": 256,
-            "average_shard_size": 19.53125
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 3642976,
+            "stored_bound_metadata_bytes_per_doc": 728.5952
+          }
+        },
+        "bm25v_field_term_stored_bound_frontier": {
+          "queries": 100,
+          "present_qrels": {
+            "ndcg@10": 0.6344206772313791,
+            "ndcg@10_queries": 100,
+            "map@100": 0.7232873284294196,
+            "map@100_queries": 100,
+            "recall@100": 0.8773108382487161,
+            "recall@100_queries": 100,
+            "precision@10": 0.7020000000000001,
+            "precision@10_queries": 100
+          },
+          "full_qrels": {
+            "ndcg@10": 0.6344206772313791,
+            "ndcg@10_queries": 100,
+            "map@100": 0.7232873284294196,
+            "map@100_queries": 100,
+            "recall@100": 0.8773108382487161,
+            "recall@100_queries": 100,
+            "precision@10": 0.7020000000000001,
+            "precision@10_queries": 100
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_opened_shards": 9.55,
+            "active_shards": 9.55,
+            "bm25_upper_source_bytes": 3642976.0,
+            "bm25_upper_sum": 39.48927343503621,
+            "candidate_count": 4968.36,
+            "elapsed_ms": 6.678444960125489,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.6267811385517593,
+            "inactive_opened_shards": 232.0,
+            "missing_exact_count": 0.0,
+            "opened_shards": 241.55,
+            "rerank_rows": 4968.36,
+            "scored_rows": 4968.36,
+            "skipped_shards": 14.45,
+            "topk_threshold": 0.6813783259518574,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 313.32785903364487,
+            "stop_reasons": {
+              "certified_topk": 100
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 4567,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.0734,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 51,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.981451056439104,
+            "normalized_family_entropy": 0.997350150919872,
+            "largest_shard_size": 51,
+            "largest_shard_ratio": 0.0102,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 3642976,
+            "stored_bound_metadata_bytes_per_doc": 728.5952
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -1145,7 +1468,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 345.72,
-            "traversal_ms": 0.880829951929627
+            "traversal_ms": 0.6403417000547051
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -1174,7 +1497,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 345.72,
-            "traversal_ms": 0.7271903894434217
+            "traversal_ms": 0.603719969803933
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -1203,7 +1526,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 345.72,
-            "traversal_ms": 0.6818754007690586
+            "traversal_ms": 0.5788816798303742
           }
         }
       }
@@ -1218,8 +1541,8 @@
       "documents": 5000,
       "queries": 100,
       "corpus_mode": "qrels_window",
-      "load_ms": 1646.148917003302,
-      "elapsed_ms": 36083.0780420074,
+      "load_ms": 1174.465666001197,
+      "elapsed_ms": 36342.03741600504,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 100,
@@ -1295,7 +1618,7 @@
           "runtime": {
             "bm25_prefix_count": 213.0,
             "candidate_count": 389.06,
-            "elapsed_ms": 3.5785395705897827,
+            "elapsed_ms": 3.808051660453202,
             "exact_covered": 1.0,
             "expansions": 2.04,
             "final_multiplier": 2.13,
@@ -1334,7 +1657,7 @@
             "active_shards": 16.51,
             "bm25_upper_source_bytes": 7193.0,
             "candidate_count": 2206.41,
-            "elapsed_ms": 0.9769854498154018,
+            "elapsed_ms": 1.048752460774267,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.4919586477678822,
             "inactive_opened_shards": 59.56,
@@ -1368,7 +1691,79 @@
             "largest_shard_ratio": 0.0102,
             "requested_shard_count": 256,
             "actual_shard_count": 256,
-            "average_shard_size": 19.53125
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 3243072,
+            "stored_bound_metadata_bytes_per_doc": 648.6144
+          }
+        },
+        "bm25v_field_term_stored_bound_frontier": {
+          "queries": 100,
+          "present_qrels": {
+            "ndcg@10": 0.9981752959035394,
+            "ndcg@10_queries": 100,
+            "map@100": 0.9964285714285714,
+            "map@100_queries": 100,
+            "recall@100": 1.0,
+            "recall@100_queries": 100,
+            "precision@10": 0.109,
+            "precision@10_queries": 100
+          },
+          "full_qrels": {
+            "ndcg@10": 0.9981752959035394,
+            "ndcg@10_queries": 100,
+            "map@100": 0.9964285714285714,
+            "map@100_queries": 100,
+            "recall@100": 1.0,
+            "recall@100_queries": 100,
+            "precision@10": 0.109,
+            "precision@10_queries": 100
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_opened_shards": 16.51,
+            "active_shards": 16.51,
+            "bm25_upper_source_bytes": 3243072.0,
+            "bm25_upper_sum": 41.63546916930132,
+            "candidate_count": 4998.82,
+            "elapsed_ms": 7.1007274398289155,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.6366083635852886,
+            "inactive_opened_shards": 239.3,
+            "missing_exact_count": 0.0,
+            "opened_shards": 255.81,
+            "rerank_rows": 4998.82,
+            "scored_rows": 4998.82,
+            "skipped_shards": 0.19,
+            "topk_threshold": 0.49370370722060886,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 291.56517100788375,
+            "stop_reasons": {
+              "frontier_exhausted": 95,
+              "certified_topk": 5
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 2822,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.169,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 51,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.962799771592751,
+            "normalized_family_entropy": 0.9946856816561073,
+            "largest_shard_size": 51,
+            "largest_shard_ratio": 0.0102,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 3243072,
+            "stored_bound_metadata_bytes_per_doc": 648.6144
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -1393,11 +1788,11 @@
             "precision@10": 0.109,
             "precision@10_queries": 100
           },
-          "overlap_vs_exact_hybrid": 0.9940000000000001,
+          "overlap_vs_exact_hybrid": 0.9941,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 381.61,
-            "traversal_ms": 0.549707170430338
+            "traversal_ms": 0.5630733096040785
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -1422,11 +1817,11 @@
             "precision@10": 0.109,
             "precision@10_queries": 100
           },
-          "overlap_vs_exact_hybrid": 0.9942,
+          "overlap_vs_exact_hybrid": 0.9941,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 381.61,
-            "traversal_ms": 0.5227932601701468
+            "traversal_ms": 0.5221641296520829
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -1455,7 +1850,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 381.61,
-            "traversal_ms": 0.5034808604978025
+            "traversal_ms": 0.4977337204036303
           }
         }
       }
@@ -1470,8 +1865,8 @@
       "documents": 5000,
       "queries": 100,
       "corpus_mode": "qrels_window",
-      "load_ms": 6496.239166997839,
-      "elapsed_ms": 54545.40733399335,
+      "load_ms": 504.55620799039025,
+      "elapsed_ms": 49605.92029099644,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 100,
@@ -1547,7 +1942,7 @@
           "runtime": {
             "bm25_prefix_count": 214.0,
             "candidate_count": 365.88,
-            "elapsed_ms": 3.499934568826575,
+            "elapsed_ms": 3.5680000101274345,
             "exact_covered": 1.0,
             "expansions": 2.07,
             "final_multiplier": 2.14,
@@ -1586,7 +1981,7 @@
             "active_shards": 19.74,
             "bm25_upper_source_bytes": 7001.0,
             "candidate_count": 2350.25,
-            "elapsed_ms": 1.0084508398722392,
+            "elapsed_ms": 1.05709502051468,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.964506270034768,
             "inactive_opened_shards": 62.22,
@@ -1620,7 +2015,79 @@
             "largest_shard_ratio": 0.0098,
             "requested_shard_count": 256,
             "actual_shard_count": 256,
-            "average_shard_size": 19.53125
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 4955877,
+            "stored_bound_metadata_bytes_per_doc": 991.1754
+          }
+        },
+        "bm25v_field_term_stored_bound_frontier": {
+          "queries": 100,
+          "present_qrels": {
+            "ndcg@10": 0.5171549963075847,
+            "ndcg@10_queries": 100,
+            "map@100": 0.4594694721884452,
+            "map@100_queries": 100,
+            "recall@100": 0.8130674603174604,
+            "recall@100_queries": 100,
+            "precision@10": 0.154,
+            "precision@10_queries": 100
+          },
+          "full_qrels": {
+            "ndcg@10": 0.5171549963075847,
+            "ndcg@10_queries": 100,
+            "map@100": 0.4594694721884452,
+            "map@100_queries": 100,
+            "recall@100": 0.8130674603174604,
+            "recall@100_queries": 100,
+            "precision@10": 0.154,
+            "precision@10_queries": 100
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_opened_shards": 19.74,
+            "active_shards": 19.74,
+            "bm25_upper_source_bytes": 4955877.0,
+            "bm25_upper_sum": 155.02429735094205,
+            "candidate_count": 4991.47,
+            "elapsed_ms": 7.221380780247273,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.8478258885520132,
+            "inactive_opened_shards": 233.45,
+            "missing_exact_count": 0.0,
+            "opened_shards": 253.19,
+            "rerank_rows": 4991.47,
+            "scored_rows": 4991.47,
+            "skipped_shards": 2.81,
+            "topk_threshold": 0.9673270135653818,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 359.439554037355,
+            "stop_reasons": {
+              "certified_topk": 96,
+              "frontier_exhausted": 4
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 4394,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.0798,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 49,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.982377624829563,
+            "normalized_family_entropy": 0.9974825178327947,
+            "largest_shard_size": 49,
+            "largest_shard_ratio": 0.0098,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 4955877,
+            "stored_bound_metadata_bytes_per_doc": 991.1754
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -1649,7 +2116,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 384.0,
-            "traversal_ms": 0.5865228903712705
+            "traversal_ms": 0.5110095604322851
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -1678,7 +2145,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 384.0,
-            "traversal_ms": 0.6034029998409096
+            "traversal_ms": 0.5161529009637889
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -1707,7 +2174,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 384.0,
-            "traversal_ms": 0.5496370697801467
+            "traversal_ms": 0.5167757606250234
           }
         }
       }
@@ -1722,8 +2189,8 @@
       "documents": 5000,
       "queries": 100,
       "corpus_mode": "qrels_window",
-      "load_ms": 5106.84841600596,
-      "elapsed_ms": 40312.880791010684,
+      "load_ms": 7900.836540997261,
+      "elapsed_ms": 45502.214958003606,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 100,
@@ -1799,7 +2266,7 @@
           "runtime": {
             "bm25_prefix_count": 266.0,
             "candidate_count": 486.82,
-            "elapsed_ms": 3.274987900367705,
+            "elapsed_ms": 3.836975000012899,
             "exact_covered": 1.0,
             "expansions": 2.33,
             "final_multiplier": 2.66,
@@ -1838,7 +2305,7 @@
             "active_shards": 27.43,
             "bm25_upper_source_bytes": 7102.0,
             "candidate_count": 2411.68,
-            "elapsed_ms": 0.9878887189552188,
+            "elapsed_ms": 1.1547633701411542,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.6105024424349519,
             "inactive_opened_shards": 55.01,
@@ -1872,7 +2339,79 @@
             "largest_shard_ratio": 0.0104,
             "requested_shard_count": 256,
             "actual_shard_count": 256,
-            "average_shard_size": 19.53125
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 3998216,
+            "stored_bound_metadata_bytes_per_doc": 799.6432
+          }
+        },
+        "bm25v_field_term_stored_bound_frontier": {
+          "queries": 100,
+          "present_qrels": {
+            "ndcg@10": 0.9337336865045789,
+            "ndcg@10_queries": 100,
+            "map@100": 0.9050942365674436,
+            "map@100_queries": 100,
+            "recall@100": 1.0,
+            "recall@100_queries": 100,
+            "precision@10": 0.19,
+            "precision@10_queries": 100
+          },
+          "full_qrels": {
+            "ndcg@10": 0.9337336865045789,
+            "ndcg@10_queries": 100,
+            "map@100": 0.9050942365674436,
+            "map@100_queries": 100,
+            "recall@100": 1.0,
+            "recall@100_queries": 100,
+            "precision@10": 0.19,
+            "precision@10_queries": 100
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_opened_shards": 27.43,
+            "active_shards": 27.43,
+            "bm25_upper_source_bytes": 3998216.0,
+            "bm25_upper_sum": 68.63631696048778,
+            "candidate_count": 4981.78,
+            "elapsed_ms": 7.871708739112364,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.6183336425543728,
+            "inactive_opened_shards": 221.82,
+            "missing_exact_count": 0.0,
+            "opened_shards": 249.25,
+            "rerank_rows": 4981.78,
+            "scored_rows": 4981.78,
+            "skipped_shards": 6.75,
+            "topk_threshold": 0.6121714002920264,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 310.0389810348924,
+            "stop_reasons": {
+              "certified_topk": 69,
+              "frontier_exhausted": 31
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 4441,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.0914,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 52,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.982233355294131,
+            "normalized_family_entropy": 0.9974619078991616,
+            "largest_shard_size": 52,
+            "largest_shard_ratio": 0.0104,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 3998216,
+            "stored_bound_metadata_bytes_per_doc": 799.6432
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -1897,11 +2436,11 @@
             "precision@10": 0.19,
             "precision@10_queries": 100
           },
-          "overlap_vs_exact_hybrid": 0.9817,
+          "overlap_vs_exact_hybrid": 0.9815999999999999,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 384.0,
-            "traversal_ms": 0.5240254489763174
+            "traversal_ms": 0.5389008301426657
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -1930,7 +2469,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 384.0,
-            "traversal_ms": 0.510832099680556
+            "traversal_ms": 0.5313790989748668
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -1955,11 +2494,11 @@
             "precision@10": 0.19,
             "precision@10_queries": 100
           },
-          "overlap_vs_exact_hybrid": 0.9817999999999999,
+          "overlap_vs_exact_hybrid": 0.9819,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 384.0,
-            "traversal_ms": 0.7041645607387181
+            "traversal_ms": 0.5524107997189276
           }
         }
       }
@@ -1974,8 +2513,8 @@
       "documents": 5000,
       "queries": 43,
       "corpus_mode": "qrels_window",
-      "load_ms": 19533.517749994644,
-      "elapsed_ms": 37706.60616600071,
+      "load_ms": 4704.822792002233,
+      "elapsed_ms": 21727.73466700164,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 43,
@@ -2051,7 +2590,7 @@
           "runtime": {
             "bm25_prefix_count": 204.65116279069767,
             "candidate_count": 333.2093023255814,
-            "elapsed_ms": 8.633113371784972,
+            "elapsed_ms": 3.816411789198038,
             "exact_covered": 1.0,
             "expansions": 1.930232558139535,
             "final_multiplier": 2.046511627906977,
@@ -2090,7 +2629,7 @@
             "active_shards": 10.69767441860465,
             "bm25_upper_source_bytes": 7125.0,
             "candidate_count": 1929.2093023255813,
-            "elapsed_ms": 0.9169504889097542,
+            "elapsed_ms": 1.0457170455781526,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.7683948524532231,
             "inactive_opened_shards": 54.7906976744186,
@@ -2124,7 +2663,78 @@
             "largest_shard_ratio": 0.0102,
             "requested_shard_count": 256,
             "actual_shard_count": 256,
-            "average_shard_size": 19.53125
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 2734212,
+            "stored_bound_metadata_bytes_per_doc": 546.8424
+          }
+        },
+        "bm25v_field_term_stored_bound_frontier": {
+          "queries": 43,
+          "present_qrels": {
+            "ndcg@10": 0.6826469659162022,
+            "ndcg@10_queries": 43,
+            "map@100": 0.9211047999350431,
+            "map@100_queries": 43,
+            "recall@100": 0.8103586151156091,
+            "recall@100_queries": 43,
+            "precision@10": 0.983720930232558,
+            "precision@10_queries": 43
+          },
+          "full_qrels": {
+            "ndcg@10": 0.6826469659162022,
+            "ndcg@10_queries": 43,
+            "map@100": 0.9211047999350431,
+            "map@100_queries": 43,
+            "recall@100": 0.8103586151156091,
+            "recall@100_queries": 43,
+            "precision@10": 0.983720930232558,
+            "precision@10_queries": 43
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_opened_shards": 10.604651162790697,
+            "active_shards": 10.69767441860465,
+            "bm25_upper_source_bytes": 2734212.0,
+            "bm25_upper_sum": 68.15367943985669,
+            "candidate_count": 4717.2558139534885,
+            "elapsed_ms": 6.778820791094954,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.7616524302317466,
+            "inactive_opened_shards": 198.7674418604651,
+            "missing_exact_count": 0.0,
+            "opened_shards": 209.37209302325581,
+            "rerank_rows": 4717.2558139534885,
+            "scored_rows": 4717.2558139534885,
+            "skipped_shards": 46.627906976744185,
+            "topk_threshold": 0.7761253339005368,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 238.72052126340583,
+            "stop_reasons": {
+              "certified_topk": 43
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 3572,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.1426,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 51,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.968828916240576,
+            "normalized_family_entropy": 0.995546988034368,
+            "largest_shard_size": 51,
+            "largest_shard_ratio": 0.0102,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 2734212,
+            "stored_bound_metadata_bytes_per_doc": 546.8424
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -2153,7 +2763,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 370.95348837209303,
-            "traversal_ms": 0.6847878133601963
+            "traversal_ms": 0.7228760000015068
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -2182,7 +2792,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 370.95348837209303,
-            "traversal_ms": 0.6956685101613402
+            "traversal_ms": 0.7308062327061888
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -2211,7 +2821,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 370.95348837209303,
-            "traversal_ms": 1.0336568378735074
+            "traversal_ms": 0.7657721641386838
           }
         }
       }
@@ -2226,8 +2836,8 @@
       "documents": 3633,
       "queries": 100,
       "corpus_mode": "full_corpus",
-      "load_ms": 9224.191667002742,
-      "elapsed_ms": 44590.62262499356,
+      "load_ms": 500.2699579927139,
+      "elapsed_ms": 36385.18920799834,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 100,
@@ -2303,7 +2913,7 @@
           "runtime": {
             "bm25_prefix_count": 158.0,
             "candidate_count": 277.54,
-            "elapsed_ms": 2.3138657993695233,
+            "elapsed_ms": 2.5284458391251974,
             "exact_covered": 1.0,
             "expansions": 1.54,
             "final_multiplier": 1.58,
@@ -2342,7 +2952,7 @@
             "active_shards": 7.03,
             "bm25_upper_source_bytes": 7246.0,
             "candidate_count": 1731.62,
-            "elapsed_ms": 0.7745908809010871,
+            "elapsed_ms": 0.8355458502774127,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.7274273147436381,
             "inactive_opened_shards": 66.88,
@@ -2376,7 +2986,78 @@
             "largest_shard_ratio": 0.010734929810074319,
             "requested_shard_count": 256,
             "actual_shard_count": 256,
-            "average_shard_size": 14.19140625
+            "average_shard_size": 14.19140625,
+            "stored_bound_metadata_bytes": 6851559,
+            "stored_bound_metadata_bytes_per_doc": 1885.9232039636663
+          }
+        },
+        "bm25v_field_term_stored_bound_frontier": {
+          "queries": 100,
+          "present_qrels": {
+            "ndcg@10": 0.377071084017053,
+            "ndcg@10_queries": 100,
+            "map@100": 0.19663316102872744,
+            "map@100_queries": 100,
+            "recall@100": 0.33035349592780994,
+            "recall@100_queries": 100,
+            "precision@10": 0.259,
+            "precision@10_queries": 100
+          },
+          "full_qrels": {
+            "ndcg@10": 0.377071084017053,
+            "ndcg@10_queries": 100,
+            "map@100": 0.19663316102872744,
+            "map@100_queries": 100,
+            "recall@100": 0.33035349592780994,
+            "recall@100_queries": 100,
+            "precision@10": 0.259,
+            "precision@10_queries": 100
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_opened_shards": 7.03,
+            "active_shards": 7.03,
+            "bm25_upper_source_bytes": 6851559.0,
+            "bm25_upper_sum": 45.89371395423879,
+            "candidate_count": 3599.44,
+            "elapsed_ms": 6.147586668957956,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.6667220948440296,
+            "inactive_opened_shards": 232.54,
+            "missing_exact_count": 0.0,
+            "opened_shards": 239.57,
+            "rerank_rows": 3599.44,
+            "scored_rows": 3599.44,
+            "skipped_shards": 16.43,
+            "topk_threshold": 0.729852999255717,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 407.8235130134588,
+            "stop_reasons": {
+              "certified_topk": 100
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 3219,
+            "active_documents": 3633,
+            "total_shard_memberships": 3633,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.08560418387007983,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 39,
+            "target_max_family_bucket_size": 60,
+            "family_entropy": 6.966024090845691,
+            "normalized_family_entropy": 0.9951462986922416,
+            "largest_shard_size": 39,
+            "largest_shard_ratio": 0.010734929810074319,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 14.19140625,
+            "stored_bound_metadata_bytes": 6851559,
+            "stored_bound_metadata_bytes_per_doc": 1885.9232039636663
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -2405,7 +3086,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 329.02,
-            "traversal_ms": 0.5345150192442816
+            "traversal_ms": 0.5378141990513541
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -2434,7 +3115,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 329.02,
-            "traversal_ms": 0.5421179304539692
+            "traversal_ms": 0.5206800301675685
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -2463,7 +3144,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 329.02,
-            "traversal_ms": 1.3081678991147783
+            "traversal_ms": 0.5176516802748665
           }
         }
       }
@@ -2478,8 +3159,8 @@
       "documents": 5000,
       "queries": 100,
       "corpus_mode": "qrels_window",
-      "load_ms": 8620.016790999216,
-      "elapsed_ms": 46982.893291002256,
+      "load_ms": 468.5684160067467,
+      "elapsed_ms": 39837.50329101167,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 100,
@@ -2555,7 +3236,7 @@
           "runtime": {
             "bm25_prefix_count": 268.0,
             "candidate_count": 470.71,
-            "elapsed_ms": 3.6901486905117054,
+            "elapsed_ms": 3.5094291702262126,
             "exact_covered": 1.0,
             "expansions": 2.31,
             "final_multiplier": 2.68,
@@ -2594,7 +3275,7 @@
             "active_shards": 17.46,
             "bm25_upper_source_bytes": 7206.0,
             "candidate_count": 1465.7,
-            "elapsed_ms": 0.8543474606995005,
+            "elapsed_ms": 0.9191261703381315,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.6969005807090809,
             "inactive_opened_shards": 53.94,
@@ -2628,7 +3309,79 @@
             "largest_shard_ratio": 0.0124,
             "requested_shard_count": 256,
             "actual_shard_count": 256,
-            "average_shard_size": 19.53125
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 4609916,
+            "stored_bound_metadata_bytes_per_doc": 921.9832
+          }
+        },
+        "bm25v_field_term_stored_bound_frontier": {
+          "queries": 100,
+          "present_qrels": {
+            "ndcg@10": 0.6735122882566942,
+            "ndcg@10_queries": 100,
+            "map@100": 0.5948948861174668,
+            "map@100_queries": 100,
+            "recall@100": 1.0,
+            "recall@100_queries": 100,
+            "precision@10": 0.10700000000000001,
+            "precision@10_queries": 100
+          },
+          "full_qrels": {
+            "ndcg@10": 0.6735122882566942,
+            "ndcg@10_queries": 100,
+            "map@100": 0.5948948861174668,
+            "map@100_queries": 100,
+            "recall@100": 1.0,
+            "recall@100_queries": 100,
+            "precision@10": 0.10700000000000001,
+            "precision@10_queries": 100
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_opened_shards": 17.46,
+            "active_shards": 17.46,
+            "bm25_upper_source_bytes": 4609916.0,
+            "bm25_upper_sum": 97.25024863881144,
+            "candidate_count": 4985.38,
+            "elapsed_ms": 7.132175779843237,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.7411444685000633,
+            "inactive_opened_shards": 235.85,
+            "missing_exact_count": 0.0,
+            "opened_shards": 253.31,
+            "rerank_rows": 4985.38,
+            "scored_rows": 4985.38,
+            "skipped_shards": 2.69,
+            "topk_threshold": 0.7003129664170034,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 321.37970363653085,
+            "stop_reasons": {
+              "frontier_exhausted": 48,
+              "certified_topk": 52
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 2979,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.365,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 42,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.960567991957247,
+            "normalized_family_entropy": 0.9943668559938924,
+            "largest_shard_size": 62,
+            "largest_shard_ratio": 0.0124,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 4609916,
+            "stored_bound_metadata_bytes_per_doc": 921.9832
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -2653,11 +3406,11 @@
             "precision@10": 0.10700000000000001,
             "precision@10_queries": 100
           },
-          "overlap_vs_exact_hybrid": 0.9917,
+          "overlap_vs_exact_hybrid": 0.9917999999999999,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.29,
-            "traversal_ms": 0.7710291394323576
+            "traversal_ms": 0.5441375309601426
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -2686,7 +3439,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.29,
-            "traversal_ms": 0.5209700000705197
+            "traversal_ms": 0.5171758195501752
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -2711,11 +3464,11 @@
             "precision@10": 0.10700000000000001,
             "precision@10_queries": 100
           },
-          "overlap_vs_exact_hybrid": 0.9914000000000001,
+          "overlap_vs_exact_hybrid": 0.9915,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.29,
-            "traversal_ms": 0.540042090578936
+            "traversal_ms": 0.5075371099519543
           }
         }
       }
@@ -2730,8 +3483,8 @@
       "documents": 5000,
       "queries": 100,
       "corpus_mode": "qrels_window",
-      "load_ms": 134775.93479199277,
-      "elapsed_ms": 158199.35908299522,
+      "load_ms": 14159.105917002307,
+      "elapsed_ms": 38632.0880830026,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 100,
@@ -2807,7 +3560,7 @@
           "runtime": {
             "bm25_prefix_count": 236.0,
             "candidate_count": 413.36,
-            "elapsed_ms": 3.635922440007562,
+            "elapsed_ms": 4.0460125693061855,
             "exact_covered": 1.0,
             "expansions": 2.17,
             "final_multiplier": 2.36,
@@ -2846,7 +3599,7 @@
             "active_shards": 16.29,
             "bm25_upper_source_bytes": 7053.0,
             "candidate_count": 2160.85,
-            "elapsed_ms": 0.9020316305395681,
+            "elapsed_ms": 1.0192836997157428,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.6230102394913064,
             "inactive_opened_shards": 60.09,
@@ -2880,7 +3633,79 @@
             "largest_shard_ratio": 0.0104,
             "requested_shard_count": 256,
             "actual_shard_count": 256,
-            "average_shard_size": 19.53125
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 939673,
+            "stored_bound_metadata_bytes_per_doc": 187.9346
+          }
+        },
+        "bm25v_field_term_stored_bound_frontier": {
+          "queries": 100,
+          "present_qrels": {
+            "ndcg@10": 0.9467423876593726,
+            "ndcg@10_queries": 100,
+            "map@100": 0.9301358624665507,
+            "map@100_queries": 100,
+            "recall@100": 0.9998245614035087,
+            "recall@100_queries": 100,
+            "precision@10": 0.205,
+            "precision@10_queries": 100
+          },
+          "full_qrels": {
+            "ndcg@10": 0.9467423876593726,
+            "ndcg@10_queries": 100,
+            "map@100": 0.9301358624665507,
+            "map@100_queries": 100,
+            "recall@100": 0.9998245614035087,
+            "recall@100_queries": 100,
+            "precision@10": 0.205,
+            "precision@10_queries": 100
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_opened_shards": 16.29,
+            "active_shards": 16.29,
+            "bm25_upper_source_bytes": 939673.0,
+            "bm25_upper_sum": 75.96829026814483,
+            "candidate_count": 4976.43,
+            "elapsed_ms": 6.473081709264079,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.6044799890473342,
+            "inactive_opened_shards": 233.25,
+            "missing_exact_count": 0.0,
+            "opened_shards": 249.54,
+            "rerank_rows": 4976.43,
+            "scored_rows": 4976.43,
+            "skipped_shards": 6.46,
+            "topk_threshold": 0.6251855372556023,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 271.21989618097587,
+            "stop_reasons": {
+              "certified_topk": 98,
+              "frontier_exhausted": 2
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 3801,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.0994,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 52,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.975850161223309,
+            "normalized_family_entropy": 0.9965500230319012,
+            "largest_shard_size": 52,
+            "largest_shard_ratio": 0.0104,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 939673,
+            "stored_bound_metadata_bytes_per_doc": 187.9346
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -2909,7 +3734,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 384.0,
-            "traversal_ms": 0.5545800096297171
+            "traversal_ms": 0.5900541186565533
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -2938,7 +3763,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 384.0,
-            "traversal_ms": 0.5401621392229572
+            "traversal_ms": 0.5556862187222578
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -2967,7 +3792,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 384.0,
-            "traversal_ms": 0.5749166499299463
+            "traversal_ms": 0.5641204204584938
           }
         }
       }
@@ -2982,8 +3807,8 @@
       "documents": 5000,
       "queries": 100,
       "corpus_mode": "qrels_window",
-      "load_ms": 1105.9499999973923,
-      "elapsed_ms": 60326.371333008865,
+      "load_ms": 4363.786417001393,
+      "elapsed_ms": 60586.6375839978,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 100,
@@ -3059,7 +3884,7 @@
           "runtime": {
             "bm25_prefix_count": 201.0,
             "candidate_count": 337.28,
-            "elapsed_ms": 3.1574671498674434,
+            "elapsed_ms": 3.7629670299065765,
             "exact_covered": 1.0,
             "expansions": 1.99,
             "final_multiplier": 2.01,
@@ -3098,7 +3923,7 @@
             "active_shards": 17.66,
             "bm25_upper_source_bytes": 7423.0,
             "candidate_count": 2437.15,
-            "elapsed_ms": 0.9363066390505992,
+            "elapsed_ms": 1.1608433198125567,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.894576018298555,
             "inactive_opened_shards": 62.56,
@@ -3132,7 +3957,79 @@
             "largest_shard_ratio": 0.012,
             "requested_shard_count": 256,
             "actual_shard_count": 256,
-            "average_shard_size": 19.53125
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 7519926,
+            "stored_bound_metadata_bytes_per_doc": 1503.9852
+          }
+        },
+        "bm25v_field_term_stored_bound_frontier": {
+          "queries": 100,
+          "present_qrels": {
+            "ndcg@10": 0.28640651709497383,
+            "ndcg@10_queries": 100,
+            "map@100": 0.202268439933529,
+            "map@100_queries": 100,
+            "recall@100": 0.545,
+            "recall@100_queries": 100,
+            "precision@10": 0.153,
+            "precision@10_queries": 100
+          },
+          "full_qrels": {
+            "ndcg@10": 0.28640651709497383,
+            "ndcg@10_queries": 100,
+            "map@100": 0.202268439933529,
+            "map@100_queries": 100,
+            "recall@100": 0.545,
+            "recall@100_queries": 100,
+            "precision@10": 0.153,
+            "precision@10_queries": 100
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_opened_shards": 17.66,
+            "active_shards": 17.66,
+            "bm25_upper_source_bytes": 7519926.0,
+            "bm25_upper_sum": 118.78762744702664,
+            "candidate_count": 4992.75,
+            "elapsed_ms": 7.669735900417436,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.9122856379669543,
+            "inactive_opened_shards": 234.76,
+            "missing_exact_count": 0.0,
+            "opened_shards": 252.42,
+            "rerank_rows": 4992.75,
+            "scored_rows": 4992.75,
+            "skipped_shards": 3.58,
+            "topk_threshold": 0.8981880047431186,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 380.202913391135,
+            "stop_reasons": {
+              "certified_topk": 75,
+              "frontier_exhausted": 25
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 4507,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.0668,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 60,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.976796146875786,
+            "normalized_family_entropy": 0.9966851638393981,
+            "largest_shard_size": 60,
+            "largest_shard_ratio": 0.012,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 7519926,
+            "stored_bound_metadata_bytes_per_doc": 1503.9852
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -3161,7 +4058,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.82,
-            "traversal_ms": 0.5608383710205089
+            "traversal_ms": 0.5767270400247071
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -3190,7 +4087,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.82,
-            "traversal_ms": 0.5935149404103868
+            "traversal_ms": 0.6369287293637171
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -3219,7 +4116,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 383.82,
-            "traversal_ms": 0.6620179502351675
+            "traversal_ms": 0.5653095603338443
           }
         }
       }
@@ -3234,8 +4131,8 @@
       "documents": 5000,
       "queries": 100,
       "corpus_mode": "qrels_window",
-      "load_ms": 42305.587334005395,
-      "elapsed_ms": 103506.418459001,
+      "load_ms": 612.174750000122,
+      "elapsed_ms": 65238.237875004415,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 100,
@@ -3311,7 +4208,7 @@
           "runtime": {
             "bm25_prefix_count": 220.0,
             "candidate_count": 381.23,
-            "elapsed_ms": 3.323895839130273,
+            "elapsed_ms": 3.6663283995585516,
             "exact_covered": 1.0,
             "expansions": 2.1,
             "final_multiplier": 2.2,
@@ -3350,7 +4247,7 @@
             "active_shards": 21.46,
             "bm25_upper_source_bytes": 7213.0,
             "candidate_count": 2507.92,
-            "elapsed_ms": 0.9970433296984993,
+            "elapsed_ms": 1.209341620997293,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.8114430452521448,
             "inactive_opened_shards": 59.24,
@@ -3384,7 +4281,79 @@
             "largest_shard_ratio": 0.0108,
             "requested_shard_count": 256,
             "actual_shard_count": 256,
-            "average_shard_size": 19.53125
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 8779419,
+            "stored_bound_metadata_bytes_per_doc": 1755.8838
+          }
+        },
+        "bm25v_field_term_stored_bound_frontier": {
+          "queries": 100,
+          "present_qrels": {
+            "ndcg@10": 0.7446110706187099,
+            "ndcg@10_queries": 100,
+            "map@100": 0.7096924323378829,
+            "map@100_queries": 100,
+            "recall@100": 0.98,
+            "recall@100_queries": 100,
+            "precision@10": 0.09700000000000002,
+            "precision@10_queries": 100
+          },
+          "full_qrels": {
+            "ndcg@10": 0.7446110706187099,
+            "ndcg@10_queries": 100,
+            "map@100": 0.7096924323378829,
+            "map@100_queries": 100,
+            "recall@100": 0.98,
+            "recall@100_queries": 100,
+            "precision@10": 0.09700000000000002,
+            "precision@10_queries": 100
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_opened_shards": 21.46,
+            "active_shards": 21.46,
+            "bm25_upper_source_bytes": 8779419.0,
+            "bm25_upper_sum": 107.18840497688751,
+            "candidate_count": 4985.83,
+            "elapsed_ms": 8.246882928651758,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.8157572524752561,
+            "inactive_opened_shards": 227.46,
+            "missing_exact_count": 0.0,
+            "opened_shards": 248.92,
+            "rerank_rows": 4985.83,
+            "scored_rows": 4985.83,
+            "skipped_shards": 7.08,
+            "topk_threshold": 0.8139095919058776,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 340.45467659373776,
+            "stop_reasons": {
+              "frontier_exhausted": 13,
+              "certified_topk": 87
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 4669,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.0552,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 54,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.9767463280827835,
+            "normalized_family_entropy": 0.9966780468689691,
+            "largest_shard_size": 54,
+            "largest_shard_ratio": 0.0108,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 8779419,
+            "stored_bound_metadata_bytes_per_doc": 1755.8838
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -3409,11 +4378,11 @@
             "precision@10": 0.09700000000000002,
             "precision@10_queries": 100
           },
-          "overlap_vs_exact_hybrid": 0.9972,
+          "overlap_vs_exact_hybrid": 0.9971,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 384.0,
-            "traversal_ms": 0.5532100301934406
+            "traversal_ms": 0.5455737697775476
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -3442,7 +4411,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 384.0,
-            "traversal_ms": 0.5351841903757304
+            "traversal_ms": 0.5400091993215028
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -3471,7 +4440,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 384.0,
-            "traversal_ms": 0.5298762302845716
+            "traversal_ms": 0.5541316901508253
           }
         }
       }
@@ -3486,8 +4455,8 @@
       "documents": 5000,
       "queries": 50,
       "corpus_mode": "qrels_window",
-      "load_ms": 27808.584209007677,
-      "elapsed_ms": 66238.11283400573,
+      "load_ms": 2273.6030419910094,
+      "elapsed_ms": 42393.06829198904,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 50,
@@ -3563,7 +4532,7 @@
           "runtime": {
             "bm25_prefix_count": 196.0,
             "candidate_count": 319.62,
-            "elapsed_ms": 3.0151298982673325,
+            "elapsed_ms": 3.5609041387215257,
             "exact_covered": 1.0,
             "expansions": 1.94,
             "final_multiplier": 1.96,
@@ -3602,7 +4571,7 @@
             "active_shards": 20.62,
             "bm25_upper_source_bytes": 7526.0,
             "candidate_count": 2331.78,
-            "elapsed_ms": 0.935598281212151,
+            "elapsed_ms": 1.1380924805416726,
             "exact_covered": 1.0,
             "frontier_upper_bound": 1.1144808474003625,
             "inactive_opened_shards": 60.02,
@@ -3636,7 +4605,79 @@
             "largest_shard_ratio": 0.0106,
             "requested_shard_count": 256,
             "actual_shard_count": 256,
-            "average_shard_size": 19.53125
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 7898229,
+            "stored_bound_metadata_bytes_per_doc": 1579.6458
+          }
+        },
+        "bm25v_field_term_stored_bound_frontier": {
+          "queries": 50,
+          "present_qrels": {
+            "ndcg@10": 0.7606863752566495,
+            "ndcg@10_queries": 50,
+            "map@100": 0.48381640427300304,
+            "map@100_queries": 50,
+            "recall@100": 0.4208689909562092,
+            "recall@100_queries": 50,
+            "precision@10": 0.84,
+            "precision@10_queries": 50
+          },
+          "full_qrels": {
+            "ndcg@10": 0.7570949297653472,
+            "ndcg@10_queries": 50,
+            "map@100": 0.45251899705027654,
+            "map@100_queries": 50,
+            "recall@100": 0.12037797146485466,
+            "recall@100_queries": 50,
+            "precision@10": 0.84,
+            "precision@10_queries": 50
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_opened_shards": 20.62,
+            "active_shards": 20.62,
+            "bm25_upper_source_bytes": 7898229.0,
+            "bm25_upper_sum": 183.66198706020322,
+            "candidate_count": 4987.3,
+            "elapsed_ms": 7.908280720002949,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 1.120649160909431,
+            "inactive_opened_shards": 231.4,
+            "missing_exact_count": 0.0,
+            "opened_shards": 252.02,
+            "rerank_rows": 4987.3,
+            "scored_rows": 4987.3,
+            "skipped_shards": 3.98,
+            "topk_threshold": 1.1181343350342008,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 353.019843654704,
+            "stop_reasons": {
+              "frontier_exhausted": 21,
+              "certified_topk": 29
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 4132,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.0882,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 53,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.975244606668152,
+            "normalized_family_entropy": 0.9964635152383075,
+            "largest_shard_size": 53,
+            "largest_shard_ratio": 0.0106,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 7898229,
+            "stored_bound_metadata_bytes_per_doc": 1579.6458
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -3665,7 +4706,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 379.96,
-            "traversal_ms": 0.5100807786220685
+            "traversal_ms": 0.5624008804443292
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -3694,7 +4735,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 379.96,
-            "traversal_ms": 0.4989008200936951
+            "traversal_ms": 0.5460525408852845
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -3723,7 +4764,7 @@
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 379.96,
-            "traversal_ms": 0.5023291002726182
+            "traversal_ms": 0.525381660554558
           }
         }
       }
@@ -3738,8 +4779,8 @@
       "documents": 5000,
       "queries": 49,
       "corpus_mode": "qrels_window",
-      "load_ms": 1318.06995900115,
-      "elapsed_ms": 48783.327375000226,
+      "load_ms": 803.6520419991575,
+      "elapsed_ms": 51823.486291992594,
       "variants": {
         "main_bm25s_lexical": {
           "queries": 49,
@@ -3815,7 +4856,7 @@
           "runtime": {
             "bm25_prefix_count": 216.3265306122449,
             "candidate_count": 355.3469387755102,
-            "elapsed_ms": 3.2335484503739873,
+            "elapsed_ms": 4.0705247143074414,
             "exact_covered": 1.0,
             "expansions": 2.061224489795918,
             "final_multiplier": 2.163265306122449,
@@ -3854,7 +4895,7 @@
             "active_shards": 13.285714285714286,
             "bm25_upper_source_bytes": 7373.0,
             "candidate_count": 1432.0816326530612,
-            "elapsed_ms": 0.8400926732919084,
+            "elapsed_ms": 1.0648648182110747,
             "exact_covered": 1.0,
             "frontier_upper_bound": 0.6833900683932327,
             "inactive_opened_shards": 44.93877551020408,
@@ -3888,7 +4929,79 @@
             "largest_shard_ratio": 0.0098,
             "requested_shard_count": 256,
             "actual_shard_count": 256,
-            "average_shard_size": 19.53125
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 9554176,
+            "stored_bound_metadata_bytes_per_doc": 1910.8352
+          }
+        },
+        "bm25v_field_term_stored_bound_frontier": {
+          "queries": 49,
+          "present_qrels": {
+            "ndcg@10": 0.8564038531327646,
+            "ndcg@10_queries": 49,
+            "map@100": 0.8446054047004078,
+            "map@100_queries": 49,
+            "recall@100": 0.9690304751955306,
+            "recall@100_queries": 49,
+            "precision@10": 0.8918367346938776,
+            "precision@10_queries": 49
+          },
+          "full_qrels": {
+            "ndcg@10": 0.8564038531327646,
+            "ndcg@10_queries": 49,
+            "map@100": 0.8446054047004078,
+            "map@100_queries": 49,
+            "recall@100": 0.9690304751955306,
+            "recall@100_queries": 49,
+            "precision@10": 0.8918367346938776,
+            "precision@10_queries": 49
+          },
+          "overlap_vs_exact_hybrid": 1.0,
+          "runtime": {
+            "active_opened_shards": 13.285714285714286,
+            "active_shards": 13.285714285714286,
+            "bm25_upper_source_bytes": 9554176.0,
+            "bm25_upper_sum": 62.02857948343257,
+            "candidate_count": 4982.469387755102,
+            "elapsed_ms": 7.596542449651419,
+            "exact_covered": 1.0,
+            "frontier_upper_bound": 0.9261883798017316,
+            "inactive_opened_shards": 240.59183673469389,
+            "missing_exact_count": 0.0,
+            "opened_shards": 253.87755102040816,
+            "rerank_rows": 4982.469387755102,
+            "scored_rows": 4982.469387755102,
+            "skipped_shards": 2.122448979591837,
+            "topk_threshold": 0.6861087451444238,
+            "upper_bound_rows": 0.0,
+            "vector_bound_work": 256.0,
+            "vector_upper_sum": 310.4639272119516,
+            "stop_reasons": {
+              "frontier_exhausted": 41,
+              "certified_topk": 8
+            }
+          },
+          "shard_directory": {
+            "selection_reason": "adaptive_sqrt_residual_family_size",
+            "effective_term_family_buckets": 128,
+            "kept_explicit_labels": 128,
+            "unique_candidate_labels": 2099,
+            "active_documents": 5000,
+            "total_shard_memberships": 5000,
+            "membership_duplication_ratio": 1.0,
+            "explicit_membership_ratio": 0.2492,
+            "family_bucket_count_used": 128,
+            "largest_family_bucket_size": 49,
+            "target_max_family_bucket_size": 70,
+            "family_entropy": 6.933617919579897,
+            "normalized_family_entropy": 0.9905168456542709,
+            "largest_shard_size": 49,
+            "largest_shard_ratio": 0.0098,
+            "requested_shard_count": 256,
+            "actual_shard_count": 256,
+            "average_shard_size": 19.53125,
+            "stored_bound_metadata_bytes": 9554176,
+            "stored_bound_metadata_bytes_per_doc": 1910.8352
           }
         },
         "bm25v_integrated_tail_0.00": {
@@ -3913,11 +5026,11 @@
             "precision@10": 0.8918367346938776,
             "precision@10_queries": 49
           },
-          "overlap_vs_exact_hybrid": 0.9987755102040816,
+          "overlap_vs_exact_hybrid": 0.9985714285714286,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 380.40816326530614,
-            "traversal_ms": 0.7915908571128373
+            "traversal_ms": 0.5913529582487952
           }
         },
         "bm25v_integrated_tail_0.10": {
@@ -3942,11 +5055,11 @@
             "precision@10": 0.8918367346938776,
             "precision@10_queries": 49
           },
-          "overlap_vs_exact_hybrid": 0.9987755102040816,
+          "overlap_vs_exact_hybrid": 0.9985714285714286,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 380.40816326530614,
-            "traversal_ms": 9.737567224763144
+            "traversal_ms": 0.6164157943092097
           }
         },
         "bm25v_integrated_tail_0.20": {
@@ -3971,11 +5084,11 @@
             "precision@10": 0.8918367346938776,
             "precision@10_queries": 49
           },
-          "overlap_vs_exact_hybrid": 0.9987755102040816,
+          "overlap_vs_exact_hybrid": 0.9985714285714286,
           "runtime": {
             "candidate_count": 500.0,
             "entry_count": 380.40816326530614,
-            "traversal_ms": 3.517508489847164
+            "traversal_ms": 0.5417296532850371
           }
         }
       }

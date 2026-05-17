@@ -63,6 +63,11 @@ class FieldTermShard:
     label: str
     doc_ids: tuple[int, ...]
     kind: str
+    title_term_upper: dict[str, float]
+    body_term_upper: dict[str, float]
+    vector_centroid: tuple[float, ...]
+    vector_radius: float
+    metadata_bytes: int
 
 
 @dataclass(frozen=True)
@@ -704,6 +709,145 @@ def rank_source_union_exact(
     }
 
 
+def shard_term_upper_maps(
+    docs: list[oracle.Document],
+    stats: oracle.Bm25Stats,
+) -> tuple[dict[str, float], dict[str, float]]:
+    title_upper: dict[str, float] = {}
+    body_upper: dict[str, float] = {}
+    for doc in docs:
+        oracle.update_term_upper(
+            title_upper,
+            doc.title_tokens,
+            stats.fields['title'],
+            stats.num_docs,
+        )
+        oracle.update_term_upper(
+            body_upper,
+            doc.body_tokens,
+            stats.fields['body'],
+            stats.num_docs,
+        )
+    return title_upper, body_upper
+
+
+def shard_vector_bound(
+    context: deep.DatasetContext,
+    docs: list[oracle.Document],
+) -> tuple[tuple[float, ...], float]:
+    if not docs:
+        return (), 0.0
+    rows = np.asarray(
+        [
+            context.vectors[context.doc_index_by_id[doc.doc_id]]
+            for doc in docs
+        ],
+        dtype=np.float32,
+    )
+    centroid = rows.mean(axis=0)
+    deltas = rows - centroid
+    distances = np.sqrt(np.einsum('ij,ij->i', deltas, deltas))
+    radius = float(distances.max()) if distances.size else 0.0
+    return tuple(float(value) for value in centroid), radius
+
+
+def shard_metadata_bytes(
+    label: str,
+    title_upper: dict[str, float],
+    body_upper: dict[str, float],
+    vector_centroid: tuple[float, ...],
+) -> int:
+    label_bytes = len(label.encode('utf-8'))
+    term_bytes = sum(
+        16 + len(term.encode('utf-8'))
+        for term in title_upper
+    )
+    term_bytes += sum(
+        16 + len(term.encode('utf-8'))
+        for term in body_upper
+    )
+    vector_bytes = 8 + (4 * len(vector_centroid))
+    return 32 + label_bytes + term_bytes + vector_bytes
+
+
+def validate_upper_map(
+    upper_map: dict[str, float],
+    section_name: str,
+) -> None:
+    for term, upper in upper_map.items():
+        if not term:
+            raise ValueError(f'invalid {section_name}: empty term')
+        if not math.isfinite(upper) or upper < 0.0:
+            raise ValueError(
+                f'invalid {section_name}: bad upper for {term!r}'
+            )
+
+
+def validate_field_term_shard_directory(
+    directory: FieldTermShardDirectory,
+    context: deep.DatasetContext,
+) -> None:
+    """Validate generation-owned field/term stored-bound metadata.
+
+    This mirrors the parser hardening requirement before the metadata moves
+    into PostgreSQL-owned sections: allocator records must be disjoint and
+    complete, upper sections must be finite, and directory counters must match
+    concrete shard records.
+    """
+    if directory.metadata.get('actual_shard_count') != len(directory.shards):
+        raise ValueError('inconsistent allocator metadata: shard count')
+
+    known_doc_ids = {doc.doc_id for doc in context.docs}
+    vector_dim = int(context.vectors.shape[1]) if context.vectors.ndim == 2 else 0
+    seen_doc_ids: set[int] = set()
+    metadata_bytes = 0
+    largest_shard = 0
+
+    for ordinal, shard in enumerate(directory.shards):
+        if shard.shard_id != ordinal:
+            raise ValueError('inconsistent allocator metadata: shard id order')
+        if directory.labels_by_shard.get(shard.label) != shard.shard_id:
+            raise ValueError('inconsistent allocator metadata: label map')
+        if shard.kind not in {'explicit', 'family', 'single'}:
+            raise ValueError('inconsistent allocator metadata: shard kind')
+        if not shard.doc_ids:
+            raise ValueError('invalid shard range: empty shard')
+
+        for doc_id in shard.doc_ids:
+            if doc_id not in known_doc_ids:
+                raise ValueError('invalid shard range: unknown document')
+            if doc_id in seen_doc_ids:
+                raise ValueError('inconsistent allocator metadata: duplicate')
+            seen_doc_ids.add(doc_id)
+
+        validate_upper_map(shard.title_term_upper, 'title upper section')
+        validate_upper_map(shard.body_term_upper, 'body upper section')
+
+        if len(shard.vector_centroid) != vector_dim:
+            raise ValueError('invalid upper section: centroid dimension')
+        if not math.isfinite(shard.vector_radius) or shard.vector_radius < 0.0:
+            raise ValueError('invalid upper section: vector radius')
+
+        expected_bytes = shard_metadata_bytes(
+            shard.label,
+            shard.title_term_upper,
+            shard.body_term_upper,
+            shard.vector_centroid,
+        )
+        if shard.metadata_bytes != expected_bytes:
+            raise ValueError('invalid upper section: metadata byte size')
+
+        metadata_bytes += shard.metadata_bytes
+        largest_shard = max(largest_shard, len(shard.doc_ids))
+
+    if seen_doc_ids != known_doc_ids:
+        raise ValueError('inconsistent allocator metadata: missing document')
+    if directory.metadata.get('stored_bound_metadata_bytes') != metadata_bytes:
+        raise ValueError('invalid upper section: directory byte size')
+    if directory.metadata.get('largest_shard_size') != largest_shard:
+        raise ValueError('inconsistent allocator metadata: largest shard')
+
+
 def build_field_term_shard_directory(
     context: deep.DatasetContext,
     shard_count: int,
@@ -727,28 +871,47 @@ def build_field_term_shard_directory(
         kind = 'family' if label.startswith('__family_') else 'explicit'
         if label == 'all':
             kind = 'single'
+        title_upper, body_upper = shard_term_upper_maps(docs, context.stats)
+        vector_centroid, vector_radius = shard_vector_bound(context, docs)
         shard = FieldTermShard(
             shard_id=shard_id,
             label=label,
             doc_ids=doc_ids,
             kind=kind,
+            title_term_upper=title_upper,
+            body_term_upper=body_upper,
+            vector_centroid=vector_centroid,
+            vector_radius=vector_radius,
+            metadata_bytes=shard_metadata_bytes(
+                label,
+                title_upper,
+                body_upper,
+                vector_centroid,
+            ),
         )
         shards.append(shard)
         labels_by_shard[label] = shard_id
 
     shard_sizes = [len(shard.doc_ids) for shard in shards]
+    metadata_bytes = sum(shard.metadata_bytes for shard in shards)
     metadata = {
         **metadata,
         'requested_shard_count': shard_count,
         'actual_shard_count': len(shards),
         'largest_shard_size': max(shard_sizes, default=0),
         'average_shard_size': average([float(size) for size in shard_sizes]),
+        'stored_bound_metadata_bytes': metadata_bytes,
+        'stored_bound_metadata_bytes_per_doc': (
+            metadata_bytes / float(max(len(context.docs), 1))
+        ),
     }
-    return FieldTermShardDirectory(
+    directory = FieldTermShardDirectory(
         shards=tuple(shards),
         labels_by_shard=labels_by_shard,
         metadata=metadata,
     )
+    validate_field_term_shard_directory(directory, context)
+    return directory
 
 
 def query_field_term_frontier_labels(
@@ -765,6 +928,77 @@ def query_field_term_frontier_labels(
             labels.add(label)
             labels.add(hybrid.stable_family_label(label, family_buckets))
     return labels
+
+
+def raw_ranges_from_hits(
+    hits_by_doc_id: dict[int, oracle.Hit],
+) -> tuple[tuple[float, float] | None, tuple[float, float] | None]:
+    bm25_range: tuple[float, float] | None = None
+    vector_range: tuple[float, float] | None = None
+    for hit in hits_by_doc_id.values():
+        bm25_range = oracle.update_range(bm25_range, hit.bm25_score)
+        vector_range = oracle.update_range(vector_range, hit.vector_score)
+    return bm25_range, vector_range
+
+
+def shard_bm25_upper(
+    shard: FieldTermShard,
+    query: oracle.QuerySpec,
+) -> float:
+    title_upper = sum(
+        shard.title_term_upper.get(token, 0.0)
+        for token in query.query_tokens
+    )
+    body_upper = sum(
+        shard.body_term_upper.get(token, 0.0)
+        for token in query.query_tokens
+    )
+    return query.title_weight * title_upper + query.body_weight * body_upper
+
+
+def shard_vector_upper(
+    shard: FieldTermShard,
+    query: oracle.QuerySpec,
+) -> float:
+    if not shard.vector_centroid or not query.query_vector:
+        return 0.0
+    query_vector = np.asarray(query.query_vector, dtype=np.float32)
+    query_norm = float(np.linalg.norm(query_vector))
+    if query_norm <= 0.0:
+        return 0.0
+    unit_query = query_vector / query_norm
+    centroid = np.asarray(shard.vector_centroid, dtype=np.float32)
+    centroid_score = float(np.dot(unit_query, centroid))
+    return min(1.0, centroid_score + shard.vector_radius)
+
+
+def shard_stored_fused_upper(
+    shard: FieldTermShard,
+    query: oracle.QuerySpec,
+    bm25_range: tuple[float, float] | None,
+    vector_range: tuple[float, float] | None,
+) -> tuple[float, float, float]:
+    bm25_upper = 0.0
+    if oracle.has_lexical_component(query):
+        bm25_upper = oracle.normalize_range_value(
+            shard_bm25_upper(shard, query),
+            bm25_range,
+            higher_is_better=True,
+        )
+    vector_upper = 0.0
+    if oracle.has_vector_component(query):
+        vector_upper = oracle.normalize_range_value(
+            shard_vector_upper(shard, query),
+            vector_range,
+            higher_is_better=oracle.vector_metric_higher_is_better(
+                oracle.DEFAULT_VECTOR_METRIC,
+            ),
+        )
+    return (
+        query.bm25_weight * bm25_upper,
+        query.vector_weight * vector_upper,
+        query.bm25_weight * bm25_upper + query.vector_weight * vector_upper,
+    )
 
 
 def rank_field_term_fused_frontier(
@@ -872,6 +1106,131 @@ def rank_field_term_fused_frontier(
         'vector_bound_work': upper_bound_rows,
         'upper_bound_rows': upper_bound_rows,
         'elapsed_ms': elapsed_ms,
+        'exact_covered': not missing_exact_ids,
+        'missing_exact_count': len(missing_exact_ids),
+        'stop_reason': stop_reason,
+    }
+
+
+def rank_field_term_stored_bound_frontier(
+    directory: FieldTermShardDirectory,
+    query: oracle.QuerySpec,
+    hits_by_doc_id: dict[int, oracle.Hit],
+    exact_hybrid_ids: list[int],
+    args: argparse.Namespace,
+) -> tuple[list[int], dict[str, Any]]:
+    """Stored-bound frontier over disjoint field/term-family shards.
+
+    Unlike rank_field_term_fused_frontier(), this path does not use per-row
+    exact fused scores to compute shard upper bounds. Upper metadata is
+    generation-owned: per-shard BM25 term upper maps plus a centroid/radius
+    vector bound. Rows are exact-scored only after a shard is opened.
+    """
+    started = time.perf_counter()
+    bm25_range, vector_range = raw_ranges_from_hits(hits_by_doc_id)
+    active_labels = query_field_term_frontier_labels(query, directory)
+    frontier: list[tuple[float, int, int, FieldTermShard, float, float]] = []
+    active_shards = 0
+    metadata_bytes = 0
+    bound_shards = 0
+    for shard in directory.shards:
+        if not shard.doc_ids:
+            continue
+        bm25_upper, vector_upper, fused_upper = shard_stored_fused_upper(
+            shard,
+            query,
+            bm25_range,
+            vector_range,
+        )
+        is_active = shard.label in active_labels
+        if is_active:
+            active_shards += 1
+        metadata_bytes += shard.metadata_bytes
+        bound_shards += 1
+        frontier.append((
+            -fused_upper,
+            0 if is_active else 1,
+            shard.shard_id,
+            shard,
+            bm25_upper,
+            vector_upper,
+        ))
+    heapq.heapify(frontier)
+
+    top_heap: list[tuple[float, int, int]] = []
+    opened_shards = 0
+    active_opened_shards = 0
+    inactive_opened_shards = 0
+    scored_rows = 0
+    skipped_by_certification = 0
+    frontier_upper_bound = None
+    topk_threshold = None
+    stop_reason = 'frontier_exhausted'
+    bm25_upper_sum = 0.0
+    vector_upper_sum = 0.0
+
+    while frontier:
+        (
+            negative_upper,
+            active_rank,
+            _shard_id,
+            shard,
+            bm25_upper,
+            vector_upper,
+        ) = frontier[0]
+        shard_upper = -negative_upper
+        if len(top_heap) >= args.top_k:
+            topk_threshold = top_heap[0][0]
+            if shard_upper < topk_threshold:
+                frontier_upper_bound = shard_upper
+                skipped_by_certification = len(frontier)
+                stop_reason = 'certified_topk'
+                break
+
+        heapq.heappop(frontier)
+        opened_shards += 1
+        bm25_upper_sum += bm25_upper
+        vector_upper_sum += vector_upper
+        if active_rank == 0:
+            active_opened_shards += 1
+        else:
+            inactive_opened_shards += 1
+
+        for doc_id in shard.doc_ids:
+            hit = hits_by_doc_id.get(doc_id)
+            if hit is None:
+                continue
+            scored_rows += 1
+            item = (hit.score, -hit.doc_id, hit.doc_id)
+            if len(top_heap) < args.top_k:
+                heapq.heappush(top_heap, item)
+            elif item > top_heap[0]:
+                heapq.heapreplace(top_heap, item)
+
+    ranked = sorted(top_heap, key=lambda item: (-item[0], -item[1]))
+    returned_ids = [doc_id for _score, _negative_doc_id, doc_id in ranked]
+    missing_exact_ids = sorted(set(exact_hybrid_ids) - set(returned_ids))
+    elapsed_ms = (time.perf_counter() - started) * 1000.0
+    return returned_ids, {
+        'candidate_count': scored_rows,
+        'scored_rows': scored_rows,
+        'rerank_rows': scored_rows,
+        'opened_shards': opened_shards,
+        'skipped_shards': max(
+            len(directory.shards) - opened_shards,
+            skipped_by_certification,
+        ),
+        'active_shards': active_shards,
+        'active_opened_shards': active_opened_shards,
+        'inactive_opened_shards': inactive_opened_shards,
+        'frontier_upper_bound': frontier_upper_bound,
+        'topk_threshold': topk_threshold,
+        'bm25_upper_source_bytes': metadata_bytes,
+        'vector_bound_work': bound_shards,
+        'upper_bound_rows': 0,
+        'elapsed_ms': elapsed_ms,
+        'bm25_upper_sum': bm25_upper_sum,
+        'vector_upper_sum': vector_upper_sum,
         'exact_covered': not missing_exact_ids,
         'missing_exact_count': len(missing_exact_ids),
         'stop_reason': stop_reason,
@@ -997,6 +1356,27 @@ def evaluate_context(
             field_term_ids,
             exact_hybrid_ids,
         )
+        stored_bound_ids, stored_bound_runtime = (
+            rank_field_term_stored_bound_frontier(
+                field_term_directory,
+                query,
+                hits_by_doc_id,
+                exact_hybrid_ids,
+                args,
+            )
+        )
+        runtime_rows.setdefault(
+            'bm25v_field_term_stored_bound_frontier',
+            [],
+        ).append(stored_bound_runtime)
+        add_variant_metrics(
+            rows,
+            'bm25v_field_term_stored_bound_frontier',
+            context,
+            query,
+            stored_bound_ids,
+            exact_hybrid_ids,
+        )
         for tail_ratio, segment in tail_segments.items():
             variant = f'bm25v_integrated_tail_{tail_ratio:.2f}'
             ranked, runtime = rank_tail_variant(
@@ -1023,6 +1403,10 @@ def evaluate_context(
         variants[variant]['runtime'] = summarize_runtime(items)
     variants.setdefault('bm25v_field_term_frontier', {})
     variants['bm25v_field_term_frontier']['shard_directory'] = (
+        field_term_directory.metadata
+    )
+    variants.setdefault('bm25v_field_term_stored_bound_frontier', {})
+    variants['bm25v_field_term_stored_bound_frontier']['shard_directory'] = (
         field_term_directory.metadata
     )
     return variants
