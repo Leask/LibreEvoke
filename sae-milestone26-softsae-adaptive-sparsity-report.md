@@ -36,10 +36,10 @@ The training conclusion remains:
 ```text
 freeze 12288/16384 direct text-student loss tuning
 do not claim dense-removal readiness
-move the mainline back to read-only engineering
+move to M27 exploration closure before engineering
 ```
 
-The active engineering direction remains:
+The active physical-engine direction remains:
 
 ```text
 BM25 token atoms
@@ -49,10 +49,10 @@ BM25 token atoms
   -> exact doc-row rerank
 ```
 
-The next implementation target is still M21 runtime-query evidence-atom SQL:
-accept external query atom ids and weights, preserve Python/C/PostgreSQL
-parity, and keep the SQL surface experimental. `EATMH001/EATMH002` is the
-mainline source-blind payload family; `UBMXM001` remains a source-aware
+M21 runtime-query evidence-atom SQL has passed as the evaluation harness:
+external query atom ids and weights, Python/C/PostgreSQL parity, and an
+experimental read-only SQL surface. `EATMH001/EATMH002` is the source-blind
+payload family for M27 cost measurement; `UBMXM001` remains a source-aware
 embedded-query research/control payload.
 
 ## Paper Summary
@@ -252,16 +252,18 @@ rerank_terms
 budget_source
 ```
 
-This keeps the engineering path compatible with adaptive capacity if M26a/M26b
-work.
+This keeps the evaluation harness compatible with adaptive capacity if
+M26a/M26b work.
 
 ## Updated Direction
 
-The immediate mainline remains engineering:
+The immediate mainline is M27 exploration closure:
 
 ```text
-M21 runtime-query evidence-atom SQL
-M20 real-corpus efficiency artifacts
+text-to-atoms final push
+SoftSAE learned selector
+M22 concept-vocabulary closure
+M21 runtime-query evidence-atom SQL as evaluation harness
 M20b qrels/proxy-qrels for quality validation
 ```
 
@@ -313,11 +315,12 @@ MRR@20, -0.0223 NDCG@10, and -0.0472 MAP@100. It does reduce postings by
 about 36.6%, candidates by about 33.0%, and rerank terms by about 51.9%, so
 the idea remains useful as a learned policy target.
 
-The cleaner near-term engineering profile is `fixed_q64_d96_h12`: it preserves
+The cleaner near-term evaluation profile is `fixed_q64_d96_h12`: it preserves
 more quality than the current adaptive policies while still cutting postings,
-candidates, and rerank terms substantially. The next M26 work should therefore
-not be expensive adaptive-k SAE training. It should first improve the budget
-selector by learning when to choose between fixed low/medium/high profiles.
+candidates, and rerank terms substantially. The next M26 work inside M27 should
+therefore not be expensive adaptive-k SAE training. It should first improve the
+budget selector by learning when to choose between fixed low/medium/high
+profiles.
 
 ## Bottom Line
 
@@ -331,6 +334,6 @@ coverage while reducing posting fanout and rerank cost?
 
 That question is directly aligned with the unified sparse index goal and should
 continue as a side track, but the full15 simulation says the first adaptive
-heuristics are not yet better than fixed profiles. M21 read-only
-runtime-query SQL is therefore the mainline, while M26 should focus on a
-learned budget selector before any new adaptive-k SAE training.
+heuristics are not yet better than fixed profiles. M27 is therefore the
+mainline, while M26 should focus on a learned budget selector before any new
+adaptive-k SAE training.

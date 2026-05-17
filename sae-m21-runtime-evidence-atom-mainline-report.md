@@ -25,7 +25,8 @@ psql_bm25s_evidence_atom_query_by_id(
 ```
 
 `UBMXM001` remains useful as a source-aware embedded-query research/control
-payload, but it is not the mainline API for the next engineering phase.
+payload, but it is not the M27 evaluation harness and must not define the
+product API.
 
 ## Implemented Harness
 
@@ -164,8 +165,9 @@ efficiency-only:
 quality_claim_allowed = false
 ```
 
-The next M20 work is scale-up and representative query-shape preparation, not
-a new ranking claim.
+The next M20 work is gated by M27. Real-corpus scale-up should wait until the
+model lineage is chosen; until qrels or defensible proxy-qrels exist, it must
+remain efficiency-only.
 
 The first M20 pilot is now complete:
 
@@ -227,13 +229,13 @@ adaptive budget is not promoted yet
 The best initial adaptive heuristic, `adaptive_fanout`, cuts postings and
 rerank terms, but loses too much quality versus `fixed_q96_d128_h16`. The
 medium fixed profile `fixed_q64_d96_h12` is currently the cleaner low-cost
-reference. M26 should continue as a learned-selector side track and should not
-block M21 engineering.
+reference. M26 should continue as a learned-selector track inside M27 and
+should not trigger product engineering by itself.
 
 ## Remaining Optional Command
 
 Full M26 fixed sweep, expected to be more expensive and not required for the
-current M21 promotion:
+current M27 closure plan:
 
 ```bash
 PYTHONPATH=scripts python3 \

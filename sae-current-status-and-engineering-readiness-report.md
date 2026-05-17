@@ -5,19 +5,22 @@ Last updated: 2026-05-17
 
 ## Executive Decision
 
-The project has enough evidence to start the next product-shaped engineering
-stage, but only as a read-only experimental path.
+The project has enough engineering evidence to keep a product-shaped
+read-only evaluation harness, but the product model is not closed. The next
+phase is M27 exploration closure, not SQL/API productization.
 
 Allowed now:
 
 - M18: use the implemented `EATMH002` compact top-128 doc-row payload as the
-  first compact read-only engineering candidate.
+  first compact read-only evaluation candidate.
 - M19: use the implemented standalone C and PostgreSQL read-only by-id paths
   for deterministic EATMH001/EATMH002 parity testing.
 - M20: use the implemented efficiency-only matrix runner for latency, fanout,
   payload size, memory, cache behavior, and diagnostics.
 - M21: use the implemented runtime-query evidence-atom SQL path as the
-  read-only engineering mainline after full15 Python/C/PostgreSQL parity.
+-  read-only evaluation harness after full15 Python/C/PostgreSQL parity.
+- M27: finish text-to-atoms, SoftSAE, and concept-vocabulary closure before
+  resuming product engineering.
 
 Not allowed yet:
 
@@ -33,13 +36,14 @@ Latest milestone snapshot:
 sae-milestone26-softsae-adaptive-sparsity-report.md
 sae-m21-runtime-evidence-atom-mainline-report.md
 sae-m20-real-corpus-pilot-report.md
+sae-m27-exploration-closure-plan.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
-direction from `arXiv:2605.06610`: adaptive sparse capacity. The mainline
-remains read-only engineering; the new model-side question is whether
-per-query and per-document active atom budgets can replace fixed doc/query
-clipping knobs while preserving retrieval quality and reducing fanout.
+direction from `arXiv:2605.06610`: adaptive sparse capacity. M27 now becomes
+the mainline planning frame. The model-side question is whether direct
+text-to-atoms, adaptive sparse capacity, or concept-vocabulary training can
+close the remaining teacher gap before engineering resumes.
 
 The current technical direction is no longer generic late fusion. It is a
 single source-blind sparse evidence-atom engine:
@@ -398,18 +402,19 @@ read-only engineering prototype plus real workload efficiency validation.
 | M18 EATMH002 payload | Implemented, passed | Compact top-128 doc-row payload is the current candidate |
 | M19 C/PG compact parity | Implemented, passed | C reader and PostgreSQL by-id smoke accept EATMH002 |
 | M20 efficiency runner | Implemented, benchmark pass | Measure efficiency only, no quality claim |
-| M20 real workload corpus run | 5k-doc pilot passed | Scale after choosing 256 vs 768 embedding lineage |
+| M20 real workload corpus run | 5k-doc pilot passed | Scale after M27 chooses model lineage |
 | M20b real workload quality matrix | Future | Build qrels/proxy-qrels before product quality claims |
-| M21 read-only SQL model draft | Full15 parity passed | `EATMH001/EATMH002` runtime query by-id SQL is the mainline; promote EATMH002/head16_doc128 for read-only engineering |
-| M22 SAE-SPLADE concept vocabulary | Open | Use concept-vocabulary training and QD-FLOPs-style gates to evaluate the next model path |
-| M26 adaptive sparse capacity | Full15 simulation completed | First heuristics are cost-positive but not quality-promotable; keep as learned-selector side track |
+| M21 read-only SQL model draft | Full15 parity passed | `EATMH001/EATMH002` runtime query by-id SQL is the evaluation harness |
+| M22 SAE-SPLADE concept vocabulary | Open final push | Run paper-aligned concept-vocabulary closure |
+| M26 adaptive sparse capacity | Full15 simulation completed | Run learned-selector closure; park if it cannot preserve quality |
+| M27 exploration closure | New canonical next phase | Close model tracks before product engineering |
 
 ## Bottom Line
 
-Start the next engineering stage now, but label it correctly:
+Do not start the next product engineering stage yet. The correct label is:
 
 ```text
-experimental read-only BM25+SAE evidence-atom engine
+engineering feasible, product model not closed
 ```
 
 Do not present it as:
@@ -418,9 +423,9 @@ Do not present it as:
 production replacement for dense retrieval
 ```
 
-The current evidence supports building the product-shaped engine to measure
-real efficiency. It does not yet support making final product quality claims on
-our target workloads.
+The current evidence supports using the product-shaped engine as an evaluation
+harness. It does not yet support making final product quality claims or
+removing query-time dense embedding dependency.
 
 ## M18-M20 Engineering Update
 
@@ -485,7 +490,7 @@ preferred payload shape: mean C reader latency was `0.2503 ms` versus
 ## M21-M22 Planning Update
 
 The `EATMH001/EATMH002` evidence-atom payload family is the runtime-query
-mainline:
+evaluation harness:
 
 ```text
 psql_bm25s_evidence_atom_query
@@ -493,10 +498,9 @@ psql_bm25s_evidence_atom_query_by_id
 ```
 
 This is the product-shaped read-only SQL contract because callers pass runtime
-`query_atoms[]` and `query_weights[]` from an external encoder. The remaining
-M21 work is not defining the function shape; it is running the same payload
-and query atoms through Python, standalone C, and PostgreSQL by-id execution
-over full15 artifacts.
+`query_atoms[]` and `query_weights[]` from an external encoder. It is useful
+for M27 because it can measure the physical cost of candidate atoms, but it is
+not a product API freeze.
 
 `UBMXM001` also has a first PostgreSQL read-only surface:
 
@@ -507,7 +511,7 @@ psql_bm25s_unified_payload_query_by_id
 ```
 
 This remains valuable as a source-aware embedded-query research/control path,
-but it is no longer the M21 mainline API.
+but it is not the product API.
 
 The M21 runtime evidence-atom parity harness is now implemented:
 
@@ -529,7 +533,8 @@ Full15 M21 result:
 This is the strongest engineering evidence so far: the product-shaped
 runtime-query SQL accepts external query atom ids and weights, preserves exact
 Python/C/PostgreSQL parity, and gives sub-millisecond cached by-id latency on
-the benchmark payloads.
+the benchmark payloads. M27 uses this as a physical-cost guardrail while the
+model-side closure remains unresolved.
 
 The next model-side planning milestone is:
 
@@ -549,8 +554,8 @@ vocabulary of a learned sparse retriever. The key operational changes are:
 - add multilingual/synonymy/polysemy diagnostics for policy and RAG workloads.
 
 This does not change the productization gate: no dense-removal claim, no stable
-API freeze, and no mutable access method until runtime-query SQL and model-side
-quality/cost evidence are both stronger.
+API freeze, and no mutable access method until M27 closes the model-side
+quality/cost evidence.
 
 ## M26 SoftSAE Update
 
@@ -570,8 +575,8 @@ The actionable absorption path is:
 - keep Soft Top-K out of PostgreSQL query execution and export hard sparse
   atoms at inference.
 
-This is a side track, not a blocker. M21 runtime-query evidence-atom SQL
-remains the next engineering milestone.
+This is a side track inside M27, not an engineering blocker. M21 runtime-query
+evidence-atom SQL remains the evaluation harness.
 
 The initial simulation runner is now implemented:
 
@@ -591,3 +596,36 @@ adaptive heuristics:
 `adaptive_fanout` proves there is cost headroom, but the quality loss is too
 large for promotion. The next M26 step should be a learned selector over fixed
 low/medium/high profiles, not adaptive-k SAE training.
+
+## M27 Exploration Closure Update
+
+The new closure plan is:
+
+```text
+sae-m27-exploration-closure-plan.md
+```
+
+M27 supersedes the previous "start engineering next" framing. The remaining
+product blocker is model-side: the direct text-to-atoms student is close to
+the Snowflake-derived teacher on Recall@100 but still behind on MRR/NDCG/MAP.
+
+Current closure gap:
+
+| Metric | Gap |
+| --- | ---: |
+| Recall@100 | -0.0131 |
+| MRR@20 | -0.0171 |
+| NDCG@10 | -0.0305 |
+| MAP@100 | -0.0360 |
+
+M27 tracks:
+
+| Track | Status | Decision rule |
+| --- | --- | --- |
+| Text-to-atoms | `open-final-push` | close teacher gap or record dense-removal not ready |
+| SoftSAE selector | `open-final-push` | preserve fixed-high quality while lowering postings or park |
+| Concept vocabulary | `open-final-push` | beat current student or improve cost frontier, otherwise park |
+| EATMH/M21 | `promoted-harness` | keep for parity and physical-cost measurement only |
+
+Read-only engineering can resume only after M27 records an explicit exit
+decision.

@@ -10,6 +10,7 @@ sae-current-status-and-engineering-readiness-report.md
 sae-milestone26-softsae-adaptive-sparsity-report.md
 sae-m21-runtime-evidence-atom-mainline-report.md
 sae-m20-real-corpus-pilot-report.md
+sae-m27-exploration-closure-plan.md
 ```
 
 That report consolidates the prior phase documents into the current readiness
@@ -18,8 +19,10 @@ best entry point for the latest direction, gates, metrics, and remaining risk.
 
 ## Current Position
 
-The exploration has converged enough to narrow the next phase, but not enough
-to productize the SQL/API or mutable index yet.
+The physical engine exploration has converged enough to provide a strong
+read-only evaluation harness, but the model-side product target is not closed
+yet. The next phase is therefore M27 exploration closure, not SQL/API
+productization.
 
 The winning abstraction remains:
 
@@ -57,9 +60,9 @@ rerank terms = 84,820.7950
 
 The older five-dataset `h16_qb0_weight` and `h16_qball_doc128` rows remain
 historical checkpoints, but M21 now gives the stronger full15 parity evidence.
-The next stage should promote `EATMH002/head16_doc128` as the read-only
-engineering path while keeping real-workload quality claims blocked on qrels or
-defensible proxy-qrels.
+`EATMH002/head16_doc128` is the current physical-cost guardrail and read-only
+evaluation harness. It is not a productization approval until M27 closes the
+text-to-atoms model gap.
 
 ## Decisions
 
@@ -72,9 +75,9 @@ defensible proxy-qrels.
   final scoring.
 - Keep the PostgreSQL generation path read-only for now.
 
-### Promote
+### Promote As Harness
 
-- Promote top-128 compact doc-row rerank to the next engineering candidate.
+- Promote top-128 compact doc-row rerank to the evaluation harness.
 - Promote trace metrics to first-class gates:
 
 ```text
@@ -93,6 +96,19 @@ PG cached by-id latency
 - Stop stable product API or mutable index design until real workload quality
   validation exists. Read-only engineering prototypes can continue behind an
   experimental contract.
+- Stop treating M21 runtime SQL as the next productization step. It remains
+  available only as the M27 physical-cost and parity harness.
+
+### M27 Closure Gate
+
+- Finish the text-to-atoms final push before claiming query-time dense
+  embedding removal.
+- Finish SoftSAE learned-selector closure before investing in adaptive-k SAE
+  training.
+- Finish M22 concept-vocabulary closure before parking or promoting that model
+  family.
+- Do not resume product engineering unless M27 reaches the product-research
+  pass gate or explicitly records a weaker teacher-only harness decision.
 
 ### Reopen Only With New Evidence
 
@@ -331,9 +347,10 @@ Promote compact top-128 doc rows to the primary engineering path.
 | M18 EATMH002 payload | Implemented compact top-128 doc-row payload candidate | Closed, passed |
 | M19 C/PG compact parity | Implemented C reader and PostgreSQL by-id smoke path | Closed for read-only parity |
 | M20 efficiency runner | Implemented efficiency-only runner | Closed on benchmark artifacts |
-| M20 real workload efficiency matrix | 5k-doc arxiv/pubmed/policy pilot completed with 256-dim SAE | scale up after choosing 256 vs 768 embedding lineage |
+| M20 real workload efficiency matrix | 5k-doc arxiv/pubmed/policy pilot completed with 256-dim SAE | scale only after M27 model closure |
 | M20b real workload quality matrix | Future qrel/proxy-qrel construction for arxiv/pubmed/commons | canonical_quality_ready = true |
-| M21 SQL model draft | Runtime-query evidence-atom SQL and full15 parity harness are implemented | no mutable maintenance, no public API freeze |
+| M21 SQL model draft | Runtime-query evidence-atom SQL and full15 parity harness are implemented | evaluation harness only |
+| M27 exploration closure | Text-to-atoms, SoftSAE, and concept-vocabulary final closure | product model closed or dense-removal not ready |
 
 M20 can validate runtime feasibility, but it cannot validate retrieval quality
 without a control set. Productization-quality claims remain blocked until M20b
@@ -385,10 +402,11 @@ Updated milestone state:
 | M18 | Closed, passed | Keep `EATMH002/doc128` as compact candidate |
 | M19 | Closed for read-only smoke | Keep C/PG parity tests as regression gates |
 | M20 runner | Closed, implemented | Use it for real arxiv/pubmed/commons artifacts |
-| M20 real corpus run | Pilot passed | Scale beyond 5k docs after embedding-lineage decision |
+| M20 real corpus run | Pilot passed | Scale beyond 5k docs after M27 chooses the model lineage |
 | M20b quality | Open | Build qrels/proxy-qrels before quality claims |
-| M21 SQL model | Partially unblocked | `EATMH001/EATMH002` runtime query by-id SQL is the mainline; `UBMXM001` is a source-aware embedded-query control |
-| M22 SAE-SPLADE concept vocabulary | Open | Use arXiv:2604.21511 to guide concept-encoder and sparse-cost planning |
+| M21 SQL model | Harness passed | `EATMH001/EATMH002` runtime query by-id SQL is the evaluation harness; `UBMXM001` is a source-aware embedded-query control |
+| M22 SAE-SPLADE concept vocabulary | Open final push | Use arXiv:2604.21511 to close concept-encoder and sparse-cost planning |
+| M27 exploration closure | New canonical next phase | Close text-to-atoms, SoftSAE selector, and concept-vocabulary before product engineering |
 
 ## M21-M22 Planning Update
 
@@ -456,20 +474,19 @@ latents inside a learned sparse retrieval model. The most relevant lessons are:
 - multilingual and synonymy/polysemy diagnostics are useful for policy/RAG
   workloads even before labeled qrels exist.
 
-Updated immediate order after the full15 M21 run:
+Updated immediate order after the M27 planning decision:
 
 ```text
-1. promote EATMH002/head16_doc128 as the read-only runtime-query candidate
-2. prepare M20 real-corpus efficiency artifacts for arxiv/pubmed/commons
-3. add QD-FLOPs / sparse-cost metrics to the quality matrix
-4. keep SAE-SPLADE-style concept encoder work as a model-side control
-5. use M26 adaptive budgets only as a learned-selector side track
-6. defer parsed-cache optimization until PG cached-by-id latency becomes the
-   measured bottleneck
+1. run M27 text-to-atoms final push against the teacher_16384 gap
+2. run M26b learned budget selector as a closure side track
+3. run M22 concept-vocabulary paper-aligned control
+4. keep EATMH002/head16_doc128 as the physical-cost guardrail
+5. keep real arxiv/pubmed/policy work efficiency-only until qrels exist
+6. resume read-only engineering only if M27 reaches the product-research pass
 ```
 
-Do not start mutable access-method integration until runtime-query SQL and the
-M22 concept-encoder comparison both have evidence.
+Do not start mutable access-method integration or product API freeze until M27
+has an explicit final decision.
 
 ## M24 Training Closure Update
 
@@ -499,14 +516,13 @@ Updated decision:
 ```text
 freeze 12288/16384 text-student loss tuning
 do not claim dense-removal readiness
-return to read-only engineering and runtime-query evidence-atom SQL
+return to M27 exploration closure before engineering
 ```
 
-The next implementation milestone is therefore M21 runtime-query SQL: accept
-external query atom ids and weights, preserve Python/C/PostgreSQL parity, and
-keep the API experimental. Further model-side work should only reopen if it
-changes the encoder architecture or supervision source, not by retuning the
-same larger-teacher loss family.
+The larger-teacher result should not be retried through the same loss family.
+Further model-side work is allowed only through the M27 closure tracks: a new
+encoder architecture, stronger supervision source, SoftSAE learned selector, or
+paper-aligned concept-vocabulary control.
 
 ## M26 SoftSAE Adaptive Sparsity Update
 
@@ -532,9 +548,10 @@ rerank doc-row width
 Updated decision:
 
 ```text
-keep M21 runtime-query evidence-atom SQL as the mainline
-add M26 adaptive sparse capacity as a side track
-start M26 with post-hoc dynamic budget simulation, not expensive training
+keep M21 runtime-query evidence-atom SQL as the evaluation harness
+add M26 adaptive sparse capacity as an M27 side track
+start M26 with post-hoc dynamic budget simulation and learned selector,
+not expensive adaptive-k training
 ```
 
 The first M26 experiment should simulate per-query and per-document budgets
@@ -568,12 +585,12 @@ full15 M21 Python/C/PostgreSQL parity: passed
 full15 M26 dynamic budget simulation: completed, not promoted
 ```
 
-The M21 full15 run makes EATMH002/head16_doc128 the current read-only
-engineering candidate. The M26 full15 run did not promote adaptive budgets yet:
+The M21 full15 run makes EATMH002/head16_doc128 the current physical-cost
+guardrail. The M26 full15 run did not promote adaptive budgets yet:
 `adaptive_fanout` cuts cost but loses too much ranking quality, while
 `fixed_q64_d96_h12` is the better medium-cost profile. The next bottleneck is
-therefore M20 scale-up and the 256-vs-768 embedding-lineage decision, with M26
-learned budget selection kept as a side track.
+therefore M27 model closure, with M26 learned budget selection kept as a side
+track.
 
 ## M20 Real-Corpus Pilot Update
 
@@ -602,6 +619,37 @@ only to validate the physical path. On the 5k-doc real-corpus pilot,
 `EATMH002/head16_doc128` reduced mean rerank terms from `210,656.7400` to
 `136,740.0833` and C reader latency from `0.3577 ms` to `0.2503 ms`.
 
-The next engineering decision is whether the commons product path should keep a
-256-dimensional SAE lineage over current stored vectors or regenerate/store
-768-dimensional embeddings to match the full15 research teacher.
+The next model decision is not simply 256-dimensional versus 768-dimensional
+storage. M27 must first decide whether the product route can use direct
+text-to-atoms at all. Only after that should commons choose an embedding or
+teacher lineage for larger real-corpus scale-up.
+
+## M27 Exploration Closure Update
+
+The new canonical closure plan is saved in:
+
+```text
+sae-m27-exploration-closure-plan.md
+```
+
+M27 supersedes the previous "start read-only engineering next" framing. The
+engineering path is feasible, but the product model is not closed because the
+direct text-to-atoms student still trails the Snowflake-derived teacher:
+
+```text
+Recall@100 gap = -0.0131
+MRR@20 gap     = -0.0171
+NDCG@10 gap    = -0.0305
+MAP@100 gap    = -0.0360
+```
+
+M27 has three open final-push tracks:
+
+```text
+text-to-atoms ranking-quality closure
+SoftSAE learned-selector closure
+M22 concept-vocabulary closure
+```
+
+The exit decision must be explicit: promote text-to-atoms, keep only a teacher
+harness, or record dense-removal as not ready.

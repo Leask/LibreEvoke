@@ -848,7 +848,7 @@ Decision:
 ```text
 do not promote larger-teacher text-student distillation
 freeze 12288/16384 loss tuning
-move the mainline back to read-only engineering
+move to M27 exploration closure before engineering
 ```
 
 The failure mode is clear: larger teachers improve the teacher-side BM25+SAE
@@ -856,3 +856,29 @@ signal, but direct text-student distillation collapses to very sparse,
 low-cost, low-quality rows. The next training attempt should require a changed
 architecture or stronger supervision, not another weight sweep over the same
 objective.
+
+## M27 Planning Update
+
+M27 supersedes direct PostgreSQL/API product integration as the next phase.
+The product target remains direct text-to-atoms serving, but the current
+student has not closed the Snowflake-SAE teacher gap enough to remove
+query-time dense embedding dependency.
+
+The M27 closure plan is:
+
+```text
+sae-m27-exploration-closure-plan.md
+```
+
+This training plan should now be read under the M27 gate:
+
+```text
+text-to-atoms final push
+SoftSAE learned selector
+M22 concept-vocabulary control
+EATMH/M21 as evaluation harness only
+```
+
+PostgreSQL/API integration can resume only after M27 records a final exit
+decision: text-to-atoms promoted, teacher-only harness promoted, or
+dense-removal not ready.

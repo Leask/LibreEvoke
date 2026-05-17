@@ -166,7 +166,7 @@ EATMH002/head16_doc128 remains the preferred read-only payload shape.
 It cuts mean rerank terms from `210,656.7400` to `136,740.0833` and C reader
 latency from `0.3577 ms` to `0.2503 ms` on the 5k real-corpus pilot.
 
-The pilot also exposes the next engineering choice:
+The pilot also exposes a later model-lineage choice:
 
 ```text
 commons production path needs a 256-dimensional SAE lineage,
@@ -178,8 +178,8 @@ Until that decision is made, the 768-dimensional BEIR/full15 model and the
 
 ## Next Work
 
-- Repeat the M20 run with larger real-corpus samples after choosing the 256 vs
-  768 embedding lineage.
+- Defer larger real-corpus scale-up until M27 chooses whether the product route
+  is direct text-to-atoms, teacher-only, or not ready.
 - Replace self-retrieval query shapes with real or representative API query
   traces before treating fanout as product-realistic.
 - Keep quality claims blocked until qrels or defensible proxy-qrels exist.
