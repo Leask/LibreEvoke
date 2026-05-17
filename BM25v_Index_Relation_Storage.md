@@ -741,3 +741,27 @@ directions are smaller query-active cells, multi-ball or subvector vector
 bounds, compressed per-shard exact lexical upper summaries, query-active
 field/term roots, and allocator changes that make shard ownership track fused
 score density instead of only field/term family membership.
+
+The follow-up sweep tested whether simple allocator/cell retuning can fix the
+materialization problem before inventing new bound formats. The q100 sweep used
+`field_term_shards = 32,64,128`, `cell_target_size = 8,16,32`, and
+`cell_max_per_shard = 8,16`. The best q100 configuration was `s128_c8_m16`;
+the same configuration was then confirmed with q300.
+
+| Sweep gate | Best config | Source-union candidates | Stored-cell candidates | Candidate ratio | Recall@100 | Overlap | Cells | Largest cell | Decision |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| q100 | `s128_c8_m16` | 360.465 | 4812.170 | 13.350 | 0.834483 | 1.000000 | 672.333 | 31.467 | hold |
+| q300 | `s128_c8_m16` | 363.452 | 4812.677 | 13.242 | 0.833146 | 1.000000 | 671.333 | 31.667 | hold |
+
+This closes the simple cell-splitting line for now. It improves the previous
+stored-cell materialization only marginally and remains more than an order of
+magnitude heavier than source-union. The next useful frontier work should
+change the bound model or ownership objective, not only the cell size:
+
+- query-active field/term roots that avoid opening inactive residual families;
+- multi-ball, subvector, or pivot-range vector bounds that are tighter than one
+  centroid/radius per cell;
+- compressed lexical exact-upper summaries that avoid whole-cell lexical upper
+  inflation;
+- an allocator trained or optimized for fused-score density rather than
+  field/term family membership alone.
