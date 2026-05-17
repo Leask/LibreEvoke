@@ -629,3 +629,39 @@ M27 tracks:
 
 Read-only engineering can resume only after M27 records an explicit exit
 decision.
+
+## M27 Execution Result
+
+The M27 closure runner is now implemented:
+
+```text
+scripts/research_sae_m27_exploration_closure.py
+sae-m27-exploration-closure-report.md
+```
+
+Full15 execution result:
+
+| Track | Decision | Key result |
+| --- | --- | --- |
+| Text-to-atoms | `open-final-push-failed` | scanned `290` full15 student rows; best remains `baseline_budget16` and still fails teacher-gap gates |
+| SoftSAE selector | `parked` | learned rule `coverage_slope>=7.25`; quality is close to fixed high, but postings drop is only `3.27%` |
+| Concept vocabulary | `parked` | `bm25_sae_splade` control is below the current text-student on ranking quality |
+
+Final M27 exit:
+
+```text
+dense-removal not ready
+```
+
+Engineering status remains:
+
+```text
+engineering feasible
+product model not closed
+no query-time dense-removal claim
+```
+
+The next engineering-safe path is to keep EATMH/M21 as a read-only evaluation
+harness or teacher-path prototype. Productization of direct `text -> sparse
+atoms` should wait for a materially stronger model architecture or supervision
+source.

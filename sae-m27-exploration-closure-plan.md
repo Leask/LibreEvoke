@@ -197,3 +197,38 @@ M27 ends in exactly one of three states:
 
 The default expectation is not automatic productization. The default is to
 finish the model evidence first, then decide.
+
+## Execution Update: 2026-05-17
+
+The M27 closure harness is now implemented and executed:
+
+```text
+scripts/research_sae_m27_exploration_closure.py
+sae-m27-exploration-closure-report.md
+results/sae/m27/exploration-closure/m27_exploration_closure.json
+/Volumes/Betty/Tmp/psql_bm25s_sae_reports/m27-exploration-closure
+```
+
+The runner scans existing full15 text-student matrices, runs the SoftSAE
+learned-selector closure using the same `evaluate_run` metric surface as the
+previous full15 harnesses, and folds the M22 concept-control evidence into one
+closure decision.
+
+Final M27 result:
+
+```text
+dense-removal not ready
+```
+
+Evidence:
+
+| Track | Result | Evidence |
+| --- | --- | --- |
+| Text-to-atoms | `open-final-push-failed` | best full15 student remains `baseline_budget16`; gate still fails against `teacher_16384` |
+| SoftSAE selector | `parked` | learned rule `coverage_slope>=7.25` preserves quality but drops postings by only `3.27%`, below the `20%` gate |
+| Concept vocabulary | `parked` | existing SPLADE/concept control does not beat current text-student ranking quality |
+
+This closes M27 as a product-model negative result. The read-only physical
+engine remains useful as a research harness, but the project should not claim
+query-time dense dependency removal from the current direct text-to-atoms
+student.

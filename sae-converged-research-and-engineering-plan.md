@@ -653,3 +653,36 @@ M22 concept-vocabulary closure
 
 The exit decision must be explicit: promote text-to-atoms, keep only a teacher
 harness, or record dense-removal as not ready.
+
+## M27 Execution Result
+
+M27 is now executed through:
+
+```text
+scripts/research_sae_m27_exploration_closure.py
+sae-m27-exploration-closure-report.md
+```
+
+Result:
+
+```text
+dense-removal not ready
+```
+
+Closure details:
+
+| Track | Decision | Evidence |
+| --- | --- | --- |
+| Text-to-atoms | `open-final-push-failed` | `290` full15 student rows scanned; best row is still `baseline_budget16`, below product-research pass |
+| SoftSAE selector | `parked` | learned selector preserves fixed-high quality but cuts postings by only `3.27%`, below the `20%` gate |
+| M22 concept vocabulary | `parked` | existing SPLADE/control evidence is below current text-student ranking quality |
+
+This changes the immediate engineering order:
+
+```text
+1. do not freeze direct text-to-atoms SQL/API
+2. do not claim dense retrieval removal
+3. keep M21/EATMH as a read-only evaluation harness and teacher-path prototype
+4. resume model research only if a new architecture or supervision source is introduced
+5. use real-corpus work for efficiency only unless qrels/proxy-qrels are added
+```

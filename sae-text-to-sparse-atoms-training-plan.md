@@ -882,3 +882,36 @@ EATMH/M21 as evaluation harness only
 PostgreSQL/API integration can resume only after M27 records a final exit
 decision: text-to-atoms promoted, teacher-only harness promoted, or
 dense-removal not ready.
+
+## M27 Execution Update
+
+The M27 closure run is complete:
+
+```text
+scripts/research_sae_m27_exploration_closure.py
+sae-m27-exploration-closure-report.md
+```
+
+The direct text-to-atoms line did not pass the product-research gate. The
+runner scanned `290` full15 student rows, and the best row remains:
+
+```text
+full15-shared-dense-budget16-w0p04-token-char
+source = bm25_student_atoms
+Recall@100 = 0.8324
+MRR@20     = 0.8291
+NDCG@10    = 0.7225
+MAP@100    = 0.6913
+```
+
+Against `teacher_16384`, the remaining ranking gap is still too large for a
+dense-removal claim. SoftSAE learned selection and concept-vocabulary controls
+also failed their M27 gates, so the current training line is closed as:
+
+```text
+dense-removal not ready
+```
+
+Future training should require a genuinely new encoder architecture,
+supervision source, or concept vocabulary. Do not continue with another
+weight-only or budget-only sweep over the current student family.
