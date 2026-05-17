@@ -29,6 +29,7 @@ Latest milestone snapshot:
 
 ```text
 sae-milestone26-softsae-adaptive-sparsity-report.md
+sae-m21-runtime-evidence-atom-mainline-report.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
@@ -396,7 +397,7 @@ read-only engineering prototype plus real workload efficiency validation.
 | M20 efficiency runner | Implemented, benchmark pass | Measure efficiency only, no quality claim |
 | M20 real workload corpus run | Pending data artifact | Dump/prepare arxiv/pubmed/commons artifacts before final efficiency claim |
 | M20b real workload quality matrix | Future | Build qrels/proxy-qrels before product quality claims |
-| M21 read-only SQL model draft | Partially active | `UBMXM001` direct/by-id SQL surface exists; runtime-query atoms remain open |
+| M21 read-only SQL model draft | Harness implemented | `EATMH001/EATMH002` runtime query by-id SQL is the mainline; full15 run is next |
 | M22 SAE-SPLADE concept vocabulary | Open | Use concept-vocabulary training and QD-FLOPs-style gates to evaluate the next model path |
 | M26 adaptive sparse capacity | Open side track | Start with post-hoc dynamic budget simulation inspired by SoftSAE; do not block M21 |
 
@@ -466,8 +467,21 @@ still blocked until qrels or defensible proxy-qrels exist.
 
 ## M21-M22 Planning Update
 
-The `UBMXM001` unified BM25+SAE payload now has a first PostgreSQL read-only
-surface:
+The `EATMH001/EATMH002` evidence-atom payload family is the runtime-query
+mainline:
+
+```text
+psql_bm25s_evidence_atom_query
+psql_bm25s_evidence_atom_query_by_id
+```
+
+This is the product-shaped read-only SQL contract because callers pass runtime
+`query_atoms[]` and `query_weights[]` from an external encoder. The remaining
+M21 work is not defining the function shape; it is running the same payload
+and query atoms through Python, standalone C, and PostgreSQL by-id execution
+over full15 artifacts.
+
+`UBMXM001` also has a first PostgreSQL read-only surface:
 
 ```text
 sae-unified-payload-pg-readonly-report.md
@@ -475,10 +489,18 @@ psql_bm25s_unified_payload_query
 psql_bm25s_unified_payload_query_by_id
 ```
 
-This moves M21 from blocked to partially active. The remaining SQL blocker is
-the runtime-query form: the current smoke uses query rows embedded in the
-payload, while a product-shaped path must accept query atoms emitted by an
-external encoder.
+This remains valuable as a source-aware embedded-query research/control path,
+but it is no longer the M21 mainline API.
+
+The M21 runtime evidence-atom parity harness is now implemented:
+
+```text
+scripts/research_sae_m21_runtime_evidence_atom_parity.py
+```
+
+The first smoke used `scifact` with two queries and temporary PostgreSQL. It
+passed strict Python/C/PostgreSQL top-k parity for both `head16` and
+`head16_doc128`. The full15 run remains the next required evidence step.
 
 The next model-side planning milestone is:
 
@@ -519,5 +541,14 @@ The actionable absorption path is:
 - keep Soft Top-K out of PostgreSQL query execution and export hard sparse
   atoms at inference.
 
-This is a side track, not a blocker. M21 runtime-query UBMX SQL remains the
-next engineering milestone.
+This is a side track, not a blocker. M21 runtime-query evidence-atom SQL
+remains the next engineering milestone.
+
+The initial simulation runner is now implemented:
+
+```text
+scripts/research_sae_m26_dynamic_budget_sim.py
+```
+
+The smoke verifies report generation only. It does not establish that adaptive
+budgets are better until full15 quality/cost rows are available.

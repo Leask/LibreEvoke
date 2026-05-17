@@ -49,9 +49,11 @@ BM25 token atoms
   -> exact doc-row rerank
 ```
 
-The next implementation target is still M21 runtime-query UBMX SQL: accept
-external query atom ids and weights, preserve Python/C/PostgreSQL parity, and
-keep the SQL surface experimental.
+The next implementation target is still M21 runtime-query evidence-atom SQL:
+accept external query atom ids and weights, preserve Python/C/PostgreSQL
+parity, and keep the SQL surface experimental. `EATMH001/EATMH002` is the
+mainline source-blind payload family; `UBMXM001` remains a source-aware
+embedded-query research/control payload.
 
 ## Paper Summary
 
@@ -154,6 +156,12 @@ read-only engineering plan.
 
 Run this before heavy training.
 
+Implementation entrypoint:
+
+```text
+scripts/research_sae_m26_dynamic_budget_sim.py
+```
+
 Use existing full15 artifacts and simulate dynamic budgets without changing the
 SAE dictionary:
 
@@ -230,8 +238,8 @@ Soft Top-K.
 
 ### M26d: Runtime Budget In SQL Diagnostics
 
-Even before training, M21 runtime-query SQL should reserve diagnostics for
-adaptive budgets:
+Even before training, M21 runtime-query evidence-atom SQL should reserve
+diagnostics for adaptive budgets:
 
 ```text
 query_active_atoms
@@ -252,7 +260,7 @@ work.
 The immediate mainline remains engineering:
 
 ```text
-M21 runtime-query UBMX SQL
+M21 runtime-query evidence-atom SQL
 M20 real-corpus efficiency artifacts
 M20b qrels/proxy-qrels for quality validation
 ```
@@ -268,6 +276,10 @@ end-to-end student training run. If dynamic budgets fail to form a quality/cost
 frontier, stay on the current read-only teacher/payload engineering route. If
 dynamic budgets work, they become a principled replacement for fixed
 doc80/doc88/doc96/doc128 deployment knobs.
+
+The first simulation runner is implemented and has passed a small `scifact`
+smoke. Full15 results are still required before promoting any adaptive budget
+policy.
 
 ## Bottom Line
 

@@ -8,6 +8,7 @@ Current canonical status report:
 ```text
 sae-current-status-and-engineering-readiness-report.md
 sae-milestone26-softsae-adaptive-sparsity-report.md
+sae-m21-runtime-evidence-atom-mainline-report.md
 ```
 
 That report consolidates the prior phase documents into the current readiness
@@ -377,7 +378,7 @@ Updated milestone state:
 | M20 runner | Closed, implemented | Use it for real arxiv/pubmed/commons artifacts |
 | M20 real corpus run | Open | Dump/prepare local real workload artifacts |
 | M20b quality | Open | Build qrels/proxy-qrels before quality claims |
-| M21 SQL model | Partially unblocked | `UBMXM001` direct/by-id read-only SQL surface exists; runtime-query form still open |
+| M21 SQL model | Partially unblocked | `EATMH001/EATMH002` runtime query by-id SQL is the mainline; `UBMXM001` is a source-aware embedded-query control |
 | M22 SAE-SPLADE concept vocabulary | Open | Use arXiv:2604.21511 to guide concept-encoder and sparse-cost planning |
 
 ## M21-M22 Planning Update
@@ -392,19 +393,33 @@ scripts/test_research_sae_unified_payload_pg.py
 Result:
 
 ```text
-UBMXM001 direct bytea query: implemented
-UBMXM001 resident-table by-id query: implemented
+EATMH001/EATMH002 runtime query by-id SQL: implemented
+UBMXM001 direct/resident embedded-query control: implemented
 embedded-query parity smoke: passed
 query_filter smoke: passed
 doc_tids smoke: passed
-runtime query atoms: still open
-parsed UBMX cache: still deferred
+full15 runtime-query parity harness: open
+parsed UBMX cache: deferred; not the mainline blocker
 ```
 
-This means M21 is no longer blocked at the basic SQL visibility layer. It is
-still not product-ready because the current query rows are embedded in the
-payload. The next SQL step is a runtime-query function that accepts query atom
-ids and weights from an external encoder.
+This means M21 is no longer blocked at the basic SQL visibility layer. The
+source-blind evidence-atom family already has the product-shaped runtime query
+contract:
+
+```text
+psql_bm25s_evidence_atom_query_by_id(
+    generation_table,
+    generation_id,
+    query_atoms[],
+    query_weights[],
+    k,
+    doc_tids
+)
+```
+
+The next SQL step is therefore a full15 Python/C/PostgreSQL parity and
+diagnostics harness around that contract. `UBMXM001` remains useful as a
+source-aware control surface, but it should not define the mainline API.
 
 The next model-side milestone is saved in:
 
@@ -428,12 +443,13 @@ latents inside a learned sparse retrieval model. The most relevant lessons are:
 Updated immediate order:
 
 ```text
-1. larger UBMX SQL benchmark over BEIR payloads
-2. runtime-query UBMX SQL function
+1. full15 M21 runtime-query evidence-atom parity over BEIR payloads
+2. benchmark EATMH001/EATMH002 by-id PostgreSQL diagnostics
 3. QD-FLOPs / sparse-cost metrics in the quality matrix
 4. SAE-SPLADE-style concept encoder control
 5. compare BM25, Snowflake-SAE teacher, text-student atoms, and concept atoms
-6. decide whether UBMX parsed cache or model redesign is the next bottleneck
+6. decide whether parsed cache, M26 adaptive budgets, or model redesign is the
+   next bottleneck
 ```
 
 Do not start mutable access-method integration until runtime-query SQL and the
@@ -467,7 +483,7 @@ Updated decision:
 ```text
 freeze 12288/16384 text-student loss tuning
 do not claim dense-removal readiness
-return to read-only engineering and runtime-query UBMX SQL
+return to read-only engineering and runtime-query evidence-atom SQL
 ```
 
 The next implementation milestone is therefore M21 runtime-query SQL: accept
@@ -500,7 +516,7 @@ rerank doc-row width
 Updated decision:
 
 ```text
-keep M21 runtime-query UBMX SQL as the mainline
+keep M21 runtime-query evidence-atom SQL as the mainline
 add M26 adaptive sparse capacity as a side track
 start M26 with post-hoc dynamic budget simulation, not expensive training
 ```
@@ -513,3 +529,27 @@ frontier should we train a retrieval-aware budget predictor or adaptive-k SAE.
 
 Do not put Soft Top-K into PostgreSQL query execution. If adopted, it is a
 training-time mechanism only; inference must still export hard sparse atoms.
+
+## M21 Runtime Evidence-Atom Mainline Update
+
+The M21 mainline update is saved in:
+
+```text
+sae-m21-runtime-evidence-atom-mainline-report.md
+scripts/research_sae_m21_runtime_evidence_atom_parity.py
+scripts/research_sae_m26_dynamic_budget_sim.py
+```
+
+Result:
+
+```text
+M21 runtime evidence-atom parity harness: implemented
+M26 dynamic budget simulation runner: implemented
+scifact temp-Postgres M21 smoke: passed
+EATMH001/EATMH002 PostgreSQL smoke: passed
+M26 dynamic budget smoke: passed
+```
+
+The next milestone is to run the M21 harness on full15 and then decide whether
+the next bottleneck is PostgreSQL parsed-cache behavior, real-corpus M20 data
+preparation, or M26 adaptive budget quality/cost behavior.
