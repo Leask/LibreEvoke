@@ -6,10 +6,11 @@ Last updated: 2026-05-17
 ## Executive Decision
 
 The project has enough engineering evidence to keep a product-shaped
-read-only evaluation harness, but the product model is not closed. M27 has
-now closed without passing the dense-removal product gate. The next phase is
-M28 post-M27 model reset and teacher-path harness stabilization, not SQL/API
-productization.
+read-only evaluation harness, but the product model is not closed. M27 closed
+without passing the dense-removal product gate, M29 closed the query-prefix
+question, and M30 has now closed the scalar query-calibration attempt without
+passing the robustness gate. The next phase is model-side blocker research, not
+SQL/API productization.
 
 Allowed now:
 
@@ -22,8 +23,14 @@ Allowed now:
 - M21: use the implemented runtime-query evidence-atom SQL path as the
   read-only evaluation harness after full15 Python/C/PostgreSQL parity.
 - M27: keep the closure report as the latest model-side exit decision.
-- M28: use teacher-path harnesses for evaluation and reset the model line
-  around materially stronger `text -> atoms` experiments.
+- M28: keep the post-M27 reset result as negative evidence for frozen
+  pretrained projection and concept-vocabulary controls.
+- M29: keep the prefix-aware ranking-first report as the latest blocker
+  decision. The Snowflake prefixed teacher is canonical, but query-side
+  text-to-atoms still fails robustness.
+- M30: keep the robust query-side calibration report as negative evidence for
+  scalar calibration. Calibration improves diagnosis and collapse severity, but
+  does not pass the no-collapse gate.
 
 Not allowed yet:
 
@@ -42,16 +49,24 @@ sae-m20-real-corpus-pilot-report.md
 sae-m27-exploration-closure-report.md
 sae-m28-post-m27-next-phase-plan.md
 sae-m28-post-m27-results-report.md
+sae-m29-prefix-aware-ranking-results-report.md
+sae-m30-robust-query-calibration-results-report.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
 direction from `arXiv:2605.06610`: adaptive sparse capacity. M27 has now
 closed the previous exploration frame: direct text-to-atoms failed the
 teacher-gap gate, SoftSAE is parked, and the SPLADE/concept control is parked.
-M28 is the active frame: teacher-path harnesses are allowed, but
-dense-removal remains blocked until a materially stronger model line passes
-the inherited gate. The first M28 implementation pass has now completed and
-did not unblock the product model.
+M29 is now the latest model-side frame. It closed the query-prefix question:
+Snowflake prefixed retrieval queries remain the correct canonical teacher
+distribution. It also showed that ranking-first query-side training can create
+strong aggregate scores, but all useful Arm A variants still collapse on
+specific full15 datasets, and the transformer Arm B control is weaker. The
+M30 then tested teacher-anchored residual training and a small runtime-safe
+calibration head. The best M30 robustness candidate improved collapse severity
+but still failed `trec-covid`, `msmarco`, and `dbpedia-entity`. The product
+model therefore remains blocked on robust query-side representation and
+supervision, not on Snowflake prefix formatting or scalar SAE-weight tuning.
 
 The current technical direction is no longer generic late fusion. It is a
 single source-blind sparse evidence-atom engine:
@@ -416,7 +431,9 @@ read-only engineering prototype plus real workload efficiency validation.
 | M22 SAE-SPLADE concept vocabulary | Parked by M27 | Reopen only as a true concept encoder with stronger evidence |
 | M26 adaptive sparse capacity | Parked by M27 | Keep SoftSAE signals as diagnostics, not as standalone optimization |
 | M27 exploration closure | Completed, failed product gate | Dense-removal not ready |
-| M28 post-M27 reset | Active next phase | Teacher-path harness allowed, dense-removal blocked |
+| M28 post-M27 reset | Completed, failed product gate | Teacher-path harness allowed, dense-removal blocked |
+| M29 prefix-aware ranking push | Completed, failed robustness gate | Prefixed teacher canonical; query-side direct encoder still not robust |
+| M30 robust query calibration | Completed, failed robustness gate | Scalar calibration improved collapse severity but did not pass no-collapse gate |
 
 ## Bottom Line
 
@@ -677,7 +694,7 @@ harness or teacher-path prototype. Productization of direct `text -> sparse
 atoms` should wait for a materially stronger model architecture or supervision
 source.
 
-## M28 Next Phase
+## M28/M29/M30 Model Blocker Updates
 
 The active next-phase plan is:
 
@@ -701,7 +718,7 @@ It separates the safe engineering line from the blocked product-model line:
 | Concept vocabulary | reopened only as true concept encoder | compare against BM25, `teacher_16384`, and current `baseline_budget16` |
 | SoftSAE | diagnostic only | keep coverage slope, entropy, top mass, and fanout signals; no standalone selector loop |
 
-Current M28 label:
+M28 label:
 
 ```text
 teacher-path harness allowed, dense-removal blocked
@@ -719,6 +736,49 @@ First-pass result:
 The current product gate remains blocked by model quality, not by the
 read-only PostgreSQL/runtime harness.
 
+M29 then tested the most likely query-side blocker:
+
+```text
+sae-m29-prefix-aware-ranking-results-report.md
+```
+
+M29 result:
+
+| Track | Result |
+| --- | --- |
+| Prefix diagnostic | prefixed Snowflake query teacher remains canonical; raw/no-prefix and mixed teachers do not beat it |
+| Arm A ranking-first | strong qrel target beats teacher aggregate but collapses `trec-covid`, `msmarco`, and `dbpedia-entity` |
+| Arm A prefix/style | query/style input prefixes do not remove the same robustness failures |
+| Arm B transformer | same ranking loss with transformer checkpoint stays below the baseline frontier |
+| Doc-side training | not started because fixed-doc query-side gate failed |
+
+Current M29 label:
+
+```text
+prefix canonical, query-side dense-removal still blocked
+```
+
+M30 then tested the recommended conservative calibration route:
+
+```text
+sae-m30-robust-query-calibration-results-report.md
+```
+
+M30 result:
+
+| Track | Result |
+| --- | --- |
+| Collapse taxonomy | failure is dominated by BM25 suppression, not raw prefix mismatch or only SAE over-promotion |
+| Residual-only training | too weak; full15 quality falls below the teacher gate |
+| Residual plus calibration head | improves residual-only but remains below quality gate |
+| Frozen encoder plus calibration head | preserves aggregate quality and reduces collapse severity, but still fails `trec-covid`, `msmarco`, and `dbpedia-entity` |
+
+Current M30 label:
+
+```text
+scalar calibration helps diagnosis but does not close robustness blocker
+```
+
 ## Report Archive Update
 
 Closed historical root-level reports, plans, roadmaps, and design summaries have
@@ -728,9 +788,9 @@ been moved to:
 docs/research-reports/
 ```
 
-Only the project `README.md`, the active status entrypoint, the latest M27
-closure review report, and the active M28 plan/results files remain in the
-repository root. Older sections that mention a bare report or plan filename
+Only the project `README.md`, the active status entrypoint, M27/M28 closure
+inputs, and the active M29/M30 result files remain in the repository root. Older
+sections that mention a bare report or plan filename
 should be interpreted as referring to the archived file under
 `docs/research-reports` unless that filename still exists at the root.
 
@@ -741,5 +801,7 @@ Remaining root markdown files:
 | `README.md` | project entrypoint, not a research planning/report artifact |
 | `sae-current-status-and-engineering-readiness-report.md` | active status entrypoint and current decision summary |
 | `sae-m27-exploration-closure-report.md` | latest closure report for current review |
-| `sae-m28-post-m27-next-phase-plan.md` | active post-M27 next-phase plan |
-| `sae-m28-post-m27-results-report.md` | latest M28 implementation result and blocker decision |
+| `sae-m28-post-m27-next-phase-plan.md` | retained M28 plan input |
+| `sae-m28-post-m27-results-report.md` | retained M28 implementation result and blocker decision |
+| `sae-m29-prefix-aware-ranking-results-report.md` | latest M29 blocker result |
+| `sae-m30-robust-query-calibration-results-report.md` | latest M30 calibration result |
