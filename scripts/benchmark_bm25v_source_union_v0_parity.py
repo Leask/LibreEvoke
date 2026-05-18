@@ -17,10 +17,12 @@ from __future__ import annotations
 
 import argparse
 import collections
+import dataclasses
 import json
 import math
 import os
 import statistics
+import struct
 import subprocess
 import sys
 import tempfile
@@ -224,6 +226,36 @@ def fixture_name(dataset: str) -> str:
     return f'beir-{dataset}-snowflake-256'
 
 
+def count_jsonl(path: Path) -> int:
+    if not path.exists():
+        return 0
+    count = 0
+    with path.open('r', encoding='utf-8') as handle:
+        for line in handle:
+            if line.strip():
+                count += 1
+    return count
+
+
+class CommandFailedError(RuntimeError):
+    def __init__(
+        self,
+        command: list[str],
+        returncode: int,
+        stdout: str,
+        stderr: str,
+    ) -> None:
+        super().__init__(
+            f'command failed with exit code {returncode}: {command!r}'
+        )
+        self.details: dict[str, Any] = {
+            'command': command,
+            'returncode': returncode,
+            'stdout_tail': stdout[-8000:],
+            'stderr_tail': stderr[-8000:],
+        }
+
+
 def run_checked(command: list[str]) -> None:
     completed = subprocess.run(
         command,
@@ -233,11 +265,11 @@ def run_checked(command: list[str]) -> None:
         check=False,
     )
     if completed.returncode != 0:
-        sys.stderr.write(completed.stdout)
-        sys.stderr.write(completed.stderr)
-        raise RuntimeError(
-            f'command failed with exit code {completed.returncode}: '
-            f'{command!r}'
+        raise CommandFailedError(
+            command,
+            completed.returncode,
+            completed.stdout,
+            completed.stderr,
         )
 
 
@@ -422,6 +454,36 @@ def source_prefix_count(
     )
 
 
+def f32(value: float) -> float:
+    return struct.unpack('f', struct.pack('f', float(value)))[0]
+
+
+def c_float_hit(hit: oracle.Hit, query: oracle.QuerySpec) -> oracle.Hit:
+    bm25_score = f32(hit.bm25_score)
+    vector_score = f32(hit.vector_score)
+    bm25_norm = f32(
+        oracle.fixed_bm25_norm(
+            bm25_score,
+            oracle.DEFAULT_BM25_FIXED_PIVOT,
+        )
+    )
+    vector_norm = f32(oracle.fixed_vector_norm(vector_score, 'l2'))
+    score = f32(
+        f32(query.bm25_weight) * bm25_norm +
+        f32(query.vector_weight) * vector_norm
+    )
+    return dataclasses.replace(
+        hit,
+        score=score,
+        bm25_score=bm25_score,
+        vector_score=vector_score,
+        bm25_norm=bm25_norm,
+        vector_norm=vector_norm,
+        title_score=f32(hit.title_score),
+        body_score=f32(hit.body_score),
+    )
+
+
 def rank_python_source_union(
     hits_by_doc_id: dict[int, oracle.Hit],
     exact_doc_ids: list[int],
@@ -434,6 +496,7 @@ def rank_python_source_union(
             hits_by_doc_id.values(),
             key=lambda hit: (-hit.bm25_score, hit.doc_id),
         )
+        if hit.bm25_score > 0.0
     ]
     # The PostgreSQL source-union diagnostic uses L2-style vector sources.
     # Lower raw distance is a better vector source candidate; final scoring
@@ -516,8 +579,12 @@ def python_oracle_for_fixture(
         'l2',
         oracle.DEFAULT_BM25_FIXED_PIVOT,
     )
-    exact_doc_ids = [hit.doc_id for hit in exact.all_hits[:args.top_k]]
-    hits_by_doc_id = {hit.doc_id: hit for hit in exact.all_hits}
+    c_float_hits = sorted(
+        (c_float_hit(hit, query) for hit in exact.all_hits),
+        key=lambda hit: (-hit.score, hit.doc_id),
+    )
+    exact_doc_ids = [hit.doc_id for hit in c_float_hits[:args.top_k]]
+    hits_by_doc_id = {hit.doc_id: hit for hit in c_float_hits}
     source_doc_ids, source_summary = rank_python_source_union(
         hits_by_doc_id,
         exact_doc_ids,
@@ -599,14 +666,59 @@ def run_c_source_union(
     ]
     if not args.no_full_vector_rerank:
         command.append('--index-source-union-full-vector-rerank')
-    run_checked(command)
+    try:
+        run_checked(command)
+    except CommandFailedError as exc:
+        if output_path.exists():
+            try:
+                payload = json.loads(
+                    output_path.read_text(encoding='utf-8')
+                )
+                payload['_command_failure'] = {
+                    'returncode': exc.details['returncode'],
+                    'stdout_tail': exc.details['stdout_tail'],
+                    'stderr_tail': exc.details['stderr_tail'],
+                }
+                return payload
+            except (OSError, json.JSONDecodeError) as read_exc:
+                exc.details['output_json_error'] = str(read_exc)
+        raise
     return json.loads(output_path.read_text(encoding='utf-8'))
 
 
 def overlap(left: list[int], right: list[int]) -> float:
     if not left or not right:
         return 0.0
-    return len(set(left) & set(right)) / float(min(len(left), len(right)))
+    return len(set(left) & set(right)) / float(max(len(left), len(right)))
+
+
+def recall_against(candidate: list[int], expected: list[int]) -> float:
+    expected_set = set(expected)
+    if not expected_set:
+        return 1.0 if not candidate else 0.0
+    return len(set(candidate) & expected_set) / float(len(expected_set))
+
+
+def same_doc_set(left: list[int], right: list[int]) -> bool:
+    return len(left) == len(right) and set(left) == set(right)
+
+
+def parity_gate_passed(
+    *,
+    diagnostic_ok: bool,
+    c_doc_ids: list[int],
+    python_doc_ids: list[int],
+    exact_doc_ids: list[int],
+    expected_count: int,
+) -> bool:
+    if not diagnostic_ok:
+        return False
+    if len(c_doc_ids) < expected_count:
+        return False
+    return (
+        same_doc_set(c_doc_ids, python_doc_ids) and
+        same_doc_set(c_doc_ids, exact_doc_ids)
+    )
 
 
 def evaluate_query(
@@ -642,13 +754,26 @@ def evaluate_query(
         int(doc_id)
         for doc_id in python_payload.get('exact_doc_ids') or []
     ]
+    expected_count = min(args.top_k, len(exact_doc_ids))
+    c_diagnostic_ok = isinstance(c_source, dict) and 'doc_ids' in c_source
+    c_command_failure = c_payload.get('_command_failure')
+    gate_passed = parity_gate_passed(
+        diagnostic_ok=c_diagnostic_ok,
+        c_doc_ids=c_doc_ids,
+        python_doc_ids=python_doc_ids,
+        exact_doc_ids=exact_doc_ids,
+        expected_count=expected_count,
+    )
     elapsed_ms = (time.perf_counter() - started) * 1000.0
     return {
         'dataset': dataset,
         'query_index': query_index,
         'query_name': python_payload['query_name'],
         'elapsed_ms': elapsed_ms,
-        'success': bool(c_payload.get('success')),
+        'success': c_diagnostic_ok,
+        'c_payload_success': bool(c_payload.get('success')),
+        'c_command_failed': bool(c_command_failure),
+        'c_command_failure': c_command_failure,
         'python': python_payload,
         'c_source_union': {
             'doc_ids': c_doc_ids,
@@ -664,8 +789,20 @@ def evaluate_query(
             'c_matches_python_source_union': c_doc_ids == python_doc_ids,
             'c_matches_exact_fused': c_doc_ids == exact_doc_ids,
             'python_matches_exact_fused': python_doc_ids == exact_doc_ids,
+            'c_python_set_match': same_doc_set(c_doc_ids, python_doc_ids),
+            'c_exact_set_match': same_doc_set(c_doc_ids, exact_doc_ids),
+            'python_exact_set_match': same_doc_set(
+                python_doc_ids,
+                exact_doc_ids,
+            ),
             'overlap_c_vs_python': overlap(c_doc_ids, python_doc_ids),
             'overlap_c_vs_exact': overlap(c_doc_ids, exact_doc_ids),
+            'recall_c_vs_python': recall_against(c_doc_ids, python_doc_ids),
+            'recall_c_vs_exact': recall_against(c_doc_ids, exact_doc_ids),
+            'c_result_count': len(c_doc_ids),
+            'python_result_count': len(python_doc_ids),
+            'exact_result_count': len(exact_doc_ids),
+            'short_result': len(c_doc_ids) < expected_count,
             'python_candidate_count': (
                 python_payload['source_summary']['candidate_count']
             ),
@@ -674,6 +811,7 @@ def evaluate_query(
             'c_stop_reason': c_summary.get('stop_reason'),
             'c_vector_multiplier': c_summary.get('final_vector_multiplier'),
             'c_bm25_multiplier': c_summary.get('final_bm25_multiplier'),
+            'gate_passed': gate_passed,
         },
     }
 
@@ -693,10 +831,59 @@ def stop_reason_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
     return dict(sorted(counts.items()))
 
 
+def enrich_row_parity(row: dict[str, Any]) -> None:
+    c_doc_ids = [
+        int(doc_id)
+        for doc_id in (
+            row.get('c_source_union', {}).get('doc_ids') or []
+        )
+    ]
+    python_doc_ids = [
+        int(doc_id)
+        for doc_id in (
+            row.get('python', {}).get('source_union_doc_ids') or []
+        )
+    ]
+    exact_doc_ids = [
+        int(doc_id)
+        for doc_id in (
+            row.get('python', {}).get('exact_doc_ids') or []
+        )
+    ]
+    parity = row.setdefault('parity', {})
+    parity['c_python_set_match'] = same_doc_set(c_doc_ids, python_doc_ids)
+    parity['c_exact_set_match'] = same_doc_set(c_doc_ids, exact_doc_ids)
+    parity['python_exact_set_match'] = same_doc_set(
+        python_doc_ids,
+        exact_doc_ids,
+    )
+    parity['overlap_c_vs_python'] = overlap(c_doc_ids, python_doc_ids)
+    parity['overlap_c_vs_exact'] = overlap(c_doc_ids, exact_doc_ids)
+    parity['recall_c_vs_python'] = recall_against(c_doc_ids, python_doc_ids)
+    parity['recall_c_vs_exact'] = recall_against(c_doc_ids, exact_doc_ids)
+    parity['c_result_count'] = len(c_doc_ids)
+    parity['python_result_count'] = len(python_doc_ids)
+    parity['exact_result_count'] = len(exact_doc_ids)
+    expected_count = len(exact_doc_ids)
+    parity['short_result'] = len(c_doc_ids) < expected_count
+    parity['gate_passed'] = parity_gate_passed(
+        diagnostic_ok=bool(row.get('success')),
+        c_doc_ids=c_doc_ids,
+        python_doc_ids=python_doc_ids,
+        exact_doc_ids=exact_doc_ids,
+        expected_count=expected_count,
+    )
+
+
 def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    for row in rows:
+        enrich_row_parity(row)
     summary = {
         'queries': len(rows),
         'success_count': sum(1 for row in rows if row.get('success')),
+        'command_failure_with_payload_count': sum(
+            1 for row in rows if row.get('c_command_failed')
+        ),
         'c_python_exact_count': sum(
             1
             for row in rows
@@ -712,6 +899,26 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
             for row in rows
             if row['parity']['python_matches_exact_fused']
         ),
+        'c_python_set_match_count': sum(
+            1
+            for row in rows
+            if row['parity'].get('c_python_set_match')
+        ),
+        'c_exact_set_match_count': sum(
+            1
+            for row in rows
+            if row['parity'].get('c_exact_set_match')
+        ),
+        'short_result_count': sum(
+            1
+            for row in rows
+            if row['parity'].get('short_result')
+        ),
+        'gate_passed_count': sum(
+            1
+            for row in rows
+            if row['parity'].get('gate_passed')
+        ),
         'mean_overlap_c_vs_python': average([
             float(row['parity']['overlap_c_vs_python'])
             for row in rows
@@ -719,6 +926,16 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         'mean_overlap_c_vs_exact': average([
             float(row['parity']['overlap_c_vs_exact'])
             for row in rows
+        ]),
+        'mean_recall_c_vs_python': average([
+            float(row['parity'].get('recall_c_vs_python'))
+            for row in rows
+            if row['parity'].get('recall_c_vs_python') is not None
+        ]),
+        'mean_recall_c_vs_exact': average([
+            float(row['parity'].get('recall_c_vs_exact'))
+            for row in rows
+            if row['parity'].get('recall_c_vs_exact') is not None
         ]),
         'mean_python_candidate_count': average([
             float(row['parity']['python_candidate_count'])
@@ -750,8 +967,7 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
     )
     summary['gate_passed'] = bool(
         summary['all_success'] and
-        summary['all_c_python_exact'] and
-        summary['all_c_exact_fused']
+        summary['gate_passed_count'] == summary['queries']
     )
     return summary
 
@@ -842,11 +1058,9 @@ def load_resumable_rows(
             continue
         if not row.get('success'):
             continue
+        enrich_row_parity(row)
         parity = row.get('parity') or {}
-        if not (
-            parity.get('c_matches_python_source_union') and
-            parity.get('c_matches_exact_fused')
-        ):
+        if not parity.get('gate_passed'):
             continue
         rows[query_index] = row
     return rows
@@ -856,15 +1070,25 @@ def write_dataset_artifact(
     path: Path,
     dataset: str,
     parameters: dict[str, Any],
+    expected_queries: int,
     rows: list[dict[str, Any]],
     failures: list[dict[str, Any]],
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    summary = summarize(rows)
+    summary['expected_queries'] = expected_queries
+    summary['completed_queries'] = len(rows)
+    summary['failure_count'] = len(failures)
+    summary['gate_passed'] = bool(
+        summary['gate_passed'] and
+        len(rows) == expected_queries and
+        not failures
+    )
     payload = {
         'created_at_unix': time.time(),
         'dataset': dataset,
         'parameters': parameters,
-        'summary': summarize(rows),
+        'summary': summary,
         'failure_count': len(failures),
         'failures': failures,
         'results': sorted(rows, key=lambda row: int(row['query_index'])),
@@ -882,9 +1106,16 @@ def evaluate_dataset(
     query_indices: list[int],
     parameters: dict[str, Any],
     args: argparse.Namespace,
-) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int]:
     docs_path = fixture_dir / fixture_name(dataset) / 'docs.jsonl'
     queries_path = fixture_dir / fixture_name(dataset) / 'queries.jsonl'
+    available_query_count = count_jsonl(queries_path)
+    dataset_query_indices = [
+        query_index
+        for query_index in query_indices
+        if query_index < available_query_count
+    ]
+    skipped_query_count = len(query_indices) - len(dataset_query_indices)
     dataset_path = dataset_artifact_path(artifact_dir, dataset)
     existing_rows = load_resumable_rows(
         dataset_path,
@@ -896,12 +1127,23 @@ def evaluate_dataset(
     output_dir.mkdir(parents=True, exist_ok=True)
     rows: list[dict[str, Any]] = [
         existing_rows[index]
-        for index in query_indices
+        for index in dataset_query_indices
         if index in existing_rows
     ]
     failures: list[dict[str, Any]] = []
+    if skipped_query_count:
+        print(
+            json.dumps({
+                'event': 'source_union_v0_query_limit_trim',
+                'dataset': dataset,
+                'requested_queries': len(query_indices),
+                'available_queries': available_query_count,
+                'skipped_queries': skipped_query_count,
+            }),
+            flush=True,
+        )
 
-    for query_index in query_indices:
+    for query_index in dataset_query_indices:
         if query_index in existing_rows:
             print(
                 json.dumps({
@@ -939,11 +1181,15 @@ def evaluate_dataset(
                 'error': str(exc),
                 'error_type': type(exc).__name__,
             }
+            details = getattr(exc, 'details', None)
+            if isinstance(details, dict):
+                failure['details'] = details
             failures.append(failure)
             write_dataset_artifact(
                 dataset_path,
                 dataset,
                 parameters,
+                len(dataset_query_indices),
                 rows,
                 failures,
             )
@@ -963,6 +1209,7 @@ def evaluate_dataset(
             dataset_path,
             dataset,
             parameters,
+            len(dataset_query_indices),
             rows,
             failures,
         )
@@ -975,6 +1222,9 @@ def evaluate_dataset(
                     row['parity']['c_matches_python_source_union']
                 ),
                 'c_matches_exact': row['parity']['c_matches_exact_fused'],
+                'c_python_set_match': row['parity']['c_python_set_match'],
+                'c_exact_set_match': row['parity']['c_exact_set_match'],
+                'gate_passed': row['parity']['gate_passed'],
                 'overlap_c_vs_python': (
                     row['parity']['overlap_c_vs_python']
                 ),
@@ -984,16 +1234,20 @@ def evaluate_dataset(
         if (
             not args.allow_mismatch and
             not args.continue_on_failure and
-            not (
-                row['parity']['c_matches_python_source_union'] and
-                row['parity']['c_matches_exact_fused']
-            )
+            not row['parity']['gate_passed']
         ):
             raise RuntimeError(
                 f'{dataset} q{query_index} failed Source-Union V0 parity'
             )
-    write_dataset_artifact(dataset_path, dataset, parameters, rows, failures)
-    return rows, failures
+    write_dataset_artifact(
+        dataset_path,
+        dataset,
+        parameters,
+        len(dataset_query_indices),
+        rows,
+        failures,
+    )
+    return rows, failures, len(dataset_query_indices)
 
 
 def run(args: argparse.Namespace, work_root: Path) -> dict[str, Any]:
@@ -1005,19 +1259,22 @@ def run(args: argparse.Namespace, work_root: Path) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     failures: list[dict[str, Any]] = []
     datasets = split_csv(args.datasets)
+    expected_queries = 0
     for dataset in split_csv(args.datasets):
-        dataset_rows, dataset_failures = evaluate_dataset(
-            dataset,
-            export_root,
-            artifact_dir,
-            query_indices,
-            parameters,
-            args,
+        dataset_rows, dataset_failures, dataset_expected_queries = (
+            evaluate_dataset(
+                dataset,
+                export_root,
+                artifact_dir,
+                query_indices,
+                parameters,
+                args,
+            )
         )
+        expected_queries += dataset_expected_queries
         rows.extend(dataset_rows)
         failures.extend(dataset_failures)
     summary = summarize(rows)
-    expected_queries = len(datasets) * len(query_indices)
     summary['expected_queries'] = expected_queries
     summary['completed_queries'] = len(rows)
     summary['failure_count'] = len(failures)

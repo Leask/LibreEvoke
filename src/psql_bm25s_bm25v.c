@@ -185,8 +185,6 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_overlay);
     UINT64_C(262144)
 #define PSQL_BM25S_BM25V_SOURCE_UNION_DOC_ID_CACHE_BLOCK_ROWS \
     UINT64_C(4096)
-#define PSQL_BM25S_BM25V_SOURCE_UNION_EXTEND_MIN_REUSED_ROWS \
-    UINT64_C(64)
 #define PSQL_BM25S_BM25V_ROW_UPPER_PREFETCH_BATCH UINT64_C(64)
 #define PSQL_BM25S_BM25V_ROW_UPPER_PREFETCH_MAX_SPAN_FACTOR UINT64_C(4)
 #define PSQL_BM25S_BM25V_FIELD_TERM_COMPACT_OPTION_COUNT 4
@@ -10972,27 +10970,6 @@ psql_bm25s_bm25v_score_source_lookup_full_vector_l2(
 }
 
 static float
-psql_bm25s_bm25v_full_vector_l2(
-    const uint8_t *vector,
-    const float *query,
-    uint32_t dimensions
-)
-{
-    double squared = 0.0;
-
-    for (uint32_t dim = 0; dim < dimensions; dim++)
-    {
-        float value = psql_bm25s_bm25v_read_f32_le(
-            vector + (uint64_t) dim * sizeof(float)
-        );
-        double delta = (double) value - (double) query[dim];
-
-        squared += delta * delta;
-    }
-    return (float) sqrt(squared);
-}
-
-static float
 psql_bm25s_bm25v_score_source_lookup_vector_l2(
     psql_bm25s_bm25v_score_source *source,
     uint64_t row
@@ -13999,25 +13976,12 @@ psql_bm25s_bm25v_build_exact_vector_source_order(
     psql_bm25s_bm25v_source_order_item *order;
     uint64_t order_limit;
     uint64_t order_bytes;
-    uint64_t max_chunk_rows;
-    uint64_t max_chunk_bytes;
-    uint64_t source_stride;
-    uint64_t source_offset;
-    uint8_t *source_rows;
     size_t order_count = 0;
 
     if (source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2 &&
         source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR)
     {
         ereport(ERROR, (errmsg("BM25v exact vector source requires vectors")));
-    }
-    source_stride = source->has_full_vectors ?
-        source->full_vector_bytes_per_record : source->code_bytes_per_record;
-    source_offset = source->has_full_vectors ?
-        source->full_vector_global_offset : source->codes_offset;
-    if (source_stride == 0)
-    {
-        ereport(ERROR, (errmsg("BM25v exact vector source stride is invalid")));
     }
     *source_count_out = source->score_count;
     order_limit = Min(max_items, source->score_count);
@@ -14037,95 +14001,29 @@ psql_bm25s_bm25v_build_exact_vector_source_order(
         order_bytes,
         "BM25v exact vector source order"
     ));
-    max_chunk_rows = PSQL_BM25S_BM25V_VECTOR_LEAF_BATCH_MAX_CODE_BYTES /
-        source_stride;
-    if (max_chunk_rows == 0)
+    for (uint64_t row = 0; row < source->score_count; row++)
     {
-        max_chunk_rows = 1;
-    }
-    if (!psql_bm25s_bm25v_mul_u64(
-            max_chunk_rows,
-            source_stride,
-            &max_chunk_bytes))
-    {
-        ereport(ERROR, (errmsg("BM25v exact vector source chunk overflows")));
-    }
-    source_rows = palloc(psql_bm25s_bm25v_alloc_size(
-        max_chunk_bytes,
-        "BM25v exact vector source rows"
-    ));
-    for (uint64_t first_row = 0; first_row < source->score_count;)
-    {
-        uint64_t row_count = Min(
-            max_chunk_rows,
-            source->score_count - first_row
+        float score = psql_bm25s_bm25v_score_source_lookup_vector_l2(
+            source,
+            row
         );
-        uint64_t row_bytes;
-        uint64_t code_offset;
-        uint64_t code_bytes;
 
-        if (!psql_bm25s_bm25v_mul_u64(
-                first_row,
-                source_stride,
-                &row_bytes) ||
-            !psql_bm25s_bm25v_add_u64(
-                source_offset,
-                row_bytes,
-                &code_offset) ||
-            !psql_bm25s_bm25v_mul_u64(
-                row_count,
-                source_stride,
-                &code_bytes))
+        if (!isfinite(score))
         {
-            ereport(ERROR, (errmsg("BM25v exact vector source range overflows")));
+            continue;
         }
-        psql_bm25s_bm25v_read_index_range(
-            source->indexRelation,
-            source->directory,
-            code_offset,
-            code_bytes,
-            source_rows
+        psql_bm25s_bm25v_source_heap_offer(
+            order,
+            &order_count,
+            (size_t) order_limit,
+            (psql_bm25s_bm25v_source_order_item) {
+                .row = row,
+                .doc_id = psql_bm25s_bm25v_doc_id_reader_get(doc_ids, row),
+                .value = score,
+            },
+            false
         );
-        for (uint64_t index = 0; index < row_count; index++)
-        {
-            uint64_t row = first_row + index;
-            const uint8_t *row_payload = source_rows + index * source_stride;
-            float distance = source->has_full_vectors ?
-                psql_bm25s_bm25v_full_vector_l2(
-                    row_payload,
-                    source->query,
-                    source->dimensions
-                ) :
-                psql_bm25s_bm25v_l2_code(
-                    row_payload,
-                    source->mins,
-                    source->steps,
-                    source->query,
-                    source->dimensions
-                );
-            float score = source->vector_weight *
-                psql_bm25s_bm25v_fixed_vector_norm_l2(distance);
-
-            if (!isfinite(score))
-            {
-                continue;
-            }
-            psql_bm25s_bm25v_source_heap_offer(
-                order,
-                &order_count,
-                (size_t) order_limit,
-                (psql_bm25s_bm25v_source_order_item) {
-                    .row = row,
-                    .doc_id =
-                        psql_bm25s_bm25v_doc_id_reader_get(doc_ids, row),
-                    .value = score,
-                },
-                false
-            );
-        }
-        first_row += row_count;
     }
-    pfree(source_rows);
     qsort(
         order,
         order_count,
@@ -14890,6 +14788,10 @@ psql_bm25s_bm25v_source_union_vector_bound_skippable(
     {
         return false;
     }
+    if (!isfinite(current_probe->threshold))
+    {
+        return false;
+    }
     if (new_vector_count > vector_order_count ||
         current_vector_count > vector_order_count ||
         current_bm25_count > bm25_order_count)
@@ -15060,73 +14962,6 @@ cleanup:
     return skippable;
 }
 
-static bool
-psql_bm25s_bm25v_score_source_try_row_upper_bound(
-    psql_bm25s_bm25v_score_source *score_source,
-    uint64_t row,
-    psql_bm25s_bm25v_row_float_cache *vector_upper_cache,
-    psql_bm25s_bm25v_source_union_probe_bound_stats *bound_stats,
-    float *upper_out
-)
-{
-    float lexical_upper = 0.0f;
-    float vector_upper;
-
-    if (score_source == NULL || upper_out == NULL ||
-        row >= score_source->score_count)
-    {
-        return false;
-    }
-    if (score_source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2 &&
-        score_source->kind !=
-            PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR)
-    {
-        return false;
-    }
-    if (score_source->kind ==
-        PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR)
-    {
-        lexical_upper =
-            psql_bm25s_bm25v_score_source_lookup_lexical_row_component(
-                score_source,
-                row
-            );
-    }
-    if (vector_upper_cache != NULL &&
-        psql_bm25s_bm25v_row_float_cache_lookup(
-            vector_upper_cache,
-            row,
-            &vector_upper))
-    {
-        if (bound_stats != NULL)
-        {
-            bound_stats->vector_upper_cache_hits++;
-        }
-        /* Reuse the same conservative vector upper across source probes. */
-    }
-    else
-    {
-        vector_upper = psql_bm25s_bm25v_score_source_vector_upper_l2(
-            score_source,
-            row
-        );
-        if (vector_upper_cache != NULL)
-        {
-            psql_bm25s_bm25v_row_float_cache_store(
-                vector_upper_cache,
-                row,
-                vector_upper
-            );
-        }
-        if (bound_stats != NULL)
-        {
-            bound_stats->vector_upper_cache_misses++;
-        }
-    }
-    *upper_out = lexical_upper + vector_upper;
-    return isfinite(*upper_out);
-}
-
 static inline void
 psql_bm25s_bm25v_source_union_probe_score_row(
     uint64_t row,
@@ -15144,55 +14979,15 @@ psql_bm25s_bm25v_source_union_probe_score_row(
 {
     float score;
 
+    (void) vector_upper_cache;
+    (void) bound_stats;
+    (void) collect_timing;
     if (row >= score_source->score_count)
     {
         ereport(ERROR, (errmsg("BM25v source-union row is out of range")));
     }
     if (!psql_bm25s_bm25v_score_cache_lookup(score_cache, row, &score))
     {
-        float upper_bound;
-
-        if (*topk_count >= k_size)
-        {
-            instr_time bound_start;
-            bool has_upper_bound;
-
-            if (bound_stats != NULL)
-            {
-                bound_stats->checked_rows++;
-            }
-            if (collect_timing)
-            {
-                INSTR_TIME_SET_CURRENT(bound_start);
-            }
-            has_upper_bound =
-                psql_bm25s_bm25v_score_source_try_row_upper_bound(
-                    score_source,
-                    row,
-                    vector_upper_cache,
-                    bound_stats,
-                    &upper_bound
-                );
-            if (collect_timing && bound_stats != NULL)
-            {
-                bound_stats->elapsed_ms +=
-                    psql_bm25s_bm25v_elapsed_ms(bound_start);
-            }
-            if (has_upper_bound &&
-                !psql_bm25s_bm25v_score_item_better(
-                    &(psql_bm25s_bm25v_score_heap_item) {
-                        .score = upper_bound,
-                        .doc_id = doc_id,
-                    },
-                    topk))
-            {
-                if (bound_stats != NULL)
-                {
-                    bound_stats->skipped_rows++;
-                }
-                return;
-            }
-        }
         score = psql_bm25s_bm25v_score_source_lookup(
             score_source,
             row
@@ -15371,195 +15166,28 @@ psql_bm25s_bm25v_source_union_probe_extend_counts(
     int32 k
 )
 {
-    psql_bm25s_bm25v_score_heap_item *topk;
-    psql_bm25s_bm25v_source_union_probe *probe;
-    uint64_t old_vector_count;
-    uint64_t old_bm25_count;
-    uint64_t row_count;
-    uint64_t topk_bytes;
-    size_t topk_count = 0;
-    size_t k_size = (size_t) k;
-
-    if (base_probe == NULL ||
-        vector_count < base_probe->vector_candidate_count ||
-        bm25_count < base_probe->bm25_candidate_count)
-    {
-        return psql_bm25s_bm25v_source_union_probe_run_counts(
-            vector_order,
-            vector_count,
-            bm25_order,
-            bm25_count,
-            score_source,
-            seen,
-            score_cache,
-            score_evaluations,
-            vector_upper_cache,
-            bound_stats,
-            collect_timing,
-            k
-        );
-    }
-    if (base_probe->union_candidate_count <
-        PSQL_BM25S_BM25V_SOURCE_UNION_EXTEND_MIN_REUSED_ROWS)
-    {
-        return psql_bm25s_bm25v_source_union_probe_run_counts(
-            vector_order,
-            vector_count,
-            bm25_order,
-            bm25_count,
-            score_source,
-            seen,
-            score_cache,
-            score_evaluations,
-            vector_upper_cache,
-            bound_stats,
-            collect_timing,
-            k
-        );
-    }
-    if (k <= 0)
-    {
-        ereport(ERROR, (errmsg("k must be positive")));
-    }
-    if (base_probe->len > 0 && base_probe->candidates == NULL)
-    {
-        ereport(ERROR, (errmsg("BM25v base source-union probe is invalid")));
-    }
-    if ((vector_count > 0 && vector_order == NULL) ||
-        (bm25_count > 0 && bm25_order == NULL))
-    {
-        ereport(ERROR, (errmsg("BM25v source-union prefix is missing")));
-    }
-    if (!psql_bm25s_bm25v_mul_u64(k_size, sizeof(*topk), &topk_bytes))
-    {
-        ereport(ERROR, (errmsg("BM25v source-union workspace overflows")));
-    }
-    topk = palloc0(psql_bm25s_bm25v_alloc_size(
-        topk_bytes,
-        "BM25v source-union top-k heap"
-    ));
-    old_vector_count = base_probe->vector_candidate_count;
-    old_bm25_count = base_probe->bm25_candidate_count;
-    row_count = base_probe->union_candidate_count;
-
-    for (size_t index = 0; index < base_probe->len; index++)
-    {
-        psql_bm25s_bm25v_score_heap_offer(
-            topk,
-            &topk_count,
-            k_size,
-            (psql_bm25s_bm25v_score_heap_item) {
-                .score = base_probe->candidates[index].score,
-                .doc_id = base_probe->candidates[index].doc_id,
-            }
-        );
-    }
-    for (uint64_t index = 0; index < old_vector_count; index++)
-    {
-        uint64_t row = vector_order[index].row;
-
-        if (row >= score_source->score_count)
-        {
-            ereport(ERROR, (errmsg("BM25v vector source row is out of range")));
-        }
-        seen[row] = 1;
-    }
-    for (uint64_t index = 0; index < old_bm25_count; index++)
-    {
-        uint64_t row = bm25_order[index].row;
-
-        if (row >= score_source->score_count)
-        {
-            ereport(ERROR, (errmsg("BM25v BM25 source row is out of range")));
-        }
-        seen[row] = 1;
-    }
-    for (uint64_t index = old_vector_count; index < vector_count; index++)
-    {
-        uint64_t row = vector_order[index].row;
-
-        if (row >= score_source->score_count)
-        {
-            ereport(ERROR, (errmsg("BM25v vector source row is out of range")));
-        }
-        if (!seen[row])
-        {
-            seen[row] = 1;
-            row_count++;
-            psql_bm25s_bm25v_source_union_probe_score_row(
-                row,
-                vector_order[index].doc_id,
-                score_source,
-                score_cache,
-                score_evaluations,
-                vector_upper_cache,
-                bound_stats,
-                collect_timing,
-                topk,
-                &topk_count,
-                k_size
-            );
-        }
-    }
-    for (uint64_t index = old_bm25_count; index < bm25_count; index++)
-    {
-        uint64_t row = bm25_order[index].row;
-
-        if (row >= score_source->score_count)
-        {
-            ereport(ERROR, (errmsg("BM25v BM25 source row is out of range")));
-        }
-        if (!seen[row])
-        {
-            seen[row] = 1;
-            row_count++;
-            psql_bm25s_bm25v_source_union_probe_score_row(
-                row,
-                bm25_order[index].doc_id,
-                score_source,
-                score_cache,
-                score_evaluations,
-                vector_upper_cache,
-                bound_stats,
-                collect_timing,
-                topk,
-                &topk_count,
-                k_size
-            );
-        }
-    }
-    for (uint64_t index = 0; index < vector_count; index++)
-    {
-        seen[vector_order[index].row] = 0;
-    }
-    for (uint64_t index = 0; index < bm25_count; index++)
-    {
-        seen[bm25_order[index].row] = 0;
-    }
-    probe = palloc0(sizeof(*probe));
-    probe->threshold = topk_count >= k_size ? topk[0].score : -INFINITY;
-    probe->exact_rerank_count = row_count;
-    probe->vector_candidate_count = vector_count;
-    probe->bm25_candidate_count = bm25_count;
-    probe->union_candidate_count = row_count;
-    probe->len = topk_count;
-    if (topk_count > 0)
-    {
-        probe->candidates = palloc(sizeof(*probe->candidates) * topk_count);
-        for (size_t index = 0; index < topk_count; index++)
-        {
-            probe->candidates[index].doc_id = topk[index].doc_id;
-            probe->candidates[index].score = topk[index].score;
-        }
-        qsort(
-            probe->candidates,
-            probe->len,
-            sizeof(*probe->candidates),
-            psql_bm25s_bm25v_fused_candidate_cmp
-        );
-    }
-    pfree(topk);
-    return probe;
+    /*
+     * Source-union V0 is a correctness gate.  Reusing a previous top-k heap
+     * here is unsafe because the old probe stores only doc ids and scores,
+     * not the concrete rows that produced them.  When a later prefix adds
+     * rows, the same document can be scored again and appear twice in the
+     * final heap.  Recompute the current prefix exactly; source reuse can be
+     * reintroduced later with row identities in the probe state.
+     */
+    return psql_bm25s_bm25v_source_union_probe_run_counts(
+        vector_order,
+        vector_count,
+        bm25_order,
+        bm25_count,
+        score_source,
+        seen,
+        score_cache,
+        score_evaluations,
+        vector_upper_cache,
+        bound_stats,
+        collect_timing,
+        k
+    );
 }
 
 static psql_bm25s_bm25v_source_union_probe *
@@ -19947,7 +19575,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
         source_aware_scheduler ?
         PSQL_BM25S_BM25V_SOURCE_UNION_SOURCE_AWARE_VERIFY_VECTOR_MULTIPLIER :
         PSQL_BM25S_BM25V_SOURCE_UNION_LEXICAL_BIASED_VERIFY_VECTOR_MULTIPLIER;
-    verified_seed_scheduler = (
+    verified_seed_scheduler = !exact_eval_scheduler && (
         scheduler ==
         PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_LEXICAL_BIASED_VERIFY ||
         source_aware_scheduler) &&
@@ -20365,8 +19993,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
             bm25_materialized_source_prefix = exact_eval_bm25_prefix;
         }
     }
-    use_exact_vector_source =
-        score_source.lexical_row_query_count == 0 && vector_weight > 0.0f;
+    use_exact_vector_source = exact_eval_scheduler && vector_weight > 0.0f;
     if (vector_weight > 0.0f && vector_materialized_source_prefix > 0)
     {
         if (collect_timing)
@@ -20472,21 +20099,38 @@ psql_bm25s_bm25v_index_query_source_union_result(
             {
                 INSTR_TIME_SET_CURRENT(source_start);
             }
-            vector_order = psql_bm25s_bm25v_build_vector_pq_order(
-                indexRelation,
-                &directory,
-                &segment,
-                query,
-                query_labels,
-                query_label_count,
-                &doc_ids,
-                required_prefix,
-                &vector_source_count,
-                &vector_order_count,
-                &vector_scanned_rows,
-                &vector_scan_ranges,
-                &vector_label_matched_ranges
-            );
+            if (use_exact_vector_source)
+            {
+                vector_order =
+                    psql_bm25s_bm25v_build_exact_vector_source_order(
+                        &score_source,
+                        &doc_ids,
+                        required_prefix,
+                        &vector_source_count,
+                        &vector_order_count
+                    );
+                vector_scanned_rows = segment.base_records;
+                vector_scan_ranges = 0;
+                vector_label_matched_ranges = 0;
+            }
+            else
+            {
+                vector_order = psql_bm25s_bm25v_build_vector_pq_order(
+                    indexRelation,
+                    &directory,
+                    &segment,
+                    query,
+                    query_labels,
+                    query_label_count,
+                    &doc_ids,
+                    required_prefix,
+                    &vector_source_count,
+                    &vector_order_count,
+                    &vector_scanned_rows,
+                    &vector_scan_ranges,
+                    &vector_label_matched_ranges
+                );
+            }
             vector_source_ms += collect_timing ?
                 psql_bm25s_bm25v_elapsed_ms(source_start) : 0.0;
         }

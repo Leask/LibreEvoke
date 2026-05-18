@@ -95,6 +95,26 @@ def dataset_rows(data: dict[str, Any]) -> list[list[str]]:
             dataset,
             str(len(entries)),
             str(failures.get(dataset, 0)),
+            str(sum(
+                1
+                for item in parity
+                if item.get('gate_passed')
+            )),
+            str(sum(
+                1
+                for item in parity
+                if item.get('c_matches_exact_fused')
+            )),
+            str(sum(
+                1
+                for item in parity
+                if item.get('c_exact_set_match')
+            )),
+            str(sum(
+                1
+                for item in parity
+                if item.get('short_result')
+            )),
             fmt(average([
                 float(item['overlap_c_vs_python'])
                 for item in parity
@@ -104,6 +124,11 @@ def dataset_rows(data: dict[str, Any]) -> list[list[str]]:
                 float(item['overlap_c_vs_exact'])
                 for item in parity
                 if item.get('overlap_c_vs_exact') is not None
+            ])),
+            fmt(average([
+                float(item['recall_c_vs_exact'])
+                for item in parity
+                if item.get('recall_c_vs_exact') is not None
             ])),
             fmt(average([
                 float(item['python_candidate_count'])
@@ -128,6 +153,11 @@ def dataset_rows(data: dict[str, Any]) -> list[list[str]]:
             dataset,
             '0',
             str(count),
+            '0',
+            '0',
+            '0',
+            '0',
+            'n/a',
             'n/a',
             'n/a',
             'n/a',
@@ -203,10 +233,26 @@ def render_report(data: dict[str, Any], input_path: Path) -> str:
         ['Expected queries', str(summary.get('expected_queries', 'n/a'))],
         ['Completed queries', str(summary.get('completed_queries', 'n/a'))],
         ['Failures', str(summary.get('failure_count', 'n/a'))],
+        [
+            'Command failures with diagnostic payload',
+            str(summary.get('command_failure_with_payload_count', 'n/a')),
+        ],
+        ['Gate-passed rows', str(summary.get('gate_passed_count', 'n/a'))],
         ['C/Python exact matches', str(summary.get('c_python_exact_count', 'n/a'))],
         ['C/exact fused matches', str(summary.get('c_exact_fused_count', 'n/a'))],
+        [
+            'C/Python set matches',
+            str(summary.get('c_python_set_match_count', 'n/a')),
+        ],
+        [
+            'C/exact set matches',
+            str(summary.get('c_exact_set_match_count', 'n/a')),
+        ],
+        ['Short C results', str(summary.get('short_result_count', 'n/a'))],
         ['Mean C/Python overlap', fmt(summary.get('mean_overlap_c_vs_python'))],
         ['Mean C/exact overlap', fmt(summary.get('mean_overlap_c_vs_exact'))],
+        ['Mean C/Python recall', fmt(summary.get('mean_recall_c_vs_python'))],
+        ['Mean C/exact recall', fmt(summary.get('mean_recall_c_vs_exact'))],
         [
             'Mean Python candidates',
             fmt(summary.get('mean_python_candidate_count')),
@@ -231,8 +277,10 @@ def render_report(data: dict[str, Any], input_path: Path) -> str:
         '',
         'This report is the engineering gate for BM25v Source-Union V0. It '
         'checks C/SQL diagnostic implementation parity against the Python '
-        'fixed-L2 source-union oracle. It is not a public recall matrix and '
-        'does not define the final BM25v SQL API.',
+        'fixed-L2 source-union oracle. The gate is top-k doc-set parity; '
+        'strict list order is retained as tie-diagnostic telemetry because '
+        'float32 score ties may order equal-score rows differently. It is not '
+        'a public recall matrix and does not define the final BM25v SQL API.',
         '',
         'The default diagnostic path must read generation-owned `BM25VP1` '
         'vector metadata and `BM25VR2` lexical row metadata. Missing required '
@@ -244,9 +292,23 @@ def render_report(data: dict[str, Any], input_path: Path) -> str:
         f'- JSON artifact: `{display_path(input_path)}`',
         f'- Query artifacts: `{display_path(data.get("artifact_dir"))}`',
         '',
+    ]
+    if data.get('note'):
+        lines.extend([
+            '## Artifact Note',
+            '',
+            str(data['note']),
+            '',
+        ])
+    lines.extend([
         '## Gate Summary',
         '',
         markdown_table(['Metric', 'Value'], summary_rows),
+        '',
+        '`Command failures with diagnostic payload` means the lower-level '
+        'segment benchmark returned a non-zero process exit, but still wrote '
+        'a usable Source-Union diagnostic payload. The Source-Union V0 gate '
+        'uses that payload and evaluates doc-set parity explicitly.',
         '',
         '## Parameters',
         '',
@@ -259,8 +321,13 @@ def render_report(data: dict[str, Any], input_path: Path) -> str:
                 'Dataset',
                 'Rows',
                 'Failures',
+                'Gate rows',
+                'C/exact order',
+                'C/exact set',
+                'Short C',
                 'C/Python overlap',
                 'C/exact overlap',
+                'C/exact recall',
                 'Python candidates',
                 'C candidates',
                 'C rerank rows',
@@ -272,7 +339,7 @@ def render_report(data: dict[str, Any], input_path: Path) -> str:
         '',
         markdown_table(['Stop reason', 'Count'], stop_reason_rows(data)),
         '',
-    ]
+    ])
     failures = failure_rows(data)
     if failures:
         lines.extend([
