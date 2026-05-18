@@ -1,7 +1,7 @@
 # SAE Current Status And Engineering Readiness Report
 
 Date: 2026-05-13
-Last updated: 2026-05-17
+Last updated: 2026-05-18
 
 ## Executive Decision
 
@@ -31,6 +31,16 @@ Allowed now:
 - M30: keep the robust query-side calibration report as negative evidence for
   scalar calibration. Calibration improves diagnosis and collapse severity, but
   does not pass the no-collapse gate.
+- M31: keep the joint final-ranking result as the current active training
+  direction. It confirms that final-ranking supervision plus BM25-preservation
+  has signal, but the first pass still fails the no-collapse gate.
+- M32: keep the large-split final-ranking result as the latest model-side
+  evidence. Clean official train/dev data improves aggregate quality, but the
+  model still fails the no-collapse gate on `trec-covid`, `msmarco`, and
+  `dbpedia-entity`; M32 is not promoted.
+- M33: keep the hard-family pseudo-query result as negative evidence for
+  corpus-title self-qrels. The arm gives only weak `trec-covid` MAP recovery
+  and does not solve semantic recall or NDCG; do not promote it.
 
 Not allowed yet:
 
@@ -51,6 +61,12 @@ sae-m28-post-m27-next-phase-plan.md
 sae-m28-post-m27-results-report.md
 sae-m29-prefix-aware-ranking-results-report.md
 sae-m30-robust-query-calibration-results-report.md
+sae-m31-joint-final-ranking-results-report.md
+sae-m32-large-split-final-ranking-training-plan.md
+sae-m32-large-split-artifact-build-report.md
+sae-m32-large-split-training-results-report.md
+sae-m33-hard-family-supervision-plan.md
+sae-m33-hard-family-supervision-results-report.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
@@ -67,6 +83,27 @@ calibration head. The best M30 robustness candidate improved collapse severity
 but still failed `trec-covid`, `msmarco`, and `dbpedia-entity`. The product
 model therefore remains blocked on robust query-side representation and
 supervision, not on Snowflake prefix formatting or scalar SAE-weight tuning.
+M31 then moved the training surface to the final `BM25 + SAE` score and added
+explicit BM25-preservation. This improves `msmarco` and `dbpedia-entity`
+collapse in the unfrozen query-encoder run, but `trec-covid` remains far
+outside the gate and SAE postings increase. The direction is promising enough
+to continue with cleaner/larger train splits, but still not product-ready.
+M32 then reset the data surface around official BEIR train/dev queries,
+explicit test-query exclusion, and larger `20k/q300`-style candidate context.
+It answered whether final-ranking text-to-atoms failed mainly because the prior
+1,342-query artifact was too small. The answer is only partial: aggregate
+quality improves, but product robustness does not. The best M32 teacher-anchor
+fixed run reaches Recall@100 `0.8694`, MRR@20 `0.8780`, NDCG@10 `0.7734`,
+and MAP@100 `0.7449`, with lower SAE postings than the fixed-doc teacher.
+However, `trec-covid` remains far below teacher quality, and `msmarco` plus
+`dbpedia-entity` still violate the no-collapse gate. M32 is therefore useful
+evidence for the final-ranking direction, but not a promotable model.
+M33 then tested the first targeted hard-family supervision arm by adding
+`trec-covid` corpus-derived pseudo queries without using official test qrels.
+The x1 arm only recovers `trec-covid` MAP to approximately BM25, and the x3
+weighting arm worsens NDCG while barely moving MAP. This closes the simple
+biomedical title/self-qrel route: the missing signal is teacher-neighborhood
+or relevance distribution, not just biomedical vocabulary exposure.
 
 The current technical direction is no longer generic late fusion. It is a
 single source-blind sparse evidence-atom engine:
@@ -434,6 +471,9 @@ read-only engineering prototype plus real workload efficiency validation.
 | M28 post-M27 reset | Completed, failed product gate | Teacher-path harness allowed, dense-removal blocked |
 | M29 prefix-aware ranking push | Completed, failed robustness gate | Prefixed teacher canonical; query-side direct encoder still not robust |
 | M30 robust query calibration | Completed, failed robustness gate | Scalar calibration improved collapse severity but did not pass no-collapse gate |
+| M31 joint final-ranking training | Completed, failed robustness gate | Final-ranking supervision has signal; larger split needed |
+| M32 large-split final-ranking training | Completed, failed robustness gate | Aggregate improved, but hard-family collapse remains; do not promote |
+| M33 hard-family pseudo supervision | Completed, failed robustness gate | Corpus-title self-qrels are not enough; use teacher-neighborhood distillation next |
 
 ## Bottom Line
 
@@ -694,7 +734,7 @@ harness or teacher-path prototype. Productization of direct `text -> sparse
 atoms` should wait for a materially stronger model architecture or supervision
 source.
 
-## M28/M29/M30 Model Blocker Updates
+## M28/M29/M30/M31 Model Blocker Updates
 
 The active next-phase plan is:
 
@@ -779,6 +819,101 @@ Current M30 label:
 scalar calibration helps diagnosis but does not close robustness blocker
 ```
 
+M31 moved the objective closer to the final product scoring path:
+
+```text
+sae-m31-joint-final-ranking-results-report.md
+```
+
+M31 result:
+
+| Track | Result |
+| --- | --- |
+| Frozen encoder + joint weight head | mostly reproduces M29/M30 fixed-weight tradeoff; does not solve collapse |
+| Unfrozen low-LR query encoder | reduces `dbpedia-entity` and `msmarco` collapse, but `trec-covid` remains a hard failure |
+| Physical cost | unfrozen run increases SAE postings from `1738.0` to `2851.2`, so quality gains are not free |
+| Data scope | current training uses 49,059 docs and 1,342 queries, about `0.14%` docs and `0.17%` queries versus local official BEIR15 files |
+
+Final M31 label:
+
+```text
+final-ranking training has signal, but current sampled query artifact is too small for product gate closure
+```
+
+M32 training reports:
+
+```text
+sae-m32-large-split-final-ranking-training-plan.md
+sae-m32-large-split-artifact-build-report.md
+sae-m32-large-split-training-results-report.md
+```
+
+M32 changed the next step from another small loss sweep to a clean data split:
+
+| Track | Result |
+| --- | --- |
+| Data | official-BEIR train/dev split built with current/test query IDs excluded |
+| Corpus context | `20k/q300` train artifact has 128,816 docs, 2,167 queries, and 18,957 qrel pairs |
+| Materialization | 8/8 train datasets materialized into Snowflake/SAE teacher atoms, 2.4 GB total |
+| Candidate coverage | teacher top20 coverage `0.9961`; teacher top100 coverage `0.9949` |
+| Objective | M31 final-ranking training rerun on the larger clean split; teacher-anchor variant also tested |
+| Gate | aggregate improved, but `trec-covid`, `msmarco`, and `dbpedia-entity` still fail no-collapse gate |
+
+M32.0 artifact build result:
+
+| Artifact | Datasets | Docs | Queries | Qrel pairs |
+| --- | ---: | ---: | ---: | ---: |
+| `m32-train-20k-q300` | 8 | 128,816 | 2,167 | 18,957 |
+| `m32-test-official` | 15 | 257,490 | 3,741 | 59,123 |
+
+Leakage check:
+
+```text
+leaks = []
+```
+
+M32.2 training result:
+
+| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| BM25 | 0.7838 | 0.7863 | 0.6675 | 0.6254 |
+| Teacher fixed-doc | 0.8447 | 0.8399 | 0.7490 | 0.7247 |
+| M31 unfrozen best | 0.8648 | 0.8721 | 0.7653 | 0.7359 |
+| M32 teacher-anchor best fixed | 0.8694 | 0.8780 | 0.7734 | 0.7449 |
+
+Current M32 label:
+
+```text
+large clean data improves aggregate quality, but hard-family robustness is still blocked
+```
+
+The next useful training phase should not be another global weight sweep. It
+should add targeted biomedical/claim-heavy supervision while preserving the
+final-ranking objective and fixed teacher doc atoms.
+
+M33 hard-family pseudo reports:
+
+```text
+sae-m33-hard-family-supervision-plan.md
+sae-m33-hard-family-supervision-results-report.md
+```
+
+M33 first arm:
+
+| Track | Result |
+| --- | --- |
+| Data | 20k `trec-covid` documents and 300 corpus-derived pseudo queries |
+| Leakage | no official `trec-covid` test qrels used as train labels |
+| x1 result | weak MAP recovery only; `trec-covid` NDCG/MAP still far below teacher |
+| x3 weighting | no useful gain; NDCG worsens while MAP barely moves |
+| Decision | pseudo self-qrels not promoted |
+
+Current M33 label:
+
+```text
+hard-family vocabulary exposure is not enough; need teacher-neighborhood or stronger query encoder
+```
+
 ## Report Archive Update
 
 Closed historical root-level reports, plans, roadmaps, and design summaries have
@@ -789,7 +924,7 @@ docs/research-reports/
 ```
 
 Only the project `README.md`, the active status entrypoint, M27/M28 closure
-inputs, and the active M29/M30 result files remain in the repository root. Older
+inputs, and the active M29/M30/M31/M32/M33 files remain in the repository root. Older
 sections that mention a bare report or plan filename
 should be interpreted as referring to the archived file under
 `docs/research-reports` unless that filename still exists at the root.
@@ -805,3 +940,9 @@ Remaining root markdown files:
 | `sae-m28-post-m27-results-report.md` | retained M28 implementation result and blocker decision |
 | `sae-m29-prefix-aware-ranking-results-report.md` | latest M29 blocker result |
 | `sae-m30-robust-query-calibration-results-report.md` | latest M30 calibration result |
+| `sae-m31-joint-final-ranking-results-report.md` | M31 final-ranking result |
+| `sae-m32-large-split-final-ranking-training-plan.md` | M32 large-split plan |
+| `sae-m32-large-split-artifact-build-report.md` | M32 split artifact result |
+| `sae-m32-large-split-training-results-report.md` | latest M32 training result |
+| `sae-m33-hard-family-supervision-plan.md` | active hard-family follow-up plan |
+| `sae-m33-hard-family-supervision-results-report.md` | latest M33 pseudo-query result |
