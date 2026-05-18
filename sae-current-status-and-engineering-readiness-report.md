@@ -41,6 +41,9 @@ Allowed now:
 - M33: keep the hard-family pseudo-query result as negative evidence for
   corpus-title self-qrels. The arm gives only weak `trec-covid` MAP recovery
   and does not solve semantic recall or NDCG; do not promote it.
+- M34: keep the `trec-covid` difficulty analysis as the latest diagnostic.
+  The blocker is a general high-DF broad-query / dense-qrel neighborhood
+  problem, not a reason to add dataset-specific tuning.
 
 Not allowed yet:
 
@@ -67,6 +70,7 @@ sae-m32-large-split-artifact-build-report.md
 sae-m32-large-split-training-results-report.md
 sae-m33-hard-family-supervision-plan.md
 sae-m33-hard-family-supervision-results-report.md
+sae-m34-trec-covid-difficulty-analysis-report.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
@@ -104,6 +108,12 @@ The x1 arm only recovers `trec-covid` MAP to approximately BM25, and the x3
 weighting arm worsens NDCG while barely moving MAP. This closes the simple
 biomedical title/self-qrel route: the missing signal is teacher-neighborhood
 or relevance distribution, not just biomedical vocabulary exposure.
+M34 diagnosed why `trec-covid` is unusually hard: it has only 50 queries but
+24,673 qrel pairs, a mean of 493.5 relevant documents per query, high
+document-frequency content terms such as `covid` and `coronavirus`, and a
+large teacher-vs-BM25 semantic-neighborhood advantage. The general next
+direction is therefore teacher-neighborhood distillation for broad high-DF
+queries, not `trec-covid`-specific rules.
 
 The current technical direction is no longer generic late fusion. It is a
 single source-blind sparse evidence-atom engine:
@@ -474,6 +484,7 @@ read-only engineering prototype plus real workload efficiency validation.
 | M31 joint final-ranking training | Completed, failed robustness gate | Final-ranking supervision has signal; larger split needed |
 | M32 large-split final-ranking training | Completed, failed robustness gate | Aggregate improved, but hard-family collapse remains; do not promote |
 | M33 hard-family pseudo supervision | Completed, failed robustness gate | Corpus-title self-qrels are not enough; use teacher-neighborhood distillation next |
+| M34 TREC-COVID difficulty analysis | Completed diagnostic | Treat as general high-DF broad-query neighborhood problem, not dataset-specific tuning |
 
 ## Bottom Line
 
@@ -914,6 +925,28 @@ Current M33 label:
 hard-family vocabulary exposure is not enough; need teacher-neighborhood or stronger query encoder
 ```
 
+M34 diagnostic report:
+
+```text
+sae-m34-trec-covid-difficulty-analysis-report.md
+```
+
+M34 conclusion:
+
+| Finding | Evidence |
+| --- | --- |
+| Dense qrels | `trec-covid` has 24,673 qrel pairs for 50 queries, mean 493.5 relevant docs/query |
+| Low Recall@100 ceiling | mean max possible Recall@100 is only 0.2674 |
+| Weak lexical selectivity | content query mean DF fraction is 0.1909, highest in full15 |
+| Teacher advantage | teacher MAP@100 0.7639 vs BM25 0.4693 |
+| Student failure | M32/M33 student stays around MAP@100 0.45-0.47 |
+
+Current M34 label:
+
+```text
+trec-covid exposes broad-query semantic-neighborhood learning failure, not a need for dataset-specific tuning
+```
+
 ## Report Archive Update
 
 Closed historical root-level reports, plans, roadmaps, and design summaries have
@@ -946,3 +979,4 @@ Remaining root markdown files:
 | `sae-m32-large-split-training-results-report.md` | latest M32 training result |
 | `sae-m33-hard-family-supervision-plan.md` | active hard-family follow-up plan |
 | `sae-m33-hard-family-supervision-results-report.md` | latest M33 pseudo-query result |
+| `sae-m34-trec-covid-difficulty-analysis-report.md` | latest hard-dataset diagnostic |
