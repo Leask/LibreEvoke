@@ -3,7 +3,7 @@
 Generated from:
 
 - `docs/performance/data/diagnostics/bm25v-pg-readiness-q300-current.json`
-- `docs/performance/data/diagnostics/bm25v-source-union-v0-focused-regression-current.json`
+- `docs/performance/data/diagnostics/bm25v-source-union-v0-parity-q100-current.json`
 
 ## Scope
 
@@ -61,22 +61,23 @@ implementation parity and should not be used as the primary recall comparison.
 
 ## Source-Union V0 Implementation Parity
 
-The latest focused regression report covers the prior q100 failure cases:
+The latest full q100 parity report covers the complete Source-Union V0 C/Python implementation gate:
 
 | Gate | Result |
 | --- | --- |
-| Expected queries | 31 |
-| Completed queries | 31 |
+| Expected queries | 1342 |
+| Completed queries | 1342 |
 | Failures | 0 |
-| Gate-passed rows | 31 |
-| C/Python set matches | 31 |
-| C/exact set matches | 31 |
+| Gate-passed rows | 1342 |
+| C/Python set matches | 1342 |
+| C/exact set matches | 1342 |
 | Mean C/Python overlap | 1.000000 |
 | Mean C/exact overlap | 1.000000 |
 
 One row still differs by strict list order, but the doc-id set, overlap, and
 recall are identical. This is tracked as tie-order diagnostic telemetry rather
-than a recall failure.
+than a recall failure. The full q100 implementation parity gate is now complete;
+the next implementation gate is q300 C/Python parity.
 
 ## Interpretation
 
@@ -101,5 +102,6 @@ set than the field/term stored-bound frontier diagnostics.
 - `msmarco`, `trec-covid`, and `webis-touche2020` have fewer than 300 exported
   qrels-aware queries in the current store; their query counts are shown in
   the table.
-- The complete Source-Union V0 q100 C/Python parity matrix should still be
-  rerun after the latest focused fixes.
+- Source-Union V0 q100 C/Python parity is complete. The next implementation
+  gate is q300 C/Python parity, which is separate from this retrieval-quality
+  matrix.

@@ -185,6 +185,55 @@ def failure_rows(data: dict[str, Any]) -> list[list[str]]:
     return rows
 
 
+def next_gate_lines(data: dict[str, Any]) -> list[str]:
+    summary = data.get('summary') or {}
+    parameters = data.get('parameters') or {}
+    query_limit = int(parameters.get('query_limit') or 0)
+    gate_passed = bool(summary.get('gate_passed'))
+    note = str(data.get('note') or '')
+    focused = 'focused' in note.lower()
+
+    lines = ['## Next Gate', '']
+    if focused:
+        lines.extend([
+            '- Run q100 with the default 15-dataset, 5k-doc, top-100 profile.',
+            '- Run q300 only after q100 has `C/Python overlap = 1.0` and '
+            '`C/exact overlap = 1.0` for every completed query.',
+            '- If q100 mismatches, stop q300 and fix the C source scheduler, '
+            'score setup, or generation metadata reader before widening.',
+        ])
+    elif gate_passed and query_limit < 300:
+        lines.extend([
+            '- q100 Source-Union V0 parity is complete.',
+            '- Next run q300 with the same 15-dataset, 5k-doc, top-100 '
+            'profile and `--query-limit 300`.',
+            '- If q300 mismatches, stop API/storage promotion and fix the C '
+            'source scheduler, score setup, or generation metadata reader.',
+        ])
+    elif gate_passed:
+        lines.extend([
+            '- q300 Source-Union V0 parity is complete.',
+            '- Next run PostgreSQL-owned immutable generation storage safety '
+            'gates: publish ordering, scan pinning, crash-before/after '
+            'publish, and conservative cleanup.',
+            '- After storage safety, run BM25 main 10-run regression before '
+            'public SQL/API design.',
+        ])
+    else:
+        lines.extend([
+            '- Do not widen this gate or start API work.',
+            '- Fix the C source scheduler, score setup, or generation metadata '
+            'reader, then rerun the same parity gate.',
+        ])
+
+    lines.extend([
+        '- Keep field/term frontier frozen as research-only until a certified '
+        'bound model beats source-union materialization.',
+        '',
+    ])
+    return lines
+
+
 def parameter_rows(data: dict[str, Any]) -> list[list[str]]:
     parameters = data.get('parameters') or {}
     names = [
@@ -348,18 +397,7 @@ def render_report(data: dict[str, Any], input_path: Path) -> str:
             markdown_table(['Dataset', 'Query', 'Type', 'Error'], failures),
             '',
         ])
-    lines.extend([
-        '## Next Gate',
-        '',
-        '- Run q100 with the default 15-dataset, 5k-doc, top-100 profile.',
-        '- Run q300 only after q100 has `C/Python overlap = 1.0` and '
-        '`C/exact overlap = 1.0` for every completed query.',
-        '- If q100 mismatches, stop q300 and fix the C source scheduler, score '
-        'setup, or generation metadata reader before widening.',
-        '- Keep field/term frontier frozen as research-only until a certified '
-        'bound model beats source-union materialization.',
-        '',
-    ])
+    lines.extend(next_gate_lines(data))
     return '\n'.join(lines)
 
 
