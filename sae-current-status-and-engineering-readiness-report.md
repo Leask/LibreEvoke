@@ -88,6 +88,18 @@ Allowed now:
   It promotes a high-quality profile, pool96 -> export48, fanout_power `0.15`,
   gate `threshold=0.12, low=0.45, high=1.00`, while keeping M44 and the M45
   pool128 balanced profile as lower-cost comparison points.
+- M46: promote runtime-safe profile selection as the current canonical
+  research profile. The best quality-cost selector routes high predicted
+  fanout queries to M44 and keeps the rest on M45 high-quality, improving
+  full15 NDCG/MAP versus M45 high-quality while lowering SAE postings.
+- M47: park cost-aware exported-ranking finetuning. It lowers postings, but
+  loses too much NDCG/MAP and worsens hard-dataset stability versus M46.
+- M48: keep the M46 selector after LODO and family holdout robustness checks.
+  The canonical `fanout_to_m44@3000` rule is selected in 13/15 LODO splits,
+  and the two deviations are worse on the heldout datasets.
+- M49: keep the runtime selector contract as the first engineering handoff
+  point. It records one encoder, multiple runtime export profiles, and the
+  `fanout_to_m44@3000` selector as a research contract, not a SQL/API freeze.
 
 Not allowed yet:
 
@@ -137,6 +149,14 @@ sae-m44-pool-aware-export-regime-plan.md
 sae-m44-pool-aware-export-regime-results-report.md
 sae-m45-checkpoint-export-sweep-plan.md
 sae-m45-checkpoint-export-sweep-results-report.md
+sae-m46-runtime-profile-selector-plan.md
+sae-m46-runtime-profile-selector-results-report.md
+sae-m47-cost-aware-exported-ranking-plan.md
+sae-m47-cost-aware-exported-ranking-results-report.md
+sae-m48-selector-holdout-robustness-plan.md
+sae-m48-selector-holdout-robustness-results-report.md
+sae-m49-runtime-selector-contract-plan.md
+sae-m49-runtime-selector-contract-results-report.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
@@ -288,6 +308,40 @@ postings `1324.638`. M45 therefore extends the frontier rather than closing the
 product gate: M44 remains the lower-cost baseline, M45 balanced is the
 moderate-cost frontier, and M45 high-quality is the best aggregate-quality
 research profile.
+M46 then tested a runtime-safe selector over that frontier. The promoted
+selector is `fanout_to_m44`: if the M45 high-quality profile predicts at least
+`3000` SAE postings for a query, route that query to M44 low-cost; otherwise
+use M45 high-quality. It only reroutes 48 of 1,342 queries, but reaches
+Recall@100 `0.871949`, MRR@20 `0.917221`, NDCG@10 `0.801862`, MAP@100
+`0.775242`, candidate docs `2844.088`, and SAE postings `1312.060`. This
+improves NDCG/MAP over M45 high-quality, lowers postings by about `10.5%`, and
+recovers TREC MAP to `0.463246`, close to M44. M46 is therefore the current
+canonical quality-cost research profile.
+M47 then tested whether direct cost-aware exported-ranking finetuning could
+beat the M46 selector. It could not. The focused M47 arm lowers SAE postings to
+`1049.822`, but drops to NDCG@10 `0.796081`, MAP@100 `0.766390`, and TREC MAP
+`0.449518`. Running the selector on the M47 checkpoint creates an even cheaper
+point at `906.341` SAE postings, but quality remains below M46 and TREC
+stability remains worse than M44. M47 is parked as cost-control evidence, not
+as a promoted model.
+M48 then tested whether the M46 selector is just overfit to the full15
+aggregate. It is stable enough to keep. LODO selection chooses the exact
+canonical `fanout_to_m44@3000` rule in 13 of 15 heldout datasets. The two
+exceptions, `msmarco` and `trec-covid`, pick alternative policies on the train
+side but perform worse than canonical on the heldout NDCG/MAP. Family holdout
+also finds no clear replacement: biomedical gets a tiny Recall/MAP gain from a
+different policy but loses NDCG, web QA gets worse on all major metrics, and
+the other families keep canonical. M48 therefore keeps the one-encoder,
+multi-runtime-profile selector as the current product-shaped research
+candidate.
+M49 then converted that candidate into a generated runtime-selector contract:
+`sae_runtime_selector_m49_v0`. The contract records the M40 text-to-atoms
+checkpoint, the available M44/M45 export profiles, the runtime-safe
+`predicted_sae_postings` selector signal, and M48's full15 plus holdout
+evidence. It also keeps the important non-goals explicit: no SQL/API freeze,
+no mutable index or maintenance design, no dense-removal product claim, and no
+real-workload quality claim without labels. M49 is therefore an engineering
+handoff artifact for a read-only prototype, not product approval.
 
 The current technical direction is no longer generic late fusion. It is a
 single source-blind sparse evidence-atom engine:
