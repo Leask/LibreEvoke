@@ -100,6 +100,10 @@ Allowed now:
 - M49: keep the runtime selector contract as the first engineering handoff
   point. It records one encoder, multiple runtime export profiles, and the
   `fanout_to_m44@3000` selector as a research contract, not a SQL/API freeze.
+- M50: keep the hard-dataset semantic-retention diagnostic as positive but
+  incomplete evidence. Larger export budgets repair current `trec-covid` and
+  `msmarco` regressions versus M46/M49, but no tested profile beats BM25 on
+  both datasets for both NDCG@10 and MAP@100.
 
 Not allowed yet:
 
@@ -157,6 +161,9 @@ sae-m48-selector-holdout-robustness-plan.md
 sae-m48-selector-holdout-robustness-results-report.md
 sae-m49-runtime-selector-contract-plan.md
 sae-m49-runtime-selector-contract-results-report.md
+sae-m50-hard-dataset-semantic-retention-plan.md
+sae-m50-hard-dataset-semantic-retention-results-report.md
+sae-m51-retention-calibration-plan.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
@@ -342,6 +349,17 @@ evidence. It also keeps the important non-goals explicit: no SQL/API freeze,
 no mutable index or maintenance design, no dense-removal product claim, and no
 real-workload quality claim without labels. M49 is therefore an engineering
 handoff artifact for a read-only prototype, not product approval.
+M50 then focused on the two remaining local regressions, `trec-covid` and
+`msmarco`. A targeted semantic-retention sweep over 5,760 rows found 1,269
+profiles that improve both datasets versus current M46/M49 on NDCG/MAP, which
+confirms that retained semantic evidence matters. The best target profile
+uses `pool96 -> export96` with low/high SAE weights `0.30/0.75` and improves
+`trec-covid` by NDCG@10 `+0.017992`, MAP@100 `+0.022274`, and `msmarco` by
+NDCG@10 `+0.081163`, MAP@100 `+0.102927` versus current. However, no tested
+row beats BM25 on both datasets for both NDCG@10 and MAP@100, and the best
+target row costs `13,332` SAE postings. M50 therefore confirms semantic
+retention as part of the blocker, but the next step must combine it with
+BM25-preserving score calibration rather than only increasing export atoms.
 
 The current technical direction is no longer generic late fusion. It is a
 single source-blind sparse evidence-atom engine:
