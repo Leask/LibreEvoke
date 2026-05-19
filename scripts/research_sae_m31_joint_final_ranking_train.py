@@ -7,6 +7,7 @@ import math
 import random
 import statistics
 import time
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Sequence
@@ -19,6 +20,7 @@ from research_sae_common import (
     LatentRecord,
     ensure_dir,
     qrels_from_queries,
+    tokenize,
     write_json,
     write_latent_records,
 )
@@ -60,6 +62,13 @@ DEFAULT_CHECKPOINT = (
     REPO_ROOT / 'results/sae/m29/query-ranking-arm-a/query_ranking_text_atom_student.pt'
 )
 DEFAULT_OUTPUT_DIR = REPO_ROOT / 'results/sae/m31/joint-final-ranking'
+HARD_BUCKET_STOPWORDS = {
+    'a', 'about', 'an', 'and', 'are', 'as', 'at', 'be', 'by', 'can',
+    'could', 'did', 'do', 'does', 'for', 'from', 'has', 'have', 'how',
+    'in', 'is', 'it', 'known', 'of', 'on', 'or', 'should', 'that', 'the',
+    'to', 'was', 'were', 'what', 'when', 'where', 'which', 'who', 'why',
+    'will', 'with', 'would',
+}
 
 
 @dataclass(frozen=True)
@@ -70,11 +79,21 @@ class QueryJointOutputs:
     residuals: dict[str, float]
 
 
+@dataclass(frozen=True)
+class HardBucketStats:
+    weight: float
+    buckets: tuple[str, ...]
+    content_mean_df: float
+    content_high_df_share: float
+    qrel_count: int
+    teacher_advantage: float
+
+
 class JointWeightHead(nn.Module):
-    def __init__(self, *, hidden_dim: int = 12):
+    def __init__(self, *, feature_dim: int = 5, hidden_dim: int = 12):
         super().__init__()
         self.net = nn.Sequential(
-            nn.Linear(5, hidden_dim),
+            nn.Linear(feature_dim, hidden_dim),
             nn.Tanh(),
             nn.Linear(hidden_dim, 3),
         )
@@ -117,6 +136,26 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--train-datasets', nargs='+', default=None)
     parser.add_argument('--teacher-run', default='shared_sae_8192_64')
     parser.add_argument('--checkpoint', type=Path, default=DEFAULT_CHECKPOINT)
+    parser.add_argument(
+        '--model-encoder-mode',
+        default='',
+        help=(
+            'Optional encoder-mode override for capacity experiments. Use with '
+            '--partial-checkpoint-load when changing architecture.'
+        ),
+    )
+    parser.add_argument('--model-transformer-layers', type=int, default=0)
+    parser.add_argument('--model-transformer-heads', type=int, default=0)
+    parser.add_argument('--model-dropout', type=float, default=-1.0)
+    parser.add_argument(
+        '--partial-checkpoint-load',
+        action='store_true',
+        help=(
+            'Load only checkpoint tensors whose names and shapes match the '
+            'possibly overridden model. This keeps vocab and compatible heads '
+            'while initializing new capacity from scratch.'
+        ),
+    )
     parser.add_argument('--output-dir', type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument('--prefix-cache-root', type=Path, default=DEFAULT_PREFIX_CACHE)
     parser.add_argument('--score-mode', default='normalized_idf_dot')
@@ -143,9 +182,162 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--qrel-loss-weight', type=float, default=0.20)
     parser.add_argument('--bm25-preserve-weight', type=float, default=0.70)
     parser.add_argument('--fanout-loss-weight', type=float, default=0.02)
+    parser.add_argument(
+        '--topk-fanout-loss-weight',
+        type=float,
+        default=0.0,
+        help=(
+            'Opt-in M41 regularizer on the atoms that will actually be exported '
+            'in the top-k query latent payload.'
+        ),
+    )
+    parser.add_argument('--topk-fanout-active-dims', type=int, default=0)
+    parser.add_argument('--broad-topk-fanout-multiplier', type=float, default=1.0)
+    parser.add_argument('--ordinary-topk-fanout-multiplier', type=float, default=1.0)
+    parser.add_argument(
+        '--atom-utility-loss-weight',
+        type=float,
+        default=0.0,
+        help=(
+            'Opt-in M42 loss that allocates query atom support toward '
+            'ranking-useful atoms after posting-fanout discount.'
+        ),
+    )
+    parser.add_argument('--atom-utility-top-dims', type=int, default=96)
+    parser.add_argument('--atom-utility-fanout-power', type=float, default=1.0)
+    parser.add_argument('--atom-utility-qrel-mix', type=float, default=0.25)
+    parser.add_argument('--atom-utility-teacher-prior', type=float, default=0.02)
+    parser.add_argument('--atom-utility-temperature', type=float, default=0.15)
+    parser.add_argument('--atom-utility-support-temperature', type=float, default=0.75)
+    parser.add_argument('--broad-atom-utility-multiplier', type=float, default=1.0)
+    parser.add_argument('--ordinary-atom-utility-multiplier', type=float, default=1.0)
+    parser.add_argument(
+        '--atom-utility-restrict-teacher-dims',
+        action='store_true',
+        help=(
+            'Restrict M42 utility targets to canonical teacher query atoms. '
+            'This is safer while the direct text-to-atoms model is not closed.'
+        ),
+    )
+    parser.add_argument(
+        '--export-active-dims',
+        type=int,
+        default=0,
+        help=(
+            'Opt-in M43 physical query payload size. Defaults to the checkpoint '
+            'student_active_dims, preserving prior behavior.'
+        ),
+    )
+    parser.add_argument(
+        '--export-pool-active-dims',
+        type=int,
+        default=0,
+        help=(
+            'Optional support-logit pool size before M43 fanout-aware payload '
+            'selection. Defaults to checkpoint student_active_dims.'
+        ),
+    )
+    parser.add_argument(
+        '--export-fanout-power',
+        type=float,
+        default=0.0,
+        help=(
+            'M43 export score uses value / df^power when --export-active-dims '
+            'is smaller than the support-logit pool.'
+        ),
+    )
+    parser.add_argument(
+        '--train-exported-query-scoring',
+        action='store_true',
+        help=(
+            'Opt-in M44 training mode: compute ranking scores from the same '
+            'pool -> export query atom subset used by runtime evaluation.'
+        ),
+    )
     parser.add_argument('--support-aux-weight', type=float, default=0.02)
     parser.add_argument('--value-aux-weight', type=float, default=0.05)
     parser.add_argument('--scale-prior-weight', type=float, default=0.02)
+    parser.add_argument(
+        '--calibration-feature-mode',
+        choices=('base', 'lexical_df'),
+        default='base',
+        help=(
+            'Opt-in M40 calibration feature set. lexical_df adds runtime-safe '
+            'BM25-posting DF features to the learned scale head.'
+        ),
+    )
+    parser.add_argument(
+        '--broad-scale-guard-weight',
+        type=float,
+        default=0.0,
+        help=(
+            'Opt-in M40 loss that nudges calibrated broad-query SAE scale '
+            'toward --broad-sae-scale-target.'
+        ),
+    )
+    parser.add_argument('--broad-sae-scale-target', type=float, default=0.25)
+    parser.add_argument(
+        '--enable-df-gate',
+        action='store_true',
+        help=(
+            'Emit an evaluation-only M40 source that uses low SAE weight for '
+            'broad high-DF queries and high SAE weight otherwise.'
+        ),
+    )
+    parser.add_argument('--df-gate-low-sae-weight', type=float, default=0.25)
+    parser.add_argument('--df-gate-high-sae-weight', type=float, default=0.50)
+    parser.add_argument('--df-gate-content-mean-df-threshold', type=float, default=0.10)
+    parser.add_argument('--df-gate-content-high-share-threshold', type=float, default=0.25)
+    parser.add_argument(
+        '--content-high-df-feature-threshold',
+        type=float,
+        default=0.10,
+        help=(
+            'M43 separates lexical feature construction from the runtime gate. '
+            'M40/M42 metadata used 0.10 here even when the gate threshold was '
+            'swept to 0.12 or 0.15.'
+        ),
+    )
+    parser.add_argument(
+        '--hard-bucket-weight-mode',
+        choices=(
+            'off',
+            'many_positive',
+            'broad_many',
+            'broad_semantic',
+            'many_or_broad_semantic',
+            'broad_many_or_semantic',
+        ),
+        default='off',
+        help=(
+            'Opt-in M38 training sample reweighting. Defaults to off so older '
+            'M31/M32/M36 runs remain exactly comparable.'
+        ),
+    )
+    parser.add_argument(
+        '--hard-bucket-weight',
+        type=float,
+        default=1.0,
+        help='Multiplier applied to ranking losses for matched hard buckets.',
+    )
+    parser.add_argument(
+        '--hard-bucket-high-df-threshold',
+        type=float,
+        default=0.10,
+        help='Content-token document-frequency threshold for broad queries.',
+    )
+    parser.add_argument(
+        '--hard-bucket-many-positive-threshold',
+        type=int,
+        default=100,
+        help='Qrel-positive count threshold for many-positive queries.',
+    )
+    parser.add_argument(
+        '--hard-bucket-teacher-advantage-threshold',
+        type=float,
+        default=0.10,
+        help='Candidate AP teacher-minus-BM25 threshold for semantic-heavy queries.',
+    )
     parser.add_argument('--freeze-query-encoder', action='store_true')
     parser.add_argument('--collapse-aware-selection', action='store_true')
     parser.add_argument('--train-query-limit', type=int, default=0)
@@ -163,29 +355,441 @@ def static_features(
     return query_len, bm25_concentration(bm25_scores)
 
 
+def calibration_feature_dim(args: argparse.Namespace) -> int:
+    if args.calibration_feature_mode == 'lexical_df':
+        return 7
+    return 5
+
+
+def content_tokens(text: str) -> list[str]:
+    return [
+        token
+        for token in tokenize(text)
+        if token not in HARD_BUCKET_STOPWORDS
+        and not token.isdigit()
+        and len(token) > 1
+    ]
+
+
+def build_doc_token_df(
+    context: DatasetContext,
+) -> tuple[dict[str, int], int]:
+    # Reuse the already-built BM25 postings as the lexical DF source. Retokenizing
+    # every training document makes M38 startup unnecessarily expensive and does
+    # not change the broad-query bucket semantics.
+    df: dict[str, int] = {}
+    for key, rows in context.bm25_postings.items():
+        kind, token = key
+        if kind != 'bm25' or token in HARD_BUCKET_STOPWORDS:
+            continue
+        if token.isdigit() or len(token) <= 1:
+            continue
+        df[token] = len(rows)
+    return df, len(context.documents)
+
+
+def lexical_df_features(
+    *,
+    query_text: str,
+    doc_df: dict[str, int],
+    doc_count: int,
+    high_df_threshold: float,
+) -> tuple[float, float]:
+    tokens = content_tokens(query_text)
+    if not tokens or doc_count <= 0:
+        return 0.0, 0.0
+    fractions = [doc_df.get(token, 0) / doc_count for token in tokens]
+    return (
+        statistics.fmean(fractions),
+        sum(1 for value in fractions if value >= high_df_threshold)
+        / len(fractions),
+    )
+
+
+def sae_df_fraction_tensor(
+    *,
+    context: DatasetContext,
+    latent_dims: int,
+    device: torch.device,
+) -> torch.Tensor:
+    values = torch.zeros(latent_dims, dtype=torch.float32, device=device)
+    doc_count = max(1, len(context.documents))
+    for key, rows in context.teacher_postings.items():
+        if key[0] != 'sae':
+            continue
+        dim = int(key[1])
+        if 0 <= dim < latent_dims:
+            values[dim] = len(rows) / doc_count
+    return values
+
+
+def is_broad_df_query(
+    *,
+    content_mean_df: float,
+    content_high_df_share: float,
+    args: argparse.Namespace,
+) -> bool:
+    return (
+        content_mean_df >= args.df_gate_content_mean_df_threshold
+        or content_high_df_share >= args.df_gate_content_high_share_threshold
+    )
+
+
+def candidate_average_precision(
+    *,
+    scores: Sequence[float],
+    qrel_mask: Sequence[float],
+    qrel_gains: Sequence[float],
+) -> float:
+    positives = {
+        index
+        for index, is_positive in enumerate(qrel_mask)
+        if is_positive > 0.0
+    }
+    if not positives:
+        return 0.0
+    ranked = sorted(
+        range(len(scores)),
+        key=lambda index: (float(scores[index]), float(qrel_gains[index])),
+        reverse=True,
+    )
+    hits = 0
+    total_precision = 0.0
+    for rank, index in enumerate(ranked, start=1):
+        if index not in positives:
+            continue
+        hits += 1
+        total_precision += hits / rank
+    return total_precision / max(1, len(positives))
+
+
+def hard_bucket_matches(
+    *,
+    buckets: set[str],
+    mode: str,
+) -> bool:
+    broad = 'broad_high_df' in buckets
+    many = 'many_positive' in buckets
+    semantic = 'semantic_teacher_advantage' in buckets
+    if mode == 'off':
+        return False
+    if mode == 'many_positive':
+        return many
+    if mode == 'broad_many':
+        return broad and many
+    if mode == 'broad_semantic':
+        return broad and semantic
+    if mode == 'many_or_broad_semantic':
+        return many or (broad and semantic)
+    if mode == 'broad_many_or_semantic':
+        return (broad and many) or semantic
+    raise ValueError(f'unsupported hard-bucket mode: {mode}')
+
+
+def hard_bucket_stats(
+    *,
+    example: Any,
+    doc_df: dict[str, int],
+    doc_count: int,
+    args: argparse.Namespace,
+) -> HardBucketStats:
+    tokens = content_tokens(example.query_text)
+    if tokens and doc_count > 0:
+        fractions = [doc_df.get(token, 0) / doc_count for token in tokens]
+        content_mean_df = statistics.fmean(fractions)
+        content_high_df_share = (
+            sum(
+                1
+                for value in fractions
+                if value >= args.hard_bucket_high_df_threshold
+            )
+            / len(fractions)
+        )
+    else:
+        content_mean_df = 0.0
+        content_high_df_share = 0.0
+    qrel_count = sum(1 for value in example.qrel_mask if value > 0.0)
+    teacher_ap = candidate_average_precision(
+        scores=example.teacher_scores,
+        qrel_mask=example.qrel_mask,
+        qrel_gains=example.qrel_gains,
+    )
+    bm25_ap = candidate_average_precision(
+        scores=example.bm25_scores,
+        qrel_mask=example.qrel_mask,
+        qrel_gains=example.qrel_gains,
+    )
+    teacher_advantage = teacher_ap - bm25_ap
+    buckets: set[str] = set()
+    if (
+        content_mean_df >= args.hard_bucket_high_df_threshold
+        or content_high_df_share >= 0.25
+    ):
+        buckets.add('broad_high_df')
+    if qrel_count >= args.hard_bucket_many_positive_threshold:
+        buckets.add('many_positive')
+    if teacher_advantage >= args.hard_bucket_teacher_advantage_threshold:
+        buckets.add('semantic_teacher_advantage')
+    matched = hard_bucket_matches(buckets=buckets, mode=args.hard_bucket_weight_mode)
+    weight = args.hard_bucket_weight if matched else 1.0
+    if args.hard_bucket_weight <= 1.0:
+        weight = 1.0
+    return HardBucketStats(
+        weight=weight,
+        buckets=tuple(sorted(buckets)),
+        content_mean_df=content_mean_df,
+        content_high_df_share=content_high_df_share,
+        qrel_count=qrel_count,
+        teacher_advantage=teacher_advantage,
+    )
+
+
+def hard_bucket_summary(
+    stats: Sequence[HardBucketStats],
+) -> dict[str, Any]:
+    counter: Counter[str] = Counter()
+    for row in stats:
+        counter.update(row.buckets)
+    weighted = [row for row in stats if row.weight > 1.0]
+    return {
+        'examples': len(stats),
+        'weighted_examples': len(weighted),
+        'weighted_fraction': len(weighted) / max(1, len(stats)),
+        'mean_weight': statistics.fmean(row.weight for row in stats)
+        if stats else 1.0,
+        'max_weight': max((row.weight for row in stats), default=1.0),
+        'bucket_counts': dict(sorted(counter.items())),
+        'weighted_bucket_counts': dict(
+            sorted(
+                Counter(
+                    bucket
+                    for row in weighted
+                    for bucket in row.buckets
+                ).items()
+            )
+        ),
+    }
+
+
+def mean_training_metric(values: Sequence[Any]) -> float:
+    if not values:
+        return 0.0
+    first = values[0]
+    if isinstance(first, torch.Tensor):
+        stacked = torch.stack([value.reshape(()) for value in values])
+        return float(stacked.mean().detach().cpu())
+    return statistics.fmean(float(value) for value in values)
+
+
+def selected_topk_fanout_loss(
+    *,
+    support_logits: torch.Tensor,
+    query_soft: torch.Tensor,
+    df_cost: torch.Tensor,
+    active_dims: int,
+) -> torch.Tensor:
+    k = min(active_dims, support_logits.shape[1])
+    if k <= 0:
+        return torch.zeros((), dtype=torch.float32, device=support_logits.device)
+    # M41 regularizes the atoms that will actually enter the exported query
+    # payload. The top-k selection itself is discrete, but gradients still flow
+    # through the selected activations/values and discourage high-fanout atoms.
+    _scores, indices = torch.topk(support_logits, k=k, dim=1)
+    selected_soft = torch.gather(query_soft, dim=1, index=indices).clamp_min(0.0)
+    selected_df = torch.gather(df_cost, dim=0, index=indices.squeeze(0))
+    mass = torch.sum(selected_soft).clamp_min(1.0e-6)
+    return torch.sum(selected_soft * selected_df.unsqueeze(0)) / mass
+
+
+def export_payload_pairs(
+    *,
+    support_logits: torch.Tensor,
+    value_pred: torch.Tensor,
+    df_fraction: torch.Tensor,
+    pool_dims: int,
+    export_dims: int,
+    fanout_power: float,
+) -> list[tuple[int, float]]:
+    pool_k = min(pool_dims, support_logits.shape[1])
+    if pool_k <= 0:
+        return []
+    _scores, indices = torch.topk(support_logits, k=pool_k, dim=1)
+    values = torch.gather(value_pred, dim=1, index=indices)
+    rows = []
+    for dim, weight in zip(indices.cpu().tolist()[0], values.cpu().tolist()[0]):
+        weight = float(weight)
+        if weight <= 0.0:
+            continue
+        df = max(float(df_fraction[int(dim)].detach().cpu()), 1.0e-6)
+        export_score = weight / (df ** fanout_power)
+        rows.append((export_score, int(dim), weight))
+    if export_dims > 0 and len(rows) > export_dims:
+        rows.sort(key=lambda item: (-item[0], item[1]))
+        rows = rows[:export_dims]
+    return sorted((dim, weight) for _score, dim, weight in rows)
+
+
+def exported_query_soft_tensor(
+    *,
+    support_logits: torch.Tensor,
+    query_soft: torch.Tensor,
+    df_fraction: torch.Tensor,
+    pool_dims: int,
+    export_dims: int,
+    fanout_power: float,
+) -> torch.Tensor:
+    pool_k = min(pool_dims, support_logits.shape[1])
+    if pool_k <= 0:
+        return query_soft
+    _scores, pool_indices = torch.topk(support_logits, k=pool_k, dim=1)
+    pool_soft = torch.gather(query_soft, dim=1, index=pool_indices)
+    if export_dims <= 0 or export_dims >= pool_k:
+        selected_indices = pool_indices
+        selected_soft = pool_soft
+    else:
+        pool_df = torch.gather(df_fraction, dim=0, index=pool_indices.squeeze(0))
+        export_scores = pool_soft.squeeze(0) / pool_df.clamp_min(1.0e-6).pow(
+            fanout_power
+        )
+        _export_scores, selected_positions = torch.topk(
+            export_scores,
+            k=min(export_dims, export_scores.numel()),
+            dim=0,
+        )
+        selected_indices = torch.gather(
+            pool_indices,
+            dim=1,
+            index=selected_positions.unsqueeze(0),
+        )
+        selected_soft = torch.gather(
+            pool_soft,
+            dim=1,
+            index=selected_positions.unsqueeze(0),
+        )
+    output = torch.zeros_like(query_soft)
+    output.scatter_(1, selected_indices, selected_soft)
+    return output
+
+
+def atom_utility_alignment_loss(
+    *,
+    support_logits: torch.Tensor,
+    docs: torch.Tensor,
+    teacher_scores: torch.Tensor,
+    qrel_mask: torch.Tensor,
+    qrel_gains: torch.Tensor,
+    teacher_dims: Sequence[int],
+    teacher_weights: Sequence[float],
+    df_cost: torch.Tensor,
+    args: argparse.Namespace,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    zero = torch.zeros((), dtype=torch.float32, device=support_logits.device)
+    if args.atom_utility_top_dims <= 0 or docs.shape[0] == 0:
+        return zero, zero
+    doc_target = torch.softmax(
+        teacher_scores / max(args.atom_utility_temperature, 1.0e-6),
+        dim=0,
+    )
+    if args.atom_utility_qrel_mix > 0.0 and torch.any(qrel_mask):
+        qrel_values = qrel_gains * qrel_mask.float()
+        qrel_dist = qrel_values / qrel_values.sum().clamp_min(1.0e-6)
+        mix = min(1.0, max(0.0, args.atom_utility_qrel_mix))
+        doc_target = (1.0 - mix) * doc_target + mix * qrel_dist
+    background = torch.full_like(doc_target, 1.0 / max(1, doc_target.numel()))
+    centered = doc_target - background
+    # Estimate each atom's marginal value on this candidate set, then discount
+    # it by posting fanout. This approximates "ranking contribution per read".
+    raw_utility = torch.mv(docs.transpose(0, 1), centered).clamp_min(0.0)
+    teacher_prior = torch.zeros_like(raw_utility)
+    if teacher_dims:
+        index = torch.tensor(
+            teacher_dims,
+            dtype=torch.long,
+            device=support_logits.device,
+        )
+        weights = torch.tensor(
+            teacher_weights,
+            dtype=torch.float32,
+            device=support_logits.device,
+        ).clamp_min(0.0)
+        teacher_prior.scatter_add_(0, index, weights)
+    if args.atom_utility_restrict_teacher_dims:
+        raw_utility = raw_utility * (teacher_prior > 0.0).float()
+    fanout_discount = df_cost.clamp_min(1.0e-6).pow(
+        args.atom_utility_fanout_power
+    )
+    utility = (
+        raw_utility + args.atom_utility_teacher_prior * teacher_prior
+    ) / fanout_discount
+    utility = utility.clamp_min(0.0)
+    if not torch.any(utility > 0.0):
+        return zero, zero
+    k = min(args.atom_utility_top_dims, utility.shape[0])
+    values, indices = torch.topk(utility, k=k)
+    positive = values > 0.0
+    if not torch.any(positive):
+        return zero, zero
+    values = values[positive]
+    indices = indices[positive]
+    target = torch.zeros_like(utility)
+    target.scatter_(0, indices, values)
+    target = target / target.sum().clamp_min(1.0e-6)
+    log_probs = torch.log_softmax(
+        support_logits.squeeze(0)
+        / max(args.atom_utility_support_temperature, 1.0e-6),
+        dim=0,
+    )
+    loss = -torch.sum(target.detach() * log_probs)
+    target_fanout = torch.sum(target.detach() * df_cost)
+    return loss, target_fanout
+
+
 def joint_features(
     *,
     query_soft: torch.Tensor,
     query_len: float,
     bm25_conc: float,
+    content_mean_df: float,
+    content_high_df_share: float,
     df_cost: torch.Tensor,
+    args: argparse.Namespace,
 ) -> torch.Tensor:
     row = query_soft.squeeze(0).clamp_min(0.0)
     mass = row.sum().clamp_min(1.0e-6)
     probs = row / mass
-    entropy = -torch.sum(probs * torch.log(probs.clamp_min(1.0e-8)))
+    positive_probs = probs[probs > 0.0]
+    if positive_probs.numel() > 0:
+        entropy = -torch.sum(positive_probs * torch.log(positive_probs))
+    else:
+        entropy = torch.zeros((), dtype=torch.float32, device=row.device)
     entropy = entropy / math.log(max(2, row.numel()))
     top_mass = torch.max(probs)
     fanout = torch.sum(probs * df_cost)
-    return torch.stack(
-        [
-            torch.tensor(query_len, dtype=torch.float32, device=row.device),
-            torch.tensor(bm25_conc, dtype=torch.float32, device=row.device),
-            entropy,
-            top_mass,
-            fanout,
-        ],
-    ).unsqueeze(0)
+    features = [
+        torch.tensor(query_len, dtype=torch.float32, device=row.device),
+        torch.tensor(bm25_conc, dtype=torch.float32, device=row.device),
+        entropy,
+        top_mass,
+        fanout,
+    ]
+    if args.calibration_feature_mode == 'lexical_df':
+        # These are runtime-safe: a production sparse index can derive them
+        # from BM25 posting lengths for the query tokens.
+        features.extend(
+            [
+                torch.tensor(
+                    content_mean_df,
+                    dtype=torch.float32,
+                    device=row.device,
+                ),
+                torch.tensor(
+                    content_high_df_share,
+                    dtype=torch.float32,
+                    device=row.device,
+                ),
+            ]
+        )
+    return torch.stack(features).unsqueeze(0)
 
 
 def train_model(
@@ -202,6 +806,15 @@ def train_model(
     latent_dims = int(checkpoint_config['latent_dims'])
     max_tokens = int(checkpoint_config['max_tokens'])
     feature_mode = str(checkpoint_config['feature_mode'])
+    active_dims = int(checkpoint_config['student_active_dims'])
+    if args.topk_fanout_active_dims > 0:
+        active_dims = min(active_dims, args.topk_fanout_active_dims)
+    export_pool_dims = int(checkpoint_config['student_active_dims'])
+    if args.export_pool_active_dims > 0:
+        export_pool_dims = min(latent_dims, args.export_pool_active_dims)
+    export_dims = export_pool_dims
+    if args.export_active_dims > 0:
+        export_dims = min(export_pool_dims, args.export_active_dims)
     if args.freeze_query_encoder:
         for parameter in model.parameters():
             parameter.requires_grad = False
@@ -220,17 +833,47 @@ def train_model(
         name: latent_df_cost(context.doc_latents, latent_dims=latent_dims).to(device)
         for name, context in contexts.items()
     }
+    df_fraction_by_dataset = {
+        name: sae_df_fraction_tensor(
+            context=context,
+            latent_dims=latent_dims,
+            device=device,
+        )
+        for name, context in contexts.items()
+    }
+    doc_token_df_by_dataset = {
+        name: build_doc_token_df(context)
+        for name, context in contexts.items()
+    }
+    hard_stats_by_key: dict[tuple[str, str], HardBucketStats] = {}
+    hard_stats_rows: list[HardBucketStats] = []
+    for example in examples:
+        doc_df, doc_count = doc_token_df_by_dataset[example.dataset]
+        stats = hard_bucket_stats(
+            example=example,
+            doc_df=doc_df,
+            doc_count=doc_count,
+            args=args,
+        )
+        hard_stats_by_key[(example.dataset, example.query_id)] = stats
+        hard_stats_rows.append(stats)
+    hard_training_summary = hard_bucket_summary(hard_stats_rows)
     rng = random.Random(args.seed)
     epoch_rows: list[dict[str, float]] = []
     started = time.perf_counter()
     for epoch in range(args.epochs):
         rng.shuffle(examples)
-        totals: dict[str, list[float]] = {
+        totals: dict[str, list[Any]] = {
             'loss': [],
             'teacher': [],
             'qrel': [],
             'bm25_preserve': [],
             'fanout': [],
+            'topk_fanout': [],
+            'atom_utility': [],
+            'atom_utility_target_fanout': [],
+            'broad_scale_guard': [],
+            'example_weight': [],
         }
         for example in examples:
             optimizer.zero_grad(set_to_none=True)
@@ -244,27 +887,43 @@ def train_model(
             kinds = torch.ones((1,), dtype=torch.long, device=device)
             support_logits, values = model(ids, kinds)
             query_soft = torch.sigmoid(support_logits) * values
+            ranking_query_soft = query_soft
+            if args.train_exported_query_scoring:
+                # M44 aligns training with the physical payload path: ranking
+                # supervision sees only the atoms that runtime would export.
+                ranking_query_soft = exported_query_soft_tensor(
+                    support_logits=support_logits,
+                    query_soft=query_soft,
+                    df_fraction=df_fraction_by_dataset[example.dataset],
+                    pool_dims=export_pool_dims,
+                    export_dims=export_dims,
+                    fanout_power=args.export_fanout_power,
+                )
             docs = candidate_matrix(
                 example=example,
                 context=context,
                 latent_dims=latent_dims,
                 device=device,
             )
-            sae_scores = torch.matmul(docs, query_soft.squeeze(0))
+            sae_scores = torch.matmul(docs, ranking_query_soft.squeeze(0))
             bm25_scores = torch.tensor(
                 example.bm25_scores,
                 dtype=torch.float32,
                 device=device,
             )
+            stats = hard_stats_by_key[(example.dataset, example.query_id)]
             query_len, bm25_conc = static_features(
                 query_text=example.query_text,
                 bm25_scores=example.bm25_scores,
             )
             features = joint_features(
-                query_soft=query_soft,
+                query_soft=ranking_query_soft,
                 query_len=query_len,
                 bm25_conc=bm25_conc,
+                content_mean_df=stats.content_mean_df,
+                content_high_df_share=stats.content_high_df_share,
                 df_cost=df_cost_by_dataset[example.dataset],
+                args=args,
             )
             bm25_scale, sae_scale, residual_gate = head(features)
             student_scores = bm25_scale[0] * bm25_scores + sae_scale[0] * sae_scores
@@ -331,11 +990,57 @@ def train_model(
                     dtype=torch.float32,
                     device=device,
                 )
-            mass = torch.sum(query_soft).clamp_min(1.0e-6)
+            mass = torch.sum(ranking_query_soft).clamp_min(1.0e-6)
             fanout_loss = (
-                torch.sum(query_soft.squeeze(0) * df_cost_by_dataset[example.dataset])
+                torch.sum(
+                    ranking_query_soft.squeeze(0)
+                    * df_cost_by_dataset[example.dataset]
+                )
                 / mass
             )
+            topk_fanout_loss = selected_topk_fanout_loss(
+                support_logits=support_logits,
+                query_soft=query_soft,
+                df_cost=df_cost_by_dataset[example.dataset],
+                active_dims=active_dims,
+            )
+            if is_broad_df_query(
+                content_mean_df=stats.content_mean_df,
+                content_high_df_share=stats.content_high_df_share,
+                args=args,
+            ):
+                topk_fanout_loss = (
+                    topk_fanout_loss * args.broad_topk_fanout_multiplier
+                )
+            else:
+                topk_fanout_loss = (
+                    topk_fanout_loss * args.ordinary_topk_fanout_multiplier
+                )
+            atom_utility_loss, atom_utility_target_fanout = (
+                atom_utility_alignment_loss(
+                    support_logits=support_logits,
+                    docs=docs,
+                    teacher_scores=teacher_scores,
+                    qrel_mask=qrel_mask,
+                    qrel_gains=qrel_gains,
+                    teacher_dims=example.teacher_dims,
+                    teacher_weights=example.teacher_weights,
+                    df_cost=df_cost_by_dataset[example.dataset],
+                    args=args,
+                )
+            )
+            if is_broad_df_query(
+                content_mean_df=stats.content_mean_df,
+                content_high_df_share=stats.content_high_df_share,
+                args=args,
+            ):
+                atom_utility_loss = (
+                    atom_utility_loss * args.broad_atom_utility_multiplier
+                )
+            else:
+                atom_utility_loss = (
+                    atom_utility_loss * args.ordinary_atom_utility_multiplier
+                )
             support_target, value_target = target_vector(
                 dims=example.teacher_dims,
                 weights=example.teacher_weights,
@@ -361,39 +1066,81 @@ def train_model(
                 (bm25_scale[0] - args.base_bm25_scale) ** 2
                 + (sae_scale[0] - args.base_sae_scale) ** 2
             )
-            loss = (
+            if (
+                args.broad_scale_guard_weight > 0.0
+                and is_broad_df_query(
+                    content_mean_df=stats.content_mean_df,
+                    content_high_df_share=stats.content_high_df_share,
+                    args=args,
+                )
+            ):
+                broad_scale_guard = (
+                    sae_scale[0] - args.broad_sae_scale_target
+                ) ** 2
+            else:
+                broad_scale_guard = torch.zeros(
+                    (),
+                    dtype=torch.float32,
+                    device=device,
+                )
+            example_weight = torch.tensor(
+                stats.weight,
+                dtype=torch.float32,
+                device=device,
+            )
+            ranking_loss = (
                 args.teacher_loss_weight * teacher_loss
                 + args.qrel_loss_weight * qrel_loss
                 + args.bm25_preserve_weight * bm25_preserve_loss
-                + args.fanout_loss_weight * fanout_loss
+            )
+            # M38 only reweights ranking supervision. Fanout, support/value
+            # imitation, and scale prior stay unweighted so hard buckets do
+            # not buy quality by widening the physical query footprint.
+            regularization_loss = (
+                args.fanout_loss_weight * fanout_loss
+                + args.topk_fanout_loss_weight * topk_fanout_loss
+                + args.atom_utility_loss_weight * atom_utility_loss
                 + args.support_aux_weight * support_loss
                 + args.value_aux_weight * value_loss
                 + args.scale_prior_weight * scale_prior
+                + args.broad_scale_guard_weight * broad_scale_guard
             )
+            loss = example_weight * ranking_loss + regularization_loss
             loss.backward()
             params = model_params + list(head.parameters())
             torch.nn.utils.clip_grad_norm_(params, max_norm=1.0)
             optimizer.step()
-            totals['loss'].append(float(loss.detach().cpu()))
-            totals['teacher'].append(float(teacher_loss.detach().cpu()))
-            totals['qrel'].append(float(qrel_loss.detach().cpu()))
-            totals['bm25_preserve'].append(float(bm25_preserve_loss.detach().cpu()))
-            totals['fanout'].append(float(fanout_loss.detach().cpu()))
+            totals['loss'].append(loss.detach())
+            totals['teacher'].append(teacher_loss.detach())
+            totals['qrel'].append(qrel_loss.detach())
+            totals['bm25_preserve'].append(bm25_preserve_loss.detach())
+            totals['fanout'].append(fanout_loss.detach())
+            totals['topk_fanout'].append(topk_fanout_loss.detach())
+            totals['atom_utility'].append(atom_utility_loss.detach())
+            totals['atom_utility_target_fanout'].append(
+                atom_utility_target_fanout.detach()
+            )
+            totals['broad_scale_guard'].append(broad_scale_guard.detach())
+            totals['example_weight'].append(stats.weight)
         row = {
             'epoch': float(epoch + 1),
-            **{key: statistics.fmean(values) for key, values in totals.items()},
+            **{key: mean_training_metric(values) for key, values in totals.items()},
         }
         epoch_rows.append(row)
         print(
             f'epoch {epoch + 1}/{args.epochs} loss={row["loss"]:.6f} '
             f'teacher={row["teacher"]:.6f} qrel={row["qrel"]:.6f} '
             f'bm25_preserve={row["bm25_preserve"]:.6f} '
-            f'fanout={row["fanout"]:.6f}',
+            f'fanout={row["fanout"]:.6f} '
+            f'topk_fanout={row["topk_fanout"]:.6f} '
+            f'atom_utility={row["atom_utility"]:.6f} '
+            f'weight={row["example_weight"]:.3f}',
             flush=True,
         )
     return {
         'elapsed_seconds': time.perf_counter() - started,
         'examples': len(examples),
+        'hard_bucket_summary': hard_training_summary,
         'epochs': epoch_rows,
         'final_loss': epoch_rows[-1]['loss'] if epoch_rows else None,
     }
@@ -413,6 +1160,12 @@ def encode_outputs(
     feature_mode = str(checkpoint_config['feature_mode'])
     latent_dims = int(checkpoint_config['latent_dims'])
     active_dims = int(checkpoint_config['student_active_dims'])
+    pool_dims = active_dims
+    if args.export_pool_active_dims > 0:
+        pool_dims = min(latent_dims, args.export_pool_active_dims)
+    export_dims = pool_dims
+    if args.export_active_dims > 0:
+        export_dims = min(pool_dims, args.export_active_dims)
     examples = [
         TextAtomExample(
             record_id=row.record_id,
@@ -431,6 +1184,12 @@ def encode_outputs(
     )
     collator = TextAtomCollator(dataset)
     df_cost = latent_df_cost(context.doc_latents, latent_dims=latent_dims).to(device)
+    df_fraction = sae_df_fraction_tensor(
+        context=context,
+        latent_dims=latent_dims,
+        device=device,
+    )
+    doc_df, doc_count = build_doc_token_df(context)
     latents: list[LatentRecord] = []
     bm25_scales: dict[str, float] = {}
     sae_scales: dict[str, float] = {}
@@ -450,26 +1209,29 @@ def encode_outputs(
                 query_text=example.text,
                 bm25_scores=bm25_scores,
             )
+            content_mean_df, content_high_df_share = lexical_df_features(
+                query_text=example.text,
+                doc_df=doc_df,
+                doc_count=doc_count,
+                high_df_threshold=args.content_high_df_feature_threshold,
+            )
             features = joint_features(
                 query_soft=query_soft,
                 query_len=query_len,
                 bm25_conc=bm25_conc,
+                content_mean_df=content_mean_df,
+                content_high_df_share=content_high_df_share,
                 df_cost=df_cost,
+                args=args,
             )
             bm25_scale, sae_scale, residual = head(features)
-            k = min(active_dims, latent_dims)
-            _scores, indices = torch.topk(support_logits, k=k, dim=1)
-            values = torch.gather(value_pred, dim=1, index=indices)
-            pairs = sorted(
-                (
-                    (int(dim), float(weight))
-                    for dim, weight in zip(
-                        indices.cpu().tolist()[0],
-                        values.cpu().tolist()[0],
-                    )
-                    if weight > 0.0
-                ),
-                key=lambda item: item[0],
+            pairs = export_payload_pairs(
+                support_logits=support_logits,
+                value_pred=value_pred,
+                df_fraction=df_fraction,
+                pool_dims=pool_dims,
+                export_dims=export_dims,
+                fanout_power=args.export_fanout_power,
             )
             weights = [weight for _dim, weight in pairs]
             bm25 = float(bm25_scale[0].cpu())
@@ -486,6 +1248,11 @@ def encode_outputs(
                         'bm25_scale': bm25,
                         'sae_scale': sae,
                         'residual_gate': res,
+                        'content_mean_df': content_mean_df,
+                        'content_high_df_share': content_high_df_share,
+                        'export_pool_active_dims': pool_dims,
+                        'export_active_dims': export_dims,
+                        'export_fanout_power': args.export_fanout_power,
                     },
                 )
             )
@@ -528,6 +1295,43 @@ def scaled_rankings(
     return rankings
 
 
+def df_gated_rankings(
+    *,
+    context: DatasetContext,
+    outputs: QueryJointOutputs,
+    args: argparse.Namespace,
+) -> Rankings:
+    latents_by_id = {row.record_id: row for row in outputs.latents}
+    rankings: Rankings = {}
+    for query in context.queries:
+        latent = latents_by_id.get(query.record_id)
+        if latent is None:
+            continue
+        metadata = latent.metadata or {}
+        mean_df = float(metadata.get('content_mean_df') or 0.0)
+        high_share = float(metadata.get('content_high_df_share') or 0.0)
+        sae_weight = (
+            args.df_gate_low_sae_weight
+            if is_broad_df_query(
+                content_mean_df=mean_df,
+                content_high_df_share=high_share,
+                args=args,
+            )
+            else args.df_gate_high_sae_weight
+        )
+        rankings[query.record_id] = scan_query(
+            documents=context.documents,
+            query=query,
+            query_latent=latent,
+            postings=context.teacher_postings,
+            combos=(('bm25', 'sae'),),
+            weights={'bm25': args.base_bm25_scale, 'sae': sae_weight},
+            final_k=args.top_k,
+            bm25_mode=args.bm25_mode,
+        )['bm25+sae']
+    return rankings
+
+
 def evaluate(
     *,
     model: TextAtomEncoder,
@@ -560,6 +1364,12 @@ def evaluate(
                 args=args,
             ),
         }
+        if args.enable_df_gate:
+            rankings['m31_df_gate'] = df_gated_rankings(
+                context=context,
+                outputs=outputs,
+                args=args,
+            )
         physical: dict[str, dict[str, float]] = {}
         sae_postings = {
             key: value
@@ -593,6 +1403,13 @@ def evaluate(
             bm25_postings=context.bm25_postings,
             sae_postings=sae_postings,
         )
+        if args.enable_df_gate:
+            physical['m31_df_gate'] = trace_candidate_counts(
+                queries=context.queries,
+                query_latents=outputs.latents,
+                bm25_postings=context.bm25_postings,
+                sae_postings=sae_postings,
+            )
         physical['teacher_fixed_doc'] = trace_candidate_counts(
             queries=context.queries,
             query_latents=context.query_latents,
@@ -742,6 +1559,42 @@ def save_checkpoint(
                 'teacher_run': args.teacher_run,
                 'source_checkpoint': str(args.checkpoint),
                 'freeze_query_encoder': args.freeze_query_encoder,
+                'hard_bucket_weight_mode': args.hard_bucket_weight_mode,
+                'hard_bucket_weight': args.hard_bucket_weight,
+                'calibration_feature_mode': args.calibration_feature_mode,
+                'calibration_feature_dim': calibration_feature_dim(args),
+                'enable_df_gate': args.enable_df_gate,
+                'content_high_df_feature_threshold': (
+                    args.content_high_df_feature_threshold
+                ),
+                'topk_fanout_loss_weight': args.topk_fanout_loss_weight,
+                'topk_fanout_active_dims': args.topk_fanout_active_dims,
+                'broad_topk_fanout_multiplier': args.broad_topk_fanout_multiplier,
+                'ordinary_topk_fanout_multiplier': (
+                    args.ordinary_topk_fanout_multiplier
+                ),
+                'atom_utility_loss_weight': args.atom_utility_loss_weight,
+                'atom_utility_top_dims': args.atom_utility_top_dims,
+                'atom_utility_fanout_power': args.atom_utility_fanout_power,
+                'atom_utility_qrel_mix': args.atom_utility_qrel_mix,
+                'atom_utility_teacher_prior': args.atom_utility_teacher_prior,
+                'atom_utility_temperature': args.atom_utility_temperature,
+                'atom_utility_support_temperature': (
+                    args.atom_utility_support_temperature
+                ),
+                'broad_atom_utility_multiplier': (
+                    args.broad_atom_utility_multiplier
+                ),
+                'ordinary_atom_utility_multiplier': (
+                    args.ordinary_atom_utility_multiplier
+                ),
+                'atom_utility_restrict_teacher_dims': (
+                    args.atom_utility_restrict_teacher_dims
+                ),
+                'export_active_dims': args.export_active_dims,
+                'export_pool_active_dims': args.export_pool_active_dims,
+                'export_fanout_power': args.export_fanout_power,
+                'train_exported_query_scoring': args.train_exported_query_scoring,
             },
         },
         args.output_dir / 'm31_joint_final_ranking_student.pt',
@@ -769,6 +1622,31 @@ def render_markdown(payload: dict[str, Any], path: Path) -> None:
         f"| Eval documents | {payload['eval_data_scope']['documents']} |",
         f"| Eval queries | {payload['eval_data_scope']['queries']} |",
         f"| Eval qrel pairs | {payload['eval_data_scope']['qrel_pairs']} |",
+        '',
+        '## Hard-Bucket Reweighting',
+        '',
+        '| Metric | Value |',
+        '| --- | ---: |',
+        f"| Mode | `{payload['config']['hard_bucket_weight_mode']}` |",
+        f"| Weight | {payload['config']['hard_bucket_weight']:.2f} |",
+        f"| Weighted examples | "
+        f"{payload['training']['hard_bucket_summary']['weighted_examples']} |",
+        f"| Weighted fraction | "
+        f"{payload['training']['hard_bucket_summary']['weighted_fraction']:.4f} |",
+        f"| Mean example weight | "
+        f"{payload['training']['hard_bucket_summary']['mean_weight']:.4f} |",
+        '',
+        '## Payload Allocation',
+        '',
+        '| Metric | Value |',
+        '| --- | ---: |',
+        f"| Export active dims | {payload['config']['export_active_dims']} |",
+        f"| Export pool active dims | "
+        f"{payload['config']['export_pool_active_dims']} |",
+        f"| Export fanout power | "
+        f"{payload['config']['export_fanout_power']:.2f} |",
+        f"| Content high-DF feature threshold | "
+        f"{payload['config']['content_high_df_feature_threshold']:.2f} |",
         '',
         '## Full15 Mean Quality',
         '',
@@ -847,6 +1725,112 @@ def args_with_data_root(args: argparse.Namespace, data_root: Path) -> argparse.N
     return argparse.Namespace(**values)
 
 
+def apply_model_overrides(
+    config: dict[str, Any],
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    output = dict(config)
+    if args.model_encoder_mode:
+        output['encoder_mode'] = args.model_encoder_mode
+    if args.model_transformer_layers > 0:
+        output['transformer_layers'] = args.model_transformer_layers
+    if args.model_transformer_heads > 0:
+        output['transformer_heads'] = args.model_transformer_heads
+    if args.model_dropout >= 0.0:
+        output['dropout'] = args.model_dropout
+    return output
+
+
+def load_model_for_training(
+    *,
+    checkpoint_path: Path,
+    args: argparse.Namespace,
+    device: torch.device,
+) -> tuple[TextAtomEncoder, dict[str, int], dict[str, Any], dict[str, Any]]:
+    has_overrides = bool(
+        args.model_encoder_mode
+        or args.model_transformer_layers > 0
+        or args.model_transformer_heads > 0
+        or args.model_dropout >= 0.0
+    )
+    if not has_overrides and not args.partial_checkpoint_load:
+        model, vocab, config = load_checkpoint(checkpoint_path, device=device)
+        return model, vocab, config, {
+            'mode': 'strict',
+            'loaded_tensors': None,
+            'skipped_tensors': None,
+        }
+
+    payload = torch.load(
+        checkpoint_path,
+        map_location=device,
+        weights_only=False,
+    )
+    base_config = dict(payload['config'])
+    config = apply_model_overrides(base_config, args)
+    model = TextAtomEncoder(
+        vocab_size=int(config['vocab_size']),
+        hidden_dim=int(config['hidden_dim']),
+        latent_dims=int(config['latent_dims']),
+        value_scale=float(config['value_scale']),
+        encoder_mode=str(config['encoder_mode']),
+        transformer_layers=int(config.get('transformer_layers', 1)),
+        transformer_heads=int(config.get('transformer_heads', 4)),
+        dropout=float(config.get('dropout', 0.1)),
+        max_tokens=int(config['max_tokens']),
+    ).to(device)
+    state = payload['state_dict']
+    if not args.partial_checkpoint_load:
+        model.load_state_dict(state)
+        return model, payload['vocab'], config, {
+            'mode': 'strict_with_overrides',
+            'loaded_tensors': len(state),
+            'skipped_tensors': 0,
+        }
+
+    current = model.state_dict()
+    compatible = {
+        key: value
+        for key, value in state.items()
+        if key in current and tuple(current[key].shape) == tuple(value.shape)
+    }
+    skipped = sorted(set(state) - set(compatible))
+    model.load_state_dict(compatible, strict=False)
+    return model, payload['vocab'], config, {
+        'mode': 'partial',
+        'base_encoder_mode': base_config.get('encoder_mode'),
+        'effective_encoder_mode': config.get('encoder_mode'),
+        'loaded_tensors': len(compatible),
+        'skipped_tensors': len(skipped),
+        'skipped_tensor_sample': skipped[:20],
+    }
+
+
+def load_weight_head_for_training(
+    *,
+    checkpoint_path: Path,
+    head: JointWeightHead,
+    device: torch.device,
+) -> dict[str, Any]:
+    payload = torch.load(
+        checkpoint_path,
+        map_location=device,
+        weights_only=False,
+    )
+    state = payload.get('m31_joint_weight_head_state')
+    if state is None:
+        return {'mode': 'fresh', 'reason': 'checkpoint_has_no_m31_head'}
+    try:
+        head.load_state_dict(state)
+    except RuntimeError as exc:
+        return {
+            'mode': 'fresh',
+            'reason': 'shape_mismatch',
+            'error': str(exc),
+        }
+    return {'mode': 'loaded', 'tensors': len(state)}
+
+
 def main() -> int:
     args = parse_args()
     random.seed(args.seed)
@@ -857,8 +1841,17 @@ def main() -> int:
     args.query_style_prefixes = False
     args.bm25_weight = args.base_bm25_scale
     device = torch.device(args.device)
-    model, vocab, checkpoint_config = load_checkpoint(args.checkpoint, device=device)
-    head = JointWeightHead().to(device)
+    model, vocab, checkpoint_config, checkpoint_load = load_model_for_training(
+        checkpoint_path=args.checkpoint,
+        args=args,
+        device=device,
+    )
+    head = JointWeightHead(feature_dim=calibration_feature_dim(args)).to(device)
+    head_load = load_weight_head_for_training(
+        checkpoint_path=args.checkpoint,
+        head=head,
+        device=device,
+    )
     train_data_root = args.train_data_root or args.data_root
     eval_data_root = args.eval_data_root or args.data_root
     train_args = args_with_data_root(args, train_data_root)
@@ -925,11 +1918,68 @@ def main() -> int:
             'eval_data_root': str(eval_data_root),
             'teacher_run': args.teacher_run,
             'checkpoint': str(args.checkpoint),
+            'checkpoint_load': checkpoint_load,
+            'head_load': head_load,
+            'model_encoder_mode': checkpoint_config.get('encoder_mode'),
+            'model_transformer_layers': checkpoint_config.get('transformer_layers'),
+            'model_transformer_heads': checkpoint_config.get('transformer_heads'),
             'freeze_query_encoder': args.freeze_query_encoder,
             'collapse_aware_selection': args.collapse_aware_selection,
             'epochs': args.epochs,
             'bm25_preserve_weight': args.bm25_preserve_weight,
             'qrel_loss_weight': args.qrel_loss_weight,
+            'fanout_loss_weight': args.fanout_loss_weight,
+            'topk_fanout_loss_weight': args.topk_fanout_loss_weight,
+            'topk_fanout_active_dims': args.topk_fanout_active_dims,
+            'broad_topk_fanout_multiplier': args.broad_topk_fanout_multiplier,
+            'ordinary_topk_fanout_multiplier': (
+                args.ordinary_topk_fanout_multiplier
+            ),
+            'atom_utility_loss_weight': args.atom_utility_loss_weight,
+            'atom_utility_top_dims': args.atom_utility_top_dims,
+            'atom_utility_fanout_power': args.atom_utility_fanout_power,
+            'atom_utility_qrel_mix': args.atom_utility_qrel_mix,
+            'atom_utility_teacher_prior': args.atom_utility_teacher_prior,
+            'atom_utility_temperature': args.atom_utility_temperature,
+            'atom_utility_support_temperature': (
+                args.atom_utility_support_temperature
+            ),
+            'broad_atom_utility_multiplier': args.broad_atom_utility_multiplier,
+            'ordinary_atom_utility_multiplier': (
+                args.ordinary_atom_utility_multiplier
+            ),
+            'atom_utility_restrict_teacher_dims': (
+                args.atom_utility_restrict_teacher_dims
+            ),
+            'export_active_dims': args.export_active_dims,
+            'export_pool_active_dims': args.export_pool_active_dims,
+            'export_fanout_power': args.export_fanout_power,
+            'train_exported_query_scoring': args.train_exported_query_scoring,
+            'calibration_feature_mode': args.calibration_feature_mode,
+            'calibration_feature_dim': calibration_feature_dim(args),
+            'broad_scale_guard_weight': args.broad_scale_guard_weight,
+            'broad_sae_scale_target': args.broad_sae_scale_target,
+            'enable_df_gate': args.enable_df_gate,
+            'df_gate_low_sae_weight': args.df_gate_low_sae_weight,
+            'df_gate_high_sae_weight': args.df_gate_high_sae_weight,
+            'df_gate_content_mean_df_threshold': (
+                args.df_gate_content_mean_df_threshold
+            ),
+                'df_gate_content_high_share_threshold': (
+                    args.df_gate_content_high_share_threshold
+                ),
+                'content_high_df_feature_threshold': (
+                    args.content_high_df_feature_threshold
+                ),
+                'hard_bucket_weight_mode': args.hard_bucket_weight_mode,
+            'hard_bucket_weight': args.hard_bucket_weight,
+            'hard_bucket_high_df_threshold': args.hard_bucket_high_df_threshold,
+            'hard_bucket_many_positive_threshold': (
+                args.hard_bucket_many_positive_threshold
+            ),
+            'hard_bucket_teacher_advantage_threshold': (
+                args.hard_bucket_teacher_advantage_threshold
+            ),
         },
         'data_scope': data_scope(eval_contexts),
         'train_data_scope': data_scope(train_contexts),

@@ -44,6 +44,50 @@ Allowed now:
 - M34: keep the `trec-covid` difficulty analysis as the latest diagnostic.
   The blocker is a general high-DF broad-query / dense-qrel neighborhood
   problem, not a reason to add dataset-specific tuning.
+- M35: keep the teacher-neighborhood pseudo-query result as negative evidence
+  for document-sentence questionization. The teacher-neighborhood mechanism is
+  useful as tooling, but the tested pseudo-query distribution does not fix
+  broad-query collapse and should not be swept further.
+- M36: keep the query-distribution reset result as negative evidence for
+  current real-query expansion and default M35/M35b synthetic sources. The
+  audit found only 3 TREC-like broad/many-positive queries in M32 train versus
+  50 in current eval. Expanded `nfcorpus` train/dev replay lowers SAE postings
+  but still fails the no-collapse gate.
+- M37: keep the query-encoder depth result as negative evidence for simply
+  adding transformer capacity on the same M32 data/objective. The transformer
+  arm slightly improves `trec-covid` ranking, but collapses full15 aggregate,
+  `msmarco`, `dbpedia-entity`, and `nfcorpus`.
+- M38: keep the hard-bucket weighting result as negative evidence for
+  reweighting the current expanded real-query training surface. It preserves
+  M36 aggregate quality, but does not improve hard-dataset collapse.
+- M39: keep the validated broad-query generator as a positive supervision
+  signal but failed product gate. The generated source passes distribution
+  validation and improves `trec-covid` under lower SAE weight, but global
+  quality and other hard datasets regress at that setting.
+- M40: keep lexical-DF scale gating as the current strongest positive
+  direction. It does not pass the strict product gate and increases SAE
+  postings, but it improves both full15 NDCG/MAP and `trec-covid` MAP versus
+  M36.
+- M41: keep exported-atom fanout regularization as positive cost-control
+  evidence for the M40 route. It does not dominate M40 on quality, but it
+  creates a useful quality-cost frontier and shows the M40 postings increase
+  is trainable.
+- M42: promote utility/fanout-aware payload allocation as the current strongest
+  quality-cost direction. The best result uses the M40-trained query atom pool
+  and selects the exported payload by atom weight divided by fanout cost; this
+  preserves M40 quality while cutting SAE postings roughly in half.
+- M43: promote the integrated M42 payload allocation path as the current
+  canonical research profile. It reproduces the M42 sweep exactly from the
+  normal query-latent export/evaluation path and fixes the lexical feature vs
+  gate-threshold semantic split.
+- M44: promote pool-aware export as the current strongest quality-cost profile.
+  The best result uses the M40 checkpoint with pool96 -> export48,
+  fanout_power `0.25`, and lexical-DF gate `threshold=0.12, low=0.40,
+  high=1.00`. Export-aware finetuning was tested but is not promoted.
+- M45: keep checkpoint export sweep as the latest payload-frontier result.
+  It promotes a high-quality profile, pool96 -> export48, fanout_power `0.15`,
+  gate `threshold=0.12, low=0.45, high=1.00`, while keeping M44 and the M45
+  pool128 balanced profile as lower-cost comparison points.
 
 Not allowed yet:
 
@@ -71,6 +115,28 @@ sae-m32-large-split-training-results-report.md
 sae-m33-hard-family-supervision-plan.md
 sae-m33-hard-family-supervision-results-report.md
 sae-m34-trec-covid-difficulty-analysis-report.md
+sae-m35-teacher-neighborhood-distillation-plan.md
+sae-m35-teacher-neighborhood-distillation-results-report.md
+sae-m36-query-distribution-reset-plan.md
+sae-m36-query-distribution-reset-results-report.md
+sae-m37-query-encoder-depth-plan.md
+sae-m37-query-encoder-depth-results-report.md
+sae-m38-hard-bucket-weighting-plan.md
+sae-m38-hard-bucket-weighting-results-report.md
+sae-m39-validated-broad-query-generator-plan.md
+sae-m39-validated-broad-query-generator-results-report.md
+sae-m40-lexical-df-scale-gate-plan.md
+sae-m40-lexical-df-scale-gate-results-report.md
+sae-m41-gate-aware-fanout-regularization-plan.md
+sae-m41-gate-aware-fanout-regularization-results-report.md
+sae-m42-utility-aware-payload-allocation-plan.md
+sae-m42-utility-aware-payload-allocation-results-report.md
+sae-m43-canonical-payload-allocation-plan.md
+sae-m43-canonical-payload-allocation-results-report.md
+sae-m44-pool-aware-export-regime-plan.md
+sae-m44-pool-aware-export-regime-results-report.md
+sae-m45-checkpoint-export-sweep-plan.md
+sae-m45-checkpoint-export-sweep-results-report.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
@@ -114,6 +180,114 @@ document-frequency content terms such as `covid` and `coronavirus`, and a
 large teacher-vs-BM25 semantic-neighborhood advantage. The general next
 direction is therefore teacher-neighborhood distillation for broad high-DF
 queries, not `trec-covid`-specific rules.
+M35 tested that next direction with teacher-neighborhood labels generated from
+document titles and first useful sentences. This closed negatively: M35 q100
+slightly improves aggregate quality but does not fix `trec-covid`, while the
+diversified retry reduces cost but worsens the hard collapse. The current
+model-side blocker is now sharper: query-distribution quality and query-side
+intent representation, not simply lack of teacher-neighborhood labels.
+M36 then tested whether the issue could be solved by auditing query
+distribution, rejecting bad synthetic sources, and expanding clean real
+many-positive train data. This also closed negatively. The audit showed
+`current_eval` has 50 TREC-like broad/high-DF many-positive queries, while
+M32 train has only 3. Expanded `nfcorpus` real-query replay increased training
+to 4,781 queries and 126,212 qrel pairs, but the best fixed run still leaves
+`trec-covid` MAP at `0.4516`, `msmarco` MAP at `0.8784`, and
+`dbpedia-entity` MAP at `0.7438`, all outside the no-collapse gate. The next
+model-side move should therefore be a new validated query generator or a
+stronger query-side encoder under the same fixed-doc gate, not another
+weight-only pass over current data.
+M37 tested the stronger-encoder branch with a 1-layer
+`transformer_token_lse` query-side encoder, partially initialized from the
+M29 checkpoint. This shows capacity is not enough by itself. The run improves
+`trec-covid` NDCG/MAP to `0.6620`/`0.4689`, but full15 mean drops to
+Recall@100 `0.7868`, NDCG@10 `0.6680`, and MAP@100 `0.6275`, with large
+collapses on `msmarco`, `dbpedia-entity`, and `nfcorpus`. The next step should
+therefore be better hard-bucket supervision or a validated broad-query
+generator before retrying deeper models.
+M38 then tested the smallest possible hard-bucket supervision change:
+upweighting broad/many-positive and broad/semantic-heavy examples in the M31
+final-ranking objective. This closes negatively. The run weights 334 of 4,781
+training examples and keeps the M36 aggregate essentially unchanged
+(Recall@100 `0.8670`, NDCG@10 `0.7730`, MAP@100 `0.7432`), but `trec-covid`,
+`msmarco`, and `dbpedia-entity` remain outside the no-collapse gate. The
+current blocker is therefore not a scalar hard-bucket weighting problem; it is
+still missing hard-query supervision quality or a structurally better
+query-side representation.
+M39 then built a new validated broad-query generator instead of reweighting
+existing data. The generator matches the audited `trec-covid` hard-query
+content-DF target (`0.1985` versus target `0.1959`) and passes the M36
+synthetic validation. Training on this source still fails the product gate:
+the collapse-aware best has full15 Recall@100 `0.8670`, NDCG@10 `0.7707`,
+and MAP@100 `0.7435`, with `trec-covid` MAP only `0.4559`. However, the lower
+fixed SAE weight `m31_fixed_w0p25` reaches `trec-covid` NDCG@10 `0.6594` and
+MAP@100 `0.4822`, the best `trec-covid` MAP signal so far, while hurting
+aggregate quality and other hard datasets. M39 is therefore not promotable,
+but it changes the next step: the blocker now looks like query-type-aware
+semantic scale/residual calibration over a better supervision source, not just
+missing synthetic data volume.
+M40 then tested exactly that calibration route. It adds runtime-safe lexical
+DF features to the calibration path and evaluates a DF-based semantic scale
+gate. The learned calibration head still over-optimizes aggregate quality and
+does not solve broad-query collapse by itself, but the post-hoc DF gate forms
+the strongest Pareto point so far: threshold `0.15`, low SAE weight `0.35`,
+and high SAE weight `0.75` reaches full15 Recall@100 `0.8670`, NDCG@10
+`0.7887`, MAP@100 `0.7596`, and `trec-covid` MAP `0.4701`. This is better
+than M36 on aggregate NDCG/MAP and better than M36 on `trec-covid` MAP. The
+remaining blocker is now physical cost and stability: M40's query atom
+distribution raises SAE postings to `2734.7`, so the next step should preserve
+the DF-gate signal while adding fanout-aware regularization/model selection.
+M41 then tested that immediate cost-control step by regularizing the top-k
+query atoms that actually enter the exported payload. This forms a useful
+frontier rather than a single pure win. The safest point, `w0p01`, keeps M40
+quality nearly intact (NDCG@10 `0.7879`, MAP@100 `0.7580`) while lowering SAE
+postings from `2734.7` to `2620.5`. The aggressive point, `w0p04`, lowers SAE
+postings to `2240.4` while keeping NDCG/MAP above the M36/M39 fixed-weight
+baselines, but loses more of the M40 ranking gain. M41 therefore validates the
+physical-cost route, but the model still does not pass the dense-removal
+product gate.
+M42 then tested the more structural idea: choose the physical query payload by
+atom utility divided by posting fanout. The training-side utility loss has
+ranking signal but tends to select high-impact/high-fanout teacher atoms, so it
+is not promoted. The important result is export selection on the existing M40
+model. Pruning M40 query latents to `active=48` with `fanout_power=0.5` reaches
+full15 Recall@100 `0.8666`, MRR@20 `0.9000`, NDCG@10 `0.7889`, MAP@100
+`0.7597`, and lowers SAE postings from `2734.7` to `1388.7`. This is the
+strongest quality-cost point so far and should become the next canonical
+research profile before more training is attempted.
+M43 then moved that payload allocation out of the sweep script and into the
+normal export/evaluation path. The integrated M43 profile exactly reproduces
+the M42 sweep row: Recall@100 `0.866596`, MRR@20 `0.899967`, NDCG@10
+`0.788874`, MAP@100 `0.759661`, candidate docs `2845.310`, and SAE postings
+`1388.685`. M43 also fixed an important semantics issue by separating
+`content_high_df_feature_threshold=0.10` from the runtime gate threshold
+`df_gate_content_mean_df_threshold=0.15`. The next training work should use
+M43 as the baseline, not the older unpruned M40/M41 payloads.
+M44 then tested a larger emitted atom pool before export. This produced the
+current strongest profile: M40 checkpoint, pool96 -> export48,
+fanout_power `0.25`, gate threshold `0.12`, low SAE `0.40`, high SAE `1.00`.
+It reaches Recall@100 `0.869071`, MRR@20 `0.909016`, NDCG@10 `0.794456`,
+MAP@100 `0.767658`, candidate docs `2822.831`, and SAE postings `1157.431`.
+This improves full15 quality over M40/M43 while reducing SAE postings by about
+`58%` versus M40. M44 export-aware finetuning was also tested, but it regressed
+quality to NDCG@10 `0.785630` and MAP@100 `0.753691`, so the finetune is not
+promoted. The canonical model remains the M40 checkpoint with the M44 export
+regime.
+M45 then turned the remaining pool/export question into a reusable checkpoint
+export sweep. The runner caches checkpoint query outputs and BM25 normalized
+scores, then sweeps payload allocation and lexical-DF gates without repeatedly
+loading the model. M45 found a higher-quality full15 profile: M40 checkpoint,
+pool96 -> export48, fanout_power `0.15`, gate threshold `0.12`, low SAE
+`0.45`, high SAE `1.00`. It reaches Recall@100 `0.871866`, MRR@20
+`0.917690`, NDCG@10 `0.801211`, MAP@100 `0.774830`, candidate docs
+`2849.424`, and SAE postings `1465.359`. This is the strongest aggregate
+quality result so far, but it costs about `26.6%` more SAE postings than M44
+and slightly worsens `trec-covid` MAP. M45 also found a pool128 balanced point
+at fanout_power `0.10` with NDCG@10 `0.798249`, MAP@100 `0.771885`, and SAE
+postings `1324.638`. M45 therefore extends the frontier rather than closing the
+product gate: M44 remains the lower-cost baseline, M45 balanced is the
+moderate-cost frontier, and M45 high-quality is the best aggregate-quality
+research profile.
 
 The current technical direction is no longer generic late fusion. It is a
 single source-blind sparse evidence-atom engine:
