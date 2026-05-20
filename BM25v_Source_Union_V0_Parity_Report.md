@@ -92,7 +92,7 @@ The default diagnostic path must read generation-owned `BM25VP1` vector metadata
 ## Next Gate
 
 - q300 Source-Union V0 parity is complete.
-- Next run PostgreSQL-owned immutable generation storage safety gates: publish ordering, scan pinning, crash-before/after publish, and conservative cleanup.
-- After storage safety, run BM25 main 10-run regression before public SQL/API design.
+- PostgreSQL-owned immutable generation storage safety gates passed: publish ordering, scan pinning, crash-before/after publish, and conservative cleanup.
+- BM25 main-path 10-run regression passed against `origin/main` in the same local PostgreSQL 18 instance.
+- Next step is BM25v V0 product API planning, still behind experimental/internal labeling.
 - Keep field/term frontier frozen as research-only until a certified bound model beats source-union materialization.
-

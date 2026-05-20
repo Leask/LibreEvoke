@@ -1,0 +1,681 @@
+{
+  "bm25v_ref": "a509080cadae5666bd5609e61661fe3466867ce8",
+  "created_at": "2026-05-20",
+  "dataset": "nfcorpus",
+  "main_ref": "origin/main",
+  "notes": [
+    "Both sides were built and installed into the same local PostgreSQL 18 instance.",
+    "Paths benchmarked: psql_bm25s_ids and psql_bm25s_text.",
+    "This compares BM25 main paths only; BM25v diagnostic code is not in the query path."
+  ],
+  "runs": {
+    "bm25v": [
+      {
+        "created_at": "2026-05-20 16:41:16",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/bm25v/run-1.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 97.03366702888161,
+          "query_avg_ms": 0.2856515493971268,
+          "query_count": 3237,
+          "query_p50_ms": 0.25454204296693206,
+          "query_p95_ms": 0.45249222312122583,
+          "query_qps": 3500.768688671634
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 95.36737500457093,
+          "query_avg_ms": 0.31263588918407514,
+          "query_count": 3237,
+          "query_p50_ms": 0.2682909835129976,
+          "query_p95_ms": 0.494974572211504,
+          "query_qps": 3198.609099581704
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:41:20",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/bm25v/run-2.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 78.02220800658688,
+          "query_avg_ms": 0.27825582573540764,
+          "query_count": 3237,
+          "query_p50_ms": 0.24141697213053703,
+          "query_p95_ms": 0.44795796275138855,
+          "query_qps": 3593.8151424398066
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 106.37095797574148,
+          "query_avg_ms": 0.30015623501574196,
+          "query_count": 3237,
+          "query_p50_ms": 0.2578749554231763,
+          "query_p95_ms": 0.4528001998551189,
+          "query_qps": 3331.598292294525
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:41:24",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/bm25v/run-3.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 85.32970899250358,
+          "query_avg_ms": 0.28008897378833564,
+          "query_count": 3237,
+          "query_p50_ms": 0.24779100203886628,
+          "query_p95_ms": 0.4423749749548731,
+          "query_qps": 3570.2940621850544
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 96.08308400493115,
+          "query_avg_ms": 0.32111057714732627,
+          "query_count": 3237,
+          "query_p50_ms": 0.2756660105660558,
+          "query_p95_ms": 0.4985743900761008,
+          "query_qps": 3114.192029685767
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:41:27",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/bm25v/run-4.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 74.91037499858066,
+          "query_avg_ms": 0.26600319538066947,
+          "query_count": 3237,
+          "query_p50_ms": 0.23133301874622703,
+          "query_p95_ms": 0.4234746447764337,
+          "query_qps": 3759.3533362218786
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 109.24829199211672,
+          "query_avg_ms": 0.3011710086568688,
+          "query_count": 3237,
+          "query_p50_ms": 0.25441701291128993,
+          "query_p95_ms": 0.46488341176882386,
+          "query_qps": 3320.3727160183716
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:41:31",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/bm25v/run-5.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 71.51583302766085,
+          "query_avg_ms": 0.28854078008092143,
+          "query_count": 3237,
+          "query_p50_ms": 0.25345798349007964,
+          "query_p95_ms": 0.46410860959440464,
+          "query_qps": 3465.7146200254583
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 98.4213330084458,
+          "query_avg_ms": 0.30561308641545415,
+          "query_count": 3237,
+          "query_p50_ms": 0.2608749782666564,
+          "query_p95_ms": 0.4662660066969692,
+          "query_qps": 3272.11119042392
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:41:34",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/bm25v/run-6.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 84.2775420169346,
+          "query_avg_ms": 0.2793204368765077,
+          "query_count": 3237,
+          "query_p50_ms": 0.24645798839628696,
+          "query_p95_ms": 0.4405920044519007,
+          "query_qps": 3580.1175566760157
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 136.42175000859424,
+          "query_avg_ms": 0.30793727289325395,
+          "query_count": 3237,
+          "query_p50_ms": 0.2667090157046914,
+          "query_p95_ms": 0.4743913770653306,
+          "query_qps": 3247.4146133866966
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:41:38",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/bm25v/run-7.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 74.53199999872595,
+          "query_avg_ms": 0.27635049563350667,
+          "query_count": 3237,
+          "query_p50_ms": 0.24212501011788845,
+          "query_p95_ms": 0.43677500216290355,
+          "query_qps": 3618.5931120101563
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 101.73941700486466,
+          "query_avg_ms": 0.3030663004457481,
+          "query_count": 3237,
+          "query_p50_ms": 0.26408402482047677,
+          "query_p95_ms": 0.46615878818556655,
+          "query_qps": 3299.6080347079364
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:41:42",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/bm25v/run-8.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 75.88583399774507,
+          "query_avg_ms": 0.2783904965944786,
+          "query_count": 3237,
+          "query_p50_ms": 0.24145800853148103,
+          "query_p95_ms": 0.4481249605305493,
+          "query_qps": 3592.0766413828555
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 156.96166700217873,
+          "query_avg_ms": 0.3048485720719754,
+          "query_count": 3237,
+          "query_p50_ms": 0.2584999892860651,
+          "query_p95_ms": 0.47090058214962477,
+          "query_qps": 3280.3171528843436
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:41:46",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/bm25v/run-9.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 73.31587502267212,
+          "query_avg_ms": 0.2838135038987021,
+          "query_count": 3237,
+          "query_p50_ms": 0.24541595485061407,
+          "query_p95_ms": 0.4594755941070615,
+          "query_qps": 3523.4405208461017
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 104.04333396581933,
+          "query_avg_ms": 0.3012276804231448,
+          "query_count": 3237,
+          "query_p50_ms": 0.2584999892860651,
+          "query_p95_ms": 0.46415800461545564,
+          "query_qps": 3319.748034427865
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:41:49",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/bm25v/run-10.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 85.3762500337325,
+          "query_avg_ms": 0.31005643260474486,
+          "query_count": 3237,
+          "query_p50_ms": 0.2761250361800194,
+          "query_p95_ms": 0.4943163949064908,
+          "query_qps": 3225.219330555817
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 105.82724999403581,
+          "query_avg_ms": 0.3076730445302116,
+          "query_count": 3237,
+          "query_p50_ms": 0.26358297327533364,
+          "query_p95_ms": 0.47503320965915913,
+          "query_qps": 3250.2034798885547
+        }
+      }
+    ],
+    "main": [
+      {
+        "created_at": "2026-05-20 16:40:11",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/main/run-1.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 78.88770801946521,
+          "query_avg_ms": 0.27984161144119607,
+          "query_count": 3237,
+          "query_p50_ms": 0.24658400798216462,
+          "query_p95_ms": 0.44075819896534074,
+          "query_qps": 3573.4499771136893
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 99.95708300266415,
+          "query_avg_ms": 0.32134369035977334,
+          "query_count": 3237,
+          "query_p50_ms": 0.2810839796438813,
+          "query_p95_ms": 0.4954415722750127,
+          "query_qps": 3111.9328930355205
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:40:14",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/main/run-2.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 76.04725001147017,
+          "query_avg_ms": 0.27407932207509095,
+          "query_count": 3237,
+          "query_p50_ms": 0.2436249633319676,
+          "query_p95_ms": 0.42919159168377513,
+          "query_qps": 3648.5787852540907
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 93.72391703072935,
+          "query_avg_ms": 0.2987593861804872,
+          "query_count": 3237,
+          "query_p50_ms": 0.2530419733375311,
+          "query_p95_ms": 0.47739159781485796,
+          "query_qps": 3347.175172584796
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:40:18",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/main/run-3.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 122.95012501999736,
+          "query_avg_ms": 0.29747599078363035,
+          "query_count": 3237,
+          "query_p50_ms": 0.2626249915920198,
+          "query_p95_ms": 0.4729250096715987,
+          "query_qps": 3361.6158311322397
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 94.52529199188575,
+          "query_avg_ms": 0.29548960666675417,
+          "query_count": 3237,
+          "query_p50_ms": 0.25220803217962384,
+          "query_p95_ms": 0.4691917914897203,
+          "query_qps": 3384.2137843033347
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:40:22",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/main/run-4.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 71.07920799171552,
+          "query_avg_ms": 0.318959668438518,
+          "query_count": 3237,
+          "query_p50_ms": 0.2863749978132546,
+          "query_p95_ms": 0.5133831757120788,
+          "query_qps": 3135.192624495589
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 96.67495801113546,
+          "query_avg_ms": 0.341043158416781,
+          "query_count": 3237,
+          "query_p50_ms": 0.30558399157598615,
+          "query_p95_ms": 0.5295672337524592,
+          "query_qps": 2932.180210394143
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:40:25",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/main/run-5.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 84.17629200266674,
+          "query_avg_ms": 0.2839689546949174,
+          "query_count": 3237,
+          "query_p50_ms": 0.25145901599898934,
+          "query_p95_ms": 0.45157481217756845,
+          "query_qps": 3521.511712695326
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 105.85974995046854,
+          "query_avg_ms": 0.30273072247341354,
+          "query_count": 3237,
+          "query_p50_ms": 0.2603749744594097,
+          "query_p95_ms": 0.4708252032287419,
+          "query_qps": 3303.2656607484632
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:40:29",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/main/run-6.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 86.96983300615102,
+          "query_avg_ms": 0.29284642381158565,
+          "query_count": 3237,
+          "query_p50_ms": 0.2555419923737645,
+          "query_p95_ms": 0.477366824634373,
+          "query_qps": 3414.759132054109
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 112.05662501743063,
+          "query_avg_ms": 0.3013515258261144,
+          "query_count": 3237,
+          "query_p50_ms": 0.2566670300439,
+          "query_p95_ms": 0.4686000174842774,
+          "query_qps": 3318.383728964489
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:40:33",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/main/run-7.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 84.19108396628872,
+          "query_avg_ms": 0.3226662444794918,
+          "query_count": 3237,
+          "query_p50_ms": 0.2917079837061465,
+          "query_p95_ms": 0.5047249956987796,
+          "query_qps": 3099.1776087800795
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 102.86754200933501,
+          "query_avg_ms": 0.3087437175757202,
+          "query_count": 3237,
+          "query_p50_ms": 0.2667499938979745,
+          "query_p95_ms": 0.47036722535267467,
+          "query_qps": 3238.9323023382567
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:40:37",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/main/run-8.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 111.90366698428988,
+          "query_avg_ms": 0.2817485137972929,
+          "query_count": 3237,
+          "query_p50_ms": 0.24437502725049853,
+          "query_p95_ms": 0.45863338746130466,
+          "query_qps": 3549.2645072813452
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 106.8785410025157,
+          "query_avg_ms": 0.307066445269098,
+          "query_count": 3237,
+          "query_p50_ms": 0.2662079641595483,
+          "query_p95_ms": 0.46925878850743175,
+          "query_qps": 3256.6241457077767
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:40:40",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/main/run-9.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 79.95037495857105,
+          "query_avg_ms": 0.2926121285358708,
+          "query_count": 3237,
+          "query_p50_ms": 0.2585420152172446,
+          "query_p95_ms": 0.46251640887930984,
+          "query_qps": 3417.493338378186
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 142.48266600770876,
+          "query_avg_ms": 0.3180233363906865,
+          "query_count": 3237,
+          "query_p50_ms": 0.27175003197044134,
+          "query_p95_ms": 0.5187085829675198,
+          "query_qps": 3144.4233349326173
+        }
+      },
+      {
+        "created_at": "2026-05-20 16:40:44",
+        "file": "/tmp/bm25v-main-vs-branch-regression-20260520/main/run-10.json",
+        "psql_bm25s_ids": {
+          "build_bytes": 4833280,
+          "build_ms": 78.74579099006951,
+          "query_avg_ms": 0.30325215986268383,
+          "query_count": 3237,
+          "query_p50_ms": 0.2674999996088445,
+          "query_p95_ms": 0.4989083856344223,
+          "query_qps": 3297.585746636765
+        },
+        "psql_bm25s_text": {
+          "build_bytes": 5038080,
+          "build_ms": 131.7986249923706,
+          "query_avg_ms": 0.30579050475053066,
+          "query_count": 3237,
+          "query_p50_ms": 0.2660839818418026,
+          "query_p95_ms": 0.48078297404572357,
+          "query_qps": 3270.2127255907367
+        }
+      }
+    ]
+  },
+  "scope": "same-machine same-window BM25 main-path regression",
+  "summary": {
+    "psql_bm25s_ids": {
+      "build_bytes": {
+        "bm25v": {
+          "max": 4833280,
+          "mean": 4833280.0,
+          "median": 4833280.0,
+          "min": 4833280,
+          "stdev": 0.0
+        },
+        "delta_mean_percent": 0.0,
+        "delta_median_percent": 0.0,
+        "main": {
+          "max": 4833280,
+          "mean": 4833280.0,
+          "median": 4833280.0,
+          "min": 4833280,
+          "stdev": 0.0
+        }
+      },
+      "build_ms": {
+        "bm25v": {
+          "max": 97.03366702888161,
+          "mean": 80.01992931240238,
+          "median": 76.95402100216597,
+          "min": 71.51583302766085,
+          "stdev": 7.881405785573885
+        },
+        "delta_mean_percent": -8.538338783268491,
+        "delta_median_percent": -6.226060119358422,
+        "main": {
+          "max": 122.95012501999736,
+          "mean": 87.49013329506852,
+          "median": 82.0633334806189,
+          "min": 71.07920799171552,
+          "stdev": 16.610367810493035
+        }
+      },
+      "query_avg_ms": {
+        "bm25v": {
+          "max": 0.31005643260474486,
+          "mean": 0.2826471689990401,
+          "median": 0.27970470533242164,
+          "min": 0.26600319538066947,
+          "stdev": 0.01139236410894627
+        },
+        "delta_mean_percent": -4.104540743657214,
+        "delta_median_percent": -4.4493571027644,
+        "main": {
+          "max": 0.3226662444794918,
+          "mean": 0.2947451017920278,
+          "median": 0.29272927617372824,
+          "min": 0.27407932207509095,
+          "stdev": 0.016289543044022817
+        }
+      },
+      "query_p50_ms": {
+        "bm25v": {
+          "max": 0.2761250361800194,
+          "mean": 0.2480123017448932,
+          "median": 0.24593697162345052,
+          "min": 0.23133301874622703,
+          "stdev": 0.011884352478775211
+        },
+        "delta_mean_percent": -4.915472041662049,
+        "delta_median_percent": -4.320318083455693,
+        "main": {
+          "max": 0.2917079837061465,
+          "mean": 0.26083349948748946,
+          "median": 0.25704200379550457,
+          "min": 0.2436249633319676,
+          "stdev": 0.016814175573159684
+        }
+      },
+      "query_p95_ms": {
+        "bm25v": {
+          "max": 0.4943163949064908,
+          "mean": 0.4509692371357231,
+          "median": 0.4480414616409689,
+          "min": 0.4234746447764337,
+          "stdev": 0.019097503296814713
+        },
+        "delta_mean_percent": -4.252466050714986,
+        "delta_median_percent": -4.207478361385894,
+        "main": {
+          "max": 0.5133831757120788,
+          "mean": 0.4709982790518551,
+          "median": 0.4677207092754543,
+          "min": 0.42919159168377513,
+          "stdev": 0.027931624604191675
+        }
+      },
+      "query_qps": {
+        "bm25v": {
+          "max": 3759.3533362218786,
+          "mean": 3542.9393011014777,
+          "median": 3575.205809430535,
+          "min": 3225.219330555817,
+          "stdev": 136.93472200707737
+        },
+        "delta_mean_percent": 4.147032898511559,
+        "delta_median_percent": 4.656724115592348,
+        "main": {
+          "max": 3648.5787852540907,
+          "mean": 3401.862926382142,
+          "median": 3416.1262352161475,
+          "min": 3099.1776087800795,
+          "stdev": 183.17857750391104
+        }
+      }
+    },
+    "psql_bm25s_text": {
+      "build_bytes": {
+        "bm25v": {
+          "max": 5038080,
+          "mean": 5038080.0,
+          "median": 5038080.0,
+          "min": 5038080,
+          "stdev": 0.0
+        },
+        "delta_mean_percent": 0.0,
+        "delta_median_percent": 0.0,
+        "main": {
+          "max": 5038080,
+          "mean": 5038080.0,
+          "median": 5038080.0,
+          "min": 5038080,
+          "stdev": 0.0
+        }
+      },
+      "build_ms": {
+        "bm25v": {
+          "max": 156.96166700217873,
+          "mean": 111.04844599612989,
+          "median": 104.93529197992757,
+          "min": 95.36737500457093,
+          "stdev": 19.914373370512607
+        },
+        "delta_mean_percent": 2.176933817907263,
+        "delta_median_percent": 0.5477443746416073,
+        "main": {
+          "max": 142.48266600770876,
+          "mean": 108.6824999016244,
+          "median": 104.36364597990178,
+          "min": 93.72391703072935,
+          "stdev": 16.253980053479093
+        }
+      },
+      "query_avg_ms": {
+        "bm25v": {
+          "max": 0.32111057714732627,
+          "mean": 0.30654396667838,
+          "median": 0.3052308292437148,
+          "min": 0.30015623501574196,
+          "stdev": 0.0063795117888494745
+        },
+        "delta_mean_percent": -1.125760515077508,
+        "delta_median_percent": -0.3908402331281805,
+        "main": {
+          "max": 0.341043158416781,
+          "mean": 0.3100342093909359,
+          "median": 0.3064284750098143,
+          "min": 0.29548960666675417,
+          "stdev": 0.013536635367465634
+        }
+      },
+      "query_p50_ms": {
+        "bm25v": {
+          "max": 0.2756660105660558,
+          "mean": 0.2628499933052808,
+          "median": 0.262228975770995,
+          "min": 0.25441701291128993,
+          "stdev": 0.0062219926671988664
+        },
+        "delta_mean_percent": -1.9125658252737945,
+        "delta_median_percent": -1.471747697520292,
+        "main": {
+          "max": 0.30558399157598615,
+          "mean": 0.2679751953110099,
+          "median": 0.26614597300067544,
+          "min": 0.25220803217962384,
+          "stdev": 0.015867348018442095
+        }
+      },
+      "query_p95_ms": {
+        "bm25v": {
+          "max": 0.4985743900761008,
+          "mean": 0.4728140542283653,
+          "median": 0.468583294423297,
+          "min": 0.4528001998551189,
+          "stdev": 0.014107931488637858
+        },
+        "delta_mean_percent": -2.5152793677661283,
+        "delta_median_percent": -1.1653676864662263,
+        "main": {
+          "max": 0.5295672337524592,
+          "mean": 0.48501349869184185,
+          "median": 0.4741084005217999,
+          "min": 0.4686000174842774,
+          "stdev": 0.02233306012425436
+        }
+      },
+      "query_qps": {
+        "bm25v": {
+          "max": 3331.598292294525,
+          "mean": 3263.4174643299684,
+          "median": 3276.214171654132,
+          "min": 3114.192029685767,
+          "stdev": 66.3623487332283
+        },
+        "delta_mean_percent": 1.0116296936026874,
+        "delta_median_percent": 0.39209608749817626,
+        "main": {
+          "max": 3384.2137843033347,
+          "mean": 3230.734395860013,
+          "median": 3263.418435649257,
+          "min": 2932.180210394143,
+          "stdev": 134.59882302947437
+        }
+      }
+    }
+  },
+  "top_k": 1000
+}

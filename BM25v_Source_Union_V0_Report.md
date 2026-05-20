@@ -46,6 +46,7 @@ C/Python parity gates and passed the PostgreSQL-owned storage safety smokes.
 | Generation crash recovery | pass | `/tmp/bm25v-storage-generation-crash.log` |
 | Index-relation generation storage | pass | `/tmp/bm25v-storage-index-relation.log` |
 | Index-relation crash recovery | pass | `/tmp/bm25v-storage-index-relation-crash.log` |
+| BM25 main-path regression | pass: same-machine 10-run `origin/main` vs `bm25v` | `docs/performance/data/diagnostics/bm25v-main-vs-branch-bm25-regression-nfcorpus-10run-20260520.json` |
 
 The q300 gate keeps top-k doc-set parity strict. Four rows differ only by
 strict list order under equal-score/tie conditions; their doc-id sets, overlap,
@@ -166,7 +167,23 @@ different source-union candidate count than the Python exact-source model when
 the source-aware verifier certifies the result, but top-k output must still
 match exact fused output.
 
-The next gate is BM25 main-path regression. If the existing BM25s benchmark
-matrix is stable over a 10-run average, BM25v can move into the first
-user-facing API design pass: `CREATE INDEX USING bm25v`, vector/text field
-declaration, weighted query API, and explicit experimental labeling.
+The BM25 main-path regression gate compares the current `bm25v` branch against
+`origin/main` in the same local PostgreSQL 18 instance. Both sides are installed
+and benchmarked in the same time window on `nfcorpus` over
+`psql_bm25s_ids` and `psql_bm25s_text`.
+
+| Path | Metric | main mean | bm25v mean | Delta |
+| --- | --- | ---: | ---: | ---: |
+| `psql_bm25s_ids` | build ms | 87.490133 | 80.019929 | -8.54% |
+| `psql_bm25s_ids` | query avg ms | 0.294745 | 0.282647 | -4.10% |
+| `psql_bm25s_ids` | query p95 ms | 0.470998 | 0.450969 | -4.25% |
+| `psql_bm25s_ids` | query qps | 3401.862926 | 3542.939301 | +4.15% |
+| `psql_bm25s_text` | build ms | 108.682500 | 111.048446 | +2.18% |
+| `psql_bm25s_text` | query avg ms | 0.310034 | 0.306544 | -1.13% |
+| `psql_bm25s_text` | query p95 ms | 0.485013 | 0.472814 | -2.52% |
+| `psql_bm25s_text` | query qps | 3230.734396 | 3263.417464 | +1.01% |
+
+The `text` build delta is small enough to treat as same-window noise for this
+gate; query metrics are flat or better on both paths. BM25v can now move into
+the first user-facing API design pass: `CREATE INDEX USING bm25v`, vector/text
+field declaration, weighted query API, and explicit experimental labeling.
