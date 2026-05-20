@@ -217,9 +217,17 @@ The decision after this gate is binary:
 
 ## Immediate Next Step
 
-Implement Phase 1 and Phase 2:
+Phase 1 and the compact-segment part of Phase 2 have been revalidated in
+`BM25v_Deep_Fusion_Gate_Checkpoint.md`. The compact graph segment matches the
+Python graph at 5k/q20 and reaches `0.9890` overlap vs exact fused with 500
+candidates.
 
-1. add a compact graph segment writer/reader around the existing all-in-one
-   graph prototype;
-2. add roundtrip and 1k/2k parity tests;
-3. produce a new Deep Fusion Gate checkpoint report before moving to 5k.
+The immediate next step is source-aware entry selection:
+
+1. derive better fused entry priorities from lexical density and vector
+   confidence;
+2. add entry-block or hub metadata so graph traversal does not depend on broad
+   lexical/vector probes;
+3. rerun the 5k/q20 gate until non-exact-guided entry selection approaches the
+   exact-guided graph result;
+4. only then move to 15-dataset q100.
