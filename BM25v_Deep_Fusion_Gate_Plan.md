@@ -1,0 +1,225 @@
+# BM25v Deep Fusion Gate Plan
+
+Generated at: `2026-05-20`
+
+Milestone input: `bm25v-milestone-2-source-union-v0`
+
+Status: next exploration phase before product API
+
+## Summary
+
+BM25v Source-Union V0 is now a saved engineering baseline. It passed q100/q300
+C/Python parity, PostgreSQL-owned immutable generation storage safety, and
+same-machine BM25 main-path regression. It remains the safe V0 fallback.
+
+The next phase re-opens the deeper fusion direction before public API work.
+The goal is to determine whether BM25v should ship on Source-Union V0, or
+whether an all-in-one hybrid graph can become the product engine by reducing
+candidate materialization while preserving exact fused ranking quality.
+
+This phase is deliberately pre-product. Do not expose new public SQL APIs until
+the Deep Fusion Gate is complete.
+
+## Baseline To Beat
+
+Source-Union V0 is the baseline:
+
+- generation-owned vector source: `BM25VP1`;
+- generation-owned lexical source: `BM25VR2`;
+- adaptive source-union scheduler;
+- exact fixed-score rerank over the final union;
+- q300 C/Python doc-set parity: `1.0`;
+- q300 mean C union candidates: about `336.16`;
+- q300 gate rows: `3742 / 3742`;
+- BM25 main-path regression: passed.
+
+Field/term stored-bound frontier is not the next default candidate. It remains
+research-only because it is correct but materializes almost the entire 5k
+window. The best q100 next-frontier line still scored about `4530` rows versus
+about `360` source-union candidates.
+
+## Deep Fusion Candidate
+
+The candidate engine is:
+
+```text
+all-in-one hybrid graph
++ local mutable-tail repair
++ exact fused rerank
++ compact proof / telemetry sections for certification and diagnostics
+```
+
+This direction comes from `BM25v_Deep_Engine_Exploration_Report.md`, where the
+all-in-one graph reached near-exact overlap on 1k/2k probes with much lower
+candidate materialization than full exact fusion.
+
+The key difference from Source-Union V0:
+
+- Source-Union V0 keeps lexical and vector candidate sources separate inside
+  one generation.
+- Deep Fusion should let a single physical graph schedule dense and lexical
+  evidence together before candidate materialization.
+- Final scoring still remains exact fused rerank. Approximate graph traversal
+  may only choose candidates; it must not become scoring truth.
+
+## Phase 1: Freeze And Compare Current Baselines
+
+Inputs:
+
+- `BM25v_Source_Union_V0_Report.md`
+- `BM25v_Source_Union_V0_Parity_Report.md`
+- `BM25v_Deep_Engine_Exploration_Report.md`
+- `BM25v_Readiness_Gate_Report.md`
+- `BM25v_Index_Relation_Storage.md`
+
+Tasks:
+
+1. Record a short baseline table for Source-Union V0, field/term frontier,
+   and the existing all-in-one graph probes.
+2. Define one common metric schema for the next gate:
+   - overlap vs exact fused top-k;
+   - recall@100, nDCG@10, MAP@100, P@10;
+   - candidates admitted;
+   - exact rerank rows;
+   - graph traversal work;
+   - segment bytes per doc;
+   - mutable-tail repair work.
+3. Confirm Snowflake 256-d normalized embeddings remain the main baseline.
+
+Acceptance:
+
+- One report section can compare Source-Union V0 and Deep Fusion without
+  mixing q100/q300 windows with smaller prototype probes.
+
+## Phase 2: Compact Hybrid Graph Segment
+
+Convert the Python all-in-one hybrid graph prototype into a compact generation
+section.
+
+Required section shape:
+
+- graph node table in generation row order;
+- graph adjacency lists;
+- per-node lexical signature or field/term summary;
+- per-node vector quantization payload or reference to vector codes;
+- row/doc-id mapping;
+- segment header/version validation;
+- parser roundtrip tests.
+
+Do not require PostgreSQL AM integration in this phase. A strict Python writer
+plus Python/C reader parity is enough.
+
+Acceptance:
+
+- segment roundtrip test passes;
+- 1k and 2k probe results match the existing object-graph prototype;
+- no full dense per-query score table is required by the segment.
+
+## Phase 3: Source-Aware Graph Entry Selection
+
+Add entry selection that uses both lexical and vector query evidence without
+running separate lexical/vector candidate windows.
+
+Candidate strategies to compare:
+
+- vector-nearest entry seeds;
+- lexical-signature entry seeds;
+- fused entry seeds;
+- adaptive entry mix based on query lexical density and vector confidence.
+
+Acceptance:
+
+- 5k q100 probe keeps overlap at or above Source-Union V0 quality tolerance;
+- admitted candidates are lower than or competitive with Source-Union V0;
+- telemetry explains entry source mix and traversal stop reason.
+
+## Phase 4: Mutable-Tail Repair
+
+Add a first-class mutable-tail overlay for the graph candidate.
+
+Shape:
+
+- immutable base graph generation;
+- append-only tail rows;
+- local tail graph/entry repair;
+- exact rerank over base candidates plus tail candidates;
+- rebuild/merge path that can fold tail into the next generation.
+
+Acceptance:
+
+- tail ratios `0.0`, `0.1`, and `0.2` preserve top-k overlap;
+- update-heavy simulation does not require rebuilding the full graph for every
+  write batch;
+- interrupted repair can be discarded without corrupting the base generation.
+
+## Phase 5: 5k / 10k Gate
+
+Run the Deep Fusion candidate against the same qrels-aware Snowflake path used
+by the readiness matrix.
+
+Minimum gate:
+
+- 5k docs, q100 across all 15 datasets;
+- 10k docs on a representative subset: `scifact`, `scidocs`, `fiqa`,
+  `nfcorpus`, `quora`;
+- compare against Source-Union V0 and exact fused oracle.
+
+Promotion requirements:
+
+- overlap vs exact fused is at least as stable as Source-Union V0;
+- recall@100 is not below Source-Union V0;
+- admitted candidates or exact rerank rows are meaningfully below
+  Source-Union V0;
+- segment size is acceptable for PostgreSQL-owned storage;
+- mutable-tail simulation passes at `0.1` and `0.2`.
+
+If the graph does not meet these requirements, do not keep tuning indefinitely.
+Return to Source-Union V0 productization.
+
+## Phase 6: Local Commons Slice
+
+Only after the 5k/10k gate passes, run one local Commons-like slice.
+
+Candidate slices:
+
+- arXiv title/abstract;
+- PubMed title/abstract;
+- another existing local RAG table with Snowflake embeddings.
+
+Acceptance:
+
+- query examples show plausible ranking;
+- candidate work remains bounded;
+- no production host or elm deployment is used in this phase.
+
+## Phase 7: Decision
+
+The decision after this gate is binary:
+
+1. **Promote Deep Fusion**
+   - all-in-one graph becomes the product engine target;
+   - Source-Union V0 stays fallback/debug baseline;
+   - API design starts around the graph generation shape.
+
+2. **Return To Source-Union V0**
+   - Source-Union V0 becomes the product engine target;
+   - deep graph remains a research branch;
+   - product API design resumes from `BM25v_Product_API_Planning.md`.
+
+## Hard Constraints
+
+- Final ranking must stay exact fused rerank.
+- Approximate graph traversal can only reduce candidate work.
+- Do not expose graph knobs in public SQL.
+- Do not deploy to elm or touch production data.
+- If C/SQL/AM changes are introduced, rerun BM25 main-path 10-run regression.
+- Keep Source-Union V0 q100/q300 artifacts as the regression baseline.
+
+## Immediate Next Step
+
+Implement Phase 1 and Phase 2:
+
+1. add a compact graph segment writer/reader around the existing all-in-one
+   graph prototype;
+2. add roundtrip and 1k/2k parity tests;
+3. produce a new Deep Fusion Gate checkpoint report before moving to 5k.

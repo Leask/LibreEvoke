@@ -2,7 +2,7 @@
 
 Generated at: `2026-05-20`
 
-Status: planning after Source-Union V0 gate
+Status: paused until Deep Fusion Gate completes
 
 ## Current Gate Result
 
@@ -15,10 +15,17 @@ BM25v Source-Union V0 is ready to enter product API design:
 - field/term frontier remains research-only because materialization is still
   far above source-union.
 
-The next step is not to expose the existing diagnostic surface as-is. The
-current SQL layer has many research functions and a `bytea` operator class used
-to publish prebuilt segments into a PostgreSQL index relation. That is useful
-for validation, but it is not the final user-facing API.
+The Source-Union V0 gate is now saved as milestone
+`bm25v-milestone-2-source-union-v0`.
+
+Product API work is intentionally paused for one more engine gate. The next
+stage is the Deep Fusion Gate, tracked in `BM25v_Deep_Fusion_Gate_Plan.md`.
+That gate decides whether the final product engine should remain Source-Union
+V0 or move to a deeper all-in-one hybrid graph with mutable-tail repair.
+
+The product API notes below are retained as the fallback API direction if the
+Deep Fusion Gate does not beat Source-Union V0. They should not be implemented
+until the deeper engine candidate has been evaluated.
 
 ## Current Internal Shape
 

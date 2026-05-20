@@ -190,3 +190,8 @@ field declaration, weighted query API, and explicit experimental labeling.
 
 The first-pass product API boundary is tracked in
 `BM25v_Product_API_Planning.md`.
+
+The Source-Union V0 gate is saved as tag
+`bm25v-milestone-2-source-union-v0`. Product API work is paused until the Deep
+Fusion Gate in `BM25v_Deep_Fusion_Gate_Plan.md` decides whether the final
+engine should remain Source-Union V0 or move to the all-in-one hybrid graph.
