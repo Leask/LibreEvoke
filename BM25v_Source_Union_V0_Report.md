@@ -1,6 +1,6 @@
 # BM25v Source-Union V0 Engineering Report
 
-Generated at: `2026-05-17`
+Generated at: `2026-05-20`
 
 ## Scope
 
@@ -33,8 +33,24 @@ Frontier-next q100 result:
 | Density allocator | 0.840815 | 1.000000 | 4882.898 | hold; held-out diagnostic |
 
 The q300 frontier-next matrix is not run because q100 produced no field/term
-promotion candidate. The next q300 gate should measure source-union C/Python
-parity and storage safety.
+promotion candidate. Source-union V0 has now completed the full q100 and q300
+C/Python parity gates and passed the PostgreSQL-owned storage safety smokes.
+
+## Source-Union V0 Gate Status
+
+| Gate | Result | Evidence |
+| --- | --- | --- |
+| q100 C/Python parity | pass: `1342 / 1342` gate rows, `0` failures | `docs/performance/data/diagnostics/bm25v-source-union-v0-parity-q100-current.json` |
+| q300 C/Python parity | pass: `3742 / 3742` gate rows, `0` failures | `docs/performance/data/diagnostics/bm25v-source-union-v0-parity-q300-current.json` |
+| Generation MVCC publish | pass | `/tmp/bm25v-storage-generation-mvcc.log` |
+| Generation crash recovery | pass | `/tmp/bm25v-storage-generation-crash.log` |
+| Index-relation generation storage | pass | `/tmp/bm25v-storage-index-relation.log` |
+| Index-relation crash recovery | pass | `/tmp/bm25v-storage-index-relation-crash.log` |
+
+The q300 gate keeps top-k doc-set parity strict. Four rows differ only by
+strict list order under equal-score/tie conditions; their doc-id sets, overlap,
+and recall match exactly. This remains diagnostic telemetry, not a gate
+failure.
 
 ## Parity Harness
 
@@ -143,18 +159,14 @@ python3 scripts/report_bm25v_source_union_v0_parity.py \
 
 ## Interpretation
 
-The smoke proves the current C SQL diagnostic path can align with a Python
-fixed-L2 source-union oracle on a small qrels-aware PostgreSQL-derived window.
-It also exposes the right telemetry for the next gate: C may use fewer
-candidates than the Python exact-source model when the source-aware verifier
-certifies the result, but top-k output must still match exact fused output.
+The smoke and q100/q300 gates prove the current C SQL diagnostic path can align
+with a Python fixed-L2 source-union oracle on the 15-dataset Snowflake baseline.
+They also expose stable telemetry for productization planning: C may use a
+different source-union candidate count than the Python exact-source model when
+the source-aware verifier certifies the result, but top-k output must still
+match exact fused output.
 
-This is not enough for public API design. The next engineering gates are:
-
-1. Run q100 C/Python source-union parity over the 15 Snowflake datasets.
-2. If q100 overlap is `1.0`, run q300.
-3. Harden generation-owned storage safety: publish ordering, active metapage
-   pointer, scan-start generation pinning, rollback visibility, and compact
-   cleanup guard.
-4. Only after C/Python parity and storage safety pass should BM25v start
-   user-facing `CREATE INDEX USING bm25v` and weighted query API design.
+The next gate is BM25 main-path regression. If the existing BM25s benchmark
+matrix is stable over a 10-run average, BM25v can move into the first
+user-facing API design pass: `CREATE INDEX USING bm25v`, vector/text field
+declaration, weighted query API, and explicit experimental labeling.
