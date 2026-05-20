@@ -1,6 +1,6 @@
 # BM25v Source-Union V0 Engineering Report
 
-Generated at: `2026-05-19T05:55:23.638478+00:00`
+Generated at: `2026-05-20T20:08:00.048172+00:00`
 
 ## Scope
 
@@ -10,32 +10,32 @@ The default diagnostic path must read generation-owned `BM25VP1` vector metadata
 
 ## Input
 
-- JSON artifact: `docs/performance/data/diagnostics/bm25v-source-union-v0-parity-q100-current.json`
-- Query artifacts: `/private/tmp/bm25v-source-union-v0-q100-artifacts-fixed`
+- JSON artifact: `docs/performance/data/diagnostics/bm25v-source-union-v0-parity-q300-current.json`
+- Query artifacts: `/private/tmp/bm25v-source-union-v0-q300-artifacts-fixed`
 
 ## Gate Summary
 
 | Metric | Value |
 | --- | --- |
 | Gate passed | true |
-| Expected queries | 1342 |
-| Completed queries | 1342 |
+| Expected queries | 3742 |
+| Completed queries | 3742 |
 | Failures | 0 |
-| Command failures with diagnostic payload | 11 |
-| Gate-passed rows | 1342 |
-| C/Python exact matches | 1341 |
-| C/exact fused matches | 1341 |
-| C/Python set matches | 1342 |
-| C/exact set matches | 1342 |
+| Command failures with diagnostic payload | 46 |
+| Gate-passed rows | 3742 |
+| C/Python exact matches | 3738 |
+| C/exact fused matches | 3738 |
+| C/Python set matches | 3742 |
+| C/exact set matches | 3742 |
 | Short C results | 0 |
 | Mean C/Python overlap | 1.000000 |
 | Mean C/exact overlap | 1.000000 |
 | Mean C/Python recall | 1.000000 |
 | Mean C/exact recall | 1.000000 |
-| Mean Python candidates | 312.418778 |
-| Mean C union candidates | 334.030551 |
-| Mean C exact rerank rows | 334.030551 |
-| Mean elapsed ms/query | 26086.698055 |
+| Mean Python candidates | 316.901122 |
+| Mean C union candidates | 336.157670 |
+| Mean C exact rerank rows | 336.157670 |
+| Mean elapsed ms/query | 24844.906013 |
 
 `Command failures with diagnostic payload` means the lower-level segment benchmark returned a non-zero process exit, but still wrote a usable Source-Union diagnostic payload. The Source-Union V0 gate uses that payload and evaluates doc-set parity explicitly.
 
@@ -47,8 +47,8 @@ The default diagnostic path must read generation-owned `BM25VP1` vector metadata
 | schema | bm25v |
 | datasets | arguana, climate-fever, cqadupstack, dbpedia-entity, fever, fiqa, hotpotqa, msmarco, nfcorpus, nq, quora, scidocs, scifact, trec-covid, webis-touche2020 |
 | docs_limit | 5000 |
-| query_limit | 100 |
-| query_indices | 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99 |
+| query_limit | 300 |
+| query_indices | 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 115, 116, 117, 118, 119, 120, 121, 122, 123, 124, 125, 126, 127, 128, 129, 130, 131, 132, 133, 134, 135, 136, 137, 138, 139, 140, 141, 142, 143, 144, 145, 146, 147, 148, 149, 150, 151, 152, 153, 154, 155, 156, 157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179, 180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 197, 198, 199, 200, 201, 202, 203, 204, 205, 206, 207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222, 223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238, 239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285, 286, 287, 288, 289, 290, 291, 292, 293, 294, 295, 296, 297, 298, 299 |
 | top_k | 100 |
 | scheduler | source_aware_verify |
 | initial_multiplier | 1.0 |
@@ -61,25 +61,25 @@ The default diagnostic path must read generation-owned `BM25VP1` vector metadata
 | shard_selector_config | 8x1x1 |
 | shard_hivf_config | 4x2x16 |
 | full_vector_rerank | True |
-| artifact_dir | /private/tmp/bm25v-source-union-v0-q100-artifacts-fixed |
+| artifact_dir | /private/tmp/bm25v-source-union-v0-q300-artifacts-fixed |
 
 ## Dataset Breakdown
 
 | Dataset | Rows | Failures | Gate rows | C/exact order | C/exact set | Short C | C/Python overlap | C/exact overlap | C/exact recall | Python candidates | C candidates | C rerank rows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| arguana | 100 | 0 | 100 | 100 | 100 | 0 | 1.000000 | 1.000000 | 1.000000 | 311.130000 | 322.280000 | 322.280000 |
-| climate-fever | 100 | 0 | 100 | 100 | 100 | 0 | 1.000000 | 1.000000 | 1.000000 | 307.600000 | 349.730000 | 349.730000 |
-| cqadupstack | 100 | 0 | 100 | 100 | 100 | 0 | 1.000000 | 1.000000 | 1.000000 | 320.290000 | 330.690000 | 330.690000 |
-| dbpedia-entity | 100 | 0 | 100 | 100 | 100 | 0 | 1.000000 | 1.000000 | 1.000000 | 238.070000 | 295.090000 | 295.090000 |
-| fever | 100 | 0 | 100 | 100 | 100 | 0 | 1.000000 | 1.000000 | 1.000000 | 357.250000 | 371.700000 | 371.700000 |
-| fiqa | 100 | 0 | 100 | 100 | 100 | 0 | 1.000000 | 1.000000 | 1.000000 | 336.340000 | 340.260000 | 340.260000 |
-| hotpotqa | 100 | 0 | 100 | 100 | 100 | 0 | 1.000000 | 1.000000 | 1.000000 | 360.730000 | 367.450000 | 367.450000 |
+| arguana | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 325.726667 | 329.840000 | 329.840000 |
+| climate-fever | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 307.706667 | 332.776667 | 332.776667 |
+| cqadupstack | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 314.160000 | 330.546667 | 330.546667 |
+| dbpedia-entity | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 280.683333 | 318.373333 | 318.373333 |
+| fever | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 349.340000 | 364.433333 | 364.433333 |
+| fiqa | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 330.593333 | 337.936667 | 337.936667 |
+| hotpotqa | 300 | 0 | 300 | 299 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 358.263333 | 363.173333 | 363.173333 |
 | msmarco | 43 | 0 | 43 | 43 | 43 | 0 | 1.000000 | 1.000000 | 1.000000 | 273.279070 | 307.348837 | 307.348837 |
-| nfcorpus | 100 | 0 | 100 | 99 | 100 | 0 | 1.000000 | 1.000000 | 1.000000 | 216.740000 | 278.300000 | 278.300000 |
-| nq | 100 | 0 | 100 | 100 | 100 | 0 | 1.000000 | 1.000000 | 1.000000 | 328.770000 | 344.400000 | 344.400000 |
-| quora | 100 | 0 | 100 | 100 | 100 | 0 | 1.000000 | 1.000000 | 1.000000 | 345.080000 | 350.090000 | 350.090000 |
-| scidocs | 100 | 0 | 100 | 100 | 100 | 0 | 1.000000 | 1.000000 | 1.000000 | 317.020000 | 333.890000 | 333.890000 |
-| scifact | 100 | 0 | 100 | 100 | 100 | 0 | 1.000000 | 1.000000 | 1.000000 | 337.400000 | 345.450000 | 345.450000 |
+| nfcorpus | 300 | 0 | 300 | 298 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 222.346667 | 281.576667 | 281.576667 |
+| nq | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 343.703333 | 354.416667 | 354.416667 |
+| quora | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 338.076667 | 350.926667 | 350.926667 |
+| scidocs | 300 | 0 | 300 | 299 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 312.766667 | 333.993333 | 333.993333 |
+| scifact | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 330.700000 | 343.893333 | 343.893333 |
 | trec-covid | 50 | 0 | 50 | 50 | 50 | 0 | 1.000000 | 1.000000 | 1.000000 | 303.260000 | 323.320000 | 323.320000 |
 | webis-touche2020 | 49 | 0 | 49 | 49 | 49 | 0 | 1.000000 | 1.000000 | 1.000000 | 300.204082 | 325.591837 | 325.591837 |
 
@@ -87,12 +87,12 @@ The default diagnostic path must read generation-owned `BM25VP1` vector metadata
 
 | Stop reason | Count |
 | --- | --- |
-| adaptive_source_axis_stable | 1342 |
+| adaptive_source_axis_stable | 3742 |
 
 ## Next Gate
 
-- q100 Source-Union V0 parity is complete.
-- Next run q300 with the same 15-dataset, 5k-doc, top-100 profile and `--query-limit 300`.
-- If q300 mismatches, stop API/storage promotion and fix the C source scheduler, score setup, or generation metadata reader.
+- q300 Source-Union V0 parity is complete.
+- Next run PostgreSQL-owned immutable generation storage safety gates: publish ordering, scan pinning, crash-before/after publish, and conservative cleanup.
+- After storage safety, run BM25 main 10-run regression before public SQL/API design.
 - Keep field/term frontier frozen as research-only until a certified bound model beats source-union materialization.
 
