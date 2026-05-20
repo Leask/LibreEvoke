@@ -1,0 +1,383 @@
+{
+  "canonical_source": {
+    "psql_bm25s_ids": "docs/performance/data/raw/pg18-beir-extension-matrix-2026-03-31/results/nfcorpus/psql_bm25s_ids.json",
+    "psql_bm25s_text": "docs/performance/data/raw/pg18-beir-extension-matrix-2026-03-31/results/nfcorpus/psql_bm25s_text.json"
+  },
+  "created_at": "2026-05-20T20:27:35.849465+00:00",
+  "dataset": "nfcorpus",
+  "errors": [],
+  "paths": [
+    "psql_bm25s_ids",
+    "psql_bm25s_text"
+  ],
+  "runs": [
+    "/tmp/bm25v-main-regression-nfcorpus-10run-valid2/run-00.json",
+    "/tmp/bm25v-main-regression-nfcorpus-10run-valid2/run-01.json",
+    "/tmp/bm25v-main-regression-nfcorpus-10run-valid2/run-02.json",
+    "/tmp/bm25v-main-regression-nfcorpus-10run-valid2/run-03.json",
+    "/tmp/bm25v-main-regression-nfcorpus-10run-valid2/run-04.json",
+    "/tmp/bm25v-main-regression-nfcorpus-10run-valid2/run-05.json",
+    "/tmp/bm25v-main-regression-nfcorpus-10run-valid2/run-06.json",
+    "/tmp/bm25v-main-regression-nfcorpus-10run-valid2/run-07.json",
+    "/tmp/bm25v-main-regression-nfcorpus-10run-valid2/run-08.json",
+    "/tmp/bm25v-main-regression-nfcorpus-10run-valid2/run-09.json"
+  ],
+  "scope": "BM25 main-path nfcorpus 10-run regression on bm25v branch",
+  "summary": {
+    "psql_bm25s_ids": {
+      "delta_vs_canonical": {
+        "build_bytes": {
+          "canonical": 4825088,
+          "delta_percent": 0.1697792869269949,
+          "mean": 4833280.0
+        },
+        "build_ms": {
+          "canonical": 85.20691900000088,
+          "delta_percent": -3.761272959984142,
+          "mean": 82.00205419561826
+        },
+        "query_avg_ms": {
+          "canonical": 0.29559888168051157,
+          "delta_percent": -2.1550519527849348,
+          "mean": 0.2892285722084453
+        },
+        "query_p50_ms": {
+          "canonical": 0.2732819999948788,
+          "delta_percent": -5.4960087892403235,
+          "mean": 0.2582623972557485
+        },
+        "query_p95_ms": {
+          "canonical": 0.40971539999645756,
+          "delta_percent": 12.633624302900035,
+          "mean": 0.4614773043431341
+        },
+        "query_qps": {
+          "canonical": 3382.962730829332,
+          "delta_percent": 2.4681776144396204,
+          "mean": 3466.460259656497
+        }
+      },
+      "runs": [
+        {
+          "build_bytes": 4833280,
+          "build_ms": 80.09091694839299,
+          "query_avg_ms": 0.2913726719210237,
+          "query_count": 3237,
+          "query_p50_ms": 0.2577920095063746,
+          "query_p95_ms": 0.47860037302598357,
+          "query_qps": 3432.0308538442796
+        },
+        {
+          "build_bytes": 4833280,
+          "build_ms": 75.22154197795317,
+          "query_avg_ms": 0.28544190841944755,
+          "query_count": 3237,
+          "query_p50_ms": 0.25579199427738786,
+          "query_p95_ms": 0.4533084109425544,
+          "query_qps": 3503.339805767178
+        },
+        {
+          "build_bytes": 4833280,
+          "build_ms": 81.51829201960936,
+          "query_avg_ms": 0.2993465332936692,
+          "query_count": 3237,
+          "query_p50_ms": 0.2745829988270998,
+          "query_p95_ms": 0.4787330282852052,
+          "query_qps": 3340.609924548435
+        },
+        {
+          "build_bytes": 4833280,
+          "build_ms": 83.41899997321889,
+          "query_avg_ms": 0.3110672453736871,
+          "query_count": 3237,
+          "query_p50_ms": 0.28616597410291433,
+          "query_p95_ms": 0.4908332135528326,
+          "query_qps": 3214.738982880353
+        },
+        {
+          "build_bytes": 4833280,
+          "build_ms": 75.93687501503155,
+          "query_avg_ms": 0.3073797504225407,
+          "query_count": 3237,
+          "query_p50_ms": 0.27362501714378595,
+          "query_p95_ms": 0.49198302440345276,
+          "query_qps": 3253.304743156784
+        },
+        {
+          "build_bytes": 4833280,
+          "build_ms": 77.86812499398366,
+          "query_avg_ms": 0.2838702004621249,
+          "query_count": 3237,
+          "query_p50_ms": 0.25458302116021514,
+          "query_p95_ms": 0.4436246235854922,
+          "query_qps": 3522.736794394253
+        },
+        {
+          "build_bytes": 4833280,
+          "build_ms": 102.51724999397993,
+          "query_avg_ms": 0.29409675731098955,
+          "query_count": 3237,
+          "query_p50_ms": 0.262749963440001,
+          "query_p95_ms": 0.4612494260072707,
+          "query_qps": 3400.2415026377203
+        },
+        {
+          "build_bytes": 4833280,
+          "build_ms": 92.79525000602007,
+          "query_avg_ms": 0.2883899317178812,
+          "query_count": 3237,
+          "query_p50_ms": 0.2532500075176358,
+          "query_p95_ms": 0.47769118100404734,
+          "query_qps": 3467.52743427345
+        },
+        {
+          "build_bytes": 4833280,
+          "build_ms": 66.88487500650808,
+          "query_avg_ms": 0.26960834691914964,
+          "query_count": 3237,
+          "query_p50_ms": 0.23716699797660112,
+          "query_p95_ms": 0.4265333875082433,
+          "query_qps": 3709.083978397304
+        },
+        {
+          "build_bytes": 4833280,
+          "build_ms": 83.76841602148488,
+          "query_avg_ms": 0.2617123762439392,
+          "query_count": 3237,
+          "query_p50_ms": 0.22691598860546947,
+          "query_p95_ms": 0.41221637511625886,
+          "query_qps": 3820.988576665213
+        }
+      ],
+      "stats": {
+        "build_bytes": {
+          "max": 4833280.0,
+          "mean": 4833280.0,
+          "median": 4833280.0,
+          "min": 4833280.0,
+          "n": 10
+        },
+        "build_ms": {
+          "max": 102.51724999397993,
+          "mean": 82.00205419561826,
+          "median": 80.80460448400117,
+          "min": 66.88487500650808,
+          "n": 10
+        },
+        "query_avg_ms": {
+          "max": 0.3110672453736871,
+          "mean": 0.2892285722084453,
+          "median": 0.28988130181945243,
+          "min": 0.2617123762439392,
+          "n": 10
+        },
+        "query_count": {
+          "max": 3237.0,
+          "mean": 3237.0,
+          "median": 3237.0,
+          "min": 3237.0,
+          "n": 10
+        },
+        "query_p50_ms": {
+          "max": 0.28616597410291433,
+          "mean": 0.2582623972557485,
+          "median": 0.2567920018918812,
+          "min": 0.22691598860546947,
+          "n": 10
+        },
+        "query_p95_ms": {
+          "max": 0.49198302440345276,
+          "mean": 0.4614773043431341,
+          "median": 0.469470303505659,
+          "min": 0.41221637511625886,
+          "n": 10
+        },
+        "query_qps": {
+          "max": 3820.988576665213,
+          "mean": 3466.460259656497,
+          "median": 3449.779144058865,
+          "min": 3214.738982880353,
+          "n": 10
+        }
+      }
+    },
+    "psql_bm25s_text": {
+      "delta_vs_canonical": {
+        "build_bytes": {
+          "canonical": 5029888,
+          "delta_percent": 0.16286644951140067,
+          "mean": 5038080.0
+        },
+        "build_ms": {
+          "canonical": 122.1720409999989,
+          "delta_percent": -14.041349775049191,
+          "mean": 105.01743739587255
+        },
+        "query_avg_ms": {
+          "canonical": 0.3091544349708087,
+          "delta_percent": -0.5785700017459248,
+          "mean": 0.3073657601510005
+        },
+        "query_p50_ms": {
+          "canonical": 0.27839800003448545,
+          "delta_percent": -4.28419034173429,
+          "mean": 0.2664708998054266
+        },
+        "query_p95_ms": {
+          "canonical": 0.4333121999934519,
+          "delta_percent": 11.348289737023263,
+          "mean": 0.4824857239145785
+        },
+        "query_qps": {
+          "canonical": 3234.629320761396,
+          "delta_percent": 0.7839170565003667,
+          "mean": 3259.9861317214063
+        }
+      },
+      "runs": [
+        {
+          "build_bytes": 5038080,
+          "build_ms": 108.85391698684543,
+          "query_avg_ms": 0.30823753037782553,
+          "query_count": 3237,
+          "query_p50_ms": 0.26716699358075857,
+          "query_p95_ms": 0.4894413985311984,
+          "query_qps": 3244.25127197924
+        },
+        {
+          "build_bytes": 5038080,
+          "build_ms": 104.03350001433864,
+          "query_avg_ms": 0.32277568680406016,
+          "query_count": 3237,
+          "query_p50_ms": 0.2752500004135072,
+          "query_p95_ms": 0.5329330335371195,
+          "query_qps": 3098.126782414831
+        },
+        {
+          "build_bytes": 5038080,
+          "build_ms": 107.11824998725206,
+          "query_avg_ms": 0.3222982801566321,
+          "query_count": 3237,
+          "query_p50_ms": 0.2802920062094927,
+          "query_p95_ms": 0.5184244131669401,
+          "query_qps": 3102.715905012013
+        },
+        {
+          "build_bytes": 5038080,
+          "build_ms": 106.99179099174216,
+          "query_avg_ms": 0.3011032702781923,
+          "query_count": 3237,
+          "query_p50_ms": 0.2602909808047116,
+          "query_p95_ms": 0.46656642807647575,
+          "query_qps": 3321.119691181335
+        },
+        {
+          "build_bytes": 5038080,
+          "build_ms": 95.2775829937309,
+          "query_avg_ms": 0.3074510699300027,
+          "query_count": 3237,
+          "query_p50_ms": 0.2659590099938214,
+          "query_p95_ms": 0.4825416021049022,
+          "query_qps": 3252.550073179676
+        },
+        {
+          "build_bytes": 5038080,
+          "build_ms": 120.0514169759117,
+          "query_avg_ms": 0.3044973654236045,
+          "query_count": 3237,
+          "query_p50_ms": 0.26225001784041524,
+          "query_p95_ms": 0.4819415742531418,
+          "query_qps": 3284.1006640856817
+        },
+        {
+          "build_bytes": 5038080,
+          "build_ms": 102.36341698328033,
+          "query_avg_ms": 0.2778154951022523,
+          "query_count": 3237,
+          "query_p50_ms": 0.23841700749471784,
+          "query_p95_ms": 0.4231249913573265,
+          "query_qps": 3599.5112498384647
+        },
+        {
+          "build_bytes": 5038080,
+          "build_ms": 97.23391599254683,
+          "query_avg_ms": 0.3040263756628013,
+          "query_count": 3237,
+          "query_p50_ms": 0.26433297898620367,
+          "query_p95_ms": 0.4633750068023801,
+          "query_qps": 3289.1883074944462
+        },
+        {
+          "build_bytes": 5038080,
+          "build_ms": 106.21933301445097,
+          "query_avg_ms": 0.3267724067979723,
+          "query_count": 3237,
+          "query_p50_ms": 0.292833021376282,
+          "query_p95_ms": 0.5014084046706557,
+          "query_qps": 3060.233909585432
+        },
+        {
+          "build_bytes": 5038080,
+          "build_ms": 102.03125001862645,
+          "query_avg_ms": 0.2986801209766619,
+          "query_count": 3237,
+          "query_p50_ms": 0.2579169813543558,
+          "query_p95_ms": 0.4651003866456449,
+          "query_qps": 3348.0634624429435
+        }
+      ],
+      "stats": {
+        "build_bytes": {
+          "max": 5038080.0,
+          "mean": 5038080.0,
+          "median": 5038080.0,
+          "min": 5038080.0,
+          "n": 10
+        },
+        "build_ms": {
+          "max": 120.0514169759117,
+          "mean": 105.01743739587255,
+          "median": 105.1264165143948,
+          "min": 95.2775829937309,
+          "n": 10
+        },
+        "query_avg_ms": {
+          "max": 0.3267724067979723,
+          "mean": 0.3073657601510005,
+          "median": 0.3059742176768036,
+          "min": 0.2778154951022523,
+          "n": 10
+        },
+        "query_count": {
+          "max": 3237.0,
+          "mean": 3237.0,
+          "median": 3237.0,
+          "min": 3237.0,
+          "n": 10
+        },
+        "query_p50_ms": {
+          "max": 0.292833021376282,
+          "mean": 0.2664708998054266,
+          "median": 0.2651459944900125,
+          "min": 0.23841700749471784,
+          "n": 10
+        },
+        "query_p95_ms": {
+          "max": 0.5329330335371195,
+          "mean": 0.4824857239145785,
+          "median": 0.482241588179022,
+          "min": 0.4231249913573265,
+          "n": 10
+        },
+        "query_qps": {
+          "max": 3599.5112498384647,
+          "mean": 3259.9861317214063,
+          "median": 3268.325368632679,
+          "min": 3060.233909585432,
+          "n": 10
+        }
+      }
+    }
+  },
+  "top_k": 1000
+}
