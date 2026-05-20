@@ -187,3 +187,6 @@ The `text` build delta is small enough to treat as same-window noise for this
 gate; query metrics are flat or better on both paths. BM25v can now move into
 the first user-facing API design pass: `CREATE INDEX USING bm25v`, vector/text
 field declaration, weighted query API, and explicit experimental labeling.
+
+The first-pass product API boundary is tracked in
+`BM25v_Product_API_Planning.md`.
