@@ -95,23 +95,96 @@ Interpretation:
 
 ## Decision
 
-Proceed with Deep Fusion Gate, but do not move to 15-dataset q100 yet.
+Proceed with Deep Fusion Gate. The entry-selection blocker is no longer the
+main blocker after adding the `fused_probe` selector.
 
-The next engineering target should be source-aware entry selection, not segment
-format. Good next candidates:
+`fused_probe` uses a bounded lexical probe and a bounded vector probe only to
+select graph entries. Final ranking still uses exact fused rerank over graph
+candidates, so the probe is not scoring truth.
 
-1. learn or derive a fused entry priority from query lexical density and vector
-   confidence instead of simply unioning lexical and vector probes;
-2. add graph-level entry blocks or hubs that are selected by field/term labels
-   plus vector centroid proximity;
-3. store per-entry lexical coverage summaries so lexical and vector probes are
-   not both broad and redundant;
-4. test whether exact-guided successful entries can be approximated by
-   query-independent entry metadata.
+## Fused-Probe Entry Selection
 
-Promotion remains blocked until a non-exact-guided entry path gets close to
-the exact-guided graph overlap while keeping candidate count competitive with
-Source-Union V0.
+The first fused-probe sweep used entry limit `256` and source probe limit
+`2048`.
+
+| Scope | Visit budget | Selector | Overlap vs exact | recall@100 | nDCG@10 | traversal ms | rerank ms |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 5 datasets / q20 | 500 | exact-guided control | 0.9889 | 0.7226 | 0.5845 | 1.763 | 0.000 |
+| 5 datasets / q20 | 500 | fused-probe | 0.9864 | 0.7205 | 0.5845 | 0.611 | 0.225 |
+| 5 datasets / q20 | 500 | source-aware | 0.9348 | 0.7189 | 0.5845 | 0.565 | 0.225 |
+| 5 datasets / q100 | 500 | exact-guided control | 0.9901 | 0.7333 | 0.5765 | 1.805 | 0.000 |
+| 5 datasets / q100 | 500 | fused-probe | 0.9889 | 0.7325 | 0.5765 | 0.623 | 0.225 |
+| 5 datasets / q100 | 500 | source-aware | 0.9452 | 0.7250 | 0.5765 | 0.570 | 0.214 |
+| 15 datasets / q100 | 500 | exact-guided control | 0.9920 | 0.7854 | 0.6433 | 1.787 | 0.000 |
+| 15 datasets / q100 | 500 | fused-probe | 0.9866 | 0.7852 | 0.6433 | 0.754 | 0.233 |
+| 15 datasets / q100 | 500 | source-aware | 0.9337 | 0.7799 | 0.6433 | 0.629 | 0.221 |
+| 15 datasets / q100 | 336 | exact-guided control | 0.9837 | 0.7845 | 0.6431 | 1.320 | 0.000 |
+| 15 datasets / q100 | 336 | fused-probe | 0.9849 | 0.7852 | 0.6433 | 0.410 | 0.142 |
+| 15 datasets / q100 | 336 | source-aware | 0.9132 | 0.7770 | 0.6433 | 0.370 | 0.137 |
+
+Interpretation:
+
+- fused-probe keeps q100 recall stable while reducing candidate materialization
+  from `500` to `336` on the full 15-dataset matrix;
+- q100 `336` candidates are now competitive with the Source-Union V0 candidate
+  budget, while the earlier source-aware graph selector was not;
+- fused-probe is still expensive as a selector: on the 15-dataset q100 run it
+  touches about `3275` lexical probe rows and `4909` vector probe rows per
+  query before graph traversal;
+- the next blocker is therefore probe-cost reduction and mutable-tail behavior,
+  not compact segment correctness or basic entry selection.
+
+## Next Decision Point
+
+Deep Fusion should continue, but the next gate must answer two questions:
+
+1. can fused-probe entry metadata be made generation-owned and cheaper than
+   running broad lexical/vector probes at query time;
+2. can the all-in-one graph preserve the fused-probe q100 result under
+   mutable-tail ratios `0.10` and `0.20`.
+
+If these hold, run q300 and 10k gates. If not, Source-Union V0 remains the
+productization path and the all-in-one graph stays a research line.
+
+## Mutable-Tail Repair Smoke
+
+The existing mutable-tail overlay harness was updated to accept an explicit
+entry selector. This lets the same fused-probe graph path run with tail repair
+instead of falling back to the old `source_aware` selector.
+
+Command shape:
+
+```bash
+python3 scripts/benchmark_bm25v_mutable_tail_overlay.py \
+  --fixture-root /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/bm25v_snowflake_pg_phase4_15x20k_q300 \
+  --datasets scifact,scidocs,fiqa,nfcorpus,quora \
+  --docs-limit 5000 \
+  --query-limit 100 \
+  --top-k 100 \
+  --visit-budget 336 \
+  --entry-limit 256 \
+  --source-probe-limit 2048 \
+  --tail-ratios 0,0.10,0.20 \
+  --query-classes hybrid \
+  --selector fused_probe
+```
+
+5-dataset q100 result:
+
+| Tail ratio | Overlap vs exact | recall@100 | nDCG@10 | Candidates | traversal ms | rerank ms | Tail docs | Repair ms | Bytes/doc |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0.00 | 0.9881 | 0.7325 | 0.5765 | 336.0 | 0.356 | 0.133 | 0.0 | 0.0 | 406.4 |
+| 0.10 | 0.9880 | 0.7325 | 0.5765 | 336.0 | 0.349 | 0.136 | 472.6 | 342.4 | 422.6 |
+| 0.20 | 0.9880 | 0.7325 | 0.5765 | 336.0 | 0.354 | 0.135 | 945.4 | 633.7 | 434.4 |
+
+Interpretation:
+
+- mutable-tail repair preserves q100 fused-probe quality at `0.10` and `0.20`
+  tail ratios on the 5-dataset smoke;
+- segment size growth is bounded in this smoke: about `+6.9%` at `0.20` tail;
+- repair cost is currently a batch construction cost, not query latency, and
+  scales roughly with tail size;
+- the remaining hard blocker is still query-time probe cost, not tail coverage.
 
 ## Evidence Artifacts
 
@@ -120,3 +193,11 @@ Source-Union V0.
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-wide.json`
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-wide-v750.json`
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-entry512.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-fused-probe.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q100-fused-probe.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q100-fused-probe-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q100-fused-probe-v384.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-15x5k-q100-fused-probe.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-15x5k-q100-fused-probe-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-mutable-tail-5k-q20-fused-probe-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-mutable-tail-5k-q100-fused-probe-v336.json`

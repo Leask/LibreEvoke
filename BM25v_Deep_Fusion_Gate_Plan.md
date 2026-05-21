@@ -215,19 +215,38 @@ The decision after this gate is binary:
 - If C/SQL/AM changes are introduced, rerun BM25 main-path 10-run regression.
 - Keep Source-Union V0 q100/q300 artifacts as the regression baseline.
 
+## Current Gate Result
+
+Phase 1, the compact-segment part of Phase 2, and the first entry-selection
+gate have been revalidated in `BM25v_Deep_Fusion_Gate_Checkpoint.md`.
+
+The compact graph segment matches the Python graph at 5k/q20 and reaches
+`0.9890` overlap vs exact fused with 500 candidates.
+
+The new `fused_probe` selector removes the first entry-selection blocker:
+
+- 15-dataset q100 with `500` candidates: fused-probe overlap `0.9866`,
+  recall@100 `0.7852`, nDCG@10 `0.6433`;
+- 15-dataset q100 with `336` candidates: fused-probe overlap `0.9849`,
+  recall@100 `0.7852`, nDCG@10 `0.6433`;
+- the old source-aware selector at `336` candidates only reaches overlap
+  `0.9132` and recall@100 `0.7770`.
+
+This is strong enough to continue Deep Fusion. It is not yet enough to promote
+the graph as the product engine because fused-probe still runs broad lexical
+and vector probes before traversal.
+
 ## Immediate Next Step
 
-Phase 1 and the compact-segment part of Phase 2 have been revalidated in
-`BM25v_Deep_Fusion_Gate_Checkpoint.md`. The compact graph segment matches the
-Python graph at 5k/q20 and reaches `0.9890` overlap vs exact fused with 500
-candidates.
+Mutable-tail validation has passed on the 5-dataset q100 smoke at tail ratios
+`0.10` and `0.20`. The next step is now probe-cost reduction:
 
-The immediate next step is source-aware entry selection:
-
-1. derive better fused entry priorities from lexical density and vector
-   confidence;
-2. add entry-block or hub metadata so graph traversal does not depend on broad
-   lexical/vector probes;
-3. rerun the 5k/q20 gate until non-exact-guided entry selection approaches the
-   exact-guided graph result;
-4. only then move to 15-dataset q100.
+1. replace broad query-time fused probes with generation-owned entry metadata
+   or entry hubs that approximate the same fused priority signal;
+2. keep the 15-dataset q100 `336`-candidate result as the short-term quality
+   target;
+3. measure whether stored entry metadata can reduce the current fused-probe
+   cost of about `3275` lexical probe rows and `4909` vector probe rows per
+   query;
+4. after the probe-cost gate, widen to q300 and 10k subset before any
+   C/SQL/AM or public API work.

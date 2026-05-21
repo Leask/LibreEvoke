@@ -197,6 +197,111 @@ def add_vector_probe_entries(
     return entry_index.row_count
 
 
+def lexical_probe_scores(
+    context: deep.DatasetContext,
+    query: deep.oracle.QuerySpec,
+    probe_limit: int,
+) -> tuple[dict[int, float], int]:
+    if not deep.oracle.has_lexical_component(query):
+        return {}, 0
+    candidate_ids = posting_union_doc_ids(context, query)
+    scored: list[tuple[float, int]] = []
+    for doc_id in candidate_ids:
+        doc = context.docs[context.doc_index_by_id[doc_id]]
+        bm25_score, _title_score, _body_score = deep.oracle.bm25_components(
+            doc,
+            query,
+            context.stats,
+        )
+        if bm25_score > 0.0:
+            scored.append((bm25_score, doc_id))
+    return dict(
+        (doc_id, score)
+        for score, doc_id in sorted(scored, reverse=True)[:probe_limit]
+    ), len(candidate_ids)
+
+
+def vector_probe_scores(
+    context: deep.DatasetContext,
+    entry_index: rabitq8_entry.Rabitq8EntryIndex,
+    query: deep.oracle.QuerySpec,
+    probe_limit: int,
+) -> tuple[dict[int, float], int]:
+    if not deep.oracle.has_vector_component(query):
+        return {}, 0
+    scores: dict[int, float] = {}
+    for hit in entry_index.topk(query.query_vector, probe_limit):
+        doc = context.docs[context.doc_index_by_id[hit.doc_id]]
+        scores[hit.doc_id] = deep.oracle.vector_raw_value(
+            doc.vector,
+            query.query_vector,
+            deep.oracle.DEFAULT_VECTOR_METRIC,
+        )
+    return scores, entry_index.row_count
+
+
+def add_fused_probe_entries(
+    context: deep.DatasetContext,
+    entry_index: rabitq8_entry.Rabitq8EntryIndex,
+    query: deep.oracle.QuerySpec,
+    priorities: Counter[int],
+    entry_limit: int,
+    probe_limit: int,
+) -> dict[str, int]:
+    lexical_scores, lexical_touched = lexical_probe_scores(
+        context,
+        query,
+        probe_limit,
+    )
+    vector_scores, vector_touched = vector_probe_scores(
+        context,
+        entry_index,
+        query,
+        probe_limit,
+    )
+    candidate_ids = set(lexical_scores) | set(vector_scores)
+    if not candidate_ids:
+        return {
+            'lexical_probe_touched': lexical_touched,
+            'vector_probe_touched': vector_touched,
+        }
+
+    bm25_norm = deep.oracle.normalize_minmax(
+        {
+            doc_id: lexical_scores.get(doc_id, 0.0)
+            for doc_id in candidate_ids
+        },
+        higher_is_better=True,
+    )
+    vector_norm = deep.oracle.normalize_minmax(
+        {
+            doc_id: vector_scores.get(doc_id, 0.0)
+            for doc_id in candidate_ids
+        },
+        higher_is_better=deep.oracle.vector_metric_higher_is_better(
+            deep.oracle.DEFAULT_VECTOR_METRIC,
+        ),
+    )
+    ranked: list[tuple[float, int]] = []
+    for doc_id in candidate_ids:
+        score = (
+            query.bm25_weight * bm25_norm.get(doc_id, 0.0) +
+            query.vector_weight * vector_norm.get(doc_id, 0.0)
+        )
+        if doc_id in lexical_scores and doc_id in vector_scores:
+            score += 0.15
+        ranked.append((score, doc_id))
+    for rank, (score, doc_id) in enumerate(
+        sorted(ranked, reverse=True)[:entry_limit],
+        start=1,
+    ):
+        priorities[doc_id] += score + 1.0 / rank
+    return {
+        'lexical_probe_touched': lexical_touched,
+        'vector_probe_touched': vector_touched,
+    }
+
+
 def entry_priorities(
     context: deep.DatasetContext,
     entry_index: rabitq8_entry.Rabitq8EntryIndex,
@@ -239,6 +344,16 @@ def entry_priorities(
             priorities,
             source_probe_limit,
         )
+    if selector == 'fused_probe':
+        fused_counts = add_fused_probe_entries(
+            context,
+            entry_index,
+            query,
+            priorities,
+            entry_limit,
+            source_probe_limit,
+        )
+        source_counts.update(fused_counts)
     if selector in ('static_only', 'source_aware'):
         before = len(priorities)
         add_static_entries(context, priorities)
@@ -468,6 +583,7 @@ def evaluate_dataset(
         'lexical_probe_only',
         'vector_lsh_only',
         'vector_probe_only',
+        'fused_probe',
         'source_aware',
     ]
     rows: dict[str, dict[str, list[dict[str, Any]]]] = {
@@ -545,6 +661,7 @@ def cross_dataset_summary(
         'lexical_probe_only',
         'vector_lsh_only',
         'vector_probe_only',
+        'fused_probe',
         'source_aware',
     ]
     summary: dict[str, Any] = {}

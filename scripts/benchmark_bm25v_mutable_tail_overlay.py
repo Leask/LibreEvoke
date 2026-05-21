@@ -40,6 +40,7 @@ DEFAULT_ENTRY_LIMIT = 384
 DEFAULT_SOURCE_PROBE_LIMIT = 256
 DEFAULT_TAIL_RATIOS = '0,0.01,0.05,0.10,0.20'
 DEFAULT_QUERY_CLASSES = 'hybrid'
+DEFAULT_SELECTOR = 'source_aware'
 
 
 def parse_args() -> argparse.Namespace:
@@ -62,6 +63,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--tail-ratios', default=DEFAULT_TAIL_RATIOS)
     parser.add_argument('--query-classes', default=DEFAULT_QUERY_CLASSES)
+    parser.add_argument('--selector', default=DEFAULT_SELECTOR)
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     return parser.parse_args()
 
@@ -268,7 +270,7 @@ def evaluate_tail_ratio(
                     query,
                     exact_ids,
                     hits_by_doc_id,
-                    'source_aware',
+                    args.selector,
                     args.entry_limit,
                     args.source_probe_limit,
                     args.visit_budget,
@@ -415,6 +417,7 @@ def main() -> None:
         'visit_budget': args.visit_budget,
         'entry_limit': args.entry_limit,
         'source_probe_limit': args.source_probe_limit,
+        'selector': args.selector,
         'tail_ratios': tail_ratios,
         'summary': cross_dataset_summary(results, tail_ratios, query_classes),
         'results': results,
