@@ -15,6 +15,7 @@ import numpy as np
 
 import benchmark_bm25v_deep_engine_exploration as deep
 import benchmark_bm25v_graph_entry_selection as phase2
+import bm25v_rabitq8_entry as rabitq8_entry
 
 
 DEFAULT_FIXTURE_ROOT = Path(
@@ -38,6 +39,8 @@ DEFAULT_VECTOR_PROBE_LIMIT = 2048
 DEFAULT_ACTIVE_LIMITS = '128,256,512,1024,2048'
 DEFAULT_BLOCK_SIZE = 128
 DEFAULT_ESCAPE_ROOTS = 128
+DEFAULT_VECTOR_HUB_COUNT = 1024
+DEFAULT_VECTOR_KNN_NEIGHBORS = 32
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,13 @@ class CandidateResult:
     lexical_work: int
     vector_work: int
     active_docs: int
+
+
+@dataclass(frozen=True)
+class EscapeSources:
+    rabitq8_index: rabitq8_entry.Rabitq8EntryIndex
+    knn_index: phase2.VectorKnnEntryIndex
+    knn_hub_index: phase2.EntryHubIndex
 
 
 def parse_args() -> argparse.Namespace:
@@ -76,6 +86,16 @@ def parse_args() -> argparse.Namespace:
         '--escape-roots',
         type=int,
         default=DEFAULT_ESCAPE_ROOTS,
+    )
+    parser.add_argument(
+        '--vector-hub-count',
+        type=int,
+        default=DEFAULT_VECTOR_HUB_COUNT,
+    )
+    parser.add_argument(
+        '--vector-knn-neighbors',
+        type=int,
+        default=DEFAULT_VECTOR_KNN_NEIGHBORS,
     )
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     return parser.parse_args()
@@ -123,6 +143,63 @@ def top_vector_scores(
         ordered_ids[row]: float(scores[row])
         for row in ranked[:limit]
     }
+
+
+def build_vector_hub_index(
+    context: deep.DatasetContext,
+    hub_count: int,
+) -> phase2.EntryHubIndex:
+    hub_doc_ids = phase2.build_entry_hub_doc_ids(context, hub_count)
+    hub_rows = [context.doc_index_by_id[doc_id] for doc_id in hub_doc_ids]
+    return phase2.EntryHubIndex(
+        hub_doc_ids=hub_doc_ids,
+        hub_vectors=np.asarray(context.vectors[hub_rows], dtype=np.float32),
+        term_hubs={},
+        graph_hub_vectors=np.empty(
+            (0, context.vectors.shape[1]),
+            dtype=np.float32,
+        ),
+        graph_term_hubs={},
+    )
+
+
+def escape_root_doc_ids(
+    context: deep.DatasetContext,
+    query: deep.oracle.QuerySpec,
+    escape_sources: EscapeSources | None,
+    escape_roots: int,
+    mode: str,
+) -> tuple[set[int], int]:
+    if escape_roots <= 0:
+        return set(), 0
+    if mode == 'oracle':
+        scores = top_vector_scores(
+            context,
+            query,
+            {doc.doc_id for doc in context.docs},
+            escape_roots,
+        )
+        return set(scores), len(context.docs)
+    if escape_sources is None:
+        raise ValueError(f'{mode} escape roots require escape sources')
+    if mode == 'rabitq8':
+        hits = escape_sources.rabitq8_index.topk(query.query_vector, escape_roots)
+        return {hit.doc_id for hit in hits}, escape_sources.rabitq8_index.row_count
+    if mode == 'knn':
+        vector_scores, counts = phase2.vector_knn_graph_scores(
+            escape_sources.knn_index,
+            escape_sources.knn_hub_index,
+            query,
+            min(escape_roots, len(context.docs)),
+            max(escape_roots * 8, escape_roots),
+            escape_roots,
+        )
+        work = (
+            counts.get('vector_hub_touched', 0) +
+            counts.get('vector_knn_docs_scored', 0)
+        )
+        return set(vector_scores), work
+    raise ValueError(f'unknown escape root mode: {mode}')
 
 
 def top_doc_ids(scores: dict[int, float], limit: int) -> list[int]:
@@ -313,6 +390,8 @@ def acorn_escape_vector_probe(
     *,
     active_limit: int,
     escape_roots: int,
+    escape_sources: EscapeSources | None,
+    escape_mode: str,
 ) -> CandidateResult:
     lexical_scores, lexical_work = phase2.lexical_probe_scores(
         context,
@@ -321,13 +400,13 @@ def acorn_escape_vector_probe(
     )
     lexical_active = set(top_doc_ids(lexical_scores, active_limit))
     active_doc_ids = graph_expand(context, lexical_active)
-    escape_scores = top_vector_scores(
+    escape_doc_ids, escape_work = escape_root_doc_ids(
         context,
         query,
-        {doc.doc_id for doc in context.docs},
+        escape_sources,
         escape_roots,
+        escape_mode,
     )
-    escape_doc_ids = set(escape_scores)
     active_doc_ids |= graph_expand(context, escape_doc_ids)
     vector_scores = top_vector_scores(
         context,
@@ -340,7 +419,7 @@ def acorn_escape_vector_probe(
         ranked_doc_ids=rerank(candidate_ids, hits_by_doc_id, top_k),
         candidate_count=len(candidate_ids),
         lexical_work=lexical_work,
-        vector_work=len(active_doc_ids) + min(escape_roots, len(context.docs)),
+        vector_work=len(active_doc_ids) + escape_work,
         active_docs=len(active_doc_ids),
     )
 
@@ -355,6 +434,8 @@ def acorn_escape_compact_source_probe(
     *,
     source_limit: int,
     escape_roots: int,
+    escape_sources: EscapeSources | None,
+    escape_mode: str,
 ) -> CandidateResult:
     lexical_scores, lexical_work = phase2.lexical_probe_scores(
         context,
@@ -363,13 +444,13 @@ def acorn_escape_compact_source_probe(
     )
     lexical_doc_ids = set(top_doc_ids(lexical_scores, source_limit))
     active_doc_ids = graph_expand(context, lexical_doc_ids)
-    escape_scores = top_vector_scores(
+    escape_doc_ids, escape_work = escape_root_doc_ids(
         context,
         query,
-        {doc.doc_id for doc in context.docs},
+        escape_sources,
         escape_roots,
+        escape_mode,
     )
-    escape_doc_ids = set(escape_scores)
     active_doc_ids |= graph_expand(context, escape_doc_ids)
     vector_scores = top_vector_scores(
         context,
@@ -382,7 +463,7 @@ def acorn_escape_compact_source_probe(
         ranked_doc_ids=rerank(candidate_ids, hits_by_doc_id, top_k),
         candidate_count=len(candidate_ids),
         lexical_work=lexical_work,
-        vector_work=len(active_doc_ids) + min(escape_roots, len(context.docs)),
+        vector_work=len(active_doc_ids) + escape_work,
         active_docs=len(active_doc_ids),
     )
 
@@ -492,6 +573,17 @@ def evaluate_dataset(
         args.query_limit,
         args.top_k,
     )
+    escape_sources = EscapeSources(
+        rabitq8_index=rabitq8_entry.Rabitq8EntryIndex.from_vectors(
+            [doc.doc_id for doc in context.docs],
+            context.vectors,
+        ),
+        knn_index=phase2.build_vector_knn_entry_index(
+            context,
+            args.vector_knn_neighbors,
+        ),
+        knn_hub_index=build_vector_hub_index(context, args.vector_hub_count),
+    )
     strategy_rows: dict[str, list[dict[str, Any]]] = {
         'source_union_full_probe': [],
         'posting_active_vector_probe': [],
@@ -503,6 +595,8 @@ def evaluate_dataset(
         strategy_rows[f'block_top{limit}_graph_vector_probe'] = []
         strategy_rows[f'acorn_escape_top{limit}_vector_probe'] = []
         strategy_rows[f'acorn_escape_source_top{limit}'] = []
+        strategy_rows[f'acorn_rabitq8_source_top{limit}'] = []
+        strategy_rows[f'acorn_knn_source_top{limit}'] = []
         strategy_rows[f'source_union_top{limit}'] = []
         strategy_rows[f'source_union_intersection_top{limit}'] = []
 
@@ -636,6 +730,8 @@ def evaluate_dataset(
                         args.top_k,
                         active_limit=limit,
                         escape_roots=args.escape_roots,
+                        escape_sources=None,
+                        escape_mode='oracle',
                     ),
                     args.top_k,
                 )
@@ -654,6 +750,48 @@ def evaluate_dataset(
                         args.top_k,
                         source_limit=limit,
                         escape_roots=args.escape_roots,
+                        escape_sources=None,
+                        escape_mode='oracle',
+                    ),
+                    args.top_k,
+                )
+            )
+            strategy_rows[f'acorn_rabitq8_source_top{limit}'].append(
+                row_for_result(
+                    context,
+                    query,
+                    exact_ids,
+                    acorn_escape_compact_source_probe(
+                        context,
+                        query,
+                        hits_by_doc_id,
+                        args.lexical_probe_limit,
+                        args.vector_probe_limit,
+                        args.top_k,
+                        source_limit=limit,
+                        escape_roots=args.escape_roots,
+                        escape_sources=escape_sources,
+                        escape_mode='rabitq8',
+                    ),
+                    args.top_k,
+                )
+            )
+            strategy_rows[f'acorn_knn_source_top{limit}'].append(
+                row_for_result(
+                    context,
+                    query,
+                    exact_ids,
+                    acorn_escape_compact_source_probe(
+                        context,
+                        query,
+                        hits_by_doc_id,
+                        args.lexical_probe_limit,
+                        args.vector_probe_limit,
+                        args.top_k,
+                        source_limit=limit,
+                        escape_roots=args.escape_roots,
+                        escape_sources=escape_sources,
+                        escape_mode='knn',
                     ),
                     args.top_k,
                 )

@@ -43,7 +43,8 @@ Acceptance:
 
 ### Phase 2: ACORN / NaviX / filtered ANN
 
-Status: complete for the current upper-bound diagnostic.
+Status: complete for both the optimistic upper-bound diagnostic and the first
+real-root diagnostic.
 
 Hypothesis:
 
@@ -64,8 +65,15 @@ Stop / continue condition:
 
 Outcome:
 
-- Continue as the main research candidate, but only after replacing oracle
-  escape roots with real `BM25VP1` / VectorChord ANN roots.
+- The optimistic/oracle-root version looked promising, but that was not a
+  product-shaped result.
+- The real-root follow-up replaced oracle escape roots with:
+  - a RabitQ/BM25VP1-like full-code source;
+  - a kNN/VectorChord-like ANN entry source.
+- RabitQ roots preserve quality but still behave like a broad vector source.
+- kNN/ANN roots reduce root-source work but miss exact top-k parity at q100.
+- Deep Fusion therefore stays research-only until a tighter real ANN root
+  source can recover parity without broad materialization.
 
 ### Phase 3: OneSparse / inter-index intersection pushdown
 
@@ -193,6 +201,9 @@ This round is complete when:
 - `docs/performance/data/diagnostics/bm25v-physical-ideas-round2-5k-q20-compact-acorn.json`
 - `docs/performance/data/diagnostics/bm25v-physical-ideas-round2-5k-q100-full.json`
 - `docs/performance/data/diagnostics/bm25v-physical-ideas-round2-5k-q100-compact-acorn.json`
+- `docs/performance/data/diagnostics/bm25v-physical-ideas-round2-5k-q20-real-roots.json`
+- `docs/performance/data/diagnostics/bm25v-physical-ideas-round2-5k-q20-real-roots-r256.json`
+- `docs/performance/data/diagnostics/bm25v-physical-ideas-round2-5k-q100-real-roots.json`
 
 ## Next Engineering Gate
 
@@ -200,6 +211,8 @@ If this round's final report is accepted, the next route should be:
 
 1. keep Source-Union V0 as the productization baseline;
 2. add compact source-union shaping as an internal optimization candidate;
-3. build a real ACORN/NaviX-style escape-root source using `BM25VP1` /
-   VectorChord ANN instead of oracle escape roots;
-4. rerun q100/q300 only after the escape-root source is real.
+3. treat ACORN/NaviX-style predicate-aware escape traversal as a research-only
+   line unless a real `BM25VP1` / VectorChord ANN root source can match exact
+   parity;
+4. move productization effort toward Source-Union V0 plus compact source
+   shaping, BM25VR2 lexical pruning, and BM25VP1/VectorChord acceleration.

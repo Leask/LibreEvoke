@@ -13,12 +13,12 @@ The main result is not "choose Source-Union and stop." The result is sharper:
 - Source-Union V0 remains the productization baseline.
 - Source-Union can evolve immediately with compact source shaping:
   `source_union_top256` / `source_union_top512`.
-- Deep Fusion still has one plausible next research path:
+- Deep Fusion's only plausible next research path was tested:
   ACORN/NaviX-style predicate-aware vector traversal with compact source-union
-  output.
-- That path must replace the current oracle escape roots with a real
-  `BM25VP1` / VectorChord ANN root source before it is allowed into q300 or
-  C/SQL work.
+  output and real escape roots.
+- The real-root gate did not pass promotion criteria. RabitQ/BM25VP1-like roots
+  preserve quality but still act like broad source scoring, while kNN/ANN-like
+  roots lower root cost but lose q100 top-k parity.
 
 ## q100 Key Results
 
@@ -93,6 +93,8 @@ Interpretation:
   q100 quality;
 - it does not reduce candidate materialization by itself because it still
   carries the broad lexical candidate side.
+- this table used optimistic/oracle escape roots and under-counted the root
+  discovery cost; it is an upper-bound diagnostic, not a product result.
 
 ### Compact ACORN + Source-Union
 
@@ -114,11 +116,43 @@ Interpretation:
 - It is still the first result in this round that improves both route pressure
   points at once: candidate materialization and vector-active work.
 
+### Real escape roots gate
+
+The follow-up gate replaced optimistic/oracle roots with real source shapes:
+
+- `acorn_rabitq8_source_topN`: BM25VP1-like RabitQ full-code root source.
+- `acorn_knn_source_topN`: VectorChord/HNSW-like kNN graph root source with
+  generation-level vector hubs.
+
+q100 scope is the same five datasets, 5k docs, 100 queries, top-k 100.
+
+| Strategy | overlap vs exact | recall@100 | candidates | vector work | Meaning |
+| --- | ---: | ---: | ---: | ---: | --- |
+| source_union_full_probe | 1.0000 | 0.7326 | 2879.9 | 4726.6 | Correctness baseline |
+| source_union_top256 | 0.9994 | 0.7326 | 420.1 | 4726.6 | Compact source-shaping baseline |
+| source_union_top512 | 0.9999 | 0.7326 | 824.3 | 4726.6 | Safer compact source shaping |
+| acorn_escape_source_top256 | 0.9992 | 0.7326 | 418.9 | 7943.5 | Oracle roots with honest full-scan root cost |
+| acorn_rabitq8_source_top256 | 0.9992 | 0.7326 | 418.9 | 7944.6 | Quality-preserving, not sublinear |
+| acorn_knn_source_top256 | 0.9929 | 0.7317 | 418.6 | 5244.5 | Lower root cost, parity failure |
+| acorn_escape_source_top512 | 0.9999 | 0.7326 | 821.5 | 8632.2 | Oracle roots with honest full-scan root cost |
+| acorn_rabitq8_source_top512 | 0.9999 | 0.7326 | 821.5 | 8632.8 | Quality-preserving, not sublinear |
+| acorn_knn_source_top512 | 0.9945 | 0.7317 | 821.2 | 5941.6 | Lower root cost, parity failure |
+
+Interpretation:
+
+- RabitQ/BM25VP1-like roots prove the source replacement can preserve ranking
+  quality, but they do not solve the core escape-root cost.
+- kNN/VectorChord-like roots move in the right cost direction, but q100 overlap
+  drops below the exact-safe bar.
+- ACORN/NaviX-style escape traversal is therefore not ready for productization.
+  It remains the only Deep Fusion research line worth revisiting if a stronger
+  real ANN root source appears.
+
 ## Seven-Direction Final Status
 
 | Direction | Status | Route impact |
 | --- | --- | --- |
-| ACORN / NaviX / filtered ANN | Continue | Best next Deep Fusion research path. Needs real ANN escape roots. |
+| ACORN / NaviX / filtered ANN | Hold / research-only | Real roots tested; RabitQ preserves quality but is broad, kNN roots lose parity. |
 | OneSparse / inter-index pushdown | Continue partially | Strict intersection fails; compact source-union top-N succeeds. |
 | Seismic / learned sparse graph | Stop for exact BM25v | Requires learned sparse semantics; future approximate mode only. |
 | Hybrid-space inner product | Stop for exact BM25v | Requires new score contract, not exact BM25. |
@@ -152,8 +186,8 @@ Source-Union V0
 
 ## Deep Fusion Evolution
 
-Deep Fusion should not continue with generic kNN/IVF/hub tuning. The next
-research path must be predicate-aware:
+Deep Fusion should not continue with generic kNN/IVF/hub tuning. The only
+remaining research path is predicate-aware:
 
 ```text
 lexical-active predicates
@@ -162,14 +196,14 @@ lexical-active predicates
 + exact fused rerank
 ```
 
-The current best diagnostic is `acorn_escape_source_top256`, but it has one
-major blocker:
+The real-root replacement has now been tested. The result is not promotable:
 
-- escape roots are currently optimistic/oracle roots;
-- a production-shaped version must use `BM25VP1` / VectorChord / HNSW-style
-  roots and count their real work.
+- RabitQ/BM25VP1-like roots preserve `acorn_escape_source_topN` quality but
+  still require broad code scoring.
+- kNN/VectorChord-like roots reduce escape-root cost but fail exact q100 parity.
 
-Do not promote Deep Fusion until that replacement passes q100 and then q300.
+Do not promote Deep Fusion until a future real ANN root source passes q100 and
+then q300 without relying on optimistic/oracle roots.
 
 ## Completed Stop Conditions
 
@@ -184,16 +218,12 @@ Do not promote Deep Fusion until that replacement passes q100 and then q300.
 
 ## Recommended Next Phase
 
-Next phase should not be another broad theory sweep. It should be a focused
-engineering proof:
+Next phase should move productization back to Source-Union V0:
 
-1. Implement real ANN escape roots for `acorn_escape_source_topN`.
-2. Use the existing `BM25VP1` / VectorChord-compatible source where possible.
-3. Add per-query vector score caching to the round-2 harness before any 15
-   dataset run.
-4. Run q100 on 5 datasets.
-5. If q100 remains close to `acorn_escape_source_top256`, run q300 and then
-   compare with Source-Union V0.
-
-If real escape roots collapse, stop Deep Fusion again and move productization
-to Source-Union V0 with compact source shaping.
+1. Keep broad Source-Union as the correctness fallback.
+2. Promote compact source shaping as an internal diagnostic candidate:
+   `source_union_top256` and `source_union_top512`.
+3. Add BM25VR2 block-max lexical pruning and BM25VP1/VectorChord vector-source
+   acceleration as engineering optimizations.
+4. Keep ACORN/NaviX escape traversal as research-only. Reopen it only when a
+   stronger real ANN root can match exact parity without broad root scoring.

@@ -203,3 +203,33 @@ This changes the next step:
 - Deep Fusion should only continue through real ACORN/NaviX-style escape roots
   backed by `BM25VP1` / VectorChord-like vector sources.
 - Further generic IVF/kNN/hub threshold tuning is exhausted.
+
+## Real Escape Roots Update
+
+The follow-up real-root gate has now replaced the optimistic/oracle escape
+roots with two concrete source shapes:
+
+- `acorn_rabitq8_source_topN`: BM25VP1-like RabitQ full-code roots.
+- `acorn_knn_source_topN`: VectorChord/HNSW-like kNN graph roots with
+  generation-level vector hubs.
+
+q100 result:
+
+| Strategy | overlap vs exact | recall@100 | candidates | vector work |
+| --- | ---: | ---: | ---: | ---: |
+| source_union_full_probe | 1.0000 | 0.7326 | 2879.9 | 4726.6 |
+| source_union_top256 | 0.9994 | 0.7326 | 420.1 | 4726.6 |
+| source_union_top512 | 0.9999 | 0.7326 | 824.3 | 4726.6 |
+| acorn_rabitq8_source_top256 | 0.9992 | 0.7326 | 418.9 | 7944.6 |
+| acorn_knn_source_top256 | 0.9929 | 0.7317 | 418.6 | 5244.5 |
+| acorn_rabitq8_source_top512 | 0.9999 | 0.7326 | 821.5 | 8632.8 |
+| acorn_knn_source_top512 | 0.9945 | 0.7317 | 821.2 | 5941.6 |
+
+Conclusion:
+
+- RabitQ roots validate that the escape-root source can be made concrete
+  without losing quality, but they do not reduce source work enough.
+- kNN/ANN roots reduce root work but fail the exact parity bar.
+- Source-Union compact shaping remains the productization baseline.
+- ACORN/NaviX predicate-aware escape traversal is research-only until a stronger
+  real ANN root source can pass q100/q300 parity.
