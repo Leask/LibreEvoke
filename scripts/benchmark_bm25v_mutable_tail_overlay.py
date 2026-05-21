@@ -44,6 +44,11 @@ DEFAULT_SELECTOR = 'source_aware'
 DEFAULT_ENTRY_HUB_COUNT = phase2.DEFAULT_ENTRY_HUB_COUNT
 DEFAULT_TERM_HUBS_PER_TOKEN = phase2.DEFAULT_TERM_HUBS_PER_TOKEN
 DEFAULT_VECTOR_HUB_PROBE_LIMIT = phase2.DEFAULT_VECTOR_HUB_PROBE_LIMIT
+DEFAULT_VECTOR_IVF_CELL_COUNT = phase2.DEFAULT_VECTOR_IVF_CELL_COUNT
+DEFAULT_VECTOR_IVF_PROBES = phase2.DEFAULT_VECTOR_IVF_PROBES
+DEFAULT_VECTOR_IVF_DOC_BUDGET = phase2.DEFAULT_VECTOR_IVF_DOC_BUDGET
+DEFAULT_VECTOR_GRAPH_SEED_LIMIT = phase2.DEFAULT_VECTOR_GRAPH_SEED_LIMIT
+DEFAULT_VECTOR_GRAPH_DOC_BUDGET = phase2.DEFAULT_VECTOR_GRAPH_DOC_BUDGET
 
 
 def parse_args() -> argparse.Namespace:
@@ -81,6 +86,31 @@ def parse_args() -> argparse.Namespace:
         '--vector-hub-probe-limit',
         type=int,
         default=DEFAULT_VECTOR_HUB_PROBE_LIMIT,
+    )
+    parser.add_argument(
+        '--vector-ivf-cell-count',
+        type=int,
+        default=DEFAULT_VECTOR_IVF_CELL_COUNT,
+    )
+    parser.add_argument(
+        '--vector-ivf-probes',
+        type=int,
+        default=DEFAULT_VECTOR_IVF_PROBES,
+    )
+    parser.add_argument(
+        '--vector-ivf-doc-budget',
+        type=int,
+        default=DEFAULT_VECTOR_IVF_DOC_BUDGET,
+    )
+    parser.add_argument(
+        '--vector-graph-seed-limit',
+        type=int,
+        default=DEFAULT_VECTOR_GRAPH_SEED_LIMIT,
+    )
+    parser.add_argument(
+        '--vector-graph-doc-budget',
+        type=int,
+        default=DEFAULT_VECTOR_GRAPH_DOC_BUDGET,
     )
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     return parser.parse_args()
@@ -260,6 +290,7 @@ def evaluate_tail_ratio(
     context: deep.DatasetContext,
     entry_index: rabitq8_entry.Rabitq8EntryIndex,
     hub_index: phase2.EntryHubIndex,
+    ivf_index: phase2.VectorIvfEntryIndex,
     query_classes: list[str],
     tail_ratio: float,
     work_dir: Path,
@@ -287,6 +318,7 @@ def evaluate_tail_ratio(
                     segment,
                     entry_index,
                     hub_index,
+                    ivf_index,
                     query,
                     exact_ids,
                     hits_by_doc_id,
@@ -294,6 +326,10 @@ def evaluate_tail_ratio(
                     args.entry_limit,
                     args.source_probe_limit,
                     args.vector_hub_probe_limit,
+                    args.vector_ivf_probes,
+                    args.vector_ivf_doc_budget,
+                    args.vector_graph_seed_limit,
+                    args.vector_graph_doc_budget,
                     args.visit_budget,
                     args.top_k,
                 )
@@ -341,12 +377,17 @@ def evaluate_dataset(
         args.entry_hub_count,
         args.term_hubs_per_token,
     )
+    ivf_index = phase2.build_vector_ivf_entry_index(
+        context,
+        args.vector_ivf_cell_count,
+    )
     tail_results = [
         evaluate_tail_ratio(
             args,
             context,
             entry_index,
             hub_index,
+            ivf_index,
             query_classes,
             tail_ratio,
             work_dir,
@@ -448,6 +489,11 @@ def main() -> None:
         'entry_hub_count': args.entry_hub_count,
         'term_hubs_per_token': args.term_hubs_per_token,
         'vector_hub_probe_limit': args.vector_hub_probe_limit,
+        'vector_ivf_cell_count': args.vector_ivf_cell_count,
+        'vector_ivf_probes': args.vector_ivf_probes,
+        'vector_ivf_doc_budget': args.vector_ivf_doc_budget,
+        'vector_graph_seed_limit': args.vector_graph_seed_limit,
+        'vector_graph_doc_budget': args.vector_graph_doc_budget,
         'tail_ratios': tail_ratios,
         'summary': cross_dataset_summary(results, tail_ratios, query_classes),
         'results': results,

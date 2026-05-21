@@ -250,14 +250,21 @@ The result is mixed:
   quality only recovers when the hub set approaches a near-full vector scan;
 - graph-neighborhood hubs are worse than direct hubs.
 
-The next step should therefore stop tuning stored hubs and focus on an
-ANN-backed vector entry source:
+The ANN-backed vector entry gate narrowed the path but did not yet produce a
+promotion candidate:
 
-1. keep the 15-dataset q100 `336`-candidate fused-probe result as the quality
-   target;
-2. replace the full vector probe with a real bounded vector entry source
-   (hIVF / RabitQ8 ANN / VectorChord-like candidate source), not sparse hubs;
-3. combine that vector entry source with the best stored lexical summary
-   (`term_hubs_per_token=512`) and compare against fused-probe;
-4. only if q20 and q100 recover fused-probe quality with lower vector work,
-   widen to q300 and 10k subset before any C/SQL/AM or public API work.
+- coarse IVF is not tight enough for this entry-selection role;
+- vector graph search with stored hub seeds is materially better than coarse
+  IVF, but strict score accounting shows that it needs about `4000` graph doc
+  scores plus hub scoring to approach fused-probe quality;
+- stored lexical hubs are still below fused-probe quality, so lexical
+  compression remains auxiliary.
+
+The next step is therefore:
+
+1. stop treating simple IVF or simple stored hubs as promotion candidates;
+2. explore a stronger vector entry source: HNSW/VectorChord-like graph search,
+   precomputed multi-entry routing, or cached graph-neighbor score layout;
+3. keep fused-probe q100 `336` candidates as the quality target;
+4. only run q300 after a strict-accounting q20/q100 result recovers
+   fused-probe quality with meaningfully lower vector score work.

@@ -45,6 +45,11 @@ DEFAULT_QUERY_CLASSES = 'hybrid,lexical,vector'
 DEFAULT_ENTRY_HUB_COUNT = 1024
 DEFAULT_TERM_HUBS_PER_TOKEN = 96
 DEFAULT_VECTOR_HUB_PROBE_LIMIT = 512
+DEFAULT_VECTOR_IVF_CELL_COUNT = 128
+DEFAULT_VECTOR_IVF_PROBES = 24
+DEFAULT_VECTOR_IVF_DOC_BUDGET = 1024
+DEFAULT_VECTOR_GRAPH_SEED_LIMIT = 128
+DEFAULT_VECTOR_GRAPH_DOC_BUDGET = 1024
 
 
 def parse_args() -> argparse.Namespace:
@@ -79,6 +84,31 @@ def parse_args() -> argparse.Namespace:
         '--vector-hub-probe-limit',
         type=int,
         default=DEFAULT_VECTOR_HUB_PROBE_LIMIT,
+    )
+    parser.add_argument(
+        '--vector-ivf-cell-count',
+        type=int,
+        default=DEFAULT_VECTOR_IVF_CELL_COUNT,
+    )
+    parser.add_argument(
+        '--vector-ivf-probes',
+        type=int,
+        default=DEFAULT_VECTOR_IVF_PROBES,
+    )
+    parser.add_argument(
+        '--vector-ivf-doc-budget',
+        type=int,
+        default=DEFAULT_VECTOR_IVF_DOC_BUDGET,
+    )
+    parser.add_argument(
+        '--vector-graph-seed-limit',
+        type=int,
+        default=DEFAULT_VECTOR_GRAPH_SEED_LIMIT,
+    )
+    parser.add_argument(
+        '--vector-graph-doc-budget',
+        type=int,
+        default=DEFAULT_VECTOR_GRAPH_DOC_BUDGET,
     )
     parser.add_argument('--query-classes', default=DEFAULT_QUERY_CLASSES)
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
@@ -117,6 +147,35 @@ class EntryHubIndex:
         if not self.hub_doc_ids:
             return 0.0
         return self.bytes / float(len(self.hub_doc_ids))
+
+
+@dataclass(frozen=True)
+class VectorIvfEntryIndex:
+    """Small IVF entry source used to bound vector seed work."""
+
+    doc_ids: tuple[int, ...]
+    vectors: np.ndarray
+    centroids: np.ndarray
+    cell_rows: tuple[np.ndarray, ...]
+
+    @property
+    def cell_count(self) -> int:
+        return len(self.cell_rows)
+
+    @property
+    def bytes(self) -> int:
+        rows_bytes = sum(int(rows.nbytes) for rows in self.cell_rows)
+        return (
+            int(self.vectors.nbytes) +
+            int(self.centroids.nbytes) +
+            rows_bytes
+        )
+
+    @property
+    def bytes_per_doc(self) -> float:
+        if not self.doc_ids:
+            return 0.0
+        return self.bytes / float(len(self.doc_ids))
 
 
 def average(values: list[float]) -> float:
@@ -248,6 +307,199 @@ def add_vector_probe_entries(
         )
         priorities[hit.doc_id] += 3.0 + normalized_score + 1.0 / hit.rank
     return entry_index.row_count
+
+
+def squared_distances_to_centroids(
+    vectors: np.ndarray,
+    centroids: np.ndarray,
+) -> np.ndarray:
+    squared_norms = np.einsum('ij,ij->i', vectors, vectors)[:, None]
+    centroid_norms = np.einsum('ij,ij->i', centroids, centroids)[None, :]
+    return squared_norms + centroid_norms - 2.0 * vectors @ centroids.T
+
+
+def choose_farthest_first_seeds(
+    vectors: np.ndarray,
+    cell_count: int,
+) -> np.ndarray:
+    if vectors.shape[0] == 0:
+        raise ValueError('cannot seed an empty vector set')
+    target = min(max(int(cell_count), 1), vectors.shape[0])
+    seed_indices = [0]
+    delta = vectors - vectors[0]
+    min_distances = np.einsum('ij,ij->i', delta, delta)
+    while len(seed_indices) < target:
+        next_index = int(np.argmax(min_distances))
+        seed_indices.append(next_index)
+        delta = vectors - vectors[next_index]
+        min_distances = np.minimum(
+            min_distances,
+            np.einsum('ij,ij->i', delta, delta),
+        )
+    return vectors[seed_indices].copy()
+
+
+def build_vector_ivf_entry_index(
+    context: deep.DatasetContext,
+    cell_count: int,
+) -> VectorIvfEntryIndex:
+    vectors = np.asarray(context.vectors, dtype=np.float32)
+    centroids = choose_farthest_first_seeds(vectors, cell_count)
+    for _ in range(2):
+        assignments = np.argmin(
+            squared_distances_to_centroids(vectors, centroids),
+            axis=1,
+        )
+        next_centroids = centroids.copy()
+        for cell_id in range(centroids.shape[0]):
+            mask = assignments == cell_id
+            if np.any(mask):
+                next_centroids[cell_id] = vectors[mask].mean(axis=0)
+        centroids = next_centroids
+        norms = np.linalg.norm(centroids, axis=1, keepdims=True)
+        norms[norms == 0.0] = 1.0
+        centroids = centroids / norms
+    assignments = np.argmin(
+        squared_distances_to_centroids(vectors, centroids),
+        axis=1,
+    )
+    cell_rows = tuple(
+        np.flatnonzero(assignments == cell_id).astype(np.int32)
+        for cell_id in range(centroids.shape[0])
+    )
+    return VectorIvfEntryIndex(
+        doc_ids=tuple(doc.doc_id for doc in context.docs),
+        vectors=vectors,
+        centroids=centroids.astype(np.float32),
+        cell_rows=cell_rows,
+    )
+
+
+def vector_ivf_scores(
+    ivf_index: VectorIvfEntryIndex,
+    query: deep.oracle.QuerySpec,
+    probe_cells: int,
+    doc_budget: int,
+    result_limit: int,
+) -> tuple[dict[int, float], dict[str, int]]:
+    if not deep.oracle.has_vector_component(query):
+        return {}, {
+            'vector_ivf_cells_touched': 0,
+            'vector_ivf_docs_scored': 0,
+        }
+    query_vector = deep.normalize_vectors([query.query_vector])[0]
+    centroid_scores = ivf_index.centroids @ query_vector
+    cell_limit = min(
+        max(int(probe_cells), 1),
+        ivf_index.centroids.shape[0],
+    )
+    cell_rows = np.argpartition(-centroid_scores, cell_limit - 1)[:cell_limit]
+    ordered_cells = sorted(
+        (int(row) for row in cell_rows),
+        key=lambda row: (-float(centroid_scores[row]), row),
+    )
+    candidate_rows: list[int] = []
+    budget = max(int(doc_budget), 1)
+    for cell_id in ordered_cells:
+        candidate_rows.extend(int(row) for row in ivf_index.cell_rows[cell_id])
+        if len(candidate_rows) >= budget:
+            break
+    if not candidate_rows:
+        return {}, {
+            'vector_ivf_cells_touched': len(ordered_cells),
+            'vector_ivf_docs_scored': 0,
+        }
+    candidate_rows = candidate_rows[:budget]
+    candidate_matrix = ivf_index.vectors[candidate_rows]
+    scores = candidate_matrix @ query_vector
+    limit = min(max(int(result_limit), 1), len(candidate_rows))
+    top_rows = np.argpartition(-scores, limit - 1)[:limit]
+    ordered = sorted(
+        (int(row) for row in top_rows),
+        key=lambda row: (
+            -float(scores[row]),
+            ivf_index.doc_ids[candidate_rows[row]],
+        ),
+    )
+    return {
+        ivf_index.doc_ids[candidate_rows[row]]: float(scores[row])
+        for row in ordered
+    }, {
+        'vector_ivf_cells_touched': len(ordered_cells),
+        'vector_ivf_docs_scored': len(candidate_rows),
+    }
+
+
+def vector_graph_scores(
+    context: deep.DatasetContext,
+    hub_index: EntryHubIndex,
+    query: deep.oracle.QuerySpec,
+    seed_limit: int,
+    doc_budget: int,
+    result_limit: int,
+) -> tuple[dict[int, float], dict[str, int]]:
+    if not deep.oracle.has_vector_component(query):
+        return {}, {
+            'vector_hub_touched': 0,
+            'vector_graph_seeds': 0,
+            'vector_graph_docs_scored': 0,
+        }
+    seed_scores, hub_touched = vector_hub_scores(
+        hub_index,
+        query,
+        seed_limit,
+    )
+    query_vector = deep.normalize_vectors([query.query_vector])[0]
+    frontier: list[tuple[float, int]] = []
+    score_cache: dict[int, float] = dict(seed_scores)
+    visited: set[int] = set()
+    for doc_id, score in seed_scores.items():
+        frontier.append((-score, doc_id))
+    if not frontier:
+        for doc in (
+            context.docs[0],
+            context.docs[len(context.docs) // 2],
+            context.docs[-1],
+        ):
+            frontier.append((0.0, doc.doc_id))
+    import heapq
+    heapq.heapify(frontier)
+    budget = max(int(doc_budget), 1)
+    while frontier and len(score_cache) < budget:
+        _priority, doc_id = heapq.heappop(frontier)
+        if doc_id in visited:
+            continue
+        row = context.doc_index_by_id.get(doc_id)
+        if row is None:
+            continue
+        visited.add(doc_id)
+        if doc_id not in score_cache:
+            score_cache[doc_id] = float(context.vectors[row] @ query_vector)
+        for neighbor_id in context.all_in_one_graph.get(doc_id, ())[:32]:
+            if neighbor_id in visited:
+                continue
+            if len(score_cache) >= budget:
+                break
+            neighbor_row = context.doc_index_by_id.get(neighbor_id)
+            if neighbor_row is None:
+                continue
+            neighbor_score = score_cache.get(neighbor_id)
+            if neighbor_score is None:
+                neighbor_score = float(
+                    context.vectors[neighbor_row] @ query_vector,
+                )
+                score_cache[neighbor_id] = neighbor_score
+            heapq.heappush(frontier, (-neighbor_score, neighbor_id))
+    limit = min(max(int(result_limit), 1), len(score_cache))
+    ranked = sorted(
+        score_cache.items(),
+        key=lambda item: (-item[1], item[0]),
+    )[:limit]
+    return dict(ranked), {
+        'vector_hub_touched': hub_touched,
+        'vector_graph_seeds': len(seed_scores),
+        'vector_graph_docs_scored': len(score_cache),
+    }
 
 
 def doc_entry_mass(
@@ -734,6 +986,112 @@ def add_mixed_fused_entries(
     raise ValueError(f'unknown mixed selector: {selector}')
 
 
+def add_ivf_fused_entries(
+    context: deep.DatasetContext,
+    ivf_index: VectorIvfEntryIndex,
+    hub_index: EntryHubIndex,
+    query: deep.oracle.QuerySpec,
+    priorities: Counter[int],
+    selector: str,
+    entry_limit: int,
+    source_probe_limit: int,
+    vector_ivf_probes: int,
+    vector_ivf_doc_budget: int,
+) -> dict[str, int]:
+    if selector == 'fused_lexprobe_vector_ivf':
+        lexical_scores, lexical_probe_touched = lexical_probe_scores(
+            context,
+            query,
+            source_probe_limit,
+        )
+        lexical_counts = {
+            'lexical_probe_touched': lexical_probe_touched,
+        }
+    elif selector == 'fused_lexhub_vector_ivf':
+        lexical_scores, lexical_hub_touched = lexical_hub_scores(
+            context,
+            hub_index,
+            query,
+        )
+        lexical_counts = {
+            'lexical_hub_touched': lexical_hub_touched,
+        }
+    else:
+        raise ValueError(f'unknown IVF selector: {selector}')
+    vector_scores, vector_counts = vector_ivf_scores(
+        ivf_index,
+        query,
+        vector_ivf_probes,
+        vector_ivf_doc_budget,
+        source_probe_limit,
+    )
+    hub_candidates = apply_fused_entry_scores(
+        query,
+        lexical_scores,
+        vector_scores,
+        priorities,
+        entry_limit,
+    )
+    return {
+        **lexical_counts,
+        **vector_counts,
+        'hub_candidates': hub_candidates,
+    }
+
+
+def add_graph_fused_entries(
+    context: deep.DatasetContext,
+    hub_index: EntryHubIndex,
+    query: deep.oracle.QuerySpec,
+    priorities: Counter[int],
+    selector: str,
+    entry_limit: int,
+    source_probe_limit: int,
+    vector_graph_seed_limit: int,
+    vector_graph_doc_budget: int,
+) -> dict[str, int]:
+    if selector == 'fused_lexprobe_vector_graph':
+        lexical_scores, lexical_probe_touched = lexical_probe_scores(
+            context,
+            query,
+            source_probe_limit,
+        )
+        lexical_counts = {
+            'lexical_probe_touched': lexical_probe_touched,
+        }
+    elif selector == 'fused_lexhub_vector_graph':
+        lexical_scores, lexical_hub_touched = lexical_hub_scores(
+            context,
+            hub_index,
+            query,
+        )
+        lexical_counts = {
+            'lexical_hub_touched': lexical_hub_touched,
+        }
+    else:
+        raise ValueError(f'unknown graph selector: {selector}')
+    vector_scores, vector_counts = vector_graph_scores(
+        context,
+        hub_index,
+        query,
+        vector_graph_seed_limit,
+        vector_graph_doc_budget,
+        source_probe_limit,
+    )
+    hub_candidates = apply_fused_entry_scores(
+        query,
+        lexical_scores,
+        vector_scores,
+        priorities,
+        entry_limit,
+    )
+    return {
+        **lexical_counts,
+        **vector_counts,
+        'hub_candidates': hub_candidates,
+    }
+
+
 def add_stored_graph_hub_entries(
     context: deep.DatasetContext,
     hub_index: EntryHubIndex,
@@ -770,11 +1128,16 @@ def entry_priorities(
     context: deep.DatasetContext,
     entry_index: rabitq8_entry.Rabitq8EntryIndex,
     hub_index: EntryHubIndex | None,
+    ivf_index: VectorIvfEntryIndex | None,
     query: deep.oracle.QuerySpec,
     selector: str,
     entry_limit: int,
     source_probe_limit: int,
     vector_hub_probe_limit: int,
+    vector_ivf_probes: int,
+    vector_ivf_doc_budget: int,
+    vector_graph_seed_limit: int,
+    vector_graph_doc_budget: int,
 ) -> tuple[dict[int, float], dict[str, int]]:
     priorities: Counter[int] = Counter()
     source_counts = {
@@ -784,6 +1147,10 @@ def entry_priorities(
         'vector_touched': 0,
         'vector_probe_touched': 0,
         'vector_hub_touched': 0,
+        'vector_ivf_cells_touched': 0,
+        'vector_ivf_docs_scored': 0,
+        'vector_graph_seeds': 0,
+        'vector_graph_docs_scored': 0,
         'hub_candidates': 0,
         'static_touched': 0,
     }
@@ -850,6 +1217,39 @@ def entry_priorities(
             vector_hub_probe_limit,
         )
         source_counts.update(mixed_counts)
+    if selector in ('fused_lexprobe_vector_ivf', 'fused_lexhub_vector_ivf'):
+        if hub_index is None:
+            raise ValueError(f'{selector} requires an entry hub index')
+        if ivf_index is None:
+            raise ValueError(f'{selector} requires a vector IVF index')
+        ivf_counts = add_ivf_fused_entries(
+            context,
+            ivf_index,
+            hub_index,
+            query,
+            priorities,
+            selector,
+            entry_limit,
+            source_probe_limit,
+            vector_ivf_probes,
+            vector_ivf_doc_budget,
+        )
+        source_counts.update(ivf_counts)
+    if selector in ('fused_lexprobe_vector_graph', 'fused_lexhub_vector_graph'):
+        if hub_index is None:
+            raise ValueError(f'{selector} requires an entry hub index')
+        graph_counts = add_graph_fused_entries(
+            context,
+            hub_index,
+            query,
+            priorities,
+            selector,
+            entry_limit,
+            source_probe_limit,
+            vector_graph_seed_limit,
+            vector_graph_doc_budget,
+        )
+        source_counts.update(graph_counts)
     if selector == 'stored_graph_hubs':
         if hub_index is None:
             raise ValueError('stored_graph_hubs requires an entry hub index')
@@ -941,6 +1341,7 @@ def evaluate_selector(
     segment: graph_segment.HybridGraphSegment,
     entry_index: rabitq8_entry.Rabitq8EntryIndex,
     hub_index: EntryHubIndex | None,
+    ivf_index: VectorIvfEntryIndex | None,
     query: deep.oracle.QuerySpec,
     exact_ids: list[int],
     hits_by_doc_id: dict[int, deep.oracle.Hit],
@@ -948,6 +1349,10 @@ def evaluate_selector(
     entry_limit: int,
     source_probe_limit: int,
     vector_hub_probe_limit: int,
+    vector_ivf_probes: int,
+    vector_ivf_doc_budget: int,
+    vector_graph_seed_limit: int,
+    vector_graph_doc_budget: int,
     visit_budget: int,
     top_k: int,
 ) -> dict[str, Any]:
@@ -955,11 +1360,16 @@ def evaluate_selector(
         context,
         entry_index,
         hub_index,
+        ivf_index,
         query,
         selector,
         entry_limit,
         source_probe_limit,
         vector_hub_probe_limit,
+        vector_ivf_probes,
+        vector_ivf_doc_budget,
+        vector_graph_seed_limit,
+        vector_graph_doc_budget,
     )
     started = time.perf_counter()
     traversal = segment.traverse_source_aware(
@@ -1030,6 +1440,10 @@ def evaluate_exact_guided_control(
             'vector_touched': 0,
             'vector_probe_touched': 0,
             'vector_hub_touched': 0,
+            'vector_ivf_cells_touched': 0,
+            'vector_ivf_docs_scored': 0,
+            'vector_graph_seeds': 0,
+            'vector_graph_docs_scored': 0,
             'hub_candidates': 0,
             'static_touched': 0,
         },
@@ -1074,6 +1488,18 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         'vector_hub_touched': average([
             row['source_counts']['vector_hub_touched'] for row in rows
         ]),
+        'vector_ivf_cells_touched': average([
+            row['source_counts']['vector_ivf_cells_touched'] for row in rows
+        ]),
+        'vector_ivf_docs_scored': average([
+            row['source_counts']['vector_ivf_docs_scored'] for row in rows
+        ]),
+        'vector_graph_seeds': average([
+            row['source_counts']['vector_graph_seeds'] for row in rows
+        ]),
+        'vector_graph_docs_scored': average([
+            row['source_counts']['vector_graph_docs_scored'] for row in rows
+        ]),
         'hub_candidates': average([
             row['source_counts']['hub_candidates'] for row in rows
         ]),
@@ -1104,6 +1530,10 @@ def evaluate_dataset(
         args.entry_hub_count,
         args.term_hubs_per_token,
     )
+    ivf_index = build_vector_ivf_entry_index(
+        context,
+        args.vector_ivf_cell_count,
+    )
     segment = build_segment(context, work_dir / f'{dataset}.bm25v-graph')
     selectors = [
         'exact_guided_control',
@@ -1113,6 +1543,10 @@ def evaluate_dataset(
         'vector_lsh_only',
         'vector_probe_only',
         'fused_probe',
+        'fused_lexprobe_vector_ivf',
+        'fused_lexhub_vector_ivf',
+        'fused_lexprobe_vector_graph',
+        'fused_lexhub_vector_graph',
         'fused_lexhub_vector_probe',
         'fused_lexprobe_vector_hub',
         'stored_entry_hubs',
@@ -1149,6 +1583,7 @@ def evaluate_dataset(
                         segment,
                         entry_index,
                         hub_index,
+                        ivf_index,
                         query,
                         exact_ids,
                         hits_by_doc_id,
@@ -1156,6 +1591,10 @@ def evaluate_dataset(
                         args.entry_limit,
                         args.source_probe_limit,
                         args.vector_hub_probe_limit,
+                        args.vector_ivf_probes,
+                        args.vector_ivf_doc_budget,
+                        args.vector_graph_seed_limit,
+                        args.vector_graph_doc_budget,
                         args.visit_budget,
                         args.top_k,
                     )
@@ -1179,6 +1618,12 @@ def evaluate_dataset(
             'graph_term_count': len(hub_index.graph_term_hubs),
             'bytes': hub_index.bytes,
             'bytes_per_hub': hub_index.bytes_per_doc,
+        },
+        'vector_ivf_entry_index': {
+            'kind': 'vector_ivf_entry',
+            'cell_count': ivf_index.cell_count,
+            'bytes': ivf_index.bytes,
+            'bytes_per_doc': ivf_index.bytes_per_doc,
         },
         'query_classes': {
             query_class: {
@@ -1205,6 +1650,10 @@ def cross_dataset_summary(
         'vector_lsh_only',
         'vector_probe_only',
         'fused_probe',
+        'fused_lexprobe_vector_ivf',
+        'fused_lexhub_vector_ivf',
+        'fused_lexprobe_vector_graph',
+        'fused_lexhub_vector_graph',
         'fused_lexhub_vector_probe',
         'fused_lexprobe_vector_hub',
         'stored_entry_hubs',
@@ -1227,6 +1676,10 @@ def cross_dataset_summary(
         'vector_touched',
         'vector_probe_touched',
         'vector_hub_touched',
+        'vector_ivf_cells_touched',
+        'vector_ivf_docs_scored',
+        'vector_graph_seeds',
+        'vector_graph_docs_scored',
         'hub_candidates',
     ]
     for query_class in query_classes:
@@ -1269,6 +1722,11 @@ def main() -> None:
         'entry_hub_count': args.entry_hub_count,
         'term_hubs_per_token': args.term_hubs_per_token,
         'vector_hub_probe_limit': args.vector_hub_probe_limit,
+        'vector_ivf_cell_count': args.vector_ivf_cell_count,
+        'vector_ivf_probes': args.vector_ivf_probes,
+        'vector_ivf_doc_budget': args.vector_ivf_doc_budget,
+        'vector_graph_seed_limit': args.vector_graph_seed_limit,
+        'vector_graph_doc_budget': args.vector_graph_doc_budget,
         'summary': cross_dataset_summary(results, query_classes),
         'results': results,
     }

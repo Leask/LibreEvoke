@@ -228,6 +228,45 @@ Conclusion:
   stored vector hubs. Stored lexical summaries may still be useful as an
   auxiliary optimization.
 
+## ANN-Backed Vector Entry Gate
+
+The next experiment replaced the full vector probe with two bounded vector
+entry sources:
+
+- coarse IVF cells;
+- graph-based vector search using stored hub seeds plus all-in-one graph
+  expansion.
+
+The first graph-based implementation looked promising until telemetry was
+tightened to count every vector score computed for priority expansion. After
+that correction, it is still better than coarse IVF, but it is not yet a
+promotion-grade replacement for the full vector probe.
+
+5-dataset q20, `visit_budget=336`, `entry_limit=256`:
+
+| Vector source | Vector work | Overlap vs exact | recall@100 | Interpretation |
+| --- | ---: | ---: | ---: | --- |
+| full vector probe | 4727 docs | 0.9858 | 0.7205 | Quality target |
+| IVF budget 1024 | 969 docs | 0.7691 | 0.7108 | Too much vector recall loss |
+| IVF budget 2048 | 1944 docs | 0.8854 | 0.7078 | Still below source-aware |
+| IVF budget 3072 | 2906 docs | 0.9507 | 0.7195 | Better, not enough |
+| IVF budget 4096 | 3857 docs | 0.9765 | 0.7207 | Near full scan, weak savings |
+| vector graph budget 2048 | 2048 docs + 1024 hub scores | 0.8980 | 0.7254 | Better than IVF at the same budget, still too low |
+| vector graph budget 3072 | 3072 docs + 1024 hub scores | 0.9555 | 0.7209 | Good, but below fused-probe |
+| vector graph budget 4096 | 4003 docs + 1024 hub scores | 0.9793 | 0.7205 | Near fused-probe, weak savings |
+
+Conclusion:
+
+- coarse IVF is not the right vector entry source for the deep-fusion graph;
+- graph-based vector search is much better than coarse IVF, but only approaches
+  fused-probe quality at a high score budget;
+- the earlier optimistic q100 run is not a valid promotion result because it
+  counted visited nodes rather than every vector score computed during graph
+  priority expansion;
+- the next vector entry source needs either better graph search accounting,
+  a stronger HNSW/VectorChord-like candidate source, or a scoring layout that
+  avoids repeatedly computing neighbor scores.
+
 ## Evidence Artifacts
 
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-graph-segment-5k-q20-smoke.json`
@@ -249,3 +288,10 @@ Conclusion:
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-stored-entry-hubs-h2048-term512-v336.json`
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-stored-entry-hubs-h4096-term512-v336.json`
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-stored-graph-hubs-h1024-term512-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-ivf-b1024-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-ivf-b2048-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-ivf-b3072-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-ivf-b4096-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-graph-b2048-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-graph-b3072-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-graph-b4096-v336.json`
