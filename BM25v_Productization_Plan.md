@@ -1,0 +1,303 @@
+# BM25v Productization Plan
+
+Generated at: `2026-05-21`
+
+## Decision
+
+BM25v should now move from broad research into product engineering.
+
+The implementation target is **Source-Union V0**:
+
+```text
+BM25VR2 lexical source
++ BM25VP1 vector source
++ compact source shaping
++ exact fused rerank
++ PostgreSQL-owned immutable generation
+```
+
+Deep Fusion, field/term frontier, and ACORN/NaviX predicate-aware traversal are
+research-only until a new real source model changes the evidence.
+
+## Design Principles
+
+1. **Exact final ranking remains the default contract.**
+   Candidate generation may be approximate or compressed, but final ranking is
+   exact fused rerank over the selected internal union.
+
+2. **No research knobs in public API.**
+   Users should see fields, weights, metric, dimensions, and consistency. They
+   should not see VU generations, scheduler constants, root strategies, or
+   frontier variants.
+
+3. **Broad fallback before aggressive shaping.**
+   Compact source shaping is allowed only when it can fall back to broad
+   Source-Union if telemetry or correctness checks require it.
+
+4. **Vector acceleration is a source implementation detail.**
+   RabitQ / VectorChord-style compression, ANN roots, prewarm, and rerank are
+   hidden inside `BM25VP1`.
+
+5. **Lexical acceleration is a source implementation detail.**
+   Block-max / WAND-style pruning, source-order locality, and bounded streaming
+   are hidden inside `BM25VR2`.
+
+## Phase 0: Freeze Research Baseline
+
+Status: complete.
+
+Inputs:
+
+- [BM25v Exploration Final Closeout](BM25v_Exploration_Final_Closeout.md)
+- [BM25v Research Document Index](BM25v_Research_Doc_Index.md)
+- [BM25v Source-Union V0 Report](BM25v_Source_Union_V0_Report.md)
+- [BM25v Physical Ideas Round 2 Final Report](BM25v_Physical_Ideas_Round2_Final_Report.md)
+
+Acceptance:
+
+- Research routes are categorized as product baseline, research-only, or
+  rejected.
+- Future product work starts from Source-Union V0, not a new broad exploration.
+
+## Phase 1: Product Contract Lock
+
+Goal: define the minimal product contract before changing more C/SQL.
+
+Tasks:
+
+1. Define the public BM25v ranking formula:
+   `bm25_weight * bm25_norm(raw_bm25) + vector_weight * vector_norm(distance)`.
+2. Freeze the first supported vector metric and dimensions policy.
+3. Freeze text field declaration semantics:
+   - multiple text fields;
+   - query-time weights;
+   - default equal weights.
+4. Freeze the first consistency policy:
+   - `eventual` as the default BM25v knowledge-base policy;
+   - explicit rebuild/refresh in V0;
+   - realtime mutable maintenance deferred.
+5. Write the expected public API shape in `BM25v_Product_API_Planning.md`.
+
+Acceptance:
+
+- One short public contract section exists.
+- Diagnostic-only functions are explicitly excluded from the public surface.
+- No C implementation begins with unresolved API semantics.
+
+## Phase 2: PostgreSQL-Owned Generation Build Path
+
+Goal: build a BM25v generation from a real heap table and publish it into the
+index relation.
+
+Tasks:
+
+1. Add a minimal build helper that accepts:
+   - relation OID;
+   - text field list;
+   - vector field;
+   - dimensions;
+   - metric;
+   - consistency.
+2. Produce generation-owned sections:
+   - `BM25VR2` lexical source;
+   - `BM25VP1` vector source;
+   - doc-id / row-id mapping;
+   - generation directory and metadata.
+3. Publish with immutable generation ordering:
+   payload pages -> directory -> validation -> active metapage pointer.
+4. Reject incompatible build inputs early:
+   - vector dimension mismatch;
+   - unsupported metric;
+   - missing text/vector fields;
+   - unsupported NULL policy.
+5. Keep `BM25VS1` diagnostic-only and fail loudly if production metadata is
+   missing.
+
+Acceptance:
+
+- Small local table can build and publish a BM25v generation.
+- Crash-before-publish and crash-after-publish smokes pass.
+- Existing BM25 indexes are unaffected.
+
+## Phase 3: Source-Union Query Wrapper V0
+
+Goal: expose one product-shaped rowset query wrapper backed by Source-Union V0.
+
+Tasks:
+
+1. Add `psql_bm25s_bm25v_query(...)` or equivalent internal-first wrapper.
+2. Return a rowset:
+   - `ctid`;
+   - `doc_id`;
+   - `score`;
+   - `bm25_score`;
+   - `vector_score`.
+3. Use the existing source-union executor internally:
+   - vector prefix from `BM25VP1`;
+   - lexical prefix from `BM25VR2`;
+   - exact fused rerank over union candidates.
+4. Add explain telemetry:
+   - source limits;
+   - vector candidates;
+   - BM25 candidates;
+   - union candidates;
+   - exact rerank rows;
+   - fallback reason;
+   - timing.
+5. Do not expose source window knobs in the public wrapper.
+
+Acceptance:
+
+- Public-shaped wrapper matches diagnostic source-union output on small smoke.
+- q100 parity can run through the wrapper, not only the diagnostic explain
+  function.
+
+## Phase 4: Compact Source Shaping
+
+Goal: reduce internal candidate materialization while preserving fallback.
+
+Tasks:
+
+1. Implement internal source limits corresponding to:
+   - `source_union_top256`;
+   - `source_union_top512`;
+   - broad fallback.
+2. Add adaptive fallback:
+   - widen source limits when top-k proof is weak;
+   - fallback to broad source-union when needed.
+3. Preserve exact final rerank.
+4. Add telemetry for:
+   - selected limit;
+   - fallback count;
+   - candidate count;
+   - exact rerank count;
+   - result parity in harness.
+
+Acceptance:
+
+- q100/q300 wrapper parity remains exact or explicitly falls back.
+- Candidate materialization is materially below broad source-union on the
+  standard matrix.
+
+## Phase 5: BM25VP1 Vector Acceleration
+
+Goal: bring RabitQ / VectorChord-style advantages into the vector source.
+
+Tasks:
+
+1. Store compressed vector codes in `BM25VP1`.
+2. Add exact or high-fidelity rerank payload for final vector component.
+3. Implement vector-source prewarm/cache telemetry.
+4. Add ANN candidate mode behind the same exact-rerank boundary.
+5. Measure:
+   - vector candidate recall;
+   - hybrid top-k overlap;
+   - vector-source latency;
+   - memory footprint;
+   - preload/warm behavior.
+
+Acceptance:
+
+- Vector acceleration does not become scoring truth.
+- q100/q300 source-union parity remains stable.
+- Vector-source work and/or latency improves on the standard matrix.
+
+## Phase 6: BM25VR2 Lexical Acceleration
+
+Goal: reduce lexical-source work without changing BM25 semantics.
+
+Tasks:
+
+1. Add block-max / WAND-style upper metadata to `BM25VR2`.
+2. Use source-order locality for bounded streaming.
+3. Add safe pruning only when upper bound is strictly below the current top-k
+   threshold.
+4. Add telemetry:
+   - postings touched;
+   - blocks skipped;
+   - upper-bound checks;
+   - lexical-source latency.
+
+Acceptance:
+
+- Lexical pruning never changes exact rerank output.
+- BM25 main path benchmark does not regress.
+- Source-union wrapper parity remains stable.
+
+## Phase 7: Storage And Maintenance Hardening
+
+Goal: make BM25v behave like a real PostgreSQL index, not a diagnostic blob.
+
+Tasks:
+
+1. Harden generation pinning:
+   - old reader sees old generation;
+   - new reader sees new generation.
+2. Harden cleanup:
+   - never remove active generation;
+   - never remove pinned previous generation.
+3. Add explicit refresh/rebuild function for V0.
+4. Defer mutable delta-tail maintenance until immutable generation path is
+   product-stable.
+5. Add failure-mode tests:
+   - interrupted build;
+   - invalid section directory;
+   - missing section;
+   - mismatched dimensions.
+
+Acceptance:
+
+- Crash/pinning/cleanup smokes pass in temporary PostgreSQL clusters.
+- A failed publish remains invisible.
+- A successful publish survives restart.
+
+## Phase 8: Public Documentation And Experimental Release Gate
+
+Goal: ship BM25v as an experimental feature only after correctness and
+regression gates pass.
+
+Tasks:
+
+1. Document:
+   - supported field types;
+   - vector dimensions/metric;
+   - consistency semantics;
+   - query API;
+   - explain output;
+   - limitations.
+2. Keep research documents linked from an analysis/research section, not from
+   the quick start.
+3. Run gates:
+   - q100 wrapper parity;
+   - q300 wrapper parity;
+   - storage safety;
+   - BM25 main 10-run regression;
+   - small local user-table smoke.
+4. Mark BM25v as experimental until a production workload validates it.
+
+Acceptance:
+
+- No public docs point users to research-only knobs.
+- A new user can build one BM25v index and run one weighted query.
+- Existing psql_bm25s BM25 paths remain stable.
+
+## Stop Conditions
+
+Stop and reassess if any of these happen:
+
+- Source-Union wrapper cannot maintain q100/q300 parity.
+- BM25 main regression shows a repeatable slowdown.
+- `BM25VP1` acceleration requires approximate scoring truth.
+- `BM25VR2` pruning changes exact BM25 semantics.
+- Storage cleanup can remove a generation visible to a running scan.
+
+## Immediate Next Commit Scope
+
+The next implementation commit should be Phase 1 only:
+
+1. update `BM25v_Product_API_Planning.md` from "paused" to "active";
+2. define the public contract;
+3. list diagnostic functions that stay internal;
+4. write the first wrapper signature and smoke acceptance.
+
+Do not start broad Deep Fusion work in this phase.

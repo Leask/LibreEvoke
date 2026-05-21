@@ -2,7 +2,7 @@
 
 Generated at: `2026-05-20`
 
-Status: paused until Deep Fusion Gate completes
+Status: active Source-Union V0 productization planning
 
 ## Current Gate Result
 
@@ -18,14 +18,17 @@ BM25v Source-Union V0 is ready to enter product API design:
 The Source-Union V0 gate is now saved as milestone
 `bm25v-milestone-2-source-union-v0`.
 
-Product API work is intentionally paused for one more engine gate. The next
-stage is the Deep Fusion Gate, tracked in `BM25v_Deep_Fusion_Gate_Plan.md`.
-That gate decides whether the final product engine should remain Source-Union
-V0 or move to a deeper all-in-one hybrid graph with mutable-tail repair.
+The Deep Fusion Gate has completed. It did not beat Source-Union V0 under the
+current exact-BM25v product constraints. ACORN/NaviX-style real escape roots
+remain research-only because RabitQ/BM25VP1-like roots preserve quality but
+behave like broad source scoring, while kNN/VectorChord-like roots reduce root
+cost but lose q100 parity.
 
-The product API notes below are retained as the fallback API direction if the
-Deep Fusion Gate does not beat Source-Union V0. They should not be implemented
-until the deeper engine candidate has been evaluated.
+Product API work should now proceed on the Source-Union V0 path. The detailed
+engineering sequence is tracked in
+[BM25v Productization Plan](BM25v_Productization_Plan.md). The final research
+decision is archived in
+[BM25v Exploration Final Closeout](BM25v_Exploration_Final_Closeout.md).
 
 ## Current Internal Shape
 
@@ -139,16 +142,21 @@ them under diagnostics or omit them.
 
 ## Implementation Sequence
 
-1. Add a real index declaration path for base-table fields.
-2. Store BM25v build parameters in the index metapage or generation directory.
-3. Build a generation from heap text fields and a vector field, producing
+1. Lock the product contract: ranking formula, field declaration, metric,
+   dimensions, consistency, and excluded diagnostics.
+2. Add a real index declaration/build path for base-table fields.
+3. Store BM25v build parameters in the metapage or generation directory.
+4. Build a generation from heap text fields and a vector field, producing
    `BM25VP1` and `BM25VR2`.
-4. Add the first public rowset query wrapper over the source-union executor.
-5. Add explain output for the public wrapper.
-6. Re-run q100/q300 parity using the public wrapper, not only the diagnostic
-   source-union function.
-7. Run BM25 main-path 10-run regression after any AM or SQL changes.
-8. Only then document BM25v as experimental user-facing functionality.
+5. Add the first public rowset query wrapper over the Source-Union executor.
+6. Add explain output for the public wrapper.
+7. Add compact source shaping behind broad Source-Union fallback.
+8. Add RabitQ/VectorChord-style acceleration inside `BM25VP1`.
+9. Add block-max/WAND-style lexical pruning inside `BM25VR2`.
+10. Re-run q100/q300 parity using the public wrapper, not only the diagnostic
+    source-union function.
+11. Run BM25 main-path 10-run regression after any AM or SQL changes.
+12. Only then document BM25v as experimental user-facing functionality.
 
 ## Open Decisions
 

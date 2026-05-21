@@ -141,6 +141,8 @@ The next phase should focus on engineering, not broad research:
 
 ## Archived Reports
 
+- [BM25v Research Document Index](BM25v_Research_Doc_Index.md)
+- [BM25v Productization Plan](BM25v_Productization_Plan.md)
 - [BM25v Source-Union V0 Report](BM25v_Source_Union_V0_Report.md)
 - [BM25v Physical Ideas Round 2 Final Report](BM25v_Physical_Ideas_Round2_Final_Report.md)
 - [BM25v Field/Term Stored-Cell Sweep Q300 Report](BM25v_Field_Term_Cell_Sweep_Q300_Report.md)
