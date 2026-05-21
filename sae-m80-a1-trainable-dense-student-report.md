@@ -42,6 +42,10 @@ It supports:
   full 1GB+ model state.
 - chunked text encoding via `--encode-batch-size`, which is required because
   each candidate row can contain up to 64 documents.
+- eval-only frozen baselines, including zero-trainable-parameter
+  `epochs=0` runs.
+- best-epoch tracking by metric and optional source family, so long curves do
+  not silently promote a worse final epoch.
 
 ## Why The Snowflake Override Matters
 
@@ -60,8 +64,10 @@ if Snowflake and disable_unpad_inputs:
     unpad_inputs = false
 ```
 
-Spark or other NVIDIA hosts can explicitly choose `flash_attention_2` and
-re-enable optimized paths if the container has the required libraries.
+Spark or other NVIDIA hosts can explicitly choose optimized paths only if the
+underlying HuggingFace architecture supports them. The Snowflake/GTE remote
+model currently rejects `flash_attention_2`, so the stable path for this model
+is the Snowflake-safe default config, CUDA bf16 autocast, and no forced FA2.
 
 ## Smoke Runs
 
@@ -131,16 +137,165 @@ Result:
 This only proves the Snowflake entrypoint loads and scores successfully after
 the attention config fix. The one-row metric is not a quality claim.
 
+## Spark M80-A1 Findings
+
+The first Spark runs used:
+
+```text
+host = huoju@100.123.2.95
+container = leask/psql-bm25s-sae:pytorch26.03-aim
+corpus = /home/huoju/leask/data/psql_bm25s_sae_m80/neutral-stage-a-v0
+train_rows = 367
+eval_rows = 73
+```
+
+### 256-dimensional projection run
+
+Run:
+
+```text
+m80-a1-snowflake-last2-linear-v0-e3-progress
+output_dim = 256
+projection = linear
+train_mode = last_n, last 2 layers
+epochs = 3
+lr = 2e-5
+projection_lr = 2e-4
+teacher_kl = 0.20
+embedding_distill = 0.05
+```
+
+Result:
+
+| Epoch | All Recall@10 | All MRR | All NDCG@10 | BEIR Recall@10 | BEIR MRR | BEIR NDCG@10 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.5743 | 0.8750 | 0.8231 | 0.5118 | 0.8107 | 0.7802 |
+| 2 | 0.5754 | 0.8706 | 0.8178 | 0.5106 | 0.8032 | 0.7694 |
+| 3 | 0.5616 | 0.8544 | 0.8053 | 0.4819 | 0.7988 | 0.7549 |
+
+Interpretation:
+
+- the training loss fell, but BEIR current-surface quality degraded after the
+  first epoch;
+- the 256 random projection head is not the right first promotion path for
+  Stage A;
+- more epochs on this exact configuration would optimize the narrow candidate
+  rows while damaging the teacher-shaped retrieval surface.
+
+### Frozen teacher ceiling
+
+Run:
+
+```text
+m80-a1-snowflake-frozen768-teacher-baseline
+output_dim = 768
+projection = truncate
+train_mode = frozen
+epochs = 0
+```
+
+Result:
+
+| Split | Recall@10 | MRR | NDCG@10 |
+| --- | ---: | ---: | ---: |
+| All eval rows | 0.5830 | 0.8836 | 0.8337 |
+| BEIR current eval surface | 0.5167 | 0.8599 | 0.7942 |
+| Broad generated query surface | 0.6781 | 0.9175 | 0.8904 |
+
+This is the current teacher-geometry ceiling for the M80-A0 V0 candidate rows.
+
+### 768-dimensional low-LR trainable run
+
+Run:
+
+```text
+m80-a1-snowflake-last2-truncate768-lr5e6-e2-nosave
+output_dim = 768
+projection = truncate
+train_mode = last_n, last 2 layers
+epochs = 2
+lr = 5e-6
+teacher_kl = 0.20
+embedding_distill = 0.20
+```
+
+Result:
+
+| Split | Recall@10 | MRR | NDCG@10 |
+| --- | ---: | ---: | ---: |
+| All eval rows | 0.5844 | 0.8859 | 0.8357 |
+| BEIR current eval surface | 0.5190 | 0.8638 | 0.7980 |
+| Broad generated query surface | 0.6781 | 0.9175 | 0.8899 |
+
+This is the first positive M80-A1 signal: preserve the full 768-dimensional
+teacher shape, avoid a random projection head, keep the learning rate small,
+and use candidate supervision as a light residual rather than the dominant
+objective.
+
+### 768-dimensional long-curve check
+
+Run:
+
+```text
+m80-a1-snowflake-last2-truncate768-lr5e6-e6-beir-select
+output_dim = 768
+projection = truncate
+train_mode = last_n, last 2 layers
+epochs = 6
+selection = beir15_current_eval_surface / ndcg_at_10
+```
+
+Result:
+
+| Epoch | All Recall@10 | All MRR | All NDCG@10 | BEIR Recall@10 | BEIR MRR | BEIR NDCG@10 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0.5816 | 0.8836 | 0.8325 | 0.5144 | 0.8599 | 0.7925 |
+| 2 | 0.5844 | 0.8859 | 0.8357 | 0.5190 | 0.8638 | 0.7980 |
+| 3 | 0.5828 | 0.8855 | 0.8337 | 0.5163 | 0.8632 | 0.7946 |
+| 4 | 0.5830 | 0.8787 | 0.8317 | 0.5167 | 0.8517 | 0.7926 |
+| 5 | 0.5830 | 0.8788 | 0.8314 | 0.5167 | 0.8518 | 0.7927 |
+| 6 | 0.5967 | 0.8768 | 0.8330 | 0.5399 | 0.8485 | 0.7966 |
+
+Interpretation:
+
+- epoch 2 is the current best selection point for ranking quality;
+- later epochs improve Recall@10 but reduce MRR, so candidate CE is widening
+  coverage while damaging top-rank calibration;
+- the next promotable checkpoint should save the epoch-2 profile and then move
+  to sparse-preservation diagnostics, not keep training the same candidate-row
+  objective.
+
+## Current Decision
+
+M80-A1 should continue from the 768 truncate route, not the 256 projection
+route. The next run is a longer 768 curve with best-epoch selection on the
+BEIR current-surface NDCG. The first long-curve check peaks at epoch 2. A
+saved-best rerun completed successfully:
+
+```text
+run = m80-a1-snowflake-last2-truncate768-lr5e6-e2-savebest
+checkpoint = /home/huoju/leask/runs/m80-a1-snowflake-last2-truncate768-lr5e6-e2-savebest/trainable_dense_student.best.pt
+best_epoch = 2
+all_eval = Recall@10 0.5844, MRR 0.8859, NDCG@10 0.8357
+beir_current = Recall@10 0.5190, MRR 0.8638, NDCG@10 0.7980
+```
+
+This is the current M80-A1 checkpoint candidate before M80-A2 sparse
+preservation.
+
 ## Next Step
 
-The next meaningful run should be on Spark:
+The next meaningful run is:
 
 ```text
 model = Snowflake/snowflake-arctic-embed-m-v2.0
 train_mode = last_n
-projection = linear or mlp
+projection = truncate
+output_dim = 768
 corpus = /Volumes/Betty/Tmp/psql_bm25s_sae_m80/neutral-stage-a-v0
-rows = all available M80-A0 candidate rows first, then scaled source expansion
+rows = all available M80-A0 candidate rows first
+selection = BEIR current-surface NDCG@10
+checkpoint = saved-best epoch 2 profile
 ```
 
 Acceptance evidence for the Spark run must include:

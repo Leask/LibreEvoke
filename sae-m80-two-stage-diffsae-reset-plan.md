@@ -280,6 +280,16 @@ Implementation status:
   diagnostics, and Snowflake-safe attention config defaults.
 - The detailed trainable-entrypoint report is
   `sae-m80-a1-trainable-dense-student-report.md`.
+- Spark results show that a 256-dimensional random projection head overfits the
+  narrow candidate-row supervision and degrades BEIR current-surface quality
+  after the first epoch.
+- The current promising route is full 768-dimensional Snowflake/GTE geometry
+  preservation with `projection=truncate`, low LR last-2-layer tuning, stronger
+  embedding-shape regularization, and explicit best-epoch selection. This route
+  slightly exceeds the frozen teacher baseline on the M80-A0 V0 candidate eval.
+- The current saved M80-A1 checkpoint candidate is
+  `/home/huoju/leask/runs/m80-a1-snowflake-last2-truncate768-lr5e6-e2-savebest/trainable_dense_student.best.pt`
+  on Spark.
 
 ### M80-A2: Dense-To-Sparse SAE Preservation
 

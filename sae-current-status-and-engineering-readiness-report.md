@@ -59,8 +59,18 @@ Allowed now:
   smoke validates the loss/data path but is not a promotable dense student.
   M80-A1 now also has a trainable SentenceTransformer/Snowflake-backed
   entrypoint with projection heads and Snowflake-safe attention config
-  overrides. It is still research; it does not authorize dense-removal product
-  claims.
+  overrides. The first Spark A1 runs show that 256-dimensional random
+  projection training is the wrong immediate path because it overfits the
+  small candidate-row surface and degrades BEIR current-surface quality.
+  Frozen 768-dimensional Snowflake geometry is the current ceiling on the
+  M80-A0 V0 candidate eval, and low-LR last-2-layer tuning with
+  `projection=truncate` slightly exceeds that ceiling. The active A1 route is
+  therefore 768-dimensional teacher-geometry preservation with explicit
+  best-epoch selection. The first 6-epoch curve peaks at epoch 2 for BEIR
+  current-surface NDCG; later epochs increase Recall@10 but reduce MRR, so the
+  next checkpoint candidate should save the epoch-2 profile before M80-A2
+  sparse preservation. It is still research; it does not authorize
+  dense-removal product claims.
 - M31: keep the joint final-ranking result as earlier positive training
   evidence. It confirms that final-ranking supervision plus BM25-preservation
   has signal, but the first pass still fails the no-collapse gate.

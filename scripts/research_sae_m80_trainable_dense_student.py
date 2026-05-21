@@ -110,6 +110,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--embedding-distill-weight', type=float, default=0.05)
     parser.add_argument('--student-temperature', type=float, default=0.05)
     parser.add_argument('--teacher-temperature', type=float, default=0.05)
+    parser.add_argument(
+        '--selection-metric',
+        choices=['recall_at_1', 'recall_at_5', 'recall_at_10', 'mrr', 'ndcg_at_10'],
+        default='ndcg_at_10',
+    )
+    parser.add_argument(
+        '--selection-family',
+        default='',
+        help='Optional source-family key used for best-epoch selection.',
+    )
     parser.add_argument('--eval-every-epoch', action='store_true', default=True)
     parser.add_argument('--no-eval-every-epoch', action='store_false', dest='eval_every_epoch')
     parser.add_argument('--seed', type=int, default=80)
@@ -122,6 +132,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         '--save-checkpoint',
+        action=argparse.BooleanOptionalAction,
+        default=True,
+    )
+    parser.add_argument(
+        '--save-best-checkpoint',
         action=argparse.BooleanOptionalAction,
         default=True,
     )
@@ -810,6 +825,18 @@ def render_report(path: Path, payload: dict[str, Any]) -> None:
             lines.append(f'| `{key}` | {value:.4f} |')
         else:
             lines.append(f'| `{key}` | {value} |')
+    if payload.get('best_epoch') is not None:
+        lines.extend(
+            [
+                '',
+                '## Best Epoch',
+                '',
+                f"- `selection_metric`: `{payload['arguments']['selection_metric']}`",
+                f"- `selection_family`: `{payload['arguments']['selection_family']}`",
+                f"- `best_epoch`: `{payload['best_epoch']}`",
+                f"- `best_score`: `{payload['best_score']:.4f}`",
+            ]
+        )
     lines.extend(['', '## Source-Family Breakdown', ''])
     lines.extend(['| Family | Recall@10 | MRR | NDCG@10 |', '| --- | ---: | ---: | ---: |'])
     for family, metrics in sorted(payload['eval_metrics']['by_family'].items()):
@@ -832,6 +859,46 @@ def render_report(path: Path, payload: dict[str, Any]) -> None:
 
 def write_progress(output_dir: Path, payload: dict[str, Any]) -> None:
     write_json(output_dir / 'progress.json', payload)
+
+
+def selected_metrics(
+    metrics: dict[str, Any],
+    *,
+    source_family: str,
+) -> dict[str, Any]:
+    if not source_family:
+        return metrics
+    by_family = metrics.get('by_family')
+    if not isinstance(by_family, dict):
+        return metrics
+    selected = by_family.get(source_family)
+    if isinstance(selected, dict):
+        return selected
+    return metrics
+
+
+def selected_score(
+    metrics: dict[str, Any],
+    *,
+    metric: str,
+    source_family: str,
+) -> float:
+    values = selected_metrics(metrics, source_family=source_family)
+    return float(values.get(metric, float('-inf')))
+
+
+def checkpoint_payload(
+    model: SentenceTransformerDenseStudent,
+    *,
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    return {
+        'model_state_dict': model.state_dict(),
+        'args': {
+            key: str(value) if isinstance(value, Path) else value
+            for key, value in vars(args).items()
+        },
+    }
 
 
 def main() -> int:
@@ -876,11 +943,17 @@ def main() -> int:
         projection_lr=args.projection_learning_rate,
         weight_decay=args.weight_decay,
     )
-    if not groups:
-        raise ValueError('No trainable parameters. Use a projection mode with parameters or unfreeze the encoder.')
-    optimizer = torch.optim.AdamW(groups)
+    if not groups and args.epochs > 0:
+        raise ValueError(
+            'No trainable parameters. Use a projection mode with parameters '
+            'or unfreeze the encoder.',
+        )
+    optimizer = torch.optim.AdamW(groups) if groups else None
 
     history: list[dict[str, float]] = []
+    best_epoch: int | None = None
+    best_score = float('-inf')
+    best_eval_metrics: dict[str, Any] | None = None
     progress_payload: dict[str, Any] = {
         'created_at': time.strftime('%Y-%m-%d %H:%M:%S'),
         'status': 'running',
@@ -901,6 +974,8 @@ def main() -> int:
         epoch_started = time.perf_counter()
         loss_parts: dict[str, float] = defaultdict(float)
         for batch_rows in batches(train_rows, batch_size=args.batch_rows):
+            if optimizer is None:
+                raise AssertionError('optimizer is required when epochs > 0')
             optimizer.zero_grad(set_to_none=True)
             batch = build_batch(
                 batch_rows,
@@ -938,9 +1013,26 @@ def main() -> int:
                 args=args,
                 device=device,
             )
+            score = selected_score(
+                row['eval'],
+                metric=args.selection_metric,
+                source_family=args.selection_family,
+            )
+            row['selection_score'] = score
+            if score > best_score:
+                best_epoch = epoch + 1
+                best_score = score
+                best_eval_metrics = row['eval']
+                if args.save_checkpoint and args.save_best_checkpoint:
+                    torch.save(
+                        checkpoint_payload(model, args=args),
+                        args.output_dir / 'trainable_dense_student.best.pt',
+                    )
         history.append(row)
         progress_payload['updated_at'] = time.strftime('%Y-%m-%d %H:%M:%S')
         progress_payload['completed_epochs'] = epoch + 1
+        progress_payload['best_epoch'] = best_epoch
+        progress_payload['best_score'] = best_score
         write_progress(args.output_dir, progress_payload)
         print(
             json.dumps(
@@ -978,6 +1070,9 @@ def main() -> int:
         },
         'train_history': history,
         'eval_metrics': eval_metrics,
+        'best_epoch': best_epoch,
+        'best_score': best_score,
+        'best_eval_metrics': best_eval_metrics,
     }
     progress_payload['status'] = 'completed'
     progress_payload['completed_at'] = payload['created_at']
@@ -986,10 +1081,7 @@ def main() -> int:
     write_json(args.output_dir / 'metrics.json', payload)
     if args.save_checkpoint:
         torch.save(
-            {
-                'model_state_dict': model.state_dict(),
-                'args': payload['arguments'],
-            },
+            checkpoint_payload(model, args=args),
             args.output_dir / 'trainable_dense_student.pt',
         )
     if args.save_sentence_transformer:
