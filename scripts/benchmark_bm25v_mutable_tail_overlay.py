@@ -41,6 +41,9 @@ DEFAULT_SOURCE_PROBE_LIMIT = 256
 DEFAULT_TAIL_RATIOS = '0,0.01,0.05,0.10,0.20'
 DEFAULT_QUERY_CLASSES = 'hybrid'
 DEFAULT_SELECTOR = 'source_aware'
+DEFAULT_ENTRY_HUB_COUNT = phase2.DEFAULT_ENTRY_HUB_COUNT
+DEFAULT_TERM_HUBS_PER_TOKEN = phase2.DEFAULT_TERM_HUBS_PER_TOKEN
+DEFAULT_VECTOR_HUB_PROBE_LIMIT = phase2.DEFAULT_VECTOR_HUB_PROBE_LIMIT
 
 
 def parse_args() -> argparse.Namespace:
@@ -64,6 +67,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--tail-ratios', default=DEFAULT_TAIL_RATIOS)
     parser.add_argument('--query-classes', default=DEFAULT_QUERY_CLASSES)
     parser.add_argument('--selector', default=DEFAULT_SELECTOR)
+    parser.add_argument(
+        '--entry-hub-count',
+        type=int,
+        default=DEFAULT_ENTRY_HUB_COUNT,
+    )
+    parser.add_argument(
+        '--term-hubs-per-token',
+        type=int,
+        default=DEFAULT_TERM_HUBS_PER_TOKEN,
+    )
+    parser.add_argument(
+        '--vector-hub-probe-limit',
+        type=int,
+        default=DEFAULT_VECTOR_HUB_PROBE_LIMIT,
+    )
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     return parser.parse_args()
 
@@ -241,6 +259,7 @@ def evaluate_tail_ratio(
     args: argparse.Namespace,
     context: deep.DatasetContext,
     entry_index: rabitq8_entry.Rabitq8EntryIndex,
+    hub_index: phase2.EntryHubIndex,
     query_classes: list[str],
     tail_ratio: float,
     work_dir: Path,
@@ -267,12 +286,14 @@ def evaluate_tail_ratio(
                     context,
                     segment,
                     entry_index,
+                    hub_index,
                     query,
                     exact_ids,
                     hits_by_doc_id,
                     args.selector,
                     args.entry_limit,
                     args.source_probe_limit,
+                    args.vector_hub_probe_limit,
                     args.visit_budget,
                     args.top_k,
                 )
@@ -315,11 +336,17 @@ def evaluate_dataset(
         [doc.doc_id for doc in context.docs],
         context.vectors,
     )
+    hub_index = phase2.build_entry_hub_index(
+        context,
+        args.entry_hub_count,
+        args.term_hubs_per_token,
+    )
     tail_results = [
         evaluate_tail_ratio(
             args,
             context,
             entry_index,
+            hub_index,
             query_classes,
             tail_ratio,
             work_dir,
@@ -418,6 +445,9 @@ def main() -> None:
         'entry_limit': args.entry_limit,
         'source_probe_limit': args.source_probe_limit,
         'selector': args.selector,
+        'entry_hub_count': args.entry_hub_count,
+        'term_hubs_per_token': args.term_hubs_per_token,
+        'vector_hub_probe_limit': args.vector_hub_probe_limit,
         'tail_ratios': tail_ratios,
         'summary': cross_dataset_summary(results, tail_ratios, query_classes),
         'results': results,

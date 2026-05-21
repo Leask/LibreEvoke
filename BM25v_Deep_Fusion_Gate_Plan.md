@@ -239,14 +239,25 @@ and vector probes before traversal.
 ## Immediate Next Step
 
 Mutable-tail validation has passed on the 5-dataset q100 smoke at tail ratios
-`0.10` and `0.20`. The next step is now probe-cost reduction:
+`0.10` and `0.20`. Stored entry metadata has also been tested as a probe-cost
+reduction path.
 
-1. replace broad query-time fused probes with generation-owned entry metadata
-   or entry hubs that approximate the same fused priority signal;
-2. keep the 15-dataset q100 `336`-candidate result as the short-term quality
+The result is mixed:
+
+- stored lexical summaries can replace part of the lexical probe, but only
+  reach source-aware quality and remain below fused-probe quality;
+- stored vector hubs are not a viable replacement for vector probe selection:
+  quality only recovers when the hub set approaches a near-full vector scan;
+- graph-neighborhood hubs are worse than direct hubs.
+
+The next step should therefore stop tuning stored hubs and focus on an
+ANN-backed vector entry source:
+
+1. keep the 15-dataset q100 `336`-candidate fused-probe result as the quality
    target;
-3. measure whether stored entry metadata can reduce the current fused-probe
-   cost of about `3275` lexical probe rows and `4909` vector probe rows per
-   query;
-4. after the probe-cost gate, widen to q300 and 10k subset before any
-   C/SQL/AM or public API work.
+2. replace the full vector probe with a real bounded vector entry source
+   (hIVF / RabitQ8 ANN / VectorChord-like candidate source), not sparse hubs;
+3. combine that vector entry source with the best stored lexical summary
+   (`term_hubs_per_token=512`) and compare against fused-probe;
+4. only if q20 and q100 recover fused-probe quality with lower vector work,
+   widen to q300 and 10k subset before any C/SQL/AM or public API work.

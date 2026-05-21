@@ -186,6 +186,48 @@ Interpretation:
   scales roughly with tail size;
 - the remaining hard blocker is still query-time probe cost, not tail coverage.
 
+## Stored Entry Metadata Probe-Cost Gate
+
+The next experiment tried to replace broad query-time fused probes with
+generation-owned entry metadata.
+
+Implemented diagnostic selectors:
+
+- `stored_entry_hubs`: term -> stored entry docs plus vector hub docs;
+- `fused_lexhub_vector_probe`: stored lexical entry metadata plus the existing
+  full vector probe;
+- `fused_lexprobe_vector_hub`: existing full lexical probe plus stored vector
+  hub metadata;
+- `stored_graph_hubs`: hub metadata over 1-hop graph neighborhoods rather than
+  hub docs alone.
+
+5-dataset q20, `visit_budget=336`, `entry_limit=256`:
+
+| Selector / config | Overlap vs exact | recall@100 | Lexical work | Vector work | Hub candidates | Interpretation |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| fused-probe | 0.9858 | 0.7205 | 3543 probe rows | 4727 probe rows | 0 | Quality target |
+| source-aware | 0.9225 | 0.7126 | 3543 probe rows | 4727 probe rows | 0 | Old non-fused selector |
+| lexhub96 + vector probe | 0.8866 | 0.7175 | 614 hub rows | 4727 probe rows | 2235 | Too much quality loss |
+| lexhub256 + vector probe | 0.9164 | 0.7228 | 1366 hub rows | 4727 probe rows | 2480 | Near source-aware, still far from fused-probe |
+| lexhub512 + vector probe | 0.9254 | 0.7229 | 2272 hub rows | 4727 probe rows | 2755 | Can replace part of lexical work, not enough |
+| lexical probe + vector hub1024 | 0.4931 | 0.6690 | 3543 probe rows | 1024 hub rows | 2123 | Vector hub too sparse |
+| lexical probe + vector hub2048 | 0.5961 | 0.6841 | 3543 probe rows | 2048 hub rows | 2398 | Still unusable |
+| lexical probe + vector hub4096 | 0.9106 | 0.7154 | 3543 probe rows | 4003 hub rows | 2942 | Almost full scan, little savings |
+| stored graph hubs h1024 | 0.3832 | 0.5346 | 3235 hub rows | 1024 hub rows | 960 | Neighborhood summaries are too loose |
+
+Conclusion:
+
+- query-independent lexical summaries can reduce lexical probe work, but only
+  with large per-term lists and only to source-aware quality;
+- vector entry selection is the real blocker. Sparse vector hubs miss too many
+  exact fused entries, and quality only recovers when the hub set approaches a
+  near-full vector scan;
+- graph-neighborhood hub summaries do not solve the problem because the stored
+  neighborhood centroid/term coverage is too lossy for entry selection;
+- the next attempt should use an ANN-backed vector entry source, not simple
+  stored vector hubs. Stored lexical summaries may still be useful as an
+  auxiliary optimization.
+
 ## Evidence Artifacts
 
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-graph-segment-5k-q20-smoke.json`
@@ -201,3 +243,9 @@ Interpretation:
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-15x5k-q100-fused-probe-v336.json`
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-mutable-tail-5k-q20-fused-probe-v336.json`
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-mutable-tail-5k-q100-fused-probe-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-stored-entry-hubs-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-stored-entry-hubs-term256-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-stored-entry-hubs-term512-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-stored-entry-hubs-h2048-term512-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-stored-entry-hubs-h4096-term512-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-stored-graph-hubs-h1024-term512-v336.json`

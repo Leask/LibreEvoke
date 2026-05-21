@@ -9,6 +9,7 @@ import statistics
 import tempfile
 import time
 from collections import Counter
+from dataclasses import dataclass
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -41,6 +42,9 @@ DEFAULT_VISIT_BUDGET = 500
 DEFAULT_ENTRY_LIMIT = 384
 DEFAULT_SOURCE_PROBE_LIMIT = 256
 DEFAULT_QUERY_CLASSES = 'hybrid,lexical,vector'
+DEFAULT_ENTRY_HUB_COUNT = 1024
+DEFAULT_TERM_HUBS_PER_TOKEN = 96
+DEFAULT_VECTOR_HUB_PROBE_LIMIT = 512
 
 
 def parse_args() -> argparse.Namespace:
@@ -61,9 +65,58 @@ def parse_args() -> argparse.Namespace:
         type=int,
         default=DEFAULT_SOURCE_PROBE_LIMIT,
     )
+    parser.add_argument(
+        '--entry-hub-count',
+        type=int,
+        default=DEFAULT_ENTRY_HUB_COUNT,
+    )
+    parser.add_argument(
+        '--term-hubs-per-token',
+        type=int,
+        default=DEFAULT_TERM_HUBS_PER_TOKEN,
+    )
+    parser.add_argument(
+        '--vector-hub-probe-limit',
+        type=int,
+        default=DEFAULT_VECTOR_HUB_PROBE_LIMIT,
+    )
     parser.add_argument('--query-classes', default=DEFAULT_QUERY_CLASSES)
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     return parser.parse_args()
+
+
+@dataclass(frozen=True)
+class EntryHubIndex:
+    """Query-independent entry metadata for stored-entry diagnostics."""
+
+    hub_doc_ids: tuple[int, ...]
+    hub_vectors: np.ndarray
+    term_hubs: dict[str, tuple[tuple[int, float], ...]]
+    graph_hub_vectors: np.ndarray
+    graph_term_hubs: dict[str, tuple[tuple[int, float], ...]]
+
+    @property
+    def bytes(self) -> int:
+        term_bytes = sum(
+            len(entries) * 12
+            for entries in self.term_hubs.values()
+        )
+        graph_term_bytes = sum(
+            len(entries) * 12
+            for entries in self.graph_term_hubs.values()
+        )
+        return (
+            int(self.hub_vectors.nbytes) +
+            int(self.graph_hub_vectors.nbytes) +
+            term_bytes +
+            graph_term_bytes
+        )
+
+    @property
+    def bytes_per_doc(self) -> float:
+        if not self.hub_doc_ids:
+            return 0.0
+        return self.bytes / float(len(self.hub_doc_ids))
 
 
 def average(values: list[float]) -> float:
@@ -197,6 +250,324 @@ def add_vector_probe_entries(
     return entry_index.row_count
 
 
+def doc_entry_mass(
+    context: deep.DatasetContext,
+    doc: deep.oracle.Document,
+    reverse_degree: Counter[int],
+) -> float:
+    title_mass = sum(context.idf.get(token, 0.0) for token in doc.title_tokens)
+    body_mass = sum(
+        context.idf.get(token, 0.0)
+        for token in sorted(set(doc.body_tokens))[:64]
+    )
+    return (
+        float(reverse_degree.get(doc.doc_id, 0)) +
+        0.30 * title_mass +
+        0.05 * body_mass
+    )
+
+
+def build_entry_hub_doc_ids(
+    context: deep.DatasetContext,
+    hub_count: int,
+) -> tuple[int, ...]:
+    limit = min(max(int(hub_count), 1), len(context.docs))
+    reverse_degree: Counter[int] = Counter()
+    for neighbors in context.all_in_one_graph.values():
+        reverse_degree.update(neighbors)
+    doc_mass = {
+        doc.doc_id: doc_entry_mass(context, doc, reverse_degree)
+        for doc in context.docs
+    }
+    selected: list[int] = []
+    seen: set[int] = set()
+    bucket_best: dict[int, tuple[float, int]] = {}
+    for row, doc in enumerate(context.docs):
+        signature = deep.lsh_signature(context.vectors[row], dims=12)
+        candidate = (doc_mass[doc.doc_id], doc.doc_id)
+        current = bucket_best.get(signature)
+        if current is None or candidate > current:
+            bucket_best[signature] = candidate
+    for _score, doc_id in sorted(bucket_best.values(), reverse=True):
+        if doc_id not in seen:
+            selected.append(doc_id)
+            seen.add(doc_id)
+        if len(selected) >= limit:
+            break
+    if len(selected) < limit:
+        ranked = sorted(
+            ((score, doc_id) for doc_id, score in doc_mass.items()),
+            reverse=True,
+        )
+        for _score, doc_id in ranked:
+            if doc_id not in seen:
+                selected.append(doc_id)
+                seen.add(doc_id)
+            if len(selected) >= limit:
+                break
+    return tuple(selected)
+
+
+def build_term_hubs(
+    context: deep.DatasetContext,
+    per_token_limit: int,
+) -> dict[str, tuple[tuple[int, float], ...]]:
+    limit = max(int(per_token_limit), 1)
+    term_hubs: dict[str, tuple[tuple[int, float], ...]] = {}
+    for token, doc_ids in context.inverted.items():
+        idf = context.idf.get(token, 0.0)
+        scored: list[tuple[float, int]] = []
+        for doc_id in doc_ids:
+            doc = context.docs[context.doc_index_by_id[doc_id]]
+            title_tf = doc.title_tokens.count(token)
+            body_tf = doc.body_tokens.count(token)
+            if title_tf == 0 and body_tf == 0:
+                continue
+            score = idf * (2.0 * title_tf + body_tf)
+            scored.append((score, doc_id))
+        term_hubs[token] = tuple(
+            (doc_id, score)
+            for score, doc_id in sorted(scored, reverse=True)[:limit]
+        )
+    return term_hubs
+
+
+def build_graph_hub_vectors(
+    context: deep.DatasetContext,
+    hub_doc_ids: tuple[int, ...],
+) -> np.ndarray:
+    rows: list[np.ndarray] = []
+    for hub_doc_id in hub_doc_ids:
+        doc_ids = [hub_doc_id]
+        doc_ids.extend(context.all_in_one_graph.get(hub_doc_id, ())[:32])
+        vector_rows = [
+            context.doc_index_by_id[doc_id]
+            for doc_id in doc_ids
+            if doc_id in context.doc_index_by_id
+        ]
+        centroid = np.mean(context.vectors[vector_rows], axis=0)
+        norm = float(np.linalg.norm(centroid))
+        if norm > 0.0:
+            centroid = centroid / norm
+        rows.append(np.asarray(centroid, dtype=np.float32))
+    if not rows:
+        return np.empty((0, context.vectors.shape[1]), dtype=np.float32)
+    return np.vstack(rows).astype(np.float32)
+
+
+def build_graph_term_hubs(
+    context: deep.DatasetContext,
+    hub_doc_ids: tuple[int, ...],
+    per_token_limit: int,
+) -> dict[str, tuple[tuple[int, float], ...]]:
+    limit = max(int(per_token_limit), 1)
+    token_scores: dict[str, Counter[int]] = {}
+    for hub_doc_id in hub_doc_ids:
+        neighborhood = [hub_doc_id]
+        neighborhood.extend(context.all_in_one_graph.get(hub_doc_id, ())[:32])
+        for position, doc_id in enumerate(neighborhood):
+            row = context.doc_index_by_id.get(doc_id)
+            if row is None:
+                continue
+            doc = context.docs[row]
+            decay = 1.0 / (1.0 + 0.08 * float(position))
+            for token in set(doc.title_tokens):
+                if not token:
+                    continue
+                token_scores.setdefault(token, Counter())[hub_doc_id] += (
+                    2.0 * decay * context.idf.get(token, 0.0)
+                )
+            for token in set(doc.body_tokens):
+                if not token:
+                    continue
+                token_scores.setdefault(token, Counter())[hub_doc_id] += (
+                    decay * context.idf.get(token, 0.0)
+                )
+    return {
+        token: tuple(
+            (doc_id, score)
+            for doc_id, score in scores.most_common(limit)
+        )
+        for token, scores in token_scores.items()
+    }
+
+
+def build_entry_hub_index(
+    context: deep.DatasetContext,
+    hub_count: int,
+    term_hubs_per_token: int,
+) -> EntryHubIndex:
+    hub_doc_ids = build_entry_hub_doc_ids(context, hub_count)
+    hub_rows = [context.doc_index_by_id[doc_id] for doc_id in hub_doc_ids]
+    hub_vectors = context.vectors[hub_rows]
+    return EntryHubIndex(
+        hub_doc_ids=hub_doc_ids,
+        hub_vectors=np.asarray(hub_vectors, dtype=np.float32),
+        term_hubs=build_term_hubs(context, term_hubs_per_token),
+        graph_hub_vectors=build_graph_hub_vectors(context, hub_doc_ids),
+        graph_term_hubs=build_graph_term_hubs(
+            context,
+            hub_doc_ids,
+            term_hubs_per_token,
+        ),
+    )
+
+
+def vector_hub_scores(
+    hub_index: EntryHubIndex,
+    query: deep.oracle.QuerySpec,
+    probe_limit: int,
+) -> tuple[dict[int, float], int]:
+    if not deep.oracle.has_vector_component(query):
+        return {}, 0
+    if len(hub_index.hub_doc_ids) == 0:
+        return {}, 0
+    query_vector = deep.normalize_vectors([query.query_vector])[0]
+    scores = hub_index.hub_vectors @ query_vector
+    limit = min(max(int(probe_limit), 0), len(hub_index.hub_doc_ids))
+    if limit == 0:
+        return {}, len(hub_index.hub_doc_ids)
+    top_rows = np.argpartition(-scores, limit - 1)[:limit]
+    ordered = sorted(
+        (int(row) for row in top_rows),
+        key=lambda row: (-float(scores[row]), hub_index.hub_doc_ids[row]),
+    )
+    return {
+        hub_index.hub_doc_ids[row]: float(scores[row])
+        for row in ordered
+    }, len(hub_index.hub_doc_ids)
+
+
+def vector_graph_hub_scores(
+    hub_index: EntryHubIndex,
+    query: deep.oracle.QuerySpec,
+    probe_limit: int,
+) -> tuple[dict[int, float], int]:
+    if not deep.oracle.has_vector_component(query):
+        return {}, 0
+    if len(hub_index.hub_doc_ids) == 0:
+        return {}, 0
+    query_vector = deep.normalize_vectors([query.query_vector])[0]
+    scores = hub_index.graph_hub_vectors @ query_vector
+    limit = min(max(int(probe_limit), 0), len(hub_index.hub_doc_ids))
+    if limit == 0:
+        return {}, len(hub_index.hub_doc_ids)
+    top_rows = np.argpartition(-scores, limit - 1)[:limit]
+    ordered = sorted(
+        (int(row) for row in top_rows),
+        key=lambda row: (-float(scores[row]), hub_index.hub_doc_ids[row]),
+    )
+    return {
+        hub_index.hub_doc_ids[row]: float(scores[row])
+        for row in ordered
+    }, len(hub_index.hub_doc_ids)
+
+
+def lexical_hub_scores(
+    context: deep.DatasetContext,
+    hub_index: EntryHubIndex,
+    query: deep.oracle.QuerySpec,
+) -> tuple[dict[int, float], int]:
+    lexical_scores: dict[int, float] = {}
+    lexical_touched = 0
+    if deep.oracle.has_lexical_component(query):
+        for token in deep.rare_query_tokens(context, query, 16):
+            entries = hub_index.term_hubs.get(token, ())
+            lexical_touched += len(entries)
+            for doc_id, score in entries:
+                lexical_scores[doc_id] = lexical_scores.get(doc_id, 0.0) + score
+    return lexical_scores, lexical_touched
+
+
+def lexical_graph_hub_scores(
+    context: deep.DatasetContext,
+    hub_index: EntryHubIndex,
+    query: deep.oracle.QuerySpec,
+) -> tuple[dict[int, float], int]:
+    lexical_scores: dict[int, float] = {}
+    lexical_touched = 0
+    if deep.oracle.has_lexical_component(query):
+        for token in deep.rare_query_tokens(context, query, 16):
+            entries = hub_index.graph_term_hubs.get(token, ())
+            lexical_touched += len(entries)
+            for doc_id, score in entries:
+                lexical_scores[doc_id] = lexical_scores.get(doc_id, 0.0) + score
+    return lexical_scores, lexical_touched
+
+
+def apply_fused_entry_scores(
+    query: deep.oracle.QuerySpec,
+    lexical_scores: dict[int, float],
+    vector_scores: dict[int, float],
+    priorities: Counter[int],
+    entry_limit: int,
+) -> int:
+    candidate_ids = set(lexical_scores) | set(vector_scores)
+    if not candidate_ids:
+        return 0
+    bm25_norm = deep.oracle.normalize_minmax(
+        {
+            doc_id: lexical_scores.get(doc_id, 0.0)
+            for doc_id in candidate_ids
+        },
+        higher_is_better=True,
+    )
+    vector_norm = deep.oracle.normalize_minmax(
+        {
+            doc_id: vector_scores.get(doc_id, 0.0)
+            for doc_id in candidate_ids
+        },
+        higher_is_better=True,
+    )
+    ranked: list[tuple[float, int]] = []
+    for doc_id in candidate_ids:
+        score = (
+            query.bm25_weight * bm25_norm.get(doc_id, 0.0) +
+            query.vector_weight * vector_norm.get(doc_id, 0.0)
+        )
+        if doc_id in lexical_scores and doc_id in vector_scores:
+            score += 0.15
+        ranked.append((score, doc_id))
+    for rank, (score, doc_id) in enumerate(
+        sorted(ranked, reverse=True)[:entry_limit],
+        start=1,
+    ):
+        priorities[doc_id] += score + 1.0 / rank
+    return len(candidate_ids)
+
+
+def add_stored_entry_hub_entries(
+    context: deep.DatasetContext,
+    hub_index: EntryHubIndex,
+    query: deep.oracle.QuerySpec,
+    priorities: Counter[int],
+    entry_limit: int,
+    vector_hub_probe_limit: int,
+) -> dict[str, int]:
+    lexical_scores, lexical_touched = lexical_hub_scores(
+        context,
+        hub_index,
+        query,
+    )
+    vector_scores, vector_touched = vector_hub_scores(
+        hub_index,
+        query,
+        vector_hub_probe_limit,
+    )
+    hub_candidates = apply_fused_entry_scores(
+        query,
+        lexical_scores,
+        vector_scores,
+        priorities,
+        entry_limit,
+    )
+    return {
+        'lexical_hub_touched': lexical_touched,
+        'vector_hub_touched': vector_touched,
+        'hub_candidates': hub_candidates,
+    }
+
+
 def lexical_probe_scores(
     context: deep.DatasetContext,
     query: deep.oracle.QuerySpec,
@@ -302,20 +673,118 @@ def add_fused_probe_entries(
     }
 
 
+def add_mixed_fused_entries(
+    context: deep.DatasetContext,
+    entry_index: rabitq8_entry.Rabitq8EntryIndex,
+    hub_index: EntryHubIndex,
+    query: deep.oracle.QuerySpec,
+    priorities: Counter[int],
+    selector: str,
+    entry_limit: int,
+    source_probe_limit: int,
+    vector_hub_probe_limit: int,
+) -> dict[str, int]:
+    if selector == 'fused_lexhub_vector_probe':
+        lexical_scores, lexical_hub_touched = lexical_hub_scores(
+            context,
+            hub_index,
+            query,
+        )
+        vector_scores, vector_probe_touched = vector_probe_scores(
+            context,
+            entry_index,
+            query,
+            source_probe_limit,
+        )
+        hub_candidates = apply_fused_entry_scores(
+            query,
+            lexical_scores,
+            vector_scores,
+            priorities,
+            entry_limit,
+        )
+        return {
+            'lexical_hub_touched': lexical_hub_touched,
+            'vector_probe_touched': vector_probe_touched,
+            'hub_candidates': hub_candidates,
+        }
+    if selector == 'fused_lexprobe_vector_hub':
+        lexical_scores, lexical_probe_touched = lexical_probe_scores(
+            context,
+            query,
+            source_probe_limit,
+        )
+        vector_scores, vector_hub_touched = vector_hub_scores(
+            hub_index,
+            query,
+            vector_hub_probe_limit,
+        )
+        hub_candidates = apply_fused_entry_scores(
+            query,
+            lexical_scores,
+            vector_scores,
+            priorities,
+            entry_limit,
+        )
+        return {
+            'lexical_probe_touched': lexical_probe_touched,
+            'vector_hub_touched': vector_hub_touched,
+            'hub_candidates': hub_candidates,
+        }
+    raise ValueError(f'unknown mixed selector: {selector}')
+
+
+def add_stored_graph_hub_entries(
+    context: deep.DatasetContext,
+    hub_index: EntryHubIndex,
+    query: deep.oracle.QuerySpec,
+    priorities: Counter[int],
+    entry_limit: int,
+    vector_hub_probe_limit: int,
+) -> dict[str, int]:
+    lexical_scores, lexical_touched = lexical_graph_hub_scores(
+        context,
+        hub_index,
+        query,
+    )
+    vector_scores, vector_touched = vector_graph_hub_scores(
+        hub_index,
+        query,
+        vector_hub_probe_limit,
+    )
+    hub_candidates = apply_fused_entry_scores(
+        query,
+        lexical_scores,
+        vector_scores,
+        priorities,
+        entry_limit,
+    )
+    return {
+        'lexical_hub_touched': lexical_touched,
+        'vector_hub_touched': vector_touched,
+        'hub_candidates': hub_candidates,
+    }
+
+
 def entry_priorities(
     context: deep.DatasetContext,
     entry_index: rabitq8_entry.Rabitq8EntryIndex,
+    hub_index: EntryHubIndex | None,
     query: deep.oracle.QuerySpec,
     selector: str,
     entry_limit: int,
     source_probe_limit: int,
+    vector_hub_probe_limit: int,
 ) -> tuple[dict[int, float], dict[str, int]]:
     priorities: Counter[int] = Counter()
     source_counts = {
         'lexical_touched': 0,
         'lexical_probe_touched': 0,
+        'lexical_hub_touched': 0,
         'vector_touched': 0,
         'vector_probe_touched': 0,
+        'vector_hub_touched': 0,
+        'hub_candidates': 0,
         'static_touched': 0,
     }
     if selector in ('lexical_postings_only',):
@@ -354,6 +823,45 @@ def entry_priorities(
             source_probe_limit,
         )
         source_counts.update(fused_counts)
+    if selector == 'stored_entry_hubs':
+        if hub_index is None:
+            raise ValueError('stored_entry_hubs requires an entry hub index')
+        hub_counts = add_stored_entry_hub_entries(
+            context,
+            hub_index,
+            query,
+            priorities,
+            entry_limit,
+            vector_hub_probe_limit,
+        )
+        source_counts.update(hub_counts)
+    if selector in ('fused_lexhub_vector_probe', 'fused_lexprobe_vector_hub'):
+        if hub_index is None:
+            raise ValueError(f'{selector} requires an entry hub index')
+        mixed_counts = add_mixed_fused_entries(
+            context,
+            entry_index,
+            hub_index,
+            query,
+            priorities,
+            selector,
+            entry_limit,
+            source_probe_limit,
+            vector_hub_probe_limit,
+        )
+        source_counts.update(mixed_counts)
+    if selector == 'stored_graph_hubs':
+        if hub_index is None:
+            raise ValueError('stored_graph_hubs requires an entry hub index')
+        graph_hub_counts = add_stored_graph_hub_entries(
+            context,
+            hub_index,
+            query,
+            priorities,
+            entry_limit,
+            vector_hub_probe_limit,
+        )
+        source_counts.update(graph_hub_counts)
     if selector in ('static_only', 'source_aware'):
         before = len(priorities)
         add_static_entries(context, priorities)
@@ -432,22 +940,26 @@ def evaluate_selector(
     context: deep.DatasetContext,
     segment: graph_segment.HybridGraphSegment,
     entry_index: rabitq8_entry.Rabitq8EntryIndex,
+    hub_index: EntryHubIndex | None,
     query: deep.oracle.QuerySpec,
     exact_ids: list[int],
     hits_by_doc_id: dict[int, deep.oracle.Hit],
     selector: str,
     entry_limit: int,
     source_probe_limit: int,
+    vector_hub_probe_limit: int,
     visit_budget: int,
     top_k: int,
 ) -> dict[str, Any]:
     priorities, source_counts = entry_priorities(
         context,
         entry_index,
+        hub_index,
         query,
         selector,
         entry_limit,
         source_probe_limit,
+        vector_hub_probe_limit,
     )
     started = time.perf_counter()
     traversal = segment.traverse_source_aware(
@@ -514,8 +1026,11 @@ def evaluate_exact_guided_control(
         'source_counts': {
             'lexical_touched': 0,
             'lexical_probe_touched': 0,
+            'lexical_hub_touched': 0,
             'vector_touched': 0,
             'vector_probe_touched': 0,
+            'vector_hub_touched': 0,
+            'hub_candidates': 0,
             'static_touched': 0,
         },
         'missed_exact_doc_ids_sample': sorted(exact_set - ranked_set)[:10],
@@ -547,11 +1062,20 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         'lexical_probe_touched': average([
             row['source_counts']['lexical_probe_touched'] for row in rows
         ]),
+        'lexical_hub_touched': average([
+            row['source_counts']['lexical_hub_touched'] for row in rows
+        ]),
         'vector_touched': average([
             row['source_counts']['vector_touched'] for row in rows
         ]),
         'vector_probe_touched': average([
             row['source_counts']['vector_probe_touched'] for row in rows
+        ]),
+        'vector_hub_touched': average([
+            row['source_counts']['vector_hub_touched'] for row in rows
+        ]),
+        'hub_candidates': average([
+            row['source_counts']['hub_candidates'] for row in rows
         ]),
     }
 
@@ -575,6 +1099,11 @@ def evaluate_dataset(
         [doc.doc_id for doc in context.docs],
         context.vectors,
     )
+    hub_index = build_entry_hub_index(
+        context,
+        args.entry_hub_count,
+        args.term_hubs_per_token,
+    )
     segment = build_segment(context, work_dir / f'{dataset}.bm25v-graph')
     selectors = [
         'exact_guided_control',
@@ -584,6 +1113,10 @@ def evaluate_dataset(
         'vector_lsh_only',
         'vector_probe_only',
         'fused_probe',
+        'fused_lexhub_vector_probe',
+        'fused_lexprobe_vector_hub',
+        'stored_entry_hubs',
+        'stored_graph_hubs',
         'source_aware',
     ]
     rows: dict[str, dict[str, list[dict[str, Any]]]] = {
@@ -615,12 +1148,14 @@ def evaluate_dataset(
                         context,
                         segment,
                         entry_index,
+                        hub_index,
                         query,
                         exact_ids,
                         hits_by_doc_id,
                         selector,
                         args.entry_limit,
                         args.source_probe_limit,
+                        args.vector_hub_probe_limit,
                         args.visit_budget,
                         args.top_k,
                     )
@@ -636,6 +1171,14 @@ def evaluate_dataset(
             'rows': entry_index.row_count,
             'bytes': entry_index.bytes,
             'bytes_per_doc': entry_index.bytes_per_doc,
+        },
+        'entry_hub_index': {
+            'kind': 'stored_entry_hubs',
+            'hub_docs': len(hub_index.hub_doc_ids),
+            'term_count': len(hub_index.term_hubs),
+            'graph_term_count': len(hub_index.graph_term_hubs),
+            'bytes': hub_index.bytes,
+            'bytes_per_hub': hub_index.bytes_per_doc,
         },
         'query_classes': {
             query_class: {
@@ -662,6 +1205,10 @@ def cross_dataset_summary(
         'vector_lsh_only',
         'vector_probe_only',
         'fused_probe',
+        'fused_lexhub_vector_probe',
+        'fused_lexprobe_vector_hub',
+        'stored_entry_hubs',
+        'stored_graph_hubs',
         'source_aware',
     ]
     summary: dict[str, Any] = {}
@@ -676,8 +1223,11 @@ def cross_dataset_summary(
         'rerank_ms',
         'lexical_touched',
         'lexical_probe_touched',
+        'lexical_hub_touched',
         'vector_touched',
         'vector_probe_touched',
+        'vector_hub_touched',
+        'hub_candidates',
     ]
     for query_class in query_classes:
         summary[query_class] = {}
@@ -716,6 +1266,9 @@ def main() -> None:
         'visit_budget': args.visit_budget,
         'entry_limit': args.entry_limit,
         'source_probe_limit': args.source_probe_limit,
+        'entry_hub_count': args.entry_hub_count,
+        'term_hubs_per_token': args.term_hubs_per_token,
+        'vector_hub_probe_limit': args.vector_hub_probe_limit,
         'summary': cross_dataset_summary(results, query_classes),
         'results': results,
     }
