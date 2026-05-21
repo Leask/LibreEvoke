@@ -176,6 +176,53 @@ Interpretation:
   adding more epochs: add teacher/dense near-miss candidates, qrel-positive
   coverage loss, and separate representation pretraining before final ranking.
 
+## Coverage Candidate Smoke V2
+
+The next local smoke kept the M70 end-to-end design but changed three training
+details:
+
+- candidate pool includes qrel positives, BM25, dense-teacher candidates, and
+  SAE-teacher candidates;
+- qrel positives are never truncated by `max_candidates`; the batch collator now
+  pads variable-size candidate lists;
+- semantic coverage loss acts directly on SAE scores, so the model cannot pass
+  the loss only by increasing BM25 scale.
+
+Scope:
+
+| Item | Value |
+| --- | ---: |
+| Datasets | 2 |
+| Documents | 2400 |
+| Train queries | 112 |
+| Eval queries | 43 |
+| Candidate mean | 97.45 |
+| Qrel positives in pool | 1458 / 1458 |
+
+Metrics:
+
+| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `bm25` | 0.5258 | 0.6051 | 0.4705 | 0.3531 |
+| `student` | 0.5404 | 0.6040 | 0.4733 | 0.3542 |
+
+Training signal:
+
+| Epoch | Loss | Coverage | BM25 scale | SAE scale |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 5.7610 | 1.1648 | 1.0766 | 0.3139 |
+| 2 | 5.3967 | 1.1573 | 1.0445 | 0.2311 |
+| 3 | 5.2241 | 1.1561 | 0.9232 | 0.2077 |
+| 4 | 4.9810 | 1.1555 | 1.1089 | 0.2809 |
+
+Interpretation:
+
+- This is the first M70 smoke where semantic coverage improves Recall@100,
+  NDCG@10, and MAP@100 over BM25 while keeping SAE scale active.
+- MRR@20 is slightly lower, so this is not a promotion result.
+- The result is good enough to scale the same objective to Spark and check
+  whether the signal survives broader data.
+
 ## Current Engineering Meaning
 
 The M70 base is ready for the next step: large source materialization and Spark

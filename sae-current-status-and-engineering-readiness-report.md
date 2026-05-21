@@ -186,7 +186,13 @@ Allowed now:
   but not promoted: student Recall@100 `0.6477` is slightly below BM25
   `0.6484`, while MRR/MAP are near-ties. The result confirms the objective
   scales, but it is currently too conservative and collapses toward
-  BM25-preserving low-SAE-scale behavior.
+  BM25-preserving low-SAE-scale behavior. The follow-up coverage smoke fixes
+  one concrete flaw: all qrel positives now stay in the candidate pool, dense
+  and SAE teacher near-miss candidates are added, and semantic coverage loss
+  trains SAE scores directly. On the local two-dataset smoke, student
+  Recall@100 improves to `0.5404` versus BM25 `0.5258`, NDCG@10 improves to
+  `0.4733` versus `0.4705`, and SAE scale remains active. This is enough to
+  justify a broader Spark run, but not enough to promote the model.
 
 Not allowed yet:
 
