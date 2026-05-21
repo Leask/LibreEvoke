@@ -176,7 +176,11 @@ Allowed now:
   encoder, differentiable hard top-k sparse retrieval, BM25-complementarity
   loss, physical-cost loss, and final BM25+SAE ranking supervision. M70 should
   run on Spark for scaled training, with local Mac and optional `xiaoni` used
-  only for orchestration and data preparation.
+  only for orchestration and data preparation. Initial implementation has
+  started: the M70 source registry v2 reports zero current train/eval query-id
+  overlaps, and the first from-scratch local smoke proves the new text ->
+  sparse atoms -> dynamic BM25+SAE ranking path is executable. The smoke is not
+  a quality claim; it is a reproducibility gate before scaling.
 
 Not allowed yet:
 
@@ -248,6 +252,7 @@ sae-m57-m59-query-side-blocker-results-report.md
 sae-m60-scaled-supervised-stage-b-plan.md
 sae-m60-scaled-supervised-stage-b-results-report.md
 sae-m70-end-to-end-deep-text-to-sae-plan.md
+sae-m70-end-to-end-deep-training-results-report.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research

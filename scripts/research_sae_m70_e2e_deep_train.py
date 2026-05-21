@@ -1,0 +1,1090 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import os
+import random
+import subprocess
+import time
+from collections import Counter, defaultdict
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any, Iterable, Sequence
+
+import numpy as np
+import torch
+from torch import nn
+from torch.nn import functional as F
+from torch.utils.data import DataLoader, Dataset
+
+from research_sae_common import ensure_dir, read_jsonl, tokenize, write_json
+
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_DATA_ROOT = Path('/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared')
+DEFAULT_OUTPUT_DIR = REPO_ROOT / 'results/sae/m70/e2e-deep-smoke'
+DEFAULT_DATASETS = ['scifact', 'nfcorpus']
+
+
+@dataclass(frozen=True)
+class DocumentRow:
+    dataset: str
+    doc_id: str
+    text: str
+    tokens: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class QueryRow:
+    dataset: str
+    query_id: str
+    text: str
+    tokens: tuple[str, ...]
+    qrels: dict[str, float]
+    split: str
+
+
+@dataclass(frozen=True)
+class CandidateExample:
+    query_index: int
+    doc_indices: tuple[int, ...]
+    bm25_scores: tuple[float, ...]
+    labels: tuple[float, ...]
+    features: tuple[float, ...]
+
+
+class BM25Index:
+    def __init__(
+        self,
+        *,
+        documents: Sequence[DocumentRow],
+        global_indices: Sequence[int],
+        k1: float,
+        b: float,
+    ) -> None:
+        self.documents = list(documents)
+        self.global_indices = list(global_indices)
+        self.k1 = k1
+        self.b = b
+        self.doc_lens = np.asarray(
+            [max(1, len(row.tokens)) for row in self.documents],
+            dtype=np.float32,
+        )
+        self.avg_doc_len = float(np.mean(self.doc_lens)) if len(self.doc_lens) else 1.0
+        self.postings: dict[str, list[tuple[int, int]]] = defaultdict(list)
+        self.idf: dict[str, float] = {}
+        self._build()
+
+    def _build(self) -> None:
+        doc_freq: Counter[str] = Counter()
+        for local_index, row in enumerate(self.documents):
+            counts = Counter(row.tokens)
+            for token, count in counts.items():
+                self.postings[token].append((local_index, int(count)))
+                doc_freq[token] += 1
+        total_docs = max(1, len(self.documents))
+        for token, freq in doc_freq.items():
+            self.idf[token] = math.log(1.0 + (total_docs - freq + 0.5) / (freq + 0.5))
+
+    def score(self, query_tokens: Sequence[str]) -> np.ndarray:
+        scores = np.zeros(len(self.documents), dtype=np.float32)
+        seen = set(query_tokens)
+        for token in seen:
+            postings = self.postings.get(token)
+            if not postings:
+                continue
+            idf = self.idf.get(token, 0.0)
+            for local_index, term_freq in postings:
+                doc_len = float(self.doc_lens[local_index])
+                denom = term_freq + self.k1 * (
+                    1.0 - self.b + self.b * doc_len / self.avg_doc_len
+                )
+                scores[local_index] += idf * term_freq * (self.k1 + 1.0) / denom
+        return scores
+
+    def top_global_indices(
+        self,
+        query_tokens: Sequence[str],
+        *,
+        top_k: int,
+    ) -> list[tuple[int, float]]:
+        scores = self.score(query_tokens)
+        if len(scores) == 0:
+            return []
+        top_k = min(top_k, len(scores))
+        if top_k <= 0:
+            return []
+        local = np.argpartition(-scores, top_k - 1)[:top_k]
+        ordered = local[np.argsort(-scores[local])]
+        return [
+            (self.global_indices[int(index)], float(scores[int(index)]))
+            for index in ordered
+        ]
+
+
+class M70Dataset(Dataset[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]]):
+    def __init__(
+        self,
+        *,
+        examples: Sequence[CandidateExample],
+        query_token_ids: torch.Tensor,
+        doc_token_ids: torch.Tensor,
+    ) -> None:
+        self.examples = list(examples)
+        self.query_token_ids = query_token_ids
+        self.doc_token_ids = doc_token_ids
+
+    def __len__(self) -> int:
+        return len(self.examples)
+
+    def __getitem__(
+        self,
+        index: int,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        row = self.examples[index]
+        return (
+            self.query_token_ids[row.query_index],
+            self.doc_token_ids[list(row.doc_indices)],
+            torch.tensor(row.bm25_scores, dtype=torch.float32),
+            torch.tensor(row.labels, dtype=torch.float32),
+            torch.tensor(row.features, dtype=torch.float32),
+        )
+
+
+class DeepTextAtomEncoder(nn.Module):
+    def __init__(
+        self,
+        *,
+        vocab_size: int,
+        token_dim: int,
+        hidden_dim: int,
+        latent_dims: int,
+        dropout: float,
+    ) -> None:
+        super().__init__()
+        self.embedding = nn.Embedding(vocab_size, token_dim, padding_idx=0)
+        pooled_dim = token_dim * 2 + 1
+        self.query_net = self._make_tower(
+            input_dim=pooled_dim,
+            hidden_dim=hidden_dim,
+            latent_dims=latent_dims,
+            dropout=dropout,
+        )
+        self.doc_net = self._make_tower(
+            input_dim=pooled_dim,
+            hidden_dim=hidden_dim,
+            latent_dims=latent_dims,
+            dropout=dropout,
+        )
+        self.gate_net = nn.Sequential(
+            nn.Linear(pooled_dim + 4, hidden_dim),
+            nn.GELU(),
+            nn.LayerNorm(hidden_dim),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, 2),
+        )
+
+    @staticmethod
+    def _make_tower(
+        *,
+        input_dim: int,
+        hidden_dim: int,
+        latent_dims: int,
+        dropout: float,
+    ) -> nn.Sequential:
+        return nn.Sequential(
+            nn.Linear(input_dim, hidden_dim),
+            nn.GELU(),
+            nn.LayerNorm(hidden_dim),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, hidden_dim),
+            nn.GELU(),
+            nn.LayerNorm(hidden_dim),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dim, latent_dims),
+        )
+
+    def pooled_features(self, token_ids: torch.Tensor) -> torch.Tensor:
+        mask = token_ids.ne(0)
+        embedded = self.embedding(token_ids)
+        raw_lengths = mask.sum(dim=1)
+        lengths = raw_lengths.clamp(min=1).to(embedded.dtype)
+        mean = (embedded * mask.unsqueeze(-1)).sum(dim=1) / lengths.unsqueeze(-1)
+        masked = embedded.masked_fill(~mask.unsqueeze(-1), -1.0e4)
+        max_values = masked.max(dim=1).values
+        max_values = torch.where(
+            raw_lengths.unsqueeze(-1) > 0,
+            max_values,
+            torch.zeros_like(max_values),
+        )
+        log_len = torch.log1p(lengths).unsqueeze(-1) / 6.0
+        return torch.cat([mean, max_values, log_len], dim=1)
+
+    @staticmethod
+    def sparse_topk(
+        logits: torch.Tensor,
+        *,
+        active_dims: int,
+        temperature: float,
+        hard: bool,
+    ) -> torch.Tensor:
+        active_dims = min(active_dims, logits.shape[-1])
+        if active_dims <= 0:
+            raise ValueError('active_dims must be positive.')
+        values = F.softplus(logits)
+        if hard:
+            indices = logits.topk(active_dims, dim=-1).indices
+            mask = torch.zeros_like(logits)
+            mask.scatter_(dim=-1, index=indices, value=1.0)
+        else:
+            soft = torch.softmax(logits / max(temperature, 1.0e-6), dim=-1)
+            soft = torch.clamp(soft * active_dims, min=0.0, max=1.0)
+            indices = logits.topk(active_dims, dim=-1).indices
+            hard_mask = torch.zeros_like(logits)
+            hard_mask.scatter_(dim=-1, index=indices, value=1.0)
+            mask = hard_mask + soft - soft.detach()
+        sparse = values * mask
+        norm = torch.linalg.vector_norm(sparse, ord=2, dim=-1, keepdim=True)
+        return sparse / norm.clamp(min=1.0e-6)
+
+    def encode_query(
+        self,
+        token_ids: torch.Tensor,
+        *,
+        active_dims: int,
+        temperature: float,
+        hard: bool,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        features = self.pooled_features(token_ids)
+        logits = self.query_net(features)
+        return (
+            self.sparse_topk(
+                logits,
+                active_dims=active_dims,
+                temperature=temperature,
+                hard=hard,
+            ),
+            features,
+        )
+
+    def encode_doc(
+        self,
+        token_ids: torch.Tensor,
+        *,
+        active_dims: int,
+        temperature: float,
+        hard: bool,
+    ) -> torch.Tensor:
+        features = self.pooled_features(token_ids)
+        logits = self.doc_net(features)
+        return self.sparse_topk(
+            logits,
+            active_dims=active_dims,
+            temperature=temperature,
+            hard=hard,
+        )
+
+    def query_scales(
+        self,
+        query_features: torch.Tensor,
+        runtime_features: torch.Tensor,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        raw = self.gate_net(torch.cat([query_features, runtime_features], dim=1))
+        bm25_scale = 0.50 + 1.50 * torch.sigmoid(raw[:, 0])
+        sae_scale = 0.05 + 1.75 * torch.sigmoid(raw[:, 1])
+        return bm25_scale, sae_scale
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='M70 end-to-end BM25+SAE text-to-atoms trainer.',
+    )
+    parser.add_argument('--data-root', type=Path, default=DEFAULT_DATA_ROOT)
+    parser.add_argument('--datasets', nargs='+', default=DEFAULT_DATASETS)
+    parser.add_argument('--output-dir', type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument('--seed', type=int, default=70)
+    parser.add_argument('--max-docs-per-dataset', type=int, default=3000)
+    parser.add_argument('--max-train-queries-per-dataset', type=int, default=120)
+    parser.add_argument('--max-eval-queries-per-dataset', type=int, default=80)
+    parser.add_argument('--train-fraction', type=float, default=0.70)
+    parser.add_argument('--max-vocab', type=int, default=60000)
+    parser.add_argument('--max-tokens', type=int, default=128)
+    parser.add_argument('--latent-dims', type=int, default=512)
+    parser.add_argument('--query-active-dims', type=int, default=16)
+    parser.add_argument('--doc-active-dims', type=int, default=32)
+    parser.add_argument('--token-dim', type=int, default=128)
+    parser.add_argument('--hidden-dim', type=int, default=256)
+    parser.add_argument('--dropout', type=float, default=0.10)
+    parser.add_argument('--epochs', type=int, default=3)
+    parser.add_argument('--batch-size', type=int, default=8)
+    parser.add_argument('--learning-rate', type=float, default=2.0e-3)
+    parser.add_argument('--weight-decay', type=float, default=1.0e-4)
+    parser.add_argument('--candidate-k', type=int, default=80)
+    parser.add_argument('--max-candidates', type=int, default=96)
+    parser.add_argument('--eval-top-k', type=int, default=100)
+    parser.add_argument('--bm25-k1', type=float, default=1.2)
+    parser.add_argument('--bm25-b', type=float, default=0.75)
+    parser.add_argument('--temperature', type=float, default=0.20)
+    parser.add_argument('--listwise-temperature', type=float, default=0.20)
+    parser.add_argument('--pairwise-weight', type=float, default=0.50)
+    parser.add_argument('--complementarity-weight', type=float, default=0.30)
+    parser.add_argument('--cost-weight', type=float, default=0.005)
+    parser.add_argument('--device', default='auto')
+    parser.add_argument('--num-workers', type=int, default=0)
+    return parser.parse_args()
+
+
+def stable_fraction(*, seed: int, value: str) -> float:
+    digest = hashlib.sha1(f'{seed}:{value}'.encode('utf-8')).hexdigest()
+    return int(digest[:12], 16) / float(16**12)
+
+
+def git_commit() -> str:
+    try:
+        return subprocess.check_output(
+            ['git', 'rev-parse', 'HEAD'],
+            cwd=REPO_ROOT,
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return 'unknown'
+
+
+def choose_device(value: str) -> torch.device:
+    if value != 'auto':
+        return torch.device(value)
+    if torch.cuda.is_available():
+        return torch.device('cuda')
+    if torch.backends.mps.is_available():
+        return torch.device('mps')
+    return torch.device('cpu')
+
+
+def load_qrels(path: Path) -> dict[str, dict[str, float]]:
+    if not path.exists():
+        return {}
+    payload = json.loads(path.read_text(encoding='utf-8'))
+    rows: dict[str, dict[str, float]] = {}
+    for query_id, values in payload.items():
+        if isinstance(values, dict):
+            rows[str(query_id)] = {
+                str(doc_id): float(score)
+                for doc_id, score in values.items()
+                if float(score) > 0.0
+            }
+        else:
+            rows[str(query_id)] = {str(doc_id): 1.0 for doc_id in values}
+    return rows
+
+
+def read_text_rows(path: Path) -> list[dict[str, Any]]:
+    rows = []
+    for row in read_jsonl(path):
+        row_id = row.get('id', row.get('record_id'))
+        if row_id is None:
+            continue
+        rows.append(
+            {
+                'id': str(row_id),
+                'text': str(row.get('text') or ''),
+            }
+        )
+    return rows
+
+
+def load_dataset_rows(
+    *,
+    root: Path,
+    dataset: str,
+    args: argparse.Namespace,
+) -> tuple[list[DocumentRow], list[QueryRow]]:
+    dataset_root = root / dataset
+    doc_rows = read_text_rows(dataset_root / 'documents.jsonl')
+    query_rows = read_text_rows(dataset_root / 'queries.jsonl')
+    qrels = load_qrels(dataset_root / 'quality_qrels.json')
+    rng = random.Random(args.seed + stable_int(dataset))
+    rng.shuffle(doc_rows)
+    if args.max_docs_per_dataset > 0:
+        doc_rows = doc_rows[: args.max_docs_per_dataset]
+    allowed_docs = {row['id'] for row in doc_rows}
+    documents = [
+        DocumentRow(
+            dataset=dataset,
+            doc_id=row['id'],
+            text=row['text'],
+            tokens=tuple(tokenize(row['text'])),
+        )
+        for row in doc_rows
+    ]
+    queries: list[QueryRow] = []
+    for row in query_rows:
+        relevant = {
+            doc_id: score
+            for doc_id, score in qrels.get(row['id'], {}).items()
+            if doc_id in allowed_docs and score > 0.0
+        }
+        if not relevant:
+            continue
+        split = (
+            'train'
+            if stable_fraction(seed=args.seed, value=f'{dataset}:{row["id"]}')
+            < args.train_fraction
+            else 'eval'
+        )
+        queries.append(
+            QueryRow(
+                dataset=dataset,
+                query_id=row['id'],
+                text=row['text'],
+                tokens=tuple(tokenize(row['text'])),
+                qrels=relevant,
+                split=split,
+            )
+        )
+    queries = cap_queries_by_split(
+        queries,
+        train_cap=args.max_train_queries_per_dataset,
+        eval_cap=args.max_eval_queries_per_dataset,
+        seed=args.seed + stable_int(dataset) * 17,
+    )
+    return documents, queries
+
+
+def stable_int(value: str) -> int:
+    digest = hashlib.sha1(value.encode('utf-8')).hexdigest()
+    return int(digest[:8], 16)
+
+
+def cap_queries_by_split(
+    queries: Sequence[QueryRow],
+    *,
+    train_cap: int,
+    eval_cap: int,
+    seed: int,
+) -> list[QueryRow]:
+    rng = random.Random(seed)
+    train_rows = [row for row in queries if row.split == 'train']
+    eval_rows = [row for row in queries if row.split == 'eval']
+    rng.shuffle(train_rows)
+    rng.shuffle(eval_rows)
+    if train_cap > 0:
+        train_rows = train_rows[:train_cap]
+    if eval_cap > 0:
+        eval_rows = eval_rows[:eval_cap]
+    return sorted(train_rows + eval_rows, key=lambda row: (row.dataset, row.split, row.query_id))
+
+
+def build_vocab(
+    *,
+    documents: Sequence[DocumentRow],
+    queries: Sequence[QueryRow],
+    max_vocab: int,
+) -> dict[str, int]:
+    counts: Counter[str] = Counter()
+    for row in documents:
+        counts.update(row.tokens)
+    for row in queries:
+        counts.update(row.tokens)
+    vocab = {'<pad>': 0, '<unk>': 1}
+    for token, _ in counts.most_common(max(0, max_vocab - len(vocab))):
+        if token not in vocab:
+            vocab[token] = len(vocab)
+    return vocab
+
+
+def encode_tokens(
+    tokens: Sequence[str],
+    *,
+    vocab: dict[str, int],
+    max_tokens: int,
+) -> list[int]:
+    ids = [vocab.get(token, 1) for token in tokens[:max_tokens]]
+    if len(ids) < max_tokens:
+        ids.extend([0] * (max_tokens - len(ids)))
+    return ids
+
+
+def normalize_scores(values: Sequence[float]) -> list[float]:
+    if not values:
+        return []
+    max_value = max(values)
+    if max_value <= 0.0:
+        return [0.0 for _ in values]
+    return [float(value) / max_value for value in values]
+
+
+def bm25_concentration(scores: Sequence[float]) -> float:
+    positives = sorted((score for score in scores if score > 0.0), reverse=True)
+    if not positives:
+        return 0.0
+    return positives[0] / max(1.0e-6, sum(positives[:10]))
+
+
+def build_examples(
+    *,
+    queries: Sequence[QueryRow],
+    doc_global_by_id: dict[tuple[str, str], int],
+    doc_id_by_index: Sequence[str],
+    bm25_by_dataset: dict[str, BM25Index],
+    doc_dataset: Sequence[str],
+    args: argparse.Namespace,
+) -> list[CandidateExample]:
+    examples: list[CandidateExample] = []
+    all_docs_by_dataset: dict[str, list[int]] = defaultdict(list)
+    for index, dataset in enumerate(doc_dataset):
+        all_docs_by_dataset[dataset].append(index)
+    rng = random.Random(args.seed * 1009)
+    query_index_by_key = {
+        (row.dataset, row.query_id): index
+        for index, row in enumerate(queries)
+    }
+    for query in queries:
+        bm25_index = bm25_by_dataset[query.dataset]
+        bm25_top = bm25_index.top_global_indices(
+            query.tokens,
+            top_k=args.candidate_k,
+        )
+        selected: list[int] = []
+        bm25_scores: dict[int, float] = {}
+        for doc_index, score in bm25_top:
+            selected.append(doc_index)
+            bm25_scores[doc_index] = score
+        for doc_id in query.qrels:
+            doc_index = doc_global_by_id.get((query.dataset, doc_id))
+            if doc_index is not None:
+                selected.append(doc_index)
+        selected = stable_unique(selected)
+        filler_pool = all_docs_by_dataset[query.dataset]
+        while len(selected) < args.max_candidates and filler_pool:
+            selected.append(rng.choice(filler_pool))
+            selected = stable_unique(selected)
+        selected = selected[: args.max_candidates]
+        if not selected:
+            continue
+        raw_bm25 = [bm25_scores.get(index, 0.0) for index in selected]
+        norm_bm25 = normalize_scores(raw_bm25)
+        labels = [
+            float(query.qrels.get(doc_id_by_index[index], 0.0))
+            for index in selected
+        ]
+        if max(labels, default=0.0) <= 0.0:
+            continue
+        concentration = bm25_concentration(raw_bm25)
+        features = (
+            min(1.0, len(query.tokens) / 32.0),
+            concentration,
+            float(sum(1 for value in norm_bm25 if value > 0.0)) / max(1, len(norm_bm25)),
+            float(len(query.qrels)) / 32.0,
+        )
+        query_index = query_index_by_key[(query.dataset, query.query_id)]
+        examples.append(
+            CandidateExample(
+                query_index=query_index,
+                doc_indices=tuple(selected),
+                bm25_scores=tuple(norm_bm25),
+                labels=tuple(labels),
+                features=features,
+            )
+        )
+    return examples
+
+def stable_unique(values: Iterable[int]) -> list[int]:
+    seen: set[int] = set()
+    rows: list[int] = []
+    for value in values:
+        if value in seen:
+            continue
+        seen.add(value)
+        rows.append(value)
+    return rows
+
+
+def listwise_target(labels: torch.Tensor, bm25_scores: torch.Tensor) -> torch.Tensor:
+    complement = 1.0 + torch.clamp(1.0 - bm25_scores, min=0.0, max=1.0)
+    target = labels * complement
+    denom = target.sum(dim=1, keepdim=True).clamp(min=1.0e-6)
+    return target / denom
+
+
+def pairwise_loss(scores: torch.Tensor, labels: torch.Tensor) -> torch.Tensor:
+    losses = []
+    for row_scores, row_labels in zip(scores, labels, strict=True):
+        pos = row_scores[row_labels > 0.0]
+        neg = row_scores[row_labels <= 0.0]
+        if pos.numel() == 0 or neg.numel() == 0:
+            continue
+        top_neg = neg.topk(min(16, neg.numel())).values
+        losses.append(F.softplus(0.25 - pos[:, None] + top_neg[None, :]).mean())
+    if not losses:
+        return scores.new_tensor(0.0)
+    return torch.stack(losses).mean()
+
+
+def train_epoch(
+    *,
+    model: DeepTextAtomEncoder,
+    loader: DataLoader,
+    optimizer: torch.optim.Optimizer,
+    device: torch.device,
+    args: argparse.Namespace,
+) -> dict[str, float]:
+    model.train()
+    totals: Counter[str] = Counter()
+    batches = 0
+    for query_ids, doc_ids, bm25_scores, labels, features in loader:
+        query_ids = query_ids.to(device)
+        doc_ids = doc_ids.to(device)
+        bm25_scores = bm25_scores.to(device)
+        labels = labels.to(device)
+        features = features.to(device)
+        batch, candidates, tokens = doc_ids.shape
+        query_atoms, query_features = model.encode_query(
+            query_ids,
+            active_dims=args.query_active_dims,
+            temperature=args.temperature,
+            hard=False,
+        )
+        doc_atoms = model.encode_doc(
+            doc_ids.reshape(batch * candidates, tokens),
+            active_dims=args.doc_active_dims,
+            temperature=args.temperature,
+            hard=False,
+        ).reshape(batch, candidates, -1)
+        bm25_scale, sae_scale = model.query_scales(query_features, features)
+        sae_scores = torch.einsum('bd,bcd->bc', query_atoms, doc_atoms)
+        scores = bm25_scale[:, None] * bm25_scores + sae_scale[:, None] * sae_scores
+        target = listwise_target(labels, bm25_scores)
+        list_loss = -(target * F.log_softmax(scores / args.listwise_temperature, dim=1)).sum(dim=1).mean()
+        ranking_loss = pairwise_loss(scores, labels)
+        # BM25 complementarity: high BM25 concentration means exact lexical
+        # evidence is already strong, so semantic atoms must justify their cost.
+        concentration = features[:, 1]
+        complement_loss = (sae_scale * concentration).mean()
+        cost_loss = query_atoms.abs().mean() + doc_atoms.abs().mean()
+        loss = (
+            list_loss
+            + args.pairwise_weight * ranking_loss
+            + args.complementarity_weight * complement_loss
+            + args.cost_weight * cost_loss
+        )
+        optimizer.zero_grad(set_to_none=True)
+        loss.backward()
+        torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
+        optimizer.step()
+        totals['loss'] += float(loss.detach().cpu())
+        totals['list_loss'] += float(list_loss.detach().cpu())
+        totals['pairwise_loss'] += float(ranking_loss.detach().cpu())
+        totals['complement_loss'] += float(complement_loss.detach().cpu())
+        totals['cost_loss'] += float(cost_loss.detach().cpu())
+        totals['bm25_scale'] += float(bm25_scale.detach().mean().cpu())
+        totals['sae_scale'] += float(sae_scale.detach().mean().cpu())
+        batches += 1
+    return {key: value / max(1, batches) for key, value in totals.items()}
+
+
+@torch.no_grad()
+def encode_all_docs(
+    *,
+    model: DeepTextAtomEncoder,
+    doc_token_ids: torch.Tensor,
+    device: torch.device,
+    args: argparse.Namespace,
+) -> torch.Tensor:
+    model.eval()
+    rows = []
+    for start in range(0, len(doc_token_ids), 256):
+        batch = doc_token_ids[start : start + 256].to(device)
+        rows.append(
+            model.encode_doc(
+                batch,
+                active_dims=args.doc_active_dims,
+                temperature=args.temperature,
+                hard=True,
+            ).cpu()
+        )
+    return torch.cat(rows, dim=0)
+
+
+@torch.no_grad()
+def evaluate(
+    *,
+    model: DeepTextAtomEncoder,
+    queries: Sequence[QueryRow],
+    documents: Sequence[DocumentRow],
+    query_token_ids: torch.Tensor,
+    doc_token_ids: torch.Tensor,
+    bm25_by_dataset: dict[str, BM25Index],
+    dataset_doc_indices: dict[str, list[int]],
+    doc_id_by_index: Sequence[str],
+    device: torch.device,
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    model.eval()
+    doc_atoms = encode_all_docs(
+        model=model,
+        doc_token_ids=doc_token_ids,
+        device=device,
+        args=args,
+    ).to(device)
+    rows = []
+    bm25_rows = []
+    eval_queries = [row for row in queries if row.split == 'eval']
+    query_index = {id(row): index for index, row in enumerate(queries)}
+    for query in eval_queries:
+        q_index = query_index[id(query)]
+        q_tokens = query_token_ids[q_index : q_index + 1].to(device)
+        q_atoms, q_features = model.encode_query(
+            q_tokens,
+            active_dims=args.query_active_dims,
+            temperature=args.temperature,
+            hard=True,
+        )
+        bm25_index = bm25_by_dataset[query.dataset]
+        local_scores = bm25_index.score(query.tokens)
+        global_indices = dataset_doc_indices[query.dataset]
+        bm25_scores = torch.tensor(
+            normalize_scores([float(value) for value in local_scores]),
+            dtype=torch.float32,
+            device=device,
+        )
+        if bm25_scores.numel() == 0:
+            continue
+        features = torch.tensor(
+            [[
+                min(1.0, len(query.tokens) / 32.0),
+                bm25_concentration([float(value) for value in local_scores]),
+                float(np.count_nonzero(local_scores > 0.0)) / max(1, len(local_scores)),
+                float(len(query.qrels)) / 32.0,
+            ]],
+            dtype=torch.float32,
+            device=device,
+        )
+        bm25_scale, sae_scale = model.query_scales(q_features, features)
+        selected_doc_atoms = doc_atoms[global_indices]
+        sae_scores = torch.mv(selected_doc_atoms, q_atoms.squeeze(0))
+        final_scores = bm25_scale.item() * bm25_scores + sae_scale.item() * sae_scores
+        final_order = torch.argsort(final_scores, descending=True).detach().cpu().tolist()
+        bm25_order = np.argsort(-local_scores).tolist()
+        rows.append(
+            metric_row(
+                order=[doc_id_by_index[global_indices[index]] for index in final_order],
+                qrels=query.qrels,
+                top_k=args.eval_top_k,
+            )
+        )
+        bm25_rows.append(
+            metric_row(
+                order=[doc_id_by_index[global_indices[index]] for index in bm25_order],
+                qrels=query.qrels,
+                top_k=args.eval_top_k,
+            )
+        )
+    return {
+        'student': aggregate_metrics(rows),
+        'bm25': aggregate_metrics(bm25_rows),
+        'query_count': len(rows),
+    }
+
+
+def metric_row(
+    *,
+    order: Sequence[str],
+    qrels: dict[str, float],
+    top_k: int,
+) -> dict[str, float]:
+    relevant = {doc_id for doc_id, grade in qrels.items() if grade > 0.0}
+    top = list(order[:top_k])
+    hits = [doc_id for doc_id in top if doc_id in relevant]
+    recall100 = len(hits) / max(1, len(relevant))
+    mrr20 = 0.0
+    for rank, doc_id in enumerate(order[:20], start=1):
+        if doc_id in relevant:
+            mrr20 = 1.0 / rank
+            break
+    dcg = 0.0
+    for rank, doc_id in enumerate(order[:10], start=1):
+        gain = qrels.get(doc_id, 0.0)
+        dcg += (2.0**gain - 1.0) / math.log2(rank + 1)
+    ideal_gains = sorted(qrels.values(), reverse=True)[:10]
+    idcg = sum(
+        (2.0**gain - 1.0) / math.log2(rank + 1)
+        for rank, gain in enumerate(ideal_gains, start=1)
+    )
+    ndcg10 = dcg / idcg if idcg > 0.0 else 0.0
+    precision_sum = 0.0
+    found = 0
+    for rank, doc_id in enumerate(order[:100], start=1):
+        if doc_id in relevant:
+            found += 1
+            precision_sum += found / rank
+    map100 = precision_sum / max(1, len(relevant))
+    return {
+        'recall@100': recall100,
+        'mrr@20': mrr20,
+        'ndcg@10': ndcg10,
+        'map@100': map100,
+    }
+
+
+def aggregate_metrics(rows: Sequence[dict[str, float]]) -> dict[str, float]:
+    if not rows:
+        return {
+            'recall@100': 0.0,
+            'mrr@20': 0.0,
+            'ndcg@10': 0.0,
+            'map@100': 0.0,
+        }
+    keys = rows[0].keys()
+    return {
+        key: sum(row[key] for row in rows) / len(rows)
+        for key in keys
+    }
+
+
+def build_runtime_tensors(
+    *,
+    documents: Sequence[DocumentRow],
+    queries: Sequence[QueryRow],
+    vocab: dict[str, int],
+    args: argparse.Namespace,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    doc_token_ids = torch.tensor(
+        [
+            encode_tokens(row.tokens, vocab=vocab, max_tokens=args.max_tokens)
+            for row in documents
+        ],
+        dtype=torch.long,
+    )
+    query_token_ids = torch.tensor(
+        [
+            encode_tokens(row.tokens, vocab=vocab, max_tokens=args.max_tokens)
+            for row in queries
+        ],
+        dtype=torch.long,
+    )
+    return doc_token_ids, query_token_ids
+
+
+def write_markdown_report(path: Path, payload: dict[str, Any]) -> None:
+    metrics = payload['metrics']
+    lines = [
+        '# SAE M70 End-To-End Deep Training Smoke Result',
+        '',
+        f"- `created_at`: `{payload['created_at']}`",
+        f"- `git_commit`: `{payload['git_commit']}`",
+        f"- `seed`: `{payload['config']['seed']}`",
+        f"- `device`: `{payload['device']}`",
+        '',
+        '## Scope',
+        '',
+        '| Item | Value |',
+        '| --- | ---: |',
+        f"| Datasets | {len(payload['datasets'])} |",
+        f"| Documents | {payload['counts']['documents']} |",
+        f"| Train queries | {payload['counts']['train_queries']} |",
+        f"| Eval queries | {payload['counts']['eval_queries']} |",
+        f"| Vocab | {payload['counts']['vocab']} |",
+        '',
+        '## Eval Metrics',
+        '',
+        '| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |',
+        '| --- | ---: | ---: | ---: | ---: |',
+    ]
+    for source in ['bm25', 'student']:
+        row = metrics[source]
+        lines.append(
+            f"| `{source}` | {row['recall@100']:.4f} | {row['mrr@20']:.4f} | "
+            f"{row['ndcg@10']:.4f} | {row['map@100']:.4f} |"
+        )
+    lines.extend(
+        [
+            '',
+            '## Training Loss',
+            '',
+            '| Epoch | Loss | Listwise | Pairwise | BM25 complement | Cost | BM25 scale | SAE scale |',
+            '| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+        ]
+    )
+    for row in payload['epoch_metrics']:
+        lines.append(
+            f"| {row['epoch']} | {row['loss']:.4f} | {row['list_loss']:.4f} | "
+            f"{row['pairwise_loss']:.4f} | {row['complement_loss']:.4f} | "
+            f"{row['cost_loss']:.4f} | {row['bm25_scale']:.4f} | "
+            f"{row['sae_scale']:.4f} |"
+        )
+    lines.extend(
+        [
+            '',
+            '## Interpretation',
+            '',
+            'This is a reproducibility smoke for the M70 objective, not a product',
+            'quality claim. It proves the new path can train from scratch using',
+            'text inputs, hard sparse atoms, dynamic BM25/SAE scales, and final',
+            'ranking supervision. The next step is to scale the same objective to',
+            'the full M70 source registry on Spark.',
+            '',
+        ]
+    )
+    path.write_text('\n'.join(lines), encoding='utf-8')
+
+
+def main() -> int:
+    args = parse_args()
+    started = time.perf_counter()
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    ensure_dir(args.output_dir)
+    documents: list[DocumentRow] = []
+    queries: list[QueryRow] = []
+    for dataset in args.datasets:
+        dataset_docs, dataset_queries = load_dataset_rows(
+            root=args.data_root,
+            dataset=dataset,
+            args=args,
+        )
+        documents.extend(dataset_docs)
+        queries.extend(dataset_queries)
+    if not documents or not queries:
+        raise ValueError('No documents or labeled queries were loaded.')
+    doc_global_by_id = {
+        (row.dataset, row.doc_id): index
+        for index, row in enumerate(documents)
+    }
+    doc_id_by_index = [row.doc_id for row in documents]
+    doc_dataset = [row.dataset for row in documents]
+    dataset_doc_indices: dict[str, list[int]] = defaultdict(list)
+    dataset_docs: dict[str, list[DocumentRow]] = defaultdict(list)
+    dataset_global_indices: dict[str, list[int]] = defaultdict(list)
+    for index, row in enumerate(documents):
+        dataset_doc_indices[row.dataset].append(index)
+        dataset_docs[row.dataset].append(row)
+        dataset_global_indices[row.dataset].append(index)
+    bm25_by_dataset = {
+        dataset: BM25Index(
+            documents=dataset_docs[dataset],
+            global_indices=dataset_global_indices[dataset],
+            k1=args.bm25_k1,
+            b=args.bm25_b,
+        )
+        for dataset in dataset_docs
+    }
+    vocab = build_vocab(
+        documents=documents,
+        queries=queries,
+        max_vocab=args.max_vocab,
+    )
+    doc_token_ids, query_token_ids = build_runtime_tensors(
+        documents=documents,
+        queries=queries,
+        vocab=vocab,
+        args=args,
+    )
+    train_queries = [row for row in queries if row.split == 'train']
+    examples = build_examples(
+        queries=train_queries,
+        doc_global_by_id=doc_global_by_id,
+        doc_id_by_index=doc_id_by_index,
+        bm25_by_dataset=bm25_by_dataset,
+        doc_dataset=doc_dataset,
+        args=args,
+    )
+    if not examples:
+        raise ValueError('No training examples were built.')
+    device = choose_device(args.device)
+    model = DeepTextAtomEncoder(
+        vocab_size=len(vocab),
+        token_dim=args.token_dim,
+        hidden_dim=args.hidden_dim,
+        latent_dims=args.latent_dims,
+        dropout=args.dropout,
+    ).to(device)
+    train_dataset = M70Dataset(
+        examples=examples,
+        query_token_ids=query_token_ids,
+        doc_token_ids=doc_token_ids,
+    )
+    loader = DataLoader(
+        train_dataset,
+        batch_size=args.batch_size,
+        shuffle=True,
+        num_workers=args.num_workers,
+    )
+    optimizer = torch.optim.AdamW(
+        model.parameters(),
+        lr=args.learning_rate,
+        weight_decay=args.weight_decay,
+    )
+    epoch_metrics = []
+    for epoch in range(1, args.epochs + 1):
+        row = train_epoch(
+            model=model,
+            loader=loader,
+            optimizer=optimizer,
+            device=device,
+            args=args,
+        )
+        row['epoch'] = epoch
+        epoch_metrics.append(row)
+        print(
+            f"epoch={epoch} loss={row['loss']:.4f} "
+            f"bm25_scale={row['bm25_scale']:.4f} "
+            f"sae_scale={row['sae_scale']:.4f}",
+            flush=True,
+        )
+    metrics = evaluate(
+        model=model,
+        queries=queries,
+        documents=documents,
+        query_token_ids=query_token_ids,
+        doc_token_ids=doc_token_ids,
+        bm25_by_dataset=bm25_by_dataset,
+        dataset_doc_indices=dataset_doc_indices,
+        doc_id_by_index=doc_id_by_index,
+        device=device,
+        args=args,
+    )
+    config = {
+        key: str(value) if isinstance(value, Path) else value
+        for key, value in vars(args).items()
+    }
+    payload = {
+        'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+        'elapsed_seconds': time.perf_counter() - started,
+        'git_commit': git_commit(),
+        'device': str(device),
+        'datasets': args.datasets,
+        'config': config,
+        'counts': {
+            'documents': len(documents),
+            'queries': len(queries),
+            'train_queries': sum(1 for row in queries if row.split == 'train'),
+            'eval_queries': sum(1 for row in queries if row.split == 'eval'),
+            'train_examples': len(examples),
+            'vocab': len(vocab),
+        },
+        'metrics': metrics,
+        'epoch_metrics': epoch_metrics,
+    }
+    write_json(args.output_dir / 'm70_e2e_deep_train.json', payload)
+    write_json(args.output_dir / 'vocab.json', vocab)
+    torch.save(
+        {
+            'model_state_dict': model.state_dict(),
+            'config': config,
+            'vocab_size': len(vocab),
+        },
+        args.output_dir / 'm70_e2e_deep_student.pt',
+    )
+    write_markdown_report(args.output_dir / 'm70_e2e_deep_train.md', payload)
+    print(json.dumps(payload['metrics'], indent=2, sort_keys=True), flush=True)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

@@ -2,8 +2,8 @@
 
 Date: 2026-05-21
 
-Status: planned. This is the next model-side line after the M60 scaled
-supervised stage failed to close the product blocker.
+Status: implementation started. This is the next model-side line after the
+M60 scaled supervised stage failed to close the product blocker.
 
 ## Summary
 
@@ -471,16 +471,20 @@ remaining physically efficient, that is stronger than matching teacher shape.
 
 ## Immediate Implementation Steps
 
-1. Freeze the current M60 commit/tag as the rollback milestone.
+1. Freeze the current M60 commit/tag as the rollback milestone. Done:
+   `milestone-m60-scaled-supervised`.
 2. Build `m70_source_registry_v2` with corpus, qrel, split, and leakage
-   metadata.
-3. Create data-prep jobs for large corpus text and supervised query sources.
-4. Build candidate caches for BM25, dense teacher, current SAE teacher, and
-   current model misses.
-5. Implement the M70 differentiable sparse retrieval trainer:
+   metadata. Initial version implemented in
+   `scripts/research_sae_m70_source_registry.py`.
+3. Implement the M70 differentiable sparse retrieval trainer:
    deep asymmetric encoder, straight-through top-k atom layer, final
-   BM25+SAE ranking loss, complementarity loss, and physical-cost loss.
-6. Run small correctness and leakage tests locally.
+   BM25+SAE ranking loss, complementarity loss, and physical-cost loss. Initial
+   local trainer implemented in `scripts/research_sae_m70_e2e_deep_train.py`.
+4. Run small correctness and leakage tests locally. Initial local smoke is
+   recorded in `sae-m70-end-to-end-deep-training-results-report.md`.
+5. Create data-prep jobs for large corpus text and supervised query sources.
+6. Build candidate caches for BM25, dense teacher, current SAE teacher, and
+   current model misses.
 7. Launch scaled M70B representation pretraining on Spark.
 8. Launch M70C supervised final-ranking training only after M70B passes the
    teacher-shape and fanout gates.
