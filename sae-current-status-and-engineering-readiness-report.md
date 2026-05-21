@@ -75,10 +75,12 @@ Allowed now:
   dense checkpoint on the M80-A0 candidate eval. Capacity helps: 8192/k256 is
   the current best shared hard-TopK result with sparse tax about
   `-0.0182/-0.0563/-0.0376`, but k256 is expensive and still fails top-rank
-  preservation. The next model step should be query/document asymmetric sparse
-  preservation or soft TopK training, not another shared hard-TopK scalar
-  sweep. It is still research; it does not authorize dense-removal product
-  claims.
+  preservation. A naive independently initialized query/document asymmetric SAE
+  was tested and parked because it breaks latent coordinate alignment and
+  worsens sparse tax. The next model step should be shared SAE plus
+  query-side adapter/gate, shared-initialized asymmetric training, or soft TopK
+  training, not another shared hard-TopK scalar sweep. It is still research; it
+  does not authorize dense-removal product claims.
 - M31: keep the joint final-ranking result as earlier positive training
   evidence. It confirms that final-ranking supervision plus BM25-preservation
   has signal, but the first pass still fails the no-collapse gate.

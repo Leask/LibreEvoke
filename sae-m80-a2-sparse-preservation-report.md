@@ -291,3 +291,56 @@ shared hard-TopK SAE. The useful options are:
 The immediate preferred direction is asymmetric query/document sparse
 preservation, because the current failures are strongest on query-side
 top-rank ordering rather than Recall@10 coverage.
+
+## Asymmetric Encoder Probe
+
+Run:
+
+```text
+m80-a2-asym-l4096-q128-d256-kl1-e15
+latent_dims = 4096
+active_query_dims = 128
+active_doc_dims = 256
+candidate_kl_weight = 1.0
+```
+
+Result:
+
+| Source | Recall@10 | MRR | NDCG@10 |
+| --- | ---: | ---: | ---: |
+| dense | 0.5844 | 0.8859 | 0.8357 |
+| sparse | 0.4961 | 0.6727 | 0.6511 |
+
+Sparse tax:
+
+| Metric | Sparse - dense |
+| --- | ---: |
+| Recall@10 | -0.0882 |
+| MRR | -0.2131 |
+| NDCG@10 | -0.1846 |
+
+Decision:
+
+```text
+naive asymmetric encoders are parked
+```
+
+This version starts query and document SAE encoders independently. That breaks
+latent coordinate alignment, and candidate KL alone is not enough to align the
+two spaces on the current M80-A0 V0 surface. If asymmetric sparse preservation
+is reopened, it should use shared initialization, tied decoder/atoms, or an
+explicit coordinate-alignment loss.
+
+## Revised Next Direction
+
+The best current A2 evidence is shared 8192/k256 hard TopK. It nearly closes
+Recall@10 but still loses too much MRR/NDCG and uses a large active budget.
+
+The next implementation should therefore be one of:
+
+- shared encoder plus query-side adapter/gate, initialized from the shared SAE
+  rather than independently random query/doc encoders;
+- soft or straight-through TopK training with hard TopK export;
+- explicit score/rank calibration loss over the top few positions.
+
+Do not continue naive asymmetric training without an alignment mechanism.

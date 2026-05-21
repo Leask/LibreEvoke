@@ -338,8 +338,13 @@ Implementation status:
 - Follow-up A2 diagnostics show 8192/k256 is the current best shared hard-TopK
   result, with sparse tax about `-0.0182/-0.0563/-0.0376` for
   Recall@10/MRR/NDCG@10. This is useful but not promotable, and k256 is too
-  expensive as a default. The next preferred direction is query/document
-  asymmetric sparse preservation before more capacity sweeps.
+  expensive as a default.
+- A naive independently initialized query/document asymmetric SAE is now parked:
+  it breaks latent coordinate alignment and worsens sparse tax. If asymmetric
+  sparse preservation is reopened, it needs shared initialization, tied atoms,
+  or an explicit coordinate-alignment loss.
+- The next preferred direction is shared SAE plus query-side adapter/gate or
+  soft/straight-through TopK training before more capacity sweeps.
 - The detailed A2 report is `sae-m80-a2-sparse-preservation-report.md`.
 
 ### M80-A3: Joint Training Control
