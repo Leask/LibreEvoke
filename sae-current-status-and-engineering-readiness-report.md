@@ -246,7 +246,17 @@ Allowed now:
   but those extra hits appear in only 474/1,750 queries. M74 therefore promotes
   candidate-source utility diagnostics and rejects hard filtering. The next
   route should keep all queries and use source-utility weighting or stratified
-  sampling.
+  sampling. M75 implements per-candidate source-utility weighting. Local smoke
+  confirms the signal: `source_utility_weight=1.0` improves Recall@100 to
+  `0.5512` versus the M74 no-curriculum `0.5410`, but MRR/NDCG drop. The M39
+  medium Spark run is weaker but directionally useful: it improves slightly
+  over the M73 family baseline rerun (`0.6649/0.6693/0.5858/0.4950`), while
+  still losing Recall@100 versus BM25 `0.6661`. The weighted-positive signal is
+  too diluted at candidate granularity: 5,432 weighted positives inside the
+  candidate tensors produce mean utility weight only `1.0169`. M75 promotes the
+  reusable utility-weight machinery, but not per-candidate weighting as the
+  mainline. The next route should be query-level source-utility sampling or a
+  candidate-budget target.
 
 Not allowed yet:
 
@@ -323,6 +333,7 @@ sae-m71-semantic-neighborhood-results-report.md
 sae-m72-teacher-residual-results-report.md
 sae-m73-query-family-diagnostics-results-report.md
 sae-m74-candidate-source-curriculum-results-report.md
+sae-m75-source-utility-weighted-training-results-report.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
