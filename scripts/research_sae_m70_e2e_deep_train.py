@@ -512,10 +512,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--teacher-residual-min-target', type=float, default=0.10)
     parser.add_argument('--dense-soft-label-weight', type=float, default=0.35)
     parser.add_argument('--sae-soft-label-weight', type=float, default=0.45)
+    parser.add_argument(
+        '--candidate-curriculum',
+        choices=['none', 'teacher_extra_positive'],
+        default='none',
+    )
+    parser.add_argument(
+        '--candidate-curriculum-min-extra-positives',
+        type=int,
+        default=1,
+    )
     parser.add_argument('--complementarity-weight', type=float, default=0.30)
     parser.add_argument('--cost-weight', type=float, default=0.005)
     parser.add_argument('--device', default='auto')
     parser.add_argument('--num-workers', type=int, default=0)
+    parser.add_argument('--diagnostics-only', action='store_true')
     return parser.parse_args()
 
 
@@ -730,6 +741,90 @@ def bm25_concentration(scores: Sequence[float]) -> float:
     return positives[0] / max(1.0e-6, sum(positives[:10]))
 
 
+def accumulate_source_utility(
+    bucket: Counter[str],
+    *,
+    qrel_set: set[int],
+    bm25_set: set[int],
+    dense_set: set[int],
+    sae_set: set[int],
+) -> None:
+    teacher_union = dense_set | sae_set
+    union = bm25_set | teacher_union
+    sources = {
+        'bm25': bm25_set,
+        'dense_teacher': dense_set,
+        'sae_teacher': sae_set,
+        'teacher_union': teacher_union,
+        'candidate_union': union,
+    }
+    bucket['queries'] += 1
+    bucket['qrel_total'] += len(qrel_set)
+    for source, doc_set in sources.items():
+        hits = doc_set & qrel_set
+        extra_hits = hits - bm25_set
+        bucket[f'{source}_candidates'] += len(doc_set)
+        bucket[f'{source}_qrel_hits'] += len(hits)
+        bucket[f'{source}_extra_hits_over_bm25'] += len(extra_hits)
+        if hits:
+            bucket[f'{source}_queries_with_qrel_hit'] += 1
+        if extra_hits:
+            bucket[f'{source}_queries_with_extra_hit'] += 1
+
+
+def source_utility_summary(bucket: Counter[str]) -> dict[str, Any]:
+    queries = int(bucket.get('queries', 0))
+    qrel_total = int(bucket.get('qrel_total', 0))
+    summary: dict[str, Any] = {
+        'queries': queries,
+        'qrel_total': qrel_total,
+        'sources': {},
+    }
+    for source in [
+        'bm25',
+        'dense_teacher',
+        'sae_teacher',
+        'teacher_union',
+        'candidate_union',
+    ]:
+        qrel_hits = int(bucket.get(f'{source}_qrel_hits', 0))
+        extra_hits = int(bucket.get(f'{source}_extra_hits_over_bm25', 0))
+        summary['sources'][source] = {
+            'candidate_mean': (
+                float(bucket.get(f'{source}_candidates', 0)) / queries
+                if queries
+                else 0.0
+            ),
+            'qrel_hits': qrel_hits,
+            'qrel_recall': qrel_hits / qrel_total if qrel_total else 0.0,
+            'extra_hits_over_bm25': extra_hits,
+            'extra_recall_over_bm25': (
+                extra_hits / qrel_total if qrel_total else 0.0
+            ),
+            'queries_with_qrel_hit': int(
+                bucket.get(f'{source}_queries_with_qrel_hit', 0),
+            ),
+            'queries_with_extra_hit': int(
+                bucket.get(f'{source}_queries_with_extra_hit', 0),
+            ),
+        }
+    return summary
+
+
+def source_utility_payload(
+    *,
+    global_bucket: Counter[str],
+    family_buckets: dict[str, Counter[str]],
+) -> dict[str, Any]:
+    return {
+        'global': source_utility_summary(global_bucket),
+        'families': {
+            family: source_utility_summary(bucket)
+            for family, bucket in sorted(family_buckets.items())
+        },
+    }
+
+
 def build_examples(
     *,
     queries: Sequence[QueryRow],
@@ -744,6 +839,9 @@ def build_examples(
     examples: list[CandidateExample] = []
     source_counter: Counter[str] = Counter()
     positive_counter: Counter[str] = Counter()
+    curriculum_counter: Counter[str] = Counter()
+    source_utility: Counter[str] = Counter()
+    family_source_utility: dict[str, Counter[str]] = defaultdict(Counter)
     candidate_counts = []
     all_docs_by_dataset: dict[str, list[int]] = defaultdict(list)
     for index, dataset in enumerate(doc_dataset):
@@ -763,11 +861,15 @@ def build_examples(
         bm25_scores: dict[int, float] = {}
         dense_scores: dict[int, float] = {}
         teacher_scores: dict[int, float] = {}
+        bm25_set: set[int] = {doc_index for doc_index, _ in bm25_top}
+        dense_set: set[int] = set()
+        sae_set: set[int] = set()
         qrel_doc_indices = []
         for doc_id in query.qrels:
             doc_index = doc_global_by_id.get((query.dataset, doc_id))
             if doc_index is not None:
                 qrel_doc_indices.append(doc_index)
+        qrel_set = set(qrel_doc_indices)
         for doc_index in qrel_doc_indices:
             selected.append(doc_index)
             source_counter['qrel_positive'] += 1
@@ -780,6 +882,7 @@ def build_examples(
             top_k=args.dense_candidate_k,
         ):
             selected.append(doc_index)
+            dense_set.add(doc_index)
             dense_scores[doc_index] = max(dense_scores.get(doc_index, 0.0), score)
             source_counter['dense_teacher'] += 1
         for doc_index, score in teacher_by_dataset[query.dataset].top_global_indices(
@@ -787,8 +890,35 @@ def build_examples(
             top_k=args.teacher_candidate_k,
         ):
             selected.append(doc_index)
+            sae_set.add(doc_index)
             teacher_scores[doc_index] = max(teacher_scores.get(doc_index, 0.0), score)
             source_counter['sae_teacher'] += 1
+        raw_bm25_top_scores = [score for _, score in bm25_top]
+        accumulate_source_utility(
+            source_utility,
+            qrel_set=qrel_set,
+            bm25_set=bm25_set,
+            dense_set=dense_set,
+            sae_set=sae_set,
+        )
+        for family in query_families(
+            query=query,
+            bm25_scores=raw_bm25_top_scores,
+        ):
+            accumulate_source_utility(
+                family_source_utility[family],
+                qrel_set=qrel_set,
+                bm25_set=bm25_set,
+                dense_set=dense_set,
+                sae_set=sae_set,
+            )
+        teacher_extra_hits = len(((dense_set | sae_set) - bm25_set) & qrel_set)
+        curriculum_counter['queries_considered'] += 1
+        if args.candidate_curriculum == 'teacher_extra_positive':
+            if teacher_extra_hits < args.candidate_curriculum_min_extra_positives:
+                curriculum_counter['queries_skipped'] += 1
+                continue
+            curriculum_counter['queries_kept_teacher_extra_positive'] += 1
         selected = stable_unique(selected)
         filler_pool = all_docs_by_dataset[query.dataset]
         candidate_limit = max(args.max_candidates, len(qrel_doc_indices))
@@ -827,7 +957,9 @@ def build_examples(
             )
         ]
         if max(labels, default=0.0) <= 0.0:
+            curriculum_counter['queries_skipped_without_positive_label'] += 1
             continue
+        curriculum_counter['queries_kept'] += 1
         positive_counter['qrel_total'] += len(qrel_doc_indices)
         positive_counter['qrel_in_pool'] += sum(1 for value in labels if value > 0.0)
         candidate_counts.append(len(selected))
@@ -857,6 +989,11 @@ def build_examples(
             else 0.0
         ),
         'candidate_source_additions': dict(source_counter),
+        'candidate_source_utility': source_utility_payload(
+            global_bucket=source_utility,
+            family_buckets=family_source_utility,
+        ),
+        'candidate_curriculum': dict(curriculum_counter),
         'qrel_positive_total': int(positive_counter['qrel_total']),
         'qrel_positive_in_pool': int(positive_counter['qrel_in_pool']),
     }
@@ -1534,6 +1671,59 @@ def write_markdown_report(path: Path, payload: dict[str, Any]) -> None:
         payload['candidate_diagnostics']['candidate_source_additions'].items(),
     ):
         lines.append(f'| `{source}` | {count} |')
+    curriculum = payload['candidate_diagnostics'].get('candidate_curriculum', {})
+    if curriculum:
+        lines.extend(
+            [
+                '',
+                '## Candidate Curriculum',
+                '',
+                '| Item | Count |',
+                '| --- | ---: |',
+            ]
+        )
+        for key, value in sorted(curriculum.items()):
+            lines.append(f'| `{key}` | {value} |')
+    utility = payload['candidate_diagnostics'].get('candidate_source_utility')
+    if utility:
+        lines.extend(
+            [
+                '',
+                '## Candidate Source Utility',
+                '',
+                '| Source | Candidate mean | Qrel hits | Qrel recall | '
+                'Extra hits over BM25 | Extra recall | Queries with extra hit |',
+                '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+            ]
+        )
+        for source, row in sorted(utility['global']['sources'].items()):
+            lines.append(
+                f"| `{source}` | {row['candidate_mean']:.2f} | "
+                f"{row['qrel_hits']} | {row['qrel_recall']:.4f} | "
+                f"{row['extra_hits_over_bm25']} | "
+                f"{row['extra_recall_over_bm25']:.4f} | "
+                f"{row['queries_with_extra_hit']} |"
+            )
+        if utility.get('families'):
+            lines.extend(
+                [
+                    '',
+                    '## Teacher Utility By Query Family',
+                    '',
+                    '| Family | Queries | Qrel total | Teacher qrel recall | '
+                    'Teacher extra recall | Queries with teacher extra hit |',
+                    '| --- | ---: | ---: | ---: | ---: | ---: |',
+                ]
+            )
+            for family, family_payload in sorted(utility['families'].items()):
+                teacher_row = family_payload['sources']['teacher_union']
+                lines.append(
+                    f"| `{family}` | {family_payload['queries']} | "
+                    f"{family_payload['qrel_total']} | "
+                    f"{teacher_row['qrel_recall']:.4f} | "
+                    f"{teacher_row['extra_recall_over_bm25']:.4f} | "
+                    f"{teacher_row['queries_with_extra_hit']} |"
+                )
     lines.extend(
         [
             '',
@@ -1569,6 +1759,75 @@ def write_markdown_report(path: Path, payload: dict[str, Any]) -> None:
             '',
         ]
     )
+    path.write_text('\n'.join(lines), encoding='utf-8')
+
+
+def write_candidate_diagnostics_report(path: Path, payload: dict[str, Any]) -> None:
+    diagnostics = payload['candidate_diagnostics']
+    lines = [
+        '# SAE M74 Candidate Source Diagnostics',
+        '',
+        f"- `created_at`: `{payload['created_at']}`",
+        f"- `git_commit`: `{payload['git_commit']}`",
+        f"- `seed`: `{payload['config']['seed']}`",
+        '',
+        '## Scope',
+        '',
+        '| Item | Value |',
+        '| --- | ---: |',
+        f"| Datasets | {len(payload['datasets'])} |",
+        f"| Documents | {payload['counts']['documents']} |",
+        f"| Train queries | {payload['counts']['train_queries']} |",
+        f"| Train examples | {payload['counts']['train_examples']} |",
+        f"| Candidate count mean | {diagnostics['candidate_count_mean']:.2f} |",
+        f"| Qrel positives in pool | {diagnostics['qrel_positive_in_pool']} / "
+        f"{diagnostics['qrel_positive_total']} |",
+        '',
+        '## Candidate Curriculum',
+        '',
+        '| Item | Count |',
+        '| --- | ---: |',
+    ]
+    for key, value in sorted(diagnostics.get('candidate_curriculum', {}).items()):
+        lines.append(f'| `{key}` | {value} |')
+    lines.extend(
+        [
+            '',
+            '## Candidate Source Utility',
+            '',
+            '| Source | Candidate mean | Qrel hits | Qrel recall | '
+            'Extra hits over BM25 | Extra recall | Queries with extra hit |',
+            '| --- | ---: | ---: | ---: | ---: | ---: | ---: |',
+        ]
+    )
+    utility = diagnostics['candidate_source_utility']
+    for source, row in sorted(utility['global']['sources'].items()):
+        lines.append(
+            f"| `{source}` | {row['candidate_mean']:.2f} | "
+            f"{row['qrel_hits']} | {row['qrel_recall']:.4f} | "
+            f"{row['extra_hits_over_bm25']} | "
+            f"{row['extra_recall_over_bm25']:.4f} | "
+            f"{row['queries_with_extra_hit']} |"
+        )
+    lines.extend(
+        [
+            '',
+            '## Teacher Utility By Query Family',
+            '',
+            '| Family | Queries | Qrel total | Teacher qrel recall | '
+            'Teacher extra recall | Queries with teacher extra hit |',
+            '| --- | ---: | ---: | ---: | ---: | ---: |',
+        ]
+    )
+    for family, family_payload in sorted(utility.get('families', {}).items()):
+        teacher_row = family_payload['sources']['teacher_union']
+        lines.append(
+            f"| `{family}` | {family_payload['queries']} | "
+            f"{family_payload['qrel_total']} | "
+            f"{teacher_row['qrel_recall']:.4f} | "
+            f"{teacher_row['extra_recall_over_bm25']:.4f} | "
+            f"{teacher_row['queries_with_extra_hit']} |"
+        )
     path.write_text('\n'.join(lines), encoding='utf-8')
 
 
@@ -1656,6 +1915,37 @@ def main() -> int:
     examples = build_result.examples
     if not examples:
         raise ValueError('No training examples were built.')
+    config = {
+        key: str(value) if isinstance(value, Path) else value
+        for key, value in vars(args).items()
+    }
+    if args.diagnostics_only:
+        payload = {
+            'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+            'elapsed_seconds': time.perf_counter() - started,
+            'git_commit': git_commit(),
+            'datasets': args.datasets,
+            'config': config,
+            'counts': {
+                'documents': len(documents),
+                'queries': len(queries),
+                'train_queries': sum(1 for row in queries if row.split == 'train'),
+                'eval_queries': sum(1 for row in queries if row.split == 'eval'),
+                'train_examples': len(examples),
+                'vocab': len(vocab),
+            },
+            'candidate_diagnostics': build_result.diagnostics,
+        }
+        write_json(args.output_dir / 'm74_candidate_source_diagnostics.json', payload)
+        write_candidate_diagnostics_report(
+            args.output_dir / 'm74_candidate_source_diagnostics.md',
+            payload,
+        )
+        print(
+            json.dumps(payload['candidate_diagnostics'], indent=2, sort_keys=True),
+            flush=True,
+        )
+        return 0
     device = choose_device(args.device)
     model = DeepTextAtomEncoder(
         vocab_size=len(vocab),
@@ -1728,10 +2018,6 @@ def main() -> int:
         device=device,
         args=args,
     )
-    config = {
-        key: str(value) if isinstance(value, Path) else value
-        for key, value in vars(args).items()
-    }
     payload = {
         'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'elapsed_seconds': time.perf_counter() - started,

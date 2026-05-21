@@ -236,7 +236,17 @@ Allowed now:
   on medium. M73 promotes the diagnostics and reporting path, not residual
   family-gated training. The next direction is candidate-source utility and
   curriculum: use dense/SAE teacher signal to choose better training examples
-  and hard candidates, not to rewrite every query's ranking target.
+  and hard candidates, not to rewrite every query's ranking target. M74
+  implements that diagnostic route. On local `scifact+nfcorpus`, teacher_union
+  recovers 157 qrel positives missed by BM25 top-60, but hard
+  `teacher_extra_positive` filtering keeps only 43/112 training examples and
+  falls back to Recall@100 `0.5280`, worse than the no-curriculum coverage
+  smoke `0.5410`. On the M39 medium train surface, teacher_union recovers
+  6,125 qrel positives missed by BM25 top-128, adding extra recall `0.2162`,
+  but those extra hits appear in only 474/1,750 queries. M74 therefore promotes
+  candidate-source utility diagnostics and rejects hard filtering. The next
+  route should keep all queries and use source-utility weighting or stratified
+  sampling.
 
 Not allowed yet:
 
@@ -312,6 +322,7 @@ sae-m70-end-to-end-deep-training-results-report.md
 sae-m71-semantic-neighborhood-results-report.md
 sae-m72-teacher-residual-results-report.md
 sae-m73-query-family-diagnostics-results-report.md
+sae-m74-candidate-source-curriculum-results-report.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
