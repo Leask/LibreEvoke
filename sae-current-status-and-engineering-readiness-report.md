@@ -225,7 +225,18 @@ Allowed now:
   `0.6644`, and residual `0.02` reaches only `0.6649`, both below the M70
   coverage baseline `0.6662`. M72 therefore closes as another useful negative:
   teacher residuals need query-family routing/curriculum, not another
-  single-stage residual weight sweep.
+  single-stage residual weight sweep. M73 added query-family diagnostics
+  (`short_keyword`, `long_query`, `broad_many_positive`, `lexical_heavy`,
+  `semantic_heavy`) and tested `semantic_or_broad` residual gating. Locally it
+  works on `scifact+nfcorpus`: Recall@100 `0.5311`, MRR@20 `0.6085`,
+  NDCG@10 `0.4724`, MAP@100 `0.3544`, all above BM25. Spark medium diagnostics
+  reject it as a training gate: aggregate Recall@100 falls to `0.6646` versus
+  BM25 `0.6661`, with NDCG/MAP only slightly higher. Family metrics show
+  long/lexical queries unchanged, but short/semantic/broad recall still drops
+  on medium. M73 promotes the diagnostics and reporting path, not residual
+  family-gated training. The next direction is candidate-source utility and
+  curriculum: use dense/SAE teacher signal to choose better training examples
+  and hard candidates, not to rewrite every query's ranking target.
 
 Not allowed yet:
 
@@ -298,6 +309,9 @@ sae-m60-scaled-supervised-stage-b-plan.md
 sae-m60-scaled-supervised-stage-b-results-report.md
 sae-m70-end-to-end-deep-text-to-sae-plan.md
 sae-m70-end-to-end-deep-training-results-report.md
+sae-m71-semantic-neighborhood-results-report.md
+sae-m72-teacher-residual-results-report.md
+sae-m73-query-family-diagnostics-results-report.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research

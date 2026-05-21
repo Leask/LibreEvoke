@@ -506,7 +506,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--teacher-residual-weight', type=float, default=0.0)
     parser.add_argument(
         '--teacher-residual-gate',
-        choices=['none', 'low_bm25'],
+        choices=['none', 'low_bm25', 'low_bm25_or_broad', 'semantic_or_broad'],
         default='low_bm25',
     )
     parser.add_argument('--teacher-residual-min-target', type=float, default=0.10)
@@ -895,6 +895,15 @@ def teacher_residual_gate(
     if mode == 'low_bm25':
         concentration = features[:, 1]
         return (1.0 - concentration).clamp(min=0.0, max=1.0)
+    if mode == 'low_bm25_or_broad':
+        concentration = features[:, 1]
+        broadness = features[:, 3].clamp(min=0.0, max=1.0)
+        return torch.maximum((1.0 - concentration).clamp(min=0.0), broadness)
+    if mode == 'semantic_or_broad':
+        concentration = features[:, 1]
+        broadness = features[:, 3].clamp(min=0.0, max=1.0)
+        semantic = (concentration <= 0.15).to(features.dtype)
+        return torch.maximum(semantic, broadness)
     raise ValueError(f'Unsupported teacher residual gate: {mode}')
 
 
@@ -1282,6 +1291,8 @@ def evaluate(
     ).to(device)
     rows = []
     bm25_rows = []
+    family_rows: dict[str, list[dict[str, float]]] = defaultdict(list)
+    family_bm25_rows: dict[str, list[dict[str, float]]] = defaultdict(list)
     eval_queries = [row for row in queries if row.split == 'eval']
     query_index = {id(row): index for index, row in enumerate(queries)}
     for query in eval_queries:
@@ -1319,25 +1330,63 @@ def evaluate(
         final_scores = bm25_scale.item() * bm25_scores + sae_scale.item() * sae_scores
         final_order = torch.argsort(final_scores, descending=True).detach().cpu().tolist()
         bm25_order = np.argsort(-local_scores).tolist()
-        rows.append(
-            metric_row(
-                order=[doc_id_by_index[global_indices[index]] for index in final_order],
-                qrels=query.qrels,
-                top_k=args.eval_top_k,
-            )
+        student_row = metric_row(
+            order=[doc_id_by_index[global_indices[index]] for index in final_order],
+            qrels=query.qrels,
+            top_k=args.eval_top_k,
         )
-        bm25_rows.append(
-            metric_row(
-                order=[doc_id_by_index[global_indices[index]] for index in bm25_order],
-                qrels=query.qrels,
-                top_k=args.eval_top_k,
-            )
+        bm25_row = metric_row(
+            order=[doc_id_by_index[global_indices[index]] for index in bm25_order],
+            qrels=query.qrels,
+            top_k=args.eval_top_k,
         )
+        rows.append(student_row)
+        bm25_rows.append(bm25_row)
+        for family in query_families(
+            query=query,
+            bm25_scores=[float(value) for value in local_scores],
+        ):
+            family_rows[family].append(student_row)
+            family_bm25_rows[family].append(bm25_row)
     return {
         'student': aggregate_metrics(rows),
         'bm25': aggregate_metrics(bm25_rows),
         'query_count': len(rows),
+        'families': {
+            family: {
+                'student': aggregate_metrics(family_rows[family]),
+                'bm25': aggregate_metrics(family_bm25_rows[family]),
+                'query_count': len(family_rows[family]),
+            }
+            for family in sorted(family_rows)
+        },
     }
+
+
+def query_families(
+    *,
+    query: QueryRow,
+    bm25_scores: Sequence[float],
+) -> list[str]:
+    token_count = len(query.tokens)
+    relevant_count = sum(1 for value in query.qrels.values() if value > 0.0)
+    concentration = bm25_concentration(bm25_scores)
+    positive_rate = (
+        sum(1 for value in bm25_scores if value > 0.0)
+        / max(1, len(bm25_scores))
+    )
+    families = ['all']
+    if token_count <= 4:
+        families.append('short_keyword')
+    if token_count >= 12:
+        families.append('long_query')
+    if relevant_count >= 32:
+        families.append('broad_many_positive')
+    if concentration >= 0.35 and positive_rate >= 0.01:
+        families.append('lexical_heavy')
+    if concentration <= 0.15 or positive_rate <= 0.01:
+        families.append('semantic_heavy')
+    return families
 
 
 def metric_row(
@@ -1453,6 +1502,25 @@ def write_markdown_report(path: Path, payload: dict[str, Any]) -> None:
             f"| `{source}` | {row['recall@100']:.4f} | {row['mrr@20']:.4f} | "
             f"{row['ndcg@10']:.4f} | {row['map@100']:.4f} |"
         )
+    if metrics.get('families'):
+        lines.extend(
+            [
+                '',
+                '## Query Family Metrics',
+                '',
+                '| Family | Queries | Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |',
+                '| --- | ---: | --- | ---: | ---: | ---: | ---: |',
+            ]
+        )
+        for family, family_payload in sorted(metrics['families'].items()):
+            for source in ['bm25', 'student']:
+                row = family_payload[source]
+                lines.append(
+                    f"| `{family}` | {family_payload['query_count']} | "
+                    f"`{source}` | {row['recall@100']:.4f} | "
+                    f"{row['mrr@20']:.4f} | {row['ndcg@10']:.4f} | "
+                    f"{row['map@100']:.4f} |"
+                )
     lines.extend(
         [
             '',
