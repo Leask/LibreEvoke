@@ -180,7 +180,13 @@ Allowed now:
   started: the M70 source registry v2 reports zero current train/eval query-id
   overlaps, and the first from-scratch local smoke proves the new text ->
   sparse atoms -> dynamic BM25+SAE ranking path is executable. The smoke is not
-  a quality claim; it is a reproducibility gate before scaling.
+  a quality claim; it is a reproducibility gate before scaling. The first
+  Spark M39 broad from-zero run also completed: 64816 documents, 1453 train
+  queries, 594 eval queries, 1024 latent dims, 8 epochs on CUDA. It is stable
+  but not promoted: student Recall@100 `0.6477` is slightly below BM25
+  `0.6484`, while MRR/MAP are near-ties. The result confirms the objective
+  scales, but it is currently too conservative and collapses toward
+  BM25-preserving low-SAE-scale behavior.
 
 Not allowed yet:
 

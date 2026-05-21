@@ -115,12 +115,73 @@ Interpretation:
   That is acceptable for a first smoke because the objective is now wired end
   to end and can be scaled.
 
+## Spark M39 Broad From-Zero Run
+
+After the local smoke, the same trainer was synced to Spark and run inside the
+NVIDIA PyTorch container:
+
+```text
+host = huoju@100.123.2.95
+tmux = m70_e2e_m39
+image = leask/psql-bm25s-sae:pytorch26.03-aim
+output = /home/huoju/leask/runs/m70-e2e-m39-broad-fromzero-e8
+log = /home/huoju/leask/logs/m70-e2e-m39-broad-fromzero-e8.log
+```
+
+Configuration:
+
+| Item | Value |
+| --- | ---: |
+| Datasets | 9 |
+| Documents | 64816 |
+| Train queries | 1453 |
+| Eval queries | 594 |
+| Latent dims | 1024 |
+| Query active dims | 24 |
+| Doc active dims | 48 |
+| Epochs | 8 |
+| Device | `cuda` |
+| Elapsed | 52.39 seconds |
+
+Metrics:
+
+| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `bm25` | 0.6484 | 0.6600 | 0.5654 | 0.4751 |
+| `student` | 0.6477 | 0.6607 | 0.5653 | 0.4751 |
+
+Training loss:
+
+| Epoch | Loss | Listwise | Pairwise | BM25 complement | BM25 scale | SAE scale |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 4.9239 | 4.4123 | 0.8415 | 0.0329 | 0.8920 | 0.1970 |
+| 2 | 4.7083 | 4.2116 | 0.8204 | 0.0216 | 0.9749 | 0.1248 |
+| 3 | 4.5355 | 4.0523 | 0.7983 | 0.0208 | 1.0307 | 0.1225 |
+| 4 | 4.3931 | 3.9216 | 0.7794 | 0.0188 | 1.0629 | 0.1112 |
+| 5 | 4.3468 | 3.8806 | 0.7713 | 0.0169 | 1.1008 | 0.1014 |
+| 6 | 4.3198 | 3.8563 | 0.7670 | 0.0164 | 1.1281 | 0.0986 |
+| 7 | 4.1654 | 3.7137 | 0.7475 | 0.0157 | 1.0961 | 0.0942 |
+| 8 | 4.1347 | 3.6874 | 0.7407 | 0.0141 | 1.1326 | 0.0837 |
+
+Interpretation:
+
+- The scaled run is stable and reproducible, but not yet useful as a promoted
+  model.
+- Loss decreases cleanly, but the learned model converges to a conservative
+  BM25-dominant regime. SAE scale falls from `0.1970` to `0.0837`.
+- This confirms the trainer can scale, but the first objective is too cautious:
+  complementarity/cost pressure prevents SAE from learning enough semantic
+  residual signal.
+- The next M70 iteration should strengthen positive semantic coverage before
+  adding more epochs: add teacher/dense near-miss candidates, qrel-positive
+  coverage loss, and separate representation pretraining before final ranking.
+
 ## Current Engineering Meaning
 
 The M70 base is ready for the next step: large source materialization and Spark
 training. The immediate blocker is no longer "can we express the objective?"
-but "can the objective improve quality at full data scale without exploding
-SAE postings?"
+but "how do we stop the objective from collapsing into BM25-preserving
+conservatism while still controlling SAE postings?"
 
 Next run should not be another tiny local smoke. It should use the source
 registry to build a larger Spark train/eval artifact and then run:

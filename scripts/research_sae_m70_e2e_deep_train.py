@@ -344,6 +344,9 @@ def stable_fraction(*, seed: int, value: str) -> float:
 
 
 def git_commit() -> str:
+    env_value = os.environ.get('M70_GIT_COMMIT', '').strip()
+    if env_value:
+        return env_value
     try:
         return subprocess.check_output(
             ['git', 'rev-parse', 'HEAD'],
