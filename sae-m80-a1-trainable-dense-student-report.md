@@ -38,6 +38,10 @@ It supports:
 - batched candidate rows with variable candidate counts;
 - multi-positive candidate CE and dense-teacher KL;
 - source-family metrics for collapse/overfit diagnosis.
+- `--no-save-checkpoint` for load/smoke runs that should not materialize a
+  full 1GB+ model state.
+- chunked text encoding via `--encode-batch-size`, which is required because
+  each candidate row can contain up to 64 documents.
 
 ## Why The Snowflake Override Matters
 
@@ -78,7 +82,8 @@ PYTHONPATH=scripts python3 scripts/research_sae_m80_trainable_dense_student.py \
   --batch-rows 1 \
   --max-train-rows 4 \
   --max-eval-rows 4 \
-  --device cpu
+  --device cpu \
+  --no-save-checkpoint
 ```
 
 Result:
@@ -108,7 +113,8 @@ PYTHONPATH=scripts python3 scripts/research_sae_m80_trainable_dense_student.py \
   --batch-rows 1 \
   --max-train-rows 1 \
   --max-eval-rows 1 \
-  --device cpu
+  --device cpu \
+  --no-save-checkpoint
 ```
 
 Result:

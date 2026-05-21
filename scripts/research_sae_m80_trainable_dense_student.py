@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import time
 from contextlib import nullcontext
 from collections import defaultdict
@@ -110,6 +111,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--student-temperature', type=float, default=0.05)
     parser.add_argument('--teacher-temperature', type=float, default=0.05)
     parser.add_argument('--eval-every-epoch', action='store_true', default=True)
+    parser.add_argument('--no-eval-every-epoch', action='store_false', dest='eval_every_epoch')
     parser.add_argument('--seed', type=int, default=80)
     parser.add_argument('--device', default='auto')
     parser.add_argument('--amp', choices=['none', 'bf16', 'fp16'], default='none')
@@ -117,6 +119,11 @@ def parse_args() -> argparse.Namespace:
         '--save-sentence-transformer',
         action='store_true',
         help='Save the underlying SentenceTransformer directory.',
+    )
+    parser.add_argument(
+        '--save-checkpoint',
+        action=argparse.BooleanOptionalAction,
+        default=True,
     )
     return parser.parse_args()
 
@@ -305,8 +312,12 @@ class SentenceTransformerDenseStudent(nn.Module):
         attn_implementation: str,
         disable_memory_efficient_attention: bool,
         disable_unpad_inputs: bool,
+        encode_batch_size: int,
     ) -> None:
         super().__init__()
+        if encode_batch_size <= 0:
+            raise ValueError('encode_batch_size must be positive')
+        self.encode_batch_size = encode_batch_size
         try:
             from sentence_transformers import SentenceTransformer
         except ImportError as exc:
@@ -363,11 +374,8 @@ class SentenceTransformerDenseStudent(nn.Module):
     def device(self) -> torch.device:
         return next(self.parameters()).device
 
-    def forward(self, texts: Sequence[str]) -> torch.Tensor:
-        texts = list(texts)
-        if not texts:
-            return torch.empty(0, self.output_dim, device=self.device)
-        features = self.model.tokenize(texts)
+    def encode_chunk(self, texts: Sequence[str]) -> torch.Tensor:
+        features = self.model.tokenize(list(texts))
         features = move_features_to_device(features, self.device)
         output = self.model(features)
         embeddings = (
@@ -375,7 +383,19 @@ class SentenceTransformerDenseStudent(nn.Module):
             if isinstance(output, dict)
             else output
         )
-        embeddings = embeddings.float()
+        return embeddings.float()
+
+    def forward(self, texts: Sequence[str]) -> torch.Tensor:
+        texts = list(texts)
+        if not texts:
+            return torch.empty(0, self.output_dim, device=self.device)
+        embeddings = torch.cat(
+            [
+                self.encode_chunk(texts[start:start + self.encode_batch_size])
+                for start in range(0, len(texts), self.encode_batch_size)
+            ],
+            dim=0,
+        )
         if self.projection_mode == 'truncate':
             projected = embeddings[:, : self.output_dim]
         else:
@@ -810,6 +830,10 @@ def render_report(path: Path, payload: dict[str, Any]) -> None:
     path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
+def write_progress(output_dir: Path, payload: dict[str, Any]) -> None:
+    write_json(output_dir / 'progress.json', payload)
+
+
 def main() -> int:
     args = parse_args()
     torch.manual_seed(args.seed)
@@ -844,6 +868,7 @@ def main() -> int:
             args.disable_memory_efficient_attention
         ),
         disable_unpad_inputs=args.disable_unpad_inputs,
+        encode_batch_size=args.encode_batch_size,
     ).to(device)
     groups = parameter_groups(
         model,
@@ -856,10 +881,24 @@ def main() -> int:
     optimizer = torch.optim.AdamW(groups)
 
     history: list[dict[str, float]] = []
+    progress_payload: dict[str, Any] = {
+        'created_at': time.strftime('%Y-%m-%d %H:%M:%S'),
+        'status': 'running',
+        'corpus_dir': str(args.corpus_dir),
+        'output_dir': str(args.output_dir),
+        'device': str(device),
+        'train_rows': len(train_rows),
+        'eval_rows': len(eval_rows),
+        'trainable_parameters': trainable_parameter_count(model),
+        'epochs': args.epochs,
+        'history': history,
+    }
+    write_progress(args.output_dir, progress_payload)
     for epoch in range(args.epochs):
         model.train()
         total_loss = 0.0
         total_rows = 0
+        epoch_started = time.perf_counter()
         loss_parts: dict[str, float] = defaultdict(float)
         for batch_rows in batches(train_rows, batch_size=args.batch_rows):
             optimizer.zero_grad(set_to_none=True)
@@ -882,6 +921,7 @@ def main() -> int:
         row = {
             'epoch': float(epoch + 1),
             'loss': total_loss / max(1, total_rows),
+            'elapsed_seconds': time.perf_counter() - epoch_started,
         }
         row.update(
             {
@@ -889,7 +929,32 @@ def main() -> int:
                 for key, value in loss_parts.items()
             }
         )
+        if args.eval_every_epoch:
+            row['eval'] = evaluate(
+                model,
+                eval_rows,
+                documents=documents,
+                queries=queries,
+                args=args,
+                device=device,
+            )
         history.append(row)
+        progress_payload['updated_at'] = time.strftime('%Y-%m-%d %H:%M:%S')
+        progress_payload['completed_epochs'] = epoch + 1
+        write_progress(args.output_dir, progress_payload)
+        print(
+            json.dumps(
+                {
+                    'epoch': epoch + 1,
+                    'loss': row['loss'],
+                    'elapsed_seconds': row['elapsed_seconds'],
+                    'eval': row.get('eval'),
+                },
+                sort_keys=True,
+            ),
+            flush=True,
+        )
+        sys.stdout.flush()
 
     eval_metrics = evaluate(
         model,
@@ -914,14 +979,19 @@ def main() -> int:
         'train_history': history,
         'eval_metrics': eval_metrics,
     }
+    progress_payload['status'] = 'completed'
+    progress_payload['completed_at'] = payload['created_at']
+    progress_payload['eval_metrics'] = eval_metrics
+    write_progress(args.output_dir, progress_payload)
     write_json(args.output_dir / 'metrics.json', payload)
-    torch.save(
-        {
-            'model_state_dict': model.state_dict(),
-            'args': payload['arguments'],
-        },
-        args.output_dir / 'trainable_dense_student.pt',
-    )
+    if args.save_checkpoint:
+        torch.save(
+            {
+                'model_state_dict': model.state_dict(),
+                'args': payload['arguments'],
+            },
+            args.output_dir / 'trainable_dense_student.pt',
+        )
     if args.save_sentence_transformer:
         model.save_sentence_transformer(args.output_dir / 'sentence_transformer')
     render_report(args.output_dir / 'summary.md', payload)
