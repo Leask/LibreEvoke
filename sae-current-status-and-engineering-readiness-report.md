@@ -192,7 +192,20 @@ Allowed now:
   trains SAE scores directly. On the local two-dataset smoke, student
   Recall@100 improves to `0.5404` versus BM25 `0.5258`, NDCG@10 improves to
   `0.4733` versus `0.4705`, and SAE scale remains active. This is enough to
-  justify a broader Spark run, but not enough to promote the model.
+  justify a broader Spark run, but not enough to promote the model. The
+  follow-up soft-teacher target keeps dense and SAE teacher near-miss scores as
+  SAE-only semantic supervision. A light local setting
+  (`semantic_teacher_weight=0.10`) improves the two-dataset smoke to
+  Recall@100 `0.5442`, NDCG@10 `0.4717`, MAP@100 `0.3542`, but heavier teacher
+  weights regress. The scaled Spark soft-teacher run used 120,816 documents,
+  2,007 train queries, 802 eval queries, 2,048 latent dims, and 18 epochs. It
+  keeps all 43,596 qrel positives in the pool and slightly improves MRR/NDCG/MAP
+  over BM25, but Recall@100 falls from BM25 `0.6602` to student `0.6596`.
+  SAE scale still decays from `0.2403` to `0.1042`. A simple staged semantic
+  pretrain smoke and stronger coverage-weight sweeps did not beat the light
+  single-stage soft-teacher smoke. Current conclusion: M70's implementation is
+  sound, but the semantic target/candidate-label structure still needs a deeper
+  reset before another large single-stage sweep.
 
 Not allowed yet:
 

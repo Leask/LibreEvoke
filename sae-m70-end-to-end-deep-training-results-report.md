@@ -225,13 +225,100 @@ Interpretation:
 
 ## Current Engineering Meaning
 
-The M70 base is ready for the next step: large source materialization and Spark
-training. The immediate blocker is no longer "can we express the objective?"
-but "how do we stop the objective from collapsing into BM25-preserving
-conservatism while still controlling SAE postings?"
+## Soft Teacher Semantic Target Follow-Up
 
-Next run should not be another tiny local smoke. It should use the source
-registry to build a larger Spark train/eval artifact and then run:
+The coverage path was extended again so dense and SAE teacher near-miss
+candidates are not only inserted into the candidate pool. Their scores are now
+preserved as a soft semantic target for the SAE branch, while qrel positives
+remain the hard ranking target. The useful local setting was intentionally
+small:
+
+```text
+semantic_teacher_weight = 0.10
+dense_soft_label_weight = 0.35
+sae_soft_label_weight = 0.45
+```
+
+Local smoke result:
+
+| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `bm25` | 0.5258 | 0.6051 | 0.4705 | 0.3531 |
+| `student` | 0.5442 | 0.6040 | 0.4717 | 0.3542 |
+
+Higher teacher weights (`0.20`, `0.35`, `0.60`) were worse on the same smoke.
+This means teacher-neighborhood information is useful as light semantic
+regularization, but it cannot dominate qrel-positive coverage.
+
+## Spark Soft Teacher Run
+
+The best local soft-teacher setting was scaled on Spark:
+
+```text
+host = huoju@100.123.2.95
+tmux = m70_soft_w010_e18
+image = leask/psql-bm25s-sae:pytorch26.03-aim
+output = /home/huoju/leask/runs/m70-e2e-m39-soft-teacher-w010-e18
+log = /home/huoju/leask/logs/m70-e2e-m39-soft-teacher-w010-e18.log
+```
+
+Configuration:
+
+| Item | Value |
+| --- | ---: |
+| Datasets | 9 |
+| Documents | 120816 |
+| Train queries | 2007 |
+| Eval queries | 802 |
+| Latent dims | 2048 |
+| Query active dims | 40 |
+| Doc active dims | 80 |
+| Epochs | 18 |
+| Candidate mean | 257.70 |
+| Qrel positives in pool | 43596 / 43596 |
+| Device | `cuda` |
+| Elapsed | 331.90 seconds |
+
+Metrics:
+
+| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `bm25` | 0.6602 | 0.6734 | 0.5858 | 0.4912 |
+| `student` | 0.6596 | 0.6740 | 0.5860 | 0.4915 |
+
+Training signal:
+
+| Epoch | Loss | Coverage | Teacher | BM25 scale | SAE scale |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 7.1974 | 1.1655 | 5.5494 | 1.0260 | 0.2403 |
+| 6 | 6.5400 | 1.1646 | 5.5491 | 1.1599 | 0.1505 |
+| 12 | 6.3091 | 1.1638 | 5.5493 | 1.1847 | 0.1145 |
+| 18 | 6.2606 | 1.1639 | 5.5489 | 1.1886 | 0.1042 |
+
+Interpretation:
+
+- The run is stable and keeps all qrel positives in the pool.
+- MRR/NDCG/MAP improve slightly over BM25, but Recall@100 is slightly lower.
+- SAE scale still decays during ranking training. The objective is not broken,
+  but it remains too conservative to become the strong semantic residual branch
+  needed for dense-removal readiness.
+- A staged semantic-pretrain smoke was also tested (`3` semantic epochs + `4`
+  ranking epochs). It reached Recall@100 `0.5421`, below the single-stage
+  soft-teacher smoke `0.5442`, and semantic loss barely moved. Simple staged
+  pretraining is therefore not promoted.
+- Stronger qrel coverage sweeps (`1.75`, `2.25`) increased SAE scale but
+  reduced smoke quality. This suggests the blocker is not just loss weight; it
+  is the semantic target/candidate-label structure.
+
+## Current Engineering Meaning
+
+The M70 base is executable and reproducible, but not ready for promotion. The
+immediate blocker is no longer "can we express the objective?" but "how do we
+build a semantic target that makes SAE learn a useful residual instead of
+becoming a low-scale auxiliary signal?"
+
+Next run should not be another single-stage weight sweep. It should use the
+source registry to build a larger Spark train/eval artifact and then run:
 
 ```text
 M70B: broad representation pretraining

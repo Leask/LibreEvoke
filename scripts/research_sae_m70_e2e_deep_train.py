@@ -471,6 +471,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--token-dim', type=int, default=128)
     parser.add_argument('--hidden-dim', type=int, default=256)
     parser.add_argument('--dropout', type=float, default=0.10)
+    parser.add_argument('--semantic-pretrain-epochs', type=int, default=0)
     parser.add_argument('--epochs', type=int, default=3)
     parser.add_argument('--batch-size', type=int, default=8)
     parser.add_argument('--learning-rate', type=float, default=2.0e-3)
@@ -951,6 +952,7 @@ def train_epoch(
     optimizer: torch.optim.Optimizer,
     device: torch.device,
     args: argparse.Namespace,
+    stage: str,
 ) -> dict[str, float]:
     model.train()
     totals: Counter[str] = Counter()
@@ -984,16 +986,7 @@ def train_epoch(
             temperature=args.temperature,
             hard=False,
         ).reshape(batch, candidates, -1)
-        bm25_scale, sae_scale = model.query_scales(query_features, features)
         sae_scores = torch.einsum('bd,bcd->bc', query_atoms, doc_atoms)
-        scores = bm25_scale[:, None] * bm25_scores + sae_scale[:, None] * sae_scores
-        masked_scores = scores.masked_fill(~mask, -1.0e4)
-        target = listwise_target(labels, bm25_scores, mask)
-        list_loss = -(
-            target
-            * F.log_softmax(masked_scores / args.listwise_temperature, dim=1)
-        ).sum(dim=1).mean()
-        ranking_loss = pairwise_loss(scores, labels, mask)
         coverage_loss = semantic_coverage_loss(
             sae_scores=sae_scores,
             labels=labels,
@@ -1009,19 +1002,41 @@ def train_epoch(
             mask=mask,
             temperature=args.listwise_temperature,
         )
-        # BM25 complementarity: high BM25 concentration means exact lexical
-        # evidence is already strong, so semantic atoms must justify their cost.
-        concentration = features[:, 1]
-        complement_loss = (sae_scale * concentration).mean()
         cost_loss = query_atoms.abs().mean() + doc_atoms.abs().mean()
-        loss = (
-            list_loss
-            + args.pairwise_weight * ranking_loss
-            + args.semantic_coverage_weight * coverage_loss
-            + args.semantic_teacher_weight * teacher_loss
-            + args.complementarity_weight * complement_loss
-            + args.cost_weight * cost_loss
-        )
+        if stage == 'semantic_pretrain':
+            bm25_scale = query_atoms.new_zeros(query_atoms.shape[0])
+            sae_scale = query_atoms.new_zeros(query_atoms.shape[0])
+            list_loss = query_atoms.new_tensor(0.0)
+            ranking_loss = pairwise_loss(sae_scores, labels, mask)
+            complement_loss = query_atoms.new_tensor(0.0)
+            loss = (
+                args.pairwise_weight * ranking_loss
+                + args.semantic_coverage_weight * coverage_loss
+                + args.semantic_teacher_weight * teacher_loss
+                + args.cost_weight * cost_loss
+            )
+        else:
+            bm25_scale, sae_scale = model.query_scales(query_features, features)
+            scores = bm25_scale[:, None] * bm25_scores + sae_scale[:, None] * sae_scores
+            masked_scores = scores.masked_fill(~mask, -1.0e4)
+            target = listwise_target(labels, bm25_scores, mask)
+            list_loss = -(
+                target
+                * F.log_softmax(masked_scores / args.listwise_temperature, dim=1)
+            ).sum(dim=1).mean()
+            ranking_loss = pairwise_loss(scores, labels, mask)
+            # BM25 complementarity: high BM25 concentration means exact lexical
+            # evidence is already strong, so semantic atoms must justify their cost.
+            concentration = features[:, 1]
+            complement_loss = (sae_scale * concentration).mean()
+            loss = (
+                list_loss
+                + args.pairwise_weight * ranking_loss
+                + args.semantic_coverage_weight * coverage_loss
+                + args.semantic_teacher_weight * teacher_loss
+                + args.complementarity_weight * complement_loss
+                + args.cost_weight * cost_loss
+            )
         optimizer.zero_grad(set_to_none=True)
         loss.backward()
         torch.nn.utils.clip_grad_norm_(model.parameters(), max_norm=1.0)
@@ -1274,14 +1289,16 @@ def write_markdown_report(path: Path, payload: dict[str, Any]) -> None:
             '',
             '## Training Loss',
             '',
-            '| Epoch | Loss | Listwise | Pairwise | Coverage | Teacher | BM25 complement | Cost | BM25 scale | SAE scale |',
-            '| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+            '| Epoch | Stage | Loss | Listwise | Pairwise | Coverage | Teacher | BM25 complement | Cost | BM25 scale | SAE scale |',
+            '| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
         ]
     )
     for row in payload['epoch_metrics']:
         lines.append(
-            f"| {row['epoch']} | {row['loss']:.4f} | {row['list_loss']:.4f} | "
-            f"{row['pairwise_loss']:.4f} | {row.get('coverage_loss', 0.0):.4f} | "
+            f"| {row['epoch']} | `{row.get('stage', 'ranking')}` | "
+            f"{row['loss']:.4f} | {row['list_loss']:.4f} | "
+            f"{row['pairwise_loss']:.4f} | "
+            f"{row.get('coverage_loss', 0.0):.4f} | "
             f"{row.get('teacher_loss', 0.0):.4f} | {row['complement_loss']:.4f} | "
             f"{row['cost_loss']:.4f} | {row['bm25_scale']:.4f} | "
             f"{row['sae_scale']:.4f} |"
@@ -1412,6 +1429,22 @@ def main() -> int:
         weight_decay=args.weight_decay,
     )
     epoch_metrics = []
+    for epoch in range(1, args.semantic_pretrain_epochs + 1):
+        row = train_epoch(
+            model=model,
+            loader=loader,
+            optimizer=optimizer,
+            device=device,
+            args=args,
+            stage='semantic_pretrain',
+        )
+        row['epoch'] = epoch
+        row['stage'] = 'semantic_pretrain'
+        epoch_metrics.append(row)
+        print(
+            f"stage=semantic_pretrain epoch={epoch} loss={row['loss']:.4f}",
+            flush=True,
+        )
     for epoch in range(1, args.epochs + 1):
         row = train_epoch(
             model=model,
@@ -1419,11 +1452,13 @@ def main() -> int:
             optimizer=optimizer,
             device=device,
             args=args,
+            stage='ranking',
         )
-        row['epoch'] = epoch
+        row['epoch'] = args.semantic_pretrain_epochs + epoch
+        row['stage'] = 'ranking'
         epoch_metrics.append(row)
         print(
-            f"epoch={epoch} loss={row['loss']:.4f} "
+            f"stage=ranking epoch={epoch} loss={row['loss']:.4f} "
             f"bm25_scale={row['bm25_scale']:.4f} "
             f"sae_scale={row['sae_scale']:.4f}",
             flush=True,
