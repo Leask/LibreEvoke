@@ -1,16 +1,19 @@
 # SAE Current Status And Engineering Readiness Report
 
 Date: 2026-05-13
-Last updated: 2026-05-18
+Last updated: 2026-05-21
 
 ## Executive Decision
 
 The project has enough engineering evidence to keep a product-shaped
 read-only evaluation harness, but the product model is not closed. M27 closed
 without passing the dense-removal product gate, M29 closed the query-prefix
-question, and M30 has now closed the scalar query-calibration attempt without
-passing the robustness gate. The next phase is model-side blocker research, not
-SQL/API productization.
+question, and M30 closed the scalar query-calibration attempt without passing
+the robustness gate. M57-M59 have now closed the first post-M56 Stage-B push:
+shared-encoder widening hurts teacher-shape fidelity, query-side fixed-doc
+training improves over BM25 but remains far from the teacher, and full15 qrel
+supervision alone does not close the gap. The next phase is still model-side
+blocker research, not SQL/API productization.
 
 Allowed now:
 
@@ -117,6 +120,28 @@ Allowed now:
   monitored training host for follow-up runs, with optional Aim tracking at
   `http://100.123.2.95:43800/`. Aim is intentionally opt-in through
   `--aim-repo`; existing xiaoni jobs are not interrupted or retrofitted.
+- M53: keep differentiable retrieval fine-tuning as a Stage-B research tool,
+  not the Stage-A quality target. Its main value is diagnosis and loss-shaping;
+  Stage-A should prioritize teacher-shape retention before recall.
+- M54: keep the Stage-A distillation result as the current checkpoint base.
+  The `m54-e2-clean` checkpoint is the active baseline because it preserves
+  teacher shape better than later longer/continued runs.
+- M55: park rank-heavy Stage-B anchoring. It proves ranking signal exists, but
+  damages teacher-shape fidelity too much to scale.
+- M56: keep safe Stage-B anchoring as positive two-dataset evidence. It
+  improves the small ranking sanity matrix while mostly preserving M54
+  neighborhood fidelity, but it requires wider validation.
+- M57: close shared-encoder widening negatively. Scaling the M56-style balance
+  to `scifact/nfcorpus/fiqa/scidocs` improves some ranking metrics, but
+  `safe_anchor` and `shape_lock` both lose teacher-shape fidelity versus M54.
+- M58: keep fixed-doc query-side training as the cleanest active diagnostic.
+  It improves over BM25 and isolates query-side failure, but the best
+  four-dataset run still trails teacher by roughly `0.048-0.062` on the core
+  metrics and fails robustness.
+- M59: close full15 supervised query-side training negatively. Training the
+  same fixed-doc query-side model on all 15 BEIR qrel sets does not improve the
+  full15 teacher gap, so more BEIR labels on the same encoder/objective are
+  not enough.
 
 Not allowed yet:
 
@@ -178,6 +203,13 @@ sae-m50-hard-dataset-semantic-retention-plan.md
 sae-m50-hard-dataset-semantic-retention-results-report.md
 sae-m51-retention-calibration-plan.md
 sae-m52-large-corpus-semantic-pretraining-plan.md
+sae-m53-differentiable-retrieval-finetune-plan.md
+sae-m54-stage-a-distillation-plan.md
+sae-m54-stage-a-distillation-results-report.md
+sae-m55-stage-b-ranking-anchor-plan.md
+sae-m55-stage-b-ranking-anchor-results-report.md
+sae-m56-safe-stage-b-anchor-results-report.md
+sae-m57-m59-query-side-blocker-results-report.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
