@@ -97,6 +97,8 @@ Evidence:
 
 ## Phase 2: PostgreSQL-Owned Generation Build Path
 
+Status: started.
+
 Goal: build a BM25v generation from a real heap table and publish it into the
 index relation.
 
@@ -110,6 +112,16 @@ Current entry condition:
 - Phase 2 must add a build helper or AM build path that reads heap text/vector
   fields and writes the generation sections directly. It must not silently
   depend on `BM25VS1` score-table diagnostics.
+
+Current implementation:
+
+- `scripts/bm25v_build_index_from_table.py` is the V0 bridge. It reads a heap
+  table, builds canonical generation-owned `BM25VR2` and `BM25VP1` metadata,
+  writes a segment, and publishes it into a PostgreSQL-owned bm25v index
+  relation.
+- This deliberately does not claim to be final AM-native `ambuild`; it is the
+  smallest safe productization bridge between q100/q300 research artifacts and
+  real table-sourced index generations.
 
 Tasks:
 
@@ -143,11 +155,14 @@ Acceptance:
 
 ## Phase 3: Source-Union Query Wrapper V0
 
+Status: started.
+
 Goal: expose one product-shaped rowset query wrapper backed by Source-Union V0.
 
 Tasks:
 
 1. Add `psql_bm25s_bm25v_query(...)` or equivalent internal-first wrapper.
+   Done.
 2. Return a rowset:
    - `ctid`;
    - `doc_id`;
@@ -167,6 +182,20 @@ Tasks:
    - fallback reason;
    - timing.
 5. Do not expose source window knobs in the public wrapper.
+   Done for the wrapper; source windows remain available only in diagnostic
+   functions.
+
+Current implementation:
+
+- `psql_bm25s_bm25v_query(...)` wraps Source-Union V0 with fixed safe defaults:
+  `bm25_pivot = 8.0`, `initial_multiplier = 1.0`,
+  `max_multiplier = 64.0`, `growth = 2.0`, and
+  `scheduler = 'source_aware_verify'`.
+- `psql_bm25s_bm25v_explain(...)` returns the same fixed-default telemetry as
+  JSONB without exposing scheduler knobs.
+- The V0 wrapper returns `doc_id`, `rank`, `score`, and `generation_id`. `ctid`
+  and component score columns are deferred until the row-id mapping and
+  component extraction path are added.
 
 Acceptance:
 

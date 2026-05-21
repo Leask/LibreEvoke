@@ -96,7 +96,9 @@ def assert_source_union_api_contract(cur: psycopg.Cursor[Any]) -> None:
         FROM pg_proc
         WHERE proname IN (
             'psql_bm25s_bm25v_index_query_source_union',
-            'psql_bm25s_bm25v_index_query_source_union_explain'
+            'psql_bm25s_bm25v_index_query_source_union_explain',
+            'psql_bm25s_bm25v_query',
+            'psql_bm25s_bm25v_explain'
         )
         ORDER BY proname
         """
@@ -118,6 +120,22 @@ def assert_source_union_api_contract(cur: psycopg.Cursor[Any]) -> None:
             True,
             14,
             9,
+        ),
+        'psql_bm25s_bm25v_query': (
+            's',
+            True,
+            'u',
+            True,
+            8,
+            3,
+        ),
+        'psql_bm25s_bm25v_explain': (
+            's',
+            True,
+            'u',
+            False,
+            8,
+            3,
         ),
     }
     if len(rows) != len(expected):
@@ -1012,6 +1030,52 @@ def assert_index_fused_frontier_query(
         raise AssertionError(
             'source-union top-k differs from expected docs: '
             f'{source_union_doc_ids!r} != {expected_vector_doc_ids!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT doc_id, rank, score
+        FROM psql_bm25s_bm25v_query(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha']::text[],
+            ARRAY['title']::text[],
+            ARRAY[1.0]::real[],
+            1.0,
+            1.0,
+            %s
+        )
+        ORDER BY rank
+        """,
+        (list(query), k),
+    )
+    public_query_rows = cur.fetchall()
+    if public_query_rows != source_union_rows:
+        raise AssertionError(
+            'BM25v public-shaped query wrapper changed top-k rows: '
+            f'{public_query_rows!r} != {source_union_rows!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT psql_bm25s_bm25v_explain(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            ARRAY['alpha']::text[],
+            ARRAY['title']::text[],
+            ARRAY[1.0]::real[],
+            1.0,
+            1.0,
+            %s
+        )
+        """,
+        (list(query), k),
+    )
+    public_explain = cur.fetchone()[0]
+    if int(public_explain['result_count']) != k:
+        raise AssertionError(
+            'unexpected BM25v public-shaped explain: '
+            f'{public_explain!r}'
         )
 
     cur.execute(

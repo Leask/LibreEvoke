@@ -140,8 +140,9 @@ The first user-facing surface should contain:
 | Surface | Status |
 | --- | --- |
 | `CREATE INDEX ... USING bm25v (...)` | Target DDL shape, not implemented yet. |
-| `psql_bm25s_bm25v_query(...)` | Target rowset query wrapper. |
-| `psql_bm25s_bm25v_explain(...)` | Optional product-shaped explain wrapper. |
+| `scripts/bm25v_build_index_from_table.py` | Internal V0 table-to-generation builder. |
+| `psql_bm25s_bm25v_query(...)` | Product-shaped rowset wrapper over Source-Union V0. |
+| `psql_bm25s_bm25v_explain(...)` | Product-shaped JSON explain wrapper. |
 
 The following remain diagnostics and must not be documented as stable API:
 
@@ -191,15 +192,19 @@ should stay stable:
 
 ## Proposed Query Surface
 
-Start with one rowset-returning query function:
+Start with one rowset-returning query function. The implemented V0 wrapper
+uses explicit query tokens and field labels while the final `text_query`
+parser is deferred:
 
 ```sql
 SELECT *
 FROM psql_bm25s_bm25v_query(
     'articles_bm25v_idx'::regclass,
-    text_query => 'how to use a computer',
-    query_vector => $1,
-    text_weights => '{"title": 2.0, "body": 1.0}'::jsonb,
+    query_vector => $1::real[],
+    query_terms => ARRAY['how', 'to', 'use', 'a', 'computer']::text[],
+    field_names => ARRAY['title', 'body']::text[],
+    field_weights => ARRAY[2.0, 1.0]::real[],
+    bm25_weight => 1.0,
     vector_weight => 1.0,
     top_k => 100
 );
@@ -209,11 +214,15 @@ Return columns:
 
 | Column | Meaning |
 | --- | --- |
-| `ctid` | heap tuple identifier for joining back to the base table |
-| `doc_id` | generation-local or configured document id |
+| `doc_id` | configured document id or encoded `ctid` from the V0 builder |
+| `rank` | one-based rank after exact fused rerank |
 | `score` | final fused score after exact rerank |
-| `bm25_score` | lexical component used by final rerank |
-| `vector_score` | vector component used by final rerank |
+| `generation_id` | immutable generation used by the scan |
+
+`ctid`, `bm25_score`, and `vector_score` remain product goals. They require a
+stable row-id mapping and component-score extraction from the Source-Union
+executor. The V0 wrapper deliberately starts with the columns already proven by
+the q100/q300 Source-Union gate.
 
 The first public query API should be rowset-first. It should not expose packed
 result types or require callers to manage source windows.
@@ -248,12 +257,16 @@ them under diagnostics or omit them.
 
 1. Lock the product contract: ranking formula, field declaration, metric,
    dimensions, consistency, and excluded diagnostics. Done in this checkpoint.
-2. Add a real index declaration/build path for base-table fields.
+2. Add a real index declaration/build path for base-table fields. Started with
+   `scripts/bm25v_build_index_from_table.py`; AM-native `ambuild` is still
+   pending.
 3. Store BM25v build parameters in the metapage or generation directory.
 4. Build a generation from heap text fields and a vector field, producing
-   `BM25VP1` and `BM25VR2`.
+   `BM25VP1` and `BM25VR2`. Started by the V0 builder.
 5. Add the first public rowset query wrapper over the Source-Union executor.
-6. Add explain output for the public wrapper.
+   Done as `psql_bm25s_bm25v_query(...)`.
+6. Add explain output for the public wrapper. Done as
+   `psql_bm25s_bm25v_explain(...)`.
 7. Add compact source shaping behind broad Source-Union fallback.
 8. Add RabitQ/VectorChord-style acceleration inside `BM25VP1`.
 9. Add block-max/WAND-style lexical pruning inside `BM25VR2`.
@@ -275,11 +288,10 @@ them under diagnostics or omit them.
 
 ## Next Concrete Step
 
-Implement the smallest non-diagnostic build/query wrapper:
+Validate the V0 bridge on a small local table:
 
-1. keep `bm25v_bytea_ops` for tests;
-2. add a typed build helper that constructs and publishes a generation from a
-   table, text field list, and vector field;
-3. add `psql_bm25s_bm25v_query(...)` as the rowset user wrapper;
-4. validate on a small local table first;
-5. expand the parity harness to run through this wrapper.
+1. create a two-text-field table with a `real[]` vector;
+2. build and publish through `scripts/bm25v_build_index_from_table.py`;
+3. query through `psql_bm25s_bm25v_query(...)`;
+4. compare the wrapper result with the diagnostic source-union function;
+5. then expand the q100/q300 parity harness to run through the wrapper.

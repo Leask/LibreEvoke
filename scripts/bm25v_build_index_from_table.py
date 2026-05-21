@@ -1,0 +1,354 @@
+#!/usr/bin/env python3
+"""Build and publish a BM25v Source-Union V0 generation from a table.
+
+This is an experimental productization bridge.  It reads a PostgreSQL heap
+table, builds the same generation-owned BM25VP1 and BM25VR2 sections used by
+the q100/q300 Source-Union V0 gate, and publishes the segment into a
+PostgreSQL-owned bm25v index relation.
+
+The helper intentionally keeps the SQL extension surface small while the real
+AM build path is being designed.  It does not expose scheduler knobs to users.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import tempfile
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import benchmark_bm25v_oracle as oracle
+import benchmark_bm25v_postgres_segment as pgseg
+import bm25v_segment_format as segment_format
+
+
+DEFAULT_DSN = 'dbname=postgres'
+DEFAULT_STORAGE_TABLE = 'bm25v_index_storage'
+DEFAULT_LEVELS = 256
+DEFAULT_SEGMENT_BLOCK_SIZE = 128
+DEFAULT_SEED = 20260423
+DEFAULT_PQ_SUBVECTORS = 16
+DEFAULT_PQ_CENTROIDS = 64
+DEFAULT_PQ_ITERATIONS = 2
+DEFAULT_SHARD_SELECTOR_CONFIG = '8x1x1'
+DEFAULT_SHARD_HIVF_CONFIG = '4x2x16'
+DEFAULT_SHARD_ITERATIONS = 2
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            'Build and publish a BM25v Source-Union V0 generation from a '
+            'PostgreSQL table.'
+        ),
+    )
+    parser.add_argument('--dsn', default=DEFAULT_DSN)
+    parser.add_argument('--source-table', required=True)
+    parser.add_argument('--index-name', required=True)
+    parser.add_argument('--storage-table', default=DEFAULT_STORAGE_TABLE)
+    parser.add_argument(
+        '--text-field',
+        action='append',
+        required=True,
+        help=(
+            'Text field to index. Use once for title-only or twice for '
+            'title/body-style BM25v V0 labels.'
+        ),
+    )
+    parser.add_argument('--vector-field', required=True)
+    parser.add_argument('--doc-id-column', default=None)
+    parser.add_argument('--where', default=None)
+    parser.add_argument('--order-by', default=None)
+    parser.add_argument('--limit', type=int, default=0)
+    parser.add_argument('--dimensions', type=int, default=0)
+    parser.add_argument('--metric', choices=('l2',), default='l2')
+    parser.add_argument('--levels', type=int, default=DEFAULT_LEVELS)
+    parser.add_argument(
+        '--segment-block-size',
+        type=int,
+        default=DEFAULT_SEGMENT_BLOCK_SIZE,
+    )
+    parser.add_argument('--seed', type=int, default=DEFAULT_SEED)
+    parser.add_argument('--pq-subvectors', type=int, default=DEFAULT_PQ_SUBVECTORS)
+    parser.add_argument('--pq-centroids', type=int, default=DEFAULT_PQ_CENTROIDS)
+    parser.add_argument('--pq-iterations', type=int, default=DEFAULT_PQ_ITERATIONS)
+    parser.add_argument(
+        '--shard-selector-config',
+        default=DEFAULT_SHARD_SELECTOR_CONFIG,
+    )
+    parser.add_argument('--shard-hivf-config', default=DEFAULT_SHARD_HIVF_CONFIG)
+    parser.add_argument('--shard-iterations', type=int, default=DEFAULT_SHARD_ITERATIONS)
+    parser.add_argument('--segment-output', type=Path, default=None)
+    parser.add_argument('--summary-output', type=Path, default=None)
+    parser.add_argument(
+        '--no-create-storage',
+        action='store_true',
+        help='Require the storage table and bm25v index to exist already.',
+    )
+    parser.add_argument(
+        '--no-publish',
+        action='store_true',
+        help='Build the segment but do not publish it to PostgreSQL.',
+    )
+    return parser.parse_args()
+
+
+def parse_qualified_name(value: str) -> tuple[str, ...]:
+    parts = tuple(part.strip() for part in value.split('.') if part.strip())
+    if not parts:
+        raise ValueError('empty SQL identifier')
+    if len(parts) > 2:
+        raise ValueError(f'expected unqualified or schema-qualified name: {value}')
+    for part in parts:
+        if not re.fullmatch(r'[A-Za-z_][A-Za-z0-9_]*', part):
+            raise ValueError(
+                'only simple SQL identifiers are supported by this helper: '
+                f'{value}'
+            )
+    return parts
+
+
+def ctid_doc_id(value: str) -> int:
+    match = re.fullmatch(r'\((\d+),(\d+)\)', value.strip())
+    if match is None:
+        raise ValueError(f'could not parse ctid value: {value!r}')
+    block = int(match.group(1))
+    offset = int(match.group(2))
+    return (block << 16) | offset
+
+
+def tokenize_text(text: str) -> tuple[str, ...]:
+    return oracle.tokenize_text(text, allow_empty=True)
+
+
+def read_source_documents(args: argparse.Namespace) -> tuple[list[oracle.Document], int]:
+    try:
+        import psycopg
+        from psycopg import sql
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise RuntimeError('bm25v table builder requires psycopg') from exc
+
+    source_table = sql.Identifier(*parse_qualified_name(args.source_table))
+    select_items = [
+        sql.SQL('ctid::text AS _bm25v_ctid'),
+        sql.SQL('{} AS _bm25v_vector').format(sql.Identifier(args.vector_field)),
+    ]
+    if args.doc_id_column:
+        select_items.append(
+            sql.SQL('{} AS _bm25v_doc_id').format(
+                sql.Identifier(args.doc_id_column)
+            )
+        )
+    for index, field in enumerate(args.text_field):
+        select_items.append(
+            sql.SQL('{} AS {}').format(
+                sql.Identifier(field),
+                sql.Identifier(f'_bm25v_text_{index}'),
+            )
+        )
+
+    query = sql.SQL('SELECT {} FROM {}').format(
+        sql.SQL(', ').join(select_items),
+        source_table,
+    )
+    if args.where:
+        query += sql.SQL(' WHERE ') + sql.SQL(args.where)
+    if args.order_by:
+        query += sql.SQL(' ORDER BY ') + sql.SQL(args.order_by)
+    if args.limit > 0:
+        query += sql.SQL(' LIMIT {}').format(sql.Literal(args.limit))
+
+    documents: list[oracle.Document] = []
+    dimensions = 0
+    with psycopg.connect(args.dsn, row_factory=dict_row) as conn:
+        with conn.cursor() as cur:
+            cur.execute(query)
+            for row_index, row in enumerate(cur, start=1):
+                vector = oracle.parse_vector_value(row['_bm25v_vector'])
+                if args.dimensions and len(vector) != args.dimensions:
+                    raise ValueError(
+                        f'vector dimension mismatch at row {row_index}: '
+                        f'{len(vector)} != {args.dimensions}'
+                    )
+                if dimensions == 0:
+                    dimensions = len(vector)
+                elif len(vector) != dimensions:
+                    raise ValueError(
+                        f'mixed vector dimensions at row {row_index}: '
+                        f'{len(vector)} != {dimensions}'
+                    )
+
+                text_values = [
+                    str(row.get(f'_bm25v_text_{index}') or '')
+                    for index in range(len(args.text_field))
+                ]
+                title_text = text_values[0] if text_values else ''
+                body_text = ' '.join(text_values[1:]) if len(text_values) > 1 else ''
+                doc_id = (
+                    int(row['_bm25v_doc_id'])
+                    if args.doc_id_column else
+                    ctid_doc_id(row['_bm25v_ctid'])
+                )
+                documents.append(
+                    oracle.Document(
+                        doc_id=doc_id,
+                        title_tokens=tokenize_text(title_text),
+                        body_tokens=tokenize_text(body_text),
+                        vector=vector,
+                        year=2020,
+                        category='bm25v-table',
+                        deleted=False,
+                    )
+                )
+    if len(documents) < 2:
+        raise ValueError('BM25v V0 builder requires at least two documents')
+    return documents, dimensions
+
+
+def product_builder_args(args: argparse.Namespace) -> argparse.Namespace:
+    return SimpleNamespace(
+        segment_partition_mode='sequential',
+        generation_delta_docs=0,
+        levels=args.levels,
+        shard_forest_metadata=True,
+        shard_forest_source='vector-hivf',
+        shard_selector_config=pgseg.hivf.parse_config(
+            args.shard_selector_config
+        ),
+        shard_hivf_config=pgseg.hivf.parse_config(args.shard_hivf_config),
+        shard_forest_iterations=args.shard_iterations,
+        shard_hivf_qbox=False,
+        index_fused_diagnostic=False,
+        index_source_union_diagnostic=True,
+        index_source_union_pq_subvectors=args.pq_subvectors,
+        index_source_union_pq_centroids=args.pq_centroids,
+        index_source_union_pq_iterations=args.pq_iterations,
+        index_source_union_full_vector_rerank=True,
+        index_source_union_active_gather_only=False,
+        index_source_union_compact_proof_prefix_multiplier=0.0,
+        seed=args.seed,
+        segment_block_size=args.segment_block_size,
+    )
+
+
+def build_segment(
+    documents: list[oracle.Document],
+    args: argparse.Namespace,
+    segment_path: Path,
+) -> dict[str, Any]:
+    build_args = product_builder_args(args)
+    started = time.perf_counter()
+    ordered_documents = pgseg.partition_documents(documents, build_args)
+    generation = pgseg.build_compacted_generation(ordered_documents, build_args)
+    shard_forest = pgseg.optional_shard_forest_metadata(
+        generation,
+        build_args,
+        workload_queries=None,
+        score_query=None,
+    )
+    segment_format.write_generation_segment(
+        generation,
+        segment_path,
+        block_size=args.segment_block_size,
+        record_order=shard_forest.record_order,
+        shard_forest_metadata=shard_forest.metadata,
+    )
+    build_ms = (time.perf_counter() - started) * 1000.0
+    summary = segment_format.segment_file_summary(segment_path)
+    return {
+        'build_ms': build_ms,
+        'segment_bytes': segment_path.stat().st_size,
+        'segment_summary': summary,
+        'shard_forest': shard_forest.summary,
+    }
+
+
+def ensure_storage_and_publish(
+    args: argparse.Namespace,
+    segment_bytes: bytes,
+) -> str:
+    try:
+        import psycopg
+        from psycopg import sql
+    except ImportError as exc:
+        raise RuntimeError('bm25v table builder requires psycopg') from exc
+
+    storage_table = sql.Identifier(*parse_qualified_name(args.storage_table))
+    index_name = sql.Identifier(*parse_qualified_name(args.index_name))
+
+    with psycopg.connect(args.dsn) as conn:
+        with conn.cursor() as cur:
+            if not args.no_create_storage:
+                cur.execute(
+                    sql.SQL(
+                        'CREATE TABLE IF NOT EXISTS {} (segment bytea)'
+                    ).format(storage_table)
+                )
+                cur.execute(
+                    sql.SQL(
+                        'CREATE INDEX IF NOT EXISTS {} ON {} '
+                        'USING bm25v(segment)'
+                    ).format(index_name, storage_table)
+                )
+            cur.execute(
+                'SELECT psql_bm25s_bm25v_index_publish(%s::regclass, %s)',
+                (args.index_name, segment_bytes),
+            )
+            message = str(cur.fetchone()[0])
+        conn.commit()
+    return message
+
+
+def main() -> int:
+    args = parse_args()
+    if len(args.text_field) > 2:
+        raise ValueError(
+            'BM25v V0 table builder accepts at most two text fields: '
+            'the first maps to title and the second maps to body'
+        )
+    if args.segment_block_size <= 0:
+        raise ValueError('--segment-block-size must be positive')
+    if args.levels != 256:
+        raise ValueError('BM25v Source-Union V0 currently requires 256 levels')
+
+    documents, dimensions = read_source_documents(args)
+    with tempfile.TemporaryDirectory() as temp_dir:
+        segment_path = args.segment_output or (
+            Path(temp_dir) / 'generation.bm25vseg'
+        )
+        segment_path.parent.mkdir(parents=True, exist_ok=True)
+        build_summary = build_segment(documents, args, segment_path)
+        segment_bytes = segment_path.read_bytes()
+        publish_message = None
+        if not args.no_publish:
+            publish_message = ensure_storage_and_publish(args, segment_bytes)
+
+    summary = {
+        'source_table': args.source_table,
+        'index_name': args.index_name,
+        'storage_table': args.storage_table,
+        'text_fields': args.text_field,
+        'field_labels': ['title'] + (['body'] if len(args.text_field) > 1 else []),
+        'vector_field': args.vector_field,
+        'metric': args.metric,
+        'dimensions': dimensions,
+        'documents': len(documents),
+        'published': not args.no_publish,
+        'publish_message': publish_message,
+        **build_summary,
+    }
+    payload = json.dumps(summary, indent=2, sort_keys=True)
+    if args.summary_output:
+        args.summary_output.parent.mkdir(parents=True, exist_ok=True)
+        args.summary_output.write_text(payload + '\n', encoding='utf-8')
+    print(payload)
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
