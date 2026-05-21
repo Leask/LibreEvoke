@@ -1,6 +1,6 @@
 # BM25v Product API Planning
 
-Generated at: `2026-05-20`
+Generated at: `2026-05-21`
 
 Status: active Source-Union V0 productization planning
 
@@ -54,6 +54,110 @@ DEFAULT FOR TYPE bytea USING bm25v AS
 That shape is intentionally narrow and diagnostic. It lets tests publish a
 canonical BM25v segment into index-relation pages, but it does not let a normal
 user declare text/vector fields directly.
+
+## Public Contract V0
+
+BM25v V0 should expose one logical hybrid index backed by Source-Union V0.
+The public contract is intentionally smaller than the research implementation.
+
+### Ranking
+
+The default ranking contract is fixed-score fusion with exact final rerank:
+
+```text
+score =
+    bm25_weight * bm25_norm(raw_bm25, bm25_pivot)
+  + vector_weight * vector_norm(distance, vector_metric)
+```
+
+V0 defaults:
+
+| Parameter | Default | Contract |
+| --- | --- | --- |
+| `bm25_weight` | `1.0` | Global lexical component weight. |
+| `vector_weight` | `1.0` | Global vector component weight. |
+| `bm25_pivot` | `8.0` | Stable BM25 normalization pivot used by the Source-Union gate. |
+| `top_k` | `100` | Default result count when the caller does not specify one. |
+
+The source scheduler, source windows, PQ internals, and compact shaping policy
+must not affect final scoring truth. They may change candidate work, but the
+returned rows are ranked by the exact fused rerank formula above.
+
+### Vector Semantics
+
+V0 supports one vector field per BM25v index.
+
+| Item | Contract |
+| --- | --- |
+| Metric | `l2` first. Other metrics require a new gate. |
+| Dimension policy | Fixed per index. Build rejects mixed or missing dimensions. |
+| Baseline dimension | Snowflake normalized 256-d is the development and gate baseline. |
+| Query validation | Query vector dimension must match the index dimension. |
+| NULL policy | Rows without a valid vector are rejected during V0 build. |
+
+Vector acceleration is an internal `BM25VP1` source detail. RabitQ,
+VectorChord-style roots, PQ/ADC ordering, preload behavior, and exact rerank
+payloads are not public knobs.
+
+### Text Semantics
+
+V0 supports multiple text fields in one BM25v index.
+
+| Item | Contract |
+| --- | --- |
+| Field declaration | Explicit field names at build time. |
+| Query weights | JSON object keyed by declared field name. |
+| Default field weights | Equal weight for every declared text field. |
+| Missing query weight | Uses the default equal field weight. |
+| Unknown query field | Rejected. |
+| NULL/empty text | Contributes no tokens for that field. |
+
+Text tokenization follows the existing psql_bm25s text option defaults unless
+the future build helper explicitly accepts a narrower BM25v text option set.
+Lexical acceleration is an internal `BM25VR2` source detail and must preserve
+BM25 semantics.
+
+### Consistency And Maintenance
+
+BM25v V0 targets knowledge-base workloads, so the first product contract is:
+
+| Item | Contract |
+| --- | --- |
+| Default consistency | `eventual`. |
+| V0 maintenance | Explicit rebuild/refresh. |
+| Mutable realtime writes | Deferred until immutable generation publish is product-stable. |
+| Failed publish | Must remain invisible. |
+| Successful publish | Must survive restart and be visible to new readers. |
+
+Realtime mutable maintenance is intentionally not part of the first public
+BM25v contract. Adding it before immutable generation build/query is stable
+would couple two unsolved problems.
+
+### Public And Diagnostic Boundaries
+
+The first user-facing surface should contain:
+
+| Surface | Status |
+| --- | --- |
+| `CREATE INDEX ... USING bm25v (...)` | Target DDL shape, not implemented yet. |
+| `psql_bm25s_bm25v_query(...)` | Target rowset query wrapper. |
+| `psql_bm25s_bm25v_explain(...)` | Optional product-shaped explain wrapper. |
+
+The following remain diagnostics and must not be documented as stable API:
+
+| Diagnostic family | Reason |
+| --- | --- |
+| `psql_bm25s_bm25v_index_query_source_union(...)` | Validates Source-Union internals, not a user query API. |
+| `psql_bm25s_bm25v_index_query_source_union_explain(...)` | Internal telemetry and parity gate. |
+| `psql_bm25s_bm25v_index_inspect(...)` | Storage inspection. |
+| `psql_bm25s_bm25v_index_layout_inspect(...)` | Storage inspection. |
+| File or `bytea` segment scanners | Test and fixture bridge only. |
+| `BM25VS1` score-table paths | Diagnostic bridge only; production path must use `BM25VP1` + `BM25VR2`. |
+| Field/term frontier variants | Research-only after materialization gate failure. |
+
+This completes the Phase 1 contract lock. The next engineering step is a real
+heap-table generation build path, not another diagnostic wrapper over `bytea`
+segments.
 
 ## Product API Goal
 
@@ -143,7 +247,7 @@ them under diagnostics or omit them.
 ## Implementation Sequence
 
 1. Lock the product contract: ranking formula, field declaration, metric,
-   dimensions, consistency, and excluded diagnostics.
+   dimensions, consistency, and excluded diagnostics. Done in this checkpoint.
 2. Add a real index declaration/build path for base-table fields.
 3. Store BM25v build parameters in the metapage or generation directory.
 4. Build a generation from heap text fields and a vector field, producing
@@ -162,11 +266,11 @@ them under diagnostics or omit them.
 
 | Decision | Current direction |
 | --- | --- |
-| Vector type support | Start with `vector`/`halfvec` only if available, otherwise require a `float4[]` diagnostic bridge. |
+| Vector type support | Start with `vector`/`halfvec` only if available. Keep `float4[]` as diagnostic bridge, not the preferred public path. |
 | Multiple vector fields | Out of V0 scope; one vector source is enough for the first product API. |
-| Text field declaration | Prefer simple field list plus query-time JSON weights over embedding weights into the index definition. |
-| Consistency policy | Reuse existing `consistency` vocabulary; default should be `eventual` for BM25v knowledge-base workloads, with realtime held until mutable maintenance is designed. |
-| Maintenance | V0 can require explicit rebuild/refresh; background mutable-tail maintenance is a later phase. |
+| Text field declaration | Explicit build-time field list plus query-time JSON weights. |
+| Consistency policy | Default `eventual`; realtime held until mutable maintenance is designed. |
+| Maintenance | V0 requires explicit rebuild/refresh; background mutable-tail maintenance is a later phase. |
 | API stability | BM25v remains experimental until one product wrapper passes q100/q300 and storage gates. |
 
 ## Next Concrete Step

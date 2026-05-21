@@ -61,6 +61,8 @@ Acceptance:
 
 ## Phase 1: Product Contract Lock
 
+Status: complete in this checkpoint.
+
 Goal: define the minimal product contract before changing more C/SQL.
 
 Tasks:
@@ -84,10 +86,30 @@ Acceptance:
 - Diagnostic-only functions are explicitly excluded from the public surface.
 - No C implementation begins with unresolved API semantics.
 
+Evidence:
+
+- [BM25v Product API Planning](BM25v_Product_API_Planning.md) now defines the
+  V0 ranking formula, vector semantics, text semantics, consistency contract,
+  public wrapper direction, and diagnostic-only boundaries.
+- Current code inspection confirms the existing AM path is still a diagnostic
+  `bytea` segment index. The next implementation must build generations from
+  heap table fields rather than promoting existing segment scanners.
+
 ## Phase 2: PostgreSQL-Owned Generation Build Path
 
 Goal: build a BM25v generation from a real heap table and publish it into the
 index relation.
+
+Current entry condition:
+
+- The Source-Union C executor exists for generation-owned `BM25VP1` +
+  `BM25VR2` sections.
+- The current index declaration path is still `bm25v_bytea_ops`, which is
+  useful for publishing canonical test segments but is not a user-table build
+  path.
+- Phase 2 must add a build helper or AM build path that reads heap text/vector
+  fields and writes the generation sections directly. It must not silently
+  depend on `BM25VS1` score-table diagnostics.
 
 Tasks:
 
