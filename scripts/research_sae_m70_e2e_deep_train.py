@@ -56,6 +56,7 @@ class CandidateExample:
     doc_indices: tuple[int, ...]
     bm25_scores: tuple[float, ...]
     labels: tuple[float, ...]
+    semantic_targets: tuple[float, ...]
     features: tuple[float, ...]
 
 
@@ -216,7 +217,18 @@ class SparseTeacherIndex:
         return sorted(scores.items(), key=lambda row: row[1], reverse=True)[:top_k]
 
 
-class M70Dataset(Dataset[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]]):
+class M70Dataset(
+    Dataset[
+        tuple[
+            torch.Tensor,
+            torch.Tensor,
+            torch.Tensor,
+            torch.Tensor,
+            torch.Tensor,
+            torch.Tensor,
+        ]
+    ],
+):
     def __init__(
         self,
         *,
@@ -234,24 +246,47 @@ class M70Dataset(Dataset[tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.T
     def __getitem__(
         self,
         index: int,
-    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    ) -> tuple[
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+        torch.Tensor,
+    ]:
         row = self.examples[index]
         return (
             self.query_token_ids[row.query_index],
             self.doc_token_ids[list(row.doc_indices)],
             torch.tensor(row.bm25_scores, dtype=torch.float32),
             torch.tensor(row.labels, dtype=torch.float32),
+            torch.tensor(row.semantic_targets, dtype=torch.float32),
             torch.tensor(row.features, dtype=torch.float32),
         )
 
 
 def m70_collate(
     rows: Sequence[
-        tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
+        tuple[
+            torch.Tensor,
+            torch.Tensor,
+            torch.Tensor,
+            torch.Tensor,
+            torch.Tensor,
+            torch.Tensor,
+        ]
     ],
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+) -> tuple[
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+    torch.Tensor,
+]:
     query_ids = torch.stack([row[0] for row in rows])
-    features = torch.stack([row[4] for row in rows])
+    features = torch.stack([row[5] for row in rows])
     max_candidates = max(row[1].shape[0] for row in rows)
     token_count = rows[0][1].shape[1]
     doc_ids = torch.zeros(
@@ -260,14 +295,16 @@ def m70_collate(
     )
     bm25_scores = torch.zeros((len(rows), max_candidates), dtype=torch.float32)
     labels = torch.zeros((len(rows), max_candidates), dtype=torch.float32)
+    semantic_targets = torch.zeros((len(rows), max_candidates), dtype=torch.float32)
     mask = torch.zeros((len(rows), max_candidates), dtype=torch.bool)
-    for index, (_, doc_row, bm25_row, label_row, _) in enumerate(rows):
+    for index, (_, doc_row, bm25_row, label_row, semantic_row, _) in enumerate(rows):
         count = doc_row.shape[0]
         doc_ids[index, :count] = doc_row
         bm25_scores[index, :count] = bm25_row
         labels[index, :count] = label_row
+        semantic_targets[index, :count] = semantic_row
         mask[index, :count] = True
-    return query_ids, doc_ids, bm25_scores, labels, features, mask
+    return query_ids, doc_ids, bm25_scores, labels, semantic_targets, features, mask
 
 
 class DeepTextAtomEncoder(nn.Module):
@@ -451,6 +488,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--pairwise-weight', type=float, default=0.50)
     parser.add_argument('--semantic-coverage-weight', type=float, default=0.75)
     parser.add_argument('--semantic-coverage-margin', type=float, default=0.15)
+    parser.add_argument('--semantic-teacher-weight', type=float, default=0.35)
+    parser.add_argument('--semantic-negative-threshold', type=float, default=0.05)
+    parser.add_argument('--dense-soft-label-weight', type=float, default=0.35)
+    parser.add_argument('--sae-soft-label-weight', type=float, default=0.45)
     parser.add_argument('--complementarity-weight', type=float, default=0.30)
     parser.add_argument('--cost-weight', type=float, default=0.005)
     parser.add_argument('--device', default='auto')
@@ -700,6 +741,8 @@ def build_examples(
         )
         selected: list[int] = []
         bm25_scores: dict[int, float] = {}
+        dense_scores: dict[int, float] = {}
+        teacher_scores: dict[int, float] = {}
         qrel_doc_indices = []
         for doc_id in query.qrels:
             doc_index = doc_global_by_id.get((query.dataset, doc_id))
@@ -712,17 +755,19 @@ def build_examples(
             selected.append(doc_index)
             bm25_scores[doc_index] = score
             source_counter['bm25'] += 1
-        for doc_index, _ in dense_by_dataset[query.dataset].top_global_indices(
+        for doc_index, score in dense_by_dataset[query.dataset].top_global_indices(
             query,
             top_k=args.dense_candidate_k,
         ):
             selected.append(doc_index)
+            dense_scores[doc_index] = max(dense_scores.get(doc_index, 0.0), score)
             source_counter['dense_teacher'] += 1
-        for doc_index, _ in teacher_by_dataset[query.dataset].top_global_indices(
+        for doc_index, score in teacher_by_dataset[query.dataset].top_global_indices(
             query,
             top_k=args.teacher_candidate_k,
         ):
             selected.append(doc_index)
+            teacher_scores[doc_index] = max(teacher_scores.get(doc_index, 0.0), score)
             source_counter['sae_teacher'] += 1
         selected = stable_unique(selected)
         filler_pool = all_docs_by_dataset[query.dataset]
@@ -736,9 +781,30 @@ def build_examples(
             continue
         raw_bm25 = [bm25_scores.get(index, 0.0) for index in selected]
         norm_bm25 = normalize_scores(raw_bm25)
+        norm_dense = normalize_scores([
+            max(0.0, dense_scores.get(index, 0.0))
+            for index in selected
+        ])
+        norm_teacher = normalize_scores([
+            max(0.0, teacher_scores.get(index, 0.0))
+            for index in selected
+        ])
         labels = [
             float(query.qrels.get(doc_id_by_index[index], 0.0))
             for index in selected
+        ]
+        semantic_targets = [
+            max(
+                1.0 if label > 0.0 else 0.0,
+                args.dense_soft_label_weight * dense_score,
+                args.sae_soft_label_weight * teacher_score,
+            )
+            for label, dense_score, teacher_score in zip(
+                labels,
+                norm_dense,
+                norm_teacher,
+                strict=True,
+            )
         ]
         if max(labels, default=0.0) <= 0.0:
             continue
@@ -759,6 +825,7 @@ def build_examples(
                 doc_indices=tuple(selected),
                 bm25_scores=tuple(norm_bm25),
                 labels=tuple(labels),
+                semantic_targets=tuple(semantic_targets),
                 features=features,
             )
         )
@@ -821,23 +888,27 @@ def semantic_coverage_loss(
     *,
     sae_scores: torch.Tensor,
     labels: torch.Tensor,
+    semantic_targets: torch.Tensor,
     bm25_scores: torch.Tensor,
     mask: torch.Tensor,
     margin: float,
+    negative_threshold: float,
 ) -> torch.Tensor:
     losses = []
-    for row_scores, row_labels, row_bm25, row_mask in zip(
+    for row_scores, row_labels, row_semantic, row_bm25, row_mask in zip(
         sae_scores,
         labels,
+        semantic_targets,
         bm25_scores,
         mask,
         strict=True,
     ):
         row_scores = row_scores[row_mask]
         row_labels = row_labels[row_mask]
+        row_semantic = row_semantic[row_mask]
         row_bm25 = row_bm25[row_mask]
         pos_mask = row_labels > 0.0
-        neg_mask = ~pos_mask
+        neg_mask = (~pos_mask) & (row_semantic <= negative_threshold)
         pos = row_scores[pos_mask]
         neg = row_scores[neg_mask]
         if pos.numel() == 0 or neg.numel() == 0:
@@ -854,6 +925,25 @@ def semantic_coverage_loss(
     return torch.stack(losses).mean()
 
 
+def semantic_teacher_loss(
+    *,
+    sae_scores: torch.Tensor,
+    semantic_targets: torch.Tensor,
+    mask: torch.Tensor,
+    temperature: float,
+) -> torch.Tensor:
+    target = semantic_targets * mask.to(semantic_targets.dtype)
+    valid = target.sum(dim=1) > 0.0
+    if not bool(valid.any()):
+        return sae_scores.new_tensor(0.0)
+    target = target[valid]
+    row_mask = mask[valid]
+    scores = sae_scores[valid].masked_fill(~row_mask, -1.0e4)
+    distribution = target / target.sum(dim=1, keepdim=True).clamp(min=1.0e-6)
+    log_probs = F.log_softmax(scores / temperature, dim=1)
+    return -(distribution * log_probs).sum(dim=1).mean()
+
+
 def train_epoch(
     *,
     model: DeepTextAtomEncoder,
@@ -865,11 +955,20 @@ def train_epoch(
     model.train()
     totals: Counter[str] = Counter()
     batches = 0
-    for query_ids, doc_ids, bm25_scores, labels, features, mask in loader:
+    for (
+        query_ids,
+        doc_ids,
+        bm25_scores,
+        labels,
+        semantic_targets,
+        features,
+        mask,
+    ) in loader:
         query_ids = query_ids.to(device)
         doc_ids = doc_ids.to(device)
         bm25_scores = bm25_scores.to(device)
         labels = labels.to(device)
+        semantic_targets = semantic_targets.to(device)
         features = features.to(device)
         mask = mask.to(device)
         batch, candidates, tokens = doc_ids.shape
@@ -898,9 +997,17 @@ def train_epoch(
         coverage_loss = semantic_coverage_loss(
             sae_scores=sae_scores,
             labels=labels,
+            semantic_targets=semantic_targets,
             bm25_scores=bm25_scores,
             mask=mask,
             margin=args.semantic_coverage_margin,
+            negative_threshold=args.semantic_negative_threshold,
+        )
+        teacher_loss = semantic_teacher_loss(
+            sae_scores=sae_scores,
+            semantic_targets=semantic_targets,
+            mask=mask,
+            temperature=args.listwise_temperature,
         )
         # BM25 complementarity: high BM25 concentration means exact lexical
         # evidence is already strong, so semantic atoms must justify their cost.
@@ -911,6 +1018,7 @@ def train_epoch(
             list_loss
             + args.pairwise_weight * ranking_loss
             + args.semantic_coverage_weight * coverage_loss
+            + args.semantic_teacher_weight * teacher_loss
             + args.complementarity_weight * complement_loss
             + args.cost_weight * cost_loss
         )
@@ -922,6 +1030,7 @@ def train_epoch(
         totals['list_loss'] += float(list_loss.detach().cpu())
         totals['pairwise_loss'] += float(ranking_loss.detach().cpu())
         totals['coverage_loss'] += float(coverage_loss.detach().cpu())
+        totals['teacher_loss'] += float(teacher_loss.detach().cpu())
         totals['complement_loss'] += float(complement_loss.detach().cpu())
         totals['cost_loss'] += float(cost_loss.detach().cpu())
         totals['bm25_scale'] += float(bm25_scale.detach().mean().cpu())
@@ -1165,16 +1274,17 @@ def write_markdown_report(path: Path, payload: dict[str, Any]) -> None:
             '',
             '## Training Loss',
             '',
-            '| Epoch | Loss | Listwise | Pairwise | Coverage | BM25 complement | Cost | BM25 scale | SAE scale |',
-            '| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+            '| Epoch | Loss | Listwise | Pairwise | Coverage | Teacher | BM25 complement | Cost | BM25 scale | SAE scale |',
+            '| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
         ]
     )
     for row in payload['epoch_metrics']:
         lines.append(
             f"| {row['epoch']} | {row['loss']:.4f} | {row['list_loss']:.4f} | "
             f"{row['pairwise_loss']:.4f} | {row.get('coverage_loss', 0.0):.4f} | "
-            f"{row['complement_loss']:.4f} | {row['cost_loss']:.4f} | "
-            f"{row['bm25_scale']:.4f} | {row['sae_scale']:.4f} |"
+            f"{row.get('teacher_loss', 0.0):.4f} | {row['complement_loss']:.4f} | "
+            f"{row['cost_loss']:.4f} | {row['bm25_scale']:.4f} | "
+            f"{row['sae_scale']:.4f} |"
         )
     lines.extend(
         [
