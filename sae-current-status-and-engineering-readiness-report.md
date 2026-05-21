@@ -104,6 +104,19 @@ Allowed now:
   incomplete evidence. Larger export budgets repair current `trec-covid` and
   `msmarco` regressions versus M46/M49, but no tested profile beats BM25 on
   both datasets for both NDCG@10 and MAP@100.
+- M52: active model reset. Split training into large-corpus teacher-imitation
+  pretraining and multi-source supervised ranking fine-tuning. The first
+  support-ranking-loss smoke is closed negatively: it improves observability
+  and training speed after vectorization, but does not improve teacher support
+  recall versus the M52A plain pretrain. The balanced arXiv/PubMed/BEIR 100k
+  plain pretrain is now positive: docs teacher recall improves from `0.1889`
+  to `0.2219`, and queries improve from `0.1855` to `0.1993`. The immediate
+  work is now Stage-A medium scaling with a broad, balanced corpus, not another
+  small rank-loss sweep. M52E has started teacher materialization for a
+  747,192-unit no-Wikipedia medium shard. Spark/GB10 is now available as a
+  monitored training host for follow-up runs, with optional Aim tracking at
+  `http://100.123.2.95:43800/`. Aim is intentionally opt-in through
+  `--aim-repo`; existing xiaoni jobs are not interrupted or retrofitted.
 
 Not allowed yet:
 
@@ -164,6 +177,7 @@ sae-m49-runtime-selector-contract-results-report.md
 sae-m50-hard-dataset-semantic-retention-plan.md
 sae-m50-hard-dataset-semantic-retention-results-report.md
 sae-m51-retention-calibration-plan.md
+sae-m52-large-corpus-semantic-pretraining-plan.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
@@ -360,6 +374,74 @@ row beats BM25 on both datasets for both NDCG@10 and MAP@100, and the best
 target row costs `13,332` SAE postings. M50 therefore confirms semantic
 retention as part of the blocker, but the next step must combine it with
 BM25-preserving score calibration rather than only increasing export atoms.
+M52 now resets the model-training plan around two layers. Stage A uses a broad
+and balanced corpus mix, Wikipedia/arXiv/PubMed/BEIR15, to train the encoder
+to preserve Snowflake-SAE teacher semantics before applying relevance labels.
+Stage B then uses all available supervised retrieval sources, including BEIR,
+MS MARCO, TREC Deep Learning, Natural Questions, LoTTE, and TREC-COVID/CORD-19
+folds, to learn human relevance ranking. The data manifest has been generated
+under `results/sae/m52/data-manifest`, and the first Stage-A corpus builder is
+implemented as `scripts/research_sae_m52_corpus_builder.py`. Existing compact
+BEIR/shared, official BEIR, and real-corpus pilot artifacts have been staged to
+`xiaoni-mbp.local`, which has about 96GB unified memory. Spark/GB10 is prepared
+as the monitored follow-up training host with an Aim UI at
+`http://100.123.2.95:43800/`; the current xiaoni M52E run remains unmodified
+because it was started before Aim instrumentation. M52's core purpose is to
+avoid forcing a small, imbalanced qrel set to learn both semantic preservation
+and final ranking.
+M53 adds the next small-data fine-tuning hypothesis before scaling M52 Stage B:
+keep the M52 teacher-imitation checkpoint as the semantic anchor, then apply
+low-LR retrieval fine-tuning with multi-positive coverage and a train-only
+soft TopK recall surrogate. This absorbs the useful `diffsae` lesson that the
+deployed hard TopK selection should be represented during training, while
+avoiding single-positive losses that turn other valid positives into negatives.
+The implementation is in `scripts/research_sae_m53_refined_flow.py` and
+`scripts/research_sae_text_atom_train.py`; the plan is
+`sae-m53-differentiable-retrieval-finetune-plan.md`.
+M54 tightens that into a Stage-A-only distillation plan: teacher support/value
+losses are dominant, train-only soft TopK recall is a weak neighborhood-shape
+regularizer, and qrel ranking is only a sanity check. The driver is
+`scripts/research_sae_m54_stage_a_distill.py`, and the design is documented in
+`sae-m54-stage-a-distillation-plan.md`.
+M54 A/B smoke then compared checkpoint-initialized distillation against
+from-scratch distillation. The initialized arm improved teacher support recall
+on `scifact`/`nfcorpus` docs and queries, while the scratch arm collapsed to
+only about `650` unique doc atom dimensions and failed teacher support. This
+promotes `Stage-A checkpoint -> low-LR M54 distillation` as the route and
+parks scratch M54 as inefficient without a separate warmup. See
+`sae-m54-stage-a-distillation-results-report.md`.
+The scaled Spark M54 run then used `M52E no-wiki e6` on the 750k no-Wikipedia
+Stage-A corpus. `e2-clean` improved teacher-shape fidelity from docs/query
+recall `0.283956`/`0.261925` to `0.310884`/`0.283413`. The automatic low-LR
+`e4-cont` continuation improved pure fidelity further to `0.313332`/`0.286103`,
+but full15 ranking sanity did not improve over `e2-clean`. The best balanced
+checkpoint is therefore `M54 e2-clean`: full15 Recall@100 `0.798566`,
+MRR@20 `0.789807`, NDCG@10 `0.678558`, MAP@100 `0.638212`. `e4-cont` remains
+a semantic-fidelity control, not the default Stage-B starting point. Stop
+same-loss Stage-A continuation here; the next useful step is Stage-B supervised
+ranking with teacher-shape anchoring.
+M55 is now the Stage-B smoke plan. It starts from `M54 e2-clean`, keeps
+support/value/fanout losses as an anchor, and adds small supervised ranking,
+listwise teacher, coverage, soft-topk, and candidate-budget pressure. The
+runner is `scripts/research_sae_m55_stage_b_anchor.py`; the plan is
+`sae-m55-stage-b-ranking-anchor-plan.md`.
+The first M55 smoke on `scifact/nfcorpus` is directionally useful but not
+promotable. It improves two-dataset NDCG@10 from `0.592530` to `0.596859` and
+MAP@100 from `0.480114` to `0.485356`, but same-corpus `scifact` query teacher
+recall drops from `0.188750` to `0.153281` and neighborhood recall drops from
+`0.308500` to `0.274200`. This proves the supervised ranking signal is useful,
+but the exact loss balance damages the teacher atom shape too much. Do not
+scale M55 as-is; the next iteration must preserve query/doc atom fidelity more
+strictly while retaining the ranking signal.
+M56 applies that correction: lower LR, stronger support/value anchor, and
+ranking/listwise/coverage/budget losses reduced by about 4x. On the same
+`scifact/nfcorpus` smoke it improves over M54 e2 on all aggregate ranking
+metrics: Recall@100 `0.640675`, MRR@20 `0.708789`, NDCG@10 `0.597724`,
+MAP@100 `0.487054`. Same-corpus `scifact` query teacher recall stays close to
+baseline (`0.188750 -> 0.184375`), and neighborhood recall is effectively flat
+(`0.308500 -> 0.308000`). M56 is therefore the current Stage-B candidate; the
+next run should widen to `scifact/nfcorpus/fiqa/scidocs` before any full15 or
+Spark scale-up.
 
 The current technical direction is no longer generic late fusion. It is a
 single source-blind sparse evidence-atom engine:

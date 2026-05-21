@@ -18,6 +18,12 @@ from torch import nn
 from torch.utils.data import DataLoader, Dataset
 
 from benchmark_sae_quality_matrix import quality_metrics
+from research_sae_aim import (
+    add_aim_args,
+    close_aim_run,
+    make_aim_run,
+    track_aim_metrics,
+)
 from research_sae_common import (
     EmbeddingRecord,
     LatentRecord,
@@ -153,11 +159,30 @@ class TextAtomCollator:
             row + [0] * (max_len - len(row))
             for row in encoded_rows
         ]
+        max_dims = max(1, max(len(row) for row in dims))
+        target_dims = [
+            row + [0] * (max_dims - len(row))
+            for row in dims
+        ]
+        target_weights = [
+            row + [0.0] * (max_dims - len(row))
+            for row in weights
+        ]
+        target_mask = [
+            [True] * len(row) + [False] * (max_dims - len(row))
+            for row in dims
+        ]
         return {
             'token_ids': torch.tensor(token_ids, dtype=torch.long),
             'kinds': torch.tensor(kinds, dtype=torch.long),
             'dims': dims,
             'weights': weights,
+            'target_dims': torch.tensor(target_dims, dtype=torch.long),
+            'target_weights': torch.tensor(
+                target_weights,
+                dtype=torch.float32,
+            ),
+            'target_mask': torch.tensor(target_mask, dtype=torch.bool),
             'record_ids': record_ids,
         }
 
@@ -608,6 +633,9 @@ def parse_args() -> argparse.Namespace:
         default='dense',
     )
     parser.add_argument('--negative-dims', type=int, default=512)
+    parser.add_argument('--support-ranking-loss-weight', type=float, default=0.0)
+    parser.add_argument('--support-ranking-negative-dims', type=int, default=64)
+    parser.add_argument('--support-ranking-margin', type=float, default=0.25)
     parser.add_argument('--value-loss-weight', type=float, default=8.0)
     parser.add_argument('--pos-weight', type=float, default=32.0)
     parser.add_argument('--retrieval-loss-weight', type=float, default=0.0)
@@ -638,6 +666,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--coverage-teacher-sae-negative-k', type=int, default=0)
     parser.add_argument('--coverage-teacher-batch-size', type=int, default=16)
     parser.add_argument('--coverage-teacher-margin', type=float, default=0.25)
+    parser.add_argument('--soft-topk-recall-loss-weight', type=float, default=0.0)
+    parser.add_argument('--soft-topk-recall-docs', type=int, default=10)
+    parser.add_argument('--soft-topk-recall-temperature', type=float, default=0.25)
     parser.add_argument('--candidate-budget-loss-weight', type=float, default=0.0)
     parser.add_argument('--candidate-budget-top-dims', type=int, default=32)
     parser.add_argument('--candidate-budget-margin', type=float, default=0.25)
@@ -722,9 +753,25 @@ def parse_args() -> argparse.Namespace:
             'used for qrels-backed quality claims.'
         ),
     )
+    parser.add_argument(
+        '--skip-eval',
+        action='store_true',
+        help='Train and write the checkpoint without relevance evaluation.',
+    )
+    parser.add_argument(
+        '--init-checkpoint',
+        type=Path,
+        default=None,
+        help=(
+            'Optional text_atom_student.pt used to initialize model weights '
+            'and reuse its vocabulary. This is intended for controlled '
+            'continuation experiments; optimizer state is not resumed.'
+        ),
+    )
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument('--device', default='mps')
     parser.add_argument('--seed', type=int, default=37)
+    add_aim_args(parser)
     return parser.parse_args()
 
 
@@ -734,6 +781,41 @@ def load_quality_qrels(path: Path) -> dict[str, dict[str, float]]:
 
 def records_by_id(records: Sequence[LatentRecord]) -> dict[str, LatentRecord]:
     return {record.record_id: record for record in records}
+
+
+def load_init_checkpoint(path: Path) -> dict[str, Any]:
+    return torch.load(path, map_location='cpu', weights_only=False)
+
+
+def validate_init_checkpoint_config(
+    *,
+    checkpoint: dict[str, Any],
+    args: argparse.Namespace,
+    vocab: dict[str, int],
+) -> None:
+    config = checkpoint['config']
+    expected = {
+        'latent_dims': args.latent_dims,
+        'hidden_dim': args.hidden_dim,
+        'encoder_mode': args.encoder_mode,
+        'transformer_layers': args.transformer_layers,
+        'transformer_heads': args.transformer_heads,
+        'max_tokens': args.max_tokens,
+        'feature_mode': args.feature_mode,
+        'vocab_size': len(vocab),
+    }
+    for key, value in expected.items():
+        if config.get(key) != value:
+            raise ValueError(
+                f'--init-checkpoint config mismatch for {key}: '
+                f'checkpoint={config.get(key)!r} current={value!r}'
+            )
+    value_scale = float(config.get('value_scale', 1.0))
+    if value_scale != float(args.value_scale):
+        raise ValueError(
+            '--init-checkpoint config mismatch for value_scale: '
+            f'checkpoint={value_scale!r} current={float(args.value_scale)!r}'
+        )
 
 
 def make_examples(
@@ -971,64 +1053,163 @@ def positive_negative_softplus_loss(
     ).mean()
 
 
+@torch.no_grad()
+def soft_topk_threshold(
+    scores: torch.Tensor,
+    *,
+    k: int,
+    temperature: float,
+    iterations: int = 24,
+) -> torch.Tensor:
+    low = scores.min(dim=1, keepdim=True).values - 10.0 * temperature - 1.0
+    high = scores.max(dim=1, keepdim=True).values + 10.0 * temperature + 1.0
+    for _index in range(iterations):
+        midpoint = 0.5 * (low + high)
+        mass = torch.sigmoid((scores - midpoint) / temperature).sum(
+            dim=1,
+            keepdim=True,
+        )
+        too_many = mass > float(k)
+        low = torch.where(too_many, midpoint, low)
+        high = torch.where(too_many, high, midpoint)
+    return 0.5 * (low + high)
+
+
+def soft_topk_multi_positive_loss(
+    *,
+    scores: torch.Tensor,
+    candidate_mask: torch.Tensor,
+    positive_mask: torch.Tensor,
+    k: int,
+    temperature: float,
+) -> torch.Tensor:
+    valid_counts = candidate_mask.sum(dim=1)
+    if int(valid_counts.min().detach().cpu()) <= 0:
+        return torch.zeros((), dtype=torch.float32, device=scores.device)
+    effective_k = min(max(1, k), int(valid_counts.min().detach().cpu()))
+    masked_scores = scores.masked_fill(~candidate_mask, -1.0e4)
+    threshold = soft_topk_threshold(
+        masked_scores.detach(),
+        k=effective_k,
+        temperature=max(temperature, 1.0e-6),
+    )
+    topk_mask = torch.sigmoid(
+        (masked_scores - threshold) / max(temperature, 1.0e-6)
+    )
+    positive_mass = torch.sum(topk_mask * positive_mask.float(), dim=1)
+    positive_count = positive_mask.sum(dim=1).float().clamp_min(1.0)
+    target_mass = torch.minimum(
+        positive_count,
+        torch.full_like(positive_count, float(effective_k)),
+    )
+    recall_proxy = (positive_mass / target_mass).clamp(min=1.0e-6, max=1.0)
+    return -torch.log(recall_proxy).mean()
+
+
 def sampled_support_loss(
     *,
     logits: torch.Tensor,
-    dims: Sequence[Sequence[int]],
+    target_dims: torch.Tensor,
+    target_mask: torch.Tensor,
     latent_dims: int,
     negative_dims: int,
     pos_weight: float,
     device: torch.device,
 ) -> torch.Tensor:
-    losses: list[torch.Tensor] = []
-    for row_index, row_dims in enumerate(dims):
-        positives = sorted({int(dim) for dim in row_dims})
-        if positives:
-            pos_index = torch.tensor(
-                positives,
-                dtype=torch.long,
-                device=device,
-            )
-            pos_logits = logits[row_index, pos_index]
-            losses.append(torch.nn.functional.softplus(-pos_logits).mean() * pos_weight)
-
-        if negative_dims > 0:
-            positive_set = set(positives)
-            negative_values: list[int] = []
-            while len(negative_values) < negative_dims:
-                value = random.randrange(latent_dims)
-                if value not in positive_set:
-                    negative_values.append(value)
-            neg_index = torch.tensor(
-                negative_values,
-                dtype=torch.long,
-                device=device,
-            )
-            neg_logits = logits[row_index, neg_index]
-            losses.append(torch.nn.functional.softplus(neg_logits).mean())
-
-    if not losses:
+    if not torch.any(target_mask):
         return torch.zeros((), dtype=torch.float32, device=device)
-    return torch.stack(losses).mean()
+
+    positive_logits = torch.gather(logits, dim=1, index=target_dims)
+    positive_loss = torch.nn.functional.softplus(-positive_logits)
+    positive_loss = positive_loss.masked_fill(~target_mask, 0.0)
+    positive_loss = (
+        positive_loss.sum()
+        / target_mask.sum().clamp_min(1)
+        * pos_weight
+    )
+
+    if negative_dims <= 0:
+        return positive_loss
+
+    negative_index = torch.randint(
+        latent_dims,
+        (int(logits.shape[0]), negative_dims),
+        device=device,
+    )
+    negative_logits = torch.gather(logits, dim=1, index=negative_index)
+    negative_collision = (
+        negative_index.unsqueeze(2) == target_dims.unsqueeze(1)
+    )
+    negative_collision = torch.any(
+        negative_collision & target_mask.unsqueeze(1),
+        dim=2,
+    )
+    negative_mask = ~negative_collision
+    negative_loss = torch.nn.functional.softplus(negative_logits)
+    negative_loss = negative_loss.masked_fill(~negative_mask, 0.0)
+    negative_loss = negative_loss.sum() / negative_mask.sum().clamp_min(1)
+    return 0.5 * (positive_loss + negative_loss)
+
+
+def support_ranking_loss(
+    *,
+    logits: torch.Tensor,
+    target_dims: torch.Tensor,
+    target_mask: torch.Tensor,
+    negative_dims: int,
+    margin: float,
+    device: torch.device,
+) -> torch.Tensor:
+    latent_dims = int(logits.shape[1])
+    if not torch.any(target_mask):
+        return torch.zeros((), dtype=torch.float32, device=device)
+
+    positive_mask = torch.zeros_like(logits, dtype=torch.bool)
+    positive_mask.scatter_(1, target_dims, True)
+    dim_zero_is_positive = torch.any(
+        (target_dims == 0) & target_mask,
+        dim=1,
+    )
+    positive_mask[:, 0] = dim_zero_is_positive
+
+    negative_k = min(max(1, negative_dims), latent_dims - 1)
+    candidate_logits = logits.masked_fill(positive_mask, -1.0e4)
+    negative_logits = torch.topk(candidate_logits, k=negative_k, dim=1).values
+    negative_bound = torch.logsumexp(negative_logits, dim=1)
+    negative_bound = negative_bound - math.log(float(negative_k))
+    row_ids = torch.arange(
+        int(logits.shape[0]),
+        device=device,
+    ).unsqueeze(1)
+    row_ids = row_ids.expand_as(target_dims)
+    positive_row_ids = row_ids[target_mask]
+    positive_logits = torch.gather(logits, dim=1, index=target_dims)
+    positive_logits = positive_logits[target_mask]
+
+    # The sampled BCE learns "active vs random inactive". M52B needs a
+    # stricter support objective: teacher atoms must outrank the atoms the
+    # current student is actually tempted to export. This vectorized form keeps
+    # the loss usable on MPS for large Stage-A shards.
+    return torch.nn.functional.softplus(
+        margin + negative_bound[positive_row_ids] - positive_logits
+    ).mean()
 
 
 def sampled_value_loss(
     *,
     values: torch.Tensor,
-    dims: Sequence[Sequence[int]],
-    weights: Sequence[Sequence[float]],
+    target_dims: torch.Tensor,
+    target_weights: torch.Tensor,
+    target_mask: torch.Tensor,
     device: torch.device,
 ) -> torch.Tensor:
-    losses: list[torch.Tensor] = []
-    for row_index, (row_dims, row_weights) in enumerate(zip(dims, weights)):
-        if not row_dims:
-            continue
-        index = torch.tensor(row_dims, dtype=torch.long, device=device)
-        target = torch.tensor(row_weights, dtype=torch.float32, device=device)
-        losses.append(torch.mean((values[row_index, index] - target) ** 2))
-    if not losses:
+    if not torch.any(target_mask):
         return torch.zeros((), dtype=torch.float32, device=device)
-    return torch.stack(losses).mean()
+
+    predicted = torch.gather(values, dim=1, index=target_dims)
+    loss = (predicted - target_weights) ** 2
+    loss = loss.masked_fill(~target_mask, 0.0)
+    return loss.sum() / target_mask.sum().clamp_min(1)
 
 
 def build_retrieval_pairs(
@@ -1383,6 +1564,7 @@ def train_model(
     vocab: dict[str, int],
     args: argparse.Namespace,
     output_dir: Path,
+    aim_run: Any | None = None,
 ) -> tuple[TextAtomEncoder, dict[str, Any]]:
     torch.manual_seed(args.seed)
     device = torch.device(args.device)
@@ -1423,6 +1605,15 @@ def train_model(
         dropout=args.dropout,
         max_tokens=args.max_tokens,
     ).to(device)
+    init_checkpoint = None
+    if args.init_checkpoint is not None:
+        init_checkpoint = load_init_checkpoint(args.init_checkpoint)
+        validate_init_checkpoint_config(
+            checkpoint=init_checkpoint,
+            args=args,
+            vocab=vocab,
+        )
+        model.load_state_dict(init_checkpoint['state_dict'])
     listwise_loader = None
     use_listwise_loader = (
         args.listwise_teacher_loss_weight > 0.0
@@ -1444,6 +1635,7 @@ def train_model(
     coverage_loader = None
     use_coverage_loader = (
         args.coverage_teacher_loss_weight > 0.0
+        or args.soft_topk_recall_loss_weight > 0.0
         or args.candidate_budget_loss_weight > 0.0
         or args.asymmetric_active_loss_weight > 0.0
         or args.candidate_exposure_loss_weight > 0.0
@@ -1507,6 +1699,9 @@ def train_model(
         for batch in loader:
             token_ids = batch['token_ids'].to(device)
             kinds = batch['kinds'].to(device)
+            target_dims = batch['target_dims'].to(device)
+            target_weights = batch['target_weights'].to(device)
+            target_mask = batch['target_mask'].to(device)
             optimizer.zero_grad(set_to_none=True)
             support_logits, value_pred = model(token_ids, kinds)
             if args.support_loss_mode == 'dense':
@@ -1526,7 +1721,8 @@ def train_model(
             else:
                 support_loss = sampled_support_loss(
                     logits=support_logits,
-                    dims=batch['dims'],
+                    target_dims=target_dims,
+                    target_mask=target_mask,
                     latent_dims=args.latent_dims,
                     negative_dims=args.negative_dims,
                     pos_weight=args.pos_weight,
@@ -1534,8 +1730,19 @@ def train_model(
                 )
                 value_loss = sampled_value_loss(
                     values=value_pred,
-                    dims=batch['dims'],
-                    weights=batch['weights'],
+                    target_dims=target_dims,
+                    target_weights=target_weights,
+                    target_mask=target_mask,
+                    device=device,
+                )
+            ranking_loss = torch.zeros((), device=device)
+            if args.support_ranking_loss_weight > 0.0:
+                ranking_loss = support_ranking_loss(
+                    logits=support_logits,
+                    target_dims=target_dims,
+                    target_mask=target_mask,
+                    negative_dims=args.support_ranking_negative_dims,
+                    margin=args.support_ranking_margin,
                     device=device,
                 )
             fanout_loss = torch.mean(
@@ -1554,6 +1761,7 @@ def train_model(
                 )
             loss = (
                 args.support_loss_weight * support_loss
+                + args.support_ranking_loss_weight * ranking_loss
                 + args.value_loss_weight * value_loss
                 + args.fanout_loss_weight * fanout_loss
                 + args.query_active_df_loss_weight * active_df_loss
@@ -1562,6 +1770,7 @@ def train_model(
             optimizer.step()
             record_metric('loss', loss)
             record_metric('support_loss', support_loss)
+            record_metric('support_ranking_loss', ranking_loss)
             record_metric('value_loss', value_loss)
             record_metric('fanout_loss', fanout_loss)
             record_metric('query_active_df_loss', active_df_loss)
@@ -1751,6 +1960,22 @@ def train_model(
                         margin=args.coverage_teacher_margin,
                     )
 
+                soft_topk_recall_loss = torch.zeros((), device=device)
+                if args.soft_topk_recall_loss_weight > 0.0:
+                    # DiffSAE's useful training idea is not the specific
+                    # same-doc task; it is making the deployed top-k selection
+                    # differentiable while keeping the shipped path hard. This
+                    # multi-positive variant trains qrels/dense-teacher
+                    # positives as a set, so unselected relevant documents are
+                    # not accidentally treated as negatives.
+                    soft_topk_recall_loss = soft_topk_multi_positive_loss(
+                        scores=scores,
+                        candidate_mask=candidate_mask,
+                        positive_mask=positive_mask,
+                        k=args.soft_topk_recall_docs,
+                        temperature=args.soft_topk_recall_temperature,
+                    )
+
                 candidate_budget_loss = torch.zeros((), device=device)
                 if args.candidate_budget_loss_weight > 0.0:
                     # Approximate the inverted-index query budget: only the
@@ -1832,6 +2057,8 @@ def train_model(
 
                 loss = (
                     args.coverage_teacher_loss_weight * coverage_loss
+                    + args.soft_topk_recall_loss_weight
+                    * soft_topk_recall_loss
                     + args.candidate_budget_loss_weight
                     * candidate_budget_loss
                     + args.asymmetric_active_loss_weight
@@ -1841,6 +2068,7 @@ def train_model(
                 loss.backward()
                 optimizer.step()
                 record_metric('coverage_loss', coverage_loss)
+                record_metric('soft_topk_recall_loss', soft_topk_recall_loss)
                 record_metric('candidate_budget_loss', candidate_budget_loss)
                 record_metric('asymmetric_active_loss', asymmetric_active_loss)
                 record_metric('candidate_exposure_loss', exposure_loss)
@@ -1850,6 +2078,7 @@ def train_model(
                 'epoch': float(epoch + 1),
                 'loss': metric_mean('loss'),
                 'support_loss': metric_mean('support_loss'),
+                'support_ranking_loss': metric_mean('support_ranking_loss'),
                 'value_loss': metric_mean('value_loss'),
                 'fanout_loss': metric_mean('fanout_loss'),
                 'query_active_df_loss': metric_mean('query_active_df_loss'),
@@ -1859,6 +2088,9 @@ def train_model(
                     'listwise_candidate_budget_loss'
                 ),
                 'coverage_loss': metric_mean('coverage_loss'),
+                'soft_topk_recall_loss': metric_mean(
+                    'soft_topk_recall_loss'
+                ),
                 'candidate_budget_loss': metric_mean('candidate_budget_loss'),
                 'asymmetric_active_loss': metric_mean(
                     'asymmetric_active_loss'
@@ -1873,6 +2105,8 @@ def train_model(
             f'{epoch + 1}/{args.epochs} '
             f'loss={epoch_rows[-1]["loss"]:.6f} '
             f'support={epoch_rows[-1]["support_loss"]:.6f} '
+            f'support_rank='
+            f'{epoch_rows[-1]["support_ranking_loss"]:.6f} '
             f'value={epoch_rows[-1]["value_loss"]:.6f} '
             f'fanout={epoch_rows[-1]["fanout_loss"]:.6f} '
             f'qdf={epoch_rows[-1]["query_active_df_loss"]:.6f} '
@@ -1881,14 +2115,24 @@ def train_model(
             f'listwise_budget='
             f'{epoch_rows[-1]["listwise_candidate_budget_loss"]:.6f} '
             f'coverage={epoch_rows[-1]["coverage_loss"]:.6f} '
+            f'soft_topk={epoch_rows[-1]["soft_topk_recall_loss"]:.6f} '
             f'budget={epoch_rows[-1]["candidate_budget_loss"]:.6f} '
             f'asym={epoch_rows[-1]["asymmetric_active_loss"]:.6f} '
             f'exposure={epoch_rows[-1]["candidate_exposure_loss"]:.6f}',
             flush=True,
         )
+        track_aim_metrics(
+            aim_run,
+            epoch_rows[-1],
+            step=epoch + 1,
+            context={'phase': 'train', 'unit': 'epoch'},
+        )
 
     metrics = {
         'elapsed_seconds': time.perf_counter() - started,
+        'init_checkpoint': (
+            str(args.init_checkpoint) if args.init_checkpoint is not None else None
+        ),
         'retrieval_pairs': len(retrieval_pairs),
         'listwise_examples': len(listwise_examples),
         'coverage_examples': len(coverage_examples),
@@ -2191,6 +2435,26 @@ def render_markdown(payload: dict[str, Any], path: Path) -> None:
         'bm25_teacher_sae',
         'bm25_student_atoms',
     ]
+    if not payload.get('results'):
+        lines = [
+            '# Text-To-Sparse-Atoms Training Run',
+            '',
+            f"- `created_at`: `{payload['created_at']}`",
+            f"- `teacher_run`: `{payload['config']['teacher_run']}`",
+            f"- `datasets`: `{', '.join(payload['datasets'])}`",
+            f"- `train_datasets`: `{', '.join(payload['train_datasets'])}`",
+            f"- `epochs`: `{payload['config']['epochs']}`",
+            f"- `student_active_dims`: `{payload['config']['student_active_dims']}`",
+            f"- `teacher_sae_weight`: `{payload['config']['sae_weight']}`",
+            f"- `student_sae_weight`: `{payload['config']['student_sae_weight']}`",
+            '',
+            '## Evaluation',
+            '',
+            'Skipped. This run is teacher-imitation pretraining over an '
+            'unlabeled corpus shard.',
+        ]
+        path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
+        return
     lines = [
         '# Text-To-Sparse-Atoms Training Run',
         '',
@@ -2445,12 +2709,37 @@ def main() -> int:
             )
         )
 
-    vocab = build_vocab(
-        all_examples,
-        max_vocab=args.max_vocab,
-        feature_mode=args.feature_mode,
+    init_checkpoint = (
+        load_init_checkpoint(args.init_checkpoint)
+        if args.init_checkpoint is not None
+        else None
     )
+    if init_checkpoint is not None:
+        vocab = init_checkpoint['vocab']
+        validate_init_checkpoint_config(
+            checkpoint=init_checkpoint,
+            args=args,
+            vocab=vocab,
+        )
+    else:
+        vocab = build_vocab(
+            all_examples,
+            max_vocab=args.max_vocab,
+            feature_mode=args.feature_mode,
+        )
     write_json(args.output_dir / 'vocab.json', vocab)
+    aim_run = make_aim_run(
+        args=args,
+        run_kind='text_atom_train',
+        hparams={
+            **vars(args),
+            'example_count': len(all_examples),
+            'retrieval_pair_count': len(all_retrieval_pairs),
+            'listwise_example_count': len(all_listwise_examples),
+            'coverage_example_count': len(all_coverage_examples),
+            'vocab_size': len(vocab),
+        },
+    )
     model, training_metrics = train_model(
         examples=all_examples,
         retrieval_pairs=all_retrieval_pairs,
@@ -2459,19 +2748,24 @@ def main() -> int:
         vocab=vocab,
         args=args,
         output_dir=args.output_dir,
+        aim_run=aim_run,
     )
 
-    results = {
-        dataset: evaluate_dataset(
-            dataset=dataset,
-            model=model,
-            vocab=vocab,
-            args=args,
-            output_dir=args.output_dir,
-        )
-        for dataset in args.datasets
-    }
-    sources = next(iter(results.values()))['ranking_sources']
+    if args.skip_eval:
+        results = {}
+        sources: list[str] = []
+    else:
+        results = {
+            dataset: evaluate_dataset(
+                dataset=dataset,
+                model=model,
+                vocab=vocab,
+                args=args,
+                output_dir=args.output_dir,
+            )
+            for dataset in args.datasets
+        }
+        sources = next(iter(results.values()))['ranking_sources']
     payload = {
         'created_at': time.strftime('%Y-%m-%d %H:%M:%S'),
         'datasets': args.datasets,
@@ -2498,6 +2792,11 @@ def main() -> int:
             'support_loss_weight': args.support_loss_weight,
             'support_loss_mode': args.support_loss_mode,
             'negative_dims': args.negative_dims,
+            'support_ranking_loss_weight': args.support_ranking_loss_weight,
+            'support_ranking_negative_dims': (
+                args.support_ranking_negative_dims
+            ),
+            'support_ranking_margin': args.support_ranking_margin,
             'value_loss_weight': args.value_loss_weight,
             'pos_weight': args.pos_weight,
             'retrieval_loss_weight': args.retrieval_loss_weight,
@@ -2538,6 +2837,13 @@ def main() -> int:
             ),
             'coverage_teacher_batch_size': args.coverage_teacher_batch_size,
             'coverage_teacher_margin': args.coverage_teacher_margin,
+            'soft_topk_recall_loss_weight': (
+                args.soft_topk_recall_loss_weight
+            ),
+            'soft_topk_recall_docs': args.soft_topk_recall_docs,
+            'soft_topk_recall_temperature': (
+                args.soft_topk_recall_temperature
+            ),
             'candidate_budget_loss_weight': (
                 args.candidate_budget_loss_weight
             ),
@@ -2589,16 +2895,28 @@ def main() -> int:
                 str(path)
                 for path in args.extra_distill_latents_jsonl
             ],
+            'skip_eval': args.skip_eval,
             'top_k': args.top_k,
             'device': args.device,
             'seed': args.seed,
         },
         'training': training_metrics,
         'results': results,
-        'means': compute_means(results, sources),
+        'means': compute_means(results, sources) if results else {},
     }
     write_json(args.output_dir / 'text_atom_training_matrix.json', payload)
     render_markdown(payload, args.output_dir / 'summary.md')
+    if aim_run is not None:
+        aim_run['output_dir'] = str(args.output_dir)
+        aim_run['final_loss'] = training_metrics.get('final_loss')
+        for source, metrics in payload.get('means', {}).items():
+            track_aim_metrics(
+                aim_run,
+                metrics,
+                step=args.epochs,
+                context={'phase': 'eval', 'source': source},
+            )
+    close_aim_run(aim_run)
     print(f'wrote text-to-atoms training run -> {args.output_dir}')
     return 0
 

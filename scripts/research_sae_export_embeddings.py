@@ -87,16 +87,33 @@ def load_sentence_transformer(model_name: str) -> Any:
         raise RuntimeError(
             'sentence-transformers is required for --embed-missing.'
         ) from exc
-    return SentenceTransformer(
-        model_name,
-        trust_remote_code=True,
-        model_kwargs={
-            'attn_implementation': 'eager',
-        },
-        config_kwargs={
-            'use_memory_efficient_attention': False,
-        },
-    )
+
+    attention = os.environ.get('SAE_ATTENTION_IMPLEMENTATION', 'eager')
+
+    model_kwargs = {'attn_implementation': attention}
+    config_kwargs = {}
+    if attention == 'eager':
+        # MPS jobs used eager attention because memory-efficient attention could
+        # over-allocate on long BEIR rows. CUDA/Spark should use FlashAttention
+        # when available, but the local fallback must stay deterministic.
+        config_kwargs['use_memory_efficient_attention'] = False
+
+    try:
+        return SentenceTransformer(
+            model_name,
+            trust_remote_code=True,
+            model_kwargs=model_kwargs,
+            config_kwargs=config_kwargs,
+        )
+    except Exception:
+        if attention == 'eager':
+            raise
+        return SentenceTransformer(
+            model_name,
+            trust_remote_code=True,
+            model_kwargs={'attn_implementation': 'eager'},
+            config_kwargs={'use_memory_efficient_attention': False},
+        )
 
 
 def embed_texts(
