@@ -279,3 +279,23 @@ The next step is therefore:
 
 Do not run q300 for the kNN entry source. The q20 strict-accounting result does
 not meet the promotion threshold.
+
+## Scheduler Oracle Result
+
+The source-scheduler upper-bound check is now complete in
+`BM25v_Deep_Fusion_Scheduler_Oracle_Report.md`.
+
+Even with a perfect oracle that knows which queries can safely use the cheaper
+kNN path:
+
+- zero-loss vector work savings are only about `4%` to `6%`;
+- allowing about `0.01` overlap slack can reach about `13%` savings, but this
+  already trades away ranking quality;
+- the high-quality kNN budget is more expensive than `fused_probe` after hub
+  seed scoring is counted.
+
+This means the current deep-fusion graph line has exhausted the practical
+fixed-budget ANN and scheduler-policy exploration space. The remaining
+potential breakthroughs require a new physical evidence source or a different
+layout that avoids broad vector score materialization. Until such a physical
+idea exists, Source-Union V0 should remain the productization baseline.

@@ -1,0 +1,177 @@
+{
+  "query_class": "hybrid",
+  "target_selector": "fused_probe",
+  "alternate_selector": "fused_lexprobe_vector_knn",
+  "epsilons": [
+    0.0,
+    0.01,
+    0.02,
+    0.05
+  ],
+  "analyses": [
+    {
+      "label": "k32_b2048",
+      "path": "docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-knn-k32-b2048-v336.json",
+      "query_count": 100,
+      "target_selector": "fused_probe",
+      "alternate_selector": "fused_lexprobe_vector_knn",
+      "target_overlap_vs_exact": 0.9858,
+      "alternate_overlap_vs_exact": 0.9368,
+      "target_vector_work": 4726.6,
+      "alternate_vector_work": 3072.0,
+      "oracle_by_epsilon": [
+        {
+          "epsilon": 0.0,
+          "safe_query_ratio": 0.13,
+          "oracle_overlap_vs_exact": 0.9860000000000001,
+          "oracle_vector_work": 4530.64,
+          "vector_work_savings_ratio": 0.04145897685439848
+        },
+        {
+          "epsilon": 0.01,
+          "safe_query_ratio": 0.27,
+          "oracle_overlap_vs_exact": 0.9845999999999999,
+          "oracle_vector_work": 4301.73,
+          "vector_work_savings_ratio": 0.08988913806964838
+        },
+        {
+          "epsilon": 0.02,
+          "safe_query_ratio": 0.37,
+          "oracle_overlap_vs_exact": 0.9825999999999999,
+          "oracle_vector_work": 4122.6,
+          "vector_work_savings_ratio": 0.12778741590149367
+        },
+        {
+          "epsilon": 0.05,
+          "safe_query_ratio": 0.66,
+          "oracle_overlap_vs_exact": 0.9714999999999999,
+          "oracle_vector_work": 3659.17,
+          "vector_work_savings_ratio": 0.22583463800617776
+        }
+      ]
+    },
+    {
+      "label": "k64_b2048",
+      "path": "docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-knn-k64-b2048-v336.json",
+      "query_count": 100,
+      "target_selector": "fused_probe",
+      "alternate_selector": "fused_lexprobe_vector_knn",
+      "target_overlap_vs_exact": 0.9858,
+      "alternate_overlap_vs_exact": 0.9416,
+      "target_vector_work": 4726.6,
+      "alternate_vector_work": 3072.0,
+      "oracle_by_epsilon": [
+        {
+          "epsilon": 0.0,
+          "safe_query_ratio": 0.19,
+          "oracle_overlap_vs_exact": 0.9859,
+          "oracle_vector_work": 4428.63,
+          "vector_work_savings_ratio": 0.06304108661617225
+        },
+        {
+          "epsilon": 0.01,
+          "safe_query_ratio": 0.38,
+          "oracle_overlap_vs_exact": 0.9839999999999999,
+          "oracle_vector_work": 4103.32,
+          "vector_work_savings_ratio": 0.13186645791901153
+        },
+        {
+          "epsilon": 0.02,
+          "safe_query_ratio": 0.42,
+          "oracle_overlap_vs_exact": 0.9832,
+          "oracle_vector_work": 4026.2,
+          "vector_work_savings_ratio": 0.14818262598908305
+        },
+        {
+          "epsilon": 0.05,
+          "safe_query_ratio": 0.65,
+          "oracle_overlap_vs_exact": 0.9745999999999998,
+          "oracle_vector_work": 3692.12,
+          "vector_work_savings_ratio": 0.21886345364532644
+        }
+      ]
+    },
+    {
+      "label": "k32_b3072",
+      "path": "docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-knn-k32-b3072-v336.json",
+      "query_count": 100,
+      "target_selector": "fused_probe",
+      "alternate_selector": "fused_lexprobe_vector_knn",
+      "target_overlap_vs_exact": 0.9858,
+      "alternate_overlap_vs_exact": 0.9695999999999999,
+      "target_vector_work": 4726.6,
+      "alternate_vector_work": 4096.0,
+      "oracle_by_epsilon": [
+        {
+          "epsilon": 0.0,
+          "safe_query_ratio": 0.38,
+          "oracle_overlap_vs_exact": 0.9861,
+          "oracle_vector_work": 4533.45,
+          "vector_work_savings_ratio": 0.040864469174459406
+        },
+        {
+          "epsilon": 0.01,
+          "safe_query_ratio": 0.63,
+          "oracle_overlap_vs_exact": 0.9835999999999998,
+          "oracle_vector_work": 4389.47,
+          "vector_work_savings_ratio": 0.0713261117928321
+        },
+        {
+          "epsilon": 0.02,
+          "safe_query_ratio": 0.79,
+          "oracle_overlap_vs_exact": 0.9803999999999998,
+          "oracle_vector_work": 4272.17,
+          "vector_work_savings_ratio": 0.09614310498032408
+        },
+        {
+          "epsilon": 0.05,
+          "safe_query_ratio": 0.93,
+          "oracle_overlap_vs_exact": 0.9754999999999998,
+          "oracle_vector_work": 4159.28,
+          "vector_work_savings_ratio": 0.12002708077687974
+        }
+      ]
+    },
+    {
+      "label": "k32_b4096",
+      "path": "docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-knn-k32-b4096-v336.json",
+      "query_count": 100,
+      "target_selector": "fused_probe",
+      "alternate_selector": "fused_lexprobe_vector_knn",
+      "target_overlap_vs_exact": 0.9858,
+      "alternate_overlap_vs_exact": 0.9817,
+      "target_vector_work": 4726.6,
+      "alternate_vector_work": 5026.4,
+      "oracle_by_epsilon": [
+        {
+          "epsilon": 0.0,
+          "safe_query_ratio": 0.75,
+          "oracle_overlap_vs_exact": 0.9864,
+          "oracle_vector_work": 4987.41,
+          "vector_work_savings_ratio": -0.05517919857825926
+        },
+        {
+          "epsilon": 0.01,
+          "safe_query_ratio": 0.88,
+          "oracle_overlap_vs_exact": 0.9850999999999998,
+          "oracle_vector_work": 5012.0,
+          "vector_work_savings_ratio": -0.06038166969914949
+        },
+        {
+          "epsilon": 0.02,
+          "safe_query_ratio": 0.96,
+          "oracle_overlap_vs_exact": 0.9834999999999998,
+          "oracle_vector_work": 5021.6,
+          "vector_work_savings_ratio": -0.06241272796513342
+        },
+        {
+          "epsilon": 0.05,
+          "safe_query_ratio": 0.99,
+          "oracle_overlap_vs_exact": 0.9823999999999997,
+          "oracle_vector_work": 5025.2,
+          "vector_work_savings_ratio": -0.06317437481487742
+        }
+      ]
+    }
+  ]
+}

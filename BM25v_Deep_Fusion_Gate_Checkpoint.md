@@ -305,6 +305,36 @@ Conclusion:
   scheduler that decides when the broad vector probe is actually needed, or
   return to Source-Union V0 productization.
 
+## Source Scheduler Oracle Gate
+
+The final low-cost question was whether a perfect source scheduler could make
+the kNN entry source useful by choosing the cheaper path only for safe queries
+and falling back to `fused_probe` for the rest.
+
+This is intentionally an optimistic oracle: it uses per-query measured overlap
+to decide when the cheaper KNN path is safe. A real scheduler can only do worse
+unless it has a new predictive signal.
+
+5-dataset q20 result:
+
+| KNN source | No-loss safe queries | No-loss vector work saved | `0.01` slack safe queries | `0.01` slack vector work saved |
+| --- | ---: | ---: | ---: | ---: |
+| kNN32 budget 2048 | 13.0% | 4.1% | 27.0% | 9.0% |
+| kNN64 budget 2048 | 19.0% | 6.3% | 38.0% | 13.2% |
+| kNN32 budget 3072 | 38.0% | 4.1% | 63.0% | 7.1% |
+| kNN32 budget 4096 | 75.0% | -5.5% | 88.0% | -6.0% |
+
+Conclusion:
+
+- perfect scheduling cannot rescue this fixed-budget ANN path;
+- zero-loss savings are only about `4%` to `6%`;
+- the best `0.01`-slack saving is about `13%`, which already accepts
+  measurable ranking loss;
+- high-quality KNN budgets cost more than the broad vector probe once hub seed
+  scoring is counted;
+- the remaining deep-fusion blocker is a physical evidence-source problem, not
+  a threshold/scheduler policy problem.
+
 ## Evidence Artifacts
 
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-graph-segment-5k-q20-smoke.json`
@@ -337,3 +367,5 @@ Conclusion:
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-knn-k32-b3072-v336.json`
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-knn-k32-b4096-v336.json`
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-knn-k64-b2048-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-scheduler-oracle-q20.json`
+- `BM25v_Deep_Fusion_Scheduler_Oracle_Report.md`
