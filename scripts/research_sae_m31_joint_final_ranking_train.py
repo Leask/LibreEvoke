@@ -15,6 +15,12 @@ from typing import Any, Sequence
 import torch
 from torch import nn
 
+from research_sae_aim import (
+    add_aim_args,
+    close_aim_run,
+    make_aim_run,
+    track_aim_metrics,
+)
 from research_sae_common import (
     EmbeddingRecord,
     LatentRecord,
@@ -136,6 +142,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--train-datasets', nargs='+', default=None)
     parser.add_argument('--teacher-run', default='shared_sae_8192_64')
     parser.add_argument('--checkpoint', type=Path, default=DEFAULT_CHECKPOINT)
+    parser.add_argument(
+        '--train-query-limit-per-dataset',
+        type=int,
+        default=0,
+        help=(
+            'Optional per-dataset training query cap. This is useful for M60 '
+            'source-balanced smoke runs where raw qrel-pair counts would let '
+            'one source dominate the update stream.'
+        ),
+    )
     parser.add_argument(
         '--model-encoder-mode',
         default='',
@@ -343,6 +359,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--train-query-limit', type=int, default=0)
     parser.add_argument('--device', default='mps')
     parser.add_argument('--seed', type=int, default=43)
+    add_aim_args(parser)
     return parser.parse_args()
 
 
@@ -801,6 +818,7 @@ def train_model(
     examples: list[Any],
     checkpoint_config: dict[str, Any],
     args: argparse.Namespace,
+    aim_run: Any | None = None,
 ) -> dict[str, Any]:
     device = torch.device(args.device)
     latent_dims = int(checkpoint_config['latent_dims'])
@@ -1136,6 +1154,12 @@ def train_model(
             f'atom_utility={row["atom_utility"]:.6f} '
             f'weight={row["example_weight"]:.3f}',
             flush=True,
+        )
+        track_aim_metrics(
+            aim_run,
+            row,
+            step=epoch + 1,
+            context={'phase': 'train'},
         )
     return {
         'elapsed_seconds': time.perf_counter() - started,
@@ -1725,6 +1749,10 @@ def args_with_data_root(args: argparse.Namespace, data_root: Path) -> argparse.N
     return argparse.Namespace(**values)
 
 
+def progress(message: str) -> None:
+    print(f'[m31] {message}', flush=True)
+
+
 def apply_model_overrides(
     config: dict[str, Any],
     args: argparse.Namespace,
@@ -1856,30 +1884,69 @@ def main() -> int:
     eval_data_root = args.eval_data_root or args.data_root
     train_args = args_with_data_root(args, train_data_root)
     eval_args = args_with_data_root(args, eval_data_root)
+    train_args.context_query_limit_per_dataset = args.train_query_limit_per_dataset
+    eval_args.context_query_limit_per_dataset = 0
     train_datasets = args.train_datasets or args.datasets
-    train_contexts = {
-        dataset: build_context(dataset=dataset, args=train_args)
-        for dataset in train_datasets
-    }
-    eval_contexts = {
-        dataset: build_context(dataset=dataset, args=eval_args)
-        for dataset in args.datasets
-    }
+    progress(f'loading {len(train_datasets)} train contexts')
+    train_contexts = {}
+    for dataset in train_datasets:
+        started = time.perf_counter()
+        train_contexts[dataset] = build_context(dataset=dataset, args=train_args)
+        context = train_contexts[dataset]
+        progress(
+            f'train context {dataset}: docs={len(context.documents)} '
+            f'queries={len(context.queries)} '
+            f'elapsed={time.perf_counter() - started:.1f}s'
+        )
+    progress(f'loading {len(args.datasets)} eval contexts')
+    eval_contexts = {}
+    for dataset in args.datasets:
+        started = time.perf_counter()
+        eval_contexts[dataset] = build_context(dataset=dataset, args=eval_args)
+        context = eval_contexts[dataset]
+        progress(
+            f'eval context {dataset}: docs={len(context.documents)} '
+            f'queries={len(context.queries)} '
+            f'elapsed={time.perf_counter() - started:.1f}s'
+        )
     examples: list[Any] = []
     for dataset in train_datasets:
+        started = time.perf_counter()
         current = current_student_rankings(
             context=train_contexts[dataset],
             args=train_args,
         )
-        examples.extend(
-            build_examples(
-                context=train_contexts[dataset],
-                current_student=current,
-                args=train_args,
-            )
+        rows = build_examples(
+            context=train_contexts[dataset],
+            current_student=current,
+            args=train_args,
+        )
+        if args.train_query_limit_per_dataset > 0:
+            dataset_rng = random.Random(args.seed + sum(ord(ch) for ch in dataset))
+            dataset_rng.shuffle(rows)
+            rows = rows[: args.train_query_limit_per_dataset]
+        examples.extend(rows)
+        progress(
+            f'examples {dataset}: rows={len(rows)} '
+            f'elapsed={time.perf_counter() - started:.1f}s'
         )
     if args.train_query_limit > 0:
         examples = examples[: args.train_query_limit]
+    progress(f'training examples={len(examples)}')
+    aim_run = make_aim_run(
+        args=args,
+        run_kind='m31_joint_final_ranking_train',
+        hparams={
+            'datasets': args.datasets,
+            'train_datasets': train_datasets,
+            'train_data_root': str(train_data_root),
+            'eval_data_root': str(eval_data_root),
+            'examples': len(examples),
+            'train_query_limit_per_dataset': args.train_query_limit_per_dataset,
+            'epochs': args.epochs,
+            'checkpoint': str(args.checkpoint),
+        },
+    )
     training = train_model(
         model=model,
         head=head,
@@ -1888,6 +1955,7 @@ def main() -> int:
         examples=examples,
         checkpoint_config=checkpoint_config,
         args=args,
+        aim_run=aim_run,
     )
     save_checkpoint(
         model=model,
@@ -1909,6 +1977,28 @@ def main() -> int:
         results=evaluation['results'],
         collapse_aware=args.collapse_aware_selection,
     )
+    if aim_run is not None:
+        best_source = decision.get('best_source')
+        if best_source and best_source in evaluation['means']:
+            track_aim_metrics(
+                aim_run,
+                {
+                    f'eval_{key}': value
+                    for key, value in evaluation['means'][best_source].items()
+                },
+                step=args.epochs,
+                context={'phase': 'eval', 'source': best_source},
+            )
+        if best_source and best_source in evaluation['physical_means']:
+            track_aim_metrics(
+                aim_run,
+                {
+                    f'physical_{key}': value
+                    for key, value in evaluation['physical_means'][best_source].items()
+                },
+                step=args.epochs,
+                context={'phase': 'eval', 'source': best_source},
+            )
     payload = {
         'created_at': time.strftime('%Y-%m-%d %H:%M:%S'),
         'config': {
@@ -1926,6 +2016,7 @@ def main() -> int:
             'freeze_query_encoder': args.freeze_query_encoder,
             'collapse_aware_selection': args.collapse_aware_selection,
             'epochs': args.epochs,
+            'train_query_limit_per_dataset': args.train_query_limit_per_dataset,
             'bm25_preserve_weight': args.bm25_preserve_weight,
             'qrel_loss_weight': args.qrel_loss_weight,
             'fanout_loss_weight': args.fanout_loss_weight,
@@ -1992,6 +2083,11 @@ def main() -> int:
     }
     write_json(args.output_dir / 'm31_joint_final_ranking_train.json', payload)
     render_markdown(payload, args.output_dir / 'm31_joint_final_ranking_train.md')
+    if aim_run is not None:
+        aim_run['output_dir'] = str(args.output_dir)
+        aim_run['decision'] = decision
+        aim_run['final_loss'] = training.get('final_loss')
+    close_aim_run(aim_run)
     print(f'wrote M31 joint final-ranking -> {args.output_dir}')
     return 0
 

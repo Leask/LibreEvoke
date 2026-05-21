@@ -12,7 +12,9 @@ question, and M30 closed the scalar query-calibration attempt without passing
 the robustness gate. M57-M59 have now closed the first post-M56 Stage-B push:
 shared-encoder widening hurts teacher-shape fidelity, query-side fixed-doc
 training improves over BM25 but remains far from the teacher, and full15 qrel
-supervision alone does not close the gap. The next phase is still model-side
+supervision alone does not close the gap. M60 is now the next model-side plan:
+scale supervised query training and held-out evaluation together across BEIR
+and non-BEIR labeled retrieval sources. The next phase is still model-side
 blocker research, not SQL/API productization.
 
 Allowed now:
@@ -142,6 +144,25 @@ Allowed now:
   same fixed-doc query-side model on all 15 BEIR qrel sets does not improve the
   full15 teacher gap, so more BEIR labels on the same encoder/objective are
   not enough.
+- M60: active, M60B source-expanded controls closed. The source registry now
+  gates train/eval counts before launch; the Spark cache was corrected from a
+  partial two-dataset BEIR eval root to full15. M60A unfrozen broad training is
+  negative: it improves over BM25 but is worse than M59 and far from the
+  teacher. M60A frozen-control is a small positive diagnostic: full15
+  Recall@100 `0.8076`, NDCG@10 `0.6884`, MAP@100 `0.6509`, and `trec-covid`
+  MAP improves to `0.6236`, but the teacher gap remains too large. M60B adds an
+  official MS MARCO 100k-doc / 2k-query source and fixes the training artifacts
+  to slim text/qrel/SAE-latent form. The M60B frozen-control confirms
+  head-only training cannot absorb the new source: the learned calibrated head
+  improves to Recall@100 `0.8007`, NDCG@10 `0.6861`, MAP@100 `0.6468`, but the
+  selected fixed-weight path remains the same as M60A frozen. The M60B
+  guarded-unfrozen run confirms official MS MARCO labels produce small local
+  gains on `msmarco` and `cqadupstack`, but full15 best remains below
+  frozen-control: Recall@100 `0.7997`, NDCG@10 `0.6868`, MAP@100 `0.6473`.
+  Next M60 work should change the training structure or supervision quality:
+  true B0/B1 staged training, TREC DL-style deeper judgments, and ranking cache
+  before raising the query cap. Do not simply add epochs or loss-only sweeps to
+  the same objective.
 
 Not allowed yet:
 
@@ -210,6 +231,8 @@ sae-m55-stage-b-ranking-anchor-plan.md
 sae-m55-stage-b-ranking-anchor-results-report.md
 sae-m56-safe-stage-b-anchor-results-report.md
 sae-m57-m59-query-side-blocker-results-report.md
+sae-m60-scaled-supervised-stage-b-plan.md
+sae-m60-scaled-supervised-stage-b-results-report.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research

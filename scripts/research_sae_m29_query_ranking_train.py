@@ -297,6 +297,24 @@ def build_context(
     quality_qrels = load_quality_qrels(dataset_dir / 'quality_qrels.json')
     doc_latents = load_latent_records(teacher_dir / 'doc_latents.jsonl')
     query_latents = load_latent_records(teacher_dir / 'query_latents.jsonl')
+    query_limit = int(getattr(args, 'context_query_limit_per_dataset', 0) or 0)
+    if query_limit > 0 and len(queries) > query_limit:
+        # M60 uses source-balanced query caps. Apply the same cap before
+        # expensive teacher/current ranking construction, otherwise large
+        # sources spend most time scoring queries that training later discards.
+        rng = random.Random(int(getattr(args, 'seed', 0)) + sum(map(ord, dataset)))
+        selected = list(queries)
+        rng.shuffle(selected)
+        selected_ids = {row.record_id for row in selected[:query_limit]}
+        queries = [row for row in queries if row.record_id in selected_ids]
+        query_latents = [
+            row for row in query_latents if row.record_id in selected_ids
+        ]
+        quality_qrels = {
+            qid: docs
+            for qid, docs in quality_qrels.items()
+            if qid in selected_ids
+        }
     bm25_postings, _bm25_stats = build_bm25_postings_for_mode(
         documents,
         mode=args.bm25_mode,
