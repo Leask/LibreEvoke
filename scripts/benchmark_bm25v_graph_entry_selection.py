@@ -50,6 +50,7 @@ DEFAULT_VECTOR_IVF_PROBES = 24
 DEFAULT_VECTOR_IVF_DOC_BUDGET = 1024
 DEFAULT_VECTOR_GRAPH_SEED_LIMIT = 128
 DEFAULT_VECTOR_GRAPH_DOC_BUDGET = 1024
+DEFAULT_VECTOR_KNN_NEIGHBORS = 32
 
 
 def parse_args() -> argparse.Namespace:
@@ -109,6 +110,11 @@ def parse_args() -> argparse.Namespace:
         '--vector-graph-doc-budget',
         type=int,
         default=DEFAULT_VECTOR_GRAPH_DOC_BUDGET,
+    )
+    parser.add_argument(
+        '--vector-knn-neighbors',
+        type=int,
+        default=DEFAULT_VECTOR_KNN_NEIGHBORS,
     )
     parser.add_argument('--query-classes', default=DEFAULT_QUERY_CLASSES)
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
@@ -170,6 +176,32 @@ class VectorIvfEntryIndex:
             int(self.centroids.nbytes) +
             rows_bytes
         )
+
+    @property
+    def bytes_per_doc(self) -> float:
+        if not self.doc_ids:
+            return 0.0
+        return self.bytes / float(len(self.doc_ids))
+
+
+@dataclass(frozen=True)
+class VectorKnnEntryIndex:
+    """Pure vector kNN graph used as an HNSW-like entry source prototype."""
+
+    doc_ids: tuple[int, ...]
+    vectors: np.ndarray
+    neighbors: tuple[np.ndarray, ...]
+
+    @property
+    def neighbor_count(self) -> int:
+        if not self.neighbors:
+            return 0
+        return max((len(row) for row in self.neighbors), default=0)
+
+    @property
+    def bytes(self) -> int:
+        neighbor_bytes = sum(int(row.nbytes) for row in self.neighbors)
+        return int(self.vectors.nbytes) + neighbor_bytes
 
     @property
     def bytes_per_doc(self) -> float:
@@ -375,6 +407,30 @@ def build_vector_ivf_entry_index(
     )
 
 
+def build_vector_knn_entry_index(
+    context: deep.DatasetContext,
+    neighbor_count: int,
+) -> VectorKnnEntryIndex:
+    vectors = np.asarray(context.vectors, dtype=np.float32)
+    doc_ids = tuple(doc.doc_id for doc in context.docs)
+    count = min(max(int(neighbor_count), 1), max(vectors.shape[0] - 1, 1))
+    neighbors: list[np.ndarray] = []
+    for row in range(vectors.shape[0]):
+        similarities = vectors @ vectors[row]
+        similarities[row] = -np.inf
+        top_rows = np.argpartition(-similarities, count - 1)[:count]
+        ordered = sorted(
+            (int(item) for item in top_rows),
+            key=lambda item: (-float(similarities[item]), doc_ids[item]),
+        )
+        neighbors.append(np.asarray(ordered, dtype=np.int32))
+    return VectorKnnEntryIndex(
+        doc_ids=doc_ids,
+        vectors=vectors,
+        neighbors=tuple(neighbors),
+    )
+
+
 def vector_ivf_scores(
     ivf_index: VectorIvfEntryIndex,
     query: deep.oracle.QuerySpec,
@@ -499,6 +555,80 @@ def vector_graph_scores(
         'vector_hub_touched': hub_touched,
         'vector_graph_seeds': len(seed_scores),
         'vector_graph_docs_scored': len(score_cache),
+    }
+
+
+def vector_knn_graph_scores(
+    knn_index: VectorKnnEntryIndex,
+    hub_index: EntryHubIndex,
+    query: deep.oracle.QuerySpec,
+    seed_limit: int,
+    doc_budget: int,
+    result_limit: int,
+) -> tuple[dict[int, float], dict[str, int]]:
+    if not deep.oracle.has_vector_component(query):
+        return {}, {
+            'vector_hub_touched': 0,
+            'vector_knn_seeds': 0,
+            'vector_knn_docs_scored': 0,
+        }
+    seed_scores, hub_touched = vector_hub_scores(
+        hub_index,
+        query,
+        seed_limit,
+    )
+    doc_row_by_id = {
+        doc_id: row for row, doc_id in enumerate(knn_index.doc_ids)
+    }
+    query_vector = deep.normalize_vectors([query.query_vector])[0]
+    frontier: list[tuple[float, int]] = []
+    score_cache: dict[int, float] = dict(seed_scores)
+    visited: set[int] = set()
+    for doc_id, score in seed_scores.items():
+        if doc_id in doc_row_by_id:
+            frontier.append((-score, doc_id))
+    if not frontier:
+        for doc_id in (
+            knn_index.doc_ids[0],
+            knn_index.doc_ids[len(knn_index.doc_ids) // 2],
+            knn_index.doc_ids[-1],
+        ):
+            frontier.append((0.0, doc_id))
+    import heapq
+    heapq.heapify(frontier)
+    budget = max(int(doc_budget), 1)
+    while frontier and len(score_cache) < budget:
+        _priority, doc_id = heapq.heappop(frontier)
+        if doc_id in visited:
+            continue
+        row = doc_row_by_id.get(doc_id)
+        if row is None:
+            continue
+        visited.add(doc_id)
+        if doc_id not in score_cache:
+            score_cache[doc_id] = float(knn_index.vectors[row] @ query_vector)
+        for neighbor_row in knn_index.neighbors[row]:
+            neighbor_id = knn_index.doc_ids[int(neighbor_row)]
+            if neighbor_id in visited:
+                continue
+            if len(score_cache) >= budget:
+                break
+            neighbor_score = score_cache.get(neighbor_id)
+            if neighbor_score is None:
+                neighbor_score = float(
+                    knn_index.vectors[int(neighbor_row)] @ query_vector,
+                )
+                score_cache[neighbor_id] = neighbor_score
+            heapq.heappush(frontier, (-neighbor_score, neighbor_id))
+    limit = min(max(int(result_limit), 1), len(score_cache))
+    ranked = sorted(
+        score_cache.items(),
+        key=lambda item: (-item[1], item[0]),
+    )[:limit]
+    return dict(ranked), {
+        'vector_hub_touched': hub_touched,
+        'vector_knn_seeds': len(seed_scores),
+        'vector_knn_docs_scored': len(score_cache),
     }
 
 
@@ -1092,6 +1222,60 @@ def add_graph_fused_entries(
     }
 
 
+def add_knn_graph_fused_entries(
+    context: deep.DatasetContext,
+    hub_index: EntryHubIndex,
+    knn_index: VectorKnnEntryIndex,
+    query: deep.oracle.QuerySpec,
+    priorities: Counter[int],
+    selector: str,
+    entry_limit: int,
+    source_probe_limit: int,
+    vector_graph_seed_limit: int,
+    vector_graph_doc_budget: int,
+) -> dict[str, int]:
+    if selector == 'fused_lexprobe_vector_knn':
+        lexical_scores, lexical_probe_touched = lexical_probe_scores(
+            context,
+            query,
+            source_probe_limit,
+        )
+        lexical_counts = {
+            'lexical_probe_touched': lexical_probe_touched,
+        }
+    elif selector == 'fused_lexhub_vector_knn':
+        lexical_scores, lexical_hub_touched = lexical_hub_scores(
+            context,
+            hub_index,
+            query,
+        )
+        lexical_counts = {
+            'lexical_hub_touched': lexical_hub_touched,
+        }
+    else:
+        raise ValueError(f'unknown kNN selector: {selector}')
+    vector_scores, vector_counts = vector_knn_graph_scores(
+        knn_index,
+        hub_index,
+        query,
+        vector_graph_seed_limit,
+        vector_graph_doc_budget,
+        source_probe_limit,
+    )
+    hub_candidates = apply_fused_entry_scores(
+        query,
+        lexical_scores,
+        vector_scores,
+        priorities,
+        entry_limit,
+    )
+    return {
+        **lexical_counts,
+        **vector_counts,
+        'hub_candidates': hub_candidates,
+    }
+
+
 def add_stored_graph_hub_entries(
     context: deep.DatasetContext,
     hub_index: EntryHubIndex,
@@ -1129,6 +1313,7 @@ def entry_priorities(
     entry_index: rabitq8_entry.Rabitq8EntryIndex,
     hub_index: EntryHubIndex | None,
     ivf_index: VectorIvfEntryIndex | None,
+    knn_index: VectorKnnEntryIndex | None,
     query: deep.oracle.QuerySpec,
     selector: str,
     entry_limit: int,
@@ -1151,6 +1336,8 @@ def entry_priorities(
         'vector_ivf_docs_scored': 0,
         'vector_graph_seeds': 0,
         'vector_graph_docs_scored': 0,
+        'vector_knn_seeds': 0,
+        'vector_knn_docs_scored': 0,
         'hub_candidates': 0,
         'static_touched': 0,
     }
@@ -1250,6 +1437,24 @@ def entry_priorities(
             vector_graph_doc_budget,
         )
         source_counts.update(graph_counts)
+    if selector in ('fused_lexprobe_vector_knn', 'fused_lexhub_vector_knn'):
+        if hub_index is None:
+            raise ValueError(f'{selector} requires an entry hub index')
+        if knn_index is None:
+            raise ValueError(f'{selector} requires a vector kNN index')
+        knn_counts = add_knn_graph_fused_entries(
+            context,
+            hub_index,
+            knn_index,
+            query,
+            priorities,
+            selector,
+            entry_limit,
+            source_probe_limit,
+            vector_graph_seed_limit,
+            vector_graph_doc_budget,
+        )
+        source_counts.update(knn_counts)
     if selector == 'stored_graph_hubs':
         if hub_index is None:
             raise ValueError('stored_graph_hubs requires an entry hub index')
@@ -1342,6 +1547,7 @@ def evaluate_selector(
     entry_index: rabitq8_entry.Rabitq8EntryIndex,
     hub_index: EntryHubIndex | None,
     ivf_index: VectorIvfEntryIndex | None,
+    knn_index: VectorKnnEntryIndex | None,
     query: deep.oracle.QuerySpec,
     exact_ids: list[int],
     hits_by_doc_id: dict[int, deep.oracle.Hit],
@@ -1361,6 +1567,7 @@ def evaluate_selector(
         entry_index,
         hub_index,
         ivf_index,
+        knn_index,
         query,
         selector,
         entry_limit,
@@ -1444,6 +1651,8 @@ def evaluate_exact_guided_control(
             'vector_ivf_docs_scored': 0,
             'vector_graph_seeds': 0,
             'vector_graph_docs_scored': 0,
+            'vector_knn_seeds': 0,
+            'vector_knn_docs_scored': 0,
             'hub_candidates': 0,
             'static_touched': 0,
         },
@@ -1500,6 +1709,12 @@ def summarize(rows: list[dict[str, Any]]) -> dict[str, Any]:
         'vector_graph_docs_scored': average([
             row['source_counts']['vector_graph_docs_scored'] for row in rows
         ]),
+        'vector_knn_seeds': average([
+            row['source_counts']['vector_knn_seeds'] for row in rows
+        ]),
+        'vector_knn_docs_scored': average([
+            row['source_counts']['vector_knn_docs_scored'] for row in rows
+        ]),
         'hub_candidates': average([
             row['source_counts']['hub_candidates'] for row in rows
         ]),
@@ -1534,6 +1749,10 @@ def evaluate_dataset(
         context,
         args.vector_ivf_cell_count,
     )
+    knn_index = build_vector_knn_entry_index(
+        context,
+        args.vector_knn_neighbors,
+    )
     segment = build_segment(context, work_dir / f'{dataset}.bm25v-graph')
     selectors = [
         'exact_guided_control',
@@ -1547,6 +1766,8 @@ def evaluate_dataset(
         'fused_lexhub_vector_ivf',
         'fused_lexprobe_vector_graph',
         'fused_lexhub_vector_graph',
+        'fused_lexprobe_vector_knn',
+        'fused_lexhub_vector_knn',
         'fused_lexhub_vector_probe',
         'fused_lexprobe_vector_hub',
         'stored_entry_hubs',
@@ -1584,6 +1805,7 @@ def evaluate_dataset(
                         entry_index,
                         hub_index,
                         ivf_index,
+                        knn_index,
                         query,
                         exact_ids,
                         hits_by_doc_id,
@@ -1625,6 +1847,12 @@ def evaluate_dataset(
             'bytes': ivf_index.bytes,
             'bytes_per_doc': ivf_index.bytes_per_doc,
         },
+        'vector_knn_entry_index': {
+            'kind': 'vector_knn_graph',
+            'neighbor_count': knn_index.neighbor_count,
+            'bytes': knn_index.bytes,
+            'bytes_per_doc': knn_index.bytes_per_doc,
+        },
         'query_classes': {
             query_class: {
                 selector: {
@@ -1654,6 +1882,8 @@ def cross_dataset_summary(
         'fused_lexhub_vector_ivf',
         'fused_lexprobe_vector_graph',
         'fused_lexhub_vector_graph',
+        'fused_lexprobe_vector_knn',
+        'fused_lexhub_vector_knn',
         'fused_lexhub_vector_probe',
         'fused_lexprobe_vector_hub',
         'stored_entry_hubs',
@@ -1680,6 +1910,8 @@ def cross_dataset_summary(
         'vector_ivf_docs_scored',
         'vector_graph_seeds',
         'vector_graph_docs_scored',
+        'vector_knn_seeds',
+        'vector_knn_docs_scored',
         'hub_candidates',
     ]
     for query_class in query_classes:
@@ -1727,6 +1959,7 @@ def main() -> None:
         'vector_ivf_doc_budget': args.vector_ivf_doc_budget,
         'vector_graph_seed_limit': args.vector_graph_seed_limit,
         'vector_graph_doc_budget': args.vector_graph_doc_budget,
+        'vector_knn_neighbors': args.vector_knn_neighbors,
         'summary': cross_dataset_summary(results, query_classes),
         'results': results,
     }

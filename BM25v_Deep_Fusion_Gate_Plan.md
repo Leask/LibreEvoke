@@ -257,14 +257,25 @@ promotion candidate:
 - vector graph search with stored hub seeds is materially better than coarse
   IVF, but strict score accounting shows that it needs about `4000` graph doc
   scores plus hub scoring to approach fused-probe quality;
+- pure vector kNN graph search is stronger than the all-in-one graph at the
+  same score budget, but it still needs about `4000` vector doc scores plus hub
+  scoring to approach fused-probe quality;
+- increasing kNN graph degree from `32` to `64` at budget `2048` gives only a
+  small improvement, so the blocker is not simple graph connectivity;
 - stored lexical hubs are still below fused-probe quality, so lexical
   compression remains auxiliary.
 
 The next step is therefore:
 
 1. stop treating simple IVF or simple stored hubs as promotion candidates;
-2. explore a stronger vector entry source: HNSW/VectorChord-like graph search,
-   precomputed multi-entry routing, or cached graph-neighbor score layout;
+2. stop spending broad sweeps on fixed ANN vector-entry budgets unless they
+   also reduce fused score materialization;
 3. keep fused-probe q100 `336` candidates as the quality target;
-4. only run q300 after a strict-accounting q20/q100 result recovers
-   fused-probe quality with meaningfully lower vector score work.
+4. continue only with approaches that either:
+   - make the source scheduler decide when broad vector probing is needed;
+   - reduce full fused score materialization before graph traversal;
+   - or move Source-Union V0 toward productization while keeping deep-fusion
+     graph work as a research line.
+
+Do not run q300 for the kNN entry source. The q20 strict-accounting result does
+not meet the promotion threshold.

@@ -267,6 +267,44 @@ Conclusion:
   a stronger HNSW/VectorChord-like candidate source, or a scoring layout that
   avoids repeatedly computing neighbor scores.
 
+## Pure Vector kNN Entry Gate
+
+The next diagnostic replaced all-in-one graph expansion with a deterministic
+pure vector kNN graph. The goal was to test whether an HNSW-like vector entry
+source can recover fused-probe quality with lower query-time vector scoring.
+
+Configuration:
+
+- kNN neighbors: `32`, with one `64` neighbor smoke;
+- vector seeds: top `128` stored vector hubs;
+- lexical side: full lexical probe for the primary comparison;
+- visit budget: `336`;
+- entry limit: `256`;
+- scope: 5 datasets / q20 / 5k docs.
+
+| Vector source | Vector work | Overlap vs exact | recall@100 | Interpretation |
+| --- | ---: | ---: | ---: | --- |
+| full vector probe | 4727 docs | 0.9858 | 0.7205 | Quality target |
+| kNN32 budget 2048 | 2048 docs + 1024 hub scores | 0.9368 | 0.7211 | Better than the all-in-one graph at the same budget |
+| kNN64 budget 2048 | 2048 docs + 1024 hub scores | 0.9416 | 0.7229 | More neighbors help only slightly |
+| kNN32 budget 3072 | 3072 docs + 1024 hub scores | 0.9696 | 0.7205 | Good, but still below fused-probe |
+| kNN32 budget 4096 | 4002 docs + 1024 hub scores | 0.9817 | 0.7205 | Near fused-probe, but savings are weak |
+
+Conclusion:
+
+- pure vector kNN search is the best ANN-style vector entry source tested so
+  far, and it materially improves over coarse IVF and the all-in-one graph at
+  the same score budget;
+- the quality curve still requires about `4000` scored vector docs plus hub
+  seed scoring to approach fused-probe, so it does not yet beat the full vector
+  probe by enough to become the product path;
+- increasing graph degree from `32` to `64` at budget `2048` is not a
+  breakthrough, which suggests the blocker is not simple graph connectivity;
+- the next deep-fusion attempt should stop tuning fixed ANN entry budgets and
+  either reduce fused score materialization directly, add a learned/source
+  scheduler that decides when the broad vector probe is actually needed, or
+  return to Source-Union V0 productization.
+
 ## Evidence Artifacts
 
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-graph-segment-5k-q20-smoke.json`
@@ -295,3 +333,7 @@ Conclusion:
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-graph-b2048-v336.json`
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-graph-b3072-v336.json`
 - `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-graph-b4096-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-knn-k32-b2048-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-knn-k32-b3072-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-knn-k32-b4096-v336.json`
+- `docs/performance/data/diagnostics/bm25v-deep-fusion-entry-selection-5k-q20-vector-knn-k64-b2048-v336.json`

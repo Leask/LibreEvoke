@@ -49,6 +49,7 @@ DEFAULT_VECTOR_IVF_PROBES = phase2.DEFAULT_VECTOR_IVF_PROBES
 DEFAULT_VECTOR_IVF_DOC_BUDGET = phase2.DEFAULT_VECTOR_IVF_DOC_BUDGET
 DEFAULT_VECTOR_GRAPH_SEED_LIMIT = phase2.DEFAULT_VECTOR_GRAPH_SEED_LIMIT
 DEFAULT_VECTOR_GRAPH_DOC_BUDGET = phase2.DEFAULT_VECTOR_GRAPH_DOC_BUDGET
+DEFAULT_VECTOR_KNN_NEIGHBORS = phase2.DEFAULT_VECTOR_KNN_NEIGHBORS
 
 
 def parse_args() -> argparse.Namespace:
@@ -111,6 +112,11 @@ def parse_args() -> argparse.Namespace:
         '--vector-graph-doc-budget',
         type=int,
         default=DEFAULT_VECTOR_GRAPH_DOC_BUDGET,
+    )
+    parser.add_argument(
+        '--vector-knn-neighbors',
+        type=int,
+        default=DEFAULT_VECTOR_KNN_NEIGHBORS,
     )
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     return parser.parse_args()
@@ -291,6 +297,7 @@ def evaluate_tail_ratio(
     entry_index: rabitq8_entry.Rabitq8EntryIndex,
     hub_index: phase2.EntryHubIndex,
     ivf_index: phase2.VectorIvfEntryIndex,
+    knn_index: phase2.VectorKnnEntryIndex,
     query_classes: list[str],
     tail_ratio: float,
     work_dir: Path,
@@ -319,6 +326,7 @@ def evaluate_tail_ratio(
                     entry_index,
                     hub_index,
                     ivf_index,
+                    knn_index,
                     query,
                     exact_ids,
                     hits_by_doc_id,
@@ -381,6 +389,10 @@ def evaluate_dataset(
         context,
         args.vector_ivf_cell_count,
     )
+    knn_index = phase2.build_vector_knn_entry_index(
+        context,
+        args.vector_knn_neighbors,
+    )
     tail_results = [
         evaluate_tail_ratio(
             args,
@@ -388,6 +400,7 @@ def evaluate_dataset(
             entry_index,
             hub_index,
             ivf_index,
+            knn_index,
             query_classes,
             tail_ratio,
             work_dir,
@@ -494,6 +507,7 @@ def main() -> None:
         'vector_ivf_doc_budget': args.vector_ivf_doc_budget,
         'vector_graph_seed_limit': args.vector_graph_seed_limit,
         'vector_graph_doc_budget': args.vector_graph_doc_budget,
+        'vector_knn_neighbors': args.vector_knn_neighbors,
         'tail_ratios': tail_ratios,
         'summary': cross_dataset_summary(results, tail_ratios, query_classes),
         'results': results,
