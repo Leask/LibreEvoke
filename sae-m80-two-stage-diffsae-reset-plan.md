@@ -325,6 +325,23 @@ Promotion gate:
 | Atom health | no severe atom collapse; active atom utilization and fanout are reported |
 | Physical cost | sparse postings and payload size are compatible with the evidence-atom engine |
 
+Implementation status:
+
+- `scripts/research_sae_m80_sparse_preservation.py` now implements the first
+  A2 harness: load A1 dense checkpoint, encode docs/queries, train TopK SAE,
+  and report dense-vs-sparse candidate sparse tax.
+- The smoke path is valid, but the first 2048/k32 medium run is not promotable:
+  sparse Recall@10/MRR/NDCG@10 drops by roughly `-0.0856/-0.1164/-0.1143`.
+- The active A2 experiment is 4096/k64 with stronger candidate KL. If it still
+  has large sparse tax, the next change should be soft/differentiable TopK or
+  score calibration, not just more epochs.
+- Follow-up A2 diagnostics show 8192/k256 is the current best shared hard-TopK
+  result, with sparse tax about `-0.0182/-0.0563/-0.0376` for
+  Recall@10/MRR/NDCG@10. This is useful but not promotable, and k256 is too
+  expensive as a default. The next preferred direction is query/document
+  asymmetric sparse preservation before more capacity sweeps.
+- The detailed A2 report is `sae-m80-a2-sparse-preservation-report.md`.
+
 ### M80-A3: Joint Training Control
 
 Only after sequential A1 -> A2 is characterized, run a joint control:

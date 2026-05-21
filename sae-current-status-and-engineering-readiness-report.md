@@ -69,8 +69,16 @@ Allowed now:
   best-epoch selection. The first 6-epoch curve peaks at epoch 2 for BEIR
   current-surface NDCG; later epochs increase Recall@10 but reduce MRR, so the
   next checkpoint candidate should save the epoch-2 profile before M80-A2
-  sparse preservation. It is still research; it does not authorize
-  dense-removal product claims.
+  sparse preservation. M80-A2 is now implemented as a sparse-tax harness. The
+  first smoke validates the path, but 2048/k32 is not promotable because sparse
+  Recall@10/MRR/NDCG@10 drops by roughly `-0.0856/-0.1164/-0.1143` versus the
+  dense checkpoint on the M80-A0 candidate eval. Capacity helps: 8192/k256 is
+  the current best shared hard-TopK result with sparse tax about
+  `-0.0182/-0.0563/-0.0376`, but k256 is expensive and still fails top-rank
+  preservation. The next model step should be query/document asymmetric sparse
+  preservation or soft TopK training, not another shared hard-TopK scalar
+  sweep. It is still research; it does not authorize dense-removal product
+  claims.
 - M31: keep the joint final-ranking result as earlier positive training
   evidence. It confirms that final-ranking supervision plus BM25-preservation
   has signal, but the first pass still fails the no-collapse gate.
