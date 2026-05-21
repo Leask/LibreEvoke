@@ -205,7 +205,17 @@ Allowed now:
   pretrain smoke and stronger coverage-weight sweeps did not beat the light
   single-stage soft-teacher smoke. Current conclusion: M70's implementation is
   sound, but the semantic target/candidate-label structure still needs a deeper
-  reset before another large single-stage sweep.
+  reset before another large single-stage sweep. M71 tested that reset by
+  adding teacher-neighborhood loss and separating stage weights. The local
+  two-dataset smoke found a real signal: mixed dense/SAE neighborhood
+  `w=0.15` reaches Recall@100 `0.5420`, MRR@20 `0.6244`, NDCG@10 `0.4753`,
+  MAP@100 `0.3546`; dense-dominant targets improve NDCG/MAP but not Recall.
+  The medium Spark validation rejects the same global-loss structure:
+  M71 mixed `w=0.15`, mixed `w=0.05`, and dense-dominant `w=0.15` all remain
+  below the M70 coverage baseline on Recall@100. M71 therefore closes as a
+  useful negative result: embedding teacher should be stronger, but as
+  curriculum/candidate mining or confidence-gated residual training, not as a
+  blind global single-stage ranking loss.
 
 Not allowed yet:
 

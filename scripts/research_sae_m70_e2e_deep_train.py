@@ -490,7 +490,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--semantic-coverage-weight', type=float, default=0.75)
     parser.add_argument('--semantic-coverage-margin', type=float, default=0.15)
     parser.add_argument('--semantic-teacher-weight', type=float, default=0.35)
+    parser.add_argument('--semantic-neighborhood-weight', type=float, default=0.0)
+    parser.add_argument(
+        '--semantic-neighborhood-gate',
+        choices=['none', 'low_bm25'],
+        default='none',
+    )
     parser.add_argument('--semantic-negative-threshold', type=float, default=0.05)
+    parser.add_argument('--semantic-positive-threshold', type=float, default=0.15)
+    parser.add_argument('--semantic-pretrain-pairwise-weight', type=float)
+    parser.add_argument('--semantic-pretrain-coverage-weight', type=float)
+    parser.add_argument('--semantic-pretrain-teacher-weight', type=float)
+    parser.add_argument('--semantic-pretrain-neighborhood-weight', type=float)
+    parser.add_argument('--semantic-pretrain-cost-weight', type=float)
     parser.add_argument('--dense-soft-label-weight', type=float, default=0.35)
     parser.add_argument('--sae-soft-label-weight', type=float, default=0.45)
     parser.add_argument('--complementarity-weight', type=float, default=0.30)
@@ -945,6 +957,64 @@ def semantic_teacher_loss(
     return -(distribution * log_probs).sum(dim=1).mean()
 
 
+def semantic_neighborhood_loss(
+    *,
+    sae_scores: torch.Tensor,
+    semantic_targets: torch.Tensor,
+    mask: torch.Tensor,
+    row_weights: torch.Tensor,
+    positive_threshold: float,
+    negative_threshold: float,
+    margin: float,
+) -> torch.Tensor:
+    losses = []
+    for row_scores, row_targets, row_mask, row_weight in zip(
+        sae_scores,
+        semantic_targets,
+        mask,
+        row_weights,
+        strict=True,
+    ):
+        row_scores = row_scores[row_mask]
+        row_targets = row_targets[row_mask]
+        pos_mask = row_targets >= positive_threshold
+        neg_mask = row_targets <= negative_threshold
+        pos = row_scores[pos_mask]
+        neg = row_scores[neg_mask]
+        if pos.numel() == 0 or neg.numel() == 0:
+            continue
+        weights = row_targets[pos_mask].clamp(min=positive_threshold)
+        hard_neg = neg.topk(min(24, neg.numel())).values
+        row_loss = F.softplus(margin - pos[:, None] + hard_neg[None, :])
+        losses.append((row_loss.mean(dim=1) * weights).mean() * row_weight)
+    if not losses:
+        return sae_scores.new_tensor(0.0)
+    return torch.stack(losses).mean()
+
+
+def semantic_neighborhood_row_weights(
+    *,
+    features: torch.Tensor,
+    mode: str,
+) -> torch.Tensor:
+    if mode == 'none':
+        return torch.ones(features.shape[0], dtype=features.dtype, device=features.device)
+    if mode == 'low_bm25':
+        concentration = features[:, 1]
+        return (0.1 + 0.9 * (1.0 - concentration)).clamp(min=0.1, max=1.0)
+    raise ValueError(f'Unsupported semantic neighborhood gate: {mode}')
+
+
+def optional_stage_weight(
+    args: argparse.Namespace,
+    *,
+    name: str,
+    fallback: float,
+) -> float:
+    value = getattr(args, name)
+    return fallback if value is None else value
+
+
 def train_epoch(
     *,
     model: DeepTextAtomEncoder,
@@ -1002,18 +1072,56 @@ def train_epoch(
             mask=mask,
             temperature=args.listwise_temperature,
         )
+        neighborhood_loss = semantic_neighborhood_loss(
+            sae_scores=sae_scores,
+            semantic_targets=semantic_targets,
+            mask=mask,
+            row_weights=semantic_neighborhood_row_weights(
+                features=features,
+                mode=args.semantic_neighborhood_gate,
+            ),
+            positive_threshold=args.semantic_positive_threshold,
+            negative_threshold=args.semantic_negative_threshold,
+            margin=args.semantic_coverage_margin,
+        )
         cost_loss = query_atoms.abs().mean() + doc_atoms.abs().mean()
         if stage == 'semantic_pretrain':
+            pairwise_weight = optional_stage_weight(
+                args,
+                name='semantic_pretrain_pairwise_weight',
+                fallback=args.pairwise_weight,
+            )
+            coverage_weight = optional_stage_weight(
+                args,
+                name='semantic_pretrain_coverage_weight',
+                fallback=args.semantic_coverage_weight,
+            )
+            teacher_weight = optional_stage_weight(
+                args,
+                name='semantic_pretrain_teacher_weight',
+                fallback=args.semantic_teacher_weight,
+            )
+            neighborhood_weight = optional_stage_weight(
+                args,
+                name='semantic_pretrain_neighborhood_weight',
+                fallback=args.semantic_neighborhood_weight,
+            )
+            cost_weight = optional_stage_weight(
+                args,
+                name='semantic_pretrain_cost_weight',
+                fallback=args.cost_weight,
+            )
             bm25_scale = query_atoms.new_zeros(query_atoms.shape[0])
             sae_scale = query_atoms.new_zeros(query_atoms.shape[0])
             list_loss = query_atoms.new_tensor(0.0)
             ranking_loss = pairwise_loss(sae_scores, labels, mask)
             complement_loss = query_atoms.new_tensor(0.0)
             loss = (
-                args.pairwise_weight * ranking_loss
-                + args.semantic_coverage_weight * coverage_loss
-                + args.semantic_teacher_weight * teacher_loss
-                + args.cost_weight * cost_loss
+                pairwise_weight * ranking_loss
+                + coverage_weight * coverage_loss
+                + teacher_weight * teacher_loss
+                + neighborhood_weight * neighborhood_loss
+                + cost_weight * cost_loss
             )
         else:
             bm25_scale, sae_scale = model.query_scales(query_features, features)
@@ -1034,6 +1142,7 @@ def train_epoch(
                 + args.pairwise_weight * ranking_loss
                 + args.semantic_coverage_weight * coverage_loss
                 + args.semantic_teacher_weight * teacher_loss
+                + args.semantic_neighborhood_weight * neighborhood_loss
                 + args.complementarity_weight * complement_loss
                 + args.cost_weight * cost_loss
             )
@@ -1046,6 +1155,7 @@ def train_epoch(
         totals['pairwise_loss'] += float(ranking_loss.detach().cpu())
         totals['coverage_loss'] += float(coverage_loss.detach().cpu())
         totals['teacher_loss'] += float(teacher_loss.detach().cpu())
+        totals['neighborhood_loss'] += float(neighborhood_loss.detach().cpu())
         totals['complement_loss'] += float(complement_loss.detach().cpu())
         totals['cost_loss'] += float(cost_loss.detach().cpu())
         totals['bm25_scale'] += float(bm25_scale.detach().mean().cpu())
@@ -1289,8 +1399,8 @@ def write_markdown_report(path: Path, payload: dict[str, Any]) -> None:
             '',
             '## Training Loss',
             '',
-            '| Epoch | Stage | Loss | Listwise | Pairwise | Coverage | Teacher | BM25 complement | Cost | BM25 scale | SAE scale |',
-            '| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+            '| Epoch | Stage | Loss | Listwise | Pairwise | Coverage | Teacher | Neighborhood | BM25 complement | Cost | BM25 scale | SAE scale |',
+            '| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
         ]
     )
     for row in payload['epoch_metrics']:
@@ -1299,7 +1409,9 @@ def write_markdown_report(path: Path, payload: dict[str, Any]) -> None:
             f"{row['loss']:.4f} | {row['list_loss']:.4f} | "
             f"{row['pairwise_loss']:.4f} | "
             f"{row.get('coverage_loss', 0.0):.4f} | "
-            f"{row.get('teacher_loss', 0.0):.4f} | {row['complement_loss']:.4f} | "
+            f"{row.get('teacher_loss', 0.0):.4f} | "
+            f"{row.get('neighborhood_loss', 0.0):.4f} | "
+            f"{row['complement_loss']:.4f} | "
             f"{row['cost_loss']:.4f} | {row['bm25_scale']:.4f} | "
             f"{row['sae_scale']:.4f} |"
         )
