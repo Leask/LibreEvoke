@@ -36,6 +36,8 @@ DEFAULT_TOP_K = 100
 DEFAULT_LEXICAL_PROBE_LIMIT = 2048
 DEFAULT_VECTOR_PROBE_LIMIT = 2048
 DEFAULT_ACTIVE_LIMITS = '128,256,512,1024,2048'
+DEFAULT_BLOCK_SIZE = 128
+DEFAULT_ESCAPE_ROOTS = 128
 
 
 @dataclass(frozen=True)
@@ -69,6 +71,12 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_VECTOR_PROBE_LIMIT,
     )
     parser.add_argument('--active-limits', default=DEFAULT_ACTIVE_LIMITS)
+    parser.add_argument('--block-size', type=int, default=DEFAULT_BLOCK_SIZE)
+    parser.add_argument(
+        '--escape-roots',
+        type=int,
+        default=DEFAULT_ESCAPE_ROOTS,
+    )
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     return parser.parse_args()
 
@@ -115,6 +123,58 @@ def top_vector_scores(
         ordered_ids[row]: float(scores[row])
         for row in ranked[:limit]
     }
+
+
+def top_doc_ids(scores: dict[int, float], limit: int) -> list[int]:
+    return list(scores)[:max(int(limit), 0)]
+
+
+def graph_expand(
+    context: deep.DatasetContext,
+    doc_ids: set[int],
+) -> set[int]:
+    expanded = set(doc_ids)
+    for doc_id in doc_ids:
+        expanded.update(context.all_in_one_graph.get(doc_id, ()))
+    return expanded
+
+
+def block_for_doc(
+    context: deep.DatasetContext,
+    doc_id: int,
+    block_size: int,
+) -> int:
+    return context.doc_index_by_id[doc_id] // block_size
+
+
+def docs_in_blocks(
+    context: deep.DatasetContext,
+    blocks: set[int],
+    block_size: int,
+) -> set[int]:
+    doc_ids: set[int] = set()
+    for doc in context.docs:
+        if block_for_doc(context, doc.doc_id, block_size) in blocks:
+            doc_ids.add(doc.doc_id)
+    return doc_ids
+
+
+def lexical_active_blocks(
+    context: deep.DatasetContext,
+    lexical_scores: dict[int, float],
+    target_docs: int,
+    block_size: int,
+) -> set[int]:
+    block_scores: dict[int, float] = {}
+    for doc_id, score in lexical_scores.items():
+        block_id = block_for_doc(context, doc_id, block_size)
+        block_scores[block_id] = max(block_scores.get(block_id, 0.0), score)
+    block_count = max(1, int(np.ceil(max(target_docs, 1) / float(block_size))))
+    ranked_blocks = sorted(
+        block_scores.items(),
+        key=lambda item: (-item[1], item[0]),
+    )
+    return {block_id for block_id, _score in ranked_blocks[:block_count]}
 
 
 def rerank(
@@ -195,6 +255,174 @@ def lexical_active_vector_probe(
     )
 
 
+def block_active_vector_probe(
+    context: deep.DatasetContext,
+    query: deep.oracle.QuerySpec,
+    hits_by_doc_id: dict[int, deep.oracle.Hit],
+    lexical_limit: int,
+    vector_limit: int,
+    top_k: int,
+    *,
+    active_limit: int,
+    block_size: int,
+    expand_neighbor_blocks: bool,
+) -> CandidateResult:
+    lexical_scores, lexical_work = phase2.lexical_probe_scores(
+        context,
+        query,
+        lexical_limit,
+    )
+    active_blocks = lexical_active_blocks(
+        context,
+        lexical_scores,
+        active_limit,
+        block_size,
+    )
+    if expand_neighbor_blocks:
+        seed_docs = docs_in_blocks(context, active_blocks, block_size)
+        neighbor_blocks = {
+            block_for_doc(context, neighbor_id, block_size)
+            for doc_id in seed_docs
+            for neighbor_id in context.all_in_one_graph.get(doc_id, ())
+        }
+        active_blocks |= neighbor_blocks
+    active_doc_ids = docs_in_blocks(context, active_blocks, block_size)
+    vector_scores = top_vector_scores(
+        context,
+        query,
+        active_doc_ids,
+        vector_limit,
+    )
+    candidate_ids = set(lexical_scores) | set(vector_scores)
+    return CandidateResult(
+        ranked_doc_ids=rerank(candidate_ids, hits_by_doc_id, top_k),
+        candidate_count=len(candidate_ids),
+        lexical_work=lexical_work,
+        vector_work=len(active_doc_ids),
+        active_docs=len(active_doc_ids),
+    )
+
+
+def acorn_escape_vector_probe(
+    context: deep.DatasetContext,
+    query: deep.oracle.QuerySpec,
+    hits_by_doc_id: dict[int, deep.oracle.Hit],
+    lexical_limit: int,
+    vector_limit: int,
+    top_k: int,
+    *,
+    active_limit: int,
+    escape_roots: int,
+) -> CandidateResult:
+    lexical_scores, lexical_work = phase2.lexical_probe_scores(
+        context,
+        query,
+        lexical_limit,
+    )
+    lexical_active = set(top_doc_ids(lexical_scores, active_limit))
+    active_doc_ids = graph_expand(context, lexical_active)
+    escape_scores = top_vector_scores(
+        context,
+        query,
+        {doc.doc_id for doc in context.docs},
+        escape_roots,
+    )
+    escape_doc_ids = set(escape_scores)
+    active_doc_ids |= graph_expand(context, escape_doc_ids)
+    vector_scores = top_vector_scores(
+        context,
+        query,
+        active_doc_ids,
+        vector_limit,
+    )
+    candidate_ids = set(lexical_scores) | set(vector_scores)
+    return CandidateResult(
+        ranked_doc_ids=rerank(candidate_ids, hits_by_doc_id, top_k),
+        candidate_count=len(candidate_ids),
+        lexical_work=lexical_work,
+        vector_work=len(active_doc_ids) + min(escape_roots, len(context.docs)),
+        active_docs=len(active_doc_ids),
+    )
+
+
+def acorn_escape_compact_source_probe(
+    context: deep.DatasetContext,
+    query: deep.oracle.QuerySpec,
+    hits_by_doc_id: dict[int, deep.oracle.Hit],
+    lexical_limit: int,
+    vector_limit: int,
+    top_k: int,
+    *,
+    source_limit: int,
+    escape_roots: int,
+) -> CandidateResult:
+    lexical_scores, lexical_work = phase2.lexical_probe_scores(
+        context,
+        query,
+        lexical_limit,
+    )
+    lexical_doc_ids = set(top_doc_ids(lexical_scores, source_limit))
+    active_doc_ids = graph_expand(context, lexical_doc_ids)
+    escape_scores = top_vector_scores(
+        context,
+        query,
+        {doc.doc_id for doc in context.docs},
+        escape_roots,
+    )
+    escape_doc_ids = set(escape_scores)
+    active_doc_ids |= graph_expand(context, escape_doc_ids)
+    vector_scores = top_vector_scores(
+        context,
+        query,
+        active_doc_ids,
+        min(vector_limit, source_limit),
+    )
+    candidate_ids = lexical_doc_ids | set(vector_scores)
+    return CandidateResult(
+        ranked_doc_ids=rerank(candidate_ids, hits_by_doc_id, top_k),
+        candidate_count=len(candidate_ids),
+        lexical_work=lexical_work,
+        vector_work=len(active_doc_ids) + min(escape_roots, len(context.docs)),
+        active_docs=len(active_doc_ids),
+    )
+
+
+def source_union_topn(
+    context: deep.DatasetContext,
+    query: deep.oracle.QuerySpec,
+    hits_by_doc_id: dict[int, deep.oracle.Hit],
+    lexical_limit: int,
+    top_k: int,
+    *,
+    source_limit: int,
+    intersection_only: bool,
+) -> CandidateResult:
+    lexical_scores, lexical_work = phase2.lexical_probe_scores(
+        context,
+        query,
+        lexical_limit,
+    )
+    vector_scores = top_vector_scores(
+        context,
+        query,
+        {doc.doc_id for doc in context.docs},
+        source_limit,
+    )
+    lexical_ids = set(top_doc_ids(lexical_scores, source_limit))
+    vector_ids = set(vector_scores)
+    if intersection_only:
+        candidate_ids = lexical_ids & vector_ids
+    else:
+        candidate_ids = lexical_ids | vector_ids
+    return CandidateResult(
+        ranked_doc_ids=rerank(candidate_ids, hits_by_doc_id, top_k),
+        candidate_count=len(candidate_ids),
+        lexical_work=lexical_work,
+        vector_work=len(context.docs),
+        active_docs=len(candidate_ids),
+    )
+
+
 def exact_topk_recall(
     exact_ids: list[int],
     ranked_ids: list[int],
@@ -271,6 +499,12 @@ def evaluate_dataset(
     for limit in active_limits:
         strategy_rows[f'lexical_top{limit}_vector_probe'] = []
         strategy_rows[f'lexical_top{limit}_graph_vector_probe'] = []
+        strategy_rows[f'block_top{limit}_vector_probe'] = []
+        strategy_rows[f'block_top{limit}_graph_vector_probe'] = []
+        strategy_rows[f'acorn_escape_top{limit}_vector_probe'] = []
+        strategy_rows[f'acorn_escape_source_top{limit}'] = []
+        strategy_rows[f'source_union_top{limit}'] = []
+        strategy_rows[f'source_union_intersection_top{limit}'] = []
 
     for base_query in context.queries:
         query = phase2.query_variant(base_query, 'hybrid')
@@ -350,6 +584,114 @@ def evaluate_dataset(
                     args.top_k,
                 )
             )
+            strategy_rows[f'block_top{limit}_vector_probe'].append(
+                row_for_result(
+                    context,
+                    query,
+                    exact_ids,
+                    block_active_vector_probe(
+                        context,
+                        query,
+                        hits_by_doc_id,
+                        args.lexical_probe_limit,
+                        args.vector_probe_limit,
+                        args.top_k,
+                        active_limit=limit,
+                        block_size=args.block_size,
+                        expand_neighbor_blocks=False,
+                    ),
+                    args.top_k,
+                )
+            )
+            strategy_rows[f'block_top{limit}_graph_vector_probe'].append(
+                row_for_result(
+                    context,
+                    query,
+                    exact_ids,
+                    block_active_vector_probe(
+                        context,
+                        query,
+                        hits_by_doc_id,
+                        args.lexical_probe_limit,
+                        args.vector_probe_limit,
+                        args.top_k,
+                        active_limit=limit,
+                        block_size=args.block_size,
+                        expand_neighbor_blocks=True,
+                    ),
+                    args.top_k,
+                )
+            )
+            strategy_rows[f'acorn_escape_top{limit}_vector_probe'].append(
+                row_for_result(
+                    context,
+                    query,
+                    exact_ids,
+                    acorn_escape_vector_probe(
+                        context,
+                        query,
+                        hits_by_doc_id,
+                        args.lexical_probe_limit,
+                        args.vector_probe_limit,
+                        args.top_k,
+                        active_limit=limit,
+                        escape_roots=args.escape_roots,
+                    ),
+                    args.top_k,
+                )
+            )
+            strategy_rows[f'acorn_escape_source_top{limit}'].append(
+                row_for_result(
+                    context,
+                    query,
+                    exact_ids,
+                    acorn_escape_compact_source_probe(
+                        context,
+                        query,
+                        hits_by_doc_id,
+                        args.lexical_probe_limit,
+                        args.vector_probe_limit,
+                        args.top_k,
+                        source_limit=limit,
+                        escape_roots=args.escape_roots,
+                    ),
+                    args.top_k,
+                )
+            )
+            strategy_rows[f'source_union_top{limit}'].append(
+                row_for_result(
+                    context,
+                    query,
+                    exact_ids,
+                    source_union_topn(
+                        context,
+                        query,
+                        hits_by_doc_id,
+                        args.lexical_probe_limit,
+                        args.top_k,
+                        source_limit=limit,
+                        intersection_only=False,
+                    ),
+                    args.top_k,
+                )
+            )
+            strategy_rows[f'source_union_intersection_top{limit}'].append(
+                row_for_result(
+                    context,
+                    query,
+                    exact_ids,
+                    source_union_topn(
+                        context,
+                        query,
+                        hits_by_doc_id,
+                        args.lexical_probe_limit,
+                        args.top_k,
+                        source_limit=limit,
+                        intersection_only=True,
+                    ),
+                    args.top_k,
+                )
+            )
 
     return {
         'dataset': dataset,
@@ -413,6 +755,8 @@ def main() -> None:
         'lexical_probe_limit': args.lexical_probe_limit,
         'vector_probe_limit': args.vector_probe_limit,
         'active_limits': active_limits,
+        'block_size': args.block_size,
+        'escape_roots': args.escape_roots,
         'summary': cross_dataset_summary(results),
         'results': results,
     }

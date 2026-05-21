@@ -181,3 +181,25 @@ We should not choose between Source-Union and Deep Fusion yet:
 
 The next decisive evidence should come from block-active / ACORN-like traversal
 experiments, not more fixed ANN budget sweeps.
+
+## Round-2 Completion Update
+
+The full unattended round is now captured in:
+
+- `BM25v_Physical_Ideas_Round2_Planning.md`
+- `BM25v_Physical_Ideas_Round2_Final_Report.md`
+
+The strongest q100 result from the extended experiments is:
+
+| Strategy | overlap vs exact | recall@100 | candidates | vector work |
+| --- | ---: | ---: | ---: | ---: |
+| source_union_full_probe | 1.0000 | 0.7326 | 2879.9 | 4726.6 |
+| source_union_top256 | 0.9994 | 0.7326 | 420.1 | 4726.6 |
+| acorn_escape_source_top256 | 0.9992 | 0.7326 | 418.9 | 3345.6 |
+
+This changes the next step:
+
+- Source-Union should evolve with compact source shaping immediately.
+- Deep Fusion should only continue through real ACORN/NaviX-style escape roots
+  backed by `BM25VP1` / VectorChord-like vector sources.
+- Further generic IVF/kNN/hub threshold tuning is exhausted.
