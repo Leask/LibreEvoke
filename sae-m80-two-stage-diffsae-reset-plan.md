@@ -274,6 +274,12 @@ Implementation status:
 - The result is intentionally not promotable, but it verifies multi-positive
   candidate CE, dense-teacher KL, source-family metrics, and checkpoint output.
 - The detailed smoke report is `sae-m80-a1-dense-student-smoke-report.md`.
+- `scripts/research_sae_m80_trainable_dense_student.py` is now the real M80-A1
+  trainable text-encoder entrypoint. It supports Snowflake/SentenceTransformer
+  backbones, projection heads, frozen/last-N/full train modes, source-family
+  diagnostics, and Snowflake-safe attention config defaults.
+- The detailed trainable-entrypoint report is
+  `sae-m80-a1-trainable-dense-student-report.md`.
 
 ### M80-A2: Dense-To-Sparse SAE Preservation
 

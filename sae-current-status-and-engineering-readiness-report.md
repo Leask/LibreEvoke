@@ -57,7 +57,10 @@ Allowed now:
   28,351 documents, 540 queries, and 440 candidate rows. M80-A1 smoke is also
   implemented with a lightweight token dual encoder over candidate rows. That
   smoke validates the loss/data path but is not a promotable dense student.
-  It is still research; it does not authorize dense-removal product claims.
+  M80-A1 now also has a trainable SentenceTransformer/Snowflake-backed
+  entrypoint with projection heads and Snowflake-safe attention config
+  overrides. It is still research; it does not authorize dense-removal product
+  claims.
 - M31: keep the joint final-ranking result as earlier positive training
   evidence. It confirms that final-ranking supervision plus BM25-preservation
   has signal, but the first pass still fails the no-collapse gate.
