@@ -12,10 +12,12 @@ question, and M30 closed the scalar query-calibration attempt without passing
 the robustness gate. M57-M59 have now closed the first post-M56 Stage-B push:
 shared-encoder widening hurts teacher-shape fidelity, query-side fixed-doc
 training improves over BM25 but remains far from the teacher, and full15 qrel
-supervision alone does not close the gap. M60 is now the next model-side plan:
-scale supervised query training and held-out evaluation together across BEIR
-and non-BEIR labeled retrieval sources. The next phase is still model-side
-blocker research, not SQL/API productization.
+supervision alone does not close the gap. M60 scaled supervision is now closed
+as useful but insufficient evidence. M70 is the next model-side line: reset the
+text-to-atoms training shape around broad data, a deeper asymmetric encoder,
+diffsae-style differentiable hard-sparse retrieval, and final BM25+SAE ranking
+supervision. The next phase is still model-side blocker research, not SQL/API
+productization.
 
 Allowed now:
 
@@ -36,8 +38,12 @@ Allowed now:
 - M30: keep the robust query-side calibration report as negative evidence for
   scalar calibration. Calibration improves diagnosis and collapse severity, but
   does not pass the no-collapse gate.
-- M31: keep the joint final-ranking result as the current active training
-  direction. It confirms that final-ranking supervision plus BM25-preservation
+- M70: use the end-to-end deep text-to-atoms plan as the active next model
+  line. This replaces small query-cap/loss-weight sweeps with broad corpus
+  representation training plus supervised final BM25+SAE ranking optimization.
+  It is still research; it does not authorize dense-removal product claims.
+- M31: keep the joint final-ranking result as earlier positive training
+  evidence. It confirms that final-ranking supervision plus BM25-preservation
   has signal, but the first pass still fails the no-collapse gate.
 - M32: keep the large-split final-ranking result as the latest model-side
   evidence. Clean official train/dev data improves aggregate quality, but the
@@ -109,7 +115,7 @@ Allowed now:
   incomplete evidence. Larger export budgets repair current `trec-covid` and
   `msmarco` regressions versus M46/M49, but no tested profile beats BM25 on
   both datasets for both NDCG@10 and MAP@100.
-- M52: active model reset. Split training into large-corpus teacher-imitation
+- M52: earlier model reset. Split training into large-corpus teacher-imitation
   pretraining and multi-source supervised ranking fine-tuning. The first
   support-ranking-loss smoke is closed negatively: it improves observability
   and training speed after vectorization, but does not improve teacher support
@@ -144,7 +150,7 @@ Allowed now:
   same fixed-doc query-side model on all 15 BEIR qrel sets does not improve the
   full15 teacher gap, so more BEIR labels on the same encoder/objective are
   not enough.
-- M60: active, M60B source-expanded controls closed. The source registry now
+- M60: closed, useful but insufficient. The source registry now
   gates train/eval counts before launch; the Spark cache was corrected from a
   partial two-dataset BEIR eval root to full15. M60A unfrozen broad training is
   negative: it improves over BM25 but is worse than M59 and far from the
@@ -163,6 +169,14 @@ Allowed now:
   true B0/B1 staged training, TREC DL-style deeper judgments, and ranking cache
   before raising the query cap. Do not simply add epochs or loss-only sweeps to
   the same objective.
+- M70: active planning. The current recommendation is to stop extending the
+  M60-style shallow model family and start an all-in end-to-end reset:
+  full-scale corpus representation pretraining, strict split/leakage manifests,
+  large supervised query/judgment training, a deeper asymmetric text-to-atoms
+  encoder, differentiable hard top-k sparse retrieval, BM25-complementarity
+  loss, physical-cost loss, and final BM25+SAE ranking supervision. M70 should
+  run on Spark for scaled training, with local Mac and optional `xiaoni` used
+  only for orchestration and data preparation.
 
 Not allowed yet:
 
@@ -233,6 +247,7 @@ sae-m56-safe-stage-b-anchor-results-report.md
 sae-m57-m59-query-side-blocker-results-report.md
 sae-m60-scaled-supervised-stage-b-plan.md
 sae-m60-scaled-supervised-stage-b-results-report.md
+sae-m70-end-to-end-deep-text-to-sae-plan.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
