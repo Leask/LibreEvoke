@@ -256,7 +256,16 @@ Allowed now:
   candidate tensors produce mean utility weight only `1.0169`. M75 promotes the
   reusable utility-weight machinery, but not per-candidate weighting as the
   mainline. The next route should be query-level source-utility sampling or a
-  candidate-budget target.
+  candidate-budget target. M76 implements query-level source-utility row
+  weighting and closes it negatively. Local `scifact+nfcorpus` smoke shows row
+  weighting is blunter than M75 candidate weighting: `extra_positive_any,w=1.0`
+  reaches only Recall@100 `0.5270`, `any,w=0.25` reaches `0.5254`, and
+  `extra_positive_fraction,w=1.0` reaches `0.5290`, all below M74 no-curriculum
+  `0.5410` and M75 candidate `w=1.0` `0.5512`. M76 therefore keeps the reusable
+  row-weight plumbing but rejects row weighting as the next training route. The
+  next route should be M77 candidate-budget target: train SAE query atoms to
+  recover teacher-extra qrel positives under a fixed sparse candidate budget,
+  while preserving normal BM25/qrel final-ranking loss.
 
 Not allowed yet:
 
@@ -334,6 +343,7 @@ sae-m72-teacher-residual-results-report.md
 sae-m73-query-family-diagnostics-results-report.md
 sae-m74-candidate-source-curriculum-results-report.md
 sae-m75-source-utility-weighted-training-results-report.md
+sae-m76-source-utility-query-curriculum-results-report.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research

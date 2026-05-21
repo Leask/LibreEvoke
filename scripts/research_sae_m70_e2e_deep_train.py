@@ -58,6 +58,7 @@ class CandidateExample:
     labels: tuple[float, ...]
     semantic_targets: tuple[float, ...]
     utility_weights: tuple[float, ...]
+    row_weight: float
     features: tuple[float, ...]
 
 
@@ -228,6 +229,7 @@ class M70Dataset(
             torch.Tensor,
             torch.Tensor,
             torch.Tensor,
+            torch.Tensor,
         ]
     ],
 ):
@@ -256,6 +258,7 @@ class M70Dataset(
         torch.Tensor,
         torch.Tensor,
         torch.Tensor,
+        torch.Tensor,
     ]:
         row = self.examples[index]
         return (
@@ -265,6 +268,7 @@ class M70Dataset(
             torch.tensor(row.labels, dtype=torch.float32),
             torch.tensor(row.semantic_targets, dtype=torch.float32),
             torch.tensor(row.utility_weights, dtype=torch.float32),
+            torch.tensor(row.row_weight, dtype=torch.float32),
             torch.tensor(row.features, dtype=torch.float32),
         )
 
@@ -272,6 +276,7 @@ class M70Dataset(
 def m70_collate(
     rows: Sequence[
         tuple[
+            torch.Tensor,
             torch.Tensor,
             torch.Tensor,
             torch.Tensor,
@@ -290,11 +295,13 @@ def m70_collate(
     torch.Tensor,
     torch.Tensor,
     torch.Tensor,
+    torch.Tensor,
 ]:
     query_ids = torch.stack([row[0] for row in rows])
     max_candidates = max(row[1].shape[0] for row in rows)
     utility_weights = torch.zeros((len(rows), max_candidates), dtype=torch.float32)
-    features = torch.stack([row[6] for row in rows])
+    row_weights = torch.stack([row[6] for row in rows])
+    features = torch.stack([row[7] for row in rows])
     token_count = rows[0][1].shape[1]
     doc_ids = torch.zeros(
         (len(rows), max_candidates, token_count),
@@ -305,7 +312,7 @@ def m70_collate(
     semantic_targets = torch.zeros((len(rows), max_candidates), dtype=torch.float32)
     mask = torch.zeros((len(rows), max_candidates), dtype=torch.bool)
     for index, row in enumerate(rows):
-        _, doc_row, bm25_row, label_row, semantic_row, weight_row, _ = row
+        _, doc_row, bm25_row, label_row, semantic_row, weight_row, _, _ = row
         count = doc_row.shape[0]
         doc_ids[index, :count] = doc_row
         bm25_scores[index, :count] = bm25_row
@@ -320,6 +327,7 @@ def m70_collate(
         labels,
         semantic_targets,
         utility_weights,
+        row_weights,
         features,
         mask,
     )
@@ -536,6 +544,18 @@ def parse_args() -> argparse.Namespace:
         '--source-utility-loss-mode',
         choices=['coverage_only', 'ranking_and_coverage'],
         default='coverage_only',
+    )
+    parser.add_argument('--source-utility-row-weight', type=float, default=0.0)
+    parser.add_argument('--source-utility-row-max-weight', type=float, default=4.0)
+    parser.add_argument(
+        '--source-utility-row-mode',
+        choices=[
+            'none',
+            'extra_positive_any',
+            'extra_positive_log_count',
+            'extra_positive_fraction',
+        ],
+        default='none',
     )
     parser.add_argument(
         '--candidate-curriculum',
@@ -850,6 +870,30 @@ def source_utility_payload(
     }
 
 
+def source_utility_row_weight(
+    *,
+    teacher_extra_hits: int,
+    qrel_count: int,
+    args: argparse.Namespace,
+) -> float:
+    if args.source_utility_row_weight <= 0.0:
+        return 1.0
+    if args.source_utility_row_mode == 'none' or teacher_extra_hits <= 0:
+        return 1.0
+    if args.source_utility_row_mode == 'extra_positive_any':
+        signal = 1.0
+    elif args.source_utility_row_mode == 'extra_positive_log_count':
+        signal = math.log1p(float(teacher_extra_hits))
+    elif args.source_utility_row_mode == 'extra_positive_fraction':
+        signal = teacher_extra_hits / max(1.0, float(qrel_count))
+    else:
+        raise ValueError(
+            f'Unsupported source utility row mode: {args.source_utility_row_mode}',
+        )
+    weight = 1.0 + args.source_utility_row_weight * signal
+    return min(float(weight), float(args.source_utility_row_max_weight))
+
+
 def build_examples(
     *,
     queries: Sequence[QueryRow],
@@ -938,6 +982,11 @@ def build_examples(
                 sae_set=sae_set,
             )
         teacher_extra_hits = len(((dense_set | sae_set) - bm25_set) & qrel_set)
+        row_weight = source_utility_row_weight(
+            teacher_extra_hits=teacher_extra_hits,
+            qrel_count=len(qrel_set),
+            args=args,
+        )
         curriculum_counter['queries_considered'] += 1
         if args.candidate_curriculum == 'teacher_extra_positive':
             if teacher_extra_hits < args.candidate_curriculum_min_extra_positives:
@@ -1007,6 +1056,12 @@ def build_examples(
             round(sum(utility_weights) * 1000.0),
         )
         positive_counter['source_utility_weight_count'] += len(utility_weights)
+        positive_counter['source_utility_row_weight_sum_x1000'] += int(
+            round(row_weight * 1000.0),
+        )
+        positive_counter['source_utility_row_weight_count'] += 1
+        if row_weight > 1.0:
+            positive_counter['source_utility_row_weighted_queries'] += 1
         candidate_counts.append(len(selected))
         concentration = bm25_concentration(raw_bm25)
         features = (
@@ -1024,6 +1079,7 @@ def build_examples(
                 labels=tuple(labels),
                 semantic_targets=tuple(semantic_targets),
                 utility_weights=tuple(utility_weights),
+                row_weight=row_weight,
                 features=features,
             )
         )
@@ -1048,6 +1104,14 @@ def build_examples(
             / max(1, positive_counter['source_utility_weight_count'])
             / 1000.0
         ),
+        'source_utility_row_weighted_queries': int(
+            positive_counter['source_utility_row_weighted_queries'],
+        ),
+        'source_utility_row_weight_mean': (
+            positive_counter['source_utility_row_weight_sum_x1000']
+            / max(1, positive_counter['source_utility_row_weight_count'])
+            / 1000.0
+        ),
         'qrel_positive_total': int(positive_counter['qrel_total']),
         'qrel_positive_in_pool': int(positive_counter['qrel_in_pool']),
     }
@@ -1062,6 +1126,12 @@ def stable_unique(values: Iterable[int]) -> list[int]:
         seen.add(value)
         rows.append(value)
     return rows
+
+
+def weighted_tensor_mean(values: torch.Tensor, weights: torch.Tensor) -> torch.Tensor:
+    if values.numel() == 0:
+        return values.new_tensor(0.0)
+    return (values * weights).sum() / weights.sum().clamp(min=1.0e-6)
 
 
 def listwise_target(
@@ -1147,13 +1217,16 @@ def pairwise_loss(
     scores: torch.Tensor,
     labels: torch.Tensor,
     utility_weights: torch.Tensor,
+    example_weights: torch.Tensor,
     mask: torch.Tensor,
 ) -> torch.Tensor:
     losses = []
-    for row_scores, row_labels, row_weights, row_mask in zip(
+    loss_weights = []
+    for row_scores, row_labels, row_weights, row_example_weight, row_mask in zip(
         scores,
         labels,
         utility_weights,
+        example_weights,
         mask,
         strict=True,
     ):
@@ -1168,9 +1241,10 @@ def pairwise_loss(
         top_neg = neg.topk(min(16, neg.numel())).values
         row_loss = F.softplus(0.25 - pos[:, None] + top_neg[None, :])
         losses.append((row_loss.mean(dim=1) * pos_weights).mean())
+        loss_weights.append(row_example_weight)
     if not losses:
         return scores.new_tensor(0.0)
-    return torch.stack(losses).mean()
+    return weighted_tensor_mean(torch.stack(losses), torch.stack(loss_weights))
 
 
 def semantic_coverage_loss(
@@ -1180,17 +1254,28 @@ def semantic_coverage_loss(
     semantic_targets: torch.Tensor,
     bm25_scores: torch.Tensor,
     utility_weights: torch.Tensor,
+    example_weights: torch.Tensor,
     mask: torch.Tensor,
     margin: float,
     negative_threshold: float,
 ) -> torch.Tensor:
     losses = []
-    for row_scores, row_labels, row_semantic, row_bm25, row_weights, row_mask in zip(
+    loss_weights = []
+    for (
+        row_scores,
+        row_labels,
+        row_semantic,
+        row_bm25,
+        row_weights,
+        row_example_weight,
+        row_mask,
+    ) in zip(
         sae_scores,
         labels,
         semantic_targets,
         bm25_scores,
         utility_weights,
+        example_weights,
         mask,
         strict=True,
     ):
@@ -1213,15 +1298,17 @@ def semantic_coverage_loss(
         hard_neg = neg.topk(min(24, neg.numel())).values
         row_loss = F.softplus(margin - pos[:, None] + hard_neg[None, :])
         losses.append((row_loss.mean(dim=1) * semantic_weight).mean())
+        loss_weights.append(row_example_weight)
     if not losses:
         return sae_scores.new_tensor(0.0)
-    return torch.stack(losses).mean()
+    return weighted_tensor_mean(torch.stack(losses), torch.stack(loss_weights))
 
 
 def semantic_teacher_loss(
     *,
     sae_scores: torch.Tensor,
     semantic_targets: torch.Tensor,
+    example_weights: torch.Tensor,
     mask: torch.Tensor,
     temperature: float,
 ) -> torch.Tensor:
@@ -1234,7 +1321,8 @@ def semantic_teacher_loss(
     scores = sae_scores[valid].masked_fill(~row_mask, -1.0e4)
     distribution = target / target.sum(dim=1, keepdim=True).clamp(min=1.0e-6)
     log_probs = F.log_softmax(scores / temperature, dim=1)
-    return -(distribution * log_probs).sum(dim=1).mean()
+    row_losses = -(distribution * log_probs).sum(dim=1)
+    return weighted_tensor_mean(row_losses, example_weights[valid])
 
 
 def semantic_neighborhood_loss(
@@ -1243,16 +1331,19 @@ def semantic_neighborhood_loss(
     semantic_targets: torch.Tensor,
     mask: torch.Tensor,
     row_weights: torch.Tensor,
+    example_weights: torch.Tensor,
     positive_threshold: float,
     negative_threshold: float,
     margin: float,
 ) -> torch.Tensor:
     losses = []
-    for row_scores, row_targets, row_mask, row_weight in zip(
+    loss_weights = []
+    for row_scores, row_targets, row_mask, row_weight, row_example_weight in zip(
         sae_scores,
         semantic_targets,
         mask,
         row_weights,
+        example_weights,
         strict=True,
     ):
         row_scores = row_scores[row_mask]
@@ -1263,13 +1354,14 @@ def semantic_neighborhood_loss(
         neg = row_scores[neg_mask]
         if pos.numel() == 0 or neg.numel() == 0:
             continue
-        weights = row_targets[pos_mask].clamp(min=positive_threshold)
+        positive_weights = row_targets[pos_mask].clamp(min=positive_threshold)
         hard_neg = neg.topk(min(24, neg.numel())).values
         row_loss = F.softplus(margin - pos[:, None] + hard_neg[None, :])
-        losses.append((row_loss.mean(dim=1) * weights).mean() * row_weight)
+        losses.append((row_loss.mean(dim=1) * positive_weights).mean() * row_weight)
+        loss_weights.append(row_example_weight)
     if not losses:
         return sae_scores.new_tensor(0.0)
-    return torch.stack(losses).mean()
+    return weighted_tensor_mean(torch.stack(losses), torch.stack(loss_weights))
 
 
 def semantic_neighborhood_row_weights(
@@ -1314,6 +1406,7 @@ def train_epoch(
         labels,
         semantic_targets,
         utility_weights,
+        row_weights,
         features,
         mask,
     ) in loader:
@@ -1323,6 +1416,7 @@ def train_epoch(
         labels = labels.to(device)
         semantic_targets = semantic_targets.to(device)
         utility_weights = utility_weights.to(device)
+        row_weights = row_weights.to(device)
         features = features.to(device)
         mask = mask.to(device)
         ranking_utility_weights = utility_weights
@@ -1348,6 +1442,7 @@ def train_epoch(
             semantic_targets=semantic_targets,
             bm25_scores=bm25_scores,
             utility_weights=utility_weights,
+            example_weights=row_weights,
             mask=mask,
             margin=args.semantic_coverage_margin,
             negative_threshold=args.semantic_negative_threshold,
@@ -1355,6 +1450,7 @@ def train_epoch(
         teacher_loss = semantic_teacher_loss(
             sae_scores=sae_scores,
             semantic_targets=semantic_targets,
+            example_weights=row_weights,
             mask=mask,
             temperature=args.listwise_temperature,
         )
@@ -1366,6 +1462,7 @@ def train_epoch(
                 features=features,
                 mode=args.semantic_neighborhood_gate,
             ),
+            example_weights=row_weights,
             positive_threshold=args.semantic_positive_threshold,
             negative_threshold=args.semantic_negative_threshold,
             margin=args.semantic_coverage_margin,
@@ -1404,6 +1501,7 @@ def train_epoch(
                 sae_scores,
                 labels,
                 ranking_utility_weights,
+                row_weights,
                 mask,
             )
             complement_loss = query_atoms.new_tensor(0.0)
@@ -1427,14 +1525,16 @@ def train_epoch(
                 mask=mask,
                 args=args,
             )
-            list_loss = -(
+            row_list_loss = -(
                 target
                 * F.log_softmax(masked_scores / args.listwise_temperature, dim=1)
-            ).sum(dim=1).mean()
+            ).sum(dim=1)
+            list_loss = weighted_tensor_mean(row_list_loss, row_weights)
             ranking_loss = pairwise_loss(
                 scores,
                 labels,
                 ranking_utility_weights,
+                row_weights,
                 mask,
             )
             # BM25 complementarity: high BM25 concentration means exact lexical
@@ -1467,6 +1567,7 @@ def train_epoch(
         totals['utility_weight_mean'] += float(
             utility_weights[mask].detach().mean().cpu(),
         )
+        totals['row_weight_mean'] += float(row_weights.detach().mean().cpu())
         if stage == 'ranking':
             totals['residual_mass'] += float(residual_mass.detach().cpu())
         batches += 1
@@ -1724,6 +1825,10 @@ def write_markdown_report(path: Path, payload: dict[str, Any]) -> None:
         f"{payload['candidate_diagnostics'].get('source_utility_weighted_positives', 0)} |",
         f"| Source-utility weight mean | "
         f"{payload['candidate_diagnostics'].get('source_utility_weight_mean', 1.0):.4f} |",
+        f"| Source-utility row weighted queries | "
+        f"{payload['candidate_diagnostics'].get('source_utility_row_weighted_queries', 0)} |",
+        f"| Source-utility row weight mean | "
+        f"{payload['candidate_diagnostics'].get('source_utility_row_weight_mean', 1.0):.4f} |",
         '',
         '## Eval Metrics',
         '',
@@ -1828,8 +1933,9 @@ def write_markdown_report(path: Path, payload: dict[str, Any]) -> None:
             '',
             '| Epoch | Stage | Loss | Listwise | Pairwise | Coverage | Teacher | '
             'Neighborhood | Residual | BM25 complement | Cost | BM25 scale | '
-            'SAE scale | Utility weight |',
-            '| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+            'SAE scale | Utility weight | Row weight |',
+            '| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | '
+            '---: | ---: | ---: | ---: | ---: | ---: |',
         ]
     )
     for row in payload['epoch_metrics']:
@@ -1844,7 +1950,8 @@ def write_markdown_report(path: Path, payload: dict[str, Any]) -> None:
             f"{row['complement_loss']:.4f} | "
             f"{row['cost_loss']:.4f} | {row['bm25_scale']:.4f} | "
             f"{row['sae_scale']:.4f} | "
-            f"{row.get('utility_weight_mean', 1.0):.4f} |"
+            f"{row.get('utility_weight_mean', 1.0):.4f} | "
+            f"{row.get('row_weight_mean', 1.0):.4f} |"
         )
     lines.extend(
         [
@@ -1886,6 +1993,10 @@ def write_candidate_diagnostics_report(path: Path, payload: dict[str, Any]) -> N
         f"{diagnostics.get('source_utility_weighted_positives', 0)} |",
         f"| Source-utility weight mean | "
         f"{diagnostics.get('source_utility_weight_mean', 1.0):.4f} |",
+        f"| Source-utility row weighted queries | "
+        f"{diagnostics.get('source_utility_row_weighted_queries', 0)} |",
+        f"| Source-utility row weight mean | "
+        f"{diagnostics.get('source_utility_row_weight_mean', 1.0):.4f} |",
         '',
         '## Candidate Curriculum',
         '',
