@@ -272,6 +272,14 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--index-source-union-public-wrapper',
+        action='store_true',
+        help=(
+            'Also run psql_bm25s_bm25v_query/explain over the same '
+            'generation-owned Source-Union V0 metadata.'
+        ),
+    )
+    parser.add_argument(
         '--index-source-union-pq-subvectors',
         type=int,
         default=16,
@@ -3961,6 +3969,7 @@ def run_sql(
     fused_lexical_row_owned_timings: list[float] = []
     fused_vector_owned_timings: list[float] = []
     source_union_timings: list[float] = []
+    source_union_public_wrapper_timings: list[float] = []
     last_rows: list[tuple[Any, ...]] = []
     last_bytea_rows: list[tuple[Any, ...]] = []
     last_index_rows: list[tuple[Any, ...]] = []
@@ -3970,6 +3979,7 @@ def run_sql(
     last_fused_lexical_row_owned_rows: list[tuple[Any, ...]] = []
     last_fused_vector_owned_rows: list[tuple[Any, ...]] = []
     last_source_union_rows: list[tuple[Any, ...]] = []
+    last_source_union_public_wrapper_rows: list[tuple[Any, ...]] = []
     segment_bytes = segment_path.read_bytes()
     fused_explain: tuple[Any, ...] | None = None
     fused_lexical_explain: tuple[Any, ...] | None = None
@@ -3977,6 +3987,7 @@ def run_sql(
     fused_lexical_row_owned_explain: tuple[Any, ...] | None = None
     fused_vector_owned_explain: tuple[Any, ...] | None = None
     source_union_explain: tuple[Any, ...] | None = None
+    source_union_public_wrapper_explain: dict[str, Any] | None = None
     segment_summary = segment_format.segment_file_summary(segment_path)
     shard_forest_summary = segment_summary.get('shard_forest_metadata', {})
     field_term_block_summary = shard_forest_summary.get(
@@ -4446,6 +4457,42 @@ def run_sql(
                         (time.perf_counter() - started) * 1000.0
                     )
 
+            if (
+                args.index_source_union_public_wrapper and
+                fused_diagnostic is not None
+            ):
+                for _ in range(args.repeats):
+                    started = time.perf_counter()
+                    cur.execute(
+                        """
+                        SELECT doc_id, rank, score, generation_id
+                        FROM psql_bm25s_bm25v_query(
+                            'bm25v_index_storage_idx'::regclass,
+                            %s::real[],
+                            %s::text[],
+                            %s::text[],
+                            %s::real[],
+                            %s::real,
+                            %s::real,
+                            %s::int4
+                        )
+                        ORDER BY rank
+                        """,
+                        (
+                            list(query),
+                            list(fused_diagnostic.query_terms),
+                            list(fused_diagnostic.field_names),
+                            list(fused_diagnostic.field_weights),
+                            fused_diagnostic.bm25_weight,
+                            fused_diagnostic.vector_weight,
+                            args.k,
+                        ),
+                    )
+                    last_source_union_public_wrapper_rows = cur.fetchall()
+                    source_union_public_wrapper_timings.append(
+                        (time.perf_counter() - started) * 1000.0
+                    )
+
             cur.execute(
                 """
                 SELECT *
@@ -4703,8 +4750,38 @@ def run_sql(
                 )
                 source_union_explain = cur.fetchone()
 
+            if (
+                args.index_source_union_public_wrapper and
+                fused_diagnostic is not None
+            ):
+                cur.execute(
+                    """
+                    SELECT psql_bm25s_bm25v_explain(
+                        'bm25v_index_storage_idx'::regclass,
+                        %s::real[],
+                        %s::text[],
+                        %s::text[],
+                        %s::real[],
+                        %s::real,
+                        %s::real,
+                        %s::int4
+                    )
+                    """,
+                    (
+                        list(query),
+                        list(fused_diagnostic.query_terms),
+                        list(fused_diagnostic.field_names),
+                        list(fused_diagnostic.field_weights),
+                        fused_diagnostic.bm25_weight,
+                        fused_diagnostic.vector_weight,
+                        args.k,
+                    ),
+                )
+                source_union_public_wrapper_explain = cur.fetchone()[0]
+
     fused_result = None
     source_union_result = None
+    source_union_public_wrapper_result = None
     if args.index_source_union_diagnostic and fused_diagnostic is not None:
         source_union_doc_ids = tuple(
             int(row[0]) for row in last_source_union_rows
@@ -4777,6 +4854,44 @@ def run_sql(
             ),
             'timing_stats': timing_stats(source_union_timings),
             'timings_ms': source_union_timings,
+        }
+    if (
+        args.index_source_union_public_wrapper and
+        fused_diagnostic is not None
+    ):
+        wrapper_doc_ids = tuple(
+            int(row[0]) for row in last_source_union_public_wrapper_rows
+        )
+        wrapper_rows = [
+            {
+                'doc_id': int(row[0]),
+                'rank': int(row[1]),
+                'score': float(row[2]),
+                'generation_id': int(row[3]),
+            }
+            for row in last_source_union_public_wrapper_rows
+        ]
+        source_union_public_wrapper_result = {
+            'candidate_count': len(last_source_union_public_wrapper_rows),
+            'rows': wrapper_rows,
+            'doc_ids': list(wrapper_doc_ids),
+            'expected_doc_ids': list(fused_diagnostic.expected_doc_ids),
+            'exact_match': wrapper_doc_ids == fused_diagnostic.expected_doc_ids,
+            'full_oracle_doc_ids': list(fused_diagnostic.expected_doc_ids),
+            'full_oracle_exact_match': (
+                wrapper_doc_ids == fused_diagnostic.expected_doc_ids
+            ),
+            'explain': source_union_public_wrapper_explain,
+            'source_summary': source_union_public_wrapper_explain,
+            'mean_ms': (
+                sum(source_union_public_wrapper_timings) /
+                len(source_union_public_wrapper_timings)
+                if source_union_public_wrapper_timings else 0.0
+            ),
+            'timing_stats': timing_stats(
+                source_union_public_wrapper_timings
+            ),
+            'timings_ms': source_union_public_wrapper_timings,
         }
     if args.index_fused_diagnostic and fused_diagnostic is not None:
         fused_doc_ids = tuple(int(row[0]) for row in last_fused_rows)
@@ -4961,6 +5076,9 @@ def run_sql(
         },
         'index_fused_diagnostic': fused_result,
         'index_source_union_diagnostic': source_union_result,
+        'index_source_union_public_wrapper': (
+            source_union_public_wrapper_result
+        ),
         'segment_summary': segment_summary,
         'repeats': args.repeats,
     }
@@ -5005,6 +5123,14 @@ def main() -> int:
     ):
         raise ValueError(
             '--index-source-union-full-vector-rerank requires '
+            '--index-source-union-diagnostic'
+        )
+    if (
+        args.index_source_union_public_wrapper and
+        not args.index_source_union_diagnostic
+    ):
+        raise ValueError(
+            '--index-source-union-public-wrapper requires '
             '--index-source-union-diagnostic'
         )
     if (
@@ -5073,6 +5199,9 @@ def main() -> int:
     native_candidates = native['scalar']['mean_candidates']
     fused_result = sql_result.get('index_fused_diagnostic')
     source_union_result = sql_result.get('index_source_union_diagnostic')
+    source_union_public_wrapper_result = sql_result.get(
+        'index_source_union_public_wrapper'
+    )
     owned_success = (
         fused_result is None or
         not fused_result.get('owned_explain') or (
@@ -5102,13 +5231,27 @@ def main() -> int:
             source_union_result.get('source_summary') is not None
         )
     )
+    source_union_public_wrapper_success = (
+        not args.index_source_union_public_wrapper or (
+            source_union_public_wrapper_result is not None and
+            int(
+                source_union_public_wrapper_result.get(
+                    'candidate_count',
+                    0,
+                )
+            ) > 0 and
+            source_union_public_wrapper_result.get('source_summary')
+            is not None
+        )
+    )
     success = (
         sql_file_doc_ids == expected_doc_ids and
         sql_bytea_doc_ids == expected_doc_ids and
         sql_index_doc_ids == expected_doc_ids and
         abs(native_candidates - float(len(expected))) < 0.0001 and
         fused_success and
-        source_union_success
+        source_union_success and
+        source_union_public_wrapper_success
     )
     payload = {
         'run_id': str(uuid.uuid4()),
@@ -5140,6 +5283,9 @@ def main() -> int:
             'index_fused_diagnostic': args.index_fused_diagnostic,
             'index_source_union_diagnostic': (
                 args.index_source_union_diagnostic
+            ),
+            'index_source_union_public_wrapper': (
+                args.index_source_union_public_wrapper
             ),
             'index_source_union_pq_subvectors': (
                 args.index_source_union_pq_subvectors

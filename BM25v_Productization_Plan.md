@@ -97,7 +97,7 @@ Evidence:
 
 ## Phase 2: PostgreSQL-Owned Generation Build Path
 
-Status: started.
+Status: V0 bridge started and smoke-tested.
 
 Goal: build a BM25v generation from a real heap table and publish it into the
 index relation.
@@ -122,6 +122,8 @@ Current implementation:
 - This deliberately does not claim to be final AM-native `ambuild`; it is the
   smallest safe productization bridge between q100/q300 research artifacts and
   real table-sourced index generations.
+- A local small-table smoke has built and published a generation, then queried
+  it through the product-shaped Source-Union wrapper.
 
 Tasks:
 
@@ -155,7 +157,7 @@ Acceptance:
 
 ## Phase 3: Source-Union Query Wrapper V0
 
-Status: started.
+Status: V0 wrapper implemented and smoke-tested.
 
 Goal: expose one product-shaped rowset query wrapper backed by Source-Union V0.
 
@@ -196,6 +198,9 @@ Current implementation:
 - The V0 wrapper returns `doc_id`, `rank`, `score`, and `generation_id`. `ctid`
   and component score columns are deferred until the row-id mapping and
   component extraction path are added.
+- `scripts/benchmark_bm25v_source_union_v0_parity.py` can now run with
+  `--sql-surface public-wrapper`, so q100/q300 gates can validate
+  `psql_bm25s_bm25v_query(...)` instead of only the diagnostic function.
 
 Acceptance:
 
@@ -344,11 +349,11 @@ Stop and reassess if any of these happen:
 
 ## Immediate Next Commit Scope
 
-The next implementation commit should be Phase 1 only:
+The next implementation commit should move from smoke to matrix validation:
 
-1. update `BM25v_Product_API_Planning.md` from "paused" to "active";
-2. define the public contract;
-3. list diagnostic functions that stay internal;
-4. write the first wrapper signature and smoke acceptance.
+1. run q100 Source-Union V0 parity with `--sql-surface public-wrapper`;
+2. if q100 passes, run q300 with the same wrapper surface;
+3. update the Source-Union V0 report with wrapper-specific evidence;
+4. only then start Phase 4 compact source shaping behind the same wrapper.
 
 Do not start broad Deep Fusion work in this phase.

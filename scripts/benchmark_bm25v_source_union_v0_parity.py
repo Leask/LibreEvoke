@@ -112,6 +112,15 @@ def parse_args() -> argparse.Namespace:
         help='Prefix for isolated benchmark databases.',
     )
     parser.add_argument('--scheduler', default='source_aware_verify')
+    parser.add_argument(
+        '--sql-surface',
+        choices=('diagnostic', 'public-wrapper'),
+        default='diagnostic',
+        help=(
+            'C/SQL Source-Union surface to compare against Python. '
+            'public-wrapper validates psql_bm25s_bm25v_query/explain.'
+        ),
+    )
     parser.add_argument('--initial-multiplier', type=float, default=1.0)
     parser.add_argument('--max-multiplier', type=float, default=64.0)
     parser.add_argument('--growth', type=float, default=2.0)
@@ -666,6 +675,8 @@ def run_c_source_union(
     ]
     if not args.no_full_vector_rerank:
         command.append('--index-source-union-full-vector-rerank')
+    if args.sql_surface == 'public-wrapper':
+        command.append('--index-source-union-public-wrapper')
     try:
         run_checked(command)
     except CommandFailedError as exc:
@@ -744,10 +755,12 @@ def evaluate_query(
         output_dir,
         args,
     )
-    c_source = (
-        c_payload.get('sql', {})
-        .get('index_source_union_diagnostic') or {}
+    c_source_key = (
+        'index_source_union_public_wrapper'
+        if args.sql_surface == 'public-wrapper' else
+        'index_source_union_diagnostic'
     )
+    c_source = c_payload.get('sql', {}).get(c_source_key) or {}
     c_summary = c_source.get('source_summary') or {}
     c_doc_ids = [int(doc_id) for doc_id in c_source.get('doc_ids') or []]
     exact_doc_ids = [
@@ -990,6 +1003,7 @@ def run_parameters(args: argparse.Namespace) -> dict[str, Any]:
         'top_k': args.top_k,
         'query_indices': parse_query_indices(args.query_indices, args.query_limit),
         'scheduler': args.scheduler,
+        'sql_surface': args.sql_surface,
         'initial_multiplier': args.initial_multiplier,
         'max_multiplier': args.max_multiplier,
         'growth': args.growth,
@@ -1013,6 +1027,7 @@ def resumable_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
             'query_limit',
             'top_k',
             'scheduler',
+            'sql_surface',
             'initial_multiplier',
             'max_multiplier',
             'growth',

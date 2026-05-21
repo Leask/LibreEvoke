@@ -288,10 +288,9 @@ them under diagnostics or omit them.
 
 ## Next Concrete Step
 
-Validate the V0 bridge on a small local table:
+Run the full wrapper gate:
 
-1. create a two-text-field table with a `real[]` vector;
-2. build and publish through `scripts/bm25v_build_index_from_table.py`;
-3. query through `psql_bm25s_bm25v_query(...)`;
-4. compare the wrapper result with the diagnostic source-union function;
-5. then expand the q100/q300 parity harness to run through the wrapper.
+1. q100 Source-Union V0 parity with `--sql-surface public-wrapper`;
+2. q300 Source-Union V0 parity if q100 passes;
+3. report wrapper-specific overlap, candidate count, and timing telemetry;
+4. keep the diagnostic function as the control surface, not the product path.
