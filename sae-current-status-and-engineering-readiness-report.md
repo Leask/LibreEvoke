@@ -215,7 +215,17 @@ Allowed now:
   below the M70 coverage baseline on Recall@100. M71 therefore closes as a
   useful negative result: embedding teacher should be stronger, but as
   curriculum/candidate mining or confidence-gated residual training, not as a
-  blind global single-stage ranking loss.
+  blind global single-stage ranking loss. M72 tested the confidence-gated
+  residual version directly: teacher-only semantic targets were added to the
+  final listwise target only with `low_bm25` gating. Locally,
+  `teacher_residual_weight=0.05` plus light teacher KL `0.10` is a balanced
+  smoke result with Recall@100 `0.5421`, MRR@20 `0.6085`, NDCG@10 `0.4708`,
+  MAP@100 `0.3538`, all above BM25 on `scifact+nfcorpus`. Medium Spark
+  validation rejects the structure: residual `0.05` falls to Recall@100
+  `0.6644`, and residual `0.02` reaches only `0.6649`, both below the M70
+  coverage baseline `0.6662`. M72 therefore closes as another useful negative:
+  teacher residuals need query-family routing/curriculum, not another
+  single-stage residual weight sweep.
 
 Not allowed yet:
 

@@ -503,6 +503,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--semantic-pretrain-teacher-weight', type=float)
     parser.add_argument('--semantic-pretrain-neighborhood-weight', type=float)
     parser.add_argument('--semantic-pretrain-cost-weight', type=float)
+    parser.add_argument('--teacher-residual-weight', type=float, default=0.0)
+    parser.add_argument(
+        '--teacher-residual-gate',
+        choices=['none', 'low_bm25'],
+        default='low_bm25',
+    )
+    parser.add_argument('--teacher-residual-min-target', type=float, default=0.10)
     parser.add_argument('--dense-soft-label-weight', type=float, default=0.35)
     parser.add_argument('--sae-soft-label-weight', type=float, default=0.45)
     parser.add_argument('--complementarity-weight', type=float, default=0.30)
@@ -869,12 +876,68 @@ def stable_unique(values: Iterable[int]) -> list[int]:
 def listwise_target(
     labels: torch.Tensor,
     bm25_scores: torch.Tensor,
+    semantic_targets: torch.Tensor,
+    features: torch.Tensor,
     mask: torch.Tensor,
-) -> torch.Tensor:
+) -> tuple[torch.Tensor, torch.Tensor]:
     complement = 1.0 + torch.clamp(1.0 - bm25_scores, min=0.0, max=1.0)
-    target = labels * complement * mask.to(labels.dtype)
+    qrel_target = labels * complement * mask.to(labels.dtype)
+    return qrel_target, labels.new_tensor(0.0)
+
+
+def teacher_residual_gate(
+    *,
+    features: torch.Tensor,
+    mode: str,
+) -> torch.Tensor:
+    if mode == 'none':
+        return torch.ones(features.shape[0], dtype=features.dtype, device=features.device)
+    if mode == 'low_bm25':
+        concentration = features[:, 1]
+        return (1.0 - concentration).clamp(min=0.0, max=1.0)
+    raise ValueError(f'Unsupported teacher residual gate: {mode}')
+
+
+def listwise_target_with_residual(
+    *,
+    labels: torch.Tensor,
+    bm25_scores: torch.Tensor,
+    semantic_targets: torch.Tensor,
+    features: torch.Tensor,
+    mask: torch.Tensor,
+    args: argparse.Namespace,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    target, residual_mass = listwise_target(
+        labels,
+        bm25_scores,
+        semantic_targets,
+        features,
+        mask,
+    )
+    if args.teacher_residual_weight <= 0.0:
+        denom = target.sum(dim=1, keepdim=True).clamp(min=1.0e-6)
+        return target / denom, residual_mass
+    teacher_only = (semantic_targets - labels.clamp(min=0.0, max=1.0)).clamp(min=0.0)
+    teacher_only = torch.where(
+        teacher_only >= args.teacher_residual_min_target,
+        teacher_only,
+        torch.zeros_like(teacher_only),
+    )
+    teacher_only = teacher_only * (1.0 - bm25_scores).clamp(min=0.0, max=1.0)
+    row_gate = teacher_residual_gate(
+        features=features,
+        mode=args.teacher_residual_gate,
+    )
+    residual = (
+        args.teacher_residual_weight
+        * row_gate[:, None]
+        * teacher_only
+        * mask.to(teacher_only.dtype)
+    )
+    target = target + residual
+    residual_mass = residual.sum(dim=1).mean()
     denom = target.sum(dim=1, keepdim=True).clamp(min=1.0e-6)
-    return target / denom
+    return target / denom, residual_mass
 
 
 def pairwise_loss(
@@ -1127,7 +1190,14 @@ def train_epoch(
             bm25_scale, sae_scale = model.query_scales(query_features, features)
             scores = bm25_scale[:, None] * bm25_scores + sae_scale[:, None] * sae_scores
             masked_scores = scores.masked_fill(~mask, -1.0e4)
-            target = listwise_target(labels, bm25_scores, mask)
+            target, residual_mass = listwise_target_with_residual(
+                labels=labels,
+                bm25_scores=bm25_scores,
+                semantic_targets=semantic_targets,
+                features=features,
+                mask=mask,
+                args=args,
+            )
             list_loss = -(
                 target
                 * F.log_softmax(masked_scores / args.listwise_temperature, dim=1)
@@ -1160,6 +1230,8 @@ def train_epoch(
         totals['cost_loss'] += float(cost_loss.detach().cpu())
         totals['bm25_scale'] += float(bm25_scale.detach().mean().cpu())
         totals['sae_scale'] += float(sae_scale.detach().mean().cpu())
+        if stage == 'ranking':
+            totals['residual_mass'] += float(residual_mass.detach().cpu())
         batches += 1
     return {key: value / max(1, batches) for key, value in totals.items()}
 
@@ -1399,8 +1471,8 @@ def write_markdown_report(path: Path, payload: dict[str, Any]) -> None:
             '',
             '## Training Loss',
             '',
-            '| Epoch | Stage | Loss | Listwise | Pairwise | Coverage | Teacher | Neighborhood | BM25 complement | Cost | BM25 scale | SAE scale |',
-            '| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+            '| Epoch | Stage | Loss | Listwise | Pairwise | Coverage | Teacher | Neighborhood | Residual | BM25 complement | Cost | BM25 scale | SAE scale |',
+            '| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
         ]
     )
     for row in payload['epoch_metrics']:
@@ -1411,6 +1483,7 @@ def write_markdown_report(path: Path, payload: dict[str, Any]) -> None:
             f"{row.get('coverage_loss', 0.0):.4f} | "
             f"{row.get('teacher_loss', 0.0):.4f} | "
             f"{row.get('neighborhood_loss', 0.0):.4f} | "
+            f"{row.get('residual_mass', 0.0):.4f} | "
             f"{row['complement_loss']:.4f} | "
             f"{row['cost_loss']:.4f} | {row['bm25_scale']:.4f} | "
             f"{row['sae_scale']:.4f} |"
