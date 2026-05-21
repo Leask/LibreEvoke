@@ -13,10 +13,14 @@ the robustness gate. M57-M59 have now closed the first post-M56 Stage-B push:
 shared-encoder widening hurts teacher-shape fidelity, query-side fixed-doc
 training improves over BM25 but remains far from the teacher, and full15 qrel
 supervision alone does not close the gap. M60 scaled supervision is now closed
-as useful but insufficient evidence. M70 is the next model-side line: reset the
-text-to-atoms training shape around broad data, a deeper asymmetric encoder,
-diffsae-style differentiable hard-sparse retrieval, and final BM25+SAE ranking
-supervision. The next phase is still model-side blocker research, not SQL/API
+as useful but insufficient evidence. M70-M76 proved that the final BM25+SAE
+ranking path is executable, but also showed that direct from-scratch
+text-to-atoms final-ranking training falls into BM25-preserving fine-tuning.
+M80 is the active model-side reset: return to a two-stage DiffSAE-style
+pipeline, first train a strong dense retrieval student and only then compress
+it to hard sparse atoms. The first M80-A corpus should be neutral and mixed
+using the existing M52/M39/BEIR-style data surface, not a single policy-state
+corpus. The next phase is still model-side blocker research, not SQL/API
 productization.
 
 Allowed now:
@@ -38,9 +42,21 @@ Allowed now:
 - M30: keep the robust query-side calibration report as negative evidence for
   scalar calibration. Calibration improves diagnosis and collapse severity, but
   does not pass the no-collapse gate.
-- M70: use the end-to-end deep text-to-atoms plan as the active next model
-  line. This replaces small query-cap/loss-weight sweeps with broad corpus
-  representation training plus supervised final BM25+SAE ranking optimization.
+- M70-M76: keep the end-to-end deep text-to-atoms implementation and
+  diagnostics as reusable evidence. These runs prove the final BM25+SAE
+  training path is executable, but they are no longer the active model line.
+  Do not keep extending them with scalar loss/weight sweeps.
+- M80: use the two-stage DiffSAE reset as the active model line. Stage A trains
+  a strong dense retrieval student on a neutral mixed corpus and then proves
+  hard sparse SAE preservation with a low sparsity tax. Stage B reintroduces
+  BM25/qrel complementarity only after Stage A passes. `diffsae-codex` is now
+  the main engineering reference because it already has adaptive TopK SAE,
+  candidate-set training, BEIR general preparation, and Python/C++ sparse-index
+  parity. M80-A0 is implemented: the neutral candidate-set corpus builder
+  produced `/Volumes/Betty/Tmp/psql_bm25s_sae_m80/neutral-stage-a-v0` with
+  28,351 documents, 540 queries, and 440 candidate rows. M80-A1 smoke is also
+  implemented with a lightweight token dual encoder over candidate rows. That
+  smoke validates the loss/data path but is not a promotable dense student.
   It is still research; it does not authorize dense-removal product claims.
 - M31: keep the joint final-ranking result as earlier positive training
   evidence. It confirms that final-ranking supervision plus BM25-preservation
@@ -169,14 +185,14 @@ Allowed now:
   true B0/B1 staged training, TREC DL-style deeper judgments, and ranking cache
   before raising the query cap. Do not simply add epochs or loss-only sweeps to
   the same objective.
-- M70: active planning. The current recommendation is to stop extending the
-  M60-style shallow model family and start an all-in end-to-end reset:
-  full-scale corpus representation pretraining, strict split/leakage manifests,
-  large supervised query/judgment training, a deeper asymmetric text-to-atoms
-  encoder, differentiable hard top-k sparse retrieval, BM25-complementarity
-  loss, physical-cost loss, and final BM25+SAE ranking supervision. M70 should
-  run on Spark for scaled training, with local Mac and optional `xiaoni` used
-  only for orchestration and data preparation. Initial implementation has
+- M70-M76: closed as implementation and diagnostic evidence. The original
+  recommendation was to stop extending the M60-style shallow model family and
+  start an all-in end-to-end reset: full-scale corpus representation
+  pretraining, strict split/leakage manifests, large supervised
+  query/judgment training, a deeper asymmetric text-to-atoms encoder,
+  differentiable hard top-k sparse retrieval, BM25-complementarity loss,
+  physical-cost loss, and final BM25+SAE ranking supervision. Initial
+  implementation has
   started: the M70 source registry v2 reports zero current train/eval query-id
   overlaps, and the first from-scratch local smoke proves the new text ->
   sparse atoms -> dynamic BM25+SAE ranking path is executable. The smoke is not
@@ -262,10 +278,18 @@ Allowed now:
   reaches only Recall@100 `0.5270`, `any,w=0.25` reaches `0.5254`, and
   `extra_positive_fraction,w=1.0` reaches `0.5290`, all below M74 no-curriculum
   `0.5410` and M75 candidate `w=1.0` `0.5512`. M76 therefore keeps the reusable
-  row-weight plumbing but rejects row weighting as the next training route. The
-  next route should be M77 candidate-budget target: train SAE query atoms to
-  recover teacher-extra qrel positives under a fixed sparse candidate budget,
-  while preserving normal BM25/qrel final-ranking loss.
+  row-weight plumbing but rejects row weighting as the next training route.
+  The originally proposed M77 candidate-budget target is parked until the
+  representation problem is cleaner. M80 supersedes it as the active route:
+  first reproduce the DiffSAE two-stage shape, then bring candidate-budget
+  complementarity back in Stage B.
+- M80: active planning. The route is now explicitly two-stage. Stage A focuses
+  on representation and sparse preservation: train a Snowflake-backed dense
+  student on neutral mixed candidate/group data, then train a TopK SAE to
+  preserve that dense retrieval geometry under hard sparse atoms. Stage B
+  reintroduces BM25/qrel final-ranking and teacher-extra candidate-budget
+  objectives only after Stage A proves a low sparse tax. Policy corpora are
+  held-out/domain probes first, not the first promotion corpus.
 
 Not allowed yet:
 
@@ -344,6 +368,7 @@ sae-m73-query-family-diagnostics-results-report.md
 sae-m74-candidate-source-curriculum-results-report.md
 sae-m75-source-utility-weighted-training-results-report.md
 sae-m76-source-utility-query-curriculum-results-report.md
+sae-m80-two-stage-diffsae-reset-plan.md
 ```
 
 M26 preserves the M24 training closure and adds one side-track research
