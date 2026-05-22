@@ -413,3 +413,93 @@ soft-gradient path but evaluation exports exact hard atoms.
 Next A2 work should focus on a selection objective that balances Recall@10 and
 NDCG/MRR, or on calibrated sparse scoring after hard atom export. More epochs
 without validation selection are explicitly negative evidence.
+
+## M80-A2.2 Balanced Selection And Score Calibration
+
+Implementation update:
+
+```text
+scripts/research_sae_m80_sparse_preservation.py
+```
+
+New controls:
+
+- `--selection-metric balanced_gate`: checkpoint selection over Recall@10,
+  MRR, and NDCG@10 sparse tax instead of a single raw sparse metric.
+- `--sparse-checkpoint`: load an existing sparse checkpoint for eval-only
+  calibration tests.
+- `--sparse-value-transform`: evaluate hard-export atom values with
+  `identity`, `sqrt`, `log1p`, or `binary` transforms.
+
+Balanced gate:
+
+```text
+score =
+  2.0 * ndcg_tax
+  + 1.5 * mrr_tax
+  + 1.0 * recall_at_10_tax
+  - recall_floor_penalty
+```
+
+The recall floor penalty activates below Recall@10 tax `-0.01`. This is only a
+checkpoint-selection metric, not a training loss.
+
+### Balanced selection matrix
+
+| Run | k | Pairwise weight | Selected epoch | Recall@10 tax | MRR tax | NDCG@10 tax |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `m80-a2-hard-l8192-k256-kl1-pair01-e50-select-ndcg` | 256 | 0.10 | 2 | -0.0154 | -0.0278 | -0.0177 |
+| `m80-a2-hard-l8192-k256-kl1-pair01-e50-select-balanced` | 256 | 0.10 | 9 | +0.0039 | -0.0295 | -0.0202 |
+| `m80-a2-hard-l8192-k192-kl1-pair01-e50-select-balanced` | 192 | 0.10 | 3 | -0.0097 | -0.0578 | -0.0342 |
+| `m80-a2-hard-l8192-k256-kl1-pair005-e50-select-balanced` | 256 | 0.05 | 6 | +0.0077 | -0.0478 | -0.0223 |
+
+Decision:
+
+```text
+balanced k256 pair0.1 is the current best practical A2 checkpoint
+```
+
+The NDCG-only checkpoint is still the best top-rank point, but it loses too much
+Recall@10 for the intended candidate-recall role. The balanced checkpoint keeps
+Recall@10 slightly above dense while keeping MRR/NDCG tax close to the NDCG-only
+profile. k192 does not preserve top-rank well enough, and pairwise `0.05`
+improves Recall@10 but weakens MRR too much.
+
+### Sparse value transform matrix
+
+All rows evaluate the same balanced k256 pair0.1 checkpoint with hard TopK
+export.
+
+| Transform | Recall@10 tax | MRR tax | NDCG@10 tax |
+| --- | ---: | ---: | ---: |
+| `identity` | +0.0039 | -0.0295 | -0.0202 |
+| `sqrt` | +0.0051 | -0.0497 | -0.0302 |
+| `log1p` | +0.0048 | -0.0423 | -0.0287 |
+| `binary` | +0.0053 | -0.0582 | -0.0346 |
+
+Decision:
+
+```text
+value flattening is parked
+```
+
+The activation magnitudes carry useful ranking information. Flattening atom
+values gives a small Recall@10 bump but consistently damages MRR and NDCG.
+
+### Current A2 State
+
+The current strongest sparse-preservation checkpoint is:
+
+```text
+/home/huoju/leask/runs/m80-a2-hard-l8192-k256-kl1-pair01-e50-select-balanced/m80_sparse_sae.best.pt
+```
+
+It is still not a final product model because it uses k256, but it is the
+first A2 result where candidate recall is at or above dense while top-rank tax
+is materially reduced. The next genuine breakthrough should come from either:
+
+- lowering active budget while preserving the balanced k256 quality;
+- adding a calibrated sparse scoring head that does not flatten activation
+  values;
+- moving from this candidate-set sparse-preservation harness to a larger Stage
+  A sparse-preservation surface once the dense checkpoint/data scale improves.

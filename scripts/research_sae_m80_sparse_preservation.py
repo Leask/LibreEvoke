@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -413,13 +414,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--topk-iters', type=int, default=64)
     parser.add_argument('--topk-tau-start', type=float, default=1.0)
     parser.add_argument('--topk-tau-end', type=float, default=0.25)
+    parser.add_argument(
+        '--sparse-value-transform',
+        choices=['identity', 'sqrt', 'log1p', 'binary'],
+        default='identity',
+    )
+    parser.add_argument('--sparse-checkpoint', type=Path)
     parser.add_argument('--pairwise-rank-weight', type=float, default=0.0)
     parser.add_argument('--pairwise-top-k', type=int, default=8)
     parser.add_argument('--pairwise-margin', type=float, default=0.05)
     parser.add_argument('--eval-every-epoch', type=int, default=0)
     parser.add_argument(
         '--selection-metric',
-        choices=['recall_at_10', 'mrr', 'ndcg_at_10'],
+        choices=['recall_at_10', 'mrr', 'ndcg_at_10', 'balanced_gate'],
         default='ndcg_at_10',
     )
     parser.add_argument(
@@ -619,6 +626,22 @@ def top_rank_pairwise_loss(
     return losses.masked_select(valid_pairs).mean()
 
 
+def transform_sparse_values(
+    values: torch.Tensor,
+    *,
+    transform: str,
+) -> torch.Tensor:
+    if transform == 'identity':
+        return values
+    if transform == 'sqrt':
+        return torch.sqrt(values.clamp_min(0.0))
+    if transform == 'log1p':
+        return torch.log1p(values.clamp_min(0.0))
+    if transform == 'binary':
+        return (values > 0.0).to(values.dtype)
+    raise ValueError(f'unknown sparse value transform: {transform}')
+
+
 def copy_state_dict_to_cpu(model: nn.Module) -> dict[str, torch.Tensor]:
     return {
         key: value.detach().cpu().clone()
@@ -631,6 +654,24 @@ def selection_score(
     *,
     metric_name: str,
 ) -> float:
+    if metric_name == 'balanced_gate':
+        tax = metrics.get('sparse_tax', {})
+        recall_tax = float(tax.get('recall_at_10', float('-inf')))
+        mrr_tax = float(tax.get('mrr', float('-inf')))
+        ndcg_tax = float(tax.get('ndcg_at_10', float('-inf')))
+        if not all(math.isfinite(v) for v in [recall_tax, mrr_tax, ndcg_tax]):
+            return float('-inf')
+
+        # This is a model-selection gate, not a training loss. It keeps the
+        # sparse checkpoint from chasing a single metric: NDCG/MRR protect
+        # top-rank order, while Recall@10 protects candidate coverage.
+        recall_floor_penalty = 2.0 * max(0.0, -0.01 - recall_tax)
+        return (
+            2.0 * ndcg_tax
+            + 1.5 * mrr_tax
+            + recall_tax
+            - recall_floor_penalty
+        )
     return float(metrics.get('sparse', {}).get(metric_name, float('-inf')))
 
 
@@ -644,6 +685,7 @@ def sparse_scores(
     tau: float,
     impl: SoftTopKImpl,
     iters: int,
+    value_transform: str,
 ) -> torch.Tensor:
     query_sparse = model.encode(queries, mode=mode, tau=tau, impl=impl, iters=iters)
     flat_docs = docs.reshape(-1, docs.shape[-1])
@@ -652,6 +694,14 @@ def sparse_scores(
         docs.shape[0],
         docs.shape[1],
         -1,
+    )
+    query_sparse = transform_sparse_values(
+        query_sparse,
+        transform=value_transform,
+    )
+    doc_sparse = transform_sparse_values(
+        doc_sparse,
+        transform=value_transform,
     )
     if normalize:
         query_sparse = F.normalize(query_sparse, dim=-1)
@@ -727,6 +777,7 @@ def train_epoch(
                 tau=topk_tau,
                 impl=args.topk_impl,
                 iters=args.topk_iters,
+                value_transform=args.sparse_value_transform,
             )
             kl = masked_kl(
                 student,
@@ -793,6 +844,7 @@ def evaluate(
             tau=args.topk_tau_end,
             impl=args.topk_impl,
             iters=args.topk_iters,
+            value_transform=args.sparse_value_transform,
         )
         dense = dense.masked_fill(~tensors['mask'], -1.0e9)
         sparse = sparse.masked_fill(~tensors['mask'], -1.0e9)
@@ -841,6 +893,8 @@ def render_report(path: Path, payload: dict[str, Any]) -> None:
         f"- `topk_impl`: `{payload['arguments']['topk_impl']}`",
         f"- `topk_tau_start`: `{payload['arguments']['topk_tau_start']}`",
         f"- `topk_tau_end`: `{payload['arguments']['topk_tau_end']}`",
+        f"- `sparse_value_transform`: `{payload['arguments']['sparse_value_transform']}`",
+        f"- `sparse_checkpoint`: `{payload['arguments'].get('sparse_checkpoint')}`",
         f"- `pairwise_rank_weight`: `{payload['arguments']['pairwise_rank_weight']}`",
         f"- `eval_every_epoch`: `{payload['arguments']['eval_every_epoch']}`",
         f"- `selected_epoch`: `{payload.get('selected_epoch', 0)}`",
@@ -938,6 +992,13 @@ def main() -> int:
         latent_dims=args.latent_dims,
         active_dims=args.active_dims,
     ).to(device)
+    if args.sparse_checkpoint is not None:
+        sparse_payload = torch.load(
+            args.sparse_checkpoint,
+            map_location=torch.device(device),
+            weights_only=False,
+        )
+        sae.load_state_dict(sparse_payload['state_dict'])
     optimizer = torch.optim.AdamW(
         sae.parameters(),
         lr=args.learning_rate,

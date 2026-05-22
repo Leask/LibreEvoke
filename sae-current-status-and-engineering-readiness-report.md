@@ -76,16 +76,19 @@ Allowed now:
   that validation selection is now mandatory: the previous 8192/k256 hard-TopK
   last-epoch result had sparse tax about `-0.0182/-0.0563/-0.0376`, while the
   best validation-selected 8192/k256 hard+pairwise point reaches about
-  `-0.0154/-0.0278/-0.0177` for Recall@10/MRR/NDCG@10. This is the strongest
+  `-0.0154/-0.0278/-0.0177` for Recall@10/MRR/NDCG@10. A2.2 then adds a
+  balanced selection gate, which selects a more retrieval-appropriate checkpoint
+  with tax about `+0.0039/-0.0295/-0.0202`. This is the strongest practical
   sparse-preservation evidence so far, but it is not final because k256 is
-  expensive and Recall@10 tax remains non-zero. Soft and straight-through TopK
-  were tested and parked as primary fixes: ST k256 improves candidate coverage
-  but worsens top-rank tax under hard export. A naive independently initialized
+  expensive. Soft and straight-through TopK were tested and parked as primary
+  fixes: ST k256 improves candidate coverage but worsens top-rank tax under
+  hard export. Naive activation-value flattening (`sqrt`, `log1p`, `binary`) is
+  also parked because it damages MRR/NDCG. A naive independently initialized
   query/document asymmetric SAE was also parked because it breaks latent
-  coordinate alignment and worsens sparse tax. The next model step should be a
-  balanced selection objective or calibrated sparse scoring after hard atom
-  export, not more last-epoch scalar sweeps. It is still research; it does not
-  authorize dense-removal product claims.
+  coordinate alignment and worsens sparse tax. The next model step should be
+  lowering the active budget without losing the balanced k256 profile, or a
+  calibrated sparse scoring head that keeps activation magnitudes. It is still
+  research; it does not authorize dense-removal product claims.
 - M31: keep the joint final-ranking result as earlier positive training
   evidence. It confirms that final-ranking supervision plus BM25-preservation
   has signal, but the first pass still fails the no-collapse gate.

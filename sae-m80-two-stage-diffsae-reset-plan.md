@@ -349,9 +349,15 @@ Implementation status:
   coverage more than top-rank quality under hard export. Best-epoch selection
   is positive: `m80-a2-hard-l8192-k256-kl1-pair01-e50-select-ndcg` reaches
   sparse tax about `-0.0154/-0.0278/-0.0177`.
-- The next preferred direction is a balanced selection objective or calibrated
-  sparse scoring after hard atom export. Do not continue last-epoch scalar
-  sweeps.
+- A2.2 adds balanced selection and sparse checkpoint eval. The current strongest
+  practical checkpoint is
+  `m80-a2-hard-l8192-k256-kl1-pair01-e50-select-balanced`, with sparse tax about
+  `+0.0039/-0.0295/-0.0202`. k192 does not preserve top-rank well enough, and
+  simple value transforms (`sqrt`, `log1p`, `binary`) are parked because they
+  flatten useful activation magnitude information.
+- The next preferred direction is lowering active budget without losing the
+  balanced k256 profile, or adding calibrated sparse scoring that keeps atom
+  magnitudes. Do not continue last-epoch scalar sweeps.
 - The detailed A2 report is `sae-m80-a2-sparse-preservation-report.md`.
 
 ### M80-A3: Joint Training Control
