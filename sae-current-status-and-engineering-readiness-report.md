@@ -33,7 +33,8 @@ trained over the full M81 split beats fixed BM25+SAE and BM25+dense on
 validation, holdout, and combined eval. M99 then extends this into a
 candidate-level residual ranker and materially improves validation, holdout,
 combined eval, and the broad-generated family that remained weak after M98.
-This argues for continuing Stage-B ranking/model work before product
+M100 confirms that this gain is robust across seed and residual-capacity
+variants. This argues for continuing Stage-B ranking/model work before product
 engineering.
 
 Allowed now:
@@ -186,6 +187,17 @@ Allowed now:
   `0.3313/0.6632/0.5062`, passing BM25+dense on that family as well. This is a
   Stage-B ranking breakthrough, but it is still candidate-surface ranking and
   does not solve full-corpus candidate generation or native index execution.
+- M100: promote M99's candidate-level residual direction as robust enough to
+  become the current Stage-B mainline. The robustness sweep reruns the ranker
+  with a different seed, lower residual capacity, and no broad-family training
+  upweighting. All variants stay clearly above M98 on combined eval. The best
+  seed123 variant reaches Recall@10/MRR/NDCG@10 `0.4036/0.6901/0.5594`; the
+  no-broad-weight variant reaches `0.4025/0.6940/0.5570`; and the conservative
+  residual reaches `0.3949/0.6796/0.5479`. This confirms the Stage-B signal is
+  not a single-seed artifact. Broad-family upweighting is not required for the
+  core gain. The remaining blocker is engineering the ranker into a fast,
+  batched, exportable runtime scoring path and then validating full-corpus
+  candidate generation.
 - M81: active preparation. M80-A2.3 proved that the focused `36,867` document
   surface is still too narrow, so M81 shifts the immediate work to a larger
   Stage-A surface and dense-vector cache before additional model changes.

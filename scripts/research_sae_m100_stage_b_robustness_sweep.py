@@ -252,10 +252,9 @@ def render_markdown(payload: dict[str, Any], path: Path) -> None:
         '| --- | ---: | ---: | ---: |',
     ])
     for name, metrics in controls.items():
-        row = metrics['eval']
         lines.append(
-            f"| `{name}` | {row['recall_at_10']:.4f} | "
-            f"{row['mrr']:.4f} | {row['ndcg_at_10']:.4f} |"
+            f"| `{name}` | {metrics['recall_at_10']:.4f} | "
+            f"{metrics['mrr']:.4f} | {metrics['ndcg_at_10']:.4f} |"
         )
     lines.extend([
         '',
