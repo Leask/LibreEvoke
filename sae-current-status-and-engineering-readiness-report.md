@@ -116,6 +116,15 @@ Allowed now:
   misses and BEIR-current Recall@10 remains below the source-family gate.
   This parks direct `k512` promotion and moves the active work to M93
   coverage-aware support compression at `k640/k768`.
+- M93: promote coverage-aware support compression. The promoted point is
+  `m93-k768-teacher025` with baseline scoring, initialized from M90 and trained
+  with M90 as a sparse teacher at weight `0.25`. It reduces active support from
+  `k1024` to `k768` and passes the unchanged Stage-A gate with overall
+  Recall@10/MRR/NDCG@10 tax about `-0.00390/-0.01943/-0.01023`. BEIR-current
+  Recall@10 tax is positive at about `+0.00521`, which fixes the dominant M92
+  coverage failure. `k640` remains close but not promoted because it still
+  misses overall Recall@10. M93 is now the best compressed Stage-A checkpoint
+  and should be used as the teacher for the next `k512` compression attempt.
 - M81: active preparation. M80-A2.3 proved that the focused `36,867` document
   surface is still too narrow, so M81 shifts the immediate work to a larger
   Stage-A surface and dense-vector cache before additional model changes.

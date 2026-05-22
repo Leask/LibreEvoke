@@ -2,7 +2,8 @@
 
 Date: 2026-05-22
 
-Status: active.
+Status: closed. `m93-k768-teacher025` passed the Stage-A gate and is promoted
+as the compressed Stage-A checkpoint.
 
 ## Goal
 
@@ -80,9 +81,15 @@ Spark host:
 huoju@100.123.2.95
 ```
 
-Expected output root:
+Output root:
 
 ```text
 /home/huoju/leask/runs/m93-coverage-support-v0
+```
+
+Final result:
+
+```text
+/home/huoju/leask/runs/m93-k768-teacher025
 ```
 
