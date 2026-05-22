@@ -43,12 +43,16 @@ Initial scale:
 | M52 representation queries | 50,000 |
 | BEIR15 supervised docs/queries | all cached rows |
 | M39 supervised docs/queries | all cached rows |
-| M60 supervised docs/queries | all cached rows |
+| M60 supervised docs/queries | 20,000 docs / 300 queries for first stable run |
 | Candidate depth | 128 |
 
-This is intentionally smaller than full M52. The goal is to prove that the
-builder, manifests, cache materialization, and A2 training path are stable
-before scaling to 500k or 1M representation rows.
+This is intentionally smaller than full M52 and full M60. The initial attempt
+to run full M60 (`100k docs x 2k queries`) exposed that the current candidate
+builder still performs expensive dense candidate construction per query. The
+stable first layer therefore caps M60 at `20k/300` while keeping M52 large
+enough to test representation scale. After this completes, the next scaling
+step should either cache dense candidates or vectorize per-source dense scoring
+before uncapping M60.
 
 ## M81-A1: Dense Cache Materialization
 

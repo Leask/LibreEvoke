@@ -103,9 +103,11 @@ Allowed now:
   BEIR15 data. Flora and xiaoni are useful for source control and light
   validation, but they currently lack the full data stack. The first M81 target
   is `/home/huoju/leask/data/psql_bm25s_sae_m81/large-stage-a-v0`, with
-  200k M52 representation docs, 50k M52 queries, full cached BEIR/M39/M60
-  supervised rows, and candidate depth 128. Stage B remains blocked until this
-  larger Stage-A rerun proves stable sparse preservation.
+  200k M52 representation docs, 50k M52 queries, full cached BEIR/M39
+  supervised rows, capped M60 rows (`20k` docs / `300` queries for the first
+  stable run), and candidate depth 128. Full M60 is intentionally deferred
+  until dense candidate construction is cached or vectorized. Stage B remains
+  blocked until this larger Stage-A rerun proves stable sparse preservation.
 - M31: keep the joint final-ranking result as earlier positive training
   evidence. It confirms that final-ranking supervision plus BM25-preservation
   has signal, but the first pass still fails the no-collapse gate.
