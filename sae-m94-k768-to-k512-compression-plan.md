@@ -2,7 +2,8 @@
 
 Date: 2026-05-22
 
-Status: active.
+Status: closed. Direct M94 training did not pass, but the follow-up M96
+checkpoint-interpolation run promoted an `8192/k512` profile.
 
 ## Goal
 
@@ -78,3 +79,26 @@ Teacher checkpoint:
 /home/huoju/leask/runs/m93-k768-teacher025/m80_sparse_sae.best.pt
 ```
 
+## Outcome
+
+M94 direct `k512` compression was close but failed. The best direct point,
+`m94-k512-from768-teacher015/overp002`, reached overall
+Recall@10/MRR/NDCG@10 tax `-0.00597/-0.02031/-0.01139`, but missed the
+overall MRR gate and the large-supervised Recall@10 family gate.
+
+The successful follow-up is recorded in
+`sae-m94-m96-k512-compression-results-report.md`. M96 interpolated the
+`teacher015` and `teacher025` k512 endpoints and promoted
+`interp_alpha_0.35` with baseline scoring:
+
+```text
+Recall@10 tax: -0.00495
+MRR tax:       -0.01855
+NDCG@10 tax:   -0.01058
+```
+
+Promoted checkpoint:
+
+```text
+/home/huoju/leask/runs/m96-k512-checkpoint-interp-v0/checkpoints/interp_alpha_0.35.pt
+```

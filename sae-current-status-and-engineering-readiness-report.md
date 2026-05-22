@@ -18,11 +18,12 @@ ranking path is executable, but also showed that direct from-scratch
 text-to-atoms final-ranking training falls into BM25-preserving fine-tuning.
 M80 is the active model-side reset: return to a two-stage DiffSAE-style
 pipeline, first train a strong dense retrieval student and only then compress
-it to hard sparse atoms. M90 has now closed Stage A at `8192/k1024` with a
-single checkpoint-interpolated sparse encoder. This proves representation
-feasibility, but not product readiness: `k1024` is too expensive for the final
-query-time profile, so the next phase is support compression and atom
-allocation, not SQL/API productization.
+it to hard sparse atoms. M90 closed Stage A at `8192/k1024`, M93 compressed the
+same gate to `8192/k768`, and M96 now closes the Stage-A compression gate at
+`8192/k512` through checkpoint interpolation. This proves representation and
+support-compression feasibility, but not product readiness: the next phase
+still has to validate physical payload cost and Stage-B BM25+SAE ranking
+behavior before SQL/API productization.
 
 Allowed now:
 
@@ -103,8 +104,8 @@ Allowed now:
   `alpha=0.35` with no extra score calibration, producing overall
   Recall@10/MRR/NDCG@10 tax about `-0.00449/-0.01864/-0.00844` and passing
   every source-family Recall/NDCG gate. This closes Stage A at the
-  representation level. It does not authorize product deployment because
-  `k1024` still needs compression.
+  representation level. It is superseded for query-time support cost by the
+  later M96 `k512` checkpoint, but remains the high-support reference.
 - M91-M92: close the first support-compression push negatively but with useful
   direction. M91 added sparse-teacher compression from the promoted M90
   checkpoint. `k384` is too aggressive, while `k512` is close but not closed:
@@ -123,8 +124,17 @@ Allowed now:
   Recall@10/MRR/NDCG@10 tax about `-0.00390/-0.01943/-0.01023`. BEIR-current
   Recall@10 tax is positive at about `+0.00521`, which fixes the dominant M92
   coverage failure. `k640` remains close but not promoted because it still
-  misses overall Recall@10. M93 is now the best compressed Stage-A checkpoint
-  and should be used as the teacher for the next `k512` compression attempt.
+  misses overall Recall@10. M93 is the safe compressed Stage-A fallback and was
+  used as the teacher for the successful follow-up `k512` compression attempt.
+- M94-M96: promote `8192/k512` Stage-A compression. Direct M94 `k512` training
+  from M93 was close but failed overall MRR and the large-supervised Recall@10
+  family gate. M95 family-balanced repair worsened aggregate recall and is
+  parked. M96 interpolated the two compatible M94 k512 endpoints and promoted
+  `interp_alpha_0.35` with baseline scoring. The promoted point has overall
+  Recall@10/MRR/NDCG@10 tax about `-0.00495/-0.01855/-0.01058`, with
+  family Recall@10 tax about `-0.00025/-0.00590/+0.00000` for BEIR current,
+  broad generated, and large supervised surfaces. This is now the canonical
+  Stage-A compressed checkpoint, while M93 remains the fallback.
 - M81: active preparation. M80-A2.3 proved that the focused `36,867` document
   surface is still too narrow, so M81 shifts the immediate work to a larger
   Stage-A surface and dense-vector cache before additional model changes.
@@ -135,10 +145,10 @@ Allowed now:
   200k M52 representation docs, 50k M52 queries, full cached BEIR/M39
   supervised rows, capped M60 rows (`20k` docs / `300` queries for the first
   stable run), and candidate depth 128. Full M60 is intentionally deferred
-  until dense candidate construction is cached or vectorized. M90 has now
-  proven stable Stage-A preservation on this larger surface at `k1024`; Stage B
-  should still wait for support compression because the passing profile is
-  representation evidence, not a deployable query-time budget.
+  until dense candidate construction is cached or vectorized. M90 proved stable
+  Stage-A preservation on this larger surface at `k1024`; M96 now compresses
+  that route to `k512`. Stage B should use M96 as the default compressed
+  checkpoint, but still needs separate ranking and physical payload validation.
 - M31: keep the joint final-ranking result as earlier positive training
   evidence. It confirms that final-ranking supervision plus BM25-preservation
   has signal, but the first pass still fails the no-collapse gate.

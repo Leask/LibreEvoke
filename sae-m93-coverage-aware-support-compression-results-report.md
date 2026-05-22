@@ -2,8 +2,9 @@
 
 Date: 2026-05-22
 
-Status: promoted for compressed Stage A. M93 finds the first lower-support
-profile that passes the same Stage-A gate as M90.
+Status: promoted as the safe compressed Stage-A fallback. M93 finds the first
+lower-support profile that passes the same Stage-A gate as M90, and it was
+later used as the teacher for the M96 `k512` promotion.
 
 ## Decision
 
@@ -108,7 +109,7 @@ M93 confirms the core diagnosis from M91-M92:
 - `k640` is near the boundary but still misses overall recall;
 - `k768` is enough to preserve coverage and ranking under the current gate.
 
-This gives a new compressed Stage-A checkpoint that is 25% lower active support
-than M90. The next useful step is to treat M93 `k768` as the teacher for a
-second compression stage toward `k512`, rather than returning to M90 directly.
-
+This gives a compressed Stage-A checkpoint that is 25% lower active support
+than M90. The follow-up M94-M96 run confirmed the intended use: M93 `k768`
+served as the teacher for a second compression stage, and M96 promoted the
+current `k512` checkpoint through interpolation.
