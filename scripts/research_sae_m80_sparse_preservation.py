@@ -403,6 +403,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--learning-rate', type=float, default=1.0e-3)
     parser.add_argument('--weight-decay', type=float, default=1.0e-5)
     parser.add_argument('--candidate-kl-weight', type=float, default=0.20)
+    parser.add_argument('--label-ce-weight', type=float, default=0.0)
+    parser.add_argument('--label-ce-temperature', type=float, default=0.05)
     parser.add_argument('--reconstruction-weight', type=float, default=1.0)
     parser.add_argument('--activation-l1-weight', type=float, default=1.0e-4)
     parser.add_argument('--student-temperature', type=float, default=0.05)
@@ -693,6 +695,28 @@ def masked_kl(
     )
     teacher = F.softmax(teacher_logits, dim=-1).masked_fill(~mask, 0.0)
     return F.kl_div(F.log_softmax(logits, dim=-1), teacher, reduction='batchmean')
+
+
+def multi_positive_ce(
+    scores: torch.Tensor,
+    labels: torch.Tensor,
+    mask: torch.Tensor,
+    *,
+    temperature: float,
+) -> torch.Tensor:
+    logits = scores / max(float(temperature), 1.0e-6)
+    logits = logits.masked_fill(~mask, torch.finfo(logits.dtype).min)
+    positives = (labels > 0.0) & mask
+    if not bool(positives.any()):
+        return torch.zeros((), dtype=scores.dtype, device=scores.device)
+    positive_logits = logits.masked_fill(
+        ~positives,
+        torch.finfo(logits.dtype).min,
+    )
+    return -(
+        torch.logsumexp(positive_logits, dim=-1)
+        - torch.logsumexp(logits, dim=-1)
+    ).mean()
 
 
 def topk_tau_for_epoch(args: argparse.Namespace, epoch_index: int) -> float:
@@ -999,6 +1023,7 @@ def train_epoch(
         l1 = torch.mean(torch.abs(sparse))
         loss = args.reconstruction_weight * recon + args.activation_l1_weight * l1
         kl = torch.zeros((), dtype=torch.float32, device=device)
+        label_ce = torch.zeros((), dtype=torch.float32, device=device)
         rank_loss = torch.zeros((), dtype=torch.float32, device=device)
         if candidate_batches:
             rows = candidate_batches[step % len(candidate_batches)]
@@ -1032,6 +1057,17 @@ def train_epoch(
                 teacher_temperature=args.teacher_temperature,
             )
             loss = loss + args.candidate_kl_weight * kl
+            if args.label_ce_weight > 0.0:
+                # This is deliberately optional. KL preserves dense-teacher
+                # shape, while a small CE term protects human-positive docs
+                # from falling below the top ranks when dense scores are close.
+                label_ce = multi_positive_ce(
+                    student,
+                    tensors['labels'],
+                    tensors['mask'],
+                    temperature=args.label_ce_temperature,
+                )
+                loss = loss + args.label_ce_weight * label_ce
             if args.pairwise_rank_weight > 0.0:
                 rank_loss = top_rank_pairwise_loss(
                     student,
@@ -1047,6 +1083,7 @@ def train_epoch(
         losses['reconstruction'].append(float(recon.detach().cpu()))
         losses['activation_l1'].append(float(l1.detach().cpu()))
         losses['candidate_kl'].append(float(kl.detach().cpu()))
+        losses['label_ce'].append(float(label_ce.detach().cpu()))
         losses['pairwise_rank'].append(float(rank_loss.detach().cpu()))
     return {
         key: sum(values) / max(1, len(values))
@@ -1149,6 +1186,7 @@ def render_report(path: Path, payload: dict[str, Any]) -> None:
         f"- `score_doc_mass_weight`: `{payload['arguments']['score_doc_mass_weight']}`",
         f"- `sparse_checkpoint`: `{payload['arguments'].get('sparse_checkpoint')}`",
         f"- `pairwise_rank_weight`: `{payload['arguments']['pairwise_rank_weight']}`",
+        f"- `label_ce_weight`: `{payload['arguments']['label_ce_weight']}`",
         f"- `eval_every_epoch`: `{payload['arguments']['eval_every_epoch']}`",
         f"- `selected_epoch`: `{payload.get('selected_epoch', 0)}`",
         f"- `selection_metric`: `{payload.get('selection_metric')}`",
