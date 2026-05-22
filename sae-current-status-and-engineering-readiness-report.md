@@ -96,6 +96,16 @@ Allowed now:
   retrieval-aware atom allocation, active-budget-aware support learning, and a
   larger Stage-A surface. It is still research; it does not authorize
   dense-removal product claims.
+- M81: active preparation. M80-A2.3 proved that the focused `36,867` document
+  surface is still too narrow, so M81 shifts the immediate work to a larger
+  Stage-A surface and dense-vector cache before additional model changes.
+  Spark is the primary data/training host because it has M52, M39, M60, and
+  BEIR15 data. Flora and xiaoni are useful for source control and light
+  validation, but they currently lack the full data stack. The first M81 target
+  is `/home/huoju/leask/data/psql_bm25s_sae_m81/large-stage-a-v0`, with
+  200k M52 representation docs, 50k M52 queries, full cached BEIR/M39/M60
+  supervised rows, and candidate depth 128. Stage B remains blocked until this
+  larger Stage-A rerun proves stable sparse preservation.
 - M31: keep the joint final-ranking result as earlier positive training
   evidence. It confirms that final-ranking supervision plus BM25-preservation
   has signal, but the first pass still fails the no-collapse gate.
