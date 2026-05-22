@@ -9,6 +9,12 @@ from typing import Any
 
 import torch
 
+from research_sae_aim import (
+    add_aim_args,
+    close_aim_run,
+    make_aim_run,
+    track_aim_metrics,
+)
 from research_sae_m80_sparse_preservation import (
     SparsePreservationSAE,
     evaluate,
@@ -48,6 +54,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--split', default='eval', choices=['eval', 'all'])
     parser.add_argument('--config', action='append', default=[])
     parser.add_argument('--device', default='auto')
+    add_aim_args(parser)
     return parser.parse_args()
 
 
@@ -108,6 +115,24 @@ def json_safe(value: Any) -> Any:
     return value
 
 
+def aim_row_metrics(row: dict[str, Any]) -> dict[str, float]:
+    out = {
+        'gate/passed': 1.0 if row.get('passed') else 0.0,
+        'gate/failures': float(len(row.get('failures', []))),
+    }
+    for key, value in row.get('weights', {}).items():
+        if isinstance(value, (int, float)):
+            out[f'weight/{key}'] = float(value)
+    for key, value in row.get('overall_tax', {}).items():
+        if isinstance(value, (int, float)):
+            out[f'overall_tax/{key}'] = float(value)
+    for family, values in row.get('by_family_tax', {}).items():
+        for key, value in values.items():
+            if isinstance(value, (int, float)):
+                out[f'family/{family}/tax/{key}'] = float(value)
+    return out
+
+
 def main() -> int:
     args = parse_args()
     ensure_dir(args.output_dir)
@@ -149,8 +174,18 @@ def main() -> int:
     model.eval()
 
     configs = [parse_config(value) for value in (args.config or DEFAULT_CONFIGS)]
+    aim_run = make_aim_run(
+        args=args,
+        run_kind='m80_sparse_calibration',
+        hparams={
+            'arguments': json_safe(vars(args)),
+            'rows': len(rows),
+            'configs': configs,
+            'sparse_checkpoint': str(args.sparse_checkpoint),
+        },
+    )
     results = []
-    for config in configs:
+    for step, config in enumerate(configs, start=1):
         eval_args = argparse.Namespace(**checkpoint_args)
         eval_args.candidate_batch_rows = args.candidate_batch_rows
         eval_args.score_raw_dot_weight = float(config['raw_dot_weight'])
@@ -183,6 +218,12 @@ def main() -> int:
             'by_family_tax': family_tax(metrics),
         }
         results.append(row)
+        track_aim_metrics(
+            aim_run,
+            aim_row_metrics(row),
+            step=step,
+            context={'phase': 'calibration', 'config': str(config['name'])},
+        )
         print(json.dumps(row, sort_keys=True), flush=True)
 
     payload = {
@@ -192,6 +233,12 @@ def main() -> int:
         'results': results,
     }
     write_json(args.output_dir / 'metrics.json', payload)
+    if aim_run is not None:
+        aim_run['output_dir'] = str(args.output_dir)
+        aim_run['passed_configs'] = [
+            row['name'] for row in results if row.get('passed')
+        ]
+    close_aim_run(aim_run)
     return 0
 
 

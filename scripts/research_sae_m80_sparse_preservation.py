@@ -17,6 +17,12 @@ from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, TensorDataset
 
+from research_sae_aim import (
+    add_aim_args,
+    close_aim_run,
+    make_aim_run,
+    track_aim_metrics,
+)
 from research_sae_common import ensure_dir, write_json
 from research_sae_m80_trainable_dense_student import (
     CandidateExample,
@@ -468,6 +474,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--seed', type=int, default=80)
     parser.add_argument('--device', default='auto')
     parser.add_argument('--save-checkpoint', action=argparse.BooleanOptionalAction, default=True)
+    add_aim_args(parser)
     return parser.parse_args()
 
 
@@ -806,6 +813,38 @@ def copy_state_dict_to_cpu(model: nn.Module) -> dict[str, torch.Tensor]:
         key: value.detach().cpu().clone()
         for key, value in model.state_dict().items()
     }
+
+
+def aim_eval_metrics(
+    metrics: dict[str, Any],
+    *,
+    prefix: str,
+) -> dict[str, float]:
+    out: dict[str, float] = {}
+    for group in ['dense', 'sparse', 'sparse_tax']:
+        for key, value in metrics.get(group, {}).items():
+            if isinstance(value, (int, float)):
+                out[f'{prefix}/{group}/{key}'] = float(value)
+    for family, family_metrics in metrics.get('by_family', {}).items():
+        for group in ['dense', 'sparse']:
+            for key, value in family_metrics.get(group, {}).items():
+                if isinstance(value, (int, float)):
+                    out[f'{prefix}/family/{family}/{group}/{key}'] = (
+                        float(value)
+                    )
+        dense = family_metrics.get('dense', {})
+        sparse = family_metrics.get('sparse', {})
+        for key in sorted(set(dense) | set(sparse)):
+            dense_value = dense.get(key)
+            sparse_value = sparse.get(key)
+            if isinstance(dense_value, (int, float)) and isinstance(
+                sparse_value,
+                (int, float),
+            ):
+                out[f'{prefix}/family/{family}/tax/{key}'] = (
+                    float(sparse_value) - float(dense_value)
+                )
+    return out
 
 
 def selection_score(
@@ -1351,6 +1390,20 @@ def main() -> int:
         lr=args.learning_rate,
         weight_decay=args.weight_decay,
     )
+    aim_run = make_aim_run(
+        args=args,
+        run_kind='m80_sparse_preservation',
+        hparams={
+            'arguments': {
+                key: clean_argument_value(value)
+                for key, value in vars(args).items()
+            },
+            'train_rows': len(train_rows),
+            'eval_rows': len(eval_rows),
+            'text_records': len(text_vectors),
+            'input_dim': int(matrix.shape[-1]),
+        },
+    )
     history = []
     best_state: dict[str, torch.Tensor] | None = None
     best_epoch = 0
@@ -1409,6 +1462,24 @@ def main() -> int:
                 if args.select_best_eval:
                     best_state = copy_state_dict_to_cpu(sae)
         history.append(metrics)
+        track_aim_metrics(
+            aim_run,
+            metrics,
+            step=epoch + 1,
+            context={'phase': 'train'},
+        )
+        if args.eval_every_epoch > 0:
+            eval_metrics_for_aim = {
+                key: value
+                for key, value in metrics.items()
+                if key.startswith('eval_sparse_')
+            }
+            track_aim_metrics(
+                aim_run,
+                eval_metrics_for_aim,
+                step=epoch + 1,
+                context={'phase': 'eval_summary'},
+            )
         print(json.dumps(metrics, sort_keys=True), flush=True)
 
     if args.select_best_eval and best_state is not None:
@@ -1450,6 +1521,18 @@ def main() -> int:
     }
     if best_eval_metrics is not None:
         payload['best_eval_metrics'] = best_eval_metrics
+    if aim_run is not None:
+        aim_run['selected_epoch'] = payload['selected_epoch']
+        aim_run['selection_metric'] = payload['selection_metric']
+        aim_run['selection_score'] = payload['selection_score']
+        aim_run['eval_selection_score'] = payload['eval_selection_score']
+        aim_run['output_dir'] = str(args.output_dir)
+    track_aim_metrics(
+        aim_run,
+        aim_eval_metrics(eval_metrics, prefix='final_eval'),
+        step=max(1, args.epochs),
+        context={'phase': 'final_eval'},
+    )
     write_json(args.output_dir / 'metrics.json', payload)
     if args.save_checkpoint:
         torch.save(
@@ -1475,6 +1558,7 @@ def main() -> int:
     render_report(args.output_dir / 'summary.md', payload)
     print(f'wrote M80-A2 sparse preservation -> {args.output_dir}')
     print(json.dumps(eval_metrics, indent=2, sort_keys=True))
+    close_aim_run(aim_run)
     return 0
 
 
