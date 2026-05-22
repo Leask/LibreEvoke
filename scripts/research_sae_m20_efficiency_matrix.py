@@ -20,6 +20,7 @@ from research_sae_bm25_sae_matrix_report import (
 from research_sae_common import (
     load_embedding_records,
     load_latent_records,
+    read_jsonl,
     write_json,
 )
 from research_sae_milestone2_deep_fusion import build_base_atom_rows
@@ -76,6 +77,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--head-sizes', default='16')
     parser.add_argument('--doc-row-budgets', default='128')
     parser.add_argument('--max-queries', type=int, default=0)
+    parser.add_argument(
+        '--candidate-subset-queries',
+        type=int,
+        default=0,
+        help=(
+            'Restrict documents and queries to the first N candidate rows '
+            'from candidate_rows.jsonl. This keeps large materialized M97 '
+            'roots usable for read-only smoke checks while preserving the '
+            'same candidate-doc surface for those queries.'
+        ),
+    )
     parser.add_argument('--strategies', default='scan')
     parser.add_argument('--skip-c-reader', action='store_true')
     return parser.parse_args()
@@ -135,6 +147,33 @@ def limit_bundle_queries(bundle: DatasetBundle, max_queries: int) -> DatasetBund
     )
 
 
+def candidate_subset_ids(
+    dataset_dir: Path,
+    *,
+    max_queries: int,
+) -> tuple[set[str], set[str]]:
+    if max_queries <= 0:
+        return set(), set()
+    path = dataset_dir / 'candidate_rows.jsonl'
+    if not path.exists():
+        raise FileNotFoundError(
+            f'candidate subset requested but {path} does not exist'
+        )
+    doc_ids: set[str] = set()
+    query_ids: set[str] = set()
+    for row in read_jsonl(path):
+        query_id = row.get('query_id')
+        if query_id is None:
+            continue
+        query_ids.add(str(query_id))
+        doc_ids.update(str(value) for value in row.get('candidate_doc_ids') or [])
+        if len(query_ids) >= max_queries:
+            break
+    if not query_ids or not doc_ids:
+        raise ValueError(f'no candidate subset rows selected from {path}')
+    return doc_ids, query_ids
+
+
 def load_efficiency_bundle(dataset: str, args: argparse.Namespace) -> DatasetBundle:
     dataset_dir = args.data_root / dataset
     run_dir = dataset_dir / args.run_name
@@ -153,12 +192,44 @@ def load_efficiency_bundle(dataset: str, args: argparse.Namespace) -> DatasetBun
                 f'missing M20 efficiency artifact for {dataset}: {path}'
             )
 
+    subset_doc_ids, subset_query_ids = candidate_subset_ids(
+        dataset_dir,
+        max_queries=args.candidate_subset_queries,
+    )
     documents = load_embedding_records(documents_path)
     queries = load_embedding_records(queries_path)
     doc_latents = load_latent_records(doc_latents_path)
     query_latents = load_latent_records(query_latents_path)
+    if subset_doc_ids:
+        documents = [
+            record for record in documents
+            if record.record_id in subset_doc_ids
+        ]
+        doc_latents = [
+            latent for latent in doc_latents
+            if latent.record_id in subset_doc_ids
+        ]
+    if subset_query_ids:
+        queries = [
+            record for record in queries
+            if record.record_id in subset_query_ids
+        ]
+        query_latents = [
+            latent for latent in query_latents
+            if latent.record_id in subset_query_ids
+        ]
     qrels_path = dataset_dir / 'quality_qrels.json'
     quality_qrels = load_quality_qrels(qrels_path) if qrels_path.exists() else {}
+    if subset_query_ids:
+        quality_qrels = {
+            query_id: {
+                doc_id: score
+                for doc_id, score in qrels.items()
+                if not subset_doc_ids or doc_id in subset_doc_ids
+            }
+            for query_id, qrels in quality_qrels.items()
+            if query_id in subset_query_ids
+        }
     bm25_postings, bm25_stats = build_bm25_postings_for_mode(
         documents,
         mode=args.bm25_mode,

@@ -21,9 +21,13 @@ pipeline, first train a strong dense retrieval student and only then compress
 it to hard sparse atoms. M90 closed Stage A at `8192/k1024`, M93 compressed the
 same gate to `8192/k768`, and M96 now closes the Stage-A compression gate at
 `8192/k512` through checkpoint interpolation. This proves representation and
-support-compression feasibility, but not product readiness: the next phase
-still has to validate physical payload cost and Stage-B BM25+SAE ranking
-behavior before SQL/API productization.
+support-compression feasibility. M97 then validates `m96_k512` as the default
+compressed checkpoint for the next read-only engine evaluation: candidate-surface
+BM25+SAE ranking stays effectively tied with the M93 fallback while estimated
+payload/doc-pair cost drops. It also exposes the next blocker: naive full-union
+query execution opens the whole eval document set, and the current full-root M20
+Python payload builder needs streaming/postings-driven work before SQL/API
+productization.
 
 Allowed now:
 
@@ -135,6 +139,19 @@ Allowed now:
   family Recall@10 tax about `-0.00025/-0.00590/+0.00000` for BEIR current,
   broad generated, and large supervised surfaces. This is now the canonical
   Stage-A compressed checkpoint, while M93 remains the fallback.
+- M97: promote `m96_k512` for read-only engine evaluation, but not for product
+  claims. On the M81 eval candidate surface (`886` rows, `30059` docs, `886`
+  queries), `m96_k512_bm25_sae_w1` reaches Recall@10/MRR/NDCG@10
+  `0.3500/0.6592/0.5098`, effectively tied with `m93_k768_bm25_sae_w1`
+  (`0.3509/0.6575/0.5092`) and clearly above BM25 (`0.3178/0.5960/0.4505`).
+  The `w2` point reaches `0.3560/0.6669/0.5180`. Estimated payload cost drops
+  to `145.4MB` and `15.39M` SAE doc-pairs, versus M93's `204.1MB` and
+  `23.09M` SAE doc-pairs. The negative finding is equally important: naive
+  full query-atom union touches all `30059` docs on average, so the next engine
+  task is fanout-aware candidate control and streaming/postings-driven M20
+  full-root payload build. The M20 subset smoke over `1149` docs and `20`
+  queries passes Python/C exact parity with C mean latency about `0.8045ms`,
+  but this is only a path smoke, not a full-root readiness result.
 - M81: active preparation. M80-A2.3 proved that the focused `36,867` document
   surface is still too narrow, so M81 shifts the immediate work to a larger
   Stage-A surface and dense-vector cache before additional model changes.

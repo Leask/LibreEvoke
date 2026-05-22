@@ -88,6 +88,7 @@ def compile_reader(*, repo_root: Path, output_path: Path) -> None:
         [
             'cc',
             '-std=c11',
+            '-D_POSIX_C_SOURCE=200809L',
             '-O2',
             '-Wall',
             '-Wextra',
