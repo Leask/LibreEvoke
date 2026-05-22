@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import random
 import time
 from collections import defaultdict
 from pathlib import Path
@@ -386,6 +387,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--epochs', type=int, default=5)
     parser.add_argument('--batch-size', type=int, default=256)
     parser.add_argument('--candidate-batch-rows', type=int, default=8)
+    parser.add_argument(
+        '--candidate-sampling',
+        choices=[
+            'sequential',
+            'shuffle',
+            'family_balanced',
+            'dataset_balanced',
+        ],
+        default='sequential',
+    )
     parser.add_argument('--max-text-records', type=int, default=0)
     parser.add_argument('--max-train-rows', type=int, default=0)
     parser.add_argument('--max-eval-rows', type=int, default=0)
@@ -434,6 +445,7 @@ def parse_args() -> argparse.Namespace:
             'ndcg_at_10',
             'balanced_gate',
             'budget_balanced_gate',
+            'stage_a_closure_gate',
         ],
         default='ndcg_at_10',
     )
@@ -757,6 +769,43 @@ def selection_score(
     budget_reference: float,
     budget_penalty: float,
 ) -> float:
+    if metric_name == 'stage_a_closure_gate':
+        tax = metrics.get('sparse_tax', {})
+        recall_tax = float(tax.get('recall_at_10', float('-inf')))
+        mrr_tax = float(tax.get('mrr', float('-inf')))
+        ndcg_tax = float(tax.get('ndcg_at_10', float('-inf')))
+        if not all(math.isfinite(v) for v in [recall_tax, mrr_tax, ndcg_tax]):
+            return float('-inf')
+
+        # M83 selection targets Stage-A closure. M82 showed that optimizing the
+        # overall gate can move tax between BEIR15 and broad/generated rows.
+        # This gate still rewards global sparse preservation, but heavily
+        # penalizes any family whose MRR/NDCG collapses below the closure band.
+        score = 2.0 * ndcg_tax + 1.5 * mrr_tax + recall_tax
+        score -= 3.0 * max(0.0, -0.020 - mrr_tax)
+        score -= 2.0 * max(0.0, -0.010 - recall_tax)
+        score -= 2.0 * max(0.0, -0.018 - ndcg_tax)
+
+        for family_metrics in metrics.get('by_family', {}).values():
+            dense = family_metrics.get('dense', {})
+            sparse = family_metrics.get('sparse', {})
+            family_recall = (
+                float(sparse.get('recall_at_10', 0.0))
+                - float(dense.get('recall_at_10', 0.0))
+            )
+            family_mrr = (
+                float(sparse.get('mrr', 0.0)) - float(dense.get('mrr', 0.0))
+            )
+            family_ndcg = (
+                float(sparse.get('ndcg_at_10', 0.0))
+                - float(dense.get('ndcg_at_10', 0.0))
+            )
+            score += 0.40 * family_ndcg + 0.25 * family_mrr
+            score -= 2.0 * max(0.0, -0.020 - family_ndcg)
+            score -= 1.5 * max(0.0, -0.025 - family_mrr)
+            score -= 1.0 * max(0.0, -0.010 - family_recall)
+        return score
+
     if metric_name in {'balanced_gate', 'budget_balanced_gate'}:
         tax = metrics.get('sparse_tax', {})
         recall_tax = float(tax.get('recall_at_10', float('-inf')))
@@ -780,6 +829,57 @@ def selection_score(
             score -= float(budget_penalty) * (float(active_dims) / reference)
         return score
     return float(metrics.get('sparse', {}).get(metric_name, float('-inf')))
+
+
+def candidate_dataset_key(row: CandidateExample) -> str:
+    parts = row.query_id.split(':')
+    if len(parts) >= 2:
+        return ':'.join(parts[:2])
+    return row.source_family
+
+
+def make_candidate_batches(
+    rows: Sequence[CandidateExample],
+    *,
+    batch_size: int,
+    sampling: str,
+    seed: int,
+    epoch_index: int,
+) -> list[list[CandidateExample]]:
+    if not rows:
+        return []
+    rng = random.Random(int(seed) + 7919 * int(epoch_index))
+    if sampling == 'sequential':
+        return batches(rows, batch_size=batch_size)
+    if sampling == 'shuffle':
+        shuffled = list(rows)
+        rng.shuffle(shuffled)
+        return batches(shuffled, batch_size=batch_size)
+
+    groups: dict[str, list[CandidateExample]] = defaultdict(list)
+    for row in rows:
+        if sampling == 'family_balanced':
+            key = row.source_family
+        elif sampling == 'dataset_balanced':
+            key = candidate_dataset_key(row)
+        else:
+            raise ValueError(f'unknown candidate sampling: {sampling}')
+        groups[key].append(row)
+    for group_rows in groups.values():
+        rng.shuffle(group_rows)
+
+    # Oversample smaller groups so each epoch sees comparable candidate
+    # pressure per family/dataset. This is intentionally train-only; eval rows
+    # remain unchanged and weighted by the real surface distribution.
+    target = max(len(group_rows) for group_rows in groups.values())
+    expanded: list[CandidateExample] = []
+    for offset in range(target):
+        keys = list(sorted(groups))
+        rng.shuffle(keys)
+        for key in keys:
+            group_rows = groups[key]
+            expanded.append(group_rows[offset % len(group_rows)])
+    return batches(expanded, batch_size=batch_size)
 
 
 def sparse_scores(
@@ -865,12 +965,16 @@ def train_epoch(
     args: argparse.Namespace,
     device: torch.device,
     topk_tau: float,
+    epoch_index: int,
 ) -> dict[str, float]:
     model.train()
     text_iter = iter(text_loader)
-    candidate_batches = batches(
+    candidate_batches = make_candidate_batches(
         candidate_rows,
         batch_size=args.candidate_batch_rows,
+        sampling=args.candidate_sampling,
+        seed=args.seed,
+        epoch_index=epoch_index,
     )
     if not candidate_batches:
         candidate_batches = []
@@ -1190,6 +1294,7 @@ def main() -> int:
             args=args,
             device=device,
             topk_tau=topk_tau,
+            epoch_index=epoch,
         )
         metrics['epoch'] = epoch + 1
         metrics['topk_tau'] = topk_tau
