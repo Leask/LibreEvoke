@@ -1,7 +1,7 @@
 # SAE Current Status And Engineering Readiness Report
 
 Date: 2026-05-13
-Last updated: 2026-05-21
+Last updated: 2026-05-22
 
 ## Executive Decision
 
@@ -18,10 +18,11 @@ ranking path is executable, but also showed that direct from-scratch
 text-to-atoms final-ranking training falls into BM25-preserving fine-tuning.
 M80 is the active model-side reset: return to a two-stage DiffSAE-style
 pipeline, first train a strong dense retrieval student and only then compress
-it to hard sparse atoms. The first M80-A corpus should be neutral and mixed
-using the existing M52/M39/BEIR-style data surface, not a single policy-state
-corpus. The next phase is still model-side blocker research, not SQL/API
-productization.
+it to hard sparse atoms. M90 has now closed Stage A at `8192/k1024` with a
+single checkpoint-interpolated sparse encoder. This proves representation
+feasibility, but not product readiness: `k1024` is too expensive for the final
+query-time profile, so the next phase is support compression and atom
+allocation, not SQL/API productization.
 
 Allowed now:
 
@@ -96,6 +97,14 @@ Allowed now:
   retrieval-aware atom allocation, active-budget-aware support learning, and a
   larger Stage-A surface. It is still research; it does not authorize
   dense-removal product claims.
+- M90: promote Stage-A closure evidence. The promoted profile is a single
+  interpolated `8192/k1024` sparse encoder between the recall-selected M89
+  checkpoint and the MRR-selected M88 checkpoint. The clean canonical point is
+  `alpha=0.35` with no extra score calibration, producing overall
+  Recall@10/MRR/NDCG@10 tax about `-0.00449/-0.01864/-0.00844` and passing
+  every source-family Recall/NDCG gate. This closes Stage A at the
+  representation level. It does not authorize product deployment because
+  `k1024` still needs compression.
 - M81: active preparation. M80-A2.3 proved that the focused `36,867` document
   surface is still too narrow, so M81 shifts the immediate work to a larger
   Stage-A surface and dense-vector cache before additional model changes.
@@ -106,8 +115,10 @@ Allowed now:
   200k M52 representation docs, 50k M52 queries, full cached BEIR/M39
   supervised rows, capped M60 rows (`20k` docs / `300` queries for the first
   stable run), and candidate depth 128. Full M60 is intentionally deferred
-  until dense candidate construction is cached or vectorized. Stage B remains
-  blocked until this larger Stage-A rerun proves stable sparse preservation.
+  until dense candidate construction is cached or vectorized. M90 has now
+  proven stable Stage-A preservation on this larger surface at `k1024`; Stage B
+  should still wait for support compression because the passing profile is
+  representation evidence, not a deployable query-time budget.
 - M31: keep the joint final-ranking result as earlier positive training
   evidence. It confirms that final-ranking supervision plus BM25-preservation
   has signal, but the first pass still fails the no-collapse gate.

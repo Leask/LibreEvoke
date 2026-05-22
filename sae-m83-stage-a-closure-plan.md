@@ -1,9 +1,9 @@
 # SAE M83 Stage-A Closure Plan
 
-Status: active. M82 proved that ranking pressure can repair the BEIR15 sparse
-tax, but it moved some loss into broad/generated and overall MRR. M83 therefore
-targets Stage-A closure with balanced training pressure and collapse-aware
-checkpoint selection.
+Status: closed by M90. M82 proved that ranking pressure can repair the BEIR15
+sparse tax, but it moved some loss into broad/generated and overall MRR. M83
+therefore targets Stage-A closure with balanced training pressure and
+collapse-aware checkpoint selection.
 
 ## M82 Finding
 
@@ -63,3 +63,12 @@ Stage A is considered closed for the current k256 profile if a run reaches:
 If this passes, Stage A can move to a lower-k Pareto curve and then Stage B. If
 it fails, the next step is not more scalar loss tuning; it is changing the SAE
 representation or adding an explicit qrel-positive soft top-k loss.
+
+## Closure Update
+
+M83-M86 did not close the gate. M87 raised active support to `k1024` and nearly
+closed it, M88/M89 isolated rank-favorable and recall-favorable checkpoints,
+and M90 closed Stage A by interpolating those two checkpoints into a single
+encoder. The promoted M90 `alpha=0.35` baseline-scored point reaches overall
+Recall@10/MRR/NDCG@10 tax of `-0.00449/-0.01864/-0.00844`, passing the full
+overall and source-family gate.
