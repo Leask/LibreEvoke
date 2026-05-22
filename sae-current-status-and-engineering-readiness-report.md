@@ -105,6 +105,17 @@ Allowed now:
   every source-family Recall/NDCG gate. This closes Stage A at the
   representation level. It does not authorize product deployment because
   `k1024` still needs compression.
+- M91-M92: close the first support-compression push negatively but with useful
+  direction. M91 added sparse-teacher compression from the promoted M90
+  checkpoint. `k384` is too aggressive, while `k512` is close but not closed:
+  the best clean `k512/teacher025` run has sparse tax about
+  `-0.0066/-0.0210/-0.0152`. Stronger teacher pressure improves MRR/NDCG but
+  loses too much recall. M92 then interpolated the best `k512` checkpoint back
+  toward M90; the best point, `alpha=0.25/rawp005`, reaches about
+  `-0.00565/-0.02136/-0.01314`, so aggregate Recall/NDCG pass but MRR still
+  misses and BEIR-current Recall@10 remains below the source-family gate.
+  This parks direct `k512` promotion and moves the active work to M93
+  coverage-aware support compression at `k640/k768`.
 - M81: active preparation. M80-A2.3 proved that the focused `36,867` document
   surface is still too narrow, so M81 shifts the immediate work to a larger
   Stage-A surface and dense-vector cache before additional model changes.
