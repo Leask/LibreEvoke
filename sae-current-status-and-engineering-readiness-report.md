@@ -34,8 +34,10 @@ validation, holdout, and combined eval. M99 then extends this into a
 candidate-level residual ranker and materially improves validation, holdout,
 combined eval, and the broad-generated family that remained weak after M98.
 M100 confirms that this gain is robust across seed and residual-capacity
-variants. This argues for continuing Stage-B ranking/model work before product
-engineering.
+variants. M101 closes the immediate row-loop engineering bottleneck by porting
+the ranker into a batched/exportable path with strict top-k parity. This argues
+for continuing Stage-B runtime integration and fanout-aware candidate
+generation before broader product engineering.
 
 Allowed now:
 
@@ -198,6 +200,17 @@ Allowed now:
   core gain. The remaining blocker is engineering the ranker into a fast,
   batched, exportable runtime scoring path and then validating full-corpus
   candidate generation.
+- M101: promote the batched/exportable Stage-B ranker path. M101 ports the
+  M99/M100 ranker from row-level Python loops to padded tensor training and
+  scoring while preserving the same BM25/SAE-only runtime feature contract.
+  The full 220-epoch Spark CUDA run finishes in `6.00s`; best epoch is `180`.
+  On combined eval, M101 reaches Recall@10/MRR/NDCG@10
+  `0.4036/0.6930/0.5602`, matching the M100 quality envelope and staying well
+  above M98. Holdout reaches `0.4259/0.6927/0.5733`. Export parity is strict:
+  row-loop vs batched/exported scoring has max absolute score delta
+  `0.00000191` and `0` top-10 mismatches over `4806` rows. This closes the
+  Stage-B row-loop bottleneck. It still does not solve full-corpus candidate
+  generation or native SQL/API productization.
 - M81: active preparation. M80-A2.3 proved that the focused `36,867` document
   surface is still too narrow, so M81 shifts the immediate work to a larger
   Stage-A surface and dense-vector cache before additional model changes.
