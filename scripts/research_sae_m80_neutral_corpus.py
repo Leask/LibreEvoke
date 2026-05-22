@@ -680,8 +680,24 @@ def build(args: argparse.Namespace) -> dict[str, Any]:
         source_stats.append(stats)
 
     for source in args.real_sources:
+        source_path = args.real_root / source
+        if not source_path.exists():
+            source_stats.append(
+                {
+                    'source': f'real:{source}',
+                    'source_family': 'commons_proxy_representation',
+                    'documents': 0,
+                    'queries': 0,
+                    'candidate_queries': 0,
+                    'skipped_queries': 0,
+                    'quality_claim_allowed': False,
+                    'skipped_reason': 'missing_real_source_path',
+                    'path': str(source_path),
+                }
+            )
+            continue
         docs, qs, stats = read_representation_dataset(
-            path=args.real_root / source,
+            path=source_path,
             source=f'real:{source}',
             source_family='commons_proxy_representation',
             max_docs=args.max_real_docs_per_source,

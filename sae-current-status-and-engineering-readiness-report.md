@@ -85,10 +85,17 @@ Allowed now:
   hard export. Naive activation-value flattening (`sqrt`, `log1p`, `binary`) is
   also parked because it damages MRR/NDCG. A naive independently initialized
   query/document asymmetric SAE was also parked because it breaks latent
-  coordinate alignment and worsens sparse tax. The next model step should be
-  lowering the active budget without losing the balanced k256 profile, or a
-  calibrated sparse scoring head that keeps activation magnitudes. It is still
-  research; it does not authorize dense-removal product claims.
+  coordinate alignment and worsens sparse tax. A2.3 then tested calibrated
+  sparse scoring and budget-aware k160/k224 selection. The best raw-dot
+  calibration only slightly improves the k256 tax to about
+  `+0.0039/-0.0289/-0.0193`, while k160/k224 still miss k256 badly. A focused
+  expanded Stage-A surface (`36,867` documents, `1,013` queries, `812`
+  candidate rows) exposes a larger tax around `-0.0193/-0.0571/-0.0477`,
+  dominated by broad generated query rows. Stage B remains blocked. The next
+  model step should change the representation/training objective itself:
+  retrieval-aware atom allocation, active-budget-aware support learning, and a
+  larger Stage-A surface. It is still research; it does not authorize
+  dense-removal product claims.
 - M31: keep the joint final-ranking result as earlier positive training
   evidence. It confirms that final-ranking supervision plus BM25-preservation
   has signal, but the first pass still fails the no-collapse gate.

@@ -355,9 +355,18 @@ Implementation status:
   `+0.0039/-0.0295/-0.0202`. k192 does not preserve top-rank well enough, and
   simple value transforms (`sqrt`, `log1p`, `binary`) are parked because they
   flatten useful activation magnitude information.
+- A2.3 adds calibrated sparse scoring, budget-aware selection reporting, and a
+  focused expanded Stage-A surface. The best post-hoc raw-dot calibration only
+  moves the V0 k256 tax to about `+0.0039/-0.0289/-0.0193`, so activation
+  magnitude helps only marginally. k160 and k224 budget runs fail to approach
+  k256 quality, and the focused expanded surface (`36,867` documents,
+  `1,013` queries, `812` candidate rows) exposes a larger sparse tax of about
+  `-0.0193/-0.0571/-0.0477`, mainly from the broad generated query family.
+  Stage B is therefore still blocked.
 - The next preferred direction is lowering active budget without losing the
-  balanced k256 profile, or adding calibrated sparse scoring that keeps atom
-  magnitudes. Do not continue last-epoch scalar sweeps.
+  balanced k256 profile by changing representation/training itself, not by
+  post-hoc k/scoring sweeps. Do not continue last-epoch scalar sweeps or use
+  Stage B ranking loss to hide weak sparse atoms.
 - The detailed A2 report is `sae-m80-a2-sparse-preservation-report.md`.
 
 ### M80-A3: Joint Training Control

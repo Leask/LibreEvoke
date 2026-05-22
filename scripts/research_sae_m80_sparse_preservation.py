@@ -426,7 +426,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--eval-every-epoch', type=int, default=0)
     parser.add_argument(
         '--selection-metric',
-        choices=['recall_at_10', 'mrr', 'ndcg_at_10', 'balanced_gate'],
+        choices=[
+            'recall_at_10',
+            'mrr',
+            'ndcg_at_10',
+            'balanced_gate',
+            'budget_balanced_gate',
+        ],
         default='ndcg_at_10',
     )
     parser.add_argument(
@@ -435,6 +441,12 @@ def parse_args() -> argparse.Namespace:
         default=False,
     )
     parser.add_argument('--score-normalize-sparse', action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument('--score-raw-dot-weight', type=float, default=0.0)
+    parser.add_argument('--score-overlap-weight', type=float, default=0.0)
+    parser.add_argument('--score-doc-norm-weight', type=float, default=0.0)
+    parser.add_argument('--score-doc-mass-weight', type=float, default=0.0)
+    parser.add_argument('--selection-budget-reference', type=float, default=256.0)
+    parser.add_argument('--selection-budget-penalty', type=float, default=0.0)
     parser.add_argument('--seed', type=int, default=80)
     parser.add_argument('--device', default='auto')
     parser.add_argument('--save-checkpoint', action=argparse.BooleanOptionalAction, default=True)
@@ -653,8 +665,11 @@ def selection_score(
     metrics: dict[str, Any],
     *,
     metric_name: str,
+    active_dims: int,
+    budget_reference: float,
+    budget_penalty: float,
 ) -> float:
-    if metric_name == 'balanced_gate':
+    if metric_name in {'balanced_gate', 'budget_balanced_gate'}:
         tax = metrics.get('sparse_tax', {})
         recall_tax = float(tax.get('recall_at_10', float('-inf')))
         mrr_tax = float(tax.get('mrr', float('-inf')))
@@ -666,12 +681,16 @@ def selection_score(
         # sparse checkpoint from chasing a single metric: NDCG/MRR protect
         # top-rank order, while Recall@10 protects candidate coverage.
         recall_floor_penalty = 2.0 * max(0.0, -0.01 - recall_tax)
-        return (
+        score = (
             2.0 * ndcg_tax
             + 1.5 * mrr_tax
             + recall_tax
             - recall_floor_penalty
         )
+        if metric_name == 'budget_balanced_gate':
+            reference = max(float(budget_reference), 1.0)
+            score -= float(budget_penalty) * (float(active_dims) / reference)
+        return score
     return float(metrics.get('sparse', {}).get(metric_name, float('-inf')))
 
 
@@ -686,6 +705,10 @@ def sparse_scores(
     impl: SoftTopKImpl,
     iters: int,
     value_transform: str,
+    raw_dot_weight: float,
+    overlap_weight: float,
+    doc_norm_weight: float,
+    doc_mass_weight: float,
 ) -> torch.Tensor:
     query_sparse = model.encode(queries, mode=mode, tau=tau, impl=impl, iters=iters)
     flat_docs = docs.reshape(-1, docs.shape[-1])
@@ -703,10 +726,36 @@ def sparse_scores(
         doc_sparse,
         transform=value_transform,
     )
+    raw_dot = torch.einsum('bd,bnd->bn', query_sparse, doc_sparse)
     if normalize:
-        query_sparse = F.normalize(query_sparse, dim=-1)
-        doc_sparse = F.normalize(doc_sparse, dim=-1)
-    return torch.einsum('bd,bnd->bn', query_sparse, doc_sparse)
+        query_norm = query_sparse.norm(dim=-1).clamp_min(1.0e-12)
+        doc_norm = doc_sparse.norm(dim=-1).clamp_min(1.0e-12)
+        scores = raw_dot / (query_norm.unsqueeze(1) * doc_norm)
+    else:
+        doc_norm = doc_sparse.norm(dim=-1).clamp_min(1.0e-12)
+        scores = raw_dot
+
+    # A2.3 calibration keeps activation magnitude available after the sparse
+    # support decision. The default remains pure cosine scoring, so existing
+    # checkpoints and reports are exactly reproducible unless these weights are
+    # explicitly enabled.
+    if raw_dot_weight != 0.0:
+        scores = scores + float(raw_dot_weight) * raw_dot
+    if overlap_weight != 0.0 or doc_mass_weight != 0.0:
+        query_active = (query_sparse > 0.0).to(query_sparse.dtype)
+        doc_active = (doc_sparse > 0.0).to(doc_sparse.dtype)
+    if overlap_weight != 0.0:
+        overlap = torch.einsum('bd,bnd->bn', query_active, doc_active)
+        query_count = query_active.sum(dim=-1).clamp_min(1.0)
+        overlap = overlap / query_count.unsqueeze(1)
+        scores = scores + float(overlap_weight) * overlap
+    if doc_norm_weight != 0.0:
+        scores = scores + float(doc_norm_weight) * doc_norm
+    if doc_mass_weight != 0.0:
+        doc_count = doc_active.sum(dim=-1).clamp_min(1.0)
+        doc_mass = doc_sparse.abs().sum(dim=-1) / doc_count
+        scores = scores + float(doc_mass_weight) * doc_mass
+    return scores
 
 
 def dense_scores(queries: torch.Tensor, docs: torch.Tensor) -> torch.Tensor:
@@ -778,6 +827,10 @@ def train_epoch(
                 impl=args.topk_impl,
                 iters=args.topk_iters,
                 value_transform=args.sparse_value_transform,
+                raw_dot_weight=args.score_raw_dot_weight,
+                overlap_weight=args.score_overlap_weight,
+                doc_norm_weight=args.score_doc_norm_weight,
+                doc_mass_weight=args.score_doc_mass_weight,
             )
             kl = masked_kl(
                 student,
@@ -845,6 +898,10 @@ def evaluate(
             impl=args.topk_impl,
             iters=args.topk_iters,
             value_transform=args.sparse_value_transform,
+            raw_dot_weight=args.score_raw_dot_weight,
+            overlap_weight=args.score_overlap_weight,
+            doc_norm_weight=args.score_doc_norm_weight,
+            doc_mass_weight=args.score_doc_mass_weight,
         )
         dense = dense.masked_fill(~tensors['mask'], -1.0e9)
         sparse = sparse.masked_fill(~tensors['mask'], -1.0e9)
@@ -894,11 +951,17 @@ def render_report(path: Path, payload: dict[str, Any]) -> None:
         f"- `topk_tau_start`: `{payload['arguments']['topk_tau_start']}`",
         f"- `topk_tau_end`: `{payload['arguments']['topk_tau_end']}`",
         f"- `sparse_value_transform`: `{payload['arguments']['sparse_value_transform']}`",
+        f"- `score_raw_dot_weight`: `{payload['arguments']['score_raw_dot_weight']}`",
+        f"- `score_overlap_weight`: `{payload['arguments']['score_overlap_weight']}`",
+        f"- `score_doc_norm_weight`: `{payload['arguments']['score_doc_norm_weight']}`",
+        f"- `score_doc_mass_weight`: `{payload['arguments']['score_doc_mass_weight']}`",
         f"- `sparse_checkpoint`: `{payload['arguments'].get('sparse_checkpoint')}`",
         f"- `pairwise_rank_weight`: `{payload['arguments']['pairwise_rank_weight']}`",
         f"- `eval_every_epoch`: `{payload['arguments']['eval_every_epoch']}`",
         f"- `selected_epoch`: `{payload.get('selected_epoch', 0)}`",
         f"- `selection_metric`: `{payload.get('selection_metric')}`",
+        f"- `selection_score`: `{payload.get('selection_score')}`",
+        f"- `eval_selection_score`: `{payload.get('eval_selection_score')}`",
         f"- `train_rows`: `{payload['train_rows']}`",
         f"- `eval_rows`: `{payload['eval_rows']}`",
         '',
@@ -1040,6 +1103,9 @@ def main() -> int:
             score = selection_score(
                 epoch_eval,
                 metric_name=args.selection_metric,
+                active_dims=args.active_dims,
+                budget_reference=args.selection_budget_reference,
+                budget_penalty=args.selection_budget_penalty,
             )
             metrics[f'eval_sparse_{args.selection_metric}'] = score
             metrics['eval_sparse_tax_ndcg_at_10'] = float(
@@ -1070,6 +1136,13 @@ def main() -> int:
         args=args,
         device=device,
     )
+    eval_selection_score = selection_score(
+        eval_metrics,
+        metric_name=args.selection_metric,
+        active_dims=args.active_dims,
+        budget_reference=args.selection_budget_reference,
+        budget_penalty=args.selection_budget_penalty,
+    )
     payload = {
         'created_at': time.strftime('%Y-%m-%d %H:%M:%S'),
         'elapsed_seconds': time.perf_counter() - started,
@@ -1082,6 +1155,7 @@ def main() -> int:
         'selected_epoch': best_epoch if args.select_best_eval else 0,
         'selection_metric': args.selection_metric,
         'selection_score': best_score if best_epoch > 0 else None,
+        'eval_selection_score': eval_selection_score,
         'arguments': {
             key: str(value) if isinstance(value, Path) else value
             for key, value in vars(args).items()

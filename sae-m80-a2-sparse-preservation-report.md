@@ -503,3 +503,137 @@ is materially reduced. The next genuine breakthrough should come from either:
   values;
 - moving from this candidate-set sparse-preservation harness to a larger Stage
   A sparse-preservation surface once the dense checkpoint/data scale improves.
+
+## M80-A2.3 Calibrated Scoring And Budget Curve
+
+Implementation update:
+
+```text
+scripts/research_sae_m80_sparse_preservation.py
+scripts/research_sae_m80_sparse_calibration_grid.py
+```
+
+New controls:
+
+- `--score-raw-dot-weight`: add activation-magnitude raw sparse dot as a
+  calibrated score term after support selection.
+- `--score-overlap-weight`: add normalized query-atom overlap as a calibrated
+  score term.
+- `--score-doc-norm-weight` and `--score-doc-mass-weight`: test whether document
+  activation magnitude helps ranking.
+- `--selection-metric budget_balanced_gate`: record the same balanced gate with
+  an explicit active-budget penalty. Within a fixed-k training run this does
+  not change epoch ordering, but it makes cross-k comparisons explicit.
+- `research_sae_m80_sparse_calibration_grid.py`: load the dense checkpoint and
+  sparse checkpoint once, encode the eval candidate rows once, then sweep
+  scoring heads.
+
+### k-budget matrix
+
+All rows use `latent_dims=8192`, hard TopK export, candidate KL `1.0`, and the
+current M80-A1 dense checkpoint.
+
+| Run | k | Selected epoch | Recall@10 tax | MRR tax | NDCG@10 tax |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `m80-a2-hard-l8192-k128-kl1-e50-select-ndcg` | 128 | 4 | -0.0150 | -0.0484 | -0.0436 |
+| `m80-a23-hard-l8192-k160-kl1-pair01-e50-select-budget` | 160 | 8 | -0.0129 | -0.0659 | -0.0444 |
+| `m80-a2-hard-l8192-k192-kl1-pair01-e50-select-balanced` | 192 | 3 | -0.0097 | -0.0578 | -0.0342 |
+| `m80-a23-hard-l8192-k224-kl1-pair01-e50-select-budget` | 224 | 2 | -0.0154 | -0.0616 | -0.0482 |
+| `m80-a2-hard-l8192-k256-kl1-pair01-e50-select-balanced` | 256 | 9 | +0.0039 | -0.0295 | -0.0202 |
+
+Decision:
+
+```text
+low-k sparse preservation is not solved by budget-aware selection alone
+```
+
+k128/160/192/224 all lose too much top-rank quality. k256 remains the only
+usable A2 point on V0. This means active budget pressure must move earlier into
+the representation/training objective; it cannot be treated as a post-hoc
+selection knob.
+
+### Scoring calibration matrix
+
+All rows evaluate the same balanced k256 checkpoint on the V0 eval rows.
+
+| Config | Balanced score | Recall@10 tax | MRR tax | NDCG@10 tax |
+| --- | ---: | ---: | ---: | ---: |
+| `raw_dot_weight=0.005` | -0.0779 | +0.0039 | -0.0289 | -0.0193 |
+| `raw_dot_weight=0.003` | -0.0785 | +0.0039 | -0.0289 | -0.0196 |
+| `baseline` | -0.0808 | +0.0039 | -0.0295 | -0.0202 |
+| `overlap_weight=0.05` | -0.0989 | +0.0039 | -0.0357 | -0.0246 |
+| `raw_dot_weight=0.010` | -0.1191 | +0.0039 | -0.0426 | -0.0296 |
+| `raw_dot_weight=0.050` | -0.2026 | -0.0089 | -0.0638 | -0.0490 |
+
+Decision:
+
+```text
+small raw-dot calibration is useful but not a breakthrough
+```
+
+Preserving activation magnitude after support selection gives a very small
+top-rank improvement. Larger raw-dot weights and overlap-based scoring overfit
+the active support and damage ranking. This supports the earlier value-transform
+finding: magnitude matters, but the current atom support is the limiting factor.
+
+### Focused expanded Stage-A surface
+
+A focused expanded surface was built on Spark to check whether the V0 result was
+too candidate-set specific:
+
+```text
+/home/huoju/leask/data/psql_bm25s_sae_m80/neutral-stage-a-v1-focused-expanded
+```
+
+Manifest:
+
+| Documents | Queries | Candidate rows | Train docs | Validation docs | Holdout docs |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 36,867 | 1,013 | 812 | 30,249 | 3,739 | 2,879 |
+
+The surface keeps the V0 source families but increases per-source documents,
+queries, and candidate depth. Missing real commons proxy paths are now skipped
+with an explicit manifest note instead of failing the build.
+
+Best V1 scoring rows:
+
+| Config | Balanced score | Recall@10 tax | MRR tax | NDCG@10 tax |
+| --- | ---: | ---: | ---: | ---: |
+| `overlap_weight=-0.05` | -0.2074 | -0.0161 | -0.0572 | -0.0467 |
+| `overlap_weight=0.10` | -0.2155 | -0.0193 | -0.0551 | -0.0475 |
+| `baseline` | -0.2190 | -0.0193 | -0.0571 | -0.0477 |
+
+Source-family breakdown for the V1 baseline:
+
+| Family | MRR tax | NDCG@10 tax |
+| --- | ---: | ---: |
+| `beir15_current_eval_surface` | -0.0175 | -0.0187 |
+| `broad_generated_query_surface` | -0.1009 | -0.0799 |
+
+Decision:
+
+```text
+current k256 checkpoint is not robust enough on the expanded Stage-A surface
+```
+
+The V1 BEIR-family sparse tax remains moderate, but the broad generated query
+family collapses. This is evidence that the current A2 checkpoint still depends
+too much on the small V0 candidate surface. Stage B should not be used to hide
+this problem.
+
+### A2.3 Stage-B gate
+
+Stage B remains blocked.
+
+The condition for entering Stage B was: sparse preservation must be stable
+enough that BM25/qrel complementarity can be optimized without using ranking
+loss to repair weak atoms. A2.3 did not meet that condition:
+
+- low-k variants do not approach k256 quality;
+- calibrated scoring only gives a marginal improvement;
+- expanded-surface evaluation shows a clear broad-query generalization gap.
+
+The next A-side work should therefore focus on representation/layout changes:
+retrieval-aware atom allocation, active-budget-aware support learning, and a
+larger Stage-A training/eval surface. Do not continue scalar scoring or k-budget
+sweeps as the primary route.
