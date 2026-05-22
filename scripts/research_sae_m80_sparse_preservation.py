@@ -443,6 +443,17 @@ def parse_args() -> argparse.Namespace:
         default='identity',
     )
     parser.add_argument('--sparse-checkpoint', type=Path)
+    parser.add_argument('--sparse-teacher-checkpoint', type=Path)
+    parser.add_argument('--sparse-teacher-weight', type=float, default=0.0)
+    parser.add_argument(
+        '--sparse-teacher-baseline-scoring',
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            'Reset sparse-teacher score calibration weights to zero. This '
+            'matches the M90 promoted baseline-scored checkpoint.'
+        ),
+    )
     parser.add_argument('--pairwise-rank-weight', type=float, default=0.0)
     parser.add_argument('--pairwise-top-k', type=int, default=8)
     parser.add_argument('--pairwise-margin', type=float, default=0.05)
@@ -1043,6 +1054,8 @@ def dense_scores(queries: torch.Tensor, docs: torch.Tensor) -> torch.Tensor:
 def train_epoch(
     model: SparsePreservationSAE,
     *,
+    sparse_teacher: SparsePreservationSAE | None,
+    sparse_teacher_args: argparse.Namespace | None,
     text_loader: DataLoader,
     candidate_rows: Sequence[CandidateExample],
     doc_vectors: dict[str, torch.Tensor],
@@ -1085,6 +1098,7 @@ def train_epoch(
         l1 = torch.mean(torch.abs(sparse))
         loss = args.reconstruction_weight * recon + args.activation_l1_weight * l1
         kl = torch.zeros((), dtype=torch.float32, device=device)
+        sparse_teacher_kl = torch.zeros((), dtype=torch.float32, device=device)
         label_ce = torch.zeros((), dtype=torch.float32, device=device)
         label_margin = torch.zeros((), dtype=torch.float32, device=device)
         rank_loss = torch.zeros((), dtype=torch.float32, device=device)
@@ -1120,6 +1134,47 @@ def train_epoch(
                 teacher_temperature=args.teacher_temperature,
             )
             loss = loss + args.candidate_kl_weight * kl
+            if (
+                sparse_teacher is not None
+                and sparse_teacher_args is not None
+                and args.sparse_teacher_weight > 0.0
+            ):
+                # Support compression should preserve the already-promoted
+                # sparse retrieval behavior, not just the dense geometry. This
+                # optional teacher lets a lower-k student learn from the M90
+                # k1024 sparse scorer while still keeping dense KL active.
+                with torch.no_grad():
+                    sparse_teacher_scores = sparse_scores(
+                        sparse_teacher,
+                        tensors['queries'],
+                        tensors['docs'],
+                        normalize=sparse_teacher_args.score_normalize_sparse,
+                        mode=sparse_teacher_args.eval_topk_mode,
+                        tau=sparse_teacher_args.topk_tau_end,
+                        impl=sparse_teacher_args.topk_impl,
+                        iters=sparse_teacher_args.topk_iters,
+                        value_transform=(
+                            sparse_teacher_args.sparse_value_transform
+                        ),
+                        raw_dot_weight=(
+                            sparse_teacher_args.score_raw_dot_weight
+                        ),
+                        overlap_weight=sparse_teacher_args.score_overlap_weight,
+                        doc_norm_weight=(
+                            sparse_teacher_args.score_doc_norm_weight
+                        ),
+                        doc_mass_weight=(
+                            sparse_teacher_args.score_doc_mass_weight
+                        ),
+                    )
+                sparse_teacher_kl = masked_kl(
+                    student,
+                    sparse_teacher_scores,
+                    tensors['mask'],
+                    student_temperature=args.student_temperature,
+                    teacher_temperature=args.teacher_temperature,
+                )
+                loss = loss + args.sparse_teacher_weight * sparse_teacher_kl
             if args.label_ce_weight > 0.0:
                 # This is deliberately optional. KL preserves dense-teacher
                 # shape, while a small CE term protects human-positive docs
@@ -1157,6 +1212,9 @@ def train_epoch(
         losses['reconstruction'].append(float(recon.detach().cpu()))
         losses['activation_l1'].append(float(l1.detach().cpu()))
         losses['candidate_kl'].append(float(kl.detach().cpu()))
+        losses['sparse_teacher_kl'].append(
+            float(sparse_teacher_kl.detach().cpu()),
+        )
         losses['label_ce'].append(float(label_ce.detach().cpu()))
         losses['label_margin'].append(float(label_margin.detach().cpu()))
         losses['pairwise_rank'].append(float(rank_loss.detach().cpu()))
@@ -1260,6 +1318,8 @@ def render_report(path: Path, payload: dict[str, Any]) -> None:
         f"- `score_doc_norm_weight`: `{payload['arguments']['score_doc_norm_weight']}`",
         f"- `score_doc_mass_weight`: `{payload['arguments']['score_doc_mass_weight']}`",
         f"- `sparse_checkpoint`: `{payload['arguments'].get('sparse_checkpoint')}`",
+        f"- `sparse_teacher_checkpoint`: `{payload['arguments'].get('sparse_teacher_checkpoint')}`",
+        f"- `sparse_teacher_weight`: `{payload['arguments']['sparse_teacher_weight']}`",
         f"- `pairwise_rank_weight`: `{payload['arguments']['pairwise_rank_weight']}`",
         f"- `label_ce_weight`: `{payload['arguments']['label_ce_weight']}`",
         f"- `label_margin_weight`: `{payload['arguments']['label_margin_weight']}`",
@@ -1385,6 +1445,37 @@ def main() -> int:
             weights_only=False,
         )
         sae.load_state_dict(sparse_payload['state_dict'])
+    sparse_teacher: SparsePreservationSAE | None = None
+    sparse_teacher_args: argparse.Namespace | None = None
+    if args.sparse_teacher_checkpoint is not None:
+        teacher_payload = torch.load(
+            args.sparse_teacher_checkpoint,
+            map_location=torch.device(device),
+            weights_only=False,
+        )
+        sparse_teacher_args = argparse.Namespace(
+            **teacher_payload['arguments'],
+        )
+        if int(teacher_payload['input_dim']) != int(matrix.shape[-1]):
+            raise ValueError(
+                'sparse teacher input dimension differs from training data: '
+                f"{teacher_payload['input_dim']} != {int(matrix.shape[-1])}",
+            )
+        sparse_teacher = SparsePreservationSAE(
+            input_dim=int(teacher_payload['input_dim']),
+            latent_dims=int(sparse_teacher_args.latent_dims),
+            active_dims=int(sparse_teacher_args.active_dims),
+        ).to(device)
+        sparse_teacher.load_state_dict(teacher_payload['state_dict'])
+        sparse_teacher.eval()
+        for parameter in sparse_teacher.parameters():
+            parameter.requires_grad_(False)
+        if args.sparse_teacher_baseline_scoring:
+            sparse_teacher_args.score_raw_dot_weight = 0.0
+            sparse_teacher_args.score_overlap_weight = 0.0
+            sparse_teacher_args.score_doc_norm_weight = 0.0
+            sparse_teacher_args.score_doc_mass_weight = 0.0
+            sparse_teacher_args.score_normalize_sparse = True
     optimizer = torch.optim.AdamW(
         sae.parameters(),
         lr=args.learning_rate,
@@ -1414,6 +1505,8 @@ def main() -> int:
         topk_tau = topk_tau_for_epoch(args, epoch)
         metrics = train_epoch(
             sae,
+            sparse_teacher=sparse_teacher,
+            sparse_teacher_args=sparse_teacher_args,
             text_loader=loader,
             candidate_rows=train_rows,
             doc_vectors=doc_vectors,
