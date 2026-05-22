@@ -88,6 +88,46 @@ The first cache should run on Spark after `large-stage-a-v0` completes. Flora
 and xiaoni can validate code and small slices, but Spark is the only machine
 that currently has the full M52/M39/M60 data stack.
 
+## M81-P1: Distributed Preprocessing Shards
+
+Before training, split the completed M81 surface into deterministic shards:
+
+```text
+/home/huoju/leask/data/psql_bm25s_sae_m81/preprocess-shards-v0-stable
+```
+
+New entrypoint:
+
+```text
+scripts/research_sae_m81_make_preprocess_shards.py
+```
+
+It writes:
+
+```text
+documents.shardNNN.jsonl
+queries.shardNNN.jsonl
+candidate_rows.shardNNN.jsonl
+manifest.json
+```
+
+Documents and queries are assigned by stable id hash. Candidate rows are
+assigned by `query_id`, so query-side workers can keep their candidate training
+rows local. This is a preprocessing layout, not a quality-changing step.
+
+Current execution policy:
+
+- Spark owns the first full shard build because it has all source corpora and
+  the dense student checkpoint.
+- Flora and xiaoni should receive explicit shard artifacts only. They should
+  not independently rebuild M52/M39/M60 from partial local caches.
+- Dense cache materialization can run per shard through
+  `research_sae_m81_materialize_dense_cache.py --documents-path ... --queries-path ...`.
+- The sparse trainer can consume cache shards through repeated
+  `--dense-cache-dir` arguments. Training remains centralized on Spark after
+  shard caches are verified, so the final model is produced from one
+  reproducible cache layout.
+
 ## M81-A2: Sparse Preservation Rerun
 
 First rerun:

@@ -29,12 +29,16 @@ def parse_args() -> argparse.Namespace:
         description='Materialize M81 dense vectors into mmap-friendly arrays.',
     )
     parser.add_argument('--corpus-dir', type=Path, default=DEFAULT_CORPUS_DIR)
+    parser.add_argument('--documents-path', type=Path, default=None)
+    parser.add_argument('--queries-path', type=Path, default=None)
     parser.add_argument('--dense-checkpoint', type=Path, required=True)
     parser.add_argument('--output-dir', type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument('--encode-batch-size', type=int, default=0)
     parser.add_argument('--device', default='auto')
     parser.add_argument('--max-documents', type=int, default=0)
     parser.add_argument('--max-queries', type=int, default=0)
+    parser.add_argument('--skip-documents', action='store_true')
+    parser.add_argument('--skip-queries', action='store_true')
     return parser.parse_args()
 
 
@@ -142,7 +146,19 @@ def materialize_split(
 
 def main() -> int:
     args = parse_args()
+    if args.skip_documents and args.skip_queries:
+        raise ValueError('cannot skip both documents and queries')
     ensure_dir(args.output_dir)
+    documents_path = (
+        args.documents_path
+        if args.documents_path is not None
+        else args.corpus_dir / 'documents.jsonl'
+    )
+    queries_path = (
+        args.queries_path
+        if args.queries_path is not None
+        else args.corpus_dir / 'queries.jsonl'
+    )
     device = choose_device(args.device)
     model, dense_args = load_dense_student(args.dense_checkpoint, device=device)
     model.eval()
@@ -153,33 +169,40 @@ def main() -> int:
         else int(dense_args.encode_batch_size)
     )
     started = time.perf_counter()
-    splits = [
-        materialize_split(
-            label='documents',
-            path=args.corpus_dir / 'documents.jsonl',
-            output_dir=args.output_dir,
-            limit=args.max_documents,
-            prefix=str(dense_args.document_prefix),
-            model=model,
-            vector_dim=vector_dim,
-            batch_size=batch_size,
-        ),
-        materialize_split(
-            label='queries',
-            path=args.corpus_dir / 'queries.jsonl',
-            output_dir=args.output_dir,
-            limit=args.max_queries,
-            prefix=str(dense_args.query_prefix),
-            model=model,
-            vector_dim=vector_dim,
-            batch_size=batch_size,
-        ),
-    ]
+    splits = []
+    if not args.skip_documents:
+        splits.append(
+            materialize_split(
+                label='documents',
+                path=documents_path,
+                output_dir=args.output_dir,
+                limit=args.max_documents,
+                prefix=str(dense_args.document_prefix),
+                model=model,
+                vector_dim=vector_dim,
+                batch_size=batch_size,
+            )
+        )
+    if not args.skip_queries:
+        splits.append(
+            materialize_split(
+                label='queries',
+                path=queries_path,
+                output_dir=args.output_dir,
+                limit=args.max_queries,
+                prefix=str(dense_args.query_prefix),
+                model=model,
+                vector_dim=vector_dim,
+                batch_size=batch_size,
+            )
+        )
     manifest = {
         'status': 'm81_dense_cache',
         'created_at': time.strftime('%Y-%m-%d %H:%M:%S'),
         'elapsed_seconds': time.perf_counter() - started,
         'corpus_dir': str(args.corpus_dir),
+        'documents_path': str(documents_path),
+        'queries_path': str(queries_path),
         'dense_checkpoint': str(args.dense_checkpoint),
         'output_dir': str(args.output_dir),
         'device': str(device),

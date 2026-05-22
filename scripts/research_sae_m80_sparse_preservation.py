@@ -10,6 +10,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Literal, Sequence
 
+import numpy as np
 import torch
 from torch import nn
 from torch.nn import functional as F
@@ -378,6 +379,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--corpus-dir', type=Path, default=DEFAULT_CORPUS_DIR)
     parser.add_argument('--dense-checkpoint', type=Path, required=True)
+    parser.add_argument('--dense-cache-dir', type=Path, action='append', default=[])
     parser.add_argument('--output-dir', type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument('--latent-dims', type=int, default=2048)
     parser.add_argument('--active-dims', type=int, default=32)
@@ -547,6 +549,92 @@ def subset_text_rows(
             break
         selected.setdefault(row_id, row)
     return selected
+
+
+def cache_split_paths(cache_dir: Path, label: str) -> tuple[Path, Path]:
+    return (
+        cache_dir / f'{label}.ids.jsonl',
+        cache_dir / f'{label}.vectors.npy',
+    )
+
+
+def iter_cached_split(
+    cache_dirs: Sequence[Path],
+    *,
+    label: str,
+) -> Sequence[tuple[Path, Path]]:
+    paths = []
+    for cache_dir in cache_dirs:
+        ids_path, vectors_path = cache_split_paths(cache_dir, label)
+        if ids_path.exists() and vectors_path.exists():
+            paths.append((ids_path, vectors_path))
+    return paths
+
+
+def load_dense_cache_split(
+    cache_dirs: Sequence[Path],
+    *,
+    label: str,
+    required_ids: set[str],
+    fill_limit: int,
+) -> dict[str, torch.Tensor]:
+    split_paths = iter_cached_split(cache_dirs, label=label)
+    if not split_paths:
+        joined = ', '.join(str(path) for path in cache_dirs)
+        raise FileNotFoundError(f'no cached {label} split found in {joined}')
+
+    selected: dict[str, torch.Tensor] = {}
+
+    def maybe_load(*, required_only: bool) -> None:
+        for ids_path, vectors_path in split_paths:
+            vectors = np.load(vectors_path, mmap_mode='r')
+            with ids_path.open('r', encoding='utf-8') as handle:
+                for line in handle:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    row = json.loads(line)
+                    row_id = str(row['id'])
+                    if row_id in selected:
+                        continue
+                    if required_only and row_id not in required_ids:
+                        continue
+                    if (
+                        not required_only
+                        and fill_limit > 0
+                        and len(selected) >= fill_limit
+                    ):
+                        return
+                    offset = int(row['offset'])
+                    # Copy out of the mmap row so the training tensors do not
+                    # keep many file-backed tiny views alive.
+                    selected[row_id] = torch.from_numpy(
+                        np.array(vectors[offset], copy=True),
+                    ).float()
+
+    if fill_limit <= 0:
+        maybe_load(required_only=False)
+    else:
+        maybe_load(required_only=True)
+        maybe_load(required_only=False)
+
+    missing = required_ids.difference(selected)
+    if missing:
+        sample = ', '.join(sorted(missing)[:5])
+        raise ValueError(
+            f'{label} dense cache misses {len(missing)} required ids: {sample}',
+        )
+    return selected
+
+
+def clean_argument_value(value: Any) -> Any:
+    if isinstance(value, Path):
+        return str(value)
+    if isinstance(value, list):
+        return [clean_argument_value(item) for item in value]
+    if isinstance(value, tuple):
+        return [clean_argument_value(item) for item in value]
+    return value
 
 
 def build_candidate_tensors(
@@ -1031,19 +1119,36 @@ def main() -> int:
         fill_limit=args.max_text_records,
     )
 
-    dense_model, dense_args = load_dense_student(args.dense_checkpoint, device=device)
-    doc_vectors = encode_rows(
-        dense_model,
-        documents_to_encode,
-        prefix=str(dense_args.document_prefix),
-        batch_size=int(dense_args.encode_batch_size),
-    )
-    query_vectors = encode_rows(
-        dense_model,
-        queries_to_encode,
-        prefix=str(dense_args.query_prefix),
-        batch_size=int(dense_args.encode_batch_size),
-    )
+    if args.dense_cache_dir:
+        doc_vectors = load_dense_cache_split(
+            args.dense_cache_dir,
+            label='documents',
+            required_ids=required_document_ids(candidate_rows),
+            fill_limit=args.max_text_records,
+        )
+        query_vectors = load_dense_cache_split(
+            args.dense_cache_dir,
+            label='queries',
+            required_ids=required_query_ids(candidate_rows),
+            fill_limit=args.max_text_records,
+        )
+    else:
+        dense_model, dense_args = load_dense_student(
+            args.dense_checkpoint,
+            device=device,
+        )
+        doc_vectors = encode_rows(
+            dense_model,
+            documents_to_encode,
+            prefix=str(dense_args.document_prefix),
+            batch_size=int(dense_args.encode_batch_size),
+        )
+        query_vectors = encode_rows(
+            dense_model,
+            queries_to_encode,
+            prefix=str(dense_args.query_prefix),
+            batch_size=int(dense_args.encode_batch_size),
+        )
     text_vectors = list(doc_vectors.values()) + list(query_vectors.values())
     text_vectors = cap_sequence(text_vectors, limit=args.max_text_records)
     matrix = torch.stack(text_vectors).float()
@@ -1157,7 +1262,7 @@ def main() -> int:
         'selection_score': best_score if best_epoch > 0 else None,
         'eval_selection_score': eval_selection_score,
         'arguments': {
-            key: str(value) if isinstance(value, Path) else value
+            key: clean_argument_value(value)
             for key, value in vars(args).items()
         },
         'train_history': history,
