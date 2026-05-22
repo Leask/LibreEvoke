@@ -30,8 +30,11 @@ Python payload builder needs streaming/postings-driven work before SQL/API
 productization. M98 starts the actual Stage-B ranking work and produces the
 first positive ranking-calibration result: a runtime-safe BM25+SAE calibrator
 trained over the full M81 split beats fixed BM25+SAE and BM25+dense on
-validation, holdout, and combined eval. This argues for continuing Stage-B
-model work before product engineering.
+validation, holdout, and combined eval. M99 then extends this into a
+candidate-level residual ranker and materially improves validation, holdout,
+combined eval, and the broad-generated family that remained weak after M98.
+This argues for continuing Stage-B ranking/model work before product
+engineering.
 
 Allowed now:
 
@@ -170,6 +173,19 @@ Allowed now:
   improves over fixed BM25+SAE but remains slightly behind BM25+dense. The next
   model step should deepen Stage-B with query-side ranking/listwise training,
   not return to Stage-A compression.
+- M99: promote candidate-level Stage-B residual ranking as the current best
+  candidate-surface result. M99 keeps `m96_k512` Stage A frozen and trains a
+  small runtime-safe residual ranker over BM25/SAE score, rank, margin, and
+  query distribution features. Dense is still only a BM25+dense teacher/control
+  during training. Best epoch is `150`. On combined eval, M99 reaches
+  Recall@10/MRR/NDCG@10 `0.4049/0.6905/0.5576`, above M98
+  `0.3608/0.6729/0.5219`, fixed BM25+SAE w2 `0.3564/0.6649/0.5177`, and
+  BM25+dense w2 `0.3530/0.6631/0.5137`. Holdout also improves from M98
+  `0.3817/0.6687/0.5304` to `0.4296/0.6869/0.5704`. The previously weak
+  broad-generated family improves from M98 `0.2807/0.6433/0.4651` to
+  `0.3313/0.6632/0.5062`, passing BM25+dense on that family as well. This is a
+  Stage-B ranking breakthrough, but it is still candidate-surface ranking and
+  does not solve full-corpus candidate generation or native index execution.
 - M81: active preparation. M80-A2.3 proved that the focused `36,867` document
   surface is still too narrow, so M81 shifts the immediate work to a larger
   Stage-A surface and dense-vector cache before additional model changes.
