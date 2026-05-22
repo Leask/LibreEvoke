@@ -2,8 +2,10 @@
 
 Date: 2026-05-21
 
-Status: active implementation. The A2 harness is implemented and smoke-tested,
-but the first sparse checkpoints are not yet promotable.
+Status: active implementation with one clear positive update. The A2 harness
+now supports hard, soft, and straight-through TopK training, explicit top-rank
+pairwise loss, and validation-based best-epoch selection. Best-epoch selection
+is currently the strongest A2 improvement.
 
 ## Summary
 
@@ -344,3 +346,70 @@ The next implementation should therefore be one of:
 - explicit score/rank calibration loss over the top few positions.
 
 Do not continue naive asymmetric training without an alignment mechanism.
+
+## M80-A2.1 Soft/ST TopK And Best-Epoch Selection
+
+Implementation update:
+
+```text
+scripts/research_sae_m80_sparse_preservation.py
+```
+
+New controls:
+
+- `--train-topk-mode`: `hard`, `soft`, or `straight_through`;
+- `--eval-topk-mode`: hard export-style evaluation remains the default;
+- `--pairwise-rank-weight`: optional top-rank pairwise loss over dense-teacher
+  top positions;
+- `--eval-every-epoch`, `--selection-metric`, `--select-best-eval`: hard-eval
+  validation and best checkpoint selection.
+
+The important finding is that soft/ST TopK did not fix top-rank preservation.
+It can improve candidate coverage, but hard export ranking still regresses.
+The larger gain came from selecting the right hard-TopK epoch instead of using
+the last epoch.
+
+### A2.1 comparison matrix
+
+All runs use the same A1 dense checkpoint, 4096 text records, 367 train
+candidate rows, and 73 eval candidate rows.
+
+| Run | Train TopK | k | Selection | Recall@10 tax | MRR tax | NDCG@10 tax |
+| --- | --- | ---: | --- | ---: | ---: | ---: |
+| `m80-a2-sparse-preservation-l8192-k128-kl1-e15` | hard | 128 | last epoch | -0.0154 | -0.0742 | -0.0580 |
+| `m80-a2-sparse-preservation-l8192-k256-kl1-e15` | hard | 256 | last epoch | -0.0182 | -0.0563 | -0.0376 |
+| `m80-a2-st-l8192-k128-kl1-pair01-e50` | straight-through | 128 | last epoch | -0.0189 | -0.0994 | -0.0723 |
+| `m80-a2-st-l8192-k256-kl1-pair01-e50` | straight-through | 256 | last epoch | -0.0016 | -0.0952 | -0.0566 |
+| `m80-a2-soft-l8192-k128-kl1-pair01-e50` | soft | 128 | last epoch | -0.0222 | -0.1250 | -0.0806 |
+| `m80-a2-hard-l8192-k256-kl1-e50` | hard | 256 | last epoch | +0.0009 | -0.0752 | -0.0473 |
+| `m80-a2-hard-l8192-k256-kl1-e50-select-ndcg` | hard | 256 | best NDCG epoch 33 | +0.0077 | -0.0495 | -0.0266 |
+| `m80-a2-hard-l8192-k128-kl1-e50-select-ndcg` | hard | 128 | best NDCG epoch 4 | -0.0150 | -0.0484 | -0.0436 |
+| `m80-a2-hard-l8192-k256-kl1-pair01-e50-select-ndcg` | hard + pairwise | 256 | best NDCG epoch 2 | -0.0154 | -0.0278 | -0.0177 |
+
+### Decision
+
+Promote for continued A2 exploration:
+
+```text
+m80-a2-hard-l8192-k256-kl1-pair01-e50-select-ndcg
+```
+
+This is the best top-rank preservation point so far. It cuts MRR tax from
+`-0.0563` to `-0.0278` and NDCG@10 tax from `-0.0376` to `-0.0177` versus the
+previous 8192/k256 baseline. Recall@10 tax remains slightly worse at `-0.0154`,
+so this is not a final sparse model, but it is the first A2 checkpoint that
+gets close to the top-rank target.
+
+Park for now:
+
+```text
+soft/ST TopK as the primary A2 fix
+```
+
+ST k256 nearly removes Recall@10 tax, but its MRR/NDCG tax is worse than the
+hard-TopK baseline. The likely cause is train/eval mismatch: ST optimizes a
+soft-gradient path but evaluation exports exact hard atoms.
+
+Next A2 work should focus on a selection objective that balances Recall@10 and
+NDCG/MRR, or on calibrated sparse scoring after hard atom export. More epochs
+without validation selection are explicitly negative evidence.

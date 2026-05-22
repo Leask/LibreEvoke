@@ -7,14 +7,14 @@ import json
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import Any, Sequence
+from typing import Any, Literal, Sequence
 
 import torch
 from torch import nn
 from torch.nn import functional as F
 from torch.utils.data import DataLoader, TensorDataset
 
-from research_sae_common import TopKSAE, ensure_dir, write_json
+from research_sae_common import ensure_dir, write_json
 from research_sae_m80_trainable_dense_student import (
     CandidateExample,
     SentenceTransformerDenseStudent,
@@ -34,6 +34,341 @@ DEFAULT_CORPUS_DIR = (
     / 'neutral-stage-a-v0'
 )
 DEFAULT_OUTPUT_DIR = REPO_ROOT / 'results/sae/m80/sparse-preservation'
+
+
+TopKMode = Literal['soft', 'straight_through', 'st', 'hard', 'none']
+SoftTopKImpl = Literal['sigmoid', 'capped_simplex']
+
+
+def _as_k_tensor(
+    k: torch.Tensor | float | int,
+    scores: torch.Tensor,
+) -> torch.Tensor:
+    return torch.as_tensor(k, dtype=scores.dtype, device=scores.device)
+
+
+def _broadcast_k(k: torch.Tensor, target_shape: torch.Size) -> torch.Tensor:
+    try:
+        return torch.broadcast_to(k, target_shape)
+    except RuntimeError as exc:
+        raise ValueError(
+            f'k with shape {tuple(k.shape)} is not broadcastable to '
+            f'scores.shape[:-1]={tuple(target_shape)}',
+        ) from exc
+
+
+class _SigmoidTopKMask(torch.autograd.Function):
+    @staticmethod
+    def forward(
+        ctx: Any,
+        scores: torch.Tensor,
+        k: torch.Tensor,
+        tau: float,
+        iters: int,
+        eps: float,
+    ) -> torch.Tensor:
+        if scores.ndim < 1:
+            raise ValueError('scores must have at least one dimension')
+        if tau <= 0:
+            raise ValueError('tau must be positive')
+
+        n = scores.size(-1)
+        if n == 0:
+            raise ValueError('cannot select Top-K over an empty dimension')
+
+        target_shape = scores.shape[:-1]
+        k_expanded = _broadcast_k(
+            k.to(device=scores.device, dtype=scores.dtype),
+            target_shape,
+        )
+        k_clamped = k_expanded.clamp(min=eps, max=max(eps, float(n) - eps))
+        k_active = (
+            (k_expanded > eps) & (k_expanded < float(n) - eps)
+        ).to(scores.dtype)
+
+        detached = scores.detach()
+        margin = float(tau) * 64.0
+        lo = detached.amin(dim=-1) - margin
+        hi = detached.amax(dim=-1) + margin
+
+        for _ in range(int(iters)):
+            mid = 0.5 * (lo + hi)
+            mass = torch.sigmoid(
+                (detached - mid.unsqueeze(-1)) / float(tau),
+            ).sum(dim=-1)
+            too_much = mass > k_clamped
+            lo = torch.where(too_much, mid, lo)
+            hi = torch.where(too_much, hi, mid)
+
+        threshold = 0.5 * (lo + hi)
+        mask = torch.sigmoid((scores - threshold.unsqueeze(-1)) / float(tau))
+
+        ctx.save_for_backward(mask, k_active)
+        ctx.tau = float(tau)
+        ctx.k_shape = k.shape
+        return mask
+
+    @staticmethod
+    def backward(ctx: Any, grad_out: torch.Tensor) -> tuple[Any, ...]:
+        mask, k_active = ctx.saved_tensors
+        tau = ctx.tau
+
+        slope = mask * (1.0 - mask)
+        tiny = torch.finfo(mask.dtype).tiny
+        denom = slope.sum(dim=-1, keepdim=True).clamp_min(tiny)
+        average_grad = (grad_out * slope).sum(dim=-1, keepdim=True) / denom
+
+        grad_scores = (slope / tau) * (grad_out - average_grad)
+        grad_k_expanded = average_grad.squeeze(-1) * k_active
+        grad_k = grad_k_expanded.sum_to_size(ctx.k_shape)
+        return grad_scores, grad_k, None, None, None
+
+
+class _CappedSimplexTopKMask(torch.autograd.Function):
+    @staticmethod
+    def forward(
+        ctx: Any,
+        scores: torch.Tensor,
+        k: torch.Tensor,
+        tau: float,
+        iters: int,
+        eps: float,
+    ) -> torch.Tensor:
+        if scores.ndim < 1:
+            raise ValueError('scores must have at least one dimension')
+        if tau <= 0:
+            raise ValueError('tau must be positive')
+
+        n = scores.size(-1)
+        if n == 0:
+            raise ValueError('cannot select Top-K over an empty dimension')
+
+        target_shape = scores.shape[:-1]
+        k_expanded = _broadcast_k(
+            k.to(device=scores.device, dtype=scores.dtype),
+            target_shape,
+        )
+        k_clamped = k_expanded.clamp(min=eps, max=max(eps, float(n) - eps))
+        k_active = (
+            (k_expanded > eps) & (k_expanded < float(n) - eps)
+        ).to(scores.dtype)
+
+        detached = scores.detach()
+        lo = detached.amin(dim=-1) - float(tau)
+        hi = detached.amax(dim=-1)
+
+        for _ in range(int(iters)):
+            mid = 0.5 * (lo + hi)
+            mass = ((detached - mid.unsqueeze(-1)) / float(tau)).clamp(
+                0.0,
+                1.0,
+            ).sum(dim=-1)
+            too_much = mass > k_clamped
+            lo = torch.where(too_much, mid, lo)
+            hi = torch.where(too_much, hi, mid)
+
+        threshold = 0.5 * (lo + hi)
+        mask = ((scores - threshold.unsqueeze(-1)) / float(tau)).clamp(
+            0.0,
+            1.0,
+        )
+
+        ctx.save_for_backward(mask, k_active)
+        ctx.tau = float(tau)
+        ctx.k_shape = k.shape
+        return mask
+
+    @staticmethod
+    def backward(ctx: Any, grad_out: torch.Tensor) -> tuple[Any, ...]:
+        mask, k_active = ctx.saved_tensors
+        tau = ctx.tau
+
+        active = ((mask > 0.0) & (mask < 1.0)).to(mask.dtype)
+        denom = active.sum(dim=-1, keepdim=True)
+        has_active = denom > 0
+        denom = denom.clamp_min(1.0)
+
+        average_grad = (grad_out * active).sum(dim=-1, keepdim=True) / denom
+        average_grad = torch.where(
+            has_active,
+            average_grad,
+            torch.zeros_like(average_grad),
+        )
+        grad_scores = (active / tau) * (grad_out - average_grad)
+        grad_k_expanded = average_grad.squeeze(-1) * k_active
+        grad_k = grad_k_expanded.sum_to_size(ctx.k_shape)
+        return grad_scores, grad_k, None, None, None
+
+
+def soft_topk_mask(
+    scores: torch.Tensor,
+    k: torch.Tensor | float | int,
+    *,
+    tau: float,
+    impl: SoftTopKImpl,
+    iters: int,
+    eps: float = 1.0e-6,
+) -> torch.Tensor:
+    k_tensor = _as_k_tensor(k, scores)
+    if impl == 'sigmoid':
+        return _SigmoidTopKMask.apply(
+            scores,
+            k_tensor,
+            float(tau),
+            int(iters),
+            float(eps),
+        )
+    if impl == 'capped_simplex':
+        return _CappedSimplexTopKMask.apply(
+            scores,
+            k_tensor,
+            float(tau),
+            int(iters),
+            float(eps),
+        )
+    raise ValueError(f'unknown soft Top-K implementation: {impl}')
+
+
+def hard_topk_mask(
+    scores: torch.Tensor,
+    k: torch.Tensor | float | int,
+) -> torch.Tensor:
+    if scores.ndim < 1:
+        raise ValueError('scores must have at least one dimension')
+
+    n = scores.size(-1)
+    flat_scores = scores.reshape(-1, n)
+    target_shape = scores.shape[:-1]
+
+    k_tensor = _as_k_tensor(k, scores)
+    k_expanded = _broadcast_k(k_tensor, target_shape).reshape(-1)
+    k_flat = k_expanded.round().to(torch.long).clamp(min=0, max=n)
+
+    out = torch.zeros_like(flat_scores)
+    max_k = int(k_flat.max().item()) if k_flat.numel() else 0
+    if max_k == 0:
+        return out.reshape_as(scores)
+
+    _, indices = flat_scores.topk(max_k, dim=-1)
+    keep = (
+        torch.arange(max_k, device=scores.device).unsqueeze(0)
+        < k_flat.unsqueeze(1)
+    )
+    out.scatter_(1, indices, keep.to(out.dtype))
+    return out.reshape_as(scores)
+
+
+def straight_through_topk_mask(
+    scores: torch.Tensor,
+    k: torch.Tensor | float | int,
+    *,
+    tau: float,
+    impl: SoftTopKImpl,
+    iters: int,
+    eps: float = 1.0e-6,
+) -> torch.Tensor:
+    soft = soft_topk_mask(
+        scores,
+        k,
+        tau=tau,
+        impl=impl,
+        iters=iters,
+        eps=eps,
+    )
+    hard = hard_topk_mask(scores, k)
+    return hard + soft - soft.detach()
+
+
+def topk_mask(
+    scores: torch.Tensor,
+    k: torch.Tensor | float | int,
+    *,
+    mode: TopKMode,
+    tau: float,
+    impl: SoftTopKImpl,
+    iters: int,
+    eps: float = 1.0e-6,
+) -> torch.Tensor:
+    if mode == 'soft':
+        return soft_topk_mask(
+            scores,
+            k,
+            tau=tau,
+            impl=impl,
+            iters=iters,
+            eps=eps,
+        )
+    if mode in {'straight_through', 'st'}:
+        return straight_through_topk_mask(
+            scores,
+            k,
+            tau=tau,
+            impl=impl,
+            iters=iters,
+            eps=eps,
+        )
+    if mode == 'hard':
+        return hard_topk_mask(scores, k)
+    if mode == 'none':
+        return torch.ones_like(scores)
+    raise ValueError(f'unknown Top-K mode: {mode}')
+
+
+class SparsePreservationSAE(nn.Module):
+    def __init__(
+        self,
+        *,
+        input_dim: int,
+        latent_dims: int,
+        active_dims: int,
+    ) -> None:
+        super().__init__()
+        self.input_dim = int(input_dim)
+        self.latent_dims = int(latent_dims)
+        self.active_dims = int(active_dims)
+        self.encoder = nn.Linear(self.input_dim, self.latent_dims)
+        self.decoder = nn.Linear(self.latent_dims, self.input_dim)
+
+    def encode(
+        self,
+        x: torch.Tensor,
+        *,
+        mode: TopKMode,
+        tau: float,
+        impl: SoftTopKImpl,
+        iters: int,
+    ) -> torch.Tensor:
+        activations = torch.relu(self.encoder(x))
+        mask = topk_mask(
+            activations,
+            self.active_dims,
+            mode=mode,
+            tau=tau,
+            impl=impl,
+            iters=iters,
+        )
+        return activations * mask
+
+    def encode_topk(self, x: torch.Tensor) -> torch.Tensor:
+        return self.encode(
+            x,
+            mode='hard',
+            tau=1.0,
+            impl='sigmoid',
+            iters=64,
+        )
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        *,
+        mode: TopKMode,
+        tau: float,
+        impl: SoftTopKImpl,
+        iters: int,
+    ) -> tuple[torch.Tensor, torch.Tensor]:
+        sparse = self.encode(x, mode=mode, tau=tau, impl=impl, iters=iters)
+        return self.decoder(sparse), sparse
 
 
 def parse_args() -> argparse.Namespace:
@@ -58,6 +393,40 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--activation-l1-weight', type=float, default=1.0e-4)
     parser.add_argument('--student-temperature', type=float, default=0.05)
     parser.add_argument('--teacher-temperature', type=float, default=0.05)
+    parser.add_argument(
+        '--train-topk-mode',
+        choices=['soft', 'straight_through', 'st', 'hard', 'none'],
+        default='hard',
+        help='TopK mode used during training. Hard preserves old A2 behavior.',
+    )
+    parser.add_argument(
+        '--eval-topk-mode',
+        choices=['soft', 'straight_through', 'st', 'hard', 'none'],
+        default='hard',
+        help='TopK mode used during evaluation/export-style scoring.',
+    )
+    parser.add_argument(
+        '--topk-impl',
+        choices=['sigmoid', 'capped_simplex'],
+        default='sigmoid',
+    )
+    parser.add_argument('--topk-iters', type=int, default=64)
+    parser.add_argument('--topk-tau-start', type=float, default=1.0)
+    parser.add_argument('--topk-tau-end', type=float, default=0.25)
+    parser.add_argument('--pairwise-rank-weight', type=float, default=0.0)
+    parser.add_argument('--pairwise-top-k', type=int, default=8)
+    parser.add_argument('--pairwise-margin', type=float, default=0.05)
+    parser.add_argument('--eval-every-epoch', type=int, default=0)
+    parser.add_argument(
+        '--selection-metric',
+        choices=['recall_at_10', 'mrr', 'ndcg_at_10'],
+        default='ndcg_at_10',
+    )
+    parser.add_argument(
+        '--select-best-eval',
+        action=argparse.BooleanOptionalAction,
+        default=False,
+    )
     parser.add_argument('--score-normalize-sparse', action=argparse.BooleanOptionalAction, default=True)
     parser.add_argument('--seed', type=int, default=80)
     parser.add_argument('--device', default='auto')
@@ -207,16 +576,79 @@ def masked_kl(
     return F.kl_div(F.log_softmax(logits, dim=-1), teacher, reduction='batchmean')
 
 
+def topk_tau_for_epoch(args: argparse.Namespace, epoch_index: int) -> float:
+    if args.epochs <= 1:
+        return float(args.topk_tau_end)
+    fraction = epoch_index / float(args.epochs - 1)
+    return float(args.topk_tau_start) + fraction * (
+        float(args.topk_tau_end) - float(args.topk_tau_start)
+    )
+
+
+def top_rank_pairwise_loss(
+    scores: torch.Tensor,
+    teacher_scores: torch.Tensor,
+    mask: torch.Tensor,
+    *,
+    top_k: int,
+    margin: float,
+) -> torch.Tensor:
+    if top_k <= 1:
+        return torch.zeros((), dtype=scores.dtype, device=scores.device)
+
+    k = min(int(top_k), scores.shape[-1])
+    masked_teacher = teacher_scores.masked_fill(
+        ~mask,
+        torch.finfo(teacher_scores.dtype).min,
+    )
+    _, top_indices = masked_teacher.topk(k, dim=-1)
+    top_valid = mask.gather(1, top_indices)
+    top_teacher = teacher_scores.gather(1, top_indices)
+    top_student = scores.gather(1, top_indices)
+
+    teacher_delta = top_teacher.unsqueeze(2) - top_teacher.unsqueeze(1)
+    student_delta = top_student.unsqueeze(2) - top_student.unsqueeze(1)
+    valid_pairs = (
+        top_valid.unsqueeze(2)
+        & top_valid.unsqueeze(1)
+        & (teacher_delta > 0.0)
+    )
+    if not bool(valid_pairs.any()):
+        return torch.zeros((), dtype=scores.dtype, device=scores.device)
+    losses = F.relu(float(margin) - student_delta)
+    return losses.masked_select(valid_pairs).mean()
+
+
+def copy_state_dict_to_cpu(model: nn.Module) -> dict[str, torch.Tensor]:
+    return {
+        key: value.detach().cpu().clone()
+        for key, value in model.state_dict().items()
+    }
+
+
+def selection_score(
+    metrics: dict[str, Any],
+    *,
+    metric_name: str,
+) -> float:
+    return float(metrics.get('sparse', {}).get(metric_name, float('-inf')))
+
+
 def sparse_scores(
-    model: TopKSAE,
+    model: SparsePreservationSAE,
     queries: torch.Tensor,
     docs: torch.Tensor,
     *,
     normalize: bool,
+    mode: TopKMode,
+    tau: float,
+    impl: SoftTopKImpl,
+    iters: int,
 ) -> torch.Tensor:
-    query_sparse = model.encode_topk(queries)
+    query_sparse = model.encode(queries, mode=mode, tau=tau, impl=impl, iters=iters)
     flat_docs = docs.reshape(-1, docs.shape[-1])
-    doc_sparse = model.encode_topk(flat_docs).reshape(
+    doc_sparse = model.encode(flat_docs, mode=mode, tau=tau, impl=impl, iters=iters)
+    doc_sparse = doc_sparse.reshape(
         docs.shape[0],
         docs.shape[1],
         -1,
@@ -236,7 +668,7 @@ def dense_scores(queries: torch.Tensor, docs: torch.Tensor) -> torch.Tensor:
 
 
 def train_epoch(
-    model: TopKSAE,
+    model: SparsePreservationSAE,
     *,
     text_loader: DataLoader,
     candidate_rows: Sequence[CandidateExample],
@@ -245,6 +677,7 @@ def train_epoch(
     optimizer: torch.optim.Optimizer,
     args: argparse.Namespace,
     device: torch.device,
+    topk_tau: float,
 ) -> dict[str, float]:
     model.train()
     text_iter = iter(text_loader)
@@ -264,11 +697,18 @@ def train_epoch(
             text_iter = iter(text_loader)
             (text_batch,) = next(text_iter)
         text_batch = text_batch.to(device)
-        reconstruction, sparse = model(text_batch)
+        reconstruction, sparse = model(
+            text_batch,
+            mode=args.train_topk_mode,
+            tau=topk_tau,
+            impl=args.topk_impl,
+            iters=args.topk_iters,
+        )
         recon = torch.mean((reconstruction - text_batch) ** 2)
         l1 = torch.mean(torch.abs(sparse))
         loss = args.reconstruction_weight * recon + args.activation_l1_weight * l1
         kl = torch.zeros((), dtype=torch.float32, device=device)
+        rank_loss = torch.zeros((), dtype=torch.float32, device=device)
         if candidate_batches:
             rows = candidate_batches[step % len(candidate_batches)]
             tensors = build_candidate_tensors(
@@ -283,6 +723,10 @@ def train_epoch(
                 tensors['queries'],
                 tensors['docs'],
                 normalize=args.score_normalize_sparse,
+                mode=args.train_topk_mode,
+                tau=topk_tau,
+                impl=args.topk_impl,
+                iters=args.topk_iters,
             )
             kl = masked_kl(
                 student,
@@ -292,12 +736,22 @@ def train_epoch(
                 teacher_temperature=args.teacher_temperature,
             )
             loss = loss + args.candidate_kl_weight * kl
+            if args.pairwise_rank_weight > 0.0:
+                rank_loss = top_rank_pairwise_loss(
+                    student,
+                    teacher,
+                    tensors['mask'],
+                    top_k=args.pairwise_top_k,
+                    margin=args.pairwise_margin,
+                )
+                loss = loss + args.pairwise_rank_weight * rank_loss
         loss.backward()
         optimizer.step()
         losses['loss'].append(float(loss.detach().cpu()))
         losses['reconstruction'].append(float(recon.detach().cpu()))
         losses['activation_l1'].append(float(l1.detach().cpu()))
         losses['candidate_kl'].append(float(kl.detach().cpu()))
+        losses['pairwise_rank'].append(float(rank_loss.detach().cpu()))
     return {
         key: sum(values) / max(1, len(values))
         for key, values in losses.items()
@@ -306,7 +760,7 @@ def train_epoch(
 
 @torch.no_grad()
 def evaluate(
-    model: TopKSAE,
+    model: SparsePreservationSAE,
     rows: Sequence[CandidateExample],
     *,
     doc_vectors: dict[str, torch.Tensor],
@@ -335,6 +789,10 @@ def evaluate(
             tensors['queries'],
             tensors['docs'],
             normalize=args.score_normalize_sparse,
+            mode=args.eval_topk_mode,
+            tau=args.topk_tau_end,
+            impl=args.topk_impl,
+            iters=args.topk_iters,
         )
         dense = dense.masked_fill(~tensors['mask'], -1.0e9)
         sparse = sparse.masked_fill(~tensors['mask'], -1.0e9)
@@ -378,6 +836,15 @@ def render_report(path: Path, payload: dict[str, Any]) -> None:
         f"- `dense_checkpoint`: `{payload['dense_checkpoint']}`",
         f"- `latent_dims`: `{payload['arguments']['latent_dims']}`",
         f"- `active_dims`: `{payload['arguments']['active_dims']}`",
+        f"- `train_topk_mode`: `{payload['arguments']['train_topk_mode']}`",
+        f"- `eval_topk_mode`: `{payload['arguments']['eval_topk_mode']}`",
+        f"- `topk_impl`: `{payload['arguments']['topk_impl']}`",
+        f"- `topk_tau_start`: `{payload['arguments']['topk_tau_start']}`",
+        f"- `topk_tau_end`: `{payload['arguments']['topk_tau_end']}`",
+        f"- `pairwise_rank_weight`: `{payload['arguments']['pairwise_rank_weight']}`",
+        f"- `eval_every_epoch`: `{payload['arguments']['eval_every_epoch']}`",
+        f"- `selected_epoch`: `{payload.get('selected_epoch', 0)}`",
+        f"- `selection_metric`: `{payload.get('selection_metric')}`",
         f"- `train_rows`: `{payload['train_rows']}`",
         f"- `eval_rows`: `{payload['eval_rows']}`",
         '',
@@ -466,7 +933,7 @@ def main() -> int:
     dataset = TensorDataset(matrix)
     loader = DataLoader(dataset, batch_size=args.batch_size, shuffle=True)
 
-    sae = TopKSAE(
+    sae = SparsePreservationSAE(
         input_dim=matrix.shape[-1],
         latent_dims=args.latent_dims,
         active_dims=args.active_dims,
@@ -477,8 +944,13 @@ def main() -> int:
         weight_decay=args.weight_decay,
     )
     history = []
+    best_state: dict[str, torch.Tensor] | None = None
+    best_epoch = 0
+    best_score = float('-inf')
+    best_eval_metrics: dict[str, Any] | None = None
     started = time.perf_counter()
     for epoch in range(args.epochs):
+        topk_tau = topk_tau_for_epoch(args, epoch)
         metrics = train_epoch(
             sae,
             text_loader=loader,
@@ -488,11 +960,47 @@ def main() -> int:
             optimizer=optimizer,
             args=args,
             device=device,
+            topk_tau=topk_tau,
         )
         metrics['epoch'] = epoch + 1
+        metrics['topk_tau'] = topk_tau
+        if (
+            args.eval_every_epoch > 0
+            and (epoch + 1) % args.eval_every_epoch == 0
+        ):
+            epoch_eval = evaluate(
+                sae,
+                eval_rows,
+                doc_vectors=doc_vectors,
+                query_vectors=query_vectors,
+                args=args,
+                device=device,
+            )
+            score = selection_score(
+                epoch_eval,
+                metric_name=args.selection_metric,
+            )
+            metrics[f'eval_sparse_{args.selection_metric}'] = score
+            metrics['eval_sparse_tax_ndcg_at_10'] = float(
+                epoch_eval['sparse_tax'].get('ndcg_at_10', 0.0),
+            )
+            metrics['eval_sparse_tax_mrr'] = float(
+                epoch_eval['sparse_tax'].get('mrr', 0.0),
+            )
+            metrics['eval_sparse_tax_recall_at_10'] = float(
+                epoch_eval['sparse_tax'].get('recall_at_10', 0.0),
+            )
+            if score > best_score:
+                best_score = score
+                best_epoch = epoch + 1
+                best_eval_metrics = epoch_eval
+                if args.select_best_eval:
+                    best_state = copy_state_dict_to_cpu(sae)
         history.append(metrics)
         print(json.dumps(metrics, sort_keys=True), flush=True)
 
+    if args.select_best_eval and best_state is not None:
+        sae.load_state_dict(best_state)
     eval_metrics = evaluate(
         sae,
         eval_rows,
@@ -510,6 +1018,9 @@ def main() -> int:
         'train_rows': len(train_rows),
         'eval_rows': len(eval_rows),
         'text_records': len(text_vectors),
+        'selected_epoch': best_epoch if args.select_best_eval else 0,
+        'selection_metric': args.selection_metric,
+        'selection_score': best_score if best_epoch > 0 else None,
         'arguments': {
             key: str(value) if isinstance(value, Path) else value
             for key, value in vars(args).items()
@@ -517,6 +1028,8 @@ def main() -> int:
         'train_history': history,
         'eval_metrics': eval_metrics,
     }
+    if best_eval_metrics is not None:
+        payload['best_eval_metrics'] = best_eval_metrics
     write_json(args.output_dir / 'metrics.json', payload)
     if args.save_checkpoint:
         torch.save(
@@ -527,6 +1040,18 @@ def main() -> int:
             },
             args.output_dir / 'm80_sparse_sae.pt',
         )
+        if args.select_best_eval and best_state is not None:
+            torch.save(
+                {
+                    'state_dict': best_state,
+                    'arguments': payload['arguments'],
+                    'input_dim': int(matrix.shape[-1]),
+                    'selected_epoch': best_epoch,
+                    'selection_metric': args.selection_metric,
+                    'selection_score': best_score,
+                },
+                args.output_dir / 'm80_sparse_sae.best.pt',
+            )
     render_report(args.output_dir / 'summary.md', payload)
     print(f'wrote M80-A2 sparse preservation -> {args.output_dir}')
     print(json.dumps(eval_metrics, indent=2, sort_keys=True))

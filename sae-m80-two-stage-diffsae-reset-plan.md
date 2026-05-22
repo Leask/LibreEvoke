@@ -309,12 +309,16 @@ Loss:
 L_A2 =
   KL( dense student retrieval distribution || sparse SAE distribution )
   + optional reconstruction loss
+  + optional top-rank pairwise loss over dense-teacher top positions
   + optional multi-positive soft top-k recall loss
   + optional k-budget loss
 ```
 
-Use soft top-k for training. Use hard top-k for evaluation and exported codes.
-Do not start with straight-through hard top-k unless soft top-k fails.
+Use hard top-k for evaluation and exported codes. Soft/straight-through top-k
+is allowed as a training diagnostic, but current A2.1 evidence shows it does
+not automatically improve hard-export ranking. Validation-based best-epoch
+selection is required because later epochs can improve Recall@10 while
+damaging MRR/NDCG.
 
 Promotion gate:
 
@@ -332,9 +336,6 @@ Implementation status:
   and report dense-vs-sparse candidate sparse tax.
 - The smoke path is valid, but the first 2048/k32 medium run is not promotable:
   sparse Recall@10/MRR/NDCG@10 drops by roughly `-0.0856/-0.1164/-0.1143`.
-- The active A2 experiment is 4096/k64 with stronger candidate KL. If it still
-  has large sparse tax, the next change should be soft/differentiable TopK or
-  score calibration, not just more epochs.
 - Follow-up A2 diagnostics show 8192/k256 is the current best shared hard-TopK
   result, with sparse tax about `-0.0182/-0.0563/-0.0376` for
   Recall@10/MRR/NDCG@10. This is useful but not promotable, and k256 is too
@@ -343,8 +344,14 @@ Implementation status:
   it breaks latent coordinate alignment and worsens sparse tax. If asymmetric
   sparse preservation is reopened, it needs shared initialization, tied atoms,
   or an explicit coordinate-alignment loss.
-- The next preferred direction is shared SAE plus query-side adapter/gate or
-  soft/straight-through TopK training before more capacity sweeps.
+- A2.1 implemented soft/ST TopK, top-rank pairwise loss, and hard-eval
+  validation selection. Soft/ST is parked as the primary fix because it improves
+  coverage more than top-rank quality under hard export. Best-epoch selection
+  is positive: `m80-a2-hard-l8192-k256-kl1-pair01-e50-select-ndcg` reaches
+  sparse tax about `-0.0154/-0.0278/-0.0177`.
+- The next preferred direction is a balanced selection objective or calibrated
+  sparse scoring after hard atom export. Do not continue last-epoch scalar
+  sweeps.
 - The detailed A2 report is `sae-m80-a2-sparse-preservation-report.md`.
 
 ### M80-A3: Joint Training Control
