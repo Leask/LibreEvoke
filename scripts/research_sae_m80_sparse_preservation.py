@@ -405,6 +405,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--candidate-kl-weight', type=float, default=0.20)
     parser.add_argument('--label-ce-weight', type=float, default=0.0)
     parser.add_argument('--label-ce-temperature', type=float, default=0.05)
+    parser.add_argument('--label-margin-weight', type=float, default=0.0)
+    parser.add_argument('--label-margin', type=float, default=0.05)
     parser.add_argument('--reconstruction-weight', type=float, default=1.0)
     parser.add_argument('--activation-l1-weight', type=float, default=1.0e-4)
     parser.add_argument('--student-temperature', type=float, default=0.05)
@@ -719,6 +721,27 @@ def multi_positive_ce(
     ).mean()
 
 
+def positive_margin_loss(
+    scores: torch.Tensor,
+    labels: torch.Tensor,
+    mask: torch.Tensor,
+    *,
+    margin: float,
+) -> torch.Tensor:
+    positives = (labels > 0.0) & mask
+    negatives = (labels <= 0.0) & mask
+    valid_rows = positives.any(dim=-1) & negatives.any(dim=-1)
+    if not bool(valid_rows.any()):
+        return torch.zeros((), dtype=scores.dtype, device=scores.device)
+
+    pos_scores = scores.masked_fill(~positives, torch.finfo(scores.dtype).min)
+    neg_scores = scores.masked_fill(~negatives, torch.finfo(scores.dtype).min)
+    pos_pool = torch.logsumexp(pos_scores, dim=-1)
+    neg_pool = torch.logsumexp(neg_scores, dim=-1)
+    losses = F.softplus(float(margin) + neg_pool - pos_pool)
+    return losses.masked_select(valid_rows).mean()
+
+
 def topk_tau_for_epoch(args: argparse.Namespace, epoch_index: int) -> float:
     if args.epochs <= 1:
         return float(args.topk_tau_end)
@@ -1024,6 +1047,7 @@ def train_epoch(
         loss = args.reconstruction_weight * recon + args.activation_l1_weight * l1
         kl = torch.zeros((), dtype=torch.float32, device=device)
         label_ce = torch.zeros((), dtype=torch.float32, device=device)
+        label_margin = torch.zeros((), dtype=torch.float32, device=device)
         rank_loss = torch.zeros((), dtype=torch.float32, device=device)
         if candidate_batches:
             rows = candidate_batches[step % len(candidate_batches)]
@@ -1068,6 +1092,17 @@ def train_epoch(
                     temperature=args.label_ce_temperature,
                 )
                 loss = loss + args.label_ce_weight * label_ce
+            if args.label_margin_weight > 0.0:
+                # Directly protects first-positive rank. Unlike CE, this asks
+                # only that positive evidence beat the negative pool, so it is
+                # a narrower MRR-oriented correction on top of teacher KL.
+                label_margin = positive_margin_loss(
+                    student,
+                    tensors['labels'],
+                    tensors['mask'],
+                    margin=args.label_margin,
+                )
+                loss = loss + args.label_margin_weight * label_margin
             if args.pairwise_rank_weight > 0.0:
                 rank_loss = top_rank_pairwise_loss(
                     student,
@@ -1084,6 +1119,7 @@ def train_epoch(
         losses['activation_l1'].append(float(l1.detach().cpu()))
         losses['candidate_kl'].append(float(kl.detach().cpu()))
         losses['label_ce'].append(float(label_ce.detach().cpu()))
+        losses['label_margin'].append(float(label_margin.detach().cpu()))
         losses['pairwise_rank'].append(float(rank_loss.detach().cpu()))
     return {
         key: sum(values) / max(1, len(values))
@@ -1187,6 +1223,7 @@ def render_report(path: Path, payload: dict[str, Any]) -> None:
         f"- `sparse_checkpoint`: `{payload['arguments'].get('sparse_checkpoint')}`",
         f"- `pairwise_rank_weight`: `{payload['arguments']['pairwise_rank_weight']}`",
         f"- `label_ce_weight`: `{payload['arguments']['label_ce_weight']}`",
+        f"- `label_margin_weight`: `{payload['arguments']['label_margin_weight']}`",
         f"- `eval_every_epoch`: `{payload['arguments']['eval_every_epoch']}`",
         f"- `selected_epoch`: `{payload.get('selected_epoch', 0)}`",
         f"- `selection_metric`: `{payload.get('selection_metric')}`",
