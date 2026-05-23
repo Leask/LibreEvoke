@@ -292,6 +292,12 @@ Acceptance:
 
 Goal: make BM25v behave like a real PostgreSQL index, not a diagnostic blob.
 
+Status: V0 immutable-generation storage safety smoke is validated locally.
+The current tests cover publish rollback visibility, scan-start generation
+pinning, old-reader cleanup guards, post-reader compaction, crash before a
+publish commit, crash after a publish commit, and compaction survival after
+restart.
+
 Tasks:
 
 1. Harden generation pinning:
@@ -314,6 +320,19 @@ Acceptance:
 - Crash/pinning/cleanup smokes pass in temporary PostgreSQL clusters.
 - A failed publish remains invisible.
 - A successful publish survives restart.
+
+Validated commands:
+
+```bash
+python3 scripts/test_bm25v_postgres_index_relation.py \
+  --admin-dsn dbname=postgres
+python3 scripts/test_bm25v_postgres_index_relation_crash.py \
+  --pg-config /opt/homebrew/opt/postgresql@18/bin/pg_config
+python3 scripts/test_bm25v_postgres_generation_mvcc.py \
+  --admin-dsn dbname=postgres
+python3 scripts/test_bm25v_postgres_generation_crash.py \
+  --pg-config /opt/homebrew/opt/postgresql@18/bin/pg_config
+```
 
 ## Phase 8: Public Documentation And Experimental Release Gate
 
@@ -357,13 +376,15 @@ Stop and reassess if any of these happen:
 
 ## Immediate Next Commit Scope
 
-The next implementation commit should move from wrapper parity to storage
-safety:
+The next implementation commit should move from storage safety to the final
+pre-API engineering gate:
 
-1. harden immutable generation publish ordering;
-2. add scan-start generation pinning smoke coverage;
-3. add crash-before-publish and crash-after-publish smoke coverage;
-4. add conservative cleanup guard tests;
-5. then run BM25 main 10-run regression before public SQL/API design.
+1. run BM25 main 10-run regression to verify BM25v code has not slowed the
+   existing BM25 path;
+2. add a small local user-table smoke around the experimental BM25v query
+   wrappers;
+3. summarize q100/q300 wrapper parity, storage safety, and BM25 regression in
+   one productization readiness note;
+4. only then draft the experimental user-facing SQL/API shape.
 
 Do not start broad Deep Fusion work in this phase.
