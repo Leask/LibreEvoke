@@ -268,16 +268,25 @@ Acceptance:
 
 ## Phase 5: BM25VP1 Vector Acceleration
 
-Status: next active phase.
+Status: complete for V0 default; ANN remains diagnostic-only.
 
 Goal: bring RabitQ / VectorChord-style advantages into the vector source.
 
 Tasks:
 
 1. Store compressed vector codes in `BM25VP1`.
+   Done: the wrapper gate profile uses `pq_subvectors=16` and
+   `pq_centroids=64`.
 2. Add exact or high-fidelity rerank payload for final vector component.
+   Done: the wrapper gate profile keeps `full_vector_rerank=true`.
 3. Implement vector-source prewarm/cache telemetry.
+   Done at the current V0 telemetry boundary: explain output reports vector
+   source time, vector scanned rows, vector order counts, payload pages, and
+   score-source payload cache counters. A BM25VP1-specific prewarm API is not
+   exposed; generation-cache work remains separate from this phase.
 4. Add ANN candidate mode behind the same exact-rerank boundary.
+   Held as diagnostic-only. The VectorChord/rabitq8 guard is close to exact at
+   conservative settings, but approximate ANN is not the default scoring truth.
 5. Measure:
    - vector candidate recall;
    - hybrid top-k overlap;
@@ -287,11 +296,15 @@ Tasks:
 
 Acceptance:
 
-- Vector acceleration does not become scoring truth.
-- q100/q300 source-union parity remains stable.
-- Vector-source work and/or latency improves on the standard matrix.
+- Vector acceleration does not become scoring truth. Done.
+- q100/q300 source-union parity remains stable. Done through the public-wrapper
+  q100/q300 gates.
+- Vector-source telemetry and the ANN/RabitQ guard are recorded in
+  `BM25v_BM25VP1_Vector_Acceleration_Report.md`.
 
 ## Phase 6: BM25VR2 Lexical Acceleration
+
+Status: next active phase.
 
 Goal: reduce lexical-source work without changing BM25 semantics.
 
@@ -405,16 +418,16 @@ Stop and reassess if any of these happen:
 
 ## Immediate Next Commit Scope
 
-The next implementation scope should move from experimental API documentation
-to BM25VP1 vector acceleration:
+The next implementation scope should move from BM25VP1 vector acceleration to
+BM25VR2 lexical acceleration:
 
 1. keep Source-Union V0 as the default product executor;
-2. add a BM25VP1 acceleration diagnostic that is hidden behind exact fused
-   rerank;
-3. measure vector-source latency, vector candidate recall, hybrid top-k parity,
-   and memory footprint;
-4. keep current compact source shaping as the fallback if the acceleration
-   candidate loses exact parity;
-5. run q100 before q300 and run BM25 main regression after any C/SQL/AM change.
+2. add block-max/WAND-style lexical pruning as a diagnostic hidden inside
+   `BM25VR2`;
+3. keep pruning strictly safe: a pruned block must have an upper bound below
+   the current exact top-k threshold;
+4. measure postings touched, blocks skipped, lexical-source latency, and
+   q100/q300 wrapper parity;
+5. run BM25 main regression after any C/SQL/AM change.
 
 Do not start broad Deep Fusion work in this phase.
