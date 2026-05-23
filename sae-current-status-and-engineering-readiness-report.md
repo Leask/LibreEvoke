@@ -48,13 +48,15 @@ BM25+SAE; it produces a small but consistent holdout/eval gain over fixed
 scoring. M105 broadens that result across four postings-generated candidate
 configs with query-stable splits and cost-aware selection. It preserves a small
 but consistent gain over fixed BM25+SAE across holdout/eval averages and keeps
-`d8_p16_bm25100` as the first compact runtime-contract candidate. The active
-next step was expected to be export/parity, but M106 shows that Stage-B is
-still supervision-limited: simply increasing qrel/pairwise weights or adding
-larger hard-negative pools does not help much, while re-materializing more M81
-human-qrel rows under the same `m96_k512` representation improves NDCG deltas.
-The active next step is now scaling that clean supervision path to the full M81
-train surface before any SQL-facing runtime work.
+`d8_p16_bm25100` as the first compact runtime-contract candidate. M106 then
+shows that Stage-B is still supervision-limited: simply increasing
+qrel/pairwise weights or adding larger hard-negative pools does not help much,
+while re-materializing more M81 human-qrel rows under the same `m96_k512`
+representation improves NDCG deltas. M107 scales that clean path to the full
+M81 train surface and proves the exported ranker still transfers back to the
+original M105/M97 surface without retraining. However, M107's transfer ranking
+delta is smaller than M105's in-surface ranking delta, so the active next step
+is mixed-surface Stage-B selection/training before SQL-facing runtime work.
 
 Allowed now:
 
@@ -292,6 +294,22 @@ Allowed now:
   Stage-B is supervision-limited. M107 should scale this to the full M81 train
   split and then test whether the larger-supervision ranker transfers back to
   the original M105/M97 eval surface.
+- M107: promote larger-supervision Stage-B as a positive but not final
+  SQL-facing result. M107 materializes the full M81 train split with
+  `m96_k512`, producing `71,417` documents, `3,920` queries, and `15,680`
+  runtime rows across the same four M105 candidate configs. Training selects
+  epoch `240` and takes `922.38s` on Spark CUDA. On its own full-train eval
+  surface, fixed `BM25+SAE` reaches Recall@100/MRR@20/NDCG@10/MAP@100
+  `0.4104/0.4748/0.3844/0.2778`; M107 reaches
+  `0.4133/0.4862/0.3911/0.2819`. The exported M107 ranker transfers back to
+  the original M105/M97 eval surface without retraining: fixed reaches
+  `0.4425/0.5226/0.4297/0.2956`; M107 transfer reaches
+  `0.4464/0.5285/0.4319/0.2976`. This is a transfer pass, but it does not
+  fully preserve M105's original M97 ranking delta
+  (`+0.0022/+0.0100/+0.0044/+0.0047`). The next step should be M108
+  mixed-surface selection/training: keep full M81 supervision while explicitly
+  selecting against the M105/M97 transfer surface before any SQL runtime
+  contract work.
 - M81: active preparation. M80-A2.3 proved that the focused `36,867` document
   surface is still too narrow, so M81 shifts the immediate work to a larger
   Stage-A surface and dense-vector cache before additional model changes.
