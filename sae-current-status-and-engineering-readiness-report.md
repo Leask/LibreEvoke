@@ -42,8 +42,12 @@ the existing M81 candidate surface is too small to validate true full-corpus
 candidate control. M103 then implements postings-driven full-corpus candidate
 generation over the M97/M81 eval corpus and exposes a distribution-shift
 blocker: fixed BM25+SAE is more robust than the M101 residual scorer on the
-new generated candidate pools. The active next step is Stage-B retraining on
-postings-generated rows, not direct SQL productization of the M101 scorer.
+new generated candidate pools. M104 addresses that blocker by retraining the
+same residual-ranker shape on postings-generated rows initialized from fixed
+BM25+SAE; it produces a small but consistent holdout/eval gain over fixed
+scoring. The active next step is broadening this postings-trained Stage-B
+route across more candidate configs with cost-aware model selection, not direct
+SQL productization yet.
 
 Allowed now:
 
@@ -241,6 +245,19 @@ Allowed now:
   relative to fixed scoring. This shows that M101 learned the M98 candidate
   surface distribution and must be retrained or recalibrated on
   postings-generated candidate rows before read-only PostgreSQL integration.
+- M104: promote postings-generated Stage-B retraining as the next ranker
+  direction. M104 trains on the compact `d8_p16_bm25100` candidate config,
+  initialized from fixed `BM25+SAE w2` and using qrels plus fixed-score teacher
+  supervision. It rebuilds query and candidate feature normalization from the
+  postings-generated train split. Best epoch is `100`; elapsed time is
+  `66.79s` on Spark CUDA. On holdout, fixed `BM25+SAE` reaches
+  Recall@100/MRR@20/NDCG@10/MAP@100 `0.4239/0.5338/0.4307/0.2891`; M104
+  reaches `0.4249/0.5439/0.4347/0.2959`. On eval, fixed reaches
+  `0.4355/0.5217/0.4289/0.2940`; M104 reaches
+  `0.4366/0.5317/0.4332/0.2986`. This is a modest but consistent distribution
+  repair. It is not yet product-ready because it only covers one compact
+  candidate config; the next step should train/evaluate over multiple configs
+  with a candidate-cost-aware gate.
 - M81: active preparation. M80-A2.3 proved that the focused `36,867` document
   surface is still too narrow, so M81 shifts the immediate work to a larger
   Stage-A surface and dense-vector cache before additional model changes.

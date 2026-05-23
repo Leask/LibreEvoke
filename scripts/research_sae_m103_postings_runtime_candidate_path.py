@@ -399,70 +399,19 @@ def evaluate_config(
     export: dict[str, Any],
     args: argparse.Namespace,
 ) -> dict[str, Any]:
-    doc_ids = [record.record_id for record in documents]
-    runtime_rows: list[RuntimeCandidateRow] = []
-    traces: list[dict[str, float]] = []
     started = time.perf_counter()
-    for context in contexts:
-        query = context.query
-        selected_terms = select_terms(
-            context.full_terms,
-            strategy='top_weight',
-            active_dims=config.active_dims,
-            postings_per_dim=config.postings_per_dim,
-            incremental_penalty=0.0,
-            doc_indices_by_dim=doc_indices_by_dim,
-            df=df,
-            doc_count=len(documents),
-        )
-        sae_candidates, sae_postings_touched = generate_candidates(
-            selected_terms,
-            doc_indices_by_dim=doc_indices_by_dim,
-        )
-        bm25_candidates = top_doc_indices(
-            context.bm25_scores,
-            config.bm25_candidate_k,
-        )
-        candidates = sorted(set(sae_candidates) | bm25_candidates)
-        if not candidates:
-            candidates = sorted(top_doc_indices(context.bm25_scores, args.top_k))
-        sae_scores, sae_lookups, sae_hits = score_sae_candidates(
-            full_terms=context.full_terms,
-            impacts=impacts,
-            candidates=candidates,
-        )
-        runtime_row = build_runtime_row(
-            query=query,
-            doc_indices=candidates,
-            doc_ids=doc_ids,
-            bm25_scores=context.bm25_scores,
-            sae_scores=sae_scores,
-            qrels=qrels,
-            feature_meta=export['feature_meta'],
-        )
-        trace = {
-            'candidate_docs': float(len(candidates)),
-            'bm25_candidate_docs': float(len(bm25_candidates)),
-            'sae_candidate_docs': float(len(sae_candidates)),
-            'bm25_postings_touched': float(context.bm25_postings_touched),
-            'sae_generation_postings_touched': float(sae_postings_touched),
-            'sae_full_query_terms': float(len(context.full_terms)),
-            'sae_selected_query_terms': float(len(selected_terms)),
-            'sae_rerank_lookups': float(sae_lookups),
-            'sae_rerank_hits': float(sae_hits),
-        }
-        runtime_rows.append(
-            RuntimeCandidateRow(
-                query_id=runtime_row.query_id,
-                split=runtime_row.split,
-                family=runtime_row.family,
-                doc_ids=runtime_row.doc_ids,
-                row=runtime_row.row,
-                trace=trace,
-            ),
-        )
-        traces.append(trace)
-
+    runtime_rows = generate_runtime_rows(
+        config=config,
+        documents=documents,
+        contexts=contexts,
+        qrels=qrels,
+        impacts=impacts,
+        df=df,
+        doc_indices_by_dim=doc_indices_by_dim,
+        feature_meta=export['feature_meta'],
+        top_k=args.top_k,
+    )
+    traces = [row.trace for row in runtime_rows]
     runtime_scores = score_with_exported_model(
         [row.row for row in runtime_rows],
         export,
@@ -542,6 +491,81 @@ def evaluate_config(
             'mean_query_ms': elapsed / max(1, len(runtime_rows)) * 1000.0,
         },
     }
+
+
+def generate_runtime_rows(
+    *,
+    config: RunConfig,
+    documents: Sequence[EmbeddingRecord],
+    contexts: Sequence[QueryContext],
+    qrels: dict[str, dict[str, float]],
+    impacts: Sequence[dict[int, float]],
+    df: dict[int, int],
+    doc_indices_by_dim: dict[int, tuple[int, ...]],
+    feature_meta: dict[str, Any],
+    top_k: int,
+) -> list[RuntimeCandidateRow]:
+    doc_ids = [record.record_id for record in documents]
+    runtime_rows: list[RuntimeCandidateRow] = []
+    for context in contexts:
+        query = context.query
+        selected_terms = select_terms(
+            context.full_terms,
+            strategy='top_weight',
+            active_dims=config.active_dims,
+            postings_per_dim=config.postings_per_dim,
+            incremental_penalty=0.0,
+            doc_indices_by_dim=doc_indices_by_dim,
+            df=df,
+            doc_count=len(documents),
+        )
+        sae_candidates, sae_postings_touched = generate_candidates(
+            selected_terms,
+            doc_indices_by_dim=doc_indices_by_dim,
+        )
+        bm25_candidates = top_doc_indices(
+            context.bm25_scores,
+            config.bm25_candidate_k,
+        )
+        candidates = sorted(set(sae_candidates) | bm25_candidates)
+        if not candidates:
+            candidates = sorted(top_doc_indices(context.bm25_scores, top_k))
+        sae_scores, sae_lookups, sae_hits = score_sae_candidates(
+            full_terms=context.full_terms,
+            impacts=impacts,
+            candidates=candidates,
+        )
+        runtime_row = build_runtime_row(
+            query=query,
+            doc_indices=candidates,
+            doc_ids=doc_ids,
+            bm25_scores=context.bm25_scores,
+            sae_scores=sae_scores,
+            qrels=qrels,
+            feature_meta=feature_meta,
+        )
+        trace = {
+            'candidate_docs': float(len(candidates)),
+            'bm25_candidate_docs': float(len(bm25_candidates)),
+            'sae_candidate_docs': float(len(sae_candidates)),
+            'bm25_postings_touched': float(context.bm25_postings_touched),
+            'sae_generation_postings_touched': float(sae_postings_touched),
+            'sae_full_query_terms': float(len(context.full_terms)),
+            'sae_selected_query_terms': float(len(selected_terms)),
+            'sae_rerank_lookups': float(sae_lookups),
+            'sae_rerank_hits': float(sae_hits),
+        }
+        runtime_rows.append(
+            RuntimeCandidateRow(
+                query_id=runtime_row.query_id,
+                split=runtime_row.split,
+                family=runtime_row.family,
+                doc_ids=runtime_row.doc_ids,
+                row=runtime_row.row,
+                trace=trace,
+            ),
+        )
+    return runtime_rows
 
 
 def exact_bm25_rankings(
