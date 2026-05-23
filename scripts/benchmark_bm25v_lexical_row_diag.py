@@ -35,6 +35,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--subvector-count', type=int, default=1)
     parser.add_argument('--centroids', type=int, default=64)
     parser.add_argument('--iterations', type=int, default=2)
+    parser.add_argument('--block-rows', type=int, default=8)
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     return parser.parse_args()
 
@@ -55,6 +56,7 @@ def c_diag_case(
     header: Any,
     index: pq.PqIndex,
     query: oracle.QuerySpec,
+    block_rows: int,
 ) -> dict[str, Any]:
     expected = expected_hits(index, segment_path, header, query, query.k)
     started = time.perf_counter()
@@ -66,6 +68,7 @@ def c_diag_case(
             'title,body',
             f'{query.title_weight},{query.body_weight}',
             str(query.k),
+            str(block_rows),
         ],
         text=True,
         capture_output=True,
@@ -90,11 +93,13 @@ def c_diag_case(
         ),
         default=0.0,
     )
+    block_upper = payload.get('block_upper') or {}
     return {
         'query': query.name,
         'c_process_ms': c_ms,
         'matches_python_topk': actual_ids == expected_ids,
         'max_score_abs_error': max_score_abs_error,
+        'block_upper': block_upper,
         'actual_doc_ids': [doc_id for _, doc_id in actual_ids],
         'expected_doc_ids': [doc_id for _, doc_id in expected_ids],
     }
@@ -120,11 +125,40 @@ def main() -> None:
         compile_diag(binary)
         header = write_segment_with_source_metadata(index, stats, segment_path)
         cases = [
-            c_diag_case(binary, segment_path, header, index, query)
+            c_diag_case(
+                binary,
+                segment_path,
+                header,
+                index,
+                query,
+                args.block_rows,
+            )
             for query in queries
         ]
 
     latencies = [float(case['c_process_ms']) for case in cases]
+    block_cases = [
+        case['block_upper']
+        for case in cases
+        if isinstance(case.get('block_upper'), dict) and
+        case['block_upper'].get('enabled') is True
+    ]
+    skippable_blocks = [
+        float(case.get('skippable_blocks') or 0.0)
+        for case in block_cases
+    ]
+    skippable_rows = [
+        float(case.get('skippable_rows') or 0.0)
+        for case in block_cases
+    ]
+    block_refs = [
+        float(case.get('block_refs') or 0.0)
+        for case in block_cases
+    ]
+    matched_postings = [
+        float(case.get('matched_postings') or 0.0)
+        for case in block_cases
+    ]
     payload = {
         'generated_at': datetime.now(timezone.utc).isoformat(),
         'git': {
@@ -137,6 +171,7 @@ def main() -> None:
             'subvector_count': args.subvector_count,
             'centroids': args.centroids,
             'iterations': args.iterations,
+            'block_rows': args.block_rows,
         },
         'quality': {
             'query_count': len(cases),
@@ -148,9 +183,29 @@ def main() -> None:
                 float(case['max_score_abs_error'])
                 for case in cases
             ),
+            'block_bound_violation_count': sum(
+                int((case.get('block_upper') or {}).get('bound_violations') or 0)
+                for case in cases
+            ),
         },
         'timing': {
             'mean_c_process_ms': statistics.fmean(latencies),
+        },
+        'block_upper': {
+            'enabled_cases': len(block_cases),
+            'mean_block_refs': (
+                statistics.fmean(block_refs) if block_refs else 0.0
+            ),
+            'mean_matched_postings': (
+                statistics.fmean(matched_postings) if matched_postings else 0.0
+            ),
+            'mean_skippable_blocks': (
+                statistics.fmean(skippable_blocks)
+                if skippable_blocks else 0.0
+            ),
+            'mean_skippable_rows': (
+                statistics.fmean(skippable_rows) if skippable_rows else 0.0
+            ),
         },
         'cases': cases,
     }

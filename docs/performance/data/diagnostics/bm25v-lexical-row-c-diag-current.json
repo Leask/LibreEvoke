@@ -1,4 +1,11 @@
 {
+  "block_upper": {
+    "enabled_cases": 5,
+    "mean_block_refs": 500.2,
+    "mean_matched_postings": 828.0,
+    "mean_skippable_blocks": 10.4,
+    "mean_skippable_rows": 83.2
+  },
   "cases": [
     {
       "actual_doc_ids": [
@@ -13,7 +20,21 @@
         60,
         70
       ],
-      "c_process_ms": 145.2107909717597,
+      "block_upper": {
+        "block_count": 128,
+        "block_refs": 231,
+        "block_rows": 8,
+        "bound_violations": 0,
+        "enabled": true,
+        "matched_postings": 313,
+        "matched_records": 2,
+        "max_safe_block_score": 3.02451706,
+        "skippable_blocks": 25,
+        "skippable_rows": 200,
+        "threshold": 9.49927139,
+        "upper_checks": 128
+      },
+      "c_process_ms": 4.423542064614594,
       "expected_doc_ids": [
         1,
         2,
@@ -43,7 +64,21 @@
         60,
         70
       ],
-      "c_process_ms": 4.567249969113618,
+      "block_upper": {
+        "block_count": 128,
+        "block_refs": 485,
+        "block_rows": 8,
+        "bound_violations": 0,
+        "enabled": true,
+        "matched_postings": 719,
+        "matched_records": 4,
+        "max_safe_block_score": 6.39766169,
+        "skippable_blocks": 25,
+        "skippable_rows": 200,
+        "threshold": 9.49927139,
+        "upper_checks": 128
+      },
+      "c_process_ms": 3.992458921857178,
       "expected_doc_ids": [
         1,
         2,
@@ -73,7 +108,21 @@
         178,
         198
       ],
-      "c_process_ms": 3.728416981175542,
+      "block_upper": {
+        "block_count": 128,
+        "block_refs": 511,
+        "block_rows": 8,
+        "bound_violations": 0,
+        "enabled": true,
+        "matched_postings": 1069,
+        "matched_records": 4,
+        "max_safe_block_score": 8.64372635,
+        "skippable_blocks": 1,
+        "skippable_rows": 8,
+        "threshold": 9.8511095,
+        "upper_checks": 128
+      },
+      "c_process_ms": 3.925165976397693,
       "expected_doc_ids": [
         18,
         38,
@@ -103,7 +152,21 @@
         49,
         54
       ],
-      "c_process_ms": 3.433709032833576,
+      "block_upper": {
+        "block_count": 128,
+        "block_refs": 509,
+        "block_rows": 8,
+        "bound_violations": 0,
+        "enabled": true,
+        "matched_postings": 816,
+        "matched_records": 4,
+        "max_safe_block_score": 1.61373222,
+        "skippable_blocks": 1,
+        "skippable_rows": 8,
+        "threshold": 10.3669434,
+        "upper_checks": 128
+      },
+      "c_process_ms": 3.7653750041499734,
       "expected_doc_ids": [
         9,
         14,
@@ -133,7 +196,21 @@
         96,
         106
       ],
-      "c_process_ms": 3.7404579925350845,
+      "block_upper": {
+        "block_count": 128,
+        "block_refs": 765,
+        "block_rows": 8,
+        "bound_violations": 0,
+        "enabled": true,
+        "matched_postings": 1223,
+        "matched_records": 6,
+        "max_safe_block_score": 0,
+        "skippable_blocks": 0,
+        "skippable_rows": 0,
+        "threshold": 6.39766169,
+        "upper_checks": 128
+      },
+      "c_process_ms": 3.720875014550984,
       "expected_doc_ids": [
         16,
         26,
@@ -152,23 +229,25 @@
     }
   ],
   "config": {
+    "block_rows": 8,
     "centroids": 64,
     "docs": 1024,
     "iterations": 2,
     "k": 10,
     "subvector_count": 1
   },
-  "generated_at": "2026-05-02T00:01:49.133002+00:00",
+  "generated_at": "2026-05-23T03:14:24.735269+00:00",
   "git": {
     "branch": "bm25v",
-    "commit": "4f8506866063125194b827558d873835f4886db2"
+    "commit": "f8e80366d2104fd8e49df1010a9391c94604b8f7"
   },
   "quality": {
+    "block_bound_violation_count": 0,
     "max_score_abs_error": 7.497577669823841e-07,
     "mismatch_count": 0,
     "query_count": 5
   },
   "timing": {
-    "mean_c_process_ms": 32.136124989483505
+    "mean_c_process_ms": 3.9654833963140845
   }
 }

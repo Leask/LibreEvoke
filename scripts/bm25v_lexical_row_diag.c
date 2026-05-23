@@ -123,6 +123,16 @@ typedef struct bm25v_hit
     float score;
 } bm25v_hit;
 
+typedef struct bm25v_block_upper
+{
+    float *values;
+    uint64_t block_rows;
+    uint64_t block_count;
+    uint64_t matched_records;
+    uint64_t matched_postings;
+    uint64_t block_refs;
+} bm25v_block_upper;
+
 _Static_assert(
     sizeof(bm25v_segment_header) == BM25V_SEGMENT_HEADER_BYTES,
     "BM25v segment header must stay 128 bytes"
@@ -577,12 +587,42 @@ accumulate_record(
     const bm25v_lexical_row_header *header,
     const bm25v_field_term_record *record,
     float weight,
-    float *scores
+    float *scores,
+    bm25v_block_upper *block_upper
 )
 {
     uint64_t payload_pos = header->postings_offset + record->posting_offset;
     uint64_t previous_row = 0;
     bool have_previous_row = false;
+    float *record_block_upper = NULL;
+    bool *record_block_seen = NULL;
+    uint64_t *record_touched_blocks = NULL;
+    uint64_t record_touched_count = 0;
+
+    if (block_upper != NULL && block_upper->block_count > 0)
+    {
+        record_block_upper = calloc(
+            (size_t) block_upper->block_count,
+            sizeof(*record_block_upper)
+        );
+        record_block_seen = calloc(
+            (size_t) block_upper->block_count,
+            sizeof(*record_block_seen)
+        );
+        record_touched_blocks = calloc(
+            (size_t) block_upper->block_count,
+            sizeof(*record_touched_blocks)
+        );
+        if (record_block_upper == NULL ||
+            record_block_seen == NULL ||
+            record_touched_blocks == NULL)
+        {
+            fprintf(stderr, "out of memory\n");
+            exit(2);
+        }
+        block_upper->matched_records++;
+        block_upper->matched_postings += record->posting_count;
+    }
 
     for (uint64_t index = 0; index < record->posting_count; index++)
     {
@@ -590,13 +630,51 @@ accumulate_record(
             header->total_bytes);
         uint64_t row = have_previous_row ? previous_row + delta : delta;
         float contribution;
+        float weighted;
 
         memcpy(&contribution, section + payload_pos, sizeof(contribution));
         payload_pos += sizeof(float);
-        scores[row] += weight * contribution;
+        weighted = weight * contribution;
+        scores[row] += weighted;
+        if (block_upper != NULL && block_upper->block_rows > 0)
+        {
+            uint64_t block = row / block_upper->block_rows;
+
+            if (block >= block_upper->block_count)
+            {
+                fprintf(stderr, "BM25VR2 block id is out of range\n");
+                exit(2);
+            }
+            if (!record_block_seen[block])
+            {
+                record_block_seen[block] = true;
+                record_touched_blocks[record_touched_count++] = block;
+            }
+            if (weighted > record_block_upper[block])
+            {
+                record_block_upper[block] = weighted;
+            }
+        }
         previous_row = row;
         have_previous_row = true;
     }
+
+    if (block_upper != NULL && block_upper->block_rows > 0)
+    {
+        for (uint64_t index = 0; index < record_touched_count; index++)
+        {
+            uint64_t block = record_touched_blocks[index];
+
+            if (record_block_upper[block] > 0.0f)
+            {
+                block_upper->values[block] += record_block_upper[block];
+                block_upper->block_refs++;
+            }
+        }
+    }
+    free(record_touched_blocks);
+    free(record_block_seen);
+    free(record_block_upper);
 }
 
 static bool
@@ -673,18 +751,20 @@ main(int argc, char **argv)
     size_t file_size = 0;
     size_t hit_count = 0;
     size_t k;
+    uint64_t block_rows = 0;
     const bm25v_segment_header *segment;
     const bm25v_lexical_row_header *lexical;
     const uint8_t *section;
     const uint64_t *doc_ids;
     uint64_t section_bytes = 0;
+    bm25v_block_upper block_upper = {0};
 
-    if (argc != 6)
+    if (argc != 6 && argc != 7)
     {
         fprintf(
             stderr,
             "usage: %s segment query_terms_csv field_names_csv "
-            "field_weights_csv k\n",
+            "field_weights_csv k [block_rows]\n",
             argv[0]
         );
         return 2;
@@ -710,6 +790,15 @@ main(int argc, char **argv)
     {
         fprintf(stderr, "k must be positive\n");
         return 2;
+    }
+    if (argc == 7)
+    {
+        block_rows = strtoull(argv[6], NULL, 10);
+        if (block_rows == 0)
+        {
+            fprintf(stderr, "block_rows must be positive\n");
+            return 2;
+        }
     }
     data = read_entire_file(argv[1], &file_size);
     if (!range_valid(file_size, 0, sizeof(*segment)))
@@ -750,6 +839,21 @@ main(int argc, char **argv)
         fprintf(stderr, "out of memory\n");
         return 2;
     }
+    if (block_rows > 0)
+    {
+        block_upper.block_rows = block_rows;
+        block_upper.block_count =
+            (segment->base_records + block_rows - 1) / block_rows;
+        block_upper.values = calloc(
+            (size_t) block_upper.block_count,
+            sizeof(*block_upper.values)
+        );
+        if (block_upper.values == NULL)
+        {
+            fprintf(stderr, "out of memory\n");
+            return 2;
+        }
+    }
 
     for (uint32_t record_index = 0;
          record_index < lexical->field_term_count;
@@ -786,7 +890,14 @@ main(int argc, char **argv)
                 }
                 if (label_matches(section, lexical, record, label))
                 {
-                    accumulate_record(section, lexical, record, weight, scores);
+                    accumulate_record(
+                        section,
+                        lexical,
+                        record,
+                        weight,
+                        scores,
+                        block_rows > 0 ? &block_upper : NULL
+                    );
                 }
             }
         }
@@ -827,8 +938,75 @@ main(int argc, char **argv)
             (double) hits[index].score
         );
     }
-    printf("]}\n");
+    printf("]");
+    if (block_rows > 0)
+    {
+        double threshold = hit_count == k && hit_count > 0 ?
+            hits[hit_count - 1].score : 0.0;
+        uint64_t skippable_blocks = 0;
+        uint64_t skippable_rows = 0;
+        uint64_t bound_violations = 0;
+        double max_safe_block_score = 0.0;
 
+        for (uint64_t block = 0; block < block_upper.block_count; block++)
+        {
+            uint64_t start = block * block_upper.block_rows;
+            uint64_t end = start + block_upper.block_rows;
+            double exact_max = 0.0;
+
+            if (end > segment->base_records)
+            {
+                end = segment->base_records;
+            }
+            for (uint64_t row = start; row < end; row++)
+            {
+                if (scores[row] > exact_max)
+                {
+                    exact_max = scores[row];
+                }
+            }
+            if (exact_max > (double) block_upper.values[block] + 1e-5)
+            {
+                bound_violations++;
+            }
+            if (hit_count == k && block_upper.values[block] < threshold)
+            {
+                skippable_blocks++;
+                skippable_rows += end - start;
+                if (exact_max > max_safe_block_score)
+                {
+                    max_safe_block_score = exact_max;
+                }
+            }
+        }
+        printf(
+            ",\"block_upper\":{\"enabled\":true,"
+            "\"block_rows\":%llu,\"block_count\":%llu,"
+            "\"matched_records\":%llu,\"matched_postings\":%llu,"
+            "\"block_refs\":%llu,\"upper_checks\":%llu,"
+            "\"skippable_blocks\":%llu,\"skippable_rows\":%llu,"
+            "\"threshold\":%.9g,\"max_safe_block_score\":%.9g,"
+            "\"bound_violations\":%llu}",
+            (unsigned long long) block_upper.block_rows,
+            (unsigned long long) block_upper.block_count,
+            (unsigned long long) block_upper.matched_records,
+            (unsigned long long) block_upper.matched_postings,
+            (unsigned long long) block_upper.block_refs,
+            (unsigned long long) block_upper.block_count,
+            (unsigned long long) skippable_blocks,
+            (unsigned long long) skippable_rows,
+            threshold,
+            max_safe_block_score,
+            (unsigned long long) bound_violations
+        );
+    }
+    else
+    {
+        printf(",\"block_upper\":{\"enabled\":false}");
+    }
+    printf("}\n");
+
+    free(block_upper.values);
     free(hits);
     free(scores);
     free(weights.items);

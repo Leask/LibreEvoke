@@ -1,6 +1,6 @@
 # BM25VR2 Lexical Acceleration Report
 
-Generated at: `2026-05-23T03:07:47.246240+00:00`
+Generated at: `2026-05-23T03:14:25.511615+00:00`
 
 ## Decision
 
@@ -72,6 +72,27 @@ The table ranks q300 datasets by decoded lexical postings per query.
 | `dbpedia-entity` | `300` | `0.085` | `2267.1` | `0.4534` | `4159.7` | `0.020` | `0.028` | `0.014` |
 | `nfcorpus` | `300` | `0.053` | `1288.9` | `0.2578` | `2531.4` | `0.012` | `0.020` | `0.011` |
 
+## Standalone C Block-Upper Diagnostic
+
+The standalone `bm25v_lexical_row_diag.c` reader now accepts an optional `block_rows` argument and computes query-active block upper telemetry without changing the top-k result.
+
+| Metric | Value |
+| --- | ---: |
+| Fixture docs | `1024` |
+| Query count | `5` |
+| k | `10` |
+| Block rows | `8` |
+| Top-k mismatches | `0` |
+| Block bound violations | `0` |
+| Max score absolute error | `0.000000750` |
+| Mean C process ms | `3.965` |
+| Mean matched postings | `828.0` |
+| Mean block refs | `500.2` |
+| Mean skippable blocks | `10.4` |
+| Mean skippable rows | `83.2` |
+
+Interpretation: the bound is safe on the fixture, and small blocks expose some lexical-only skip headroom. The next step is to move this from on-the-fly diagnostic computation into generation-owned BM25VR2 block metadata, then verify q100/q300 wrapper parity before touching the default executor.
+
 ## Current BM25VR2 Shape
 
 - `BM25VR2` already provides generation-owned lexical row/postings metadata.
@@ -84,12 +105,13 @@ The table ranks q300 datasets by decoded lexical postings per query.
 
 ## Phase 6 Next C Increment
 
-The next implementation should be diagnostic-first:
+The standalone C diagnostic is now present. The next implementation should move
+that diagnostic shape into generation-owned metadata:
 
 1. Add query-independent block metadata to BM25VR2 posting lists:
    block row range, max term contribution, posting count, and payload offset.
-2. Add a BM25VR2 source-order diagnostic that can skip a block only when its
-   upper bound is strictly below the current proven threshold.
+2. Teach the BM25VR2 source-order diagnostic to read stored block metadata
+   rather than recomputing block upper values from decoded postings.
 3. Keep exact rerank as the only scoring truth; the diagnostic must report
    changed work counts but identical top-k sets.
 4. Record telemetry for blocks opened, blocks skipped, postings decoded,
@@ -105,7 +127,8 @@ the precise hot path to change next.
 | --- | --- |
 | q100/q300 exact top-k set parity | Done in current wrapper artifacts. |
 | Lexical telemetry baseline | Done in this report and machine summary. |
-| Block-max/WAND metadata | Not started. |
+| Block-max/WAND C diagnostic | Started with standalone `BM25VR2` block-upper telemetry. |
+| Generation-owned block metadata | Not started. |
 | Safe pruning before dense materialization | Not started. |
 | BM25 main benchmark regression | Required only after C/SQL/AM changes. |
 

@@ -304,7 +304,8 @@ Acceptance:
 
 ## Phase 6: BM25VR2 Lexical Acceleration
 
-Status: baseline gate started; C pruning not started.
+Status: baseline gate and standalone C block-upper diagnostic started;
+production pruning not started.
 
 Goal: reduce lexical-source work without changing BM25 semantics.
 
@@ -336,11 +337,16 @@ Current baseline:
 - Existing BM25 bound counters are useful for source-union verification, but
   they happen after candidate materialization. They do not yet avoid query
   posting decode or dense-score source-order materialization.
+- The standalone `scripts/bm25v_lexical_row_diag.c` reader now accepts an
+  optional `block_rows` argument and emits query-active block-upper telemetry.
+  On the 1024-document fixture with `block_rows = 8`, it preserves top-k
+  parity, has `0` block-bound violations, and exposes a mean `83.2`
+  skippable rows across five smoke queries.
 
 Next implementation boundary:
 
-- Add BM25VR2 block metadata and a diagnostic block-max/WAND-style source path
-  first.
+- Move the standalone block-upper diagnostic into generation-owned BM25VR2
+  block metadata first.
 - Promote pruning only if q100/q300 wrapper parity stays exact and the BM25
   main benchmark does not regress.
 

@@ -26,6 +26,10 @@ DEFAULT_SUMMARY = Path(
     'docs/performance/data/diagnostics/'
     'bm25v-bm25vr2-lexical-acceleration-current.json'
 )
+DEFAULT_C_DIAG = Path(
+    'docs/performance/data/diagnostics/'
+    'bm25v-lexical-row-c-diag-current.json'
+)
 
 LEXICAL_METRICS = (
     'bm25_source_ms',
@@ -86,6 +90,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--q100', type=Path, default=DEFAULT_Q100)
     parser.add_argument('--q300', type=Path, default=DEFAULT_Q300)
+    parser.add_argument('--c-diag', type=Path, default=DEFAULT_C_DIAG)
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument('--summary-output', type=Path, default=DEFAULT_SUMMARY)
     return parser.parse_args()
@@ -408,9 +413,73 @@ def render_dataset_table(gate: dict[str, Any], limit: int = 15) -> str:
     return '\n'.join(lines)
 
 
+def render_c_diag_section(payload: dict[str, Any] | None) -> str:
+    if payload is None:
+        return (
+            'No standalone C lexical-row diagnostic artifact was available for '
+            'this report.'
+        )
+    config = payload.get('config') or {}
+    quality = payload.get('quality') or {}
+    block_upper = payload.get('block_upper') or {}
+    timing = payload.get('timing') or {}
+    return '\n'.join([
+        (
+            'The standalone `bm25v_lexical_row_diag.c` reader now accepts an '
+            'optional `block_rows` argument and computes query-active block '
+            'upper telemetry without changing the top-k result.'
+        ),
+        '',
+        '| Metric | Value |',
+        '| --- | ---: |',
+        f'| Fixture docs | `{config.get("docs")}` |',
+        f'| Query count | `{quality.get("query_count")}` |',
+        f'| k | `{config.get("k")}` |',
+        f'| Block rows | `{config.get("block_rows")}` |',
+        f'| Top-k mismatches | `{quality.get("mismatch_count")}` |',
+        (
+            f'| Block bound violations | '
+            f'`{quality.get("block_bound_violation_count")}` |'
+        ),
+        (
+            f'| Max score absolute error | '
+            f'`{fmt(quality.get("max_score_abs_error"), 9)}` |'
+        ),
+        (
+            f'| Mean C process ms | '
+            f'`{fmt(timing.get("mean_c_process_ms"), 3)}` |'
+        ),
+        (
+            f'| Mean matched postings | '
+            f'`{fmt(block_upper.get("mean_matched_postings"), 1)}` |'
+        ),
+        (
+            f'| Mean block refs | '
+            f'`{fmt(block_upper.get("mean_block_refs"), 1)}` |'
+        ),
+        (
+            f'| Mean skippable blocks | '
+            f'`{fmt(block_upper.get("mean_skippable_blocks"), 1)}` |'
+        ),
+        (
+            f'| Mean skippable rows | '
+            f'`{fmt(block_upper.get("mean_skippable_rows"), 1)}` |'
+        ),
+        '',
+        (
+            'Interpretation: the bound is safe on the fixture, and small '
+            'blocks expose some lexical-only skip headroom. The next step is '
+            'to move this from on-the-fly diagnostic computation into '
+            'generation-owned BM25VR2 block metadata, then verify q100/q300 '
+            'wrapper parity before touching the default executor.'
+        ),
+    ])
+
+
 def render_report(
     q100: dict[str, Any],
     q300: dict[str, Any],
+    c_diag: dict[str, Any] | None,
     summary_output: Path,
 ) -> str:
     q300_metrics = q300['metrics']
@@ -419,6 +488,7 @@ def render_report(
         'score_source_lexical_decode_postings'
     ]['mean']
     bound_safe = q300_metrics['bound_safe_rows']['mean']
+    c_diag_section = render_c_diag_section(c_diag)
     return f"""# BM25VR2 Lexical Acceleration Report
 
 Generated at: `{datetime.now(timezone.utc).isoformat()}`
@@ -451,6 +521,10 @@ The table ranks q300 datasets by decoded lexical postings per query.
 
 {render_dataset_table(q300)}
 
+## Standalone C Block-Upper Diagnostic
+
+{c_diag_section}
+
 ## Current BM25VR2 Shape
 
 - `BM25VR2` already provides generation-owned lexical row/postings metadata.
@@ -463,12 +537,13 @@ The table ranks q300 datasets by decoded lexical postings per query.
 
 ## Phase 6 Next C Increment
 
-The next implementation should be diagnostic-first:
+The standalone C diagnostic is now present. The next implementation should move
+that diagnostic shape into generation-owned metadata:
 
 1. Add query-independent block metadata to BM25VR2 posting lists:
    block row range, max term contribution, posting count, and payload offset.
-2. Add a BM25VR2 source-order diagnostic that can skip a block only when its
-   upper bound is strictly below the current proven threshold.
+2. Teach the BM25VR2 source-order diagnostic to read stored block metadata
+   rather than recomputing block upper values from decoded postings.
 3. Keep exact rerank as the only scoring truth; the diagnostic must report
    changed work counts but identical top-k sets.
 4. Record telemetry for blocks opened, blocks skipped, postings decoded,
@@ -484,7 +559,8 @@ the precise hot path to change next.
 | --- | --- |
 | q100/q300 exact top-k set parity | Done in current wrapper artifacts. |
 | Lexical telemetry baseline | Done in this report and machine summary. |
-| Block-max/WAND metadata | Not started. |
+| Block-max/WAND C diagnostic | Started with standalone `BM25VR2` block-upper telemetry. |
+| Generation-owned block metadata | Not started. |
 | Safe pruning before dense materialization | Not started. |
 | BM25 main benchmark regression | Required only after C/SQL/AM changes. |
 
@@ -496,19 +572,21 @@ def main() -> int:
     args = parse_args()
     q100_payload = read_json(args.q100)
     q300_payload = read_json(args.q300)
+    c_diag_payload = read_json(args.c_diag) if args.c_diag.exists() else None
     q100 = gate_summary(q100_payload)
     q300 = gate_summary(q300_payload)
     summary = {
         'created_at': datetime.now(timezone.utc).isoformat(),
         'q100': q100,
         'q300': q300,
+        'c_diag': c_diag_payload,
     }
     args.summary_output.parent.mkdir(parents=True, exist_ok=True)
     args.summary_output.write_text(
         json.dumps(summary, indent=2, sort_keys=True) + '\n',
         encoding='utf-8',
     )
-    report = render_report(q100, q300, args.summary_output)
+    report = render_report(q100, q300, c_diag_payload, args.summary_output)
     args.output.write_text(report, encoding='utf-8')
     return 0
 

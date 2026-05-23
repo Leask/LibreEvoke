@@ -94,6 +94,7 @@ def main() -> None:
                 field_names_csv,
                 field_weights_csv,
                 str(query.k),
+                '64',
             ],
             text=True,
             capture_output=True,
@@ -122,6 +123,18 @@ def main() -> None:
         )
     assert_true(payload['row_count'] == len(index.docs), 'row count')
     assert_true(payload['field_term_count'] > 0, 'field-term count')
+    block_upper = payload['block_upper']
+    assert_true(block_upper['enabled'] is True, 'block upper enabled')
+    assert_true(block_upper['block_rows'] == 64, 'block rows')
+    assert_true(block_upper['block_count'] > 0, 'block count')
+    assert_true(block_upper['matched_records'] > 0, 'matched records')
+    assert_true(block_upper['matched_postings'] > 0, 'matched postings')
+    assert_true(block_upper['block_refs'] > 0, 'block refs')
+    assert_true(block_upper['bound_violations'] == 0, 'bound violations')
+    assert_true(
+        block_upper['skippable_rows'] >= block_upper['skippable_blocks'],
+        'skippable rows cover skippable blocks',
+    )
     print('bm25v lexical row C diagnostic tests passed')
 
 
