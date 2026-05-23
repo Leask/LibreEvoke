@@ -218,7 +218,15 @@ Acceptance:
 
 ## Phase 4: Compact Source Shaping
 
+Status: complete for V0 default; continue only as telemetry-guided tuning.
+
 Goal: reduce internal candidate materialization while preserving fallback.
+
+Original research labels were `source_union_top256` and `source_union_top512`.
+The implemented V0 default now uses the stricter `source_aware_verify` path
+behind `psql_bm25s_bm25v_query(...)`: it starts compact, verifies coverage, and
+widen/fallback remains internal. This keeps exact top-k parity without exposing
+source-window knobs.
 
 Tasks:
 
@@ -226,24 +234,41 @@ Tasks:
    - `source_union_top256`;
    - `source_union_top512`;
    - broad fallback.
+   Superseded by the source-aware verified wrapper path.
 2. Add adaptive fallback:
    - widen source limits when top-k proof is weak;
    - fallback to broad source-union when needed.
+   Done inside the current C source-union executor.
 3. Preserve exact final rerank.
+   Done.
 4. Add telemetry for:
    - selected limit;
    - fallback count;
    - candidate count;
    - exact rerank count;
    - result parity in harness.
+   Done through `psql_bm25s_bm25v_explain(...)` and the q100/q300 parity
+   reports.
+
+Evidence:
+
+- Public-wrapper q100 gate: `1342 / 1342` queries, set overlap `1.0`, mean C
+  union candidates `334.030551`.
+- Public-wrapper q300 gate: `3742 / 3742` queries, set overlap `1.0`, mean C
+  union candidates `336.157670`.
+- The earlier broad source-union research baseline materialized thousands of
+  candidates. The product wrapper now keeps candidate materialization near
+  `3.3x` top-k while preserving exact fused rerank parity.
 
 Acceptance:
 
-- q100/q300 wrapper parity remains exact or explicitly falls back.
+- q100/q300 wrapper parity remains exact. Done.
 - Candidate materialization is materially below broad source-union on the
-  standard matrix.
+  standard matrix. Done for V0.
 
 ## Phase 5: BM25VP1 Vector Acceleration
+
+Status: next active phase.
 
 Goal: bring RabitQ / VectorChord-style advantages into the vector source.
 
@@ -380,14 +405,16 @@ Stop and reassess if any of these happen:
 
 ## Immediate Next Commit Scope
 
-The next implementation commit should move from pre-API readiness to the
-experimental SQL/API design:
+The next implementation scope should move from experimental API documentation
+to BM25VP1 vector acceleration:
 
-1. define the narrow `CREATE INDEX USING bm25v` story around the existing
-   PostgreSQL-owned generation path;
-2. define one weighted query wrapper and one explain/inspect path;
-3. document BM25v as experimental/internal-first;
-4. keep source-union as the V0 default;
-5. keep field/term frontier and deep-fusion knobs out of the public API.
+1. keep Source-Union V0 as the default product executor;
+2. add a BM25VP1 acceleration diagnostic that is hidden behind exact fused
+   rerank;
+3. measure vector-source latency, vector candidate recall, hybrid top-k parity,
+   and memory footprint;
+4. keep current compact source shaping as the fallback if the acceleration
+   candidate loses exact parity;
+5. run q100 before q300 and run BM25 main regression after any C/SQL/AM change.
 
 Do not start broad Deep Fusion work in this phase.
