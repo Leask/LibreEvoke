@@ -72,6 +72,7 @@ class VectorHivfShardForestCache:
     layout_metadata: dict[str, Any]
     lexical_upper_metadata: bytes
     lexical_row_metadata: bytes
+    lexical_row_block_metadata: bytes
     field_term_block_metadata: bytes
     field_term_block_summary: dict[str, Any] | None
     field_term_block_stream_metadata: bytes
@@ -887,6 +888,7 @@ def build_shard_forest_from_partitions(
         )
     lexical_upper_metadata = b''
     lexical_row_metadata = b''
+    lexical_row_block_metadata = b''
     field_term_block_metadata = b''
     field_term_block_stream_metadata = b''
     tail_compact_metadata = b''
@@ -926,6 +928,27 @@ def build_shard_forest_from_partitions(
         )
         layout_payload['lexical_row_metadata_bytes'] = len(
             lexical_row_metadata
+        )
+        lexical_row_block_metadata = (
+            segment_format.pack_lexical_row_block_metadata(
+                field_term_postings,
+                len(ordered_records),
+                block_rows=8,
+            )
+        )
+        lexical_row_block_summary = (
+            segment_format.read_lexical_row_block_metadata_summary_from_blob(
+                lexical_row_block_metadata,
+                0,
+                len(lexical_row_block_metadata),
+                len(ordered_records),
+            )
+        )
+        layout_payload['lexical_row_block_metadata_bytes'] = (
+            lexical_row_block_summary['bytes']
+        )
+        layout_payload['lexical_row_block_rows'] = (
+            lexical_row_block_summary['block_rows']
         )
         if args.index_source_union_diagnostic:
             field_term_block_metadata = (
@@ -1137,6 +1160,7 @@ def build_shard_forest_from_partitions(
         layout_metadata=layout_payload,
         lexical_upper_metadata=lexical_upper_metadata,
         lexical_row_metadata=lexical_row_metadata,
+        lexical_row_block_metadata=lexical_row_block_metadata,
         field_term_block_metadata=field_term_block_metadata,
         field_term_block_stream_metadata=field_term_block_stream_metadata,
         tail_compact_metadata=tail_compact_metadata,
@@ -1274,6 +1298,7 @@ def build_vector_hivf_shard_forest_cache(
     }
     lexical_upper_metadata = b''
     lexical_row_metadata = b''
+    lexical_row_block_metadata = b''
     field_term_block_metadata = b''
     field_term_block_summary = None
     field_term_block_stream_metadata = b''
@@ -1311,6 +1336,27 @@ def build_vector_hivf_shard_forest_cache(
         )
         layout_metadata['lexical_row_metadata_bytes'] = len(
             lexical_row_metadata
+        )
+        lexical_row_block_metadata = (
+            segment_format.pack_lexical_row_block_metadata(
+                field_term_postings,
+                len(ordered_records),
+                block_rows=8,
+            )
+        )
+        lexical_row_block_summary = (
+            segment_format.read_lexical_row_block_metadata_summary_from_blob(
+                lexical_row_block_metadata,
+                0,
+                len(lexical_row_block_metadata),
+                len(ordered_records),
+            )
+        )
+        layout_metadata['lexical_row_block_metadata_bytes'] = (
+            lexical_row_block_summary['bytes']
+        )
+        layout_metadata['lexical_row_block_rows'] = (
+            lexical_row_block_summary['block_rows']
         )
         if args.index_source_union_diagnostic:
             field_term_block_metadata = (
@@ -1439,6 +1485,7 @@ def build_vector_hivf_shard_forest_cache(
         layout_metadata=layout_metadata,
         lexical_upper_metadata=lexical_upper_metadata,
         lexical_row_metadata=lexical_row_metadata,
+        lexical_row_block_metadata=lexical_row_block_metadata,
         field_term_block_metadata=field_term_block_metadata,
         field_term_block_summary=field_term_block_summary,
         field_term_block_stream_metadata=field_term_block_stream_metadata,
@@ -1614,6 +1661,7 @@ def build_vector_hivf_shard_forest_from_cache(
         layout_metadata=layout_metadata,
         lexical_upper_metadata=cache.lexical_upper_metadata,
         lexical_row_metadata=cache.lexical_row_metadata,
+        lexical_row_block_metadata=cache.lexical_row_block_metadata,
         field_term_block_metadata=cache.field_term_block_metadata,
         field_term_block_stream_metadata=cache.field_term_block_stream_metadata,
         tail_compact_metadata=cache.tail_compact_metadata,

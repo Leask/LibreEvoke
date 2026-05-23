@@ -423,11 +423,20 @@ def render_c_diag_section(payload: dict[str, Any] | None) -> str:
     quality = payload.get('quality') or {}
     block_upper = payload.get('block_upper') or {}
     timing = payload.get('timing') or {}
+    source_counts = block_upper.get('source_counts') or {}
+    if isinstance(source_counts, dict):
+        source_summary = ', '.join(
+            f'{name}={count}'
+            for name, count in sorted(source_counts.items())
+        )
+    else:
+        source_summary = 'n/a'
     return '\n'.join([
         (
             'The standalone `bm25v_lexical_row_diag.c` reader now accepts an '
-            'optional `block_rows` argument and computes query-active block '
-            'upper telemetry without changing the top-k result.'
+            'optional `block_rows` argument. It reads generation-owned '
+            '`BM25RW1` block-upper metadata when available, and falls back to '
+            'computed bounds for older segments or non-matching block sizes.'
         ),
         '',
         '| Metric | Value |',
@@ -436,6 +445,7 @@ def render_c_diag_section(payload: dict[str, Any] | None) -> str:
         f'| Query count | `{quality.get("query_count")}` |',
         f'| k | `{config.get("k")}` |',
         f'| Block rows | `{config.get("block_rows")}` |',
+        f'| Block upper source counts | `{source_summary}` |',
         f'| Top-k mismatches | `{quality.get("mismatch_count")}` |',
         (
             f'| Block bound violations | '
@@ -468,10 +478,10 @@ def render_c_diag_section(payload: dict[str, Any] | None) -> str:
         '',
         (
             'Interpretation: the bound is safe on the fixture, and small '
-            'blocks expose some lexical-only skip headroom. The next step is '
-            'to move this from on-the-fly diagnostic computation into '
-            'generation-owned BM25VR2 block metadata, then verify q100/q300 '
-            'wrapper parity before touching the default executor.'
+            'blocks expose some lexical-only skip headroom. This checkpoint '
+            'moves the diagnostic bound source into generation-owned metadata; '
+            'the next step is to wire the same metadata into the PostgreSQL '
+            'source-union diagnostic before touching the default executor.'
         ),
     ])
 
@@ -537,21 +547,19 @@ The table ranks q300 datasets by decoded lexical postings per query.
 
 ## Phase 6 Next C Increment
 
-The standalone C diagnostic is now present. The next implementation should move
-that diagnostic shape into generation-owned metadata:
+The standalone C diagnostic now has a generation-owned block metadata source.
+The next implementation should move the same shape into the PostgreSQL
+source-union diagnostic:
 
-1. Add query-independent block metadata to BM25VR2 posting lists:
-   block row range, max term contribution, posting count, and payload offset.
-2. Teach the BM25VR2 source-order diagnostic to read stored block metadata
-   rather than recomputing block upper values from decoded postings.
-3. Keep exact rerank as the only scoring truth; the diagnostic must report
-   changed work counts but identical top-k sets.
-4. Record telemetry for blocks opened, blocks skipped, postings decoded,
-   dense rows materialized, and lexical-source latency.
-5. Run q100 wrapper parity first. Only run q300 after q100 remains exact.
+1. Teach the BM25VR2 source-order path to read `BM25RW1` block metadata.
+2. Use block upper values only as certified pruning metadata; exact rerank
+   remains the only scoring truth.
+3. Record telemetry for blocks opened, blocks skipped, postings decoded, dense
+   rows materialized, and lexical-source latency.
+4. Run q100 wrapper parity first. Only run q300 after q100 remains exact.
 
-The report does not mark Phase 6 complete. It locks the baseline and identifies
-the precise hot path to change next.
+The report does not mark Phase 6 complete. It locks the stored-metadata
+checkpoint and identifies the next integration point.
 
 ## Acceptance Boundary
 
@@ -560,7 +568,7 @@ the precise hot path to change next.
 | q100/q300 exact top-k set parity | Done in current wrapper artifacts. |
 | Lexical telemetry baseline | Done in this report and machine summary. |
 | Block-max/WAND C diagnostic | Started with standalone `BM25VR2` block-upper telemetry. |
-| Generation-owned block metadata | Not started. |
+| Generation-owned block metadata | Done for standalone diagnostic `BM25RW1`. |
 | Safe pruning before dense materialization | Not started. |
 | BM25 main benchmark regression | Required only after C/SQL/AM changes. |
 

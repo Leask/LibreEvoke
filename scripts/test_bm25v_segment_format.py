@@ -39,6 +39,7 @@ def small_shard_forest_blob(
     layout_metadata: dict[str, object] | None = None,
     lexical_upper_metadata: bytes = b'',
     lexical_row_metadata: bytes = b'',
+    lexical_row_block_metadata: bytes = b'',
     field_term_block_metadata: bytes = b'',
     field_term_block_stream_metadata: bytes = b'',
     tail_compact_metadata: bytes = b'',
@@ -93,6 +94,7 @@ def small_shard_forest_blob(
         layout_metadata=layout_metadata,
         lexical_upper_metadata=lexical_upper_metadata,
         lexical_row_metadata=lexical_row_metadata,
+        lexical_row_block_metadata=lexical_row_block_metadata,
         field_term_block_metadata=field_term_block_metadata,
         field_term_block_stream_metadata=field_term_block_stream_metadata,
         tail_compact_metadata=tail_compact_metadata,
@@ -135,6 +137,17 @@ def small_field_term_block_blob() -> bytes:
         },
         base_records=3,
         block_rows_options=(4, 8),
+    )
+
+
+def small_lexical_row_block_blob() -> bytes:
+    return segment_format.pack_lexical_row_block_metadata(
+        {
+            'body:test': [(0, 2.0), (2, 1.25)],
+            'title:test': [(0, 1.0), (1, 0.75)],
+        },
+        base_records=3,
+        block_rows=2,
     )
 
 
@@ -637,6 +650,41 @@ def test_segment_header_roundtrip_with_field_term_block_metadata() -> None:
             [layout['block_rows'] for layout in block['layouts']] == [4, 8],
             'block row layouts',
         )
+
+
+def test_segment_header_roundtrip_with_lexical_row_block_metadata() -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(
+        generation,
+        lexical_upper_metadata=small_lexical_upper_blob(),
+        lexical_row_metadata=small_lexical_row_blob(),
+        lexical_row_block_metadata=small_lexical_row_block_blob(),
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        summary = segment_format.segment_file_summary(path)
+        forest_summary = summary['shard_forest_metadata']
+        directory = forest_summary['section_directory']
+        block = forest_summary['lexical_row_block_metadata']
+
+        assert_true(
+            [section['tag'] for section in directory['sections']] ==
+            ['BM25RW1', 'BM25VL1', 'BM25VR2'],
+            'section directory should include lexical row block metadata',
+        )
+        assert_true(
+            block['format'] == 'bm25v_lexical_row_block_upper_v1',
+            'lexical row block format',
+        )
+        assert_true(block['block_rows'] == 2, 'lexical row block rows')
+        assert_true(block['label_count'] == 2, 'lexical row block labels')
+        assert_true(block['block_ref_count'] == 3, 'lexical row block refs')
 
 
 def test_segment_header_roundtrip_with_field_term_block_stream() -> None:
@@ -1487,6 +1535,7 @@ def main() -> None:
     test_segment_header_roundtrip_with_shard_forest()
     test_segment_header_roundtrip_with_lexical_upper_metadata()
     test_segment_header_roundtrip_with_lexical_row_metadata()
+    test_segment_header_roundtrip_with_lexical_row_block_metadata()
     test_segment_header_roundtrip_with_field_term_block_metadata()
     test_segment_header_roundtrip_with_field_term_block_stream()
     test_segment_header_roundtrip_with_tail_compact_metadata()

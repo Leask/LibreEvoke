@@ -94,6 +94,20 @@ def main() -> None:
                 field_names_csv,
                 field_weights_csv,
                 str(query.k),
+                '8',
+            ],
+            text=True,
+            capture_output=True,
+            check=True,
+        )
+        fallback_completed = subprocess.run(
+            [
+                str(binary),
+                str(segment_path),
+                query_terms_csv,
+                field_names_csv,
+                field_weights_csv,
+                str(query.k),
                 '64',
             ],
             text=True,
@@ -103,6 +117,7 @@ def main() -> None:
         expected = expected_hits(index, segment_path, header, query, query.k)
 
     payload = json.loads(completed.stdout)
+    fallback_payload = json.loads(fallback_completed.stdout)
     actual = [
         (
             int(row['row']),
@@ -125,7 +140,8 @@ def main() -> None:
     assert_true(payload['field_term_count'] > 0, 'field-term count')
     block_upper = payload['block_upper']
     assert_true(block_upper['enabled'] is True, 'block upper enabled')
-    assert_true(block_upper['block_rows'] == 64, 'block rows')
+    assert_true(block_upper['source'] == 'stored', 'block upper source')
+    assert_true(block_upper['block_rows'] == 8, 'block rows')
     assert_true(block_upper['block_count'] > 0, 'block count')
     assert_true(block_upper['matched_records'] > 0, 'matched records')
     assert_true(block_upper['matched_postings'] > 0, 'matched postings')
@@ -134,6 +150,15 @@ def main() -> None:
     assert_true(
         block_upper['skippable_rows'] >= block_upper['skippable_blocks'],
         'skippable rows cover skippable blocks',
+    )
+    fallback_block_upper = fallback_payload['block_upper']
+    assert_true(
+        fallback_block_upper['source'] == 'computed',
+        'mismatched block_rows should use computed fallback',
+    )
+    assert_true(
+        fallback_block_upper['bound_violations'] == 0,
+        'fallback bound violations',
     )
     print('bm25v lexical row C diagnostic tests passed')
 

@@ -20,6 +20,10 @@
 #define BM25V_LEXICAL_ROW_MAGIC "BM25VR2"
 #define BM25V_LEXICAL_ROW_HEADER_BYTES 104U
 #define BM25V_LEXICAL_ROW_FIELD_TERM_BYTES 32U
+#define BM25V_LEXICAL_ROW_BLOCK_MAGIC "BM25RW1"
+#define BM25V_LEXICAL_ROW_BLOCK_HEADER_BYTES 112U
+#define BM25V_LEXICAL_ROW_BLOCK_LABEL_BYTES 32U
+#define BM25V_LEXICAL_ROW_BLOCK_REF_BYTES 8U
 
 typedef struct bm25v_segment_header
 {
@@ -104,6 +108,38 @@ typedef struct bm25v_field_term_record
     uint64_t posting_count;
 } bm25v_field_term_record;
 
+typedef struct bm25v_lexical_row_block_header
+{
+    char magic[8];
+    uint32_t version;
+    uint32_t header_bytes;
+    uint32_t label_record_bytes;
+    uint32_t block_ref_bytes;
+    uint64_t block_rows;
+    uint64_t label_count;
+    uint64_t block_ref_count;
+    uint64_t label_records_offset;
+    uint64_t labels_offset;
+    uint64_t labels_bytes;
+    uint64_t block_refs_offset;
+    uint64_t total_bytes;
+    unsigned char reserved[24];
+} bm25v_lexical_row_block_header;
+
+typedef struct bm25v_lexical_row_block_label
+{
+    uint64_t label_offset;
+    uint64_t label_bytes;
+    uint64_t block_ref_offset;
+    uint64_t block_ref_count;
+} bm25v_lexical_row_block_label;
+
+typedef struct bm25v_lexical_row_block_ref
+{
+    uint32_t block_id;
+    float upper;
+} bm25v_lexical_row_block_ref;
+
 typedef struct bm25v_text_list
 {
     char **items;
@@ -131,6 +167,7 @@ typedef struct bm25v_block_upper
     uint64_t matched_records;
     uint64_t matched_postings;
     uint64_t block_refs;
+    bool stored;
 } bm25v_block_upper;
 
 _Static_assert(
@@ -158,6 +195,20 @@ _Static_assert(
 _Static_assert(
     sizeof(bm25v_field_term_record) == BM25V_LEXICAL_ROW_FIELD_TERM_BYTES,
     "BM25v lexical row record must stay 32 bytes"
+);
+_Static_assert(
+    sizeof(bm25v_lexical_row_block_header) ==
+        BM25V_LEXICAL_ROW_BLOCK_HEADER_BYTES,
+    "BM25v lexical row block header must stay 112 bytes"
+);
+_Static_assert(
+    sizeof(bm25v_lexical_row_block_label) ==
+        BM25V_LEXICAL_ROW_BLOCK_LABEL_BYTES,
+    "BM25v lexical row block label record must stay 32 bytes"
+);
+_Static_assert(
+    sizeof(bm25v_lexical_row_block_ref) == BM25V_LEXICAL_ROW_BLOCK_REF_BYTES,
+    "BM25v lexical row block ref record must stay 8 bytes"
 );
 
 static bool
@@ -348,7 +399,7 @@ read_uvarint(const uint8_t *data, uint64_t *offset_inout, uint64_t limit)
 }
 
 static const uint8_t *
-locate_section(
+try_locate_section(
     const uint8_t *data,
     size_t file_size,
     const bm25v_segment_header *segment,
@@ -452,8 +503,32 @@ locate_section(
             }
         }
     }
-    fprintf(stderr, "section not found\n");
-    exit(2);
+    return NULL;
+}
+
+static const uint8_t *
+locate_section(
+    const uint8_t *data,
+    size_t file_size,
+    const bm25v_segment_header *segment,
+    const char *tag,
+    uint64_t *section_bytes_out
+)
+{
+    const uint8_t *section = try_locate_section(
+        data,
+        file_size,
+        segment,
+        tag,
+        section_bytes_out
+    );
+
+    if (section == NULL)
+    {
+        fprintf(stderr, "section not found\n");
+        exit(2);
+    }
+    return section;
 }
 
 static void
@@ -564,6 +639,135 @@ validate_lexical_row(
     }
 }
 
+static const bm25v_lexical_row_block_header *
+validate_lexical_row_block(
+    const uint8_t *section,
+    uint64_t section_bytes,
+    uint64_t base_records,
+    uint64_t block_rows
+)
+{
+    const bm25v_lexical_row_block_header *header =
+        (const bm25v_lexical_row_block_header *) section;
+    uint64_t expected_labels_offset;
+    uint64_t expected_block_refs_offset;
+    uint64_t block_count;
+    uint64_t previous_ref_end = 0;
+    const char *previous_label = NULL;
+    uint64_t previous_label_bytes = 0;
+
+    if (section_bytes < sizeof(*header) ||
+        memcmp(header->magic, BM25V_LEXICAL_ROW_BLOCK_MAGIC, 8) != 0 ||
+        header->version != 1 ||
+        header->header_bytes != BM25V_LEXICAL_ROW_BLOCK_HEADER_BYTES ||
+        header->label_record_bytes != BM25V_LEXICAL_ROW_BLOCK_LABEL_BYTES ||
+        header->block_ref_bytes != BM25V_LEXICAL_ROW_BLOCK_REF_BYTES ||
+        header->total_bytes != section_bytes ||
+        header->block_rows != block_rows ||
+        header->block_rows == 0)
+    {
+        fprintf(stderr, "unsupported BM25RW1 header\n");
+        exit(2);
+    }
+    block_count = (base_records + header->block_rows - 1) / header->block_rows;
+    expected_labels_offset = BM25V_LEXICAL_ROW_BLOCK_HEADER_BYTES +
+        header->label_count * BM25V_LEXICAL_ROW_BLOCK_LABEL_BYTES;
+    expected_block_refs_offset = expected_labels_offset + header->labels_bytes;
+    if (header->label_records_offset != BM25V_LEXICAL_ROW_BLOCK_HEADER_BYTES ||
+        header->labels_offset != expected_labels_offset ||
+        header->block_refs_offset != expected_block_refs_offset ||
+        !range_valid(
+            section_bytes,
+            header->label_records_offset,
+            header->label_count * BM25V_LEXICAL_ROW_BLOCK_LABEL_BYTES) ||
+        !range_valid(section_bytes, header->labels_offset,
+            header->labels_bytes) ||
+        !range_valid(
+            section_bytes,
+            header->block_refs_offset,
+            header->block_ref_count * BM25V_LEXICAL_ROW_BLOCK_REF_BYTES) ||
+        header->block_refs_offset +
+            header->block_ref_count * BM25V_LEXICAL_ROW_BLOCK_REF_BYTES !=
+            header->total_bytes)
+    {
+        fprintf(stderr, "non-canonical BM25RW1 layout\n");
+        exit(2);
+    }
+    for (uint64_t index = 0; index < header->label_count; index++)
+    {
+        const bm25v_lexical_row_block_label *record =
+            (const bm25v_lexical_row_block_label *) (
+                section + header->label_records_offset +
+                index * sizeof(*record)
+            );
+        const char *label;
+        uint32_t previous_block = 0;
+        bool have_previous_block = false;
+
+        if (!range_valid(
+                header->labels_bytes,
+                record->label_offset,
+                record->label_bytes) ||
+            record->block_ref_offset != previous_ref_end)
+        {
+            fprintf(stderr, "invalid BM25RW1 label record\n");
+            exit(2);
+        }
+        label = (const char *) (
+            section + header->labels_offset + record->label_offset
+        );
+        if (previous_label != NULL)
+        {
+            size_t cmp_bytes = (
+                previous_label_bytes < record->label_bytes ?
+                previous_label_bytes :
+                record->label_bytes
+            );
+            int cmp = memcmp(previous_label, label, cmp_bytes);
+
+            if (cmp > 0 ||
+                (cmp == 0 && previous_label_bytes >= record->label_bytes))
+            {
+                fprintf(stderr, "BM25RW1 labels are not strictly sorted\n");
+                exit(2);
+            }
+        }
+        for (uint64_t ref_index = 0;
+             ref_index < record->block_ref_count;
+             ref_index++)
+        {
+            uint64_t ref_offset = header->block_refs_offset +
+                record->block_ref_offset +
+                ref_index * BM25V_LEXICAL_ROW_BLOCK_REF_BYTES;
+            const bm25v_lexical_row_block_ref *ref =
+                (const bm25v_lexical_row_block_ref *) (section + ref_offset);
+
+            if (!range_valid(section_bytes, ref_offset, sizeof(*ref)) ||
+                ref->block_id >= block_count ||
+                !isfinite(ref->upper) ||
+                ref->upper < 0.0f ||
+                (have_previous_block && ref->block_id <= previous_block))
+            {
+                fprintf(stderr, "invalid BM25RW1 block ref\n");
+                exit(2);
+            }
+            previous_block = ref->block_id;
+            have_previous_block = true;
+        }
+        previous_ref_end = record->block_ref_offset +
+            record->block_ref_count * BM25V_LEXICAL_ROW_BLOCK_REF_BYTES;
+        previous_label = label;
+        previous_label_bytes = record->label_bytes;
+    }
+    if (previous_ref_end !=
+        header->block_ref_count * BM25V_LEXICAL_ROW_BLOCK_REF_BYTES)
+    {
+        fprintf(stderr, "BM25RW1 refs are incomplete\n");
+        exit(2);
+    }
+    return header;
+}
+
 static bool
 label_matches(
     const uint8_t *section,
@@ -579,6 +783,70 @@ label_matches(
 
     return record->label_bytes == label_bytes &&
         memcmp(stored, label, label_bytes) == 0;
+}
+
+static bool
+label_matches_block(
+    const uint8_t *section,
+    const bm25v_lexical_row_block_header *header,
+    const bm25v_lexical_row_block_label *record,
+    const char *label
+)
+{
+    size_t label_bytes = strlen(label);
+    const char *stored = (const char *) (
+        section + header->labels_offset + record->label_offset
+    );
+
+    return record->label_bytes == label_bytes &&
+        memcmp(stored, label, label_bytes) == 0;
+}
+
+static const bm25v_lexical_row_block_label *
+find_block_label(
+    const uint8_t *section,
+    const bm25v_lexical_row_block_header *header,
+    const char *label
+)
+{
+    for (uint64_t index = 0; index < header->label_count; index++)
+    {
+        const bm25v_lexical_row_block_label *record =
+            (const bm25v_lexical_row_block_label *) (
+                section + header->label_records_offset +
+                index * sizeof(*record)
+            );
+
+        if (label_matches_block(section, header, record, label))
+        {
+            return record;
+        }
+    }
+    return NULL;
+}
+
+static void
+accumulate_stored_block_upper(
+    const uint8_t *section,
+    const bm25v_lexical_row_block_header *header,
+    const bm25v_lexical_row_block_label *record,
+    float weight,
+    bm25v_block_upper *block_upper
+)
+{
+    for (uint64_t ref_index = 0;
+         ref_index < record->block_ref_count;
+         ref_index++)
+    {
+        uint64_t ref_offset = header->block_refs_offset +
+            record->block_ref_offset +
+            ref_index * BM25V_LEXICAL_ROW_BLOCK_REF_BYTES;
+        const bm25v_lexical_row_block_ref *ref =
+            (const bm25v_lexical_row_block_ref *) (section + ref_offset);
+
+        block_upper->values[ref->block_id] += weight * ref->upper;
+        block_upper->block_refs++;
+    }
 }
 
 static void
@@ -620,8 +888,6 @@ accumulate_record(
             fprintf(stderr, "out of memory\n");
             exit(2);
         }
-        block_upper->matched_records++;
-        block_upper->matched_postings += record->posting_count;
     }
 
     for (uint64_t index = 0; index < record->posting_count; index++)
@@ -754,9 +1020,12 @@ main(int argc, char **argv)
     uint64_t block_rows = 0;
     const bm25v_segment_header *segment;
     const bm25v_lexical_row_header *lexical;
+    const bm25v_lexical_row_block_header *stored_block = NULL;
     const uint8_t *section;
+    const uint8_t *block_section = NULL;
     const uint64_t *doc_ids;
     uint64_t section_bytes = 0;
+    uint64_t block_section_bytes = 0;
     bm25v_block_upper block_upper = {0};
 
     if (argc != 6 && argc != 7)
@@ -853,6 +1122,30 @@ main(int argc, char **argv)
             fprintf(stderr, "out of memory\n");
             return 2;
         }
+        block_section = try_locate_section(
+            data,
+            file_size,
+            segment,
+            BM25V_LEXICAL_ROW_BLOCK_MAGIC,
+            &block_section_bytes
+        );
+        if (block_section != NULL)
+        {
+            const bm25v_lexical_row_block_header *candidate =
+                (const bm25v_lexical_row_block_header *) block_section;
+
+            if (block_section_bytes >= sizeof(*candidate) &&
+                candidate->block_rows == block_rows)
+            {
+                stored_block = validate_lexical_row_block(
+                    block_section,
+                    block_section_bytes,
+                    segment->base_records,
+                    block_rows
+                );
+                block_upper.stored = true;
+            }
+        }
     }
 
     for (uint32_t record_index = 0;
@@ -890,13 +1183,37 @@ main(int argc, char **argv)
                 }
                 if (label_matches(section, lexical, record, label))
                 {
+                    block_upper.matched_records += block_rows > 0 ? 1 : 0;
+                    block_upper.matched_postings += (
+                        block_rows > 0 ? record->posting_count : 0
+                    );
+                    if (stored_block != NULL)
+                    {
+                        const bm25v_lexical_row_block_label *block_label =
+                            find_block_label(block_section, stored_block, label);
+
+                        if (block_label == NULL)
+                        {
+                            fprintf(stderr, "BM25RW1 missing matched label\n");
+                            return 2;
+                        }
+                        accumulate_stored_block_upper(
+                            block_section,
+                            stored_block,
+                            block_label,
+                            weight,
+                            &block_upper
+                        );
+                    }
                     accumulate_record(
                         section,
                         lexical,
                         record,
                         weight,
                         scores,
-                        block_rows > 0 ? &block_upper : NULL
+                        stored_block == NULL && block_rows > 0 ?
+                            &block_upper :
+                            NULL
                     );
                 }
             }
@@ -981,12 +1298,14 @@ main(int argc, char **argv)
         }
         printf(
             ",\"block_upper\":{\"enabled\":true,"
+            "\"source\":\"%s\","
             "\"block_rows\":%llu,\"block_count\":%llu,"
             "\"matched_records\":%llu,\"matched_postings\":%llu,"
             "\"block_refs\":%llu,\"upper_checks\":%llu,"
             "\"skippable_blocks\":%llu,\"skippable_rows\":%llu,"
             "\"threshold\":%.9g,\"max_safe_block_score\":%.9g,"
             "\"bound_violations\":%llu}",
+            block_upper.stored ? "stored" : "computed",
             (unsigned long long) block_upper.block_rows,
             (unsigned long long) block_upper.block_count,
             (unsigned long long) block_upper.matched_records,

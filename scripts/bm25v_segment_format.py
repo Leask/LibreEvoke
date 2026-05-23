@@ -59,6 +59,20 @@ LEXICAL_ROW_FIELD_TERM_FORMAT = LEXICAL_UPPER_FIELD_TERM_FORMAT
 LEXICAL_ROW_HEADER_BYTES = LEXICAL_UPPER_HEADER_BYTES
 LEXICAL_ROW_FIELD_TERM_BYTES = LEXICAL_UPPER_FIELD_TERM_BYTES
 LEXICAL_ROW_POSTING_BYTES = 0
+LEXICAL_ROW_BLOCK_MAGIC = b'BM25RW1\0'
+LEXICAL_ROW_BLOCK_VERSION = 1
+LEXICAL_ROW_BLOCK_HEADER_FORMAT = '<8sIIIIQQQQQQQQ24s'
+LEXICAL_ROW_BLOCK_LABEL_FORMAT = '<QQQQ'
+LEXICAL_ROW_BLOCK_REF_FORMAT = '<If'
+LEXICAL_ROW_BLOCK_HEADER_BYTES = struct.calcsize(
+    LEXICAL_ROW_BLOCK_HEADER_FORMAT
+)
+LEXICAL_ROW_BLOCK_LABEL_BYTES = struct.calcsize(
+    LEXICAL_ROW_BLOCK_LABEL_FORMAT
+)
+LEXICAL_ROW_BLOCK_REF_BYTES = struct.calcsize(
+    LEXICAL_ROW_BLOCK_REF_FORMAT
+)
 FIELD_TERM_BLOCK_MAGIC = b'BM25VB1\0'
 FIELD_TERM_BLOCK_VERSION = 1
 FIELD_TERM_BLOCK_HEADER_FORMAT = '<8sIIIIIQQQQQQQQQ24s'
@@ -696,6 +710,90 @@ class LexicalRowHeader:
             'postings_offset': self.postings_offset,
             'total_bytes': self.total_bytes,
         }
+
+
+@dataclass(frozen=True)
+class LexicalRowBlockHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    label_record_bytes: int
+    block_ref_bytes: int
+    block_rows: int
+    label_count: int
+    block_ref_count: int
+    label_records_offset: int
+    labels_offset: int
+    labels_bytes: int
+    block_refs_offset: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            LEXICAL_ROW_BLOCK_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.label_record_bytes,
+            self.block_ref_bytes,
+            self.block_rows,
+            self.label_count,
+            self.block_ref_count,
+            self.label_records_offset,
+            self.labels_offset,
+            self.labels_bytes,
+            self.block_refs_offset,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_lexical_row_block_upper_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'label_record_bytes': self.label_record_bytes,
+            'block_ref_bytes': self.block_ref_bytes,
+            'block_rows': self.block_rows,
+            'label_count': self.label_count,
+            'block_ref_count': self.block_ref_count,
+            'label_records_offset': self.label_records_offset,
+            'labels_offset': self.labels_offset,
+            'labels_bytes': self.labels_bytes,
+            'block_refs_offset': self.block_refs_offset,
+            'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class LexicalRowBlockLabelRecord:
+    label_offset: int
+    label_bytes: int
+    block_ref_offset: int
+    block_ref_count: int
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            LEXICAL_ROW_BLOCK_LABEL_FORMAT,
+            self.label_offset,
+            self.label_bytes,
+            self.block_ref_offset,
+            self.block_ref_count,
+        )
+
+
+@dataclass(frozen=True)
+class LexicalRowBlockRef:
+    block_id: int
+    upper: float
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            LEXICAL_ROW_BLOCK_REF_FORMAT,
+            self.block_id,
+            self.upper,
+        )
 
 
 @dataclass(frozen=True)
@@ -2848,6 +2946,82 @@ def pack_lexical_row_metadata(
     return payload
 
 
+def pack_lexical_row_block_metadata(
+    field_term_postings: dict[str, list[tuple[int, float]]],
+    base_records: int,
+    block_rows: int = 8,
+) -> bytes:
+    if base_records < 0:
+        raise ValueError('base_records must be non-negative')
+    if block_rows <= 0:
+        raise ValueError('block_rows must be positive')
+
+    labels = bytearray()
+    records: list[LexicalRowBlockLabelRecord] = []
+    refs: list[LexicalRowBlockRef] = []
+    label_records_offset = LEXICAL_ROW_BLOCK_HEADER_BYTES
+    labels_offset = (
+        label_records_offset +
+        len(field_term_postings) * LEXICAL_ROW_BLOCK_LABEL_BYTES
+    )
+
+    for label in sorted(field_term_postings):
+        label_bytes = label.encode('utf-8')
+        block_uppers: dict[int, float] = {}
+        for row_id, contribution in sorted(field_term_postings[label]):
+            row = int(row_id)
+            value = float(contribution)
+            if row < 0 or row >= base_records:
+                raise ValueError('lexical row block id is out of range')
+            if not math.isfinite(value) or value < 0.0:
+                raise ValueError('lexical row block upper must be finite')
+            block_id = row // block_rows
+            block_uppers[block_id] = max(
+                block_uppers.get(block_id, 0.0),
+                value,
+            )
+        records.append(LexicalRowBlockLabelRecord(
+            label_offset=len(labels),
+            label_bytes=len(label_bytes),
+            block_ref_offset=len(refs) * LEXICAL_ROW_BLOCK_REF_BYTES,
+            block_ref_count=len(block_uppers),
+        ))
+        labels.extend(label_bytes)
+        for block_id, upper in sorted(block_uppers.items()):
+            refs.append(LexicalRowBlockRef(block_id, upper))
+
+    block_refs_offset = labels_offset + len(labels)
+    total_bytes = block_refs_offset + len(refs) * LEXICAL_ROW_BLOCK_REF_BYTES
+    header = LexicalRowBlockHeader(
+        magic=LEXICAL_ROW_BLOCK_MAGIC,
+        version=LEXICAL_ROW_BLOCK_VERSION,
+        header_bytes=LEXICAL_ROW_BLOCK_HEADER_BYTES,
+        label_record_bytes=LEXICAL_ROW_BLOCK_LABEL_BYTES,
+        block_ref_bytes=LEXICAL_ROW_BLOCK_REF_BYTES,
+        block_rows=block_rows,
+        label_count=len(records),
+        block_ref_count=len(refs),
+        label_records_offset=label_records_offset,
+        labels_offset=labels_offset,
+        labels_bytes=len(labels),
+        block_refs_offset=block_refs_offset,
+        total_bytes=total_bytes,
+    )
+    payload = b''.join((
+        header.pack(),
+        b''.join(record.pack() for record in records),
+        bytes(labels),
+        b''.join(ref.pack() for ref in refs),
+    ))
+    validate_lexical_row_block_metadata_blob(
+        payload,
+        0,
+        len(payload),
+        base_records,
+    )
+    return payload
+
+
 def pack_field_term_block_metadata(
     field_term_postings: dict[str, list[tuple[int, float]]],
     base_records: int,
@@ -3760,6 +3934,165 @@ def unpack_field_term_block_header(
         FIELD_TERM_BLOCK_HEADER_FORMAT,
         data[offset:offset + FIELD_TERM_BLOCK_HEADER_BYTES],
     ))
+
+
+def unpack_lexical_row_block_header(
+    data: bytes,
+    offset: int,
+) -> LexicalRowBlockHeader:
+    if not range_is_valid(len(data), offset, LEXICAL_ROW_BLOCK_HEADER_BYTES):
+        raise ValueError('lexical row block header is outside segment')
+    return LexicalRowBlockHeader(*struct.unpack(
+        LEXICAL_ROW_BLOCK_HEADER_FORMAT,
+        data[offset:offset + LEXICAL_ROW_BLOCK_HEADER_BYTES],
+    ))
+
+
+def unpack_lexical_row_block_label_record(
+    data: bytes,
+    offset: int,
+) -> LexicalRowBlockLabelRecord:
+    if not range_is_valid(len(data), offset, LEXICAL_ROW_BLOCK_LABEL_BYTES):
+        raise ValueError('lexical row block label is outside segment')
+    return LexicalRowBlockLabelRecord(*struct.unpack(
+        LEXICAL_ROW_BLOCK_LABEL_FORMAT,
+        data[offset:offset + LEXICAL_ROW_BLOCK_LABEL_BYTES],
+    ))
+
+
+def unpack_lexical_row_block_ref(
+    data: bytes,
+    offset: int,
+) -> LexicalRowBlockRef:
+    if not range_is_valid(len(data), offset, LEXICAL_ROW_BLOCK_REF_BYTES):
+        raise ValueError('lexical row block ref is outside segment')
+    return LexicalRowBlockRef(*struct.unpack(
+        LEXICAL_ROW_BLOCK_REF_FORMAT,
+        data[offset:offset + LEXICAL_ROW_BLOCK_REF_BYTES],
+    ))
+
+
+def validate_lexical_row_block_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> LexicalRowBlockHeader:
+    header = unpack_lexical_row_block_header(data, offset)
+    if header.magic != LEXICAL_ROW_BLOCK_MAGIC:
+        raise ValueError('invalid lexical row block metadata magic')
+    if (
+        header.version != LEXICAL_ROW_BLOCK_VERSION or
+        header.header_bytes != LEXICAL_ROW_BLOCK_HEADER_BYTES or
+        header.label_record_bytes != LEXICAL_ROW_BLOCK_LABEL_BYTES or
+        header.block_ref_bytes != LEXICAL_ROW_BLOCK_REF_BYTES
+    ):
+        raise ValueError(
+            'unsupported lexical row block metadata version/header'
+        )
+    if header.total_bytes != byte_size:
+        raise ValueError('lexical row block metadata size mismatch')
+    if header.block_rows <= 0:
+        raise ValueError('lexical row block_rows must be positive')
+
+    expected_label_records_offset = LEXICAL_ROW_BLOCK_HEADER_BYTES
+    expected_labels_offset = (
+        expected_label_records_offset +
+        header.label_count * LEXICAL_ROW_BLOCK_LABEL_BYTES
+    )
+    expected_block_refs_offset = expected_labels_offset + header.labels_bytes
+    expected_total_bytes = (
+        expected_block_refs_offset +
+        header.block_ref_count * LEXICAL_ROW_BLOCK_REF_BYTES
+    )
+    if (
+        header.label_records_offset != expected_label_records_offset or
+        header.labels_offset != expected_labels_offset or
+        header.block_refs_offset != expected_block_refs_offset or
+        header.total_bytes != expected_total_bytes
+    ):
+        raise ValueError('lexical row block offsets are not canonical')
+
+    ranges = [
+        (
+            header.label_records_offset,
+            header.label_count * LEXICAL_ROW_BLOCK_LABEL_BYTES,
+        ),
+        (header.labels_offset, header.labels_bytes),
+        (
+            header.block_refs_offset,
+            header.block_ref_count * LEXICAL_ROW_BLOCK_REF_BYTES,
+        ),
+    ]
+    for local_offset, length in ranges:
+        if not range_is_valid(byte_size, local_offset, length):
+            raise ValueError(
+                'lexical row block metadata contains invalid offsets'
+            )
+
+    block_count = (
+        (base_records + header.block_rows - 1) // header.block_rows
+        if base_records > 0 else 0
+    )
+    labels_start = offset + header.labels_offset
+    refs_start = offset + header.block_refs_offset
+    previous_label: str | None = None
+    expected_ref_offset = 0
+    for label_index in range(header.label_count):
+        record_offset = (
+            offset + header.label_records_offset +
+            label_index * LEXICAL_ROW_BLOCK_LABEL_BYTES
+        )
+        record = unpack_lexical_row_block_label_record(data, record_offset)
+        if not range_is_valid(
+            header.labels_bytes,
+            record.label_offset,
+            record.label_bytes,
+        ):
+            raise ValueError('lexical row block label range is invalid')
+        label_start = labels_start + record.label_offset
+        label = data[label_start:label_start + record.label_bytes].decode(
+            'utf-8'
+        )
+        if previous_label is not None and label <= previous_label:
+            raise ValueError(
+                'lexical row block labels must be sorted and unique'
+            )
+        previous_label = label
+        if record.block_ref_offset != expected_ref_offset:
+            raise ValueError('lexical row block refs must be contiguous')
+        if not range_is_valid(
+            header.block_ref_count * LEXICAL_ROW_BLOCK_REF_BYTES,
+            record.block_ref_offset,
+            record.block_ref_count * LEXICAL_ROW_BLOCK_REF_BYTES,
+        ):
+            raise ValueError('lexical row block ref range is invalid')
+        previous_block_id = -1
+        for ref_index in range(record.block_ref_count):
+            ref_offset = (
+                refs_start +
+                record.block_ref_offset +
+                ref_index * LEXICAL_ROW_BLOCK_REF_BYTES
+            )
+            ref = unpack_lexical_row_block_ref(data, ref_offset)
+            if ref.block_id <= previous_block_id:
+                raise ValueError(
+                    'lexical row block ids must be sorted and unique'
+                )
+            if ref.block_id >= block_count:
+                raise ValueError('lexical row block id is out of range')
+            if not math.isfinite(ref.upper) or ref.upper < 0.0:
+                raise ValueError('lexical row block upper is invalid')
+            previous_block_id = ref.block_id
+        expected_ref_offset += (
+            record.block_ref_count * LEXICAL_ROW_BLOCK_REF_BYTES
+        )
+
+    if expected_ref_offset != (
+        header.block_ref_count * LEXICAL_ROW_BLOCK_REF_BYTES
+    ):
+        raise ValueError('lexical row block refs must be fully referenced')
+    return header
 
 
 def unpack_field_term_block_layout_record(
@@ -5471,6 +5804,38 @@ def read_field_term_block_metadata_summary_from_blob(
     return payload
 
 
+def read_lexical_row_block_metadata_summary_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> dict[str, Any]:
+    header = validate_lexical_row_block_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+    )
+    payload = header.to_dict()
+    payload['offset'] = offset
+    payload['bytes'] = byte_size
+    payload['label_records_bytes'] = (
+        header.label_count * LEXICAL_ROW_BLOCK_LABEL_BYTES
+    )
+    payload['block_refs_bytes'] = (
+        header.block_ref_count * LEXICAL_ROW_BLOCK_REF_BYTES
+    )
+    payload['block_count'] = (
+        (base_records + header.block_rows - 1) // header.block_rows
+        if base_records > 0 else 0
+    )
+    payload['mean_block_refs_per_label'] = (
+        header.block_ref_count / header.label_count
+        if header.label_count else 0.0
+    )
+    return payload
+
+
 def read_field_term_block_stream_metadata_summary_from_blob(
     data: bytes,
     offset: int,
@@ -6480,6 +6845,13 @@ def validate_shard_forest_metadata_extension(
                 record.section_bytes,
                 base_records,
             )
+        elif record.tag == LEXICAL_ROW_BLOCK_MAGIC:
+            validate_lexical_row_block_metadata_blob(
+                data,
+                section_offset,
+                record.section_bytes,
+                base_records,
+            )
         elif record.tag == FIELD_TERM_BLOCK_MAGIC:
             validate_field_term_block_metadata_blob(
                 data,
@@ -6565,6 +6937,13 @@ def validate_shard_forest_metadata_extension(
         raise ValueError('score table extension requires lexical upper metadata')
     if LEXICAL_ROW_MAGIC in seen_tags and LEXICAL_UPPER_MAGIC not in seen_tags:
         raise ValueError('lexical row extension requires lexical upper metadata')
+    if (
+        LEXICAL_ROW_BLOCK_MAGIC in seen_tags and
+        LEXICAL_ROW_MAGIC not in seen_tags
+    ):
+        raise ValueError(
+            'lexical row block extension requires lexical row metadata'
+        )
     if (
         FIELD_TERM_BLOCK_MAGIC in seen_tags and
         LEXICAL_ROW_MAGIC not in seen_tags
@@ -6743,6 +7122,7 @@ def pack_shard_forest_metadata(
     layout_metadata: dict[str, Any] | None = None,
     lexical_upper_metadata: bytes = b'',
     lexical_row_metadata: bytes = b'',
+    lexical_row_block_metadata: bytes = b'',
     field_term_block_metadata: bytes = b'',
     field_term_block_stream_metadata: bytes = b'',
     tail_compact_metadata: bytes = b'',
@@ -6804,6 +7184,10 @@ def pack_shard_forest_metadata(
         raise ValueError('score table metadata requires lexical upper metadata')
     if lexical_row_metadata and not lexical_upper_metadata:
         raise ValueError('lexical row metadata requires lexical upper metadata')
+    if lexical_row_block_metadata and not lexical_row_metadata:
+        raise ValueError(
+            'lexical row block metadata requires lexical row metadata'
+        )
     if field_term_block_metadata and not lexical_row_metadata:
         raise ValueError(
             'field-term block metadata requires lexical row metadata'
@@ -6880,6 +7264,13 @@ def pack_shard_forest_metadata(
             len(field_term_block_metadata),
             base_records,
         )
+    if lexical_row_block_metadata:
+        validate_lexical_row_block_metadata_blob(
+            lexical_row_block_metadata,
+            0,
+            len(lexical_row_block_metadata),
+            base_records,
+        )
     if field_term_block_stream_metadata:
         validate_field_term_block_stream_metadata_blob(
             field_term_block_stream_metadata,
@@ -6913,6 +7304,7 @@ def pack_shard_forest_metadata(
         (
             score_table_metadata or
             lexical_row_metadata or
+            lexical_row_block_metadata or
             field_term_block_metadata or
             field_term_block_stream_metadata or
             tail_compact_metadata or
@@ -6929,6 +7321,11 @@ def pack_shard_forest_metadata(
         sections = [(LEXICAL_UPPER_MAGIC, lexical_upper_metadata)]
         if lexical_row_metadata:
             sections.append((LEXICAL_ROW_MAGIC, lexical_row_metadata))
+        if lexical_row_block_metadata:
+            sections.append((
+                LEXICAL_ROW_BLOCK_MAGIC,
+                lexical_row_block_metadata,
+            ))
         if field_term_block_metadata:
             sections.append((FIELD_TERM_BLOCK_MAGIC, field_term_block_metadata))
         if field_term_block_stream_metadata:
@@ -7230,6 +7627,22 @@ def read_shard_forest_metadata_summary_from_path(
         metadata_start, metadata_bytes = lexical_row_section
         payload['lexical_row_metadata'] = (
             read_lexical_row_metadata_summary_from_blob(
+                data,
+                metadata_start,
+                metadata_bytes,
+                header.base_records,
+            )
+        )
+    lexical_row_block_section = find_shard_forest_section(
+        data,
+        header.shard_forest_metadata_offset,
+        header.shard_forest_metadata_bytes,
+        LEXICAL_ROW_BLOCK_MAGIC,
+    )
+    if lexical_row_block_section is not None:
+        metadata_start, metadata_bytes = lexical_row_block_section
+        payload['lexical_row_block_metadata'] = (
+            read_lexical_row_block_metadata_summary_from_blob(
                 data,
                 metadata_start,
                 metadata_bytes,

@@ -4,7 +4,10 @@
     "mean_block_refs": 500.2,
     "mean_matched_postings": 828.0,
     "mean_skippable_blocks": 10.4,
-    "mean_skippable_rows": 83.2
+    "mean_skippable_rows": 83.2,
+    "source_counts": {
+      "stored": 5
+    }
   },
   "cases": [
     {
@@ -31,10 +34,11 @@
         "max_safe_block_score": 3.02451706,
         "skippable_blocks": 25,
         "skippable_rows": 200,
+        "source": "stored",
         "threshold": 9.49927139,
         "upper_checks": 128
       },
-      "c_process_ms": 4.423542064614594,
+      "c_process_ms": 4.283083020709455,
       "expected_doc_ids": [
         1,
         2,
@@ -75,10 +79,11 @@
         "max_safe_block_score": 6.39766169,
         "skippable_blocks": 25,
         "skippable_rows": 200,
+        "source": "stored",
         "threshold": 9.49927139,
         "upper_checks": 128
       },
-      "c_process_ms": 3.992458921857178,
+      "c_process_ms": 4.0184169774875045,
       "expected_doc_ids": [
         1,
         2,
@@ -119,10 +124,11 @@
         "max_safe_block_score": 8.64372635,
         "skippable_blocks": 1,
         "skippable_rows": 8,
+        "source": "stored",
         "threshold": 9.8511095,
         "upper_checks": 128
       },
-      "c_process_ms": 3.925165976397693,
+      "c_process_ms": 3.8992080371826887,
       "expected_doc_ids": [
         18,
         38,
@@ -163,10 +169,11 @@
         "max_safe_block_score": 1.61373222,
         "skippable_blocks": 1,
         "skippable_rows": 8,
+        "source": "stored",
         "threshold": 10.3669434,
         "upper_checks": 128
       },
-      "c_process_ms": 3.7653750041499734,
+      "c_process_ms": 3.8576669758185744,
       "expected_doc_ids": [
         9,
         14,
@@ -207,10 +214,11 @@
         "max_safe_block_score": 0,
         "skippable_blocks": 0,
         "skippable_rows": 0,
+        "source": "stored",
         "threshold": 6.39766169,
         "upper_checks": 128
       },
-      "c_process_ms": 3.720875014550984,
+      "c_process_ms": 3.3688750118017197,
       "expected_doc_ids": [
         16,
         26,
@@ -236,10 +244,10 @@
     "k": 10,
     "subvector_count": 1
   },
-  "generated_at": "2026-05-23T03:14:24.735269+00:00",
+  "generated_at": "2026-05-23T03:38:22.158133+00:00",
   "git": {
     "branch": "bm25v",
-    "commit": "f8e80366d2104fd8e49df1010a9391c94604b8f7"
+    "commit": "32d41ff67eba9ca9f0b9a14cae89ca2e1e1371b3"
   },
   "quality": {
     "block_bound_violation_count": 0,
@@ -248,6 +256,6 @@
     "query_count": 5
   },
   "timing": {
-    "mean_c_process_ms": 3.9654833963140845
+    "mean_c_process_ms": 3.8854500045999885
   }
 }

@@ -159,6 +159,10 @@ def main() -> None:
         float(case.get('matched_postings') or 0.0)
         for case in block_cases
     ]
+    block_sources: dict[str, int] = {}
+    for case in block_cases:
+        source = str(case.get('source') or 'unknown')
+        block_sources[source] = block_sources.get(source, 0) + 1
     payload = {
         'generated_at': datetime.now(timezone.utc).isoformat(),
         'git': {
@@ -193,6 +197,7 @@ def main() -> None:
         },
         'block_upper': {
             'enabled_cases': len(block_cases),
+            'source_counts': block_sources,
             'mean_block_refs': (
                 statistics.fmean(block_refs) if block_refs else 0.0
             ),

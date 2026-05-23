@@ -136,6 +136,11 @@ def write_segment_with_source_metadata(
         field_term_postings,
         len(docs),
     )
+    lexical_row_block = segment_format.pack_lexical_row_block_metadata(
+        field_term_postings,
+        len(docs),
+        block_rows=8,
+    )
     tail_compact = segment_format.pack_tail_compact_metadata(
         field_term_postings,
         len(docs),
@@ -162,6 +167,7 @@ def write_segment_with_source_metadata(
         len(docs),
         lexical_upper_metadata=lexical_upper,
         lexical_row_metadata=lexical_row,
+        lexical_row_block_metadata=lexical_row_block,
         tail_compact_metadata=tail_compact,
         vector_pq_metadata=vector_pq,
         full_vector_metadata=full_vector,
