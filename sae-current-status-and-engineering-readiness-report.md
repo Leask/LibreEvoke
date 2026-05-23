@@ -1,7 +1,7 @@
 # SAE Current Status And Engineering Readiness Report
 
 Date: 2026-05-13
-Last updated: 2026-05-22
+Last updated: 2026-05-23
 
 ## Executive Decision
 
@@ -73,9 +73,13 @@ candidate-set gain does not fully transfer: SAE alone is below BM25, while
 BM25+SAE improves BM25 but remains below dense. M111 then tests full-corpus
 hard-negative refresh. It improves the refreshed candidate-set metrics beyond
 dense, but regresses full-corpus SAE retrieval and increases postings touched.
-Therefore the active next step is M112 full-corpus-aware negative training with
-posting/fanout regularization and checkpoint selection on M110 metrics, not
-more candidate-row fine-tuning.
+M112-M115 now close the first fanout-aware push: margin-only background
+negative training can make the candidate surface strong, but it opens too many
+full-corpus postings. Hard background-score control in M114 is the useful
+direction because it drops postings below M109 and slightly improves
+BM25+SAE fusion Recall@100/MRR@10, but NDCG@10 and MAP@100 remain below M109.
+The active next step is therefore ranking recovery under the M114
+fanout-constrained objective, not more candidate-row fine-tuning.
 
 Allowed now:
 

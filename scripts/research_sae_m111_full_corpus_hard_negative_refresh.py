@@ -53,6 +53,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--query-batch-size', type=int, default=64)
     parser.add_argument('--device', default='cuda')
     parser.add_argument('--seed', type=int, default=1110)
+    parser.add_argument(
+        '--split',
+        default='train',
+        help='Split label written into candidate rows, for train/eval hygiene.',
+    )
     return parser.parse_args()
 
 
@@ -204,7 +209,7 @@ def main() -> int:
         source_top_k=args.source_top_k,
         candidate_k=args.candidate_k,
         seed=args.seed,
-        split='train',
+        split=str(args.split),
     )
     write_jsonl(args.output_root / 'candidate_rows.jsonl', rows)
     symlink_or_replace(args.source_root / 'documents.jsonl', args.output_root / 'documents.jsonl')
@@ -217,6 +222,7 @@ def main() -> int:
             'checkpoint': str(args.checkpoint),
             'queries': len(query_ids),
             'rows': len(rows),
+            'split': str(args.split),
             'source_root': str(args.source_root),
             'source_top_k': args.source_top_k,
         },
