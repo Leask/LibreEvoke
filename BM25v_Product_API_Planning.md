@@ -1,6 +1,6 @@
 # BM25v Product API Planning
 
-Generated at: `2026-05-21`
+Generated at: `2026-05-23`
 
 Status: active Source-Union V0 productization planning
 
@@ -12,8 +12,20 @@ BM25v Source-Union V0 is ready to enter product API design:
 - q300 C/Python parity passed on the same baseline;
 - PostgreSQL-owned immutable generation storage safety smokes passed;
 - same-machine BM25 main-path 10-run regression passed against `origin/main`;
+- local `USING bm25v` user-table smoke passed with the product-shaped wrapper;
 - field/term frontier remains research-only because materialization is still
   far above source-union.
+
+Current readiness evidence is summarized in
+[BM25v Productization Readiness](BM25v_Productization_Readiness.md). The
+important product gate numbers are:
+
+| Gate | Result |
+| --- | --- |
+| q100 wrapper parity | 1342 / 1342 queries passed, C/exact set overlap 1.0 |
+| q300 wrapper parity | 3742 / 3742 queries passed, C/exact set overlap 1.0 |
+| storage safety | index-relation MVCC/crash and generation MVCC/crash smokes passed |
+| BM25 regression | ids QPS +4.37%; text QPS mean -1.29%, median +0.70% |
 
 The Source-Union V0 gate is now saved as milestone
 `bm25v-milestone-2-source-union-v0`.
@@ -288,9 +300,22 @@ them under diagnostics or omit them.
 
 ## Next Concrete Step
 
-Run the full wrapper gate:
+Implement the experimental API/DDL path in the smallest safe order:
 
-1. q100 Source-Union V0 parity with `--sql-surface public-wrapper`;
-2. q300 Source-Union V0 parity if q100 passes;
-3. report wrapper-specific overlap, candidate count, and timing telemetry;
-4. keep the diagnostic function as the control surface, not the product path.
+1. Keep the V0 default executor as Source-Union over generation-owned
+   `BM25VP1` + `BM25VR2`.
+2. Keep `psql_bm25s_bm25v_query(...)` and
+   `psql_bm25s_bm25v_explain(...)` as the only product-shaped SQL entrypoints.
+3. Add a documented experimental build flow for normal heap tables. The first
+   version may remain a helper-driven publish into a `USING bm25v(segment)`
+   index; AM-native heap `ambuild` is a later hardening step.
+4. Store enough declared field/vector metadata in the generation or metapage
+   for `inspect` / `explain` to report what was built.
+5. Add one small docs page showing a table build, generation publish, query,
+   explain, inspect, and rebuild/compact lifecycle.
+6. Re-run the local user-table smoke and BM25 main 10-run regression after any
+   C/SQL/API changes.
+
+Do not expose source scheduler knobs, fused-frontier variants, `BM25VS1`,
+file/bytea segment scanners, VU version switches, or field/term frontier
+diagnostics as public API.
