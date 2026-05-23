@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+RUN=${RUN:-/home/huoju/leask/runs/m105-multiconfig-postings-stage-b-v0}
+REPO=${REPO:-/home/huoju/leask/psql_bm25s_sae}
+IMG=${IMG:-leask/psql-bm25s-sae:pytorch26.03-aim}
+CORPUS_ROOT=${CORPUS_ROOT:-/home/huoju/leask/runs/m97-stage-a-validation-v2/m21_payload_root/m97_stage_a_eval}
+DEFAULT_M101_EXPORT_JSON=/home/huoju/leask/runs/m101-batched-stage-b-ranker-v0/m101_stage_b_ranker_export.json
+M101_EXPORT_JSON=${M101_EXPORT_JSON:-$DEFAULT_M101_EXPORT_JSON}
+LATENT_RUN=${LATENT_RUN:-m96_k512}
+CANDIDATE_CONFIGS=${CANDIDATE_CONFIGS:-8:16:100,8:32:100,16:16:100,16:32:100}
+EPOCHS=${EPOCHS:-260}
+MAX_QUERIES=${MAX_QUERIES:-0}
+
+mkdir -p "$RUN"
+cd "$REPO"
+
+docker run --rm --gpus all --ipc=host --user "$(id -u):$(id -g)" \
+    -v "$REPO:/workspace" \
+    -v /home/huoju/leask/data:/home/huoju/leask/data \
+    -v /home/huoju/leask/runs:/home/huoju/leask/runs \
+    -v /home/huoju/leask/aim:/workspace/leask/aim \
+    -e PYTHONPATH=/workspace/scripts \
+    -w /workspace "$IMG" \
+    python3 scripts/research_sae_m105_multiconfig_postings_stage_b.py \
+        --corpus-root "$CORPUS_ROOT" \
+        --latent-run "$LATENT_RUN" \
+        --m101-export-json "$M101_EXPORT_JSON" \
+        --output-dir "$RUN" \
+        --candidate-configs "$CANDIDATE_CONFIGS" \
+        --epochs "$EPOCHS" \
+        --max-queries "$MAX_QUERIES" \
+        --device cuda

@@ -45,9 +45,12 @@ blocker: fixed BM25+SAE is more robust than the M101 residual scorer on the
 new generated candidate pools. M104 addresses that blocker by retraining the
 same residual-ranker shape on postings-generated rows initialized from fixed
 BM25+SAE; it produces a small but consistent holdout/eval gain over fixed
-scoring. The active next step is broadening this postings-trained Stage-B
-route across more candidate configs with cost-aware model selection, not direct
-SQL productization yet.
+scoring. M105 broadens that result across four postings-generated candidate
+configs with query-stable splits and cost-aware selection. It preserves a small
+but consistent gain over fixed BM25+SAE across holdout/eval averages and keeps
+`d8_p16_bm25100` as the first compact runtime-contract candidate. The active
+next step is export/parity and a narrow read-only SQL-facing runtime experiment,
+not mutable index or public API productization.
 
 Allowed now:
 
@@ -258,6 +261,19 @@ Allowed now:
   repair. It is not yet product-ready because it only covers one compact
   candidate config; the next step should train/evaluate over multiple configs
   with a candidate-cost-aware gate.
+- M105: promote the postings-trained Stage-B route across multiple candidate
+  configs. M105 trains one residual ranker across `d8_p16_bm25100`,
+  `d8_p32_bm25100`, `d16_p16_bm25100`, and `d16_p32_bm25100`, with the same
+  query assigned to the same split in every config. Best epoch is `100`;
+  elapsed time is `160.45s` on Spark CUDA. Average holdout fixed
+  `BM25+SAE` reaches Recall@100/MRR@20/NDCG@10/MAP@100
+  `0.4277/0.5342/0.4314/0.2905`; M105 reaches
+  `0.4294/0.5446/0.4358/0.2974`. Average eval fixed reaches
+  `0.4425/0.5226/0.4297/0.2956`; M105 reaches
+  `0.4447/0.5327/0.4340/0.3003`. The recommended compact point remains
+  `d8_p16_bm25100`, with mean `204.3` candidates and `128.0` SAE generation
+  postings. This authorizes a narrow read-only runtime contract experiment,
+  not SQL/API productization.
 - M81: active preparation. M80-A2.3 proved that the focused `36,867` document
   surface is still too narrow, so M81 shifts the immediate work to a larger
   Stage-A surface and dense-vector cache before additional model changes.
