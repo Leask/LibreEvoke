@@ -157,7 +157,7 @@ Acceptance:
 
 ## Phase 3: Source-Union Query Wrapper V0
 
-Status: V0 wrapper implemented and smoke-tested.
+Status: V0 wrapper implemented and q100/q300 validated.
 
 Goal: expose one product-shaped rowset query wrapper backed by Source-Union V0.
 
@@ -201,12 +201,20 @@ Current implementation:
 - `scripts/benchmark_bm25v_source_union_v0_parity.py` can now run with
   `--sql-surface public-wrapper`, so q100/q300 gates can validate
   `psql_bm25s_bm25v_query(...)` instead of only the diagnostic function.
+- The public-wrapper q100 gate passed `1342 / 1342` qrels-aware queries across
+  the 15-dataset Snowflake matrix with `C/Python set overlap = 1.0`, failures
+  `0`, and mean C union candidates `334.03`.
+- The public-wrapper q300 gate passed `3742 / 3742` qrels-aware queries across
+  the same matrix with `C/Python set overlap = 1.0`, failures `0`, and mean C
+  union candidates `336.16`.
+- Strict row order differed on a small number of equal-score/tie cases, but the
+  gate contract is top-k doc-set parity plus exact rerank correctness.
 
 Acceptance:
 
 - Public-shaped wrapper matches diagnostic source-union output on small smoke.
-- q100 parity can run through the wrapper, not only the diagnostic explain
-  function.
+- q100 and q300 parity can run through the wrapper, not only the diagnostic
+  explain function.
 
 ## Phase 4: Compact Source Shaping
 
@@ -349,11 +357,13 @@ Stop and reassess if any of these happen:
 
 ## Immediate Next Commit Scope
 
-The next implementation commit should move from smoke to matrix validation:
+The next implementation commit should move from wrapper parity to storage
+safety:
 
-1. run q100 Source-Union V0 parity with `--sql-surface public-wrapper`;
-2. if q100 passes, run q300 with the same wrapper surface;
-3. update the Source-Union V0 report with wrapper-specific evidence;
-4. only then start Phase 4 compact source shaping behind the same wrapper.
+1. harden immutable generation publish ordering;
+2. add scan-start generation pinning smoke coverage;
+3. add crash-before-publish and crash-after-publish smoke coverage;
+4. add conservative cleanup guard tests;
+5. then run BM25 main 10-run regression before public SQL/API design.
 
 Do not start broad Deep Fusion work in this phase.
