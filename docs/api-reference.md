@@ -166,6 +166,24 @@ For end-to-end examples, see
 For the opt-in single-index field-aware engine, see
 [Field-Aware Indexes](field-aware-indexes.md).
 
+## Experimental BM25v
+
+BM25v is the experimental integrated BM25/vector index line. The current
+product-shaped surface is Source-Union V0 over PostgreSQL-owned immutable
+generations:
+
+- `scripts/bm25v_build_index_from_table.py` builds and publishes a generation
+  from a PostgreSQL table into a `USING bm25v(segment)` index relation.
+- `psql_bm25s_bm25v_query(...)` returns exact fused top-k rows.
+- `psql_bm25s_bm25v_explain(...)` returns JSON telemetry for the same path.
+
+This surface is intentionally smaller than the BM25v diagnostic inventory.
+Applications should not depend on scheduler knobs, fused-frontier variants, or
+external segment-file scanners.
+
+See [Experimental BM25v](bm25v-experimental.md) for the current build, query,
+inspect, and limitation details.
+
 ## Hybrid Vector/BM25 Fusion
 
 Hybrid fusion accepts generic candidate rows and therefore does not require

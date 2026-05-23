@@ -6,7 +6,7 @@ It is ordered by what application users normally need first:
 - SQL composition and operator helpers
 - field-aware single-index multicolumn search
 - multi-index, multi-field, and hybrid fusion
-- experimental BM25v segment diagnostics
+- experimental BM25v query surface and diagnostics
 - index maintenance and operational diagnostics
 - local scalar/token helpers
 - result types and PostgreSQL catalog support functions
@@ -91,6 +91,20 @@ Hybrid fusion accepts generic candidate rows and therefore does not require
 | `psql_bm25s_hybrid_vector_candidate` | `(source_name text, ctid tid, distance real, source_rank int4, weight real = 1.0, normalizer text = 'negative_distance')` | `psql_bm25s_result_hybrid_candidate` | Build a vector distance candidate. | Hybrid fusion. |
 | `psql_bm25s_hybrid_bm25_candidates` | `(source_name text, index_name regclass, query_text text, weight real = 1.0, candidate_k int4 = 100, normalizer text = 'identity', lowercase bool = NULL, stopwords text[] = NULL, stem_english bool = NULL, fold_diacritics bool = NULL)` | `SETOF psql_bm25s_result_hybrid_candidate` | Generate hybrid candidates from BM25 retrieval. | Hybrid fusion. |
 | `psql_bm25s_hybrid_fuse_candidates` | `(candidates psql_bm25s_result_hybrid_candidate[], k int4 = 10, fusion text = 'rrf', rrf_k real = 60.0, epsilon real = 0.000001)` | `SETOF psql_bm25s_result_hybrid_hit` | Fuse BM25/vector/rank candidates. | Hybrid fusion. |
+
+## Experimental BM25v Query Surface
+
+BM25v is experimental. These two wrappers are the product-shaped Source-Union V0
+entrypoints under validation. They fix the internal scheduler to the current
+validated default and hide research-only knobs. Build/publish currently happens
+through `scripts/bm25v_build_index_from_table.py`, not a stable SQL DDL API.
+
+For usage details, see [Experimental BM25v](bm25v-experimental.md).
+
+| Function | Parameters | Returns | Purpose | Scope |
+|---|---|---|---|---|
+| `psql_bm25s_bm25v_query` | `(index_name regclass, query_vector real[], query_terms text[], field_names text[], field_weights real[], bm25_weight real = 1.0, vector_weight real = 1.0, top_k int4 = 100)` | `TABLE(doc_id int8, rank int4, score real, generation_id int8)` | Query a PostgreSQL-owned BM25v Source-Union V0 generation and return exact fused top-k rows. | Experimental BM25v API. |
+| `psql_bm25s_bm25v_explain` | `(index_name regclass, query_vector real[], query_terms text[], field_names text[], field_weights real[], bm25_weight real = 1.0, vector_weight real = 1.0, top_k int4 = 100)` | `jsonb` | Explain the same Source-Union V0 query path with candidate, rerank, source multiplier, stop reason, payload-page, and timing telemetry. | Experimental BM25v API. |
 
 ## Experimental BM25v Segment Diagnostics
 

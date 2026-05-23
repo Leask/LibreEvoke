@@ -1,0 +1,185 @@
+# Experimental BM25v
+
+BM25v is the experimental integrated BM25/vector index line. The current
+productization target is Source-Union V0: one PostgreSQL-owned immutable
+generation stores the vector source, lexical row source, document mapping, and
+metadata required to produce an exact fused top-k result.
+
+This page documents the current engineering surface. It is intentionally small:
+build a generation from a PostgreSQL table, publish it into a `USING bm25v`
+index relation, query it through the product-shaped wrappers, and inspect the
+stored generation. Research-only scheduler and fused-frontier knobs remain out
+of the user-facing path.
+
+## Status
+
+BM25v is experimental. The supported development baseline is:
+
+- Source-Union V0 execution.
+- One vector field per BM25v index.
+- One or two text fields per BM25v index.
+- `l2` vector distance.
+- PostgreSQL-owned immutable generations.
+- Exact fused rerank as the final ranking truth.
+
+The current readiness gates are recorded in
+[BM25v Productization Readiness](../BM25v_Productization_Readiness.md). The
+field/term fused-frontier line remains research-only because its correctness is
+good but its row materialization is not yet competitive with Source-Union V0.
+
+## Storage Shape
+
+A BM25v index is a normal PostgreSQL index relation using the experimental
+`bm25v` access method. A published generation owns:
+
+- `BM25VP1`: vector candidate order and vector score input.
+- `BM25VR2`: query-independent lexical row scoring data.
+- document-id mapping and generation metadata.
+- optional diagnostic layout sections used by the engineering harness.
+
+`BM25VS1` score-table paths and external segment-file scanners are diagnostic
+bridges. They should not be treated as product API.
+
+## Build From A Table
+
+The current build bridge is a repository script:
+
+```bash
+python3 scripts/bm25v_build_index_from_table.py \
+  --dsn 'dbname=mydb' \
+  --source-table public.documents \
+  --index-name documents_bm25v_idx \
+  --storage-table public.documents_bm25v_storage \
+  --doc-id-column id \
+  --text-field title \
+  --text-field body \
+  --vector-field embedding \
+  --dimensions 256 \
+  --summary-output /tmp/documents-bm25v-build.json
+```
+
+The helper creates the storage table and `USING bm25v(segment)` index if they
+do not already exist, builds an immutable Source-Union V0 segment, and publishes
+that generation into the index relation.
+
+The vector field may be returned by PostgreSQL as a numeric array or as a
+comma-separated bracketed value such as `pgvector` text output. The build helper
+parses it into `real[]`-like values before constructing the generation.
+
+Text-field mapping in V0 is fixed:
+
+- the first `--text-field` maps to the BM25v `title` field;
+- the second `--text-field`, when present, maps to the BM25v `body` field.
+
+V0 accepts at most two text fields. Broader field declaration belongs to the
+future product DDL design.
+
+## Query
+
+Use the product-shaped wrapper:
+
+```sql
+PREPARE bm25v_query(real[], text[], real[]) AS
+SELECT *
+FROM psql_bm25s_bm25v_query(
+    'documents_bm25v_idx'::regclass,
+    $1,
+    $2,
+    ARRAY['title', 'body']::text[],
+    $3,
+    1.0,
+    1.0,
+    100
+);
+
+EXECUTE bm25v_query(
+    ARRAY[0.01, 0.02, 0.03]::real[],
+    ARRAY['neural', 'retrieval']::text[],
+    ARRAY[2.0, 1.0]::real[]
+);
+```
+
+The query vector must have the same dimension as the indexed vector field. The
+short vector above is only a compact example.
+
+The function returns:
+
+| Column | Meaning |
+|---|---|
+| `doc_id` | Application document id carried by the generation. |
+| `rank` | One-based rank after exact fused rerank. |
+| `score` | Final fused score. |
+| `generation_id` | Immutable generation used by the scan. |
+
+The wrapper fixes the internal scheduler to the current Source-Union V0 default
+validated by the q100/q300 parity gates. Use BM25 and vector weights to control
+the fused ranking; do not rely on diagnostic scheduler constants.
+
+## Explain
+
+Use the JSON explain wrapper when validating a workload:
+
+```sql
+PREPARE bm25v_explain(real[], text[], real[]) AS
+SELECT psql_bm25s_bm25v_explain(
+    'documents_bm25v_idx'::regclass,
+    $1,
+    $2,
+    ARRAY['title', 'body']::text[],
+    $3,
+    1.0,
+    1.0,
+    100
+);
+
+EXECUTE bm25v_explain(
+    ARRAY[0.01, 0.02, 0.03]::real[],
+    ARRAY['neural', 'retrieval']::text[],
+    ARRAY[2.0, 1.0]::real[]
+);
+```
+
+The JSON payload includes source-union telemetry such as result count, exact
+rerank count, vector and BM25 candidate counts, source multipliers, stop reason,
+payload pages, and timing counters. It is the preferred way to verify whether a
+BM25v query is using the Source-Union V0 path.
+
+## Inspect And Compact
+
+Useful operational helpers:
+
+| Function | Purpose |
+|---|---|
+| `psql_bm25s_bm25v_index_inspect(index_name)` | Inspect the metapage and visible generation pointer. |
+| `psql_bm25s_bm25v_index_layout_inspect(index_name)` | Inspect visible generation layout metadata. |
+| `psql_bm25s_bm25v_index_compact(index_name)` | Rewrite the visible generation into a compact relfilenode and reclaim unreachable pages at commit. |
+
+Rebuild by rerunning `scripts/bm25v_build_index_from_table.py` and publishing a
+new immutable generation.
+
+## Not Public API
+
+The following surfaces are intentionally excluded from the product-shaped BM25v
+path:
+
+- external file-path segment scanners;
+- `bytea` segment scanners;
+- fused-frontier variants;
+- source scheduler constants;
+- `BM25VS1` score-table paths;
+- field/term frontier diagnostics;
+- fixed seed counts, prefix multipliers, and other research knobs.
+
+They may remain SQL-visible while the engineering harness is active, but they
+are diagnostics rather than application API.
+
+## Current Limits
+
+- No AM-native heap `ambuild` path yet; the build bridge is script-driven.
+- No mutable realtime maintenance path yet; rebuild publishes a new immutable
+  generation.
+- One vector field, one or two text fields, and `l2` distance only.
+- Snowflake 256-d normalized embeddings are the current benchmark baseline, but
+  the extension only sees numeric vectors.
+- Public `CREATE INDEX USING bm25v` DDL and final weighted-query syntax remain
+  future product API work.
