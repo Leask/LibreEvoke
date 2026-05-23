@@ -304,7 +304,7 @@ Acceptance:
 
 ## Phase 6: BM25VR2 Lexical Acceleration
 
-Status: next active phase.
+Status: baseline gate started; C pruning not started.
 
 Goal: reduce lexical-source work without changing BM25 semantics.
 
@@ -325,6 +325,24 @@ Acceptance:
 - Lexical pruning never changes exact rerank output.
 - BM25 main path benchmark does not regress.
 - Source-union wrapper parity remains stable.
+
+Current baseline:
+
+- `BM25v_BM25VR2_Lexical_Acceleration_Report.md` records the q100/q300
+  wrapper telemetry for the current generation-owned lexical path.
+- q100/q300 wrapper parity remains exact at the top-k set boundary.
+- On q300, BM25VR2 touches about `0.7711` of the 5k evaluation window and
+  decodes about `17789.8` postings per query on average.
+- Existing BM25 bound counters are useful for source-union verification, but
+  they happen after candidate materialization. They do not yet avoid query
+  posting decode or dense-score source-order materialization.
+
+Next implementation boundary:
+
+- Add BM25VR2 block metadata and a diagnostic block-max/WAND-style source path
+  first.
+- Promote pruning only if q100/q300 wrapper parity stays exact and the BM25
+  main benchmark does not regress.
 
 ## Phase 7: Storage And Maintenance Hardening
 
