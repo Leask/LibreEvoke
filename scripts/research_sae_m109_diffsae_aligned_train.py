@@ -1,0 +1,550 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+from dataclasses import dataclass
+import json
+import random
+import time
+from pathlib import Path
+from typing import Any, Sequence
+
+import torch
+
+from diffsae import (
+    AdaptiveTopKSAE,
+    DifferentiableSparseRetriever,
+    RetrievalTrainingWeights,
+    SparseDotConfig,
+    retrieval_training_step,
+)
+from research_sae_common import write_json
+
+
+DEFAULT_TRAIN_ROOT = Path(
+    '/home/huoju/leask/runs/m107-m81-fulltrain-m96-materialized'
+    '/m21_payload_root/m107_m81_fulltrain',
+)
+DEFAULT_EVAL_ROOT = Path(
+    '/home/huoju/leask/runs/m97-stage-a-validation-v2'
+    '/m21_payload_root/m97_stage_a_eval',
+)
+DEFAULT_OUTPUT_DIR = Path(
+    '/home/huoju/leask/runs/m109-diffsae-aligned-train-v0',
+)
+
+
+@dataclass
+class CandidateBank:
+    name: str
+    query_embeddings: torch.Tensor
+    doc_embeddings: torch.Tensor
+    labels: torch.Tensor
+    dense_scores: torch.Tensor
+    bm25_scores: torch.Tensor
+    positive_index: torch.Tensor
+    splits: list[str]
+    source_families: list[str]
+    row_ids: list[str]
+    query_ids: list[str]
+    positive_at_zero: int
+    kept_rows: int
+    dropped_rows: dict[str, int]
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            'Train a DiffSAE-style aligned sparse retriever on the cleaned '
+            'psql_bm25s_sae candidate surfaces.'
+        ),
+    )
+    parser.add_argument('--train-root', type=Path, default=DEFAULT_TRAIN_ROOT)
+    parser.add_argument('--eval-root', type=Path, default=DEFAULT_EVAL_ROOT)
+    parser.add_argument('--output-dir', type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument('--candidate-k', type=int, default=80)
+    parser.add_argument('--n-features', type=int, default=4096)
+    parser.add_argument('--feature-k', type=int, default=64)
+    parser.add_argument('--retrieval-k', type=int, default=10)
+    parser.add_argument('--steps', type=int, default=2000)
+    parser.add_argument('--st-after', type=int, default=1600)
+    parser.add_argument('--batch-size', type=int, default=32)
+    parser.add_argument('--lr', type=float, default=1.0e-4)
+    parser.add_argument('--loss-recall', type=float, default=1.0)
+    parser.add_argument('--loss-single-ce', type=float, default=0.2)
+    parser.add_argument('--loss-multi-ce', type=float, default=0.7)
+    parser.add_argument('--loss-teacher-kl', type=float, default=0.2)
+    parser.add_argument('--loss-reconstruction', type=float, default=0.02)
+    parser.add_argument('--loss-k-budget', type=float, default=0.001)
+    parser.add_argument('--ce-temperature', type=float, default=0.2)
+    parser.add_argument('--distill-temperature', type=float, default=1.0)
+    parser.add_argument('--seed', type=int, default=1090)
+    parser.add_argument('--device', default='cuda')
+    parser.add_argument('--eval-every', type=int, default=250)
+    parser.add_argument('--max-train-rows', type=int, default=0)
+    parser.add_argument('--max-eval-rows', type=int, default=0)
+    return parser.parse_args()
+
+
+def read_jsonl(path: Path) -> list[dict[str, Any]]:
+    rows = []
+    with path.open(encoding='utf-8') as handle:
+        for line in handle:
+            line = line.strip()
+            if line:
+                rows.append(json.loads(line))
+    return rows
+
+
+def load_embedding_map(path: Path, ids: set[str]) -> dict[str, torch.Tensor]:
+    output: dict[str, torch.Tensor] = {}
+    with path.open(encoding='utf-8') as handle:
+        for line in handle:
+            row = json.loads(line)
+            row_id = str(row['id'])
+            if row_id not in ids:
+                continue
+            embedding = row.get('embedding')
+            if not embedding:
+                continue
+            output[row_id] = torch.tensor(embedding, dtype=torch.float32)
+    return output
+
+
+def first_positive(labels: Sequence[float]) -> int | None:
+    for index, value in enumerate(labels):
+        if float(value) > 0.0:
+            return index
+    return None
+
+
+def load_candidate_bank(
+    root: Path,
+    *,
+    name: str,
+    candidate_k: int,
+    max_rows: int,
+    seed: int,
+) -> CandidateBank:
+    raw_rows = read_jsonl(root / 'candidate_rows.jsonl')
+    rng = random.Random(seed)
+    rng.shuffle(raw_rows)
+    if max_rows > 0:
+        raw_rows = raw_rows[:max_rows]
+
+    query_ids = {str(row['query_id']) for row in raw_rows}
+    doc_ids = {
+        str(doc_id)
+        for row in raw_rows
+        for doc_id in row.get('candidate_doc_ids', ())
+    }
+    query_by_id = load_embedding_map(root / 'queries.jsonl', query_ids)
+    doc_by_id = load_embedding_map(root / 'documents.jsonl', doc_ids)
+
+    query_embeddings: list[torch.Tensor] = []
+    doc_embeddings: list[torch.Tensor] = []
+    labels: list[list[float]] = []
+    dense_scores: list[list[float]] = []
+    bm25_scores: list[list[float]] = []
+    positive_indices: list[int] = []
+    splits: list[str] = []
+    source_families: list[str] = []
+    row_ids: list[str] = []
+    kept_query_ids: list[str] = []
+    positive_at_zero = 0
+    dropped = {
+        'no_positive': 0,
+        'short_candidates': 0,
+        'missing_query_embedding': 0,
+        'missing_doc_embedding': 0,
+        'positive_truncated': 0,
+        'score_length_mismatch': 0,
+    }
+
+    for row in raw_rows:
+        row_labels = [float(value) for value in row.get('labels', ())]
+        positive = first_positive(row_labels)
+        if positive is None:
+            dropped['no_positive'] += 1
+            continue
+        if len(row.get('candidate_doc_ids', ())) < candidate_k:
+            dropped['short_candidates'] += 1
+            continue
+        if positive >= candidate_k:
+            dropped['positive_truncated'] += 1
+            continue
+        dense = row.get('dense_scores') or []
+        bm25 = row.get('bm25_scores') or []
+        if len(dense) < candidate_k or len(bm25) < candidate_k:
+            dropped['score_length_mismatch'] += 1
+            continue
+        query_id = str(row['query_id'])
+        query_embedding = query_by_id.get(query_id)
+        if query_embedding is None:
+            dropped['missing_query_embedding'] += 1
+            continue
+        doc_ids_k = [
+            str(doc_id)
+            for doc_id in row.get('candidate_doc_ids', ())[:candidate_k]
+        ]
+        missing = [doc_id for doc_id in doc_ids_k if doc_id not in doc_by_id]
+        if missing:
+            dropped['missing_doc_embedding'] += 1
+            continue
+
+        query_embeddings.append(query_embedding)
+        doc_embeddings.append(torch.stack([doc_by_id[doc_id] for doc_id in doc_ids_k]))
+        labels.append(row_labels[:candidate_k])
+        dense_scores.append([float(value) for value in dense[:candidate_k]])
+        bm25_scores.append([float(value) for value in bm25[:candidate_k]])
+        positive_indices.append(int(positive))
+        if int(positive) == 0:
+            positive_at_zero += 1
+        splits.append(str(row.get('split') or 'unknown'))
+        source_families.append(str(row.get('source_family') or 'unknown'))
+        row_ids.append(str(row.get('id') or len(row_ids)))
+        kept_query_ids.append(query_id)
+
+    if not query_embeddings:
+        raise ValueError(f'no usable candidate rows loaded from {root}')
+
+    return CandidateBank(
+        name=name,
+        query_embeddings=torch.stack(query_embeddings),
+        doc_embeddings=torch.stack(doc_embeddings),
+        labels=torch.tensor(labels, dtype=torch.float32),
+        dense_scores=torch.tensor(dense_scores, dtype=torch.float32),
+        bm25_scores=torch.tensor(bm25_scores, dtype=torch.float32),
+        positive_index=torch.tensor(positive_indices, dtype=torch.long),
+        splits=splits,
+        source_families=source_families,
+        row_ids=row_ids,
+        query_ids=kept_query_ids,
+        positive_at_zero=positive_at_zero,
+        kept_rows=len(row_ids),
+        dropped_rows=dropped,
+    )
+
+
+def rank_metrics(
+    scores: torch.Tensor,
+    labels: torch.Tensor,
+    *,
+    ks: Sequence[int] = (1, 5, 10, 20),
+) -> dict[str, float]:
+    order = scores.float().argsort(dim=-1, descending=True)
+    sorted_relevant = labels.gather(1, order)
+    total = max(1, int(labels.shape[0]))
+    metrics: dict[str, float] = {}
+    for k in ks:
+        use_k = min(k, labels.shape[1])
+        metrics[f'hit@{k}'] = float(
+            (sorted_relevant[:, :use_k].sum(dim=-1) > 0.0).float().mean(),
+        )
+    for k in (10, 20):
+        use_k = min(k, labels.shape[1])
+        window = sorted_relevant[:, :use_k] > 0.0
+        first = window.float().argmax(dim=-1)
+        has_hit = window.sum(dim=-1) > 0
+        metrics[f'mrr@{k}'] = float(
+            ((1.0 / (first.float() + 1.0)) * has_hit.float()).sum() / total,
+        )
+    return metrics
+
+
+def split_indices(bank: CandidateBank, wanted: str) -> torch.Tensor:
+    values = [
+        index for index, split in enumerate(bank.splits)
+        if split == wanted
+    ]
+    return torch.tensor(values, dtype=torch.long)
+
+
+def group_indices(bank: CandidateBank) -> dict[str, torch.Tensor]:
+    groups: dict[str, list[int]] = {'all': list(range(bank.kept_rows))}
+    for index, split in enumerate(bank.splits):
+        groups.setdefault(f'split:{split}', []).append(index)
+    for index, family in enumerate(bank.source_families):
+        groups.setdefault(f'family:{family}', []).append(index)
+    return {
+        key: torch.tensor(value, dtype=torch.long)
+        for key, value in groups.items()
+        if value
+    }
+
+
+def evaluate_model(
+    retriever: DifferentiableSparseRetriever,
+    bank: CandidateBank,
+    rows: torch.Tensor,
+    *,
+    batch_size: int,
+    device: torch.device,
+) -> dict[str, float]:
+    retriever.eval()
+    score_chunks: list[torch.Tensor] = []
+    with torch.no_grad():
+        for start in range(0, int(rows.numel()), batch_size):
+            batch_rows = rows[start: start + batch_size]
+            out = retriever(
+                query_emb=bank.query_embeddings[batch_rows].to(device),
+                doc_embs=bank.doc_embeddings[batch_rows].to(device),
+                feature_mode='hard',
+                retrieval_mode='hard',
+            )
+            score_chunks.append(out.scores.detach().cpu())
+    retriever.train()
+    return rank_metrics(
+        torch.cat(score_chunks, dim=0),
+        bank.labels[rows],
+    )
+
+
+def evaluate_baselines(
+    bank: CandidateBank,
+    rows: torch.Tensor,
+) -> dict[str, dict[str, float]]:
+    labels = bank.labels[rows]
+    return {
+        'dense': rank_metrics(bank.dense_scores[rows], labels),
+        'bm25': rank_metrics(bank.bm25_scores[rows], labels),
+        'row_order_leak_check': rank_metrics(
+            -torch.arange(
+                bank.labels.shape[1],
+                dtype=torch.float32,
+            ).unsqueeze(0).expand(rows.numel(), -1),
+            labels,
+        ),
+    }
+
+
+def evaluate_all_groups(
+    retriever: DifferentiableSparseRetriever,
+    bank: CandidateBank,
+    *,
+    batch_size: int,
+    device: torch.device,
+) -> dict[str, Any]:
+    output: dict[str, Any] = {}
+    for group, rows in group_indices(bank).items():
+        output[group] = {
+            'model': evaluate_model(
+                retriever,
+                bank,
+                rows,
+                batch_size=batch_size,
+                device=device,
+            ),
+            **evaluate_baselines(bank, rows),
+            'rows': int(rows.numel()),
+        }
+    return output
+
+
+def summarize_bank(bank: CandidateBank) -> dict[str, Any]:
+    split_counts: dict[str, int] = {}
+    family_counts: dict[str, int] = {}
+    for split in bank.splits:
+        split_counts[split] = split_counts.get(split, 0) + 1
+    for family in bank.source_families:
+        family_counts[family] = family_counts.get(family, 0) + 1
+    return {
+        'candidate_k': int(bank.labels.shape[1]),
+        'd_model': int(bank.query_embeddings.shape[1]),
+        'dropped_rows': bank.dropped_rows,
+        'kept_rows': bank.kept_rows,
+        'positive_at_zero': bank.positive_at_zero,
+        'positive_at_zero_rate': bank.positive_at_zero / max(1, bank.kept_rows),
+        'source_family_counts': family_counts,
+        'split_counts': split_counts,
+    }
+
+
+def main() -> int:
+    args = parse_args()
+    random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(args.seed)
+    device = torch.device(args.device if torch.cuda.is_available() else 'cpu')
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    started = time.perf_counter()
+
+    train = load_candidate_bank(
+        args.train_root,
+        name='train',
+        candidate_k=args.candidate_k,
+        max_rows=args.max_train_rows,
+        seed=args.seed,
+    )
+    eval_bank = load_candidate_bank(
+        args.eval_root,
+        name='eval',
+        candidate_k=args.candidate_k,
+        max_rows=args.max_eval_rows,
+        seed=args.seed + 1,
+    )
+    if int(train.query_embeddings.shape[1]) != int(eval_bank.query_embeddings.shape[1]):
+        raise ValueError('train/eval embedding dimensions differ')
+
+    sae = AdaptiveTopKSAE(
+        d_model=int(train.query_embeddings.shape[1]),
+        n_features=args.n_features,
+        fixed_k=args.feature_k,
+        dynamic_k=False,
+        k_max=max(args.feature_k + 1, args.n_features),
+    )
+    retriever = DifferentiableSparseRetriever(
+        query_sae=sae,
+        retrieval_k=args.retrieval_k,
+        scoring=SparseDotConfig(normalize=True, score_scale=20.0),
+    ).to(device)
+    optimizer = torch.optim.AdamW(
+        retriever.parameters(),
+        lr=args.lr,
+        weight_decay=1.0e-4,
+    )
+    weights = RetrievalTrainingWeights(
+        recall=args.loss_recall,
+        single_positive_ce=args.loss_single_ce,
+        multi_positive_ce=args.loss_multi_ce,
+        teacher_kl=args.loss_teacher_kl,
+        reconstruction=args.loss_reconstruction,
+        k_budget=args.loss_k_budget,
+    )
+
+    train_rows = torch.arange(train.kept_rows, dtype=torch.long)
+    eval_rows = torch.arange(eval_bank.kept_rows, dtype=torch.long)
+    best_metric = -1.0
+    best_payload: dict[str, Any] | None = None
+    best_path = args.output_dir / 'm109_diffsae_aligned_best.pt'
+    events_path = args.output_dir / 'events.jsonl'
+
+    initial = {
+        'event': 'initial',
+        'elapsed_seconds': time.perf_counter() - started,
+        'eval': evaluate_all_groups(
+            retriever,
+            eval_bank,
+            batch_size=args.batch_size,
+            device=device,
+        ),
+        'train': evaluate_all_groups(
+            retriever,
+            train,
+            batch_size=args.batch_size,
+            device=device,
+        ),
+    }
+    with events_path.open('w', encoding='utf-8') as handle:
+        handle.write(json.dumps(initial, sort_keys=True) + '\n')
+    print(json.dumps(initial, sort_keys=True), flush=True)
+
+    last_loss = 0.0
+    for step in range(1, args.steps + 1):
+        positions = train_rows[
+            torch.randint(0, train_rows.numel(), (args.batch_size,))
+        ]
+        progress = step / max(1, args.steps)
+        tau = 0.35 + (1.0 - 0.35) * (1.0 - progress)
+        mode = 'soft' if step < args.st_after else 'straight_through'
+        out = retrieval_training_step(
+            retriever,
+            query_emb=train.query_embeddings[positions].to(device),
+            doc_embs=train.doc_embeddings[positions].to(device),
+            relevant=train.labels[positions].to(device),
+            positive_index=train.positive_index[positions].to(device),
+            teacher_scores=train.dense_scores[positions].to(device),
+            tau_features=tau,
+            tau_docs=tau,
+            feature_mode=mode,
+            retrieval_mode=mode,
+            weights=weights,
+            target_mean_feature_k=float(args.feature_k),
+            ce_temperature=args.ce_temperature,
+            distill_temperature=args.distill_temperature,
+        )
+        optimizer.zero_grad(set_to_none=True)
+        out['loss'].backward()
+        torch.nn.utils.clip_grad_norm_(retriever.parameters(), 1.0)
+        optimizer.step()
+        last_loss = float(out['loss'].detach().cpu())
+
+        should_eval = (
+            step == 1
+            or step == args.steps
+            or (args.eval_every > 0 and step % args.eval_every == 0)
+        )
+        if not should_eval:
+            continue
+        eval_groups = evaluate_all_groups(
+            retriever,
+            eval_bank,
+            batch_size=args.batch_size,
+            device=device,
+        )
+        train_group = {
+            'all': {
+                'model': evaluate_model(
+                    retriever,
+                    train,
+                    train_rows,
+                    batch_size=args.batch_size,
+                    device=device,
+                ),
+                **evaluate_baselines(train, train_rows),
+                'rows': int(train_rows.numel()),
+            },
+        }
+        metric = (
+            eval_groups['all']['model']['mrr@10']
+            + eval_groups['all']['model']['hit@10']
+        )
+        event = {
+            'elapsed_seconds': time.perf_counter() - started,
+            'event': 'eval',
+            'last_loss': last_loss,
+            'mode': mode,
+            'step': step,
+            'tau': tau,
+            'eval': eval_groups,
+            'train': train_group,
+        }
+        with events_path.open('a', encoding='utf-8') as handle:
+            handle.write(json.dumps(event, sort_keys=True) + '\n')
+        print(json.dumps(event, sort_keys=True), flush=True)
+        if metric > best_metric:
+            best_metric = float(metric)
+            best_payload = event
+            torch.save(
+                {
+                    'config': vars(args),
+                    'model': retriever.state_dict(),
+                    'best_event': event,
+                    'train_summary': summarize_bank(train),
+                    'eval_summary': summarize_bank(eval_bank),
+                },
+                best_path,
+            )
+
+    final_payload = {
+        'best': best_payload,
+        'best_metric': best_metric,
+        'best_path': str(best_path),
+        'config': {
+            key: str(value) if isinstance(value, Path) else value
+            for key, value in vars(args).items()
+        },
+        'elapsed_seconds': time.perf_counter() - started,
+        'eval_summary': summarize_bank(eval_bank),
+        'last_loss': last_loss,
+        'train_summary': summarize_bank(train),
+    }
+    write_json(args.output_dir / 'm109_diffsae_aligned_summary.json', final_payload)
+    print(json.dumps(final_payload, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

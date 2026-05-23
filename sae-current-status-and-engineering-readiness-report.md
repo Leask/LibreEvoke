@@ -63,7 +63,12 @@ M81+M97 normalization do not recover the M105 M97-local NDCG/MAP delta. M109
 then reviews the independent `diffsae-codex` route and reframes the next step:
 before adding another surface-aware residual ranker, normalize our candidate
 bank and reproduce a DiffSAE-style objective where training loss, sparse
-representation, and runtime sparse-index scoring are the same contract.
+representation, and runtime sparse-index scoring are the same contract. The
+first M109 aligned-training runs validate that direction on candidate-set
+heldout: `8192/k64` reaches M97 `MRR@10 0.6685`, slightly above the dense
+baseline `0.6673`, and `hit@10 0.8591`, well above dense `0.8129`. This is not
+yet a product claim because full-corpus sparse-index evaluation is still
+missing; the active next step is M110 full-corpus/index-contract validation.
 
 Allowed now:
 
