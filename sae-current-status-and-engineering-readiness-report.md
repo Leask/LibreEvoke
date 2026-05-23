@@ -39,8 +39,11 @@ the ranker into a batched/exportable path with strict top-k parity. M102 then
 wires the exported scorer into a minimal runtime scoring path and shows that
 the scorer remains viable under candidate-budget sweeps, but also proves that
 the existing M81 candidate surface is too small to validate true full-corpus
-candidate control. The active next step is postings-driven full-corpus
-candidate generation, not another Stage-B ranker sweep.
+candidate control. M103 then implements postings-driven full-corpus candidate
+generation over the M97/M81 eval corpus and exposes a distribution-shift
+blocker: fixed BM25+SAE is more robust than the M101 residual scorer on the
+new generated candidate pools. The active next step is Stage-B retraining on
+postings-generated rows, not direct SQL productization of the M101 scorer.
 
 Allowed now:
 
@@ -225,6 +228,19 @@ Allowed now:
   `0.4049/0.6908/0.5590`, but still uses mean `114.7` candidates. This proves
   the scorer is reusable and the next blocker is postings-driven full-corpus
   candidate generation with real posting/rerank costs.
+- M103: promote the postings-driven simulator as the correct Stage-B
+  evaluation harness, but do not promote M101 to SQL execution yet. M103 runs
+  over the full M97/M81 eval document set: `30059` docs, `886` queries,
+  `2.80M` BM25 postings, and `15.39M` `m96_k512` SAE postings. Full BM25
+  reaches Recall@100/MRR@20/NDCG@10/MAP@100
+  `0.4063/0.4513/0.3434/0.2348`. A compact postings candidate point,
+  `d8_p16_bm25100`, uses mean `204.3` candidates and `128.0` SAE generation
+  postings; fixed `BM25+SAE w2` reaches `0.4231/0.5138/0.4081/0.2840`, while
+  the exported M101 ranker reaches `0.4154/0.5134/0.3973/0.2747`. Larger
+  candidate pools improve fixed-score Recall, but M101 degrades further
+  relative to fixed scoring. This shows that M101 learned the M98 candidate
+  surface distribution and must be retrained or recalibrated on
+  postings-generated candidate rows before read-only PostgreSQL integration.
 - M81: active preparation. M80-A2.3 proved that the focused `36,867` document
   surface is still too narrow, so M81 shifts the immediate work to a larger
   Stage-A surface and dense-vector cache before additional model changes.
