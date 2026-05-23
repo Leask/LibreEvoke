@@ -56,7 +56,12 @@ representation improves NDCG deltas. M107 scales that clean path to the full
 M81 train surface and proves the exported ranker still transfers back to the
 original M105/M97 surface without retraining. However, M107's transfer ranking
 delta is smaller than M105's in-surface ranking delta, so the active next step
-is mixed-surface Stage-B selection/training before SQL-facing runtime work.
+was mixed-surface Stage-B selection/training before SQL-facing runtime work.
+M108 now closes that simple mixing family: M97 transfer-aware selection
+improves over M107 transfer, but direct M97 train-loss mixing and combined
+M81+M97 normalization do not recover the M105 M97-local NDCG/MAP delta. The
+active next step is a controlled M109 surface-aware residual/calibration test,
+not more mixture-weight sweeping.
 
 Allowed now:
 
@@ -310,6 +315,18 @@ Allowed now:
   mixed-surface selection/training: keep full M81 supervision while explicitly
   selecting against the M105/M97 transfer surface before any SQL runtime
   contract work.
+- M108: close simple mixed-surface Stage-B negatively. M108 adds the original
+  M105/M97 surface as a transfer validation surface while training on the full
+  M81 train rows, then tests direct M97 train-loss mixing and combined
+  M81+M97 feature normalization. All variants stay positive against fixed
+  BM25+SAE, but none recover M105's M97-local ranking delta. The best variant
+  is selection-only: transfer eval delta vs fixed reaches
+  Recall@100/MRR@20/NDCG@10/MAP@100 `+0.0041/+0.0050/+0.0029/+0.0025`,
+  compared with M107 transfer `+0.0040/+0.0058/+0.0022/+0.0020` and M105
+  in-surface `+0.0022/+0.0100/+0.0044/+0.0047`. Transfer train weights `0.35`
+  and `1.0`, plus combined normalization, do not improve this. The next step
+  should be M109 surface-aware residual/calibration with runtime-safe query and
+  candidate descriptors, not further mixture-weight sweeps.
 - M81: active preparation. M80-A2.3 proved that the focused `36,867` document
   surface is still too narrow, so M81 shifts the immediate work to a larger
   Stage-A surface and dense-vector cache before additional model changes.
