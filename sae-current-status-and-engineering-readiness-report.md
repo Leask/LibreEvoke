@@ -68,7 +68,14 @@ first M109 aligned-training runs validate that direction on candidate-set
 heldout: `8192/k64` reaches M97 `MRR@10 0.6685`, slightly above the dense
 baseline `0.6673`, and `hit@10 0.8591`, well above dense `0.8129`. This is not
 yet a product claim because full-corpus sparse-index evaluation is still
-missing; the active next step is M110 full-corpus/index-contract validation.
+missing. M110 adds that full-corpus/index-contract validation and shows the
+candidate-set gain does not fully transfer: SAE alone is below BM25, while
+BM25+SAE improves BM25 but remains below dense. M111 then tests full-corpus
+hard-negative refresh. It improves the refreshed candidate-set metrics beyond
+dense, but regresses full-corpus SAE retrieval and increases postings touched.
+Therefore the active next step is M112 full-corpus-aware negative training with
+posting/fanout regularization and checkpoint selection on M110 metrics, not
+more candidate-row fine-tuning.
 
 Allowed now:
 
