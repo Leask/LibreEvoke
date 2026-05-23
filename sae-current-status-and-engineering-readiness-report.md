@@ -49,8 +49,12 @@ scoring. M105 broadens that result across four postings-generated candidate
 configs with query-stable splits and cost-aware selection. It preserves a small
 but consistent gain over fixed BM25+SAE across holdout/eval averages and keeps
 `d8_p16_bm25100` as the first compact runtime-contract candidate. The active
-next step is export/parity and a narrow read-only SQL-facing runtime experiment,
-not mutable index or public API productization.
+next step was expected to be export/parity, but M106 shows that Stage-B is
+still supervision-limited: simply increasing qrel/pairwise weights or adding
+larger hard-negative pools does not help much, while re-materializing more M81
+human-qrel rows under the same `m96_k512` representation improves NDCG deltas.
+The active next step is now scaling that clean supervision path to the full M81
+train surface before any SQL-facing runtime work.
 
 Allowed now:
 
@@ -274,6 +278,20 @@ Allowed now:
   `d8_p16_bm25100`, with mean `204.3` candidates and `128.0` SAE generation
   postings. This authorizes a narrow read-only runtime contract experiment,
   not SQL/API productization.
+- M106: reopen Stage-B data scale before SQL work. A qrel-heavy loss-only
+  probe (`m106-qrel-hard-v1`) and an expanded hard-negative candidate probe
+  (`m106-expanded-hardneg-v1`) do not materially improve M105; compact
+  `d8_p16_bm25100` is effectively unchanged. The useful signal comes from
+  re-materializing 2,000 M81 train rows with the current `m96_k512`
+  representation, then training the same postings Stage-B ranker. This
+  expands the surface to `55,118` docs, `2,000` queries, and `8,000` runtime
+  rows. On that surface, average eval fixed `BM25+SAE` reaches
+  Recall@100/MRR@20/NDCG@10/MAP@100 `0.4439/0.5451/0.4505/0.3221`; M106C
+  reaches `0.4457/0.5550/0.4575/0.3265`, improving eval NDCG delta to
+  `+0.0071` versus M105's `+0.0044`. This supports the hypothesis that
+  Stage-B is supervision-limited. M107 should scale this to the full M81 train
+  split and then test whether the larger-supervision ranker transfers back to
+  the original M105/M97 eval surface.
 - M81: active preparation. M80-A2.3 proved that the focused `36,867` document
   surface is still too narrow, so M81 shifts the immediate work to a larger
   Stage-A surface and dense-vector cache before additional model changes.
