@@ -339,6 +339,10 @@ python3 scripts/test_bm25v_postgres_generation_crash.py \
 Goal: ship BM25v as an experimental feature only after correctness and
 regression gates pass.
 
+Status: pre-API readiness gate is validated locally. See
+`BM25v_Productization_Readiness.md` for the combined q100/q300 wrapper parity,
+storage safety, BM25 main regression, and local user-table smoke evidence.
+
 Tasks:
 
 1. Document:
@@ -376,15 +380,14 @@ Stop and reassess if any of these happen:
 
 ## Immediate Next Commit Scope
 
-The next implementation commit should move from storage safety to the final
-pre-API engineering gate:
+The next implementation commit should move from pre-API readiness to the
+experimental SQL/API design:
 
-1. run BM25 main 10-run regression to verify BM25v code has not slowed the
-   existing BM25 path;
-2. add a small local user-table smoke around the experimental BM25v query
-   wrappers;
-3. summarize q100/q300 wrapper parity, storage safety, and BM25 regression in
-   one productization readiness note;
-4. only then draft the experimental user-facing SQL/API shape.
+1. define the narrow `CREATE INDEX USING bm25v` story around the existing
+   PostgreSQL-owned generation path;
+2. define one weighted query wrapper and one explain/inspect path;
+3. document BM25v as experimental/internal-first;
+4. keep source-union as the V0 default;
+5. keep field/term frontier and deep-fusion knobs out of the public API.
 
 Do not start broad Deep Fusion work in this phase.

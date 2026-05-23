@@ -1,0 +1,830 @@
+{
+  "run_id": "9e861909-f9de-4db9-abc0-8fe0db8ae157",
+  "created_at": "2026-05-23T02:07:03.034002+00:00",
+  "scope": "same-machine BM25 main-path regression",
+  "dataset": "nfcorpus",
+  "top_k": 1000,
+  "repeats": 10,
+  "paths": [
+    "psql_bm25s_ids",
+    "psql_bm25s_text"
+  ],
+  "main_ref": "origin/main",
+  "main_sha": "ba1dcb526fd3c5b991fe651e10bbc79cf1caa2b8",
+  "branch_ref": "HEAD",
+  "branch_sha": "12e6b21b6e45fad15f0ce9db482c73f4aa442eb1",
+  "install_command": "make clean PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config PG_SYSROOT=\"/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk\" >/tmp/psql_bm25s_bm25_reg_make_clean.log && make PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config PG_SYSROOT=\"/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk\" >/tmp/psql_bm25s_bm25_reg_make.log && make install PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config PG_SYSROOT=\"/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX26.5.sdk\" >/tmp/psql_bm25s_bm25_reg_make_install.log",
+  "output_dir": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current",
+  "runs": {
+    "main": [
+      {
+        "run": 1,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-01.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-01.stdout",
+        "elapsed_s": 5.140960291959345,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 335.7688329415396,
+            "query_avg_ms": 0.3168403124537435,
+            "query_count": 3237,
+            "query_p50_ms": 0.26591599453240633,
+            "query_p95_ms": 0.5139577900990843,
+            "query_qps": 3156.164038141432
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 314.06408397015184,
+            "query_avg_ms": 0.31838491759707493,
+            "query_count": 3237,
+            "query_p50_ms": 0.26950007304549217,
+            "query_p95_ms": 0.5249666050076484,
+            "query_qps": 3140.852297738325
+          }
+        }
+      },
+      {
+        "run": 2,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-02.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-02.stdout",
+        "elapsed_s": 4.2273173339199275,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 173.52504201699048,
+            "query_avg_ms": 0.3080111183111024,
+            "query_count": 3237,
+            "query_p50_ms": 0.2689170651137829,
+            "query_p95_ms": 0.502374954521656,
+            "query_qps": 3246.636048345384
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 182.3192499577999,
+            "query_avg_ms": 0.3258521760105258,
+            "query_count": 3237,
+            "query_p50_ms": 0.2792499726638198,
+            "query_p95_ms": 0.5441753659397361,
+            "query_qps": 3068.876237818027
+          }
+        }
+      },
+      {
+        "run": 3,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-03.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-03.stdout",
+        "elapsed_s": 4.195085957995616,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 229.63583399541676,
+            "query_avg_ms": 0.3040452317441453,
+            "query_count": 3237,
+            "query_p50_ms": 0.26474997866898775,
+            "query_p95_ms": 0.4788663936778903,
+            "query_qps": 3288.984320732588
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 114.45970798376948,
+            "query_avg_ms": 0.3307131898051699,
+            "query_count": 3237,
+            "query_p50_ms": 0.28945901431143284,
+            "query_p95_ms": 0.545157748274505,
+            "query_qps": 3023.768119406187
+          }
+        }
+      },
+      {
+        "run": 4,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-04.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-04.stdout",
+        "elapsed_s": 4.079487291048281,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 125.20241702441126,
+            "query_avg_ms": 0.3173759441686392,
+            "query_count": 3237,
+            "query_p50_ms": 0.28608401771634817,
+            "query_p95_ms": 0.5010500783100724,
+            "query_qps": 3150.8374165517894
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 209.0561669319868,
+            "query_avg_ms": 0.32735826818178676,
+            "query_count": 3237,
+            "query_p50_ms": 0.2851670142263174,
+            "query_p95_ms": 0.5277496762573719,
+            "query_qps": 3054.7571184140234
+          }
+        }
+      },
+      {
+        "run": 5,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-05.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-05.stdout",
+        "elapsed_s": 4.221439000102691,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 168.86625008191913,
+            "query_avg_ms": 0.30701120409499977,
+            "query_count": 3237,
+            "query_p50_ms": 0.27683295775204897,
+            "query_p95_ms": 0.4936422454193233,
+            "query_qps": 3257.210116965522
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 198.93770792987198,
+            "query_avg_ms": 0.3461842422650084,
+            "query_count": 3237,
+            "query_p50_ms": 0.30295795295387506,
+            "query_p95_ms": 0.5779000464826822,
+            "query_qps": 2888.635234975506
+          }
+        }
+      },
+      {
+        "run": 6,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-06.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-06.stdout",
+        "elapsed_s": 4.188272166997194,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 176.9362500635907,
+            "query_avg_ms": 0.33549852375053896,
+            "query_count": 3237,
+            "query_p50_ms": 0.30141707975417376,
+            "query_p95_ms": 0.5495663732290267,
+            "query_qps": 2980.639046696829
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 146.7467499896884,
+            "query_avg_ms": 0.3417976204752416,
+            "query_count": 3237,
+            "query_p50_ms": 0.2995410468429327,
+            "query_p95_ms": 0.5535165779292582,
+            "query_qps": 2925.7079046061876
+          }
+        }
+      },
+      {
+        "run": 7,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-07.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-07.stdout",
+        "elapsed_s": 4.18225529207848,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 149.26020801067352,
+            "query_avg_ms": 0.3323092879592258,
+            "query_count": 3237,
+            "query_p50_ms": 0.29916700441390276,
+            "query_p95_ms": 0.5328664323315024,
+            "query_qps": 3009.244809680732
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 138.15370900556445,
+            "query_avg_ms": 0.33917004142703466,
+            "query_count": 3237,
+            "query_p50_ms": 0.29399991035461426,
+            "query_p95_ms": 0.5481170024722815,
+            "query_qps": 2948.3736116331756
+          }
+        }
+      },
+      {
+        "run": 8,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-08.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-08.stdout",
+        "elapsed_s": 4.278908291016705,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 260.01624995842576,
+            "query_avg_ms": 0.3288680245765509,
+            "query_count": 3237,
+            "query_p50_ms": 0.2882910193875432,
+            "query_p95_ms": 0.5338835762813686,
+            "query_qps": 3040.73344098319
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 145.20174998324364,
+            "query_avg_ms": 0.33237141479211835,
+            "query_count": 3237,
+            "query_p50_ms": 0.27908303309231997,
+            "query_p95_ms": 0.5521752173081038,
+            "query_qps": 3008.6823219302714
+          }
+        }
+      },
+      {
+        "run": 9,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-09.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-09.stdout",
+        "elapsed_s": 3.9097157499054447,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 136.55979093164206,
+            "query_avg_ms": 0.30234775994062785,
+            "query_count": 3237,
+            "query_p50_ms": 0.27283409144729376,
+            "query_p95_ms": 0.4816662520170212,
+            "query_qps": 3307.449673833768
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 143.5811669798568,
+            "query_avg_ms": 0.303658603729118,
+            "query_count": 3237,
+            "query_p50_ms": 0.25737506803125143,
+            "query_p95_ms": 0.4867419367656111,
+            "query_qps": 3293.171962590136
+          }
+        }
+      },
+      {
+        "run": 10,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-10.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/main/run-10.stdout",
+        "elapsed_s": 4.034225250012241,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 122.58441594894975,
+            "query_avg_ms": 0.29866325888083023,
+            "query_count": 3237,
+            "query_p50_ms": 0.2650829264894128,
+            "query_p95_ms": 0.48724994994699955,
+            "query_qps": 3348.2524892658807
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 152.35866699367762,
+            "query_avg_ms": 0.32774176100308666,
+            "query_count": 3237,
+            "query_p50_ms": 0.28520904015749693,
+            "query_p95_ms": 0.5212254356592891,
+            "query_qps": 3051.182726727895
+          }
+        }
+      }
+    ],
+    "branch": [
+      {
+        "run": 1,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-01.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-01.stdout",
+        "elapsed_s": 3.938606708077714,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 177.1659579826519,
+            "query_avg_ms": 0.2953090322968384,
+            "query_count": 3237,
+            "query_p50_ms": 0.26283401530236006,
+            "query_p95_ms": 0.4624999826774,
+            "query_qps": 3386.283149628898
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 139.23429208807647,
+            "query_avg_ms": 0.3335012464574344,
+            "query_count": 3237,
+            "query_p50_ms": 0.29337499290704727,
+            "query_p95_ms": 0.5325583973899484,
+            "query_qps": 2998.4895427598726
+          }
+        }
+      },
+      {
+        "run": 2,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-02.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-02.stdout",
+        "elapsed_s": 4.05536724999547,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 164.79708394035697,
+            "query_avg_ms": 0.29748387694166634,
+            "query_count": 3237,
+            "query_p50_ms": 0.2599590225145221,
+            "query_p95_ms": 0.48538343980908394,
+            "query_qps": 3361.5267162734003
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 115.25116697885096,
+            "query_avg_ms": 0.3708034217504944,
+            "query_count": 3237,
+            "query_p50_ms": 0.33195794094353914,
+            "query_p95_ms": 0.6069165421649814,
+            "query_qps": 2696.8467423498546
+          }
+        }
+      },
+      {
+        "run": 3,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-03.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-03.stdout",
+        "elapsed_s": 4.069849041989073,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 175.3976671025157,
+            "query_avg_ms": 0.29146976222749943,
+            "query_count": 3237,
+            "query_p50_ms": 0.2538330154493451,
+            "query_p95_ms": 0.47463332302868366,
+            "query_qps": 3430.8876240118348
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 134.3178329989314,
+            "query_avg_ms": 0.36114644863984263,
+            "query_count": 3237,
+            "query_p50_ms": 0.31666597351431847,
+            "query_p95_ms": 0.6013672100380063,
+            "query_qps": 2768.9598049938495
+          }
+        }
+      },
+      {
+        "run": 4,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-04.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-04.stdout",
+        "elapsed_s": 3.9906247910112143,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 138.58004205394536,
+            "query_avg_ms": 0.30865643149288413,
+            "query_count": 3237,
+            "query_p50_ms": 0.2725831000134349,
+            "query_p95_ms": 0.5060334224253893,
+            "query_qps": 3239.8482518678843
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 165.32820789143443,
+            "query_avg_ms": 0.31665715763410385,
+            "query_count": 3237,
+            "query_p50_ms": 0.26941695250570774,
+            "query_p95_ms": 0.5015083821490403,
+            "query_qps": 3157.989566607227
+          }
+        }
+      },
+      {
+        "run": 5,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-05.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-05.stdout",
+        "elapsed_s": 4.012707790941931,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 144.8495410149917,
+            "query_avg_ms": 0.3060044888792526,
+            "query_count": 3237,
+            "query_p50_ms": 0.26941706892102957,
+            "query_p95_ms": 0.49555867444723845,
+            "query_qps": 3267.925917239056
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 155.2992919459939,
+            "query_avg_ms": 0.3158734628144084,
+            "query_count": 3237,
+            "query_p50_ms": 0.26879203505814075,
+            "query_p95_ms": 0.5219334503635763,
+            "query_qps": 3165.8246662764145
+          }
+        }
+      },
+      {
+        "run": 6,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-06.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-06.stdout",
+        "elapsed_s": 4.016447499976493,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 142.43866701144725,
+            "query_avg_ms": 0.32106708816649976,
+            "query_count": 3237,
+            "query_p50_ms": 0.28549996204674244,
+            "query_p95_ms": 0.5351163912564515,
+            "query_qps": 3114.6138513001915
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 142.7170418901369,
+            "query_avg_ms": 0.3206016606089346,
+            "query_count": 3237,
+            "query_p50_ms": 0.2723749494180083,
+            "query_p95_ms": 0.5053917644545434,
+            "query_qps": 3119.135434609573
+          }
+        }
+      },
+      {
+        "run": 7,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-07.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-07.stdout",
+        "elapsed_s": 3.9455282089766115,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 139.78162501007318,
+            "query_avg_ms": 0.2939174151560766,
+            "query_count": 3237,
+            "query_p50_ms": 0.2541251014918089,
+            "query_p95_ms": 0.48472466878592957,
+            "query_qps": 3402.316257677273
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 148.86687498074025,
+            "query_avg_ms": 0.35300041506614144,
+            "query_count": 3237,
+            "query_p50_ms": 0.30812504701316357,
+            "query_p95_ms": 0.5940082017332315,
+            "query_qps": 2832.8578588572786
+          }
+        }
+      },
+      {
+        "run": 8,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-08.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-08.stdout",
+        "elapsed_s": 4.035550166969188,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 145.3847079537809,
+            "query_avg_ms": 0.29656353301161786,
+            "query_count": 3237,
+            "query_p50_ms": 0.26987504679709673,
+            "query_p95_ms": 0.47605000436306,
+            "query_qps": 3371.9587497658554
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 151.77383401896805,
+            "query_avg_ms": 0.31779329662185635,
+            "query_count": 3237,
+            "query_p50_ms": 0.26837491896003485,
+            "query_p95_ms": 0.5095504224300383,
+            "query_qps": 3146.699476137486
+          }
+        }
+      },
+      {
+        "run": 9,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-09.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-09.stdout",
+        "elapsed_s": 3.944639875087887,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 103.93108404241502,
+            "query_avg_ms": 0.3117588228567086,
+            "query_count": 3237,
+            "query_p50_ms": 0.2802920062094927,
+            "query_p95_ms": 0.503150071017444,
+            "query_qps": 3207.6076976324184
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 120.03237509634346,
+            "query_avg_ms": 0.311460634486351,
+            "query_count": 3237,
+            "query_p50_ms": 0.26608293410390615,
+            "query_p95_ms": 0.5123001988977193,
+            "query_qps": 3210.6786196244734
+          }
+        }
+      },
+      {
+        "run": 10,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-10.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_current/branch/run-10.stdout",
+        "elapsed_s": 3.9289195419987664,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 108.50233398377895,
+            "query_avg_ms": 0.29477460551828577,
+            "query_count": 3237,
+            "query_p50_ms": 0.26008300483226776,
+            "query_p95_ms": 0.4903666442260145,
+            "query_qps": 3392.422485789628
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 134.11112502217293,
+            "query_avg_ms": 0.34325119707265,
+            "query_count": 3237,
+            "query_p50_ms": 0.3031250089406967,
+            "query_p95_ms": 0.5507172318175434,
+            "query_qps": 2913.318317687753
+          }
+        }
+      }
+    ]
+  },
+  "summary": {
+    "psql_bm25s_ids": {
+      "build_bytes": {
+        "main": {
+          "n": 10.0,
+          "min": 4833280.0,
+          "max": 4833280.0,
+          "mean": 4833280.0,
+          "median": 4833280.0,
+          "stdev": 0.0
+        },
+        "branch": {
+          "n": 10.0,
+          "min": 4833280.0,
+          "max": 4833280.0,
+          "mean": 4833280.0,
+          "median": 4833280.0,
+          "stdev": 0.0
+        },
+        "delta_mean_percent": 0.0,
+        "delta_median_percent": 0.0
+      },
+      "build_ms": {
+        "main": {
+          "n": 10.0,
+          "min": 122.58441594894975,
+          "max": 335.7688329415396,
+          "mean": 187.8355290973559,
+          "median": 171.1956460494548,
+          "stdev": 68.16880471510606
+        },
+        "branch": {
+          "n": 10.0,
+          "min": 103.93108404241502,
+          "max": 177.1659579826519,
+          "mean": 144.0828710095957,
+          "median": 143.64410401321948,
+          "stdev": 24.576624259264808
+        },
+        "delta_mean_percent": -23.29306830183497,
+        "delta_median_percent": -16.093599733416276
+      },
+      "query_avg_ms": {
+        "main": {
+          "n": 10.0,
+          "min": 0.29866325888083023,
+          "max": 0.33549852375053896,
+          "mean": 0.3150970665880404,
+          "median": 0.3124257153824229,
+          "stdev": 0.013252677869374922
+        },
+        "branch": {
+          "n": 10.0,
+          "min": 0.29146976222749943,
+          "max": 0.32106708816649976,
+          "mean": 0.30170050565473294,
+          "median": 0.2970237049766421,
+          "stdev": 0.00966882457404138
+        },
+        "delta_mean_percent": -4.251566375520141,
+        "delta_median_percent": -4.929815200047818
+      },
+      "query_count": {
+        "main": {
+          "n": 10.0,
+          "min": 3237.0,
+          "max": 3237.0,
+          "mean": 3237.0,
+          "median": 3237.0,
+          "stdev": 0.0
+        },
+        "branch": {
+          "n": 10.0,
+          "min": 3237.0,
+          "max": 3237.0,
+          "mean": 3237.0,
+          "median": 3237.0,
+          "stdev": 0.0
+        },
+        "delta_mean_percent": 0.0,
+        "delta_median_percent": 0.0
+      },
+      "query_p50_ms": {
+        "main": {
+          "n": 10.0,
+          "min": 0.26474997866898775,
+          "max": 0.30141707975417376,
+          "mean": 0.27892921352759004,
+          "median": 0.27483352459967136,
+          "stdev": 0.013976206333017414
+        },
+        "branch": {
+          "n": 10.0,
+          "min": 0.2538330154493451,
+          "max": 0.28549996204674244,
+          "mean": 0.26685013435781,
+          "median": 0.2661255421116948,
+          "stdev": 0.010634789127446805
+        },
+        "delta_mean_percent": -4.330517774390535,
+        "delta_median_percent": -3.1684571598973568
+      },
+      "query_p95_ms": {
+        "main": {
+          "n": 10.0,
+          "min": 0.4788663936778903,
+          "max": 0.5495663732290267,
+          "mean": 0.5075124045833944,
+          "median": 0.5017125164158642,
+          "stdev": 0.02428549103541364
+        },
+        "branch": {
+          "n": 10.0,
+          "min": 0.4624999826774,
+          "max": 0.5351163912564515,
+          "mean": 0.49135166220366944,
+          "median": 0.4878750420175492,
+          "stdev": 0.020315229603208747
+        },
+        "delta_mean_percent": -3.184304902456714,
+        "delta_median_percent": -2.758048473091166
+      },
+      "query_qps": {
+        "main": {
+          "n": 10.0,
+          "min": 2980.639046696829,
+          "max": 3348.2524892658807,
+          "mean": 3178.6151401197117,
+          "median": 3201.4000432434077,
+          "stdev": 131.87889938899687
+        },
+        "branch": {
+          "n": 10.0,
+          "min": 3114.6138513001915,
+          "max": 3430.8876240118348,
+          "mean": 3317.5390701186443,
+          "median": 3366.742733019628,
+          "stdev": 103.8297936399242
+        },
+        "delta_mean_percent": 4.37058039035517,
+        "delta_median_percent": 5.164699429712879
+      }
+    },
+    "psql_bm25s_text": {
+      "build_bytes": {
+        "main": {
+          "n": 10.0,
+          "min": 5038080.0,
+          "max": 5038080.0,
+          "mean": 5038080.0,
+          "median": 5038080.0,
+          "stdev": 0.0
+        },
+        "branch": {
+          "n": 10.0,
+          "min": 5038080.0,
+          "max": 5038080.0,
+          "mean": 5038080.0,
+          "median": 5038080.0,
+          "stdev": 0.0
+        },
+        "delta_mean_percent": 0.0,
+        "delta_median_percent": 0.0
+      },
+      "build_ms": {
+        "main": {
+          "n": 10.0,
+          "min": 114.45970798376948,
+          "max": 314.06408397015184,
+          "mean": 174.4878959725611,
+          "median": 149.552708491683,
+          "stdev": 57.087978612355094
+        },
+        "branch": {
+          "n": 10.0,
+          "min": 115.25116697885096,
+          "max": 165.32820789143443,
+          "mean": 140.69320429116488,
+          "median": 140.97566698910668,
+          "stdev": 15.542669019871148
+        },
+        "delta_mean_percent": -19.367928928841323,
+        "delta_median_percent": -5.735129499880179
+      },
+      "query_avg_ms": {
+        "main": {
+          "n": 10.0,
+          "min": 0.303658603729118,
+          "max": 0.3461842422650084,
+          "mean": 0.3293232235286165,
+          "median": 0.3292274754041283,
+          "stdev": 0.012223916998957963
+        },
+        "branch": {
+          "n": 10.0,
+          "min": 0.311460634486351,
+          "max": 0.3708034217504944,
+          "mean": 0.33440889411522173,
+          "median": 0.3270514535331845,
+          "stdev": 0.021385716987530536
+        },
+        "delta_mean_percent": 1.54427936545548,
+        "delta_median_percent": -0.660947835010645
+      },
+      "query_count": {
+        "main": {
+          "n": 10.0,
+          "min": 3237.0,
+          "max": 3237.0,
+          "mean": 3237.0,
+          "median": 3237.0,
+          "stdev": 0.0
+        },
+        "branch": {
+          "n": 10.0,
+          "min": 3237.0,
+          "max": 3237.0,
+          "mean": 3237.0,
+          "median": 3237.0,
+          "stdev": 0.0
+        },
+        "delta_mean_percent": 0.0,
+        "delta_median_percent": 0.0
+      },
+      "query_p50_ms": {
+        "main": {
+          "n": 10.0,
+          "min": 0.25737506803125143,
+          "max": 0.30295795295387506,
+          "mean": 0.28415421256795526,
+          "median": 0.28518802719190717,
+          "stdev": 0.013740399694842555
+        },
+        "branch": {
+          "n": 10.0,
+          "min": 0.26608293410390615,
+          "max": 0.33195794094353914,
+          "mean": 0.2898290753364563,
+          "median": 0.2828749711625278,
+          "stdev": 0.0240535900890202
+        },
+        "delta_mean_percent": 1.9971066827467512,
+        "delta_median_percent": -0.8110635120817603
+      },
+      "query_p95_ms": {
+        "main": {
+          "n": 10.0,
+          "min": 0.4867419367656111,
+          "max": 0.5779000464826822,
+          "mean": 0.5381725612096487,
+          "median": 0.5446665571071205,
+          "stdev": 0.024514967611798444
+        },
+        "branch": {
+          "n": 10.0,
+          "min": 0.5015083821490403,
+          "max": 0.6069165421649814,
+          "mean": 0.5436251801438629,
+          "median": 0.5272459238767624,
+          "stdev": 0.04203127369725333
+        },
+        "delta_mean_percent": 1.0131729722448652,
+        "delta_median_percent": -3.1984033172302873
+      },
+      "query_qps": {
+        "main": {
+          "n": 10.0,
+          "min": 2888.635234975506,
+          "max": 3293.171962590136,
+          "mean": 3040.4007535839733,
+          "median": 3037.475423067041,
+          "stdev": 115.97697410877034
+        },
+        "branch": {
+          "n": 10.0,
+          "min": 2696.8467423498546,
+          "max": 3210.6786196244734,
+          "mean": 3001.080002990378,
+          "median": 3058.8124886847227,
+          "stdev": 186.57149004873116
+        },
+        "delta_mean_percent": -1.293275254824371,
+        "delta_median_percent": 0.702460518878435
+      }
+    }
+  }
+}
