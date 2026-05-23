@@ -59,9 +59,11 @@ delta is smaller than M105's in-surface ranking delta, so the active next step
 was mixed-surface Stage-B selection/training before SQL-facing runtime work.
 M108 now closes that simple mixing family: M97 transfer-aware selection
 improves over M107 transfer, but direct M97 train-loss mixing and combined
-M81+M97 normalization do not recover the M105 M97-local NDCG/MAP delta. The
-active next step is a controlled M109 surface-aware residual/calibration test,
-not more mixture-weight sweeping.
+M81+M97 normalization do not recover the M105 M97-local NDCG/MAP delta. M109
+then reviews the independent `diffsae-codex` route and reframes the next step:
+before adding another surface-aware residual ranker, normalize our candidate
+bank and reproduce a DiffSAE-style objective where training loss, sparse
+representation, and runtime sparse-index scoring are the same contract.
 
 Allowed now:
 
