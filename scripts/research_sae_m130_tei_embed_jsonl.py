@@ -9,9 +9,6 @@ import time
 from typing import Any, Iterable
 from urllib import request
 
-from research_sae_common import ensure_dir
-
-
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description='Embed JSONL text rows through one or more TEI endpoints.',
@@ -94,7 +91,7 @@ def embed_with_retry(
 
 def main() -> int:
     args = parse_args()
-    ensure_dir(args.output.parent)
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     endpoints = [value.rstrip('/') for value in args.endpoint]
     endpoint_index = 0
     written = 0

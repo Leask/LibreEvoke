@@ -14,8 +14,6 @@ from typing import Any, Iterable, Sequence
 
 import torch
 
-from diffsae import AdaptiveTopKSAE, DifferentiableSparseRetriever, SparseDotConfig
-from diffsae.index import SparseInvertedIndex, encode_sparse_vectors
 from research_sae_common import write_json
 
 
@@ -55,6 +53,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--score-fusion-bm25-weight', type=float, default=1.0)
     parser.add_argument('--score-fusion-dense-weight', type=float, default=1.0)
     parser.add_argument('--write-rankings', action='store_true')
+    parser.add_argument(
+        '--skip-sae',
+        action='store_true',
+        help='Evaluate only BM25, dense, and BM25+dense controls.',
+    )
     return parser.parse_args()
 
 
@@ -171,7 +174,10 @@ class BM25Index:
         )
 
 
-def load_retriever(checkpoint: Path, *, device: torch.device) -> DifferentiableSparseRetriever:
+def load_retriever(checkpoint: Path, *, device: torch.device) -> Any:
+    from diffsae import AdaptiveTopKSAE, DifferentiableSparseRetriever
+    from diffsae import SparseDotConfig
+
     payload = torch.load(checkpoint, map_location='cpu', weights_only=False)
     config = payload.get('config') or {}
     sae = AdaptiveTopKSAE(
@@ -342,42 +348,48 @@ def main() -> int:
         for index in full_relevant_queries
     ]
 
-    retriever = load_retriever(args.checkpoint, device=device)
-    scoring = SparseDotConfig(normalize=True, score_scale=20.0)
-
-    doc_vectors = encode_sparse_vectors(
-        retriever.query_sae,
-        doc_embeddings,
-        scoring=scoring,
-        mode='hard',
-        batch_size=args.doc_batch_size,
-        device=device,
-    )
-    sparse_index = SparseInvertedIndex.from_sparse_vectors(
-        doc_vectors,
-        scoring=scoring,
-        doc_ids=doc_ids,
-    )
-    query_vectors = encode_sparse_vectors(
-        retriever.query_sae,
-        query_embeddings,
-        scoring=scoring,
-        mode='hard',
-        batch_size=args.query_batch_size,
-        device=device,
-    )
     sae_rankings: list[list[tuple[str, float]]] = []
     sae_stats: list[dict[str, float]] = []
-    for vector in query_vectors:
-        result = sparse_index.search_with_stats(vector, top_k=args.top_k)
-        sae_rankings.append([(str(row.doc_id), float(row.score)) for row in result.results])
-        sae_stats.append(
-            {
-                'postings_touched': float(result.stats.postings_touched),
-                'accumulator_entries': float(result.stats.accumulator_entries),
-                'elapsed_sec': float(result.stats.elapsed_sec),
-            }
+    if not args.skip_sae:
+        from diffsae import SparseDotConfig
+        from diffsae.index import SparseInvertedIndex, encode_sparse_vectors
+
+        retriever = load_retriever(args.checkpoint, device=device)
+        scoring = SparseDotConfig(normalize=True, score_scale=20.0)
+
+        doc_vectors = encode_sparse_vectors(
+            retriever.query_sae,
+            doc_embeddings,
+            scoring=scoring,
+            mode='hard',
+            batch_size=args.doc_batch_size,
+            device=device,
         )
+        sparse_index = SparseInvertedIndex.from_sparse_vectors(
+            doc_vectors,
+            scoring=scoring,
+            doc_ids=doc_ids,
+        )
+        query_vectors = encode_sparse_vectors(
+            retriever.query_sae,
+            query_embeddings,
+            scoring=scoring,
+            mode='hard',
+            batch_size=args.query_batch_size,
+            device=device,
+        )
+        for vector in query_vectors:
+            result = sparse_index.search_with_stats(vector, top_k=args.top_k)
+            sae_rankings.append(
+                [(str(row.doc_id), float(row.score)) for row in result.results],
+            )
+            sae_stats.append(
+                {
+                    'postings_touched': float(result.stats.postings_touched),
+                    'accumulator_entries': float(result.stats.accumulator_entries),
+                    'elapsed_sec': float(result.stats.elapsed_sec),
+                },
+            )
 
     dense_rankings = dense_search(
         query_embeddings,
@@ -401,14 +413,6 @@ def main() -> int:
         bm25_rankings.append(ranking)
         bm25_stats.append(stats)
 
-    fusion_rrf = [
-        rrf_fusion(
-            [bm25_ranking, sae_ranking],
-            top_k=args.top_k,
-            rrf_k=args.rrf_k,
-        )
-        for bm25_ranking, sae_ranking in zip(bm25_rankings, sae_rankings)
-    ]
     bm25_dense_rrf = [
         rrf_fusion(
             [bm25_ranking, dense_ranking],
@@ -416,16 +420,6 @@ def main() -> int:
             rrf_k=args.rrf_k,
         )
         for bm25_ranking, dense_ranking in zip(bm25_rankings, dense_rankings)
-    ]
-    fusion_score = [
-        minmax_score_fusion(
-            sae_ranking,
-            bm25_ranking,
-            weight_a=args.score_fusion_sae_weight,
-            weight_b=args.score_fusion_bm25_weight,
-            top_k=args.top_k,
-        )
-        for bm25_ranking, sae_ranking in zip(bm25_rankings, sae_rankings)
     ]
     bm25_dense_score = [
         minmax_score_fusion(
@@ -445,15 +439,45 @@ def main() -> int:
             bm25_dense_score,
             relevant,
         ),
-        'bm25_sae_rrf': evaluate_rankings(fusion_rrf, relevant),
-        'bm25_sae_score_fusion': evaluate_rankings(fusion_score, relevant),
         'dense': evaluate_rankings(dense_rankings, relevant),
-        'sae': evaluate_rankings(sae_rankings, relevant),
     }
+    if sae_rankings:
+        fusion_rrf = [
+            rrf_fusion(
+                [bm25_ranking, sae_ranking],
+                top_k=args.top_k,
+                rrf_k=args.rrf_k,
+            )
+            for bm25_ranking, sae_ranking in zip(bm25_rankings, sae_rankings)
+        ]
+        fusion_score = [
+            minmax_score_fusion(
+                sae_ranking,
+                bm25_ranking,
+                weight_a=args.score_fusion_sae_weight,
+                weight_b=args.score_fusion_bm25_weight,
+                top_k=args.top_k,
+            )
+            for bm25_ranking, sae_ranking in zip(bm25_rankings, sae_rankings)
+        ]
+        metrics.update(
+            {
+                'bm25_sae_rrf': evaluate_rankings(fusion_rrf, relevant),
+                'bm25_sae_score_fusion': evaluate_rankings(
+                    fusion_score,
+                    relevant,
+                ),
+                'sae': evaluate_rankings(sae_rankings, relevant),
+            },
+        )
+    else:
+        fusion_rrf = [[] for _row in bm25_rankings]
+        fusion_score = [[] for _row in bm25_rankings]
     diagnostics = {
         'bm25': average_metrics(bm25_stats),
-        'sae': average_metrics(sae_stats),
     }
+    if sae_stats:
+        diagnostics['sae'] = average_metrics(sae_stats)
     payload = {
         'config': {
             key: str(value) if isinstance(value, Path) else value
@@ -479,7 +503,7 @@ def main() -> int:
                     'relevant': sorted(relevant[index]),
                     'bm25': bm25_rankings[index],
                     'dense': dense_rankings[index],
-                    'sae': sae_rankings[index],
+                    'sae': sae_rankings[index] if sae_rankings else [],
                     'bm25_dense_rrf': bm25_dense_rrf[index],
                     'bm25_dense_score_fusion': bm25_dense_score[index],
                     'bm25_sae_rrf': fusion_rrf[index],

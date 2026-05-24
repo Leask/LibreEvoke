@@ -27,6 +27,12 @@ on the same full-corpus evaluation surface.
 The M129 frontier is saved with tag
 `m129-bm25-sae-frontier-before-m130`.
 
+Runtime note: TEI remains the preferred serving shape, but current pplx
+materialization uses PyTorch/SentenceTransformer because TEI did not become
+stable on the available `homeai`/`spark` targets. This does not change the
+evaluation contract: pplx rows still use 1024-dimensional, unnormalized
+embeddings and cosine similarity.
+
 ## Required Gates
 
 M130 must complete these gates in order:
@@ -67,4 +73,3 @@ row.
 
 Exploration may use larger postings budgets, but the promoted result should be
 near the M125/M128 frontier unless quality forms a clear Pareto improvement.
-

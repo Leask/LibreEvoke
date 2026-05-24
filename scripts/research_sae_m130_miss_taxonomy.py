@@ -8,9 +8,6 @@ import json
 from pathlib import Path
 from typing import Any, Iterable, Sequence
 
-from research_sae_common import write_json
-
-
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -30,6 +27,14 @@ def read_jsonl(path: Path) -> Iterable[dict[str, Any]]:
             line = line.strip()
             if line:
                 yield json.loads(line)
+
+
+def write_json(path: Path, payload: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + '\n',
+        encoding='utf-8',
+    )
 
 
 def ids(ranking: Sequence[Sequence[Any]], *, top_k: int) -> list[str]:
