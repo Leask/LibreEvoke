@@ -90,10 +90,14 @@ recall/teacher coverage pressure. M124 confirms the promoted profile:
 validates explicit dense teacher-neighborhood coverage as the next useful
 objective. Its promoted `score_fusion_sae_weight=1.0` profile reaches
 Recall@100 `0.4269`, MRR@10 `0.5035`, NDCG@10 `0.3729`, MAP@100 `0.2388`,
-and about `36.74k` postings/query. This is the current SOTA candidate family
-for the DiffSAE-aligned route. The active next step is a narrow broader
-teacher-neighborhood coverage push under the M125 cost ceiling, not broad loss
-or fusion sweeps.
+and about `36.74k` postings/query. M126-M129 then explore the remaining
+teacher-coverage frontier. Top-30 coverage is mostly a cost-focused tradeoff,
+while stronger top-20 coverage produces the current top-rank SOTA profile:
+M128 with `score_fusion_sae_weight=1.0` reaches Recall@100 `0.4261`, MRR@10
+`0.5077`, NDCG@10 `0.3755`, MAP@100 `0.2401`, and about `35.11k`
+postings/query. M125 remains the highest Recall@100 balanced checkpoint. The
+active next step should be data-side candidate-neighborhood refresh, not more
+scalar loss or fusion sweeps on the same candidate bank.
 
 Allowed now:
 

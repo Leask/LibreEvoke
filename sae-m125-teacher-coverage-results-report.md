@@ -2,6 +2,16 @@
 
 Date: 2026-05-23
 
+Superseded by:
+
+```text
+sae-m126-m129-coverage-frontier-results-report.md
+```
+
+M125 validates teacher-neighborhood coverage and remains the highest
+Recall@100 balanced checkpoint. M126-M129 continue from M125 and promote M128
+as the current top-rank SOTA profile.
+
 ## Decision
 
 M125 promotes a new SOTA checkpoint for the DiffSAE-aligned full-corpus route.
