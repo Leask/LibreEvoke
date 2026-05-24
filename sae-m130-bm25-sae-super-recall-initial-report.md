@@ -293,7 +293,31 @@ tmux: m130_pplx_embed_spark
 log: /home/huoju/leask/logs/m130_pplx_embed_spark.log
 ```
 
-Homeai starts after the first shard transfer completes.
+Homeai tmux/log:
+
+```text
+tmux: m130_pplx_embed_homeai_all
+log: /home/huoju/leask/logs/m130_pplx_embed_homeai_all.log
+```
+
+Homeai pushes completed shards back to Spark with:
+
+```text
+tmux: m130_homeai_push
+log: /home/huoju/leask/logs/m130_homeai_push.log
+```
+
+Spark runs the unattended downstream pipeline with:
+
+```text
+tmux: m130_after_embeddings
+log: /home/huoju/leask/logs/m130_after_embeddings.log
+```
+
+That pipeline waits for all PPLX shards, merges them, builds the full-data
+PPLX corpus, runs BM25/PPLX dense baselines, builds candidate rows, then trains
+fresh `8192/k64`, `16384/k96`, and `16384/k128` PPLX DiffSAE variants until
+one clears the BM25+dense full-corpus gate or all configured variants fail.
 
 ClearML SDK smoke succeeded against the no-password server:
 
