@@ -325,8 +325,7 @@ Acceptance:
 
 ## Phase 5B: VectorChord / RabitQ Optimizer Gate
 
-Status: in progress as an optional optimizer gate; not part of the default
-executor yet.
+Status: diagnostic-only; not part of the default executor.
 
 Goal: determine whether a VectorChord-style `rabitq8` ANN source can safely
 replace the current BM25VP1 vector-prefix scan as an optional vector optimizer
@@ -353,6 +352,15 @@ Current state:
   top-k overlap `0.996203`, but the minimum dataset overlap is `0.9714`
   (`nfcorpus`) and mean union candidates rise to about `509.8`, above the
   current Source-Union V0 q100 mean of `332.5`.
+- A direct product-index BM25VP1/PQ source-order diagnostic,
+  `source_aware_verify_pq`, also fails the product default gate. It lowers
+  mean vector-source time on q100 from `3.37 ms` to `1.69 ms`, but expands
+  rerank candidates from `347.17` to `1590.97` and raises mean query latency to
+  `21.83 ms`.
+- A full-vector bulk-read experiment is also rejected. Query-local
+  materialization of the whole `BM25VV1` vector payload improves the measured
+  vector scoring loop, but worsens total query latency because the payload read
+  cost dominates the saved row-local lookup work.
 
 Tasks:
 
@@ -376,6 +384,9 @@ Tasks:
    do not expose it in the product API.
 5. Do not run q300 for the current ANN shape. q100 already shows non-exact
    overlap and higher candidate materialization than Source-Union V0.
+6. Keep `source_aware_verify_pq` as an A/B diagnostic only. The next BM25VP1
+   optimizer must reduce source-order cost without widening the compact
+   `source_aware_verify` rerank set.
 
 Acceptance:
 
@@ -492,6 +503,46 @@ python3 scripts/test_bm25v_postgres_generation_crash.py \
 
 Goal: ship BM25v as an experimental feature only after correctness and
 regression gates pass.
+
+Product-index benchmark checkpoint:
+
+- [BM25v Product Index Benchmark Report](BM25v_Product_Index_Benchmark_Report.md)
+  records the first product-profile PostgreSQL-owned index build/query matrix.
+- The product profile removes research/frontier sections from the runtime
+  segment and keeps Source-Union V0 sections only.
+- The product profile no longer emits `BM25VL1`; Source-Union V0 uses
+  `BM25VR2` + `BM25RW1` for lexical scoring and block upper metadata.
+- The Commons 20k gate shows a 66-70% segment-size reduction and 3.0-3.3x core
+  build speedup versus the old diagnostic segment profile.
+- A Commons 20k query check now runs 50 deterministic arXiv and PubMed
+  self-query probes against the product indexes. Mean latency is `25.36 ms`
+  for arXiv and `26.67 ms` for PubMed; mean rerank rows stay compact
+  (`570.92` and `521.12`), but exact vector source ordering scans all 20k rows.
+- The BEIR15 q100 gate builds real product indexes for 15 datasets with 0
+  failures. Same-window Python oracle diagnosis shows product C/SQL, fixed-L2
+  exact, and fixed-L2 source-union all return the same top-k; the earlier gap
+  was a scoring-contract mismatch against the legacy min/max-cosine oracle.
+- A fixed scoring sweep identifies `vector_weight=32` as the current balanced
+  product setting. It reaches q100 present-qrels recall@100 `0.851888` and
+  q300 recall@100 `0.850353`, beating both the main BM25 lexical baseline and
+  the legacy in-memory BM25v readiness oracle.
+- A scheduler sweep promotes `source_aware_verify` as the product default. On
+  q300 it preserves the calibrated recall (`0.850353`) while reducing exact
+  rerank candidates from roughly `1541` to `346`.
+- Removing `BM25VL1` from the product profile keeps only `BM25VP1`, `BM25VR2`,
+  `BM25RW1`, `BM25VV1`, and `BM25VI1` in the runtime segment. The q300 BEIR15
+  gate keeps the same quality metrics while reducing mean product segment size
+  to `13.07 MiB` and mean build elapsed time to `5.39 s`.
+- A q300 telemetry-only rerun shows mean query latency `12.55 ms`, vector
+  source time `3.30 ms`, BM25 source time `0.13 ms`, score-source setup time
+  `1.24 ms`, and adaptive/probe time `2.24 ms`. Union/rerank rows are already
+  compact at `345.71`, but BM25VP1 still scans about `4909 / 5000` rows to
+  form the vector source order. The next optimization target is vector source
+  order construction, not final rerank.
+- A q100 `source_aware_verify_pq` diagnostic confirms that replacing exact
+  vector source order with BM25VP1/PQ reduces vector-source time, but it
+  expands rerank candidates by roughly `4.6x`. This is not promotable until the
+  optimizer preserves the compact source-aware candidate surface.
 
 Status: pre-API readiness gate is validated locally. See
 `BM25v_Productization_Readiness.md` for the combined q100/q300

@@ -281,6 +281,15 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--index-source-union-metadata-profile',
+        choices=('diagnostic', 'product'),
+        default='diagnostic',
+        help=(
+            'diagnostic emits all source-union research sections; product '
+            'keeps only Source-Union V0 runtime sections.'
+        ),
+    )
+    parser.add_argument(
         '--index-source-union-pq-subvectors',
         type=int,
         default=16,
@@ -694,6 +703,24 @@ def needs_generation_fusion_metadata(args: argparse.Namespace) -> bool:
     )
 
 
+def source_union_metadata_profile(args: argparse.Namespace) -> str:
+    profile = getattr(args, 'index_source_union_metadata_profile', 'diagnostic')
+    if profile not in ('diagnostic', 'product'):
+        raise ValueError(f'unsupported source-union metadata profile: {profile}')
+    return profile
+
+
+def emits_source_union_research_metadata(args: argparse.Namespace) -> bool:
+    return source_union_metadata_profile(args) == 'diagnostic'
+
+
+def emits_lexical_upper_metadata(args: argparse.Namespace) -> bool:
+    return bool(
+        args.index_fused_diagnostic or
+        emits_source_union_research_metadata(args)
+    )
+
+
 def pack_vector_pq_for_records(
     records: list[oracle.QuantizedVectorRecord],
     args: argparse.Namespace,
@@ -914,19 +941,20 @@ def build_shard_forest_from_partitions(
         stats = oracle.build_bm25_stats(
             [record.doc for record in ordered_records]
         )
-        node_rows = fused_node_rows_from_shard_payloads(
-            shard_payloads,
-            dimensions,
-            len(records),
-        )
-        lexical_upper_metadata = pack_lexical_upper_for_node_rows(
-            ordered_records,
-            node_rows,
-            stats,
-        )
-        layout_payload['lexical_upper_metadata_bytes'] = len(
-            lexical_upper_metadata
-        )
+        if emits_lexical_upper_metadata(args):
+            node_rows = fused_node_rows_from_shard_payloads(
+                shard_payloads,
+                dimensions,
+                len(records),
+            )
+            lexical_upper_metadata = pack_lexical_upper_for_node_rows(
+                ordered_records,
+                node_rows,
+                stats,
+            )
+            layout_payload['lexical_upper_metadata_bytes'] = len(
+                lexical_upper_metadata
+            )
         field_term_postings = field_term_row_postings(ordered_records, stats)
         lexical_row_metadata = segment_format.pack_lexical_row_metadata(
             field_term_postings,
@@ -957,6 +985,13 @@ def build_shard_forest_from_partitions(
             lexical_row_block_summary['block_rows']
         )
         if args.index_source_union_diagnostic:
+            layout_payload['source_union_metadata_profile'] = (
+                source_union_metadata_profile(args)
+            )
+        if (
+            args.index_source_union_diagnostic and
+            emits_source_union_research_metadata(args)
+        ):
             field_term_block_metadata = (
                 segment_format.pack_field_term_block_metadata(
                     field_term_postings,
@@ -1128,6 +1163,7 @@ def build_shard_forest_from_partitions(
                         field_term_block_stream_summary,
                     )
                 )
+        if args.index_source_union_diagnostic:
             vector_pq_metadata, vector_pq_build_ms = pack_vector_pq_for_records(
                 ordered_records,
                 args,
@@ -1324,19 +1360,20 @@ def build_vector_hivf_shard_forest_cache(
         stats = oracle.build_bm25_stats(
             [record.doc for record in ordered_records]
         )
-        node_rows = fused_node_rows_from_shard_payloads(
-            shard_payloads,
-            dimensions,
-            len(records),
-        )
-        lexical_upper_metadata = pack_lexical_upper_for_node_rows(
-            ordered_records,
-            node_rows,
-            stats,
-        )
-        layout_metadata['lexical_upper_metadata_bytes'] = len(
-            lexical_upper_metadata
-        )
+        if emits_lexical_upper_metadata(args):
+            node_rows = fused_node_rows_from_shard_payloads(
+                shard_payloads,
+                dimensions,
+                len(records),
+            )
+            lexical_upper_metadata = pack_lexical_upper_for_node_rows(
+                ordered_records,
+                node_rows,
+                stats,
+            )
+            layout_metadata['lexical_upper_metadata_bytes'] = len(
+                lexical_upper_metadata
+            )
         field_term_postings = field_term_row_postings(ordered_records, stats)
         lexical_row_metadata = segment_format.pack_lexical_row_metadata(
             field_term_postings,
@@ -1367,6 +1404,13 @@ def build_vector_hivf_shard_forest_cache(
             lexical_row_block_summary['block_rows']
         )
         if args.index_source_union_diagnostic:
+            layout_metadata['source_union_metadata_profile'] = (
+                source_union_metadata_profile(args)
+            )
+        if (
+            args.index_source_union_diagnostic and
+            emits_source_union_research_metadata(args)
+        ):
             field_term_block_metadata = (
                 segment_format.pack_field_term_block_metadata(
                     field_term_postings,
@@ -1456,6 +1500,7 @@ def build_vector_hivf_shard_forest_cache(
             layout_metadata['tail_vector_upper_row_record_bytes'] = (
                 tail_vector_upper_summary['row_record_bytes']
             )
+        if args.index_source_union_diagnostic:
             vector_pq_metadata, vector_pq_build_ms = pack_vector_pq_for_records(
                 ordered_records,
                 args,
@@ -1542,7 +1587,10 @@ def build_vector_hivf_shard_forest_from_cache(
                 score_query,
                 cache.record_order,
             )
-        if args.index_source_union_diagnostic:
+        if (
+            args.index_source_union_diagnostic and
+            emits_source_union_research_metadata(args)
+        ):
             tail_vector_order = tail_vector_upper_gather_order(
                 cache.ordered_records,
                 fused_scores_for_storage[1],
@@ -5384,6 +5432,9 @@ def main() -> int:
             ),
             'index_source_union_public_wrapper': (
                 args.index_source_union_public_wrapper
+            ),
+            'index_source_union_metadata_profile': (
+                args.index_source_union_metadata_profile
             ),
             'index_source_union_pq_subvectors': (
                 args.index_source_union_pq_subvectors

@@ -718,6 +718,7 @@ typedef enum psql_bm25s_bm25v_source_union_scheduler
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_ADAPTIVE_STABLE,
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_LEXICAL_BIASED_VERIFY,
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY,
+    PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY_PQ,
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_PREFETCH,
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL,
     PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_HALF_VECTOR,
@@ -3235,10 +3236,6 @@ psql_bm25s_bm25v_validate_section_directory_metadata(
     if (have_score_table && !have_lexical)
     {
         ereport(ERROR, (errmsg("BM25v score table requires lexical metadata")));
-    }
-    if (have_lexical_row && !have_lexical)
-    {
-        ereport(ERROR, (errmsg("BM25v lexical row requires lexical metadata")));
     }
     if (have_lexical_row_block && !have_lexical_row)
     {
@@ -8255,6 +8252,12 @@ psql_bm25s_bm25v_source_union_scheduler_parse(const char *name)
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY
         );
     }
+    if (pg_strcasecmp(name, "source_aware_verify_pq") == 0)
+    {
+        return (
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY_PQ
+        );
+    }
     if (pg_strcasecmp(name, "source_aware_verify_tail_prefetch") == 0)
     {
         return (
@@ -8286,7 +8289,8 @@ psql_bm25s_bm25v_source_union_scheduler_parse(const char *name)
             errmsg("unknown BM25v source-union scheduler: %s", name),
             errhint(
                 "Use adaptive_stable, lexical_biased_verify, "
-                "source_aware_verify, source_aware_verify_tail_prefetch, "
+                "source_aware_verify, source_aware_verify_pq, "
+                "source_aware_verify_tail_prefetch, "
                 "source_aware_verify_exact_eval, "
                 "source_aware_verify_half_vector, or "
                 "source_aware_verify_tail_vector_upper."
@@ -20374,6 +20378,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
         scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY ||
         scheduler ==
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY_PQ ||
+        scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_TAIL_PREFETCH ||
         scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL ||
@@ -20400,6 +20406,8 @@ psql_bm25s_bm25v_index_query_source_union_result(
     source_aware_stream_prewarm =
         scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY ||
+        scheduler ==
+            PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_VERIFY_PQ ||
         scheduler ==
             PSQL_BM25S_BM25V_SOURCE_UNION_SCHEDULER_SOURCE_AWARE_EXACT_EVAL ||
         scheduler ==

@@ -2,9 +2,9 @@
 """Build and publish a BM25v Source-Union V0 generation from a table.
 
 This is an experimental productization bridge.  It reads a PostgreSQL heap
-table, builds the same generation-owned BM25VP1 and BM25VR2 sections used by
-the q100/q300 Source-Union V0 gate, and publishes the segment into a
-PostgreSQL-owned bm25v index relation.
+table, builds the generation-owned Source-Union V0 sections used by the
+q100/q300 gate, and publishes the segment into a PostgreSQL-owned bm25v index
+relation.
 
 The helper intentionally keeps the SQL extension surface small while the real
 AM build path is being designed.  It does not expose scheduler knobs to users.
@@ -68,6 +68,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--limit', type=int, default=0)
     parser.add_argument('--dimensions', type=int, default=0)
     parser.add_argument('--metric', choices=('l2',), default='l2')
+    parser.add_argument(
+        '--segment-profile',
+        choices=('product', 'diagnostic'),
+        default='product',
+        help=(
+            'product keeps only Source-Union V0 runtime sections; diagnostic '
+            'also emits frontier/tail research metadata.'
+        ),
+    )
     parser.add_argument('--levels', type=int, default=DEFAULT_LEVELS)
     parser.add_argument(
         '--segment-block-size',
@@ -377,6 +386,7 @@ def product_builder_args(args: argparse.Namespace) -> argparse.Namespace:
         shard_hivf_qbox=False,
         index_fused_diagnostic=False,
         index_source_union_diagnostic=True,
+        index_source_union_metadata_profile=args.segment_profile,
         index_source_union_pq_subvectors=args.pq_subvectors,
         index_source_union_pq_centroids=args.pq_centroids,
         index_source_union_pq_iterations=args.pq_iterations,
@@ -552,6 +562,7 @@ def main() -> int:
         'field_labels': ['title'] + (['body'] if len(args.text_field) > 1 else []),
         'vector_field': args.vector_field,
         'metric': args.metric,
+        'segment_profile': args.segment_profile,
         'dimensions': dimensions,
         'documents': len(documents),
         'generation_id': args.generation_id,

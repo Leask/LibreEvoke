@@ -1,0 +1,104 @@
+{
+  "created_from_tmp_artifacts": true,
+  "description": "q100 product-index scheduler sweep at vector_weight=32",
+  "entries": [
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw32-sch-adaptive_stable.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 1560.1146995728525,
+      "failures": 0,
+      "present_qrels_metrics": {
+        "map@100": 0.6558580683712901,
+        "ndcg@10": 0.7065675732396394,
+        "precision@10": 0.35564398038285083,
+        "recall@100": 0.8518877025388609
+      },
+      "query_ms_mean": 12.411964110156278,
+      "scheduler": "adaptive_stable"
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw32-sch-lexical_biased_verify.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 1520.4297028951114,
+      "failures": 0,
+      "present_qrels_metrics": {
+        "map@100": 0.65586992961405,
+        "ndcg@10": 0.7065675732396394,
+        "precision@10": 0.35564398038285083,
+        "recall@100": 0.8520787471364301
+      },
+      "query_ms_mean": 11.930568541458149,
+      "scheduler": "lexical_biased_verify"
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw32-sch-source_aware_verify.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 344.87663470969784,
+      "failures": 0,
+      "present_qrels_metrics": {
+        "map@100": 0.6558863695383967,
+        "ndcg@10": 0.7065675732396394,
+        "precision@10": 0.35564398038285083,
+        "recall@100": 0.852109583630479
+      },
+      "query_ms_mean": 12.663119915490508,
+      "scheduler": "source_aware_verify"
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw32-sch-source_aware_verify_tail_prefetch.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 1572.9832491694353,
+      "failures": 0,
+      "present_qrels_metrics": {
+        "map@100": 0.6558687464895102,
+        "ndcg@10": 0.7065675732396394,
+        "precision@10": 0.35564398038285083,
+        "recall@100": 0.8519352202693574
+      },
+      "query_ms_mean": 12.77236757922454,
+      "scheduler": "source_aware_verify_tail_prefetch"
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw32-sch-source_aware_verify_exact_eval.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 344.87663470969784,
+      "failures": 0,
+      "present_qrels_metrics": {
+        "map@100": 0.6558863695383967,
+        "ndcg@10": 0.7065675732396394,
+        "precision@10": 0.35564398038285083,
+        "recall@100": 0.852109583630479
+      },
+      "query_ms_mean": 13.428225754342503,
+      "scheduler": "source_aware_verify_exact_eval"
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw32-sch-source_aware_verify_half_vector.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 344.87663470969784,
+      "failures": 0,
+      "present_qrels_metrics": {
+        "map@100": 0.6558863695383967,
+        "ndcg@10": 0.7065675732396394,
+        "precision@10": 0.35564398038285083,
+        "recall@100": 0.852109583630479
+      },
+      "query_ms_mean": 12.676003095462383,
+      "scheduler": "source_aware_verify_half_vector"
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw32-sch-source_aware_verify_tail_vector_upper.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 344.87663470969784,
+      "failures": 0,
+      "present_qrels_metrics": {
+        "map@100": 0.6558863695383967,
+        "ndcg@10": 0.7065675732396394,
+        "precision@10": 0.35564398038285083,
+        "recall@100": 0.852109583630479
+      },
+      "query_ms_mean": 13.14572258821798,
+      "scheduler": "source_aware_verify_tail_vector_upper"
+    }
+  ]
+}

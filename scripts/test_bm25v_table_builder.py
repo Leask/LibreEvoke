@@ -245,6 +245,8 @@ def run_builder(
 def assert_summary(summary: dict[str, Any], doc_count: int) -> None:
     if summary['documents'] != doc_count:
         raise AssertionError(f'unexpected document count: {summary!r}')
+    if summary.get('segment_profile') != 'product':
+        raise AssertionError(f'table builder did not use product profile: {summary!r}')
     if summary['heap_tid_map_records'] != doc_count:
         raise AssertionError(f'unexpected heap TID count: {summary!r}')
     if summary['dimensions'] != VECTOR_DIMENSIONS:
@@ -258,6 +260,44 @@ def assert_summary(summary: dict[str, Any], doc_count: int) -> None:
     )
     if int(layout.get('heap_tid_map_metadata_bytes', 0)) <= 0:
         raise AssertionError(f'missing heap TID map metadata: {summary!r}')
+    if layout.get('source_union_metadata_profile') != 'product':
+        raise AssertionError(f'missing product metadata profile: {summary!r}')
+    sections = (
+        summary['segment_summary']
+        .get('shard_forest_metadata', {})
+        .get('section_directory', {})
+        .get('sections', [])
+    )
+    tags = {str(section.get('tag')) for section in sections}
+    required_tags = {
+        'BM25RW1',
+        'BM25VI1',
+        'BM25VP1',
+        'BM25VR2',
+        'BM25VV1',
+    }
+    missing_tags = required_tags - tags
+    if missing_tags:
+        raise AssertionError(
+            f'product profile missing required sections: {missing_tags!r}'
+        )
+    forbidden_tags = {
+        'BM25VB1',
+        'BM25VC1',
+        'BM25VT1',
+        'BM25VL1',
+        'BM25VU1',
+        'BM25VU2',
+        'BM25VU3',
+        'BM25VU4',
+        'BM25VU5',
+        'BM25VS1',
+    }
+    unexpected_tags = forbidden_tags & tags
+    if unexpected_tags:
+        raise AssertionError(
+            f'product profile emitted diagnostic sections: {unexpected_tags!r}'
+        )
     inspect = summary.get('publish_inspect')
     if not inspect or not inspect.get('has_visible_generation'):
         raise AssertionError(f'missing publish inspect summary: {summary!r}')

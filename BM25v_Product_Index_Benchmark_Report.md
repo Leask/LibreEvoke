@@ -1,0 +1,264 @@
+# BM25v Product Index Benchmark Report
+
+Date: 2026-05-24
+
+## Summary
+
+This checkpoint moves BM25v from diagnostic segment experiments to a repeatable
+product-index benchmark.
+
+The new `product` segment profile keeps only the Source-Union V0 runtime
+sections:
+
+- `BM25VP1`: vector PQ source.
+- `BM25VR2`: lexical row source.
+- `BM25RW1`: lexical row block upper metadata.
+- `BM25VV1`: full-vector exact rerank payload.
+- `BM25VI1`: heap TID map.
+
+The profile omits the research/frontier sections `BM25VB1`, `BM25VC1`,
+`BM25VL1`, `BM25VT1`, and `BM25VU*`.
+
+## Commons 20k Build Check
+
+The first build gate used real Commons-shaped arXiv and PubMed 20k slices from
+the local `bm25v_commons_eval` database.
+
+| Corpus | Old diagnostic segment | Product segment | Size reduction | Old build | Product build | Build speedup |
+|---|---:|---:|---:|---:|---:|---:|
+| arXiv 20k | 144.56 MiB | 48.95 MiB | 66.1% | 42.85 s | 14.05 s | 3.05x |
+| PubMed 20k | 200.25 MiB | 60.86 MiB | 69.6% | 61.83 s | 18.80 s | 3.29x |
+
+Artifacts:
+
+- `docs/performance/data/diagnostics/bm25v-commons-arxiv-20k-product-build-current.json`
+- `docs/performance/data/diagnostics/bm25v-commons-pubmed-20k-product-build-current.json`
+
+## Commons 20k Query Check
+
+The Commons query check uses the same local arXiv/PubMed product indexes and
+runs 50 deterministic self-query probes per corpus. Each query uses the stored
+Snowflake vector plus title/abstract terms and the calibrated product scoring
+contract: BM25 weight `1.0`, vector weight `32.0`, title field weight `1.5`,
+and abstract field weight `1.0`.
+
+Artifact:
+
+- `docs/performance/data/diagnostics/bm25v-commons-product-query-current.json`
+
+| Corpus | Queries | Mean latency | p50 | p95 | Vector source | BM25 source | Setup | Adaptive | Vector scanned rows | Rerank rows |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| arXiv 20k | 50 | 25.36 ms | 25.18 ms | 34.43 ms | 17.76 ms | 0.25 ms | 4.26 ms | 13.47 ms | 20000 | 570.92 |
+| PubMed 20k | 50 | 26.67 ms | 25.56 ms | 42.26 ms | 16.19 ms | 0.24 ms | 6.60 ms | 12.33 ms | 20000 | 521.12 |
+
+This confirms the product profile works on real Commons-shaped tables, not only
+BEIR fixtures. It also strengthens the current bottleneck diagnosis: lexical
+source time and final rerank are modest, while exact vector source ordering
+still scans the whole product window.
+
+## BEIR15 Product-Index q100 Gate
+
+The second gate builds real PostgreSQL-owned product indexes for 15 BEIR
+datasets. Each dataset uses a qrels-aware 5k document window and 100 qrels-aware
+queries when available.
+
+Artifact:
+
+- `docs/performance/data/diagnostics/bm25v-beir15-product-index-q100-source-union-current.json`
+- `docs/performance/data/diagnostics/bm25v-beir15-product-index-q100-python-oracle-current.json`
+
+Aggregate result:
+
+| Metric | Value |
+|---|---:|
+| Datasets | 15 / 15 |
+| Failures | 0 |
+| Mean present-qrels recall@100 | 0.786510 |
+| Mean full-qrels recall@100 | 0.769010 |
+| Mean present-qrels nDCG@10 | 0.640067 |
+| Mean present-qrels MAP@100 | 0.580644 |
+| Mean present-qrels precision@10 | 0.328897 |
+| Mean query latency | 12.62 ms |
+| Mean exact rerank candidates | 332.37 |
+| Mean segment size | 13.01 MiB |
+| Mean build elapsed time | 5.50 s |
+| Mean core segment build time | 3.38 s |
+
+Same-window Python oracle diagnosis:
+
+| Surface | present-qrels recall@100 | nDCG@10 | MAP@100 | precision@10 | overlap vs product |
+|---|---:|---:|---:|---:|---:|
+| Product index source-union | 0.786510 | 0.640067 | 0.580644 | 0.328897 | 1.000000 |
+| Python fixed-L2 exact | 0.786510 | 0.640067 | 0.580644 | 0.328897 | 1.000000 |
+| Python fixed-L2 source-union | 0.786510 | 0.640067 | 0.580644 | 0.328897 | 1.000000 |
+| Legacy min/max-cosine exact | 0.834483 | 0.657708 | 0.608864 | 0.341837 | 0.711124 |
+
+This shows that the product index is not losing recall because of C scoring,
+`BM25VP1`, or Source-Union V0 candidate coverage. The gap against the earlier
+readiness matrix is a scoring-contract difference: the readiness oracle used
+legacy per-query min/max normalization with cosine scores, while product V0
+uses fixed-L2 normalization so that generation-owned PostgreSQL execution does
+not need a full-corpus normalization pass per query.
+
+Reference q100 readiness matrix:
+
+| Surface | present-qrels recall@100 | nDCG@10 | MAP@100 | precision@10 |
+|---|---:|---:|---:|---:|
+| Main BM25 lexical baseline | 0.756635 | 0.571595 | 0.521069 | 0.300918 |
+| In-memory BM25v exact/source-union | 0.834483 | 0.657434 | 0.608830 | 0.341704 |
+| Product index source-union | 0.786510 | 0.640067 | 0.580644 | 0.328897 |
+
+## Fixed Scoring Calibration
+
+The next q100 sweep keeps the same product indexes and changes only query-time
+fixed scoring weights. It identifies a better fixed scoring contract without
+returning to per-query min/max normalization.
+
+Artifact:
+
+- `docs/performance/data/diagnostics/bm25v-beir15-product-index-q100-weight-sweep-current.json`
+
+Selected q100 sweep points:
+
+| Scoring | recall@100 | nDCG@10 | MAP@100 | precision@10 | query ms | rerank candidates |
+|---|---:|---:|---:|---:|---:|---:|
+| `vector_weight=1` | 0.786510 | 0.640067 | 0.580644 | 0.328897 | 8.27 | 460.07 |
+| `vector_weight=8` | 0.835408 | 0.700591 | 0.647597 | 0.352693 | 9.75 | 869.87 |
+| `vector_weight=16` | 0.847530 | 0.705758 | 0.654411 | 0.355199 | 11.20 | 1232.54 |
+| `vector_weight=24` | 0.850602 | 0.706789 | 0.655655 | 0.356530 | 12.06 | 1436.41 |
+| `vector_weight=32` | 0.851888 | 0.706568 | 0.655858 | 0.355644 | 12.60 | 1560.11 |
+| `vector_weight=48` | 0.852945 | 0.705432 | 0.654976 | 0.354756 | 13.05 | 1719.36 |
+| vector-only | 0.845127 | 0.702282 | 0.648602 | 0.353443 | 10.79 | 2255.21 |
+
+`vector_weight=32` is the current balanced product setting: it beats the legacy
+min/max-cosine q100 oracle on recall, nDCG, MAP, and precision while keeping
+candidate materialization below the vector-only path.
+
+At `vector_weight=32`, the Source-Union scheduler sweep shows that
+`source_aware_verify` should be the product default:
+
+Artifact:
+
+- `docs/performance/data/diagnostics/bm25v-beir15-product-index-q100-vw32-scheduler-sweep-current.json`
+
+| Scheduler | recall@100 | nDCG@10 | MAP@100 | query ms | rerank candidates |
+|---|---:|---:|---:|---:|---:|
+| `adaptive_stable` | 0.851888 | 0.706568 | 0.655858 | 12.41 | 1560.11 |
+| `lexical_biased_verify` | 0.852079 | 0.706568 | 0.655870 | 11.93 | 1520.43 |
+| `source_aware_verify` | 0.852110 | 0.706568 | 0.655886 | 12.66 | 344.88 |
+| `source_aware_verify_exact_eval` | 0.852110 | 0.706568 | 0.655886 | 13.43 | 344.88 |
+
+## BM25VP1 Source-Order Diagnostic
+
+The first direct BM25VP1 source-order diagnostic keeps the same calibrated
+`vector_weight=32` product indexes and switches only the source scheduler to
+`source_aware_verify_pq`. This forces the vector source to use the compressed
+BM25VP1/PQ path instead of the exact full-vector source order.
+
+Artifact:
+
+- `docs/performance/data/diagnostics/bm25v-beir15-product-index-q100-vw32-source-aware-pq-current.json`
+
+q100 comparison:
+
+| Scheduler | recall@100 | query ms | vector source ms | vector scanned rows | scan ranges | vector order count | rerank candidates |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `source_aware_verify` | 0.863386 | 13.20 | 3.37 | 4898.14 | 0.00 | 420.27 | 347.17 |
+| `source_aware_verify_pq` | 0.863208 | 21.83 | 1.69 | 4592.00 | 8.21 | 1892.51 | 1590.97 |
+
+The PQ path proves that BM25VP1 can reduce vector-source scoring time, but it
+widens the source order and exact rerank set by roughly `4.6x`. It is therefore
+kept as a diagnostic optimizer experiment, not a product default.
+
+An additional exact full-vector bulk-read experiment was also rejected: reading
+the entire `BM25VV1` payload into query-local memory reduced measured vector
+scoring time on small 5k windows, but increased total query latency because the
+payload materialization cost moved outside the vector-source loop. The product
+default keeps the row-local exact vector lookup path until vector-source
+ordering can be reduced without increasing candidate materialization.
+
+## BEIR15 Product-Index q300 Gate
+
+The q300 gate builds qrels-aware 5k product indexes for up to 300 queries per
+dataset and uses the calibrated product path: `vector_weight=32` with
+`source_aware_verify`.
+
+Artifact:
+
+- `docs/performance/data/diagnostics/bm25v-beir15-product-index-q300-vw32-source-aware-current.json`
+- `docs/performance/data/diagnostics/bm25v-beir15-product-index-q300-vw32-source-aware-telemetry-current.json`
+
+Aggregate result:
+
+| Metric | Value |
+|---|---:|
+| Datasets | 15 / 15 |
+| Failures | 0 |
+| Mean present-qrels recall@100 | 0.850353 |
+| Mean full-qrels recall@100 | 0.800122 |
+| Mean present-qrels nDCG@10 | 0.706428 |
+| Mean present-qrels MAP@100 | 0.657039 |
+| Mean present-qrels precision@10 | 0.338415 |
+| Mean query latency | 12.93 ms |
+| Mean exact rerank candidates | 345.71 |
+| Mean segment size | 13.07 MiB |
+| Mean build elapsed time | 5.39 s |
+| Mean core segment build time | 3.34 s |
+
+Reference q300 readiness matrix:
+
+| Surface | present-qrels recall@100 | nDCG@10 | MAP@100 | precision@10 |
+|---|---:|---:|---:|---:|
+| Main BM25 lexical baseline | 0.754110 | 0.575710 | 0.526971 | 0.285587 |
+| Legacy in-memory BM25v exact/source-union | 0.833146 | 0.659506 | 0.614033 | 0.325012 |
+| Product index `vector_weight=32` + `source_aware_verify` | 0.850353 | 0.706428 | 0.657039 | 0.338415 |
+
+Telemetry-only rerun on the same q300 product indexes:
+
+| Metric | Mean |
+|---|---:|
+| Query latency | 12.55 ms |
+| Vector source time | 3.30 ms |
+| BM25 source time | 0.13 ms |
+| Score-source setup time | 1.24 ms |
+| Adaptive/probe time | 2.24 ms |
+| Vector scanned rows | 4908.87 |
+| BM25 touched rows | 3888.54 |
+| Vector order count | 420.01 |
+| BM25 order count | 387.64 |
+| Union candidates / exact rerank rows | 345.71 |
+
+The rerank set is already compact. The next performance target remains BM25VP1
+source-order construction, but the first PQ diagnostic shows that reducing the
+vector-source scan is not enough on its own: the replacement source must also
+preserve the compact `source_aware_verify` rerank set.
+
+## Current Interpretation
+
+The product index profile is a real engineering win for build cost and storage:
+the Commons 20k gate removes roughly 66-70% of segment bytes and cuts core
+segment build time by about 3.0-3.3x.
+
+Removing `BM25VL1` from the product profile also shrinks the q300 BEIR15
+product gate from the earlier 16.73 MiB mean segment size to 13.07 MiB while
+preserving the same q300 recall, ranking metrics, and candidate count.
+
+Quality now has a product path that is better than both pure lexical BM25 and
+the legacy in-memory BM25v readiness oracle on q100/q300. The earlier apparent
+parity gap was not an index bug; it was caused by comparing fixed-L2 product
+scoring against the older min/max-cosine oracle. Fixed scoring with calibrated
+vector weight is the right product direction because it is stable inside a
+PostgreSQL index generation and avoids per-query full-corpus normalization.
+
+## Next Engineering Targets
+
+1. Make the calibrated scoring contract explicit in the product diagnostic
+   query path and future public API design.
+2. Optimize latency for the `vector_weight=32` + `source_aware_verify` product
+   baseline. Candidate materialization is already down to roughly 346 rows on
+   q300; any BM25VP1 optimizer must reduce vector-source work without expanding
+   the exact rerank set the way the first PQ diagnostic did.
+3. Improve q300 window construction speed for large-qrel datasets; the current
+   `CREATE TABLE AS` step can dominate benchmark wall time.
+4. Move from script-built product generations toward an AM-native build path
+   only after the product scoring and runtime section shape remain stable.

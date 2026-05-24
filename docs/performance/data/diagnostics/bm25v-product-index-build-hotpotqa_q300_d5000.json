@@ -1,0 +1,478 @@
+{
+  "build_ms": 2840.6106249894947,
+  "build_phase_ms": {
+    "compacted_generation": 879.0697089862078,
+    "partition": 0.0010409858077764511,
+    "segment_summary": 780.6424170266837,
+    "shard_forest_metadata": 1665.6100830296054,
+    "write_segment": 295.9078330313787
+  },
+  "dimensions": 256,
+  "doc_id_column": "bm25v_doc_id",
+  "documents": 5000,
+  "field_labels": [
+    "title",
+    "body"
+  ],
+  "generation_id": 4,
+  "heap_tid_map_records": 5000,
+  "index_name": "bm25v_product_eval.hotpotqa_q300_d5000_idx",
+  "metric": "l2",
+  "phase_ms": {
+    "publish": 461.8017909815535,
+    "read_source": 277.45087491348386,
+    "resolve_generation": 7.864125072956085
+  },
+  "publish_inspect": {
+    "active_generation_id": 4,
+    "base_records": 5000,
+    "dimensions": 256,
+    "has_visible_generation": true,
+    "pages": 5314,
+    "payload_page_count": 1606,
+    "segment_total_bytes": 13052861,
+    "visible_generation_id": 4
+  },
+  "publish_message": "published BM25v generation directory block 5313",
+  "published": true,
+  "segment_bytes": 13052861,
+  "segment_profile": "product",
+  "segment_summary": {
+    "base_records": 5000,
+    "block_count": 40,
+    "block_metadata_bytes": 20800,
+    "block_size": 128,
+    "code_bytes_per_record": 256,
+    "code_payload_bytes": 1280000,
+    "dimensions": 256,
+    "format": "bm25v_segment_v1",
+    "full_vector_bytes": 5120000,
+    "full_vector_bytes_per_record": 1024,
+    "generation_id": 4,
+    "header_bytes": 128,
+    "hivf_metadata_bytes": 0,
+    "levels": 256,
+    "magic": "BM25VSG1",
+    "payload_offsets": {
+      "block_count": 40,
+      "block_metadata_bytes": 20800,
+      "block_metadata_offset": 1342176,
+      "block_size": 128,
+      "codes_offset": 62176,
+      "doc_ids_offset": 22176,
+      "errors_offset": 2176,
+      "header_bytes": 128,
+      "hivf_metadata_bytes": 0,
+      "hivf_metadata_offset": 0,
+      "mins_offset": 128,
+      "shard_forest_metadata_bytes": 11689885,
+      "shard_forest_metadata_offset": 1362976,
+      "steps_offset": 1152,
+      "total_bytes": 13052861
+    },
+    "segment_to_full_vector_ratio": 2.5493869140625,
+    "shard_forest_metadata": {
+      "base_records": 5000,
+      "bytes": 11689885,
+      "format": "bm25v_shard_forest_metadata_v1",
+      "full_vector_metadata": {
+        "bytes": 5120088,
+        "bytes_per_record": 1024,
+        "dimensions": 256,
+        "dtype_bytes": 4,
+        "format": "bm25v_full_vector_payload_v1",
+        "header_bytes": 88,
+        "metric": "l2",
+        "offset": 7932773,
+        "row_count": 5000,
+        "total_bytes": 5120088,
+        "vectors_bytes": 5120000,
+        "vectors_offset": 88,
+        "version": 1
+      },
+      "header_bytes": 96,
+      "heap_tid_map_metadata": {
+        "bytes": 40072,
+        "flags": 0,
+        "format": "bm25v_heap_tid_map_v1",
+        "header_bytes": 72,
+        "offset": 4720632,
+        "record_bytes": 8,
+        "record_count": 5000,
+        "records_offset": 72,
+        "sample": [
+          {
+            "block_number": 0,
+            "ctid": "(0,1)",
+            "flags": 1,
+            "offset_number": 1,
+            "valid": true
+          },
+          {
+            "block_number": 2,
+            "ctid": "(2,1)",
+            "flags": 1,
+            "offset_number": 1,
+            "valid": true
+          },
+          {
+            "block_number": 21,
+            "ctid": "(21,3)",
+            "flags": 1,
+            "offset_number": 3,
+            "valid": true
+          },
+          {
+            "block_number": 21,
+            "ctid": "(21,5)",
+            "flags": 1,
+            "offset_number": 5,
+            "valid": true
+          },
+          {
+            "block_number": 22,
+            "ctid": "(22,2)",
+            "flags": 1,
+            "offset_number": 2,
+            "valid": true
+          },
+          {
+            "block_number": 22,
+            "ctid": "(22,3)",
+            "flags": 1,
+            "offset_number": 3,
+            "valid": true
+          },
+          {
+            "block_number": 25,
+            "ctid": "(25,5)",
+            "flags": 1,
+            "offset_number": 5,
+            "valid": true
+          },
+          {
+            "block_number": 67,
+            "ctid": "(67,2)",
+            "flags": 1,
+            "offset_number": 2,
+            "valid": true
+          },
+          {
+            "block_number": 71,
+            "ctid": "(71,3)",
+            "flags": 1,
+            "offset_number": 3,
+            "valid": true
+          },
+          {
+            "block_number": 83,
+            "ctid": "(83,2)",
+            "flags": 1,
+            "offset_number": 2,
+            "valid": true
+          },
+          {
+            "block_number": 90,
+            "ctid": "(90,4)",
+            "flags": 1,
+            "offset_number": 4,
+            "valid": true
+          },
+          {
+            "block_number": 94,
+            "ctid": "(94,1)",
+            "flags": 1,
+            "offset_number": 1,
+            "valid": true
+          },
+          {
+            "block_number": 121,
+            "ctid": "(121,1)",
+            "flags": 1,
+            "offset_number": 1,
+            "valid": true
+          },
+          {
+            "block_number": 161,
+            "ctid": "(161,5)",
+            "flags": 1,
+            "offset_number": 5,
+            "valid": true
+          },
+          {
+            "block_number": 164,
+            "ctid": "(164,5)",
+            "flags": 1,
+            "offset_number": 5,
+            "valid": true
+          },
+          {
+            "block_number": 166,
+            "ctid": "(166,1)",
+            "flags": 1,
+            "offset_number": 1,
+            "valid": true
+          }
+        ],
+        "total_bytes": 40072,
+        "valid_count": 5000,
+        "version": 1
+      },
+      "hivf_blobs_offset": 1308,
+      "labels_bytes": 120,
+      "labels_offset": 544,
+      "layout_metadata": {
+        "active_documents": 5000,
+        "allocator_kind": "postgres_segment_vector_hivf",
+        "full_vector_bytes_per_record": 1024,
+        "full_vector_metadata_bytes": 5120088,
+        "heap_tid_map_metadata_bytes": 40072,
+        "iterations": 2,
+        "largest_shard": 1357,
+        "lexical_row_block_metadata_bytes": 3181484,
+        "lexical_row_block_rows": 8,
+        "lexical_row_metadata_bytes": 3026421,
+        "selection_reason": "query_independent_vector_hivf",
+        "selector_config": "8x1x1",
+        "shard_count": 8,
+        "shard_hivf_config": "4x2x16",
+        "smallest_shard": 229,
+        "source_union_metadata_profile": "product",
+        "vector_pq_build_ms": 93.25254196301103,
+        "vector_pq_centroid_count": 64,
+        "vector_pq_metadata_bytes": 145648,
+        "vector_pq_subvector_count": 16
+      },
+      "layout_metadata_bytes": 644,
+      "layout_metadata_offset": 664,
+      "layout_metadata_summary": {
+        "active_documents": 5000,
+        "allocator_kind": "postgres_segment_vector_hivf",
+        "format": "bm25v_shard_forest_layout_metadata_summary_v1",
+        "metadata_key_count": 20,
+        "metadata_keys": [
+          "active_documents",
+          "allocator_kind",
+          "full_vector_bytes_per_record",
+          "full_vector_metadata_bytes",
+          "heap_tid_map_metadata_bytes",
+          "iterations",
+          "largest_shard",
+          "lexical_row_block_metadata_bytes",
+          "lexical_row_block_rows",
+          "lexical_row_metadata_bytes",
+          "selection_reason",
+          "selector_config",
+          "shard_count",
+          "shard_hivf_config",
+          "smallest_shard",
+          "source_union_metadata_profile",
+          "vector_pq_build_ms",
+          "vector_pq_centroid_count",
+          "vector_pq_metadata_bytes",
+          "vector_pq_subvector_count"
+        ],
+        "selection_reason": "query_independent_vector_hivf"
+      },
+      "lexical_row_block_metadata": {
+        "block_count": 625,
+        "block_ref_bytes": 8,
+        "block_ref_count": 187302,
+        "block_refs_bytes": 1498416,
+        "block_refs_offset": 1683068,
+        "block_rows": 8,
+        "bytes": 3181484,
+        "format": "bm25v_lexical_row_block_upper_v1",
+        "header_bytes": 112,
+        "label_count": 37937,
+        "label_record_bytes": 32,
+        "label_records_bytes": 1213984,
+        "label_records_offset": 112,
+        "labels_bytes": 468972,
+        "labels_offset": 1214096,
+        "mean_block_refs_per_label": 4.937185333579356,
+        "offset": 1539148,
+        "total_bytes": 3181484,
+        "version": 1
+      },
+      "lexical_row_metadata": {
+        "bytes": 3026421,
+        "compressed_postings_bytes": 1343361,
+        "field_term_count": 37937,
+        "field_term_record_bytes": 32,
+        "field_term_records_offset": 104,
+        "format": "bm25v_lexical_row_metadata_v2",
+        "header_bytes": 104,
+        "labels_bytes": 468972,
+        "labels_offset": 1214088,
+        "offset": 4906352,
+        "posting_count": 252669,
+        "posting_record_bytes": 0,
+        "postings_offset": 1683060,
+        "total_bytes": 3026421,
+        "uncompressed_u32_f32_postings_bytes": 2021352,
+        "version": 2
+      },
+      "lexical_upper_metadata_offset": 175948,
+      "metadata_extension_offset": 175948,
+      "offset": 1362976,
+      "section_directory": {
+        "bytes": 11513937,
+        "format": "bm25v_section_directory_v1",
+        "header_bytes": 64,
+        "offset": 1538924,
+        "section_count": 5,
+        "section_record_bytes": 32,
+        "section_records_offset": 64,
+        "sections": [
+          {
+            "flags": 0,
+            "section_bytes": 3181484,
+            "section_offset": 176172,
+            "tag": "BM25RW1"
+          },
+          {
+            "flags": 0,
+            "section_bytes": 40072,
+            "section_offset": 3357656,
+            "tag": "BM25VI1"
+          },
+          {
+            "flags": 0,
+            "section_bytes": 145648,
+            "section_offset": 3397728,
+            "tag": "BM25VP1"
+          },
+          {
+            "flags": 0,
+            "section_bytes": 3026421,
+            "section_offset": 3543376,
+            "tag": "BM25VR2"
+          },
+          {
+            "flags": 0,
+            "section_bytes": 5120088,
+            "section_offset": 6569797,
+            "tag": "BM25VV1"
+          }
+        ],
+        "total_bytes": 11513937,
+        "version": 1
+      },
+      "shard_count": 8,
+      "shard_record_bytes": 56,
+      "shard_records_offset": 96,
+      "shards_sample": [
+        {
+          "hivf_bytes": 22360,
+          "label": "vector_hivf_000",
+          "leaf_count": 16,
+          "node_count": 21,
+          "row_count": 892,
+          "row_start": 0
+        },
+        {
+          "hivf_bytes": 22360,
+          "label": "vector_hivf_001",
+          "leaf_count": 16,
+          "node_count": 21,
+          "row_count": 386,
+          "row_start": 892
+        },
+        {
+          "hivf_bytes": 22360,
+          "label": "vector_hivf_002",
+          "leaf_count": 16,
+          "node_count": 21,
+          "row_count": 1357,
+          "row_start": 1278
+        },
+        {
+          "hivf_bytes": 22360,
+          "label": "vector_hivf_003",
+          "leaf_count": 16,
+          "node_count": 21,
+          "row_count": 455,
+          "row_start": 2635
+        },
+        {
+          "hivf_bytes": 22360,
+          "label": "vector_hivf_004",
+          "leaf_count": 16,
+          "node_count": 21,
+          "row_count": 474,
+          "row_start": 3090
+        },
+        {
+          "hivf_bytes": 22360,
+          "label": "vector_hivf_005",
+          "leaf_count": 16,
+          "node_count": 21,
+          "row_count": 656,
+          "row_start": 3564
+        },
+        {
+          "hivf_bytes": 22360,
+          "label": "vector_hivf_006",
+          "leaf_count": 16,
+          "node_count": 21,
+          "row_count": 551,
+          "row_start": 4220
+        },
+        {
+          "hivf_bytes": 18120,
+          "label": "vector_hivf_007",
+          "leaf_count": 13,
+          "node_count": 17,
+          "row_count": 229,
+          "row_start": 4771
+        }
+      ],
+      "total_bytes": 11689885,
+      "total_shard_rows": 5000,
+      "vector_pq_metadata": {
+        "bytes": 145648,
+        "centroid_count": 64,
+        "code_dtype_bytes": 1,
+        "codebook_bytes": 65536,
+        "codebook_float_count": 16384,
+        "codebook_offset": 112,
+        "codes_bytes": 80000,
+        "codes_bytes_per_row": 16,
+        "codes_offset": 65648,
+        "codes_per_row": 16,
+        "dimensions": 256,
+        "format": "bm25v_vector_pq_metadata_v1",
+        "header_bytes": 112,
+        "metric": "l2",
+        "offset": 4760704,
+        "row_count": 5000,
+        "subvector_count": 16,
+        "subvector_width": 16,
+        "total_bytes": 145648,
+        "version": 1
+      },
+      "version": 1
+    },
+    "shard_forest_metadata_bytes": 11689885,
+    "total_bytes": 13052861,
+    "version": 1
+  },
+  "shard_forest": {
+    "iterations": 2,
+    "largest_shard": 1357,
+    "selector_config": "8x1x1",
+    "shard_count": 8,
+    "shard_hivf_config": "4x2x16",
+    "smallest_shard": 229,
+    "source": "vector-hivf"
+  },
+  "source_table": "bm25v_product_eval.hotpotqa_q300_d5000",
+  "storage_table": "bm25v_product_eval.hotpotqa_q300_d5000_storage",
+  "text_fields": [
+    "title",
+    "body"
+  ],
+  "total_ms": 4390.043125022203,
+  "vector_field": "embedding"
+}

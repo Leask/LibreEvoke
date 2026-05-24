@@ -1,0 +1,447 @@
+{
+  "created_from_tmp_artifacts": true,
+  "description": "q100 product-index fixed scoring calibration sweep",
+  "entries": [
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw-0.5.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 451.71861192849235,
+      "failures": 0,
+      "label": "vector_weight=0.5",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 0.5
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.55654419784406,
+        "ndcg@10": 0.6135886728657718,
+        "precision@10": 0.31750843221009334,
+        "recall@100": 0.7749935150639486
+      },
+      "query_ms_mean": 8.317837388290505
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw-1.0.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 460.07099288087323,
+      "failures": 0,
+      "label": "vector_weight=1.0",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 1.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.5806438890274709,
+        "ndcg@10": 0.6400665248825056,
+        "precision@10": 0.3288972314507198,
+        "recall@100": 0.7865101543120002
+      },
+      "query_ms_mean": 8.269620440559386
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw-1.5.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 475.184304382218,
+      "failures": 0,
+      "label": "vector_weight=1.5",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 1.5
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.5968357408072096,
+        "ndcg@10": 0.6563393030062628,
+        "precision@10": 0.3348290143964563,
+        "recall@100": 0.7949140953651284
+      },
+      "query_ms_mean": 8.219667131904547
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw-2.0.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 496.4977728207562,
+      "failures": 0,
+      "label": "vector_weight=2.0",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 2.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6086271302003072,
+        "ndcg@10": 0.6664171309023362,
+        "precision@10": 0.3377623477297896,
+        "recall@100": 0.8003909115286094
+      },
+      "query_ms_mean": 8.40052828205496
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw-3.0.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 553.0783148236038,
+      "failures": 0,
+      "label": "vector_weight=3.0",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 3.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6218306136345567,
+        "ndcg@10": 0.6789817749735866,
+        "precision@10": 0.3429146654010441,
+        "recall@100": 0.8107965931888466
+      },
+      "query_ms_mean": 8.321102706642716
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw-4.0.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 619.1030242050309,
+      "failures": 0,
+      "label": "vector_weight=4.0",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 4.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6312824431079721,
+        "ndcg@10": 0.6864620100429601,
+        "precision@10": 0.34563983546907134,
+        "recall@100": 0.8197103571893075
+      },
+      "query_ms_mean": 8.859963902414206
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw-5.0.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 671.0639490586932,
+      "failures": 0,
+      "label": "vector_weight=5.0",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 5.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6378726456548146,
+        "ndcg@10": 0.6926659035457704,
+        "precision@10": 0.348106502135738,
+        "recall@100": 0.82519990318036
+      },
+      "query_ms_mean": 8.69336614224557
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw-6.0.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 733.363634551495,
+      "failures": 0,
+      "label": "vector_weight=6.0",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 6.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6416024904232389,
+        "ndcg@10": 0.6965515108560315,
+        "precision@10": 0.3512343932922006,
+        "recall@100": 0.829050598014295
+      },
+      "query_ms_mean": 9.282250239623986
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw-8.0.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 869.8695045087802,
+      "failures": 0,
+      "label": "vector_weight=8.0",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 8.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6475967058736997,
+        "ndcg@10": 0.7005909680609183,
+        "precision@10": 0.3526928966935612,
+        "recall@100": 0.8354075536018174
+      },
+      "query_ms_mean": 9.746275866029938
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw-10.0.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 961.5830397089068,
+      "failures": 0,
+      "label": "vector_weight=10.0",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 10.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.650207694039126,
+        "ndcg@10": 0.7028676061781308,
+        "precision@10": 0.3540045246005379,
+        "recall@100": 0.8402560032666957
+      },
+      "query_ms_mean": 10.153432342650035
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw-12.0.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 1050.2299990507831,
+      "failures": 0,
+      "label": "vector_weight=12.0",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 12.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6523750037518367,
+        "ndcg@10": 0.7044313374716992,
+        "precision@10": 0.3544684701787692,
+        "recall@100": 0.8438045408026595
+      },
+      "query_ms_mean": 10.567375000862098
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw-16.0.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 1232.5427622211675,
+      "failures": 0,
+      "label": "vector_weight=16.0",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 16.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6544111269084298,
+        "ndcg@10": 0.7057583576987453,
+        "precision@10": 0.3551990824236671,
+        "recall@100": 0.8475299338055451
+      },
+      "query_ms_mean": 11.204010326837018
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw-20.0.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 1359.2953728840373,
+      "failures": 0,
+      "label": "vector_weight=20.0",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 20.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6554623668365628,
+        "ndcg@10": 0.7062297789628306,
+        "precision@10": 0.35586302800189845,
+        "recall@100": 0.8495676582923749
+      },
+      "query_ms_mean": 11.66606613902634
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw-24.0.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 1436.408506565417,
+      "failures": 0,
+      "label": "vector_weight=24.0",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 24.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.655654541916333,
+        "ndcg@10": 0.7067885328827926,
+        "precision@10": 0.3565296946685651,
+        "recall@100": 0.850602148653702
+      },
+      "query_ms_mean": 12.055897209761541
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-vw-32.0.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 1560.1146995728525,
+      "failures": 0,
+      "label": "vector_weight=32.0",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 32.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6558580683712901,
+        "ndcg@10": 0.7065675732396394,
+        "precision@10": 0.35564398038285083,
+        "recall@100": 0.8518877025388609
+      },
+      "query_ms_mean": 12.604892064147561
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-_bm25_weight_1__vector_weight_32.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 1560.1146995728525,
+      "failures": 0,
+      "label": "bm25_weight=1 vector_weight=32",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 32.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6558580683712901,
+        "ndcg@10": 0.7065675732396394,
+        "precision@10": 0.35564398038285083,
+        "recall@100": 0.8518877025388609
+      },
+      "query_ms_mean": 12.493618916861669
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-_bm25_weight_1__vector_weight_48.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 1719.3608267679165,
+      "failures": 0,
+      "label": "bm25_weight=1 vector_weight=48",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 48.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6549762357644752,
+        "ndcg@10": 0.7054320626396091,
+        "precision@10": 0.35475560828982755,
+        "recall@100": 0.8529449755782555
+      },
+      "query_ms_mean": 13.045636817069047
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-_bm25_weight_1__vector_weight_64.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 1806.05639044455,
+      "failures": 0,
+      "label": "bm25_weight=1 vector_weight=64",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 1.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 64.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6537400614955564,
+        "ndcg@10": 0.7050319343268344,
+        "precision@10": 0.3545311817750356,
+        "recall@100": 0.8519051658572091
+      },
+      "query_ms_mean": 13.198981613034652
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-_bm25_weight_0__vector_weight_1.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 2255.2077376997313,
+      "failures": 0,
+      "label": "bm25_weight=0 vector_weight=1",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 0.0,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 1.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6486021619426665,
+        "ndcg@10": 0.7022824602565945,
+        "precision@10": 0.35344280968201236,
+        "recall@100": 0.845127213712182
+      },
+      "query_ms_mean": 10.793814072390477
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-_bm25_weight_0.25__vector_weight_1.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 619.1030242050309,
+      "failures": 0,
+      "label": "bm25_weight=0.25 vector_weight=1",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 0.25,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 1.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6312824431079721,
+        "ndcg@10": 0.6864620100429601,
+        "precision@10": 0.34563983546907134,
+        "recall@100": 0.8197103571893075
+      },
+      "query_ms_mean": 8.618253364134853
+    },
+    {
+      "artifact": "/tmp/bm25v-product-q100-_bm25_weight_0.5__vector_weight_1.json",
+      "datasets": 15,
+      "exact_rerank_count_mean": 496.4977728207562,
+      "failures": 0,
+      "label": "bm25_weight=0.5 vector_weight=1",
+      "parameters": {
+        "bm25_pivot": 8.0,
+        "bm25_weight": 0.5,
+        "body_weight": 1.0,
+        "title_weight": 1.5,
+        "vector_weight": 1.0
+      },
+      "present_qrels_metrics": {
+        "map@100": 0.6086271302003072,
+        "ndcg@10": 0.6664171309023362,
+        "precision@10": 0.3377623477297896,
+        "recall@100": 0.8003909115286094
+      },
+      "query_ms_mean": 8.289628132369389
+    }
+  ]
+}

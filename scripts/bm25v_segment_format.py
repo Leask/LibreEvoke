@@ -7143,8 +7143,6 @@ def validate_shard_forest_metadata_extension(
 
     if SCORE_TABLE_MAGIC in seen_tags and LEXICAL_UPPER_MAGIC not in seen_tags:
         raise ValueError('score table extension requires lexical upper metadata')
-    if LEXICAL_ROW_MAGIC in seen_tags and LEXICAL_UPPER_MAGIC not in seen_tags:
-        raise ValueError('lexical row extension requires lexical upper metadata')
     if (
         LEXICAL_ROW_BLOCK_MAGIC in seen_tags and
         LEXICAL_ROW_MAGIC not in seen_tags
@@ -7391,8 +7389,6 @@ def pack_shard_forest_metadata(
     metadata_extension_offset = 0
     if score_table_metadata and not lexical_upper_metadata:
         raise ValueError('score table metadata requires lexical upper metadata')
-    if lexical_row_metadata and not lexical_upper_metadata:
-        raise ValueError('lexical row metadata requires lexical upper metadata')
     if lexical_row_block_metadata and not lexical_row_metadata:
         raise ValueError(
             'lexical row block metadata requires lexical row metadata'
@@ -7516,26 +7512,26 @@ def pack_shard_forest_metadata(
             base_records,
         )
     if (
-        lexical_upper_metadata and
-        (
-            score_table_metadata or
-            lexical_row_metadata or
-            lexical_row_block_metadata or
-            field_term_block_metadata or
-            field_term_block_stream_metadata or
-            tail_compact_metadata or
-            tail_aware_proof_metadata or
-            tail_vector_upper_metadata or
-            tail_vector_upper_gather_metadata or
-            tail_vector_upper_active_gather_metadata or
-            tail_vector_upper_compact_proof_metadata or
-            vector_pq_metadata or
-            full_vector_metadata or
-            heap_tid_map_metadata
-        )
+        lexical_upper_metadata or
+        lexical_row_metadata or
+        lexical_row_block_metadata or
+        score_table_metadata or
+        field_term_block_metadata or
+        field_term_block_stream_metadata or
+        tail_compact_metadata or
+        tail_aware_proof_metadata or
+        tail_vector_upper_metadata or
+        tail_vector_upper_gather_metadata or
+        tail_vector_upper_active_gather_metadata or
+        tail_vector_upper_compact_proof_metadata or
+        vector_pq_metadata or
+        full_vector_metadata or
+        heap_tid_map_metadata
     ):
         metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
-        sections = [(LEXICAL_UPPER_MAGIC, lexical_upper_metadata)]
+        sections = []
+        if lexical_upper_metadata:
+            sections.append((LEXICAL_UPPER_MAGIC, lexical_upper_metadata))
         if lexical_row_metadata:
             sections.append((LEXICAL_ROW_MAGIC, lexical_row_metadata))
         if lexical_row_block_metadata:
@@ -7583,56 +7579,6 @@ def pack_shard_forest_metadata(
             sections.append((VECTOR_PQ_MAGIC, vector_pq_metadata))
         if full_vector_metadata:
             sections.append((FULL_VECTOR_MAGIC, full_vector_metadata))
-        if heap_tid_map_metadata:
-            sections.append((HEAP_TID_MAP_MAGIC, heap_tid_map_metadata))
-        extension_payload = pack_section_directory(
-            sections,
-            metadata_extension_offset,
-        )
-    elif lexical_upper_metadata:
-        metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
-        extension_payload = lexical_upper_metadata
-    elif (
-        vector_pq_metadata or
-        full_vector_metadata or
-        tail_aware_proof_metadata or
-        tail_vector_upper_metadata or
-        tail_vector_upper_gather_metadata or
-        tail_vector_upper_active_gather_metadata or
-        tail_vector_upper_compact_proof_metadata or
-        heap_tid_map_metadata
-    ):
-        metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
-        sections = []
-        if vector_pq_metadata:
-            sections.append((VECTOR_PQ_MAGIC, vector_pq_metadata))
-        if full_vector_metadata:
-            sections.append((FULL_VECTOR_MAGIC, full_vector_metadata))
-        if tail_aware_proof_metadata:
-            sections.append((
-                TAIL_AWARE_PROOF_MAGIC,
-                tail_aware_proof_metadata,
-            ))
-        if tail_vector_upper_metadata:
-            sections.append((
-                TAIL_VECTOR_UPPER_MAGIC,
-                tail_vector_upper_metadata,
-            ))
-        if tail_vector_upper_gather_metadata:
-            sections.append((
-                TAIL_VECTOR_UPPER_GATHER_MAGIC,
-                tail_vector_upper_gather_metadata,
-            ))
-        if tail_vector_upper_active_gather_metadata:
-            sections.append((
-                TAIL_VECTOR_UPPER_ACTIVE_GATHER_MAGIC,
-                tail_vector_upper_active_gather_metadata,
-            ))
-        if tail_vector_upper_compact_proof_metadata:
-            sections.append((
-                TAIL_VECTOR_UPPER_COMPACT_PROOF_MAGIC,
-                tail_vector_upper_compact_proof_metadata,
-            ))
         if heap_tid_map_metadata:
             sections.append((HEAP_TID_MAP_MAGIC, heap_tid_map_metadata))
         extension_payload = pack_section_directory(

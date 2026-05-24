@@ -34,6 +34,8 @@ A BM25v index is a normal PostgreSQL index relation using the experimental
 
 - `BM25VP1`: vector candidate order and vector score input.
 - `BM25VR2`: query-independent lexical row scoring data.
+- `BM25RW1`: lexical row block-upper metadata.
+- `BM25VV1`: full-vector exact rerank payload.
 - document-id mapping and generation metadata.
 - optional diagnostic layout sections used by the engineering harness.
 
@@ -62,6 +64,11 @@ The helper creates the storage table and `USING bm25v(segment)` index if they
 do not already exist, creates the `psql_bm25s` extension when needed, builds an
 immutable Source-Union V0 segment, and publishes that generation into the index
 relation.
+
+The default build profile is `product`. It emits only the Source-Union V0
+runtime sections and omits frontier/tail research metadata. Use
+`--segment-profile diagnostic` only when reproducing engineering-harness
+experiments that explicitly need those diagnostic sections.
 
 In V0, `CREATE INDEX ... USING bm25v` is a storage relation for immutable BM25v
 generations. It is not yet an AM-native heap-table build path over
@@ -105,7 +112,7 @@ FROM psql_bm25s_bm25v_query(
     ARRAY['title', 'body']::text[],
     $3,
     1.0,
-    1.0,
+    32.0,
     100
 );
 
@@ -137,7 +144,7 @@ FROM psql_bm25s_bm25v_query(
     ARRAY['title', 'body']::text[],
     ARRAY[2.0, 1.0]::real[],
     1.0,
-    1.0,
+    32.0,
     100
 ) AS q
 JOIN documents AS d ON d.ctid = q.ctid
@@ -160,9 +167,12 @@ The function returns:
 | `vector_score` | Weighted vector component used in the fused score. |
 | `generation_id` | Immutable generation used by the scan. |
 
-The wrapper fixes the internal scheduler to the current Source-Union V0 default
-validated by the q100/q300 parity gates. Use BM25 and vector weights to control
-the fused ranking; do not rely on diagnostic scheduler constants.
+The wrapper fixes the internal scheduler to the current Source-Union V0
+`source_aware_verify` default validated by the q100/q300 product gates. Use
+BM25 and vector weights to control the fused ranking; do not rely on diagnostic
+scheduler constants. The current BEIR15 product-index calibration uses BM25
+weight `1.0`, vector weight `32.0`, title field weight `1.5`, body field weight
+`1.0`, and BM25 pivot `8.0`.
 
 ## Explain
 
@@ -177,7 +187,7 @@ SELECT psql_bm25s_bm25v_explain(
     ARRAY['title', 'body']::text[],
     $3,
     1.0,
-    1.0,
+    32.0,
     100
 );
 
