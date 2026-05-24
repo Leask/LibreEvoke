@@ -86,11 +86,14 @@ overlap proxy and becomes the first checkpoint that improves quality and cost
 together. M123 then keeps the overlap-constrained objective and adds stronger
 recall/teacher coverage pressure. M124 confirms the promoted profile:
 `score_fusion_sae_weight=1.0` reaches fusion Recall@100 `0.4261`, NDCG@10
-`0.3691`, MAP@100 `0.2363`, and about `39.95k` postings/query. The alternate
-top-rank profile, `score_fusion_sae_weight=0.75`, reaches MRR@10 `0.5007` and
-NDCG@10 `0.3692`. This is the current SOTA candidate family for the
-DiffSAE-aligned route. The active next step is a narrow teacher-neighborhood
-coverage push under the M123 cost ceiling, not broad loss or fusion sweeps.
+`0.3691`, MAP@100 `0.2363`, and about `39.95k` postings/query. M125 then
+validates explicit dense teacher-neighborhood coverage as the next useful
+objective. Its promoted `score_fusion_sae_weight=1.0` profile reaches
+Recall@100 `0.4269`, MRR@10 `0.5035`, NDCG@10 `0.3729`, MAP@100 `0.2388`,
+and about `36.74k` postings/query. This is the current SOTA candidate family
+for the DiffSAE-aligned route. The active next step is a narrow broader
+teacher-neighborhood coverage push under the M125 cost ceiling, not broad loss
+or fusion sweeps.
 
 Allowed now:
 

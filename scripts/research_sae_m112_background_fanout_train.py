@@ -101,6 +101,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--loss-single-ce', type=float, default=0.2)
     parser.add_argument('--loss-multi-ce', type=float, default=0.7)
     parser.add_argument('--loss-teacher-kl', type=float, default=0.2)
+    parser.add_argument('--loss-teacher-coverage', type=float, default=0.0)
+    parser.add_argument('--teacher-coverage-k', type=int, default=20)
     parser.add_argument('--loss-reconstruction', type=float, default=0.02)
     parser.add_argument('--loss-k-budget', type=float, default=0.001)
     parser.add_argument('--loss-background-margin', type=float, default=0.5)
@@ -420,6 +422,8 @@ def training_step(
     loss_background_score: float,
     loss_background_overlap: float,
     loss_activation_l1: float,
+    loss_teacher_coverage: float,
+    teacher_coverage_k: int,
     background_score_threshold: float,
 ) -> dict[str, torch.Tensor]:
     query_target = query_emb.unsqueeze(0) if query_emb.ndim == 1 else query_emb
@@ -474,6 +478,29 @@ def training_step(
         )
         total = total + weights.teacher_kl * loss
         logs['loss_teacher_kl'] = loss.detach()
+
+    if loss_teacher_coverage:
+        candidate_scores = teacher_scores[:, :candidate_k]
+        coverage_k = min(max(1, teacher_coverage_k), candidate_k)
+        teacher_indices = candidate_scores.topk(
+            coverage_k,
+            dim=-1,
+        ).indices
+        teacher_targets = torch.zeros_like(out.scores)
+        teacher_targets.scatter_(1, teacher_indices, 1.0)
+        # Dense-neighborhood coverage protects semantic near misses that may
+        # not be qrel positives but are important for Recall@100. It is kept
+        # separate from teacher KL: KL shapes scores, while this term requires
+        # the sparse retriever to actually place teacher-neighborhood documents
+        # into its differentiable retrieval frontier.
+        loss = topk_recall_loss(out.retrieval_mask, teacher_targets)
+        total = total + loss_teacher_coverage * loss
+        coverage_mass = (out.retrieval_mask * teacher_targets).sum(dim=-1)
+        retrieval_mass = out.retrieval_mask.sum(dim=-1).clamp_min(1.0e-8)
+        logs['loss_teacher_coverage'] = loss.detach()
+        logs['teacher_coverage_hit_probability'] = (
+            coverage_mass / retrieval_mass
+        ).detach().mean()
 
     if weights.reconstruction:
         query_recon = retriever.query_sae.reconstruct(out.query.z)
@@ -762,6 +789,8 @@ def main() -> int:
             ),
             loss_background_overlap=args.loss_background_overlap,
             loss_activation_l1=args.loss_activation_l1,
+            loss_teacher_coverage=args.loss_teacher_coverage,
+            teacher_coverage_k=args.teacher_coverage_k,
             background_score_threshold=args.background_score_threshold,
         )
         last_logs = {

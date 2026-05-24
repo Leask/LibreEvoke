@@ -2,6 +2,16 @@
 
 Date: 2026-05-23
 
+Superseded by:
+
+```text
+sae-m125-teacher-coverage-results-report.md
+```
+
+M123-M124 promote recall recovery under the overlap-constrained objective.
+M125 adds explicit dense teacher-neighborhood coverage and promotes the current
+SOTA profile.
+
 ## Decision
 
 M123-M124 promote the current best DiffSAE-aligned full-corpus checkpoint.
