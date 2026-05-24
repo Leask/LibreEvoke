@@ -105,6 +105,13 @@ as a new semantic teacher/backbone beside Snowflake and Stella. The M130
 promotion gate is no longer "improve BM25+SAE slightly"; it is to beat
 BM25+dense on the same full-corpus index-contract evaluator while reporting
 candidate docs, BM25 postings, SAE postings, rerank terms, and latency.
+The first M130 baseline confirms PPLX is the strongest current teacher:
+restricted to the same `25,863`-document M128 docset, PPLX dense reaches
+Recall@100 `0.4600`, MRR@10 `0.5157`, NDCG@10 `0.4003`, and MAP@100
+`0.2712`, versus M128 BM25+SAE at Recall@100 `0.4261`, MRR@10 `0.5077`,
+NDCG@10 `0.3755`, and MAP@100 `0.2401`. The active M130 training target is
+therefore PPLX-neighborhood coverage plus BM25-aware score calibration, not a
+new scalar fusion sweep.
 
 Allowed now:
 

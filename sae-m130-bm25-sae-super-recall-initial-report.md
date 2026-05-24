@@ -126,3 +126,85 @@ Document embedding is running in tmux session `m130_pplx_docs`; once complete,
 the PPLX corpus will be built with
 `research_sae_m130_build_embedding_corpus.py` and evaluated with
 `research_sae_m110_full_corpus_index_eval.py --skip-sae`.
+
+## PPLX Baseline Results
+
+PPLX document materialization completed on `homeai` GPU1:
+
+```text
+/home/huoju/leask/runs/m130-pplx-embeddings/documents.pplx.jsonl
+/home/huoju/leask/runs/m130-pplx-embeddings/queries.pplx.jsonl
+```
+
+The full PPLX corpus has all `30,059` documents and `886` queries:
+
+```text
+/home/huoju/leask/runs/m130-pplx-corpus/
+/home/huoju/leask/runs/m130-pplx-dense-baseline/
+```
+
+Full-coverage PPLX baseline:
+
+| Row | Recall@100 | MRR@10 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| BM25 | 0.4075 | 0.4483 | 0.3452 | 0.2340 |
+| PPLX dense | 0.4967 | 0.5357 | 0.4331 | 0.3128 |
+| BM25+PPLX dense score fusion | 0.4913 | 0.5235 | 0.4181 | 0.2982 |
+
+This row is useful for the target full-corpus direction, but it is not directly
+comparable with M128 because the old Snowflake/SAE artifact only has embeddings
+for `25,863` documents. For apples-to-apples comparison, M130 also builds a
+restricted PPLX corpus with exactly the Snowflake docset:
+
+```text
+/home/huoju/leask/runs/m130-pplx-corpus-snowflake-docset/
+/home/huoju/leask/runs/m130-pplx-dense-baseline-snowflake-docset/
+```
+
+Restricted PPLX baseline, same `25,863` documents and `823` queries as M128:
+
+| Row | Recall@100 | MRR@10 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| Snowflake dense | 0.4388 | 0.5044 | 0.3844 | 0.2584 |
+| BM25+Snowflake dense score fusion | 0.4412 | 0.4960 | 0.3796 | 0.2537 |
+| M128 BM25+SAE score fusion | 0.4261 | 0.5077 | 0.3755 | 0.2401 |
+| PPLX dense | 0.4600 | 0.5157 | 0.4003 | 0.2712 |
+| BM25+PPLX dense score fusion | 0.4547 | 0.5062 | 0.3872 | 0.2583 |
+
+PPLX is therefore the strongest teacher/control so far under the same docset.
+It raises the dense-only teacher by about `+0.0211` Recall@100, `+0.0159`
+NDCG@10, and `+0.0128` MAP@100 versus Snowflake dense. Against M128 BM25+SAE,
+restricted PPLX dense is higher by about `+0.0338` Recall@100, `+0.0080`
+MRR@10, `+0.0248` NDCG@10, and `+0.0311` MAP@100.
+
+## PPLX-vs-M128 Cross Taxonomy
+
+Cross-taxonomy output:
+
+```text
+/home/huoju/leask/runs/m130-pplx-dense-baseline-snowflake-docset/m130_pplx_vs_m128_cross_taxonomy.json
+```
+
+| Category | Count |
+| --- | ---: |
+| covered_by_candidate_bm25_sae | 5,732 |
+| candidate_hit_score_low | 1,532 |
+| teacher_dense_and_fusion_candidate_missed | 1,362 |
+| teacher_dense_candidate_missed | 616 |
+| not_retrieved_by_teacher_or_candidate | 14,164 |
+
+Relevant hit counts:
+
+| Surface | Relevant Hits @100 |
+| --- | ---: |
+| PPLX dense | 6,788 |
+| BM25+PPLX dense | 6,664 |
+| M128 BM25+SAE | 5,732 |
+
+This is stronger evidence than the Snowflake-only taxonomy. M130 should train
+against PPLX neighborhoods first, but the loss must be BM25-aware: `1,362`
+PPLX-backed relevant docs are found by both PPLX dense and BM25+PPLX dense but
+are absent from the current BM25+SAE candidate surface, while `1,532` relevant
+docs are candidates and need ranking calibration. The next model step should
+not be another scalar fusion sweep; it should explicitly optimize dense-hit
+coverage, candidate-surface inclusion, and BM25/SAE score calibration together.
