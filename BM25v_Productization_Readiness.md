@@ -140,6 +140,21 @@ python3 scripts/test_bm25v_postgres_index_relation.py \
   --admin-dsn 'dbname=postgres user=leask'
 ```
 
+Medium rebuild validation:
+
+```bash
+python3 scripts/test_bm25v_table_builder.py \
+  --admin-dsn 'dbname=postgres user=leask' \
+  --database psql_bm25s_bm25v_table_builder_medium \
+  --docs 512 \
+  --top-k 20 \
+  --rebuild-check
+```
+
+This publishes a 512-row synthetic generation, validates weighted query rows
+through `ctid`, updates one heap row, reruns the builder, and confirms the next
+visible generation returns the refreshed heap `ctid` map.
+
 ## Remaining Productization Work
 
 The next phase should implement only the minimal experimental user surface:

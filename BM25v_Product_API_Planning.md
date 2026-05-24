@@ -63,9 +63,14 @@ DEFAULT FOR TYPE bytea USING bm25v AS
     OPERATOR 1 = (bytea, bytea);
 ```
 
-That shape is intentionally narrow and diagnostic. It lets tests publish a
-canonical BM25v segment into index-relation pages, but it does not let a normal
-user declare text/vector fields directly.
+That shape is intentionally narrow. In the experimental V0 product surface, the
+`USING bm25v(segment)` index is a PostgreSQL-owned generation storage relation,
+not an AM-native heap-table build path over the user table. The repository
+builder reads heap fields, produces generation-owned `BM25VP1` / `BM25VR2` /
+`BM25VI1` sections, publishes the segment into that storage index, and the
+query wrapper joins back to the source heap through captured `ctid`. A future
+native `ambuild` path can hide this bridge behind normal DDL, but V0 should not
+pretend that the storage relation is already that final API.
 
 ## Public Contract V0
 
@@ -151,8 +156,9 @@ The first user-facing surface should contain:
 
 | Surface | Status |
 | --- | --- |
-| `CREATE INDEX ... USING bm25v (...)` | Target DDL shape, not implemented yet. |
-| `scripts/bm25v_build_index_from_table.py` | Internal V0 table-to-generation builder. |
+| `CREATE INDEX ... USING bm25v(segment)` | Experimental generation-storage relation used by the V0 builder. |
+| `CREATE INDEX ... USING bm25v (...)` over user fields | Target DDL shape, not implemented yet. |
+| `scripts/bm25v_build_index_from_table.py` | Experimental V0 table-to-generation builder. |
 | `psql_bm25s_bm25v_query(...)` | Product-shaped rowset wrapper over Source-Union V0. |
 | `psql_bm25s_bm25v_explain(...)` | Product-shaped JSON explain wrapper. |
 

@@ -122,6 +122,12 @@ Current implementation:
 - The builder now validates field overlap, duplicate text fields, vector
   dimension/PQ compatibility, non-finite vectors, document id uniqueness, and
   heap TID parseability before publish.
+- Repeated script-driven rebuilds now select the next visible generation id by
+  inspecting the target storage index, unless an explicit `--generation-id` is
+  supplied.
+- The build summary now includes `publish_inspect`, so the workflow can verify
+  the active/visible generation, record count, dimensions, segment bytes, and
+  payload page count immediately after publish.
 - This deliberately does not claim to be final AM-native `ambuild`; it is the
   smallest safe productization bridge between q100/q300 research artifacts and
   real table-sourced index generations.
@@ -129,6 +135,9 @@ Current implementation:
   generation through the helper, joins `psql_bm25s_bm25v_query(...)` results
   back to the table by `ctid`, and verifies top-k rows, component scores, heap
   TID mapping, and explain telemetry.
+- The same integration test can run a 512-row synthetic fixture and publish a
+  second generation after a heap update, validating rebuild visibility and
+  refreshed `ctid` mapping.
 
 Tasks:
 
@@ -159,6 +168,8 @@ Acceptance:
 - Small local table can build and publish a BM25v generation.
 - Product-shaped query rows can join back to the source heap table by captured
   `ctid`.
+- Rebuild publishes a new visible immutable generation and updates the captured
+  heap `ctid` map.
 - Crash-before-publish and crash-after-publish smokes pass.
 - Existing BM25 indexes are unaffected.
 
@@ -437,7 +448,9 @@ Status: V0 immutable-generation storage safety smoke is validated locally.
 The current tests cover publish rollback visibility, scan-start generation
 pinning, old-reader cleanup guards, post-reader compaction, crash before a
 publish commit, crash after a publish commit, and compaction survival after
-restart.
+restart. The compaction smoke now commits unrelated observer snapshots before
+the post-reader cleanup check, so only the intended pinned reader can block
+generation reclamation.
 
 Tasks:
 

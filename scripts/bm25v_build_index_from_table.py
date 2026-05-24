@@ -18,6 +18,7 @@ import math
 import re
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -74,6 +75,12 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_SEGMENT_BLOCK_SIZE,
     )
     parser.add_argument('--seed', type=int, default=DEFAULT_SEED)
+    parser.add_argument(
+        '--generation-id',
+        type=int,
+        default=0,
+        help='Generation id to write. Default picks the next visible id.',
+    )
     parser.add_argument('--pq-subvectors', type=int, default=DEFAULT_PQ_SUBVECTORS)
     parser.add_argument('--pq-centroids', type=int, default=DEFAULT_PQ_CENTROIDS)
     parser.add_argument('--pq-iterations', type=int, default=DEFAULT_PQ_ITERATIONS)
@@ -89,6 +96,11 @@ def parse_args() -> argparse.Namespace:
         '--no-create-storage',
         action='store_true',
         help='Require the storage table and bm25v index to exist already.',
+    )
+    parser.add_argument(
+        '--no-create-extension',
+        action='store_true',
+        help='Require the psql_bm25s extension to exist already.',
     )
     parser.add_argument(
         '--no-publish',
@@ -170,6 +182,8 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError('--pq-iterations must be positive')
     if args.shard_iterations <= 0:
         raise ValueError('--shard-iterations must be positive')
+    if args.generation_id < 0:
+        raise ValueError('--generation-id must be non-negative')
     parse_qualified_name(args.source_table)
     index_parts = parse_qualified_name(args.index_name)
     storage_parts = parse_qualified_name(args.storage_table)
@@ -206,6 +220,40 @@ def validate_dimensions(
             'experimental V0 builder: '
             f'{args.pq_centroids} > {len(documents)}'
         )
+
+
+def resolve_generation_id(args: argparse.Namespace) -> int:
+    if args.generation_id > 0:
+        return args.generation_id
+    if args.no_publish:
+        return 2
+    try:
+        import psycopg
+    except ImportError as exc:
+        raise RuntimeError('bm25v table builder requires psycopg') from exc
+
+    with psycopg.connect(args.dsn) as conn:
+        with conn.cursor() as cur:
+            if not args.no_create_extension:
+                cur.execute('CREATE EXTENSION IF NOT EXISTS psql_bm25s')
+            cur.execute('SELECT to_regclass(%s)', (args.index_name,))
+            if cur.fetchone()[0] is None:
+                conn.commit()
+                return 2
+            cur.execute(
+                """
+                SELECT
+                    active_generation_id,
+                    visible_generation_id,
+                    newest_generation_id
+                FROM psql_bm25s_bm25v_index_inspect(%s::regclass)
+                """,
+                (args.index_name,),
+            )
+            row = cur.fetchone()
+            current = max(int(value or 0) for value in row)
+        conn.commit()
+    return max(current + 1, 2)
 
 
 def read_source_documents(
@@ -350,6 +398,8 @@ def build_segment(
     started = time.perf_counter()
     ordered_documents = pgseg.partition_documents(documents, build_args)
     generation = pgseg.build_compacted_generation(ordered_documents, build_args)
+    if args.generation_id > 0:
+        generation = replace(generation, generation_id=args.generation_id)
     shard_forest = pgseg.optional_shard_forest_metadata(
         generation,
         build_args,
@@ -377,10 +427,11 @@ def build_segment(
 def ensure_storage_and_publish(
     args: argparse.Namespace,
     segment_bytes: bytes,
-) -> str:
+) -> dict[str, Any]:
     try:
         import psycopg
         from psycopg import sql
+        from psycopg.rows import dict_row
     except ImportError as exc:
         raise RuntimeError('bm25v table builder requires psycopg') from exc
 
@@ -388,8 +439,10 @@ def ensure_storage_and_publish(
     index_name_parts = parse_qualified_name(args.index_name)
     create_index_name = sql.Identifier(index_name_parts[-1])
 
-    with psycopg.connect(args.dsn) as conn:
+    with psycopg.connect(args.dsn, row_factory=dict_row) as conn:
         with conn.cursor() as cur:
+            if not args.no_create_extension:
+                cur.execute('CREATE EXTENSION IF NOT EXISTS psql_bm25s')
             if not args.no_create_storage:
                 cur.execute(
                     sql.SQL(
@@ -406,14 +459,34 @@ def ensure_storage_and_publish(
                 'SELECT psql_bm25s_bm25v_index_publish(%s::regclass, %s)',
                 (args.index_name, segment_bytes),
             )
-            message = str(cur.fetchone()[0])
+            message = str(cur.fetchone()['psql_bm25s_bm25v_index_publish'])
+            cur.execute(
+                """
+                SELECT
+                    has_visible_generation,
+                    active_generation_id,
+                    visible_generation_id,
+                    base_records,
+                    dimensions,
+                    segment_total_bytes,
+                    payload_page_count,
+                    pages
+                FROM psql_bm25s_bm25v_index_inspect(%s::regclass)
+                """,
+                (args.index_name,),
+            )
+            inspect_row = dict(cur.fetchone())
         conn.commit()
-    return message
+    return {
+        'message': message,
+        'inspect': inspect_row,
+    }
 
 
 def main() -> int:
     args = parse_args()
     validate_args(args)
+    args.generation_id = resolve_generation_id(args)
 
     documents, dimensions, ctid_by_doc_id = read_source_documents(args)
     validate_dimensions(documents, dimensions, args)
@@ -429,9 +502,9 @@ def main() -> int:
             segment_path,
         )
         segment_bytes = segment_path.read_bytes()
-        publish_message = None
+        publish = None
         if not args.no_publish:
-            publish_message = ensure_storage_and_publish(args, segment_bytes)
+            publish = ensure_storage_and_publish(args, segment_bytes)
 
     summary = {
         'source_table': args.source_table,
@@ -444,9 +517,11 @@ def main() -> int:
         'metric': args.metric,
         'dimensions': dimensions,
         'documents': len(documents),
+        'generation_id': args.generation_id,
         'heap_tid_map_records': len(ctid_by_doc_id),
         'published': not args.no_publish,
-        'publish_message': publish_message,
+        'publish_message': publish['message'] if publish else None,
+        'publish_inspect': publish['inspect'] if publish else None,
         **build_summary,
     }
     payload = json.dumps(summary, indent=2, sort_keys=True)

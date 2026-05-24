@@ -59,8 +59,14 @@ python3 scripts/bm25v_build_index_from_table.py \
 ```
 
 The helper creates the storage table and `USING bm25v(segment)` index if they
-do not already exist, builds an immutable Source-Union V0 segment, and publishes
-that generation into the index relation.
+do not already exist, creates the `psql_bm25s` extension when needed, builds an
+immutable Source-Union V0 segment, and publishes that generation into the index
+relation.
+
+In V0, `CREATE INDEX ... USING bm25v` is a storage relation for immutable BM25v
+generations. It is not yet an AM-native heap-table build path over
+`public.documents`. The source table is read by the build script, and
+application queries join back to the source heap through the captured `ctid`.
 
 The vector field may be returned by PostgreSQL as a numeric array or as a
 comma-separated bracketed value such as `pgvector` text output. The build helper
@@ -70,6 +76,8 @@ The helper performs early validation before publishing:
 
 - vector dimensions must be fixed and divisible by `--pq-subvectors`;
 - `--pq-centroids` must not exceed the source row count;
+- repeated builds pick the next visible generation id unless
+  `--generation-id` is explicitly supplied;
 - text fields must be unique and cannot overlap the vector or document-id
   field;
 - vectors must be non-empty and finite;
@@ -195,8 +203,10 @@ Useful operational helpers:
 | `psql_bm25s_bm25v_index_layout_inspect(index_name)` | Inspect visible generation layout metadata. |
 | `psql_bm25s_bm25v_index_compact(index_name)` | Rewrite the visible generation into a compact relfilenode and reclaim unreachable pages at commit. |
 
-Rebuild by rerunning `scripts/bm25v_build_index_from_table.py` and publishing a
-new immutable generation.
+Rebuild by rerunning `scripts/bm25v_build_index_from_table.py`. The helper
+publishes a new immutable generation and records `publish_inspect` in the JSON
+summary so callers can verify `visible_generation_id`, dimensions, base record
+count, and payload pages after the commit.
 
 ## Not Public API
 

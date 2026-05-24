@@ -1596,6 +1596,7 @@ def run_index_relation_check(
 
         with observer.cursor() as cur:
             assert_index_generation(cur, query, k, 2)
+        observer.commit()
 
         with writer.cursor() as cur:
             cur.execute(
