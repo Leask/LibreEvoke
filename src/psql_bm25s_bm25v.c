@@ -1,6 +1,7 @@
 #include "postgres.h"
 
 #include <errno.h>
+#include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <string.h>
@@ -103,6 +104,11 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_overlay);
 #define PSQL_BM25S_BM25V_LEXICAL_ROW_VERSION UINT32_C(2)
 #define PSQL_BM25S_BM25V_LEXICAL_ROW_DENSE_MAX_BYTES \
     UINT64_C(67108864)
+#define PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_MAGIC "BM25RW1"
+#define PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_HEADER_BYTES UINT32_C(112)
+#define PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_LABEL_BYTES UINT32_C(32)
+#define PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_REF_BYTES UINT32_C(8)
+#define PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_VERSION UINT32_C(1)
 #define PSQL_BM25S_BM25V_VECTOR_DENSE_MAX_CODE_BYTES \
     UINT64_C(67108864)
 #define PSQL_BM25S_BM25V_VECTOR_DENSE_MIN_RECORDS UINT64_C(8192)
@@ -160,6 +166,11 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_overlay);
 #define PSQL_BM25S_BM25V_FULL_VECTOR_VERSION UINT32_C(1)
 #define PSQL_BM25S_BM25V_FULL_VECTOR_DTYPE_FLOAT32 UINT32_C(4)
 #define PSQL_BM25S_BM25V_FULL_VECTOR_METRIC_L2 UINT32_C(1)
+#define PSQL_BM25S_BM25V_HEAP_TID_MAP_MAGIC "BM25VI1"
+#define PSQL_BM25S_BM25V_HEAP_TID_MAP_HEADER_BYTES UINT32_C(72)
+#define PSQL_BM25S_BM25V_HEAP_TID_MAP_RECORD_BYTES UINT32_C(8)
+#define PSQL_BM25S_BM25V_HEAP_TID_MAP_VERSION UINT32_C(1)
+#define PSQL_BM25S_BM25V_HEAP_TID_MAP_RECORD_VALID UINT32_C(1)
 #define PSQL_BM25S_BM25V_SOURCE_UNION_VECTOR_SHORTLIST_MIN_ROWS \
     UINT64_C(1024)
 #define PSQL_BM25S_BM25V_SOURCE_UNION_VECTOR_SHORTLIST_MAX_ROWS \
@@ -474,7 +485,12 @@ typedef struct psql_bm25s_bm25v_index_explain_state
 typedef struct psql_bm25s_bm25v_fused_candidate
 {
     uint64_t doc_id;
+    uint64_t row;
     float score;
+    float bm25_score;
+    float vector_score;
+    bool has_ctid;
+    ItemPointerData ctid;
 } psql_bm25s_bm25v_fused_candidate;
 
 typedef struct psql_bm25s_bm25v_fused_result
@@ -682,6 +698,14 @@ typedef struct psql_bm25s_bm25v_source_union_result
     uint64_t score_source_lexical_decode_posting_lists;
     uint64_t score_source_lexical_decode_postings;
     uint64_t score_source_lexical_decode_payload_bytes;
+    uint64_t score_source_lexical_block_upper_enabled;
+    uint64_t score_source_lexical_block_upper_block_rows;
+    uint64_t score_source_lexical_block_upper_block_count;
+    uint64_t score_source_lexical_block_upper_matched_labels;
+    uint64_t score_source_lexical_block_upper_refs;
+    uint64_t score_source_lexical_block_upper_distinct_blocks;
+    uint64_t score_source_lexical_block_upper_source_order_checked_rows;
+    uint64_t score_source_lexical_block_upper_source_order_pruned_rows;
     uint64_t score_source_payload_cache_hits;
     uint64_t score_source_payload_cache_misses;
     double bm25_bound_vector_upper_prefetch_ms;
@@ -769,6 +793,17 @@ typedef struct psql_bm25s_bm25v_score_source
     uint64_t lexical_row_labels_bytes;
     uint64_t lexical_row_postings_global_offset;
     uint64_t lexical_row_postings_global_end;
+    uint8_t *lexical_row_block_metadata;
+    uint64_t lexical_row_block_metadata_bytes;
+    uint64_t lexical_row_block_rows;
+    uint64_t lexical_row_block_count;
+    uint64_t lexical_row_block_label_count;
+    uint64_t lexical_row_block_labels_offset;
+    uint64_t lexical_row_block_labels_bytes;
+    uint64_t lexical_row_block_refs_offset;
+    uint64_t lexical_row_block_ref_count;
+    float *lexical_row_block_upper_raw;
+    bool has_lexical_row_block_upper;
     psql_bm25s_bm25v_lexical_row_query_posting *lexical_row_queries;
     int lexical_row_query_count;
     float *lexical_row_dense_scores;
@@ -802,6 +837,11 @@ typedef struct psql_bm25s_bm25v_score_source
     uint64_t lexical_decode_posting_lists;
     uint64_t lexical_decode_postings;
     uint64_t lexical_decode_payload_bytes;
+    uint64_t lexical_block_upper_matched_labels;
+    uint64_t lexical_block_upper_refs;
+    uint64_t lexical_block_upper_distinct_blocks;
+    uint64_t lexical_block_upper_source_order_checked_rows;
+    uint64_t lexical_block_upper_source_order_pruned_rows;
     uint64_t payload_cache_hits;
     uint64_t payload_cache_misses;
     bool collect_decode_telemetry;
@@ -1046,6 +1086,7 @@ typedef struct psql_bm25s_bm25v_score_heap_item
 {
     float score;
     uint64_t doc_id;
+    uint64_t row;
 } psql_bm25s_bm25v_score_heap_item;
 
 typedef struct psql_bm25s_bm25v_loaded_hivf
@@ -2426,6 +2467,303 @@ psql_bm25s_bm25v_validate_lexical_row_metadata(
     *posting_count_out = posting_count;
 }
 
+static void
+psql_bm25s_bm25v_validate_lexical_row_block_metadata(
+    const uint8_t *data,
+    uint64_t offset,
+    uint64_t bytes,
+    uint64_t base_records,
+    uint64_t *label_count_out,
+    uint64_t *block_ref_count_out,
+    uint64_t *block_rows_out,
+    uint64_t *block_count_out,
+    uint64_t *labels_offset_out,
+    uint64_t *labels_bytes_out,
+    uint64_t *block_refs_offset_out
+)
+{
+    uint64_t block_rows;
+    uint64_t label_count;
+    uint64_t block_ref_count;
+    uint64_t label_records_offset;
+    uint64_t labels_offset;
+    uint64_t labels_bytes;
+    uint64_t block_refs_offset;
+    uint64_t total_bytes;
+    uint64_t label_records_bytes;
+    uint64_t block_ref_bytes;
+    uint64_t expected_labels_offset;
+    uint64_t expected_block_refs_offset;
+    uint64_t expected_total_bytes;
+    uint64_t block_count;
+    uint64_t expected_ref_offset = 0;
+    uint64_t previous_label_offset = 0;
+    uint64_t previous_label_bytes = 0;
+    bool have_previous_label = false;
+
+    if (!psql_bm25s_bm25v_range_valid(
+            bytes,
+            0,
+            PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_HEADER_BYTES))
+    {
+        ereport(ERROR, (errmsg("BM25v lexical row block header is too small")));
+    }
+    if (memcmp(data + offset, PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_MAGIC, 8) != 0)
+    {
+        ereport(
+            ERROR,
+            (errmsg("invalid BM25v lexical row block metadata magic"))
+        );
+    }
+    if (
+        psql_bm25s_bm25v_read_u32_le(data + offset + 8) !=
+            PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_VERSION ||
+        psql_bm25s_bm25v_read_u32_le(data + offset + 12) !=
+            PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_HEADER_BYTES ||
+        psql_bm25s_bm25v_read_u32_le(data + offset + 16) !=
+            PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_LABEL_BYTES ||
+        psql_bm25s_bm25v_read_u32_le(data + offset + 20) !=
+            PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_REF_BYTES)
+    {
+        ereport(
+            ERROR,
+            (errmsg("unsupported BM25v lexical row block version/header"))
+        );
+    }
+
+    block_rows = psql_bm25s_bm25v_read_u64_le(data + offset + 24);
+    label_count = psql_bm25s_bm25v_read_u64_le(data + offset + 32);
+    block_ref_count = psql_bm25s_bm25v_read_u64_le(data + offset + 40);
+    label_records_offset = psql_bm25s_bm25v_read_u64_le(data + offset + 48);
+    labels_offset = psql_bm25s_bm25v_read_u64_le(data + offset + 56);
+    labels_bytes = psql_bm25s_bm25v_read_u64_le(data + offset + 64);
+    block_refs_offset = psql_bm25s_bm25v_read_u64_le(data + offset + 72);
+    total_bytes = psql_bm25s_bm25v_read_u64_le(data + offset + 80);
+
+    if (total_bytes != bytes)
+    {
+        ereport(ERROR, (errmsg("BM25v lexical row block size mismatch")));
+    }
+    if (block_rows == 0)
+    {
+        ereport(ERROR, (errmsg("BM25v lexical row block_rows is invalid")));
+    }
+    block_count = base_records == 0 ? 0 : ((base_records - 1) / block_rows) + 1;
+    if (!psql_bm25s_bm25v_mul_u64(
+            label_count,
+            PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_LABEL_BYTES,
+            &label_records_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_HEADER_BYTES,
+            label_records_bytes,
+            &expected_labels_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            expected_labels_offset,
+            labels_bytes,
+            &expected_block_refs_offset) ||
+        !psql_bm25s_bm25v_mul_u64(
+            block_ref_count,
+            PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_REF_BYTES,
+            &block_ref_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            expected_block_refs_offset,
+            block_ref_bytes,
+            &expected_total_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v lexical row block layout overflows")));
+    }
+    if (label_records_offset !=
+            PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_HEADER_BYTES ||
+        labels_offset != expected_labels_offset ||
+        block_refs_offset != expected_block_refs_offset ||
+        total_bytes != expected_total_bytes)
+    {
+        ereport(
+            ERROR,
+            (errmsg("BM25v lexical row block offsets are not canonical"))
+        );
+    }
+    if (!psql_bm25s_bm25v_range_valid(
+            bytes,
+            label_records_offset,
+            label_records_bytes) ||
+        !psql_bm25s_bm25v_range_valid(bytes, labels_offset, labels_bytes) ||
+        !psql_bm25s_bm25v_range_valid(
+            bytes,
+            block_refs_offset,
+            block_ref_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25v lexical row block range is invalid")));
+    }
+
+    for (uint64_t index = 0; index < label_count; index++)
+    {
+        uint64_t record_offset = offset + label_records_offset +
+            index * PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_LABEL_BYTES;
+        uint64_t label_offset = psql_bm25s_bm25v_read_u64_le(
+            data + record_offset
+        );
+        uint64_t label_bytes_for_term = psql_bm25s_bm25v_read_u64_le(
+            data + record_offset + 8
+        );
+        uint64_t block_ref_offset = psql_bm25s_bm25v_read_u64_le(
+            data + record_offset + 16
+        );
+        uint64_t block_ref_count_for_term = psql_bm25s_bm25v_read_u64_le(
+            data + record_offset + 24
+        );
+        uint64_t block_ref_bytes_for_term;
+        uint32_t previous_block_id = 0;
+        bool have_previous_block = false;
+
+        if (!psql_bm25s_bm25v_range_valid(
+                labels_bytes,
+                label_offset,
+                label_bytes_for_term) ||
+            block_ref_offset != expected_ref_offset)
+        {
+            ereport(
+                ERROR,
+                (errmsg("BM25v lexical row block label record is invalid"))
+            );
+        }
+        if (label_bytes_for_term > (uint64_t) SIZE_MAX)
+        {
+            ereport(ERROR, (errmsg("BM25v lexical row block label is too large")));
+        }
+        if (have_previous_label)
+        {
+            size_t previous_size = (size_t) previous_label_bytes;
+            size_t label_size = (size_t) label_bytes_for_term;
+            size_t common = Min(previous_size, label_size);
+            int cmp = memcmp(
+                data + offset + labels_offset + previous_label_offset,
+                data + offset + labels_offset + label_offset,
+                common
+            );
+
+            if (cmp > 0 || (cmp == 0 && previous_size >= label_size))
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("BM25v lexical row block labels are not sorted"))
+                );
+            }
+        }
+        previous_label_offset = label_offset;
+        previous_label_bytes = label_bytes_for_term;
+        have_previous_label = true;
+
+        if (!psql_bm25s_bm25v_mul_u64(
+                block_ref_count_for_term,
+                PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_REF_BYTES,
+                &block_ref_bytes_for_term) ||
+            !psql_bm25s_bm25v_range_valid(
+                block_ref_bytes,
+                block_ref_offset,
+                block_ref_bytes_for_term))
+        {
+            ereport(
+                ERROR,
+                (errmsg("BM25v lexical row block ref range is invalid"))
+            );
+        }
+        for (uint64_t ref_index = 0;
+             ref_index < block_ref_count_for_term;
+             ref_index++)
+        {
+            uint64_t ref_offset = offset + block_refs_offset +
+                block_ref_offset +
+                ref_index * PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_REF_BYTES;
+            uint32_t block_id = psql_bm25s_bm25v_read_u32_le(
+                data + ref_offset
+            );
+            float upper = psql_bm25s_bm25v_read_f32_le(data + ref_offset + 4);
+
+            if (block_id >= block_count ||
+                (have_previous_block && block_id <= previous_block_id))
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("BM25v lexical row block id is invalid"))
+                );
+            }
+            if (!isfinite(upper) || upper < 0.0f)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("BM25v lexical row block upper is invalid"))
+                );
+            }
+            previous_block_id = block_id;
+            have_previous_block = true;
+        }
+        if (!psql_bm25s_bm25v_add_u64(
+                expected_ref_offset,
+                block_ref_bytes_for_term,
+                &expected_ref_offset) ||
+            expected_ref_offset > block_ref_bytes)
+        {
+            ereport(ERROR, (errmsg("BM25v lexical row block refs overflow")));
+        }
+    }
+    if (expected_ref_offset != block_ref_bytes)
+    {
+        ereport(ERROR, (errmsg("BM25v lexical row block refs are incomplete")));
+    }
+
+    *label_count_out = label_count;
+    *block_ref_count_out = block_ref_count;
+    *block_rows_out = block_rows;
+    *block_count_out = block_count;
+    *labels_offset_out = labels_offset;
+    *labels_bytes_out = labels_bytes;
+    *block_refs_offset_out = block_refs_offset;
+}
+
+static uint8_t *
+psql_bm25s_bm25v_read_lexical_row_block_directory(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    uint64_t section_global_offset,
+    uint64_t section_bytes,
+    uint64_t base_records,
+    uint64_t *metadata_bytes_out,
+    uint64_t *label_count_out,
+    uint64_t *block_ref_count_out,
+    uint64_t *block_rows_out,
+    uint64_t *block_count_out,
+    uint64_t *labels_offset_out,
+    uint64_t *labels_bytes_out,
+    uint64_t *block_refs_offset_out
+)
+{
+    uint8_t *metadata;
+
+    metadata = psql_bm25s_bm25v_read_index_range_alloc(
+        indexRelation,
+        directory,
+        section_global_offset,
+        section_bytes,
+        "BM25v lexical row block metadata"
+    );
+    psql_bm25s_bm25v_validate_lexical_row_block_metadata(
+        metadata,
+        0,
+        section_bytes,
+        base_records,
+        label_count_out,
+        block_ref_count_out,
+        block_rows_out,
+        block_count_out,
+        labels_offset_out,
+        labels_bytes_out,
+        block_refs_offset_out
+    );
+    *metadata_bytes_out = section_bytes;
+    return metadata;
+}
+
 static uint8_t *
 psql_bm25s_bm25v_read_lexical_row_directory(
     Relation indexRelation,
@@ -2646,6 +2984,7 @@ psql_bm25s_bm25v_validate_section_directory_metadata(
     bool have_lexical = false;
     bool have_score_table = false;
     bool have_lexical_row = false;
+    bool have_lexical_row_block = false;
 
     if (directory_offset > forest_bytes ||
         !psql_bm25s_bm25v_add_u64(
@@ -2790,6 +3129,92 @@ psql_bm25s_bm25v_validate_section_directory_metadata(
             (void) row_posting_count;
             have_lexical_row = true;
         }
+        else if (
+            memcmp(tag, PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_MAGIC, 8) == 0)
+        {
+            uint64_t block_label_count;
+            uint64_t block_ref_count;
+            uint64_t block_rows;
+            uint64_t block_count;
+            uint64_t block_labels_offset;
+            uint64_t block_labels_bytes;
+            uint64_t block_refs_offset;
+
+            psql_bm25s_bm25v_validate_lexical_row_block_metadata(
+                data,
+                forest_offset + section_offset,
+                section_bytes,
+                base_records,
+                &block_label_count,
+                &block_ref_count,
+                &block_rows,
+                &block_count,
+                &block_labels_offset,
+                &block_labels_bytes,
+                &block_refs_offset
+            );
+            (void) block_label_count;
+            (void) block_ref_count;
+            (void) block_rows;
+            (void) block_count;
+            (void) block_labels_offset;
+            (void) block_labels_bytes;
+            (void) block_refs_offset;
+            have_lexical_row_block = true;
+        }
+        else if (memcmp(tag, PSQL_BM25S_BM25V_HEAP_TID_MAP_MAGIC, 8) == 0)
+        {
+            uint64_t record_count;
+            uint64_t records_offset;
+            uint64_t total_bytes;
+            uint64_t expected_payload_bytes;
+            uint64_t expected_total_bytes;
+
+            if (section_bytes < PSQL_BM25S_BM25V_HEAP_TID_MAP_HEADER_BYTES)
+            {
+                ereport(ERROR, (errmsg("BM25VI1 heap TID map is too small")));
+            }
+            if (memcmp(
+                    data + forest_offset + section_offset,
+                    PSQL_BM25S_BM25V_HEAP_TID_MAP_MAGIC,
+                    8) != 0 ||
+                psql_bm25s_bm25v_read_u32_le(
+                    data + forest_offset + section_offset + 8
+                ) != PSQL_BM25S_BM25V_HEAP_TID_MAP_VERSION ||
+                psql_bm25s_bm25v_read_u32_le(
+                    data + forest_offset + section_offset + 12
+                ) != PSQL_BM25S_BM25V_HEAP_TID_MAP_HEADER_BYTES ||
+                psql_bm25s_bm25v_read_u32_le(
+                    data + forest_offset + section_offset + 16
+                ) != PSQL_BM25S_BM25V_HEAP_TID_MAP_RECORD_BYTES)
+            {
+                ereport(ERROR, (errmsg("unsupported BM25VI1 heap TID map")));
+            }
+            record_count = psql_bm25s_bm25v_read_u64_le(
+                data + forest_offset + section_offset + 24
+            );
+            records_offset = psql_bm25s_bm25v_read_u64_le(
+                data + forest_offset + section_offset + 32
+            );
+            total_bytes = psql_bm25s_bm25v_read_u64_le(
+                data + forest_offset + section_offset + 40
+            );
+            if (record_count != base_records ||
+                records_offset != PSQL_BM25S_BM25V_HEAP_TID_MAP_HEADER_BYTES ||
+                total_bytes != section_bytes ||
+                !psql_bm25s_bm25v_mul_u64(
+                    record_count,
+                    PSQL_BM25S_BM25V_HEAP_TID_MAP_RECORD_BYTES,
+                    &expected_payload_bytes) ||
+                !psql_bm25s_bm25v_add_u64(
+                    records_offset,
+                    expected_payload_bytes,
+                    &expected_total_bytes) ||
+                expected_total_bytes != total_bytes)
+            {
+                ereport(ERROR, (errmsg("invalid BM25VI1 heap TID map layout")));
+            }
+        }
         if (!psql_bm25s_bm25v_add_u64(
                 running_offset,
                 section_bytes,
@@ -2814,6 +3239,13 @@ psql_bm25s_bm25v_validate_section_directory_metadata(
     if (have_lexical_row && !have_lexical)
     {
         ereport(ERROR, (errmsg("BM25v lexical row requires lexical metadata")));
+    }
+    if (have_lexical_row_block && !have_lexical_row)
+    {
+        ereport(
+            ERROR,
+            (errmsg("BM25v lexical row block requires lexical row metadata"))
+        );
     }
 }
 
@@ -2904,6 +3336,64 @@ psql_bm25s_bm25v_lexical_upper_find_label(
             {
                 *record_index_out = mid;
             }
+            return true;
+        }
+        if (cmp < 0)
+        {
+            low = mid + 1;
+        }
+        else
+        {
+            high = mid;
+        }
+    }
+    return false;
+}
+
+static bool
+psql_bm25s_bm25v_lexical_row_block_find_label(
+    const uint8_t *metadata,
+    uint64_t label_count,
+    uint64_t labels_offset,
+    uint64_t labels_bytes,
+    const char *label,
+    uint64_t *block_ref_offset_out,
+    uint64_t *block_ref_count_out
+)
+{
+    uint64_t low = 0;
+    uint64_t high = label_count;
+    size_t label_len = strlen(label);
+
+    while (low < high)
+    {
+        uint64_t mid = low + ((high - low) / 2);
+        uint64_t record_offset =
+            PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_HEADER_BYTES +
+            mid * PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_LABEL_BYTES;
+        uint64_t label_offset = psql_bm25s_bm25v_read_u64_le(
+            metadata + record_offset
+        );
+        uint64_t label_bytes_for_term = psql_bm25s_bm25v_read_u64_le(
+            metadata + record_offset + 8
+        );
+        int cmp = psql_bm25s_bm25v_lexical_label_cmp(
+            metadata + labels_offset,
+            labels_bytes,
+            label_offset,
+            label_bytes_for_term,
+            label,
+            label_len
+        );
+
+        if (cmp == 0)
+        {
+            *block_ref_offset_out = psql_bm25s_bm25v_read_u64_le(
+                metadata + record_offset + 16
+            );
+            *block_ref_count_out = psql_bm25s_bm25v_read_u64_le(
+                metadata + record_offset + 24
+            );
             return true;
         }
         if (cmp < 0)
@@ -8396,6 +8886,128 @@ psql_bm25s_bm25v_locate_index_shard_forest_section(
 }
 
 static bool
+psql_bm25s_bm25v_locate_heap_tid_map_records(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    const psql_bm25s_bm25v_segment_view *segment,
+    uint64_t *records_global_offset_out
+)
+{
+    uint64_t section_global_offset;
+    uint64_t section_bytes;
+    uint64_t record_count;
+    uint64_t records_offset;
+    uint64_t total_bytes;
+    uint64_t expected_records_bytes;
+    uint64_t records_end;
+    uint8_t header[PSQL_BM25S_BM25V_HEAP_TID_MAP_HEADER_BYTES];
+
+    if (!psql_bm25s_bm25v_locate_index_shard_forest_section(
+            indexRelation,
+            directory,
+            segment,
+            PSQL_BM25S_BM25V_HEAP_TID_MAP_MAGIC,
+            &section_global_offset,
+            &section_bytes))
+    {
+        return false;
+    }
+    if (section_bytes < PSQL_BM25S_BM25V_HEAP_TID_MAP_HEADER_BYTES)
+    {
+        ereport(ERROR, (errmsg("BM25VI1 heap TID map is too small")));
+    }
+    psql_bm25s_bm25v_read_index_range(
+        indexRelation,
+        directory,
+        section_global_offset,
+        PSQL_BM25S_BM25V_HEAP_TID_MAP_HEADER_BYTES,
+        header
+    );
+    if (memcmp(header, PSQL_BM25S_BM25V_HEAP_TID_MAP_MAGIC, 8) != 0 ||
+        psql_bm25s_bm25v_read_u32_le(header + 8) !=
+            PSQL_BM25S_BM25V_HEAP_TID_MAP_VERSION ||
+        psql_bm25s_bm25v_read_u32_le(header + 12) !=
+            PSQL_BM25S_BM25V_HEAP_TID_MAP_HEADER_BYTES ||
+        psql_bm25s_bm25v_read_u32_le(header + 16) !=
+            PSQL_BM25S_BM25V_HEAP_TID_MAP_RECORD_BYTES)
+    {
+        ereport(ERROR, (errmsg("unsupported BM25VI1 heap TID map header")));
+    }
+    record_count = psql_bm25s_bm25v_read_u64_le(header + 24);
+    records_offset = psql_bm25s_bm25v_read_u64_le(header + 32);
+    total_bytes = psql_bm25s_bm25v_read_u64_le(header + 40);
+    if (record_count != segment->base_records ||
+        records_offset != PSQL_BM25S_BM25V_HEAP_TID_MAP_HEADER_BYTES ||
+        total_bytes != section_bytes ||
+        !psql_bm25s_bm25v_mul_u64(
+            record_count,
+            PSQL_BM25S_BM25V_HEAP_TID_MAP_RECORD_BYTES,
+            &expected_records_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            records_offset,
+            expected_records_bytes,
+            &records_end) ||
+        records_end != total_bytes ||
+        !psql_bm25s_bm25v_range_valid(
+            section_bytes,
+            records_offset,
+            expected_records_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            section_global_offset,
+            records_offset,
+            records_global_offset_out))
+    {
+        ereport(ERROR, (errmsg("invalid BM25VI1 heap TID map layout")));
+    }
+    return true;
+}
+
+static bool
+psql_bm25s_bm25v_read_heap_tid_map_row(
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    uint64_t records_global_offset,
+    uint64_t row,
+    ItemPointerData *ctid_out
+)
+{
+    uint64_t record_offset;
+    uint8_t record[PSQL_BM25S_BM25V_HEAP_TID_MAP_RECORD_BYTES];
+    uint32_t block_number;
+    uint16_t offset_number;
+    uint16_t flags;
+
+    if (!psql_bm25s_bm25v_mul_u64(
+            row,
+            PSQL_BM25S_BM25V_HEAP_TID_MAP_RECORD_BYTES,
+            &record_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            records_global_offset,
+            record_offset,
+            &record_offset))
+    {
+        ereport(ERROR, (errmsg("BM25VI1 heap TID map row overflows")));
+    }
+    psql_bm25s_bm25v_read_index_range(
+        indexRelation,
+        directory,
+        record_offset,
+        PSQL_BM25S_BM25V_HEAP_TID_MAP_RECORD_BYTES,
+        record
+    );
+    block_number = psql_bm25s_bm25v_read_u32_le(record);
+    offset_number = psql_bm25s_bm25v_read_u16_le(record + 4);
+    flags = psql_bm25s_bm25v_read_u16_le(record + 6);
+    if ((flags & PSQL_BM25S_BM25V_HEAP_TID_MAP_RECORD_VALID) == 0 ||
+        offset_number == 0)
+    {
+        return false;
+    }
+    ItemPointerSet(ctid_out, block_number, offset_number);
+    return true;
+}
+
+static bool
 psql_bm25s_bm25v_query_label_seen_before(
     char **query_labels,
     int query_label_index
@@ -10069,6 +10681,93 @@ psql_bm25s_bm25v_score_source_build_vector_dense_scores(
 );
 
 static void
+psql_bm25s_bm25v_score_source_accumulate_lexical_row_block_label(
+    psql_bm25s_bm25v_score_source *source,
+    const char *label,
+    float field_weight,
+    uint8_t *block_seen
+)
+{
+    uint64_t block_ref_offset;
+    uint64_t block_ref_count;
+
+    if (!source->has_lexical_row_block_upper)
+    {
+        return;
+    }
+    if (!psql_bm25s_bm25v_lexical_row_block_find_label(
+            source->lexical_row_block_metadata,
+            source->lexical_row_block_label_count,
+            source->lexical_row_block_labels_offset,
+            source->lexical_row_block_labels_bytes,
+            label,
+            &block_ref_offset,
+            &block_ref_count))
+    {
+        return;
+    }
+
+    source->lexical_block_upper_matched_labels++;
+    if (!psql_bm25s_bm25v_add_u64(
+            source->lexical_block_upper_refs,
+            block_ref_count,
+            &source->lexical_block_upper_refs))
+    {
+        ereport(ERROR, (errmsg("BM25v lexical row block refs overflow")));
+    }
+    for (uint64_t index = 0; index < block_ref_count; index++)
+    {
+        uint64_t ref_offset = source->lexical_row_block_refs_offset +
+            block_ref_offset +
+            index * PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_REF_BYTES;
+        uint32_t block_id;
+        float upper;
+
+        if (!psql_bm25s_bm25v_range_valid(
+                source->lexical_row_block_metadata_bytes,
+                ref_offset,
+                PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_REF_BYTES))
+        {
+            ereport(ERROR, (errmsg("BM25v lexical row block ref is invalid")));
+        }
+        block_id = psql_bm25s_bm25v_read_u32_le(
+            source->lexical_row_block_metadata + ref_offset
+        );
+        upper = psql_bm25s_bm25v_read_f32_le(
+            source->lexical_row_block_metadata + ref_offset + 4
+        );
+        if ((uint64_t) block_id >= source->lexical_row_block_count ||
+            !isfinite(upper) ||
+            upper < 0.0f)
+        {
+            ereport(ERROR, (errmsg("BM25v lexical row block ref is invalid")));
+        }
+        if (block_seen != NULL && block_seen[block_id] == 0)
+        {
+            block_seen[block_id] = 1;
+            source->lexical_block_upper_distinct_blocks++;
+        }
+        if (source->lexical_row_block_upper_raw != NULL &&
+            field_weight > 0.0f)
+        {
+            float weighted_upper = field_weight * upper;
+            float merged_upper =
+                source->lexical_row_block_upper_raw[block_id] +
+                weighted_upper;
+
+            if (!isfinite(weighted_upper) || !isfinite(merged_upper))
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("BM25v lexical row block upper overflows"))
+                );
+            }
+            source->lexical_row_block_upper_raw[block_id] = merged_upper;
+        }
+    }
+}
+
+static void
 psql_bm25s_bm25v_score_source_init_lexical_row_vector(
     psql_bm25s_bm25v_score_source *source,
     Relation indexRelation,
@@ -10093,7 +10792,9 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
     uint64_t field_term_count = 0;
     bool has_active_field = false;
     uint64_t query_limit;
+    uint64_t block_upper_bytes;
     char **field_prefixes;
+    uint8_t *block_seen = NULL;
     instr_time phase_start;
 
     if (collect_timing)
@@ -10197,6 +10898,52 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
         ereport(ERROR, (errmsg("BM25v lexical row range is invalid")));
     }
     source->lexical_row_field_term_count = field_term_count;
+    if (psql_bm25s_bm25v_locate_index_shard_forest_section(
+            indexRelation,
+            directory,
+            segment,
+            PSQL_BM25S_BM25V_LEXICAL_ROW_BLOCK_MAGIC,
+            &section_global_offset,
+            &section_bytes))
+    {
+        source->lexical_row_block_metadata =
+            psql_bm25s_bm25v_read_lexical_row_block_directory(
+                indexRelation,
+                directory,
+                section_global_offset,
+                section_bytes,
+                segment->base_records,
+                &source->lexical_row_block_metadata_bytes,
+                &source->lexical_row_block_label_count,
+                &source->lexical_row_block_ref_count,
+                &source->lexical_row_block_rows,
+                &source->lexical_row_block_count,
+                &source->lexical_row_block_labels_offset,
+                &source->lexical_row_block_labels_bytes,
+                &source->lexical_row_block_refs_offset
+            );
+        source->has_lexical_row_block_upper = true;
+        if (source->lexical_row_block_count > 0 &&
+            psql_bm25s_bm25v_mul_u64(
+                source->lexical_row_block_count,
+                sizeof(*source->lexical_row_block_upper_raw),
+                &block_upper_bytes) &&
+            block_upper_bytes <=
+                PSQL_BM25S_BM25V_LEXICAL_ROW_DENSE_MAX_BYTES)
+        {
+            source->lexical_row_block_upper_raw = palloc0(
+                psql_bm25s_bm25v_alloc_size(
+                    block_upper_bytes,
+                    "BM25v lexical row block upper array"
+                )
+            );
+        }
+        if (source->lexical_row_block_count > 0 &&
+            source->lexical_row_block_count <= (uint64_t) MaxAllocSize)
+        {
+            block_seen = palloc0((Size) source->lexical_row_block_count);
+        }
+    }
 
     if (!psql_bm25s_bm25v_mul_u64(
             (uint64_t) query_term_count,
@@ -10247,6 +10994,12 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
 
                 source->lexical_lookup_ms += collect_timing ?
                     psql_bm25s_bm25v_elapsed_ms(phase_start) : 0.0;
+                psql_bm25s_bm25v_score_source_accumulate_lexical_row_block_label(
+                    source,
+                    label,
+                    field_weights[field_index],
+                    block_seen
+                );
                 for (int query_index = 0;
                      query_index < source->lexical_row_query_count;
                      query_index++)
@@ -10318,6 +11071,10 @@ psql_bm25s_bm25v_score_source_init_lexical_row_vector(
         }
     }
     psql_bm25s_bm25v_free_cstrings(field_prefixes, field_count);
+    if (block_seen != NULL)
+    {
+        pfree(block_seen);
+    }
     if (collect_timing)
     {
         INSTR_TIME_SET_CURRENT(phase_start);
@@ -10361,6 +11118,16 @@ psql_bm25s_bm25v_score_source_finish(
     {
         pfree(source->lexical_row_metadata);
         source->lexical_row_metadata = NULL;
+    }
+    if (source->lexical_row_block_metadata != NULL)
+    {
+        pfree(source->lexical_row_block_metadata);
+        source->lexical_row_block_metadata = NULL;
+    }
+    if (source->lexical_row_block_upper_raw != NULL)
+    {
+        pfree(source->lexical_row_block_upper_raw);
+        source->lexical_row_block_upper_raw = NULL;
     }
     if (source->lexical_row_dense_scores != NULL)
     {
@@ -13964,6 +14731,40 @@ psql_bm25s_bm25v_score_source_lookup(
     return 0.0f;
 }
 
+static void
+psql_bm25s_bm25v_score_source_lookup_components(
+    psql_bm25s_bm25v_score_source *source,
+    uint64_t row,
+    float *bm25_score_out,
+    float *vector_score_out
+)
+{
+    if (row >= source->score_count)
+    {
+        ereport(ERROR, (errmsg("BM25v score source row is out of range")));
+    }
+    if (source->kind == PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2)
+    {
+        *bm25_score_out = 0.0f;
+        *vector_score_out =
+            psql_bm25s_bm25v_score_source_lookup_vector_l2(source, row);
+        return;
+    }
+    if (source->kind == PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR)
+    {
+        *bm25_score_out =
+            psql_bm25s_bm25v_score_source_lookup_lexical_row_component(
+                source,
+                row
+            );
+        *vector_score_out =
+            psql_bm25s_bm25v_score_source_lookup_vector_l2(source, row);
+        return;
+    }
+    *bm25_score_out = NAN;
+    *vector_score_out = NAN;
+}
+
 static psql_bm25s_bm25v_source_order_item *
 psql_bm25s_bm25v_build_exact_vector_source_order(
     psql_bm25s_bm25v_score_source *source,
@@ -14244,6 +15045,27 @@ psql_bm25s_bm25v_build_bm25_source_order(
 
         if (source->lexical_row_dense_scores[row] > 0.0f)
         {
+            if (source->lexical_row_block_upper_raw != NULL &&
+                source->lexical_row_block_rows > 0 &&
+                order_count == (size_t) order_limit)
+            {
+                uint64_t block_id = row / source->lexical_row_block_rows;
+
+                if (block_id < source->lexical_row_block_count)
+                {
+                    float block_upper =
+                        source->lexical_row_block_upper_raw[block_id];
+                    float slack = FLT_EPSILON * 16.0f *
+                        Max(1.0f, fabsf(block_upper));
+
+                    source->lexical_block_upper_source_order_checked_rows++;
+                    if (block_upper + slack < order[0].value)
+                    {
+                        source->lexical_block_upper_source_order_pruned_rows++;
+                        continue;
+                    }
+                }
+            }
             psql_bm25s_bm25v_source_heap_offer(
                 order,
                 &order_count,
@@ -15006,6 +15828,7 @@ psql_bm25s_bm25v_source_union_probe_score_row(
         (psql_bm25s_bm25v_score_heap_item) {
             .score = score,
             .doc_id = doc_id,
+            .row = row,
         }
     );
 }
@@ -15136,7 +15959,11 @@ psql_bm25s_bm25v_source_union_probe_run_counts(
         for (size_t index = 0; index < topk_count; index++)
         {
             probe->candidates[index].doc_id = topk[index].doc_id;
+            probe->candidates[index].row = topk[index].row;
             probe->candidates[index].score = topk[index].score;
+            probe->candidates[index].bm25_score = NAN;
+            probe->candidates[index].vector_score = NAN;
+            probe->candidates[index].has_ctid = false;
         }
         qsort(
             probe->candidates,
@@ -16380,6 +17207,7 @@ psql_bm25s_bm25v_scan_index_fused(
                 (psql_bm25s_bm25v_score_heap_item) {
                     .score = score,
                     .doc_id = doc_id,
+                    .row = row,
                 }
             );
         }
@@ -16410,7 +17238,11 @@ psql_bm25s_bm25v_scan_index_fused(
     for (size_t i = 0; i < topk_count; i++)
     {
         result->candidates[i].doc_id = topk[i].doc_id;
+        result->candidates[i].row = topk[i].row;
         result->candidates[i].score = topk[i].score;
+        result->candidates[i].bm25_score = NAN;
+        result->candidates[i].vector_score = NAN;
+        result->candidates[i].has_ctid = false;
     }
     qsort(
         result->candidates,
@@ -16651,8 +17483,8 @@ psql_bm25s_bm25v_index_query_fused_lexical(PG_FUNCTION_ARGS)
     result = funcctx->user_fctx;
     if (result->pos < result->len)
     {
-        Datum values[6];
-        bool nulls[6] = {false};
+        Datum values[7];
+        bool nulls[7] = {false};
         HeapTuple tuple;
         size_t pos = result->pos++;
 
@@ -16853,8 +17685,8 @@ psql_bm25s_bm25v_index_query_fused_lexical_owned(PG_FUNCTION_ARGS)
     result = funcctx->user_fctx;
     if (result->pos < result->len)
     {
-        Datum values[6];
-        bool nulls[6] = {false};
+        Datum values[7];
+        bool nulls[7] = {false};
         HeapTuple tuple;
         size_t pos = result->pos++;
 
@@ -19439,6 +20271,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     uint64_t bm25_touched_rows = 0;
     uint64_t vector_materialized_source_prefix;
     uint64_t bm25_materialized_source_prefix;
+    uint64_t heap_tid_records_global_offset = 0;
     uint64_t score_evaluations = 0;
     uint64_t vector_probe_score_evaluations = 0;
     uint64_t bm25_probe_score_evaluations = 0;
@@ -19477,6 +20310,7 @@ psql_bm25s_bm25v_index_query_source_union_result(
     bool use_tail_vector_upper_prefetch = false;
     bool skip_adaptive_loop = false;
     bool vector_upper_stream_prefetched = false;
+    bool has_heap_tid_map = false;
     float exact_eval_verify_bm25_multiplier = 0.0f;
     uint64_t stream_prefetch_row_cap = 0;
     instr_time phase_start;
@@ -21210,6 +22044,32 @@ psql_bm25s_bm25v_index_query_source_union_result(
     result->generation_id = segment.generation_id;
     result->candidates = final_probe->candidates;
     result->len = final_probe->len;
+    has_heap_tid_map = psql_bm25s_bm25v_locate_heap_tid_map_records(
+        indexRelation,
+        &directory,
+        &segment,
+        &heap_tid_records_global_offset
+    );
+    for (size_t index = 0; index < result->len; index++)
+    {
+        psql_bm25s_bm25v_score_source_lookup_components(
+            &score_source,
+            result->candidates[index].row,
+            &result->candidates[index].bm25_score,
+            &result->candidates[index].vector_score
+        );
+        if (has_heap_tid_map)
+        {
+            result->candidates[index].has_ctid =
+                psql_bm25s_bm25v_read_heap_tid_map_row(
+                    indexRelation,
+                    &directory,
+                    heap_tid_records_global_offset,
+                    result->candidates[index].row,
+                    &result->candidates[index].ctid
+                );
+        }
+    }
     result->final_vector_multiplier = current_vector_multiplier;
     result->final_bm25_multiplier = current_bm25_multiplier;
     result->vector_source_count = vector_source_count;
@@ -21348,6 +22208,22 @@ psql_bm25s_bm25v_index_query_source_union_result(
         score_source.lexical_decode_postings;
     result->score_source_lexical_decode_payload_bytes =
         score_source.lexical_decode_payload_bytes;
+    result->score_source_lexical_block_upper_enabled =
+        score_source.has_lexical_row_block_upper ? 1 : 0;
+    result->score_source_lexical_block_upper_block_rows =
+        score_source.lexical_row_block_rows;
+    result->score_source_lexical_block_upper_block_count =
+        score_source.lexical_row_block_count;
+    result->score_source_lexical_block_upper_matched_labels =
+        score_source.lexical_block_upper_matched_labels;
+    result->score_source_lexical_block_upper_refs =
+        score_source.lexical_block_upper_refs;
+    result->score_source_lexical_block_upper_distinct_blocks =
+        score_source.lexical_block_upper_distinct_blocks;
+    result->score_source_lexical_block_upper_source_order_checked_rows =
+        score_source.lexical_block_upper_source_order_checked_rows;
+    result->score_source_lexical_block_upper_source_order_pruned_rows =
+        score_source.lexical_block_upper_source_order_pruned_rows;
     result->score_source_payload_cache_hits = score_source.payload_cache_hits;
     result->score_source_payload_cache_misses =
         score_source.payload_cache_misses;
@@ -21457,8 +22333,8 @@ psql_bm25s_bm25v_index_query_source_union(PG_FUNCTION_ARGS)
     result = funcctx->user_fctx;
     if (result->pos < result->len)
     {
-        Datum values[4];
-        bool nulls[4] = {false};
+        Datum values[7];
+        bool nulls[7] = {false};
         HeapTuple tuple;
         size_t pos = result->pos++;
 
@@ -21470,9 +22346,33 @@ psql_bm25s_bm25v_index_query_source_union(PG_FUNCTION_ARGS)
             result->candidates[pos].doc_id,
             "doc_id"
         ));
-        values[1] = Int32GetDatum((int32) pos + 1);
-        values[2] = Float4GetDatum(result->candidates[pos].score);
-        values[3] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        if (result->candidates[pos].has_ctid)
+        {
+            values[1] = PointerGetDatum(&result->candidates[pos].ctid);
+        }
+        else
+        {
+            nulls[1] = true;
+        }
+        values[2] = Int32GetDatum((int32) pos + 1);
+        values[3] = Float4GetDatum(result->candidates[pos].score);
+        if (isfinite(result->candidates[pos].bm25_score))
+        {
+            values[4] = Float4GetDatum(result->candidates[pos].bm25_score);
+        }
+        else
+        {
+            nulls[4] = true;
+        }
+        if (isfinite(result->candidates[pos].vector_score))
+        {
+            values[5] = Float4GetDatum(result->candidates[pos].vector_score);
+        }
+        else
+        {
+            nulls[5] = true;
+        }
+        values[6] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->generation_id,
             "generation_id"
         ));
@@ -21575,8 +22475,8 @@ psql_bm25s_bm25v_index_query_source_union_overlay(PG_FUNCTION_ARGS)
     result = funcctx->user_fctx;
     if (result->pos < result->len)
     {
-        Datum values[4];
-        bool nulls[4] = {false};
+        Datum values[7];
+        bool nulls[7] = {false};
         HeapTuple tuple;
         size_t pos = result->pos++;
 
@@ -21588,9 +22488,33 @@ psql_bm25s_bm25v_index_query_source_union_overlay(PG_FUNCTION_ARGS)
             result->candidates[pos].doc_id,
             "doc_id"
         ));
-        values[1] = Int32GetDatum((int32) pos + 1);
-        values[2] = Float4GetDatum(result->candidates[pos].score);
-        values[3] = Int64GetDatum(psql_bm25s_bm25v_i64(
+        if (result->candidates[pos].has_ctid)
+        {
+            values[1] = PointerGetDatum(&result->candidates[pos].ctid);
+        }
+        else
+        {
+            nulls[1] = true;
+        }
+        values[2] = Int32GetDatum((int32) pos + 1);
+        values[3] = Float4GetDatum(result->candidates[pos].score);
+        if (isfinite(result->candidates[pos].bm25_score))
+        {
+            values[4] = Float4GetDatum(result->candidates[pos].bm25_score);
+        }
+        else
+        {
+            nulls[4] = true;
+        }
+        if (isfinite(result->candidates[pos].vector_score))
+        {
+            values[5] = Float4GetDatum(result->candidates[pos].vector_score);
+        }
+        else
+        {
+            nulls[5] = true;
+        }
+        values[6] = Int64GetDatum(psql_bm25s_bm25v_i64(
             result->generation_id,
             "generation_id"
         ));
@@ -21688,8 +22612,8 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
     state = funcctx->user_fctx;
     if (!state->returned)
     {
-        Datum values[91];
-        bool nulls[91] = {false};
+        Datum values[99];
+        bool nulls[99] = {false};
         HeapTuple tuple;
         psql_bm25s_bm25v_source_union_result *result = &state->result;
 
@@ -22013,6 +22937,38 @@ psql_bm25s_bm25v_index_query_source_union_explain(PG_FUNCTION_ARGS)
             "source_union_probe_bound_vector_upper_cache_misses"
         ));
         values[90] = Float8GetDatum(result->source_union_probe_bound_ms);
+        values[91] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_source_lexical_block_upper_enabled,
+            "score_source_lexical_block_upper_enabled"
+        ));
+        values[92] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_source_lexical_block_upper_block_rows,
+            "score_source_lexical_block_upper_block_rows"
+        ));
+        values[93] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_source_lexical_block_upper_block_count,
+            "score_source_lexical_block_upper_block_count"
+        ));
+        values[94] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_source_lexical_block_upper_matched_labels,
+            "score_source_lexical_block_upper_matched_labels"
+        ));
+        values[95] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_source_lexical_block_upper_refs,
+            "score_source_lexical_block_upper_refs"
+        ));
+        values[96] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_source_lexical_block_upper_distinct_blocks,
+            "score_source_lexical_block_upper_distinct_blocks"
+        ));
+        values[97] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_source_lexical_block_upper_source_order_checked_rows,
+            "score_source_lexical_block_upper_source_order_checked_rows"
+        ));
+        values[98] = Int64GetDatum(psql_bm25s_bm25v_i64(
+            result->score_source_lexical_block_upper_source_order_pruned_rows,
+            "score_source_lexical_block_upper_source_order_pruned_rows"
+        ));
 
         state->returned = true;
         tuple = heap_form_tuple(funcctx->tuple_desc, values, nulls);

@@ -30,6 +30,10 @@ DEFAULT_C_DIAG = Path(
     'docs/performance/data/diagnostics/'
     'bm25v-lexical-row-c-diag-current.json'
 )
+DEFAULT_SOURCE_ORDER_SMOKE = Path(
+    'docs/performance/data/diagnostics/'
+    'bm25v-source-union-v0-wrapper-parity-rw1-prune-smoke-current.json'
+)
 
 LEXICAL_METRICS = (
     'bm25_source_ms',
@@ -66,6 +70,8 @@ LEXICAL_METRICS = (
     'source_union_probe_bound_checked_rows',
     'source_union_probe_bound_skipped_rows',
     'source_union_probe_bound_ms',
+    'score_source_lexical_block_upper_source_order_checked_rows',
+    'score_source_lexical_block_upper_source_order_pruned_rows',
     'union_candidate_count',
     'exact_rerank_count',
     'exact_score_evaluations',
@@ -81,6 +87,7 @@ DERIVED_METRICS = (
     'bound_safe_rows',
     'bound_threat_rows',
     'bound_probe_skip_ratio',
+    'source_order_prune_ratio',
 )
 
 
@@ -91,6 +98,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--q100', type=Path, default=DEFAULT_Q100)
     parser.add_argument('--q300', type=Path, default=DEFAULT_Q300)
     parser.add_argument('--c-diag', type=Path, default=DEFAULT_C_DIAG)
+    parser.add_argument(
+        '--source-order-smoke',
+        type=Path,
+        default=DEFAULT_SOURCE_ORDER_SMOKE,
+    )
     parser.add_argument('--output', type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument('--summary-output', type=Path, default=DEFAULT_SUMMARY)
     return parser.parse_args()
@@ -232,6 +244,16 @@ def derived_metric(row: dict[str, Any], key: str) -> float | None:
         skipped = row_metric(row, 'source_union_probe_bound_skipped_rows')
         checked = row_metric(row, 'source_union_probe_bound_checked_rows')
         return divide(skipped, checked)
+    if key == 'source_order_prune_ratio':
+        pruned = row_metric(
+            row,
+            'score_source_lexical_block_upper_source_order_pruned_rows',
+        )
+        checked = row_metric(
+            row,
+            'score_source_lexical_block_upper_source_order_checked_rows',
+        )
+        return divide(pruned, checked)
     raise KeyError(key)
 
 
@@ -310,6 +332,13 @@ def gate_summary(payload: dict[str, Any]) -> dict[str, Any]:
             'mean_dense_build_ms': mean(
                 metric_values(rows, 'score_source_lexical_dense_build_ms')
             ),
+            'mean_source_order_pruned_rows': mean(metric_values(
+                rows,
+                'score_source_lexical_block_upper_source_order_pruned_rows',
+            )),
+            'mean_source_order_prune_ratio': mean(
+                metric_values(rows, 'source_order_prune_ratio')
+            ),
             'mean_union_candidates': mean(
                 metric_values(rows, 'union_candidate_count')
             ),
@@ -384,6 +413,14 @@ def render_gate_metrics(name: str, gate: dict[str, Any]) -> str:
             f'| {name} mean bound threat rows | '
             f'`{fmt(metrics["bound_threat_rows"]["mean"], 1)}` |'
         ),
+        (
+            f'| {name} mean source-order pruned rows | '
+            f'`{fmt(metrics["score_source_lexical_block_upper_source_order_pruned_rows"]["mean"], 1)}` |'
+        ),
+        (
+            f'| {name} mean source-order prune ratio | '
+            f'`{fmt(metrics["source_order_prune_ratio"]["mean"], 4)}` |'
+        ),
     ]
     return '\n'.join(rows)
 
@@ -396,8 +433,10 @@ def render_dataset_table(gate: dict[str, Any], limit: int = 15) -> str:
     )
     lines = [
         '| Dataset | Queries | BM25 ms | Touched rows | Touched ratio | '
-        'Decoded postings | Decode MiB | Decode ms | Dense ms |',
-        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+        'Decoded postings | Decode MiB | Decode ms | Dense ms | '
+        'Source-order pruned | Prune ratio |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | '
+        '---: | ---: |',
     ]
     for dataset, row in datasets[:limit]:
         lines.append(
@@ -408,7 +447,9 @@ def render_dataset_table(gate: dict[str, Any], limit: int = 15) -> str:
             f'`{fmt(row["mean_decode_postings"], 1)}` | '
             f'`{fmt(row["mean_decode_payload_mib"])}` | '
             f'`{fmt(row["mean_decode_ms"])}` | '
-            f'`{fmt(row["mean_dense_build_ms"])}` |'
+            f'`{fmt(row["mean_dense_build_ms"])}` | '
+            f'`{fmt(row["mean_source_order_pruned_rows"], 1)}` | '
+            f'`{fmt(row["mean_source_order_prune_ratio"], 4)}` |'
         )
     return '\n'.join(lines)
 
@@ -480,8 +521,50 @@ def render_c_diag_section(payload: dict[str, Any] | None) -> str:
             'Interpretation: the bound is safe on the fixture, and small '
             'blocks expose some lexical-only skip headroom. This checkpoint '
             'moves the diagnostic bound source into generation-owned metadata; '
-            'the next step is to wire the same metadata into the PostgreSQL '
-            'source-union diagnostic before touching the default executor.'
+            'the PostgreSQL source-union diagnostic now also reads `BM25RW1` '
+            'and uses query-active block-upper metadata for certified '
+            'source-order pruning. Final ranking still comes from exact '
+            'rerank.'
+        ),
+    ])
+
+
+def render_source_order_smoke_section(payload: dict[str, Any] | None) -> str:
+    if payload is None:
+        return (
+            'No PostgreSQL source-order pruning smoke artifact was available '
+            'for this report.'
+        )
+    gate = gate_summary(payload)
+    summary = gate['summary']
+    metrics = gate['metrics']
+    return '\n'.join([
+        (
+            'The PostgreSQL source-union wrapper smoke validates the new '
+            '`BM25RW1` source-order pruning counters on a small scifact '
+            'fixture. It is a schema/correctness smoke, not a replacement for '
+            'the full q100/q300 gate.'
+        ),
+        '',
+        '| Metric | Value |',
+        '| --- | ---: |',
+        f'| Completed queries | `{summary.get("completed_queries")}` |',
+        f'| Failures | `{summary.get("failure_count")}` |',
+        (
+            f'| C/exact set overlap | '
+            f'`{fmt(summary.get("mean_overlap_c_vs_exact"), 6)}` |'
+        ),
+        (
+            f'| Mean checked rows | '
+            f'`{fmt(metrics["score_source_lexical_block_upper_source_order_checked_rows"]["mean"], 1)}` |'
+        ),
+        (
+            f'| Mean pruned rows | '
+            f'`{fmt(metrics["score_source_lexical_block_upper_source_order_pruned_rows"]["mean"], 1)}` |'
+        ),
+        (
+            f'| Mean prune ratio | '
+            f'`{fmt(metrics["source_order_prune_ratio"]["mean"], 4)}` |'
         ),
     ])
 
@@ -490,6 +573,7 @@ def render_report(
     q100: dict[str, Any],
     q300: dict[str, Any],
     c_diag: dict[str, Any] | None,
+    source_order_smoke: dict[str, Any] | None,
     summary_output: Path,
 ) -> str:
     q300_metrics = q300['metrics']
@@ -497,8 +581,8 @@ def render_report(
     decode_postings = q300_metrics[
         'score_source_lexical_decode_postings'
     ]['mean']
-    bound_safe = q300_metrics['bound_safe_rows']['mean']
     c_diag_section = render_c_diag_section(c_diag)
+    smoke_section = render_source_order_smoke_section(source_order_smoke)
     return f"""# BM25VR2 Lexical Acceleration Report
 
 Generated at: `{datetime.now(timezone.utc).isoformat()}`
@@ -511,12 +595,13 @@ The current product-shaped BM25v wrapper remains correctness-safe: q100 and
 q300 both preserve exact fused top-k set parity. The lexical source is also now
 measured separately enough to justify the next C-level increment.
 
-The key observation is that BM25VR2 still behaves like a full query-postings
-decode plus dense-score source-order build. On q300 it touches
+The key observation is that BM25VR2 still starts from a full query-postings
+decode plus dense-score build. On q300 it touches
 `{fmt(touch_ratio, 4)}` of the 5k evaluation window on average and decodes
-about `{fmt(decode_postings, 1)}` postings per query. Current bound telemetry is
-useful for source-union verification, but it does not yet reduce BM25VR2
-posting decode or dense-score materialization.
+about `{fmt(decode_postings, 1)}` postings per query. `BM25RW1` now provides the
+first certified source-order pruning step, but the deeper remaining target is
+to avoid posting decode and dense-score materialization before source-order
+heap construction.
 
 ## Wrapper Correctness And Lexical Work
 
@@ -535,6 +620,10 @@ The table ranks q300 datasets by decoded lexical postings per query.
 
 {c_diag_section}
 
+## PostgreSQL Source-Order Pruning Smoke
+
+{smoke_section}
+
 ## Current BM25VR2 Shape
 
 - `BM25VR2` already provides generation-owned lexical row/postings metadata.
@@ -542,24 +631,25 @@ The table ranks q300 datasets by decoded lexical postings per query.
 - Final ranking remains exact fused rerank, so BM25VR2 acceleration must only
   prune work that is certified below the current top-k threshold.
 - Existing BM25-bound counters report verification work after candidate
-  materialization. They do not yet provide block-max/WAND-style posting blocks
-  that can avoid decoding or scoring lexical rows up front.
+  materialization. `BM25RW1` now adds source-order pruning telemetry, but it
+  still runs after postings have been decoded into the dense lexical row source.
 
 ## Phase 6 Next C Increment
 
-The standalone C diagnostic now has a generation-owned block metadata source.
-The next implementation should move the same shape into the PostgreSQL
-source-union diagnostic:
+The standalone C diagnostic and PostgreSQL source-union diagnostic now have a
+generation-owned block metadata source, and the source-union path uses it as a
+certified source-order pruning input. The next implementation should move the
+same bound shape earlier into the lexical decode/source construction path:
 
-1. Teach the BM25VR2 source-order path to read `BM25RW1` block metadata.
-2. Use block upper values only as certified pruning metadata; exact rerank
+1. Use block upper values only as certified pruning metadata; exact rerank
    remains the only scoring truth.
-3. Record telemetry for blocks opened, blocks skipped, postings decoded, dense
-   rows materialized, and lexical-source latency.
-4. Run q100 wrapper parity first. Only run q300 after q100 remains exact.
+2. Record telemetry for blocks opened, blocks skipped, postings decoded, dense
+   rows materialized, source-order pruned rows, and lexical-source latency.
+3. Run q100 wrapper parity first. Only run q300 after q100 remains exact.
 
-The report does not mark Phase 6 complete. It locks the stored-metadata
-checkpoint and identifies the next integration point.
+This report still does not mark Phase 6 complete. It locks the source-order
+pruning checkpoint and identifies deeper decode-time pruning as the next
+integration point.
 
 ## Acceptance Boundary
 
@@ -568,7 +658,8 @@ checkpoint and identifies the next integration point.
 | q100/q300 exact top-k set parity | Done in current wrapper artifacts. |
 | Lexical telemetry baseline | Done in this report and machine summary. |
 | Block-max/WAND C diagnostic | Started with standalone `BM25VR2` block-upper telemetry. |
-| Generation-owned block metadata | Done for standalone diagnostic `BM25RW1`. |
+| Generation-owned block metadata | Done for standalone and PostgreSQL source-union diagnostics through `BM25RW1`. |
+| Safe source-order pruning | Started with `BM25RW1` certified block upper metadata. |
 | Safe pruning before dense materialization | Not started. |
 | BM25 main benchmark regression | Required only after C/SQL/AM changes. |
 
@@ -581,6 +672,11 @@ def main() -> int:
     q100_payload = read_json(args.q100)
     q300_payload = read_json(args.q300)
     c_diag_payload = read_json(args.c_diag) if args.c_diag.exists() else None
+    source_order_smoke_payload = (
+        read_json(args.source_order_smoke)
+        if args.source_order_smoke.exists()
+        else None
+    )
     q100 = gate_summary(q100_payload)
     q300 = gate_summary(q300_payload)
     summary = {
@@ -588,13 +684,20 @@ def main() -> int:
         'q100': q100,
         'q300': q300,
         'c_diag': c_diag_payload,
+        'source_order_smoke': source_order_smoke_payload,
     }
     args.summary_output.parent.mkdir(parents=True, exist_ok=True)
     args.summary_output.write_text(
         json.dumps(summary, indent=2, sort_keys=True) + '\n',
         encoding='utf-8',
     )
-    report = render_report(q100, q300, c_diag_payload, args.summary_output)
+    report = render_report(
+        q100,
+        q300,
+        c_diag_payload,
+        source_order_smoke_payload,
+        args.summary_output,
+    )
     args.output.write_text(report, encoding='utf-8')
     return 0
 

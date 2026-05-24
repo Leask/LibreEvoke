@@ -107,8 +107,11 @@ The function returns:
 | Column | Meaning |
 |---|---|
 | `doc_id` | Application document id carried by the generation. |
+| `ctid` | Heap TID captured by the V0 builder. This is `NULL` for older or diagnostic generations without `BM25VI1` heap TID map metadata. |
 | `rank` | One-based rank after exact fused rerank. |
 | `score` | Final fused score. |
+| `bm25_score` | Weighted BM25 component used in the fused score. |
+| `vector_score` | Weighted vector component used in the fused score. |
 | `generation_id` | Immutable generation used by the scan. |
 
 The wrapper fixes the internal scheduler to the current Source-Union V0 default

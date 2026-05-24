@@ -727,13 +727,19 @@ def optional_shard_forest_metadata(
     args: argparse.Namespace,
     workload_queries: list[oracle.QuerySpec] | None = None,
     score_query: oracle.QuerySpec | None = None,
+    heap_tid_by_doc_id: dict[int, tuple[int, int]] | None = None,
 ) -> ShardForestPayload:
     if not args.shard_forest_metadata:
         return ShardForestPayload(b'', None, None)
     if len(generation.base_index.records) < 2:
         raise ValueError('--shard-forest-metadata requires at least 2 docs')
     if args.shard_forest_source == 'vector-hivf':
-        return build_vector_hivf_shard_forest(generation, args, score_query)
+        return build_vector_hivf_shard_forest(
+            generation,
+            args,
+            score_query,
+            heap_tid_by_doc_id,
+        )
     if args.shard_forest_source == 'field-term-family-hivf':
         return build_field_term_family_shard_forest(
             generation,
@@ -1193,6 +1199,7 @@ def build_vector_hivf_shard_forest(
     generation: oracle.QuantizedVectorGeneration,
     args: argparse.Namespace,
     score_query: oracle.QuerySpec | None = None,
+    heap_tid_by_doc_id: dict[int, tuple[int, int]] | None = None,
 ) -> ShardForestPayload:
     cache = build_vector_hivf_shard_forest_cache(generation, args)
     return build_vector_hivf_shard_forest_from_cache(
@@ -1200,6 +1207,7 @@ def build_vector_hivf_shard_forest(
         generation,
         args,
         score_query,
+        heap_tid_by_doc_id=heap_tid_by_doc_id,
     )
 
 
@@ -1506,12 +1514,25 @@ def build_vector_hivf_shard_forest_from_cache(
     fused_scores_for_storage: (
         tuple[list[float], list[float], list[tuple[float, int]]] | None
     ) = None,
+    heap_tid_by_doc_id: dict[int, tuple[int, int]] | None = None,
 ) -> ShardForestPayload:
     layout_metadata = dict(cache.layout_metadata)
     tail_vector_upper_gather_metadata = b''
     tail_vector_upper_active_gather_metadata = b''
     tail_vector_upper_compact_proof_metadata = b''
     score_table_metadata = b''
+    heap_tid_map_metadata = b''
+    if heap_tid_by_doc_id is not None:
+        ordered_ctids = [
+            heap_tid_by_doc_id.get(int(record.doc.doc_id))
+            for record in cache.ordered_records
+        ]
+        heap_tid_map_metadata = segment_format.pack_heap_tid_map_metadata(
+            ordered_ctids,
+        )
+        layout_metadata['heap_tid_map_metadata_bytes'] = len(
+            heap_tid_map_metadata,
+        )
     if needs_generation_fusion_metadata(args) and score_query is not None:
         if cache.field_term_postings is None:
             raise ValueError('source-union cache lacks field-term postings')
@@ -1677,6 +1698,7 @@ def build_vector_hivf_shard_forest_from_cache(
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=cache.vector_pq_metadata,
         full_vector_metadata=cache.full_vector_metadata,
+        heap_tid_map_metadata=heap_tid_map_metadata,
     )
     return ShardForestPayload(
         metadata,
@@ -3564,6 +3586,34 @@ def source_union_summary(
                         summary['source_union_probe_bound_ms'] = float(
                             explain[90]
                         )
+                    if len(explain) >= 97:
+                        summary[
+                            'score_source_lexical_block_upper_enabled'
+                        ] = int(explain[91])
+                        summary[
+                            'score_source_lexical_block_upper_block_rows'
+                        ] = int(explain[92])
+                        summary[
+                            'score_source_lexical_block_upper_block_count'
+                        ] = int(explain[93])
+                        summary[
+                            'score_source_lexical_block_upper_matched_labels'
+                        ] = int(explain[94])
+                        summary[
+                            'score_source_lexical_block_upper_refs'
+                        ] = int(explain[95])
+                        summary[
+                            'score_source_lexical_block_upper_distinct_blocks'
+                        ] = int(explain[96])
+                    if len(explain) >= 99:
+                        summary[
+                            'score_source_lexical_block_upper_'
+                            'source_order_checked_rows'
+                        ] = int(explain[97])
+                        summary[
+                            'score_source_lexical_block_upper_'
+                            'source_order_pruned_rows'
+                        ] = int(explain[98])
                 else:
                     summary['bm25_bound_vector_upper_prefetch_ms'] = float(
                         explain[72]

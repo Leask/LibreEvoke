@@ -169,6 +169,13 @@ FULL_VECTOR_METRIC_L2 = 1
 FULL_VECTOR_METRIC_NAMES = {FULL_VECTOR_METRIC_L2: 'l2'}
 FULL_VECTOR_HEADER_FORMAT = '<8sIIIIIIQQQQ24s'
 FULL_VECTOR_HEADER_BYTES = struct.calcsize(FULL_VECTOR_HEADER_FORMAT)
+HEAP_TID_MAP_MAGIC = b'BM25VI1\0'
+HEAP_TID_MAP_VERSION = 1
+HEAP_TID_MAP_HEADER_FORMAT = '<8sIIIIQQQ24s'
+HEAP_TID_MAP_RECORD_FORMAT = '<IHH'
+HEAP_TID_MAP_HEADER_BYTES = struct.calcsize(HEAP_TID_MAP_HEADER_FORMAT)
+HEAP_TID_MAP_RECORD_BYTES = struct.calcsize(HEAP_TID_MAP_RECORD_FORMAT)
+HEAP_TID_MAP_RECORD_VALID = 1
 SECTION_DIRECTORY_MAGIC = b'BM25VD1\0'
 SECTION_DIRECTORY_VERSION = 1
 SECTION_DIRECTORY_HEADER_FORMAT = '<8sIIIIQQ24s'
@@ -548,6 +555,71 @@ class SectionDirectoryRecord:
             'section_offset': self.section_offset,
             'section_bytes': self.section_bytes,
             'flags': self.flags,
+        }
+
+
+@dataclass(frozen=True)
+class HeapTidMapHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    record_bytes: int
+    flags: int
+    record_count: int
+    records_offset: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            HEAP_TID_MAP_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.record_bytes,
+            self.flags,
+            self.record_count,
+            self.records_offset,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_heap_tid_map_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'record_bytes': self.record_bytes,
+            'flags': self.flags,
+            'record_count': self.record_count,
+            'records_offset': self.records_offset,
+            'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class HeapTidMapRecord:
+    block_number: int
+    offset_number: int
+    flags: int = HEAP_TID_MAP_RECORD_VALID
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            HEAP_TID_MAP_RECORD_FORMAT,
+            self.block_number,
+            self.offset_number,
+            self.flags,
+        )
+
+    def to_dict(self) -> dict[str, int | bool | str]:
+        valid = (self.flags & HEAP_TID_MAP_RECORD_VALID) != 0
+        return {
+            'block_number': self.block_number,
+            'offset_number': self.offset_number,
+            'flags': self.flags,
+            'valid': valid,
+            'ctid': f'({self.block_number},{self.offset_number})'
+            if valid else '',
         }
 
 
@@ -5570,6 +5642,127 @@ def read_full_vector_metadata_arrays_from_blob(
     return header, vectors
 
 
+def pack_heap_tid_map_metadata(
+    ctids: list[tuple[int, int] | None] | tuple[tuple[int, int] | None, ...],
+) -> bytes:
+    records = bytearray()
+    for item in ctids:
+        if item is None:
+            record = HeapTidMapRecord(0, 0, 0)
+        else:
+            block_number, offset_number = item
+            if not 0 <= int(block_number) <= 0xffffffff:
+                raise ValueError('ctid block number is out of uint32 range')
+            if not 0 < int(offset_number) <= 0xffff:
+                raise ValueError('ctid offset number is out of uint16 range')
+            record = HeapTidMapRecord(
+                int(block_number),
+                int(offset_number),
+            )
+        records.extend(record.pack())
+
+    records_offset = HEAP_TID_MAP_HEADER_BYTES
+    total_bytes = records_offset + len(records)
+    header = HeapTidMapHeader(
+        magic=HEAP_TID_MAP_MAGIC,
+        version=HEAP_TID_MAP_VERSION,
+        header_bytes=HEAP_TID_MAP_HEADER_BYTES,
+        record_bytes=HEAP_TID_MAP_RECORD_BYTES,
+        flags=0,
+        record_count=len(ctids),
+        records_offset=records_offset,
+        total_bytes=total_bytes,
+    )
+    blob = header.pack() + bytes(records)
+    validate_heap_tid_map_metadata_blob(blob, 0, len(blob), len(ctids))
+    return blob
+
+
+def unpack_heap_tid_map_header(data: bytes, offset: int) -> HeapTidMapHeader:
+    if not range_is_valid(len(data), offset, HEAP_TID_MAP_HEADER_BYTES):
+        raise ValueError('heap TID map header is outside segment')
+    return HeapTidMapHeader(*struct.unpack(
+        HEAP_TID_MAP_HEADER_FORMAT,
+        data[offset:offset + HEAP_TID_MAP_HEADER_BYTES],
+    ))
+
+
+def unpack_heap_tid_map_record(data: bytes, offset: int) -> HeapTidMapRecord:
+    if not range_is_valid(len(data), offset, HEAP_TID_MAP_RECORD_BYTES):
+        raise ValueError('heap TID map record is outside segment')
+    return HeapTidMapRecord(*struct.unpack(
+        HEAP_TID_MAP_RECORD_FORMAT,
+        data[offset:offset + HEAP_TID_MAP_RECORD_BYTES],
+    ))
+
+
+def validate_heap_tid_map_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> HeapTidMapHeader:
+    header = unpack_heap_tid_map_header(data, offset)
+    if header.magic != HEAP_TID_MAP_MAGIC:
+        raise ValueError('invalid heap TID map metadata magic')
+    if (
+        header.version != HEAP_TID_MAP_VERSION or
+        header.header_bytes != HEAP_TID_MAP_HEADER_BYTES or
+        header.record_bytes != HEAP_TID_MAP_RECORD_BYTES
+    ):
+        raise ValueError('unsupported heap TID map metadata version/header')
+    if header.record_count != base_records:
+        raise ValueError('heap TID map count must match base records')
+    if header.records_offset != HEAP_TID_MAP_HEADER_BYTES:
+        raise ValueError('heap TID map offsets are not canonical')
+    if header.total_bytes != byte_size:
+        raise ValueError('heap TID map metadata size mismatch')
+    if header.total_bytes != (
+        header.records_offset + header.record_count * header.record_bytes
+    ):
+        raise ValueError('heap TID map payload size mismatch')
+    for index in range(header.record_count):
+        record = unpack_heap_tid_map_record(
+            data,
+            offset + header.records_offset + index * header.record_bytes,
+        )
+        valid = (record.flags & HEAP_TID_MAP_RECORD_VALID) != 0
+        if valid and record.offset_number == 0:
+            raise ValueError('heap TID map contains invalid offset number')
+    return header
+
+
+def read_heap_tid_map_metadata_summary_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> dict[str, Any]:
+    header = validate_heap_tid_map_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+    )
+    valid_count = 0
+    sample: list[dict[str, int | bool | str]] = []
+    for index in range(header.record_count):
+        record = unpack_heap_tid_map_record(
+            data,
+            offset + header.records_offset + index * header.record_bytes,
+        )
+        if record.flags & HEAP_TID_MAP_RECORD_VALID:
+            valid_count += 1
+        if index < 16:
+            sample.append(record.to_dict())
+    payload = header.to_dict()
+    payload['offset'] = offset
+    payload['bytes'] = byte_size
+    payload['valid_count'] = valid_count
+    payload['sample'] = sample
+    return payload
+
+
 def pack_score_table_metadata(
     row_scores: tuple[float, ...] | list[float],
 ) -> bytes:
@@ -6756,6 +6949,14 @@ def validate_shard_forest_metadata_extension(
                 'full-vector dimensions must match segment dimensions'
             )
         return 0, 0
+    if magic == HEAP_TID_MAP_MAGIC:
+        validate_heap_tid_map_metadata_blob(
+            data,
+            offset + extension_offset,
+            header.total_bytes - extension_offset,
+            base_records,
+        )
+        return 0, 0
     if magic == TAIL_AWARE_PROOF_MAGIC:
         validate_tail_aware_proof_metadata_blob(
             data,
@@ -6930,6 +7131,13 @@ def validate_shard_forest_metadata_extension(
                 raise ValueError(
                     'full-vector dimensions must match segment dimensions'
                 )
+        elif record.tag == HEAP_TID_MAP_MAGIC:
+            validate_heap_tid_map_metadata_blob(
+                data,
+                section_offset,
+                record.section_bytes,
+                base_records,
+            )
         else:
             raise ValueError('unsupported shard forest section tag')
 
@@ -7134,6 +7342,7 @@ def pack_shard_forest_metadata(
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
     full_vector_metadata: bytes = b'',
+    heap_tid_map_metadata: bytes = b'',
 ) -> bytes:
     labels = bytearray()
     dimensions = int(shards[0]['dimensions']) if shards else 0
@@ -7299,6 +7508,13 @@ def pack_shard_forest_metadata(
             len(full_vector_metadata),
             base_records,
         )
+    if heap_tid_map_metadata:
+        validate_heap_tid_map_metadata_blob(
+            heap_tid_map_metadata,
+            0,
+            len(heap_tid_map_metadata),
+            base_records,
+        )
     if (
         lexical_upper_metadata and
         (
@@ -7314,7 +7530,8 @@ def pack_shard_forest_metadata(
             tail_vector_upper_active_gather_metadata or
             tail_vector_upper_compact_proof_metadata or
             vector_pq_metadata or
-            full_vector_metadata
+            full_vector_metadata or
+            heap_tid_map_metadata
         )
     ):
         metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
@@ -7366,6 +7583,8 @@ def pack_shard_forest_metadata(
             sections.append((VECTOR_PQ_MAGIC, vector_pq_metadata))
         if full_vector_metadata:
             sections.append((FULL_VECTOR_MAGIC, full_vector_metadata))
+        if heap_tid_map_metadata:
+            sections.append((HEAP_TID_MAP_MAGIC, heap_tid_map_metadata))
         extension_payload = pack_section_directory(
             sections,
             metadata_extension_offset,
@@ -7380,7 +7599,8 @@ def pack_shard_forest_metadata(
         tail_vector_upper_metadata or
         tail_vector_upper_gather_metadata or
         tail_vector_upper_active_gather_metadata or
-        tail_vector_upper_compact_proof_metadata
+        tail_vector_upper_compact_proof_metadata or
+        heap_tid_map_metadata
     ):
         metadata_extension_offset = hivf_blobs_offset + len(hivf_blobs)
         sections = []
@@ -7413,6 +7633,8 @@ def pack_shard_forest_metadata(
                 TAIL_VECTOR_UPPER_COMPACT_PROOF_MAGIC,
                 tail_vector_upper_compact_proof_metadata,
             ))
+        if heap_tid_map_metadata:
+            sections.append((HEAP_TID_MAP_MAGIC, heap_tid_map_metadata))
         extension_payload = pack_section_directory(
             sections,
             metadata_extension_offset,
@@ -7643,6 +7865,22 @@ def read_shard_forest_metadata_summary_from_path(
         metadata_start, metadata_bytes = lexical_row_block_section
         payload['lexical_row_block_metadata'] = (
             read_lexical_row_block_metadata_summary_from_blob(
+                data,
+                metadata_start,
+                metadata_bytes,
+                header.base_records,
+            )
+        )
+    heap_tid_map_section = find_shard_forest_section(
+        data,
+        header.shard_forest_metadata_offset,
+        header.shard_forest_metadata_bytes,
+        HEAP_TID_MAP_MAGIC,
+    )
+    if heap_tid_map_section is not None:
+        metadata_start, metadata_bytes = heap_tid_map_section
+        payload['heap_tid_map_metadata'] = (
+            read_heap_tid_map_metadata_summary_from_blob(
                 data,
                 metadata_start,
                 metadata_bytes,

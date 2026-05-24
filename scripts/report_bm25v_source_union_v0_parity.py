@@ -213,11 +213,15 @@ def next_gate_lines(data: dict[str, Any]) -> list[str]:
     elif gate_passed:
         lines.extend([
             '- q300 Source-Union V0 parity is complete.',
-            '- Next run PostgreSQL-owned immutable generation storage safety '
-            'gates: publish ordering, scan pinning, crash-before/after '
-            'publish, and conservative cleanup.',
-            '- After storage safety, run BM25 main 10-run regression before '
-            'public SQL/API design.',
+            '- If not already done for the same branch state, run '
+            'PostgreSQL-owned immutable generation storage safety gates: '
+            'publish ordering, scan pinning, crash-before/after publish, and '
+            'conservative cleanup.',
+            '- If C/SQL/AM changed after the last regression artifact, rerun '
+            'the BM25 main 10-run regression before public SQL/API design.',
+            '- After parity, storage safety, and BM25 regression are all '
+            'current, Source-Union V0 is ready for the experimental '
+            'product/API gate.',
         ])
     else:
         lines.extend([
@@ -326,8 +330,9 @@ def render_report(data: dict[str, Any], input_path: Path) -> str:
         '',
         'This report is the engineering gate for BM25v Source-Union V0. It '
         'checks C/SQL diagnostic implementation parity against the Python '
-        'fixed-L2 source-union oracle. The gate is top-k doc-set parity; '
-        'strict list order is retained as tie-diagnostic telemetry because '
+        'fixed-L2 exact fused reference. The C path is accepted when the '
+        'generation-owned source-union executor covers the exact top-k set. '
+        'Strict list order is retained as tie-diagnostic telemetry because '
         'float32 score ties may order equal-score rows differently. It is not '
         'a public recall matrix and does not define the final BM25v SQL API.',
         '',
@@ -398,7 +403,7 @@ def render_report(data: dict[str, Any], input_path: Path) -> str:
             '',
         ])
     lines.extend(next_gate_lines(data))
-    return '\n'.join(lines)
+    return '\n'.join(lines).rstrip()
 
 
 def main() -> int:

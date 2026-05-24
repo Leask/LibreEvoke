@@ -50,6 +50,7 @@ def small_shard_forest_blob(
     tail_vector_upper_compact_proof_metadata: bytes = b'',
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
+    heap_tid_map_metadata: bytes = b'',
 ) -> bytes:
     config = hivf.HivfConfig(branch_factor=2, max_depth=2, leaf_size=1)
     docs = [record.doc for record in generation.base_index.records]
@@ -109,6 +110,7 @@ def small_shard_forest_blob(
         ),
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
+        heap_tid_map_metadata=heap_tid_map_metadata,
     )
 
 
@@ -231,6 +233,14 @@ def small_vector_pq_blob() -> bytes:
     ]
     codes = np.asarray([[0], [0], [1]], dtype=np.uint8)
     return segment_format.pack_vector_pq_metadata(centroids, codes)
+
+
+def small_heap_tid_map_blob() -> bytes:
+    return segment_format.pack_heap_tid_map_metadata([
+        (1, 1),
+        (1, 2),
+        (2, 1),
+    ])
 
 
 def test_segment_header_roundtrip() -> None:
@@ -1088,6 +1098,44 @@ def test_segment_header_roundtrip_with_vector_pq_metadata() -> None:
         )
 
 
+def test_segment_header_roundtrip_with_heap_tid_map_metadata() -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(
+        generation,
+        lexical_upper_metadata=small_lexical_upper_blob(),
+        lexical_row_metadata=small_lexical_row_blob(),
+        heap_tid_map_metadata=small_heap_tid_map_blob(),
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        summary = segment_format.segment_file_summary(path)
+        forest_summary = summary['shard_forest_metadata']
+        directory = forest_summary['section_directory']
+        heap_tid_map = forest_summary['heap_tid_map_metadata']
+
+        assert_true(
+            [section['tag'] for section in directory['sections']] ==
+            ['BM25VI1', 'BM25VL1', 'BM25VR2'],
+            'section directory should include heap TID map metadata',
+        )
+        assert_true(
+            heap_tid_map['format'] == 'bm25v_heap_tid_map_v1',
+            'heap TID map format',
+        )
+        assert_true(heap_tid_map['record_count'] == 3, 'heap TID map rows')
+        assert_true(heap_tid_map['valid_count'] == 3, 'heap TID map valid rows')
+        assert_true(
+            heap_tid_map['sample'][0]['ctid'] == '(1,1)',
+            'heap TID map sample ctid',
+        )
+
+
 def test_lexical_row_metadata_postings_decode() -> None:
     payload = small_lexical_row_blob()
     postings = segment_format.read_lexical_row_metadata_postings_from_blob(
@@ -1544,6 +1592,7 @@ def main() -> None:
     test_segment_header_roundtrip_with_tail_vector_upper_gather_metadata()
     test_segment_header_roundtrip_with_section_directory()
     test_segment_header_roundtrip_with_vector_pq_metadata()
+    test_segment_header_roundtrip_with_heap_tid_map_metadata()
     test_lexical_row_metadata_postings_decode()
     test_field_term_block_metadata_rejects_bad_bitmap()
     test_field_term_block_stream_rejects_bad_bitmap()

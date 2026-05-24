@@ -227,14 +227,18 @@ Return columns:
 | Column | Meaning |
 | --- | --- |
 | `doc_id` | configured document id or encoded `ctid` from the V0 builder |
+| `ctid` | heap TID from the generation-owned `BM25VI1` map, or `NULL` when unavailable |
 | `rank` | one-based rank after exact fused rerank |
 | `score` | final fused score after exact rerank |
+| `bm25_score` | weighted BM25 component used in `score` |
+| `vector_score` | weighted vector component used in `score` |
 | `generation_id` | immutable generation used by the scan |
 
-`ctid`, `bm25_score`, and `vector_score` remain product goals. They require a
-stable row-id mapping and component-score extraction from the Source-Union
-executor. The V0 wrapper deliberately starts with the columns already proven by
-the q100/q300 Source-Union gate.
+The V0 builder now writes the heap TID map as generation-owned metadata.
+`ctid` is a heap lifecycle identity, not a durable application id; table rewrites
+or rebuilding the generation can change it. Component score columns are
+extracted from the same generation-owned Source-Union score source that
+produces the final fused score.
 
 The first public query API should be rowset-first. It should not expose packed
 result types or require callers to manage source windows.

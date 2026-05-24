@@ -7,6 +7,7 @@ import json
 import math
 import os
 import statistics
+import sys
 import time
 from dataclasses import replace
 from pathlib import Path
@@ -403,9 +404,22 @@ def evaluate_dataset_model(
     )
     qrels_dir = sensitivity.download_and_unpack_dataset(dataset, beir_dir)
     qrels = sensitivity.read_qrels(qrels_dir / 'qrels' / 'test.tsv')
+    bm25_candidates_by_query: dict[str, dict[int, list[int]]] = {
+        query.name: {
+            candidate_k: bm25_candidate_ids(
+                docs,
+                query,
+                stats,
+                candidate_k,
+            )
+            for candidate_k in candidate_ks
+        }
+        for query in queries
+    }
 
     exact_by_query: dict[str, oracle.QueryResult] = {}
     exact_vector_by_query: dict[str, dict[int, float]] = {}
+    exact_vector_ids_by_query: dict[str, dict[int, list[int]]] = {}
     with conn.cursor() as cur:
         create_schema_and_table(cur, schema_name, dimension)
         insert_vectors(cur, schema_name, docs)
@@ -413,6 +427,10 @@ def evaluate_dataset_model(
         for query in queries:
             distances = fetch_all_distances(cur, schema_name, query.query_vector)
             exact_vector_by_query[query.name] = distances
+            exact_vector_ids_by_query[query.name] = {
+                candidate_k: exact_vector_ids(distances, candidate_k)
+                for candidate_k in candidate_ks
+            }
             exact_by_query[query.name] = (
                 sensitivity.rabitq8_result_from_distances(
                     docs,
@@ -446,13 +464,12 @@ def evaluate_dataset_model(
                 distances = exact_vector_by_query[query.name]
                 exact = exact_by_query[query.name]
                 for candidate_k in candidate_ks:
-                    exact_ids = exact_vector_ids(distances, candidate_k)
+                    exact_ids = (
+                        exact_vector_ids_by_query[query.name][candidate_k]
+                    )
                     ann_slice = ann_ids[:candidate_k]
-                    bm25_ids = bm25_candidate_ids(
-                        docs,
-                        query,
-                        stats,
-                        candidate_k,
+                    bm25_ids = (
+                        bm25_candidates_by_query[query.name][candidate_k]
                     )
                     quality = candidate_rerank_quality(
                         exact,
@@ -536,11 +553,23 @@ def main() -> None:
         'lists': args.lists,
         'results': {},
     }
+    args.output.parent.mkdir(parents=True, exist_ok=True)
     try:
         with psycopg.connect(args.dsn, autocommit=True) as conn:
             for dataset in datasets:
                 payload['results'][dataset] = {}
                 for model_slug in models:
+                    print(
+                        (
+                            '[bm25v-rabitq8] start '
+                            f'dataset={dataset} model={model_slug} '
+                            f'docs={args.docs_limit} '
+                            f'queries={args.query_limit}'
+                        ),
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    started = time.perf_counter()
                     payload['results'][dataset][model_slug] = (
                         evaluate_dataset_model(
                             conn,
@@ -557,6 +586,20 @@ def main() -> None:
                             args.schema,
                         )
                     )
+                    elapsed = time.perf_counter() - started
+                    print(
+                        (
+                            '[bm25v-rabitq8] done '
+                            f'dataset={dataset} model={model_slug} '
+                            f'elapsed={elapsed:.1f}s'
+                        ),
+                        file=sys.stderr,
+                        flush=True,
+                    )
+                    args.output.write_text(
+                        json.dumps(payload, indent=2, sort_keys=True) + '\n',
+                        encoding='utf-8',
+                    )
     finally:
         if not args.keep_schema:
             with psycopg.connect(args.dsn, autocommit=True) as conn:
@@ -567,7 +610,6 @@ def main() -> None:
                         )
                     )
 
-    args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
         json.dumps(payload, indent=2, sort_keys=True) + '\n',
         encoding='utf-8',

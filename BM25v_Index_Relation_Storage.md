@@ -180,6 +180,7 @@ Existing sections already cover part of this:
 - `BM25VF1` owns shard/hIVF physical layout;
 - `BM25VL1` owns term-centric node upper metadata;
 - `BM25VR2` owns lexical row-score postings;
+- `BM25VI1` owns optional generation-row to heap-`ctid` mapping;
 - `BM25VD1` owns the optional section directory.
 
 The missing source-union slice is a vector candidate source section. The first
@@ -597,8 +598,9 @@ instead of one global hIVF trailer. The trailer contains:
 - one nested hIVF metadata blob per shard;
 - an optional metadata extension after the nested hIVF blobs. Legacy test
   segments may store a direct `BM25VL1` lexical-upper trailer. Newer diagnostic
-  segments may store a `BM25VD1` section directory containing `BM25VL1` plus an
-  optional `BM25VS1` owned score table;
+  segments may store a `BM25VD1` section directory containing `BM25VL1` plus
+  optional `BM25VR2`, `BM25VP1`, `BM25VI1`, and diagnostic `BM25VS1`
+  sections;
 - a row-order contract where shard ranges are contiguous and cover every base
   row exactly once.
 
@@ -674,7 +676,8 @@ deeper physical-layout line.
 
 Source-union V0 remains the engineering safety line. One immutable generation
 owns the lexical row-score source (`BM25VR2`), vector/PQ source (`BM25VP1`),
-doc-id mapping, BM25 stats, and vector metadata. Query execution still has two
+doc-id mapping, optional heap-`ctid` mapping (`BM25VI1`), BM25 stats, and
+vector metadata. Query execution still has two
 internal sources, but they are owned by one BM25v generation and exact-reranked
 inside the diagnostic executor. This is not an external hybrid index.
 
@@ -805,31 +808,40 @@ belongs to Source-Union V0 C/Python parity and storage safety.
 
 ## Source-Union V0 Engineering Gate
 
-The Source-Union V0 path now has a local parity harness:
+The Source-Union V0 path now has a product-shaped local parity harness:
 
-- `scripts/benchmark_bm25v_source_union_v0_parity.py`
+- `scripts/benchmark_bm25v_source_union_v0_batch_parity.py`
 
-The harness exports qrels-aware windows from `bm25v_snowflake_full`, computes a
-Python fixed-L2 source-union oracle, then calls the C SQL diagnostic through
-`psql_bm25s_bm25v_index_query_source_union(_explain)`. This keeps the C/Python
-comparison on the same scoring contract as the current PostgreSQL diagnostic:
-fixed BM25 normalization, fixed L2 vector normalization, exact rerank over the
-source union, and generation-owned `BM25VP1`/`BM25VR2` metadata.
+The harness reads qrels-aware Snowflake fixtures from the local full-corpus
+fixture cache, publishes one PostgreSQL-owned generation per dataset, and runs
+all queries against that same generation. This keeps the C/Python comparison on
+the same scoring contract as the current PostgreSQL diagnostic: fixed BM25
+normalization, fixed L2 vector normalization, exact rerank over the source
+union, and generation-owned `BM25VP1`/`BM25VR2`/`BM25RW1` metadata.
 
-Initial smoke:
+Current full-matrix result:
 
-| Dataset | Docs | Queries | Top-k | C/Python overlap | C/exact overlap | Decision |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| scifact | 500 | 3 | 10 | 1.000000 | 1.000000 | pass |
+| Gate | Docs | Queries | Top-k | C/exact set overlap | Failures | Mean candidates | Decision |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| q100 | 5000 | 1342 | 100 | 1.000000 | 0 | 332.493 | pass |
+| q300 | 5000 | 3742 | 100 | 1.000000 | 0 | 336.158 | pass |
 
-The smoke is intentionally small. Its purpose is to lock the parity contract
-before q100/q300. The next storage-shaped tasks are:
+The base-generation batch harness replaces the older per-query segment gate for
+productization evidence. The older harness remains useful for focused smoke, but
+it rebuilt query-specific segment metadata for every query and did not represent
+the V0 storage shape.
 
-- run q100 15-dataset C/Python source-union parity;
-- run q300 only if q100 C/Python overlap remains `1.0`;
-- reject silent `BM25VS1` fallback in the default diagnostic path;
-- harden immutable generation publish, scan pinning, rollback visibility, and
-  compact cleanup before any public API design.
+The q100/q300 artifacts are:
+
+- `docs/performance/data/diagnostics/bm25v-source-union-v0-batch-parity-q100-current.json`
+- `docs/performance/data/diagnostics/bm25v-source-union-v0-batch-parity-q300-current.json`
+
+The next product-shaped tasks are no longer broad research tasks. They are:
+
+- keep rejecting silent `BM25VS1` fallback in the default diagnostic path;
+- keep Source-Union V0 as the default internal engine;
+- expose only the minimal experimental query/explain surface;
+- keep field/term frontier and scheduler constants diagnostic-only.
 
 The index-relation smoke now pins a repeatable-read reader on generation `1`,
 publishes generation `2`, verifies the pinned reader still sees generation `1`

@@ -38,7 +38,7 @@
         "threshold": 9.49927139,
         "upper_checks": 128
       },
-      "c_process_ms": 4.283083020709455,
+      "c_process_ms": 4.603542038239539,
       "expected_doc_ids": [
         1,
         2,
@@ -83,7 +83,7 @@
         "threshold": 9.49927139,
         "upper_checks": 128
       },
-      "c_process_ms": 4.0184169774875045,
+      "c_process_ms": 3.4929579123854637,
       "expected_doc_ids": [
         1,
         2,
@@ -128,7 +128,7 @@
         "threshold": 9.8511095,
         "upper_checks": 128
       },
-      "c_process_ms": 3.8992080371826887,
+      "c_process_ms": 4.168500076048076,
       "expected_doc_ids": [
         18,
         38,
@@ -173,7 +173,7 @@
         "threshold": 10.3669434,
         "upper_checks": 128
       },
-      "c_process_ms": 3.8576669758185744,
+      "c_process_ms": 3.580917022190988,
       "expected_doc_ids": [
         9,
         14,
@@ -218,7 +218,7 @@
         "threshold": 6.39766169,
         "upper_checks": 128
       },
-      "c_process_ms": 3.3688750118017197,
+      "c_process_ms": 3.4027090296149254,
       "expected_doc_ids": [
         16,
         26,
@@ -244,10 +244,10 @@
     "k": 10,
     "subvector_count": 1
   },
-  "generated_at": "2026-05-23T03:38:22.158133+00:00",
+  "generated_at": "2026-05-23T14:09:05.270245+00:00",
   "git": {
     "branch": "bm25v",
-    "commit": "32d41ff67eba9ca9f0b9a14cae89ca2e1e1371b3"
+    "commit": "f955b0e926d80f683fe0f6e307c9302b04f9ba26"
   },
   "quality": {
     "block_bound_violation_count": 0,
@@ -256,6 +256,6 @@
     "query_count": 5
   },
   "timing": {
-    "mean_c_process_ms": 3.8854500045999885
+    "mean_c_process_ms": 3.8497252156957984
   }
 }

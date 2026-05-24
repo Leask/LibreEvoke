@@ -1,17 +1,21 @@
 # BM25v Source-Union V0 Engineering Report
 
-Generated at: `2026-05-20T20:08:00.048172+00:00`
+Generated at: `2026-05-23T21:14:43.062632+00:00`
 
 ## Scope
 
-This report is the engineering gate for BM25v Source-Union V0. It checks C/SQL diagnostic implementation parity against the Python fixed-L2 source-union oracle. The gate is top-k doc-set parity; strict list order is retained as tie-diagnostic telemetry because float32 score ties may order equal-score rows differently. It is not a public recall matrix and does not define the final BM25v SQL API.
+This report is the engineering gate for BM25v Source-Union V0. It checks C/SQL diagnostic implementation parity against the Python fixed-L2 exact fused reference. The C path is accepted when the generation-owned source-union executor covers the exact top-k set. Strict list order is retained as tie-diagnostic telemetry because float32 score ties may order equal-score rows differently. It is not a public recall matrix and does not define the final BM25v SQL API.
 
 The default diagnostic path must read generation-owned `BM25VP1` vector metadata and `BM25VR2` lexical row metadata. Missing required sections are hard failures in the C path; `BM25VS1` is diagnostic only and must not hide production metadata gaps.
 
 ## Input
 
-- JSON artifact: `docs/performance/data/diagnostics/bm25v-source-union-v0-parity-q300-current.json`
-- Query artifacts: `/private/tmp/bm25v-source-union-v0-q300-artifacts-fixed`
+- JSON artifact: `docs/performance/data/diagnostics/bm25v-source-union-v0-batch-parity-q300-current.json`
+- Query artifacts: `/private/tmp/bm25v-source-union-v0-batch-q300-artifacts`
+
+## Artifact Note
+
+batch Source-Union V0 full matrix gate
 
 ## Gate Summary
 
@@ -21,10 +25,10 @@ The default diagnostic path must read generation-owned `BM25VP1` vector metadata
 | Expected queries | 3742 |
 | Completed queries | 3742 |
 | Failures | 0 |
-| Command failures with diagnostic payload | 46 |
+| Command failures with diagnostic payload | 0 |
 | Gate-passed rows | 3742 |
-| C/Python exact matches | 3738 |
-| C/exact fused matches | 3738 |
+| C/Python exact matches | 3734 |
+| C/exact fused matches | 3734 |
 | C/Python set matches | 3742 |
 | C/exact set matches | 3742 |
 | Short C results | 0 |
@@ -32,10 +36,10 @@ The default diagnostic path must read generation-owned `BM25VP1` vector metadata
 | Mean C/exact overlap | 1.000000 |
 | Mean C/Python recall | 1.000000 |
 | Mean C/exact recall | 1.000000 |
-| Mean Python candidates | 316.901122 |
+| Mean Python candidates | 336.157670 |
 | Mean C union candidates | 336.157670 |
 | Mean C exact rerank rows | 336.157670 |
-| Mean elapsed ms/query | 24844.906013 |
+| Mean elapsed ms/query | 27.271801 |
 
 `Command failures with diagnostic payload` means the lower-level segment benchmark returned a non-zero process exit, but still wrote a usable Source-Union diagnostic payload. The Source-Union V0 gate uses that payload and evaluates doc-set parity explicitly.
 
@@ -61,27 +65,27 @@ The default diagnostic path must read generation-owned `BM25VP1` vector metadata
 | shard_selector_config | 8x1x1 |
 | shard_hivf_config | 4x2x16 |
 | full_vector_rerank | True |
-| artifact_dir | /private/tmp/bm25v-source-union-v0-q300-artifacts-fixed |
+| artifact_dir | /private/tmp/bm25v-source-union-v0-batch-q300-artifacts |
 
 ## Dataset Breakdown
 
 | Dataset | Rows | Failures | Gate rows | C/exact order | C/exact set | Short C | C/Python overlap | C/exact overlap | C/exact recall | Python candidates | C candidates | C rerank rows |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| arguana | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 325.726667 | 329.840000 | 329.840000 |
-| climate-fever | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 307.706667 | 332.776667 | 332.776667 |
-| cqadupstack | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 314.160000 | 330.546667 | 330.546667 |
-| dbpedia-entity | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 280.683333 | 318.373333 | 318.373333 |
-| fever | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 349.340000 | 364.433333 | 364.433333 |
-| fiqa | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 330.593333 | 337.936667 | 337.936667 |
-| hotpotqa | 300 | 0 | 300 | 299 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 358.263333 | 363.173333 | 363.173333 |
-| msmarco | 43 | 0 | 43 | 43 | 43 | 0 | 1.000000 | 1.000000 | 1.000000 | 273.279070 | 307.348837 | 307.348837 |
-| nfcorpus | 300 | 0 | 300 | 298 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 222.346667 | 281.576667 | 281.576667 |
-| nq | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 343.703333 | 354.416667 | 354.416667 |
-| quora | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 338.076667 | 350.926667 | 350.926667 |
-| scidocs | 300 | 0 | 300 | 299 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 312.766667 | 333.993333 | 333.993333 |
-| scifact | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 330.700000 | 343.893333 | 343.893333 |
-| trec-covid | 50 | 0 | 50 | 50 | 50 | 0 | 1.000000 | 1.000000 | 1.000000 | 303.260000 | 323.320000 | 323.320000 |
-| webis-touche2020 | 49 | 0 | 49 | 49 | 49 | 0 | 1.000000 | 1.000000 | 1.000000 | 300.204082 | 325.591837 | 325.591837 |
+| arguana | 300 | 0 | 300 | 295 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 329.840000 | 329.840000 | 329.840000 |
+| climate-fever | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 332.776667 | 332.776667 | 332.776667 |
+| cqadupstack | 300 | 0 | 300 | 299 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 330.546667 | 330.546667 | 330.546667 |
+| dbpedia-entity | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 318.373333 | 318.373333 | 318.373333 |
+| fever | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 364.433333 | 364.433333 | 364.433333 |
+| fiqa | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 337.936667 | 337.936667 | 337.936667 |
+| hotpotqa | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 363.173333 | 363.173333 | 363.173333 |
+| msmarco | 43 | 0 | 43 | 43 | 43 | 0 | 1.000000 | 1.000000 | 1.000000 | 307.348837 | 307.348837 | 307.348837 |
+| nfcorpus | 300 | 0 | 300 | 298 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 281.576667 | 281.576667 | 281.576667 |
+| nq | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 354.416667 | 354.416667 | 354.416667 |
+| quora | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 350.926667 | 350.926667 | 350.926667 |
+| scidocs | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 333.993333 | 333.993333 | 333.993333 |
+| scifact | 300 | 0 | 300 | 300 | 300 | 0 | 1.000000 | 1.000000 | 1.000000 | 343.893333 | 343.893333 | 343.893333 |
+| trec-covid | 50 | 0 | 50 | 50 | 50 | 0 | 1.000000 | 1.000000 | 1.000000 | 323.320000 | 323.320000 | 323.320000 |
+| webis-touche2020 | 49 | 0 | 49 | 49 | 49 | 0 | 1.000000 | 1.000000 | 1.000000 | 325.591837 | 325.591837 | 325.591837 |
 
 ## Stop Reasons
 
@@ -92,7 +96,7 @@ The default diagnostic path must read generation-owned `BM25VP1` vector metadata
 ## Next Gate
 
 - q300 Source-Union V0 parity is complete.
-- PostgreSQL-owned immutable generation storage safety gates passed: publish ordering, scan pinning, crash-before/after publish, and conservative cleanup.
-- BM25 main-path 10-run regression passed against `origin/main` in the same local PostgreSQL 18 instance.
-- Next step is BM25v V0 product API planning, still behind experimental/internal labeling.
+- If not already done for the same branch state, run PostgreSQL-owned immutable generation storage safety gates: publish ordering, scan pinning, crash-before/after publish, and conservative cleanup.
+- If C/SQL/AM changed after the last regression artifact, rerun the BM25 main 10-run regression before public SQL/API design.
+- After parity, storage safety, and BM25 regression are all current, Source-Union V0 is ready for the experimental product/API gate.
 - Keep field/term frontier frozen as research-only until a certified bound model beats source-union materialization.

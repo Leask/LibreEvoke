@@ -8,11 +8,14 @@ BM25VP1 vector acceleration is complete for the current Source-Union V0
 productization phase.
 
 The default BM25v path now has a generation-owned vector source with compressed
-PQ candidate order and full-vector exact rerank payload. The q100/q300 public
-wrapper gates keep exact fused top-k parity while using this BM25VP1 source.
-ANN/RabitQ-style candidates remain diagnostic-only: the conservative external
-guard is close to exact, but it is not exact enough to replace the current
-full-rerank truth path as the default.
+PQ candidate order and full-vector exact rerank payload. The q100/q300
+Source-Union gates keep exact fused top-k parity while using this BM25VP1
+source.
+
+ANN/RabitQ-style candidates remain diagnostic-only. A new 15-dataset q100 guard
+confirms the earlier conclusion: VectorChord/rabitq8 is promising as a future
+vector-source accelerator, but it is not exact enough and does not reduce the
+current V0 candidate materialization enough to enter the default path.
 
 ## Source-Union Wrapper Evidence
 
@@ -77,6 +80,41 @@ Interpretation:
 - Neither setting changes the Phase 5 default: BM25VP1 can accelerate candidate
   order, but approximate ANN cannot become scoring truth.
 
+## 15-Dataset RabitQ Optimizer Gate
+
+The productization follow-up runs the same idea on the 15-dataset Snowflake
+256d q100 fixture with `docs_limit=5000`, `top_k=100`, `lists=256`, and
+`candidate_k=100,300`.
+
+Artifact:
+
+- `docs/performance/data/diagnostics/bm25v-rabitq8-ann-15x5k-q100-current.json`
+
+Summary:
+
+| Probes | Candidate k | Mean top-k overlap | Min top-k overlap | Mean nDCG vs exact | Mean oracle misses | Mean union candidates | Mean vector recall | Mean ANN ms |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 64 | 100 | 0.903958 | 0.850200 | 0.996655 | 9.604180 | 168.341 | 0.919324 | 2.357009 |
+| 64 | 300 | 0.984497 | 0.906800 | 0.999340 | 1.550291 | 512.038 | 0.835036 | 2.357009 |
+| 128 | 100 | 0.915340 | 0.866700 | 0.997522 | 8.465991 | 167.803 | 0.977379 | 3.220259 |
+| 128 | 300 | 0.996203 | 0.971400 | 0.999855 | 0.379698 | 509.814 | 0.952331 | 3.220259 |
+
+Decision:
+
+- `candidate_k=100` is too lossy.
+- `candidate_k=300, probes=128` is close, but still misses exact top-k rows on
+  the q100 matrix. The worst dataset is `nfcorpus` with top-k overlap
+  `0.9714` and mean oracle misses `2.86`.
+- The candidate count is also worse than the current Source-Union V0 q100 gate:
+  about `509.8` candidates versus `332.5`.
+- The ANN vector latency is only slightly better than the current BM25VP1
+  vector-source path at this 5k window scale, so the quality/candidate tradeoff
+  is not favorable for V0.
+
+Conclusion: keep VectorChord/rabitq8 as a diagnostic and future large-index
+optimizer candidate. Do not expose it in the product API and do not run q300
+for this phase unless a stronger fallback/certification path is added.
+
 ## Phase 5 Acceptance
 
 | Requirement | Status |
@@ -84,14 +122,13 @@ Interpretation:
 | Store compressed vector codes in BM25VP1 | Done: wrapper gates use `pq_subvectors=16`, `pq_centroids=64`. |
 | Keep exact/high-fidelity vector rerank payload | Done: wrapper gates use `full_vector_rerank=true`. |
 | Expose vector-source telemetry | Done: q100/q300 artifacts report vector source time, scanned rows, order count, payload pages, and cache counters. |
-| Add ANN candidate mode behind exact-rerank boundary | Held as diagnostic: VectorChord/rabitq8 guard is close but not exact enough for default. |
+| Add ANN candidate mode behind exact-rerank boundary | Held as diagnostic: the 15-dataset q100 guard is close but not exact and does not beat current V0 candidate materialization. |
 | Validate quality | Done: q100/q300 wrapper overlap remains `1.0`; ANN guard is documented separately. |
 
 ## Next Phase
 
-Move to Phase 6: `BM25VR2` lexical acceleration. The next useful work is
-block-max/WAND-style lexical pruning and source-order locality inside the
-lexical source, while preserving the current exact Source-Union V0 wrapper
-contract.
+Move to the experimental product/API gate with Source-Union V0 as the default.
+VectorChord/rabitq8 remains a future optimizer line that needs a stronger
+fallback/certification strategy before it can affect default execution.
 
 Machine-readable summary: `docs/performance/data/diagnostics/bm25v-bm25vp1-vector-acceleration-current.json`

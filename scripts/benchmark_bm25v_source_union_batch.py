@@ -14,7 +14,7 @@ import sys
 import tempfile
 import time
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 
@@ -78,10 +78,6 @@ class SourceUnionSqlBatchContext:
             raise RuntimeError('SQL batch context is not open')
         segment_bytes = segment_path.read_bytes()
         segment_summary = segment_format.segment_file_summary(segment_path)
-        shard_forest_summary = segment_summary.get('shard_forest_metadata', {})
-        source_union_timings: list[float] = []
-        last_source_union_rows: list[tuple[Any, ...]] = []
-        source_union_explain: tuple[Any, ...] | None = None
 
         with self.conn.cursor() as cur:
             cur.execute(
@@ -95,6 +91,28 @@ class SourceUnionSqlBatchContext:
             )
             self.conn.commit()
 
+        return self.run_source_union_published(
+            segment_summary,
+            query,
+            fused_diagnostic,
+            args,
+        )
+
+    def run_source_union_published(
+        self,
+        segment_summary: dict[str, Any],
+        query: tuple[float, ...],
+        fused_diagnostic: segment_bench.FusedDiagnosticPayload,
+        args: argparse.Namespace,
+    ) -> dict[str, Any]:
+        if self.conn is None:
+            raise RuntimeError('SQL batch context is not open')
+        shard_forest_summary = segment_summary.get('shard_forest_metadata', {})
+        source_union_timings: list[float] = []
+        last_source_union_rows: list[tuple[Any, ...]] = []
+        source_union_explain: tuple[Any, ...] | None = None
+
+        with self.conn.cursor() as cur:
             for _ in range(args.repeats):
                 started = time.perf_counter()
                 cur.execute(
@@ -431,6 +449,19 @@ def parse_args() -> tuple[argparse.Namespace, argparse.Namespace]:
         help='Keep per-query JSON payloads beside the aggregate output.',
     )
     parser.add_argument(
+        '--compact-output',
+        action='store_true',
+        help=(
+            'Write only gate-critical per-query fields to the aggregate JSON. '
+            'This keeps q100/q300 matrix artifacts small enough to archive.'
+        ),
+    )
+    parser.add_argument(
+        '--quiet',
+        action='store_true',
+        help='Print only the output path instead of the full JSON payload.',
+    )
+    parser.add_argument(
         '--keep-segment-dirs',
         action='store_true',
         help='Keep per-query serialized segment directories.',
@@ -478,6 +509,15 @@ def parse_args() -> tuple[argparse.Namespace, argparse.Namespace]:
             'query with shard-forest metadata supplied as an overlay bytea.'
         ),
     )
+    parser.add_argument(
+        '--base-generation-only',
+        action='store_true',
+        help=(
+            'Publish the query-independent base segment once and run every '
+            'query against generation-owned metadata only. This is the '
+            'product-shaped Source-Union V0 gate path.'
+        ),
+    )
     args, segment_raw_args = parser.parse_known_args()
     segment_args = parse_segment_args(segment_raw_args)
     segment_args.index_source_union_diagnostic = True
@@ -522,6 +562,7 @@ def load_fixture_state(args: argparse.Namespace) -> FixtureState:
         raise ValueError('fixture did not load any documents')
     if not queries:
         raise ValueError('fixture did not load any queries')
+    queries = [replace(query, k=args.k) for query in queries]
     generation = segment_bench.build_compacted_generation(
         segment_bench.partition_documents(documents, args),
         args,
@@ -1592,6 +1633,90 @@ def run_query(
             context.cleanup()
 
 
+def run_base_generation_query(
+    sql_context: SourceUnionSqlBatchContext,
+    state: FixtureState,
+    base_segment_summary: dict[str, Any],
+    query_index: int,
+    base_args: argparse.Namespace,
+    output_dir: Path,
+    keep_outputs: bool,
+) -> dict[str, Any]:
+    args = query_segment_args(base_args, query_index)
+    if query_index < 0 or query_index >= len(state.queries):
+        raise ValueError(f'query-index {query_index} is outside loaded range')
+    query_spec = state.queries[query_index]
+    if not query_spec.query_vector:
+        raise ValueError(f'query-index {query_index} has no query vector')
+
+    phase_start = time.perf_counter()
+    artifacts = query_artifacts_from_cache(
+        state,
+        query_spec,
+        not args.skip_full_oracle,
+    )
+    fused = source_union_fused_payload_from_cache(
+        state,
+        query_spec,
+        artifacts,
+        args,
+    )
+    fused_payload_ms = (time.perf_counter() - phase_start) * 1000.0
+    dataset = {
+        'mode': 'fixture-jsonl',
+        'name': state.dataset_name,
+        'documents': len(state.documents),
+        'query_count': len(state.queries),
+        'query_index': query_index,
+        'query_name': query_spec.name,
+        'vector_dim': len(state.documents[0].vector),
+        'segment_partition_mode': args.segment_partition_mode,
+        'shard_forest': (
+            state.base_shard_forest.summary
+            if state.base_shard_forest is not None else None
+        ),
+        'query_labels': segment_bench.field_term_query_labels(query_spec),
+    }
+    batch_timing_ms: dict[str, float] = {
+        'metadata_ms': 0.0,
+        'segment_write_ms': 0.0,
+        'fused_payload_ms': fused_payload_ms,
+        'split_overlay_payload_bytes': 0.0,
+    }
+    started_at = time.time()
+    phase_start = time.perf_counter()
+    sql_result = sql_context.run_source_union_published(
+        base_segment_summary,
+        query_spec.query_vector,
+        fused,
+        args,
+    )
+    batch_timing_ms['sql_ms'] = (
+        time.perf_counter() - phase_start
+    ) * 1000.0
+    payload = query_payload(
+        query_index,
+        dataset,
+        sql_result,
+        batch_timing_ms,
+        args,
+        started_at,
+    )
+    query_output = output_dir / f'source-union-query-{query_index}.json'
+    if keep_outputs:
+        segment_bench.write_json(query_output, payload)
+    else:
+        query_output.write_text(
+            json.dumps(payload, indent=2, sort_keys=True) + '\n',
+            encoding='utf-8',
+        )
+    result = sweep.load_source_union(query_output)
+    result['batch_timing_ms'] = batch_timing_ms
+    if not keep_outputs:
+        query_output.unlink()
+    return result
+
+
 def mean_batch_timing(
     results: list[dict[str, Any]],
     key: str,
@@ -1606,8 +1731,80 @@ def mean_batch_timing(
     return sum(values) / len(values)
 
 
+def compact_query_result(result: dict[str, Any]) -> dict[str, Any]:
+    source_summary = result.get('source_summary') or {}
+    batch_timing = result.get('batch_timing_ms') or {}
+    return {
+        'path': result.get('path'),
+        'success': result.get('success'),
+        'query_index': result.get('query_index'),
+        'query_name': result.get('query_name'),
+        'candidate_count': result.get('candidate_count'),
+        'doc_ids': result.get('doc_ids'),
+        'expected_doc_ids': result.get('expected_doc_ids'),
+        'full_oracle_doc_ids': result.get('full_oracle_doc_ids'),
+        'generation_owned_reference_doc_ids': (
+            result.get('generation_owned_reference_doc_ids')
+        ),
+        'exact_match': result.get('exact_match'),
+        'full_oracle_exact_match': result.get('full_oracle_exact_match'),
+        'generation_owned_exact_match': (
+            result.get('generation_owned_exact_match')
+        ),
+        'mean_ms': result.get('mean_ms'),
+        'probe_score_overhead': result.get('probe_score_overhead'),
+        'source_summary': {
+            key: source_summary.get(key)
+            for key in (
+                'exact_rerank_count',
+                'exact_score_evaluations',
+                'union_candidate_count',
+                'vector_candidate_count',
+                'bm25_candidate_count',
+                'final_vector_multiplier',
+                'final_bm25_multiplier',
+                'stop_reason',
+                'source_union_probe_bound_checked_rows',
+                'source_union_probe_bound_skipped_rows',
+                'score_source_lexical_block_upper_enabled',
+                'score_source_lexical_block_upper_block_rows',
+                'score_source_lexical_block_upper_block_count',
+                'score_source_lexical_block_upper_matched_labels',
+                'score_source_lexical_block_upper_refs',
+                'score_source_lexical_block_upper_distinct_blocks',
+                'score_source_lexical_block_upper_source_order_checked_rows',
+                'score_source_lexical_block_upper_source_order_pruned_rows',
+                'vector_source_ms',
+                'bm25_source_ms',
+                'score_source_setup_ms',
+                'adaptive_ms',
+            )
+        },
+        'timing_stats': result.get('timing_stats') or {},
+        'batch_timing_ms': {
+            key: batch_timing.get(key)
+            for key in (
+                'metadata_ms',
+                'segment_write_ms',
+                'fused_payload_ms',
+                'sql_ms',
+                'split_full_segment_bytes',
+                'split_base_segment_bytes',
+                'split_query_metadata_delta_bytes',
+                'split_overlay_payload_bytes',
+                'split_estimated_publish_savings_ratio',
+            )
+        },
+    }
+
+
 def main() -> int:
     args, segment_args = parse_args()
+    if args.base_generation_only and args.split_publish_overlay:
+        raise ValueError(
+            '--base-generation-only and --split-publish-overlay are mutually '
+            'exclusive'
+        )
     validate_segment_args(segment_args)
     query_indices = sweep.parse_query_indices(args.query_indices)
     state = load_fixture_state(segment_args)
@@ -1627,7 +1824,8 @@ def main() -> int:
     base_context: tempfile.TemporaryDirectory[str] | None = None
     try:
         with SourceUnionSqlBatchContext(target) as sql_context:
-            if args.split_publish_overlay:
+            base_segment_summary: dict[str, Any] | None = None
+            if args.split_publish_overlay or args.base_generation_only:
                 base_context = tempfile.TemporaryDirectory()
                 base_segment_path = write_base_segment(
                     Path(base_context.name),
@@ -1635,20 +1833,38 @@ def main() -> int:
                     segment_args,
                 )
                 sql_context.publish_segment(base_segment_path)
+                base_segment_summary = segment_format.segment_file_summary(
+                    base_segment_path
+                )
             for query_index in query_indices:
                 sweep.wait_for_resource_gate(args, query_index)
-                results.append(
-                    run_query(
-                        sql_context,
-                        state,
-                        query_index,
-                        segment_args,
-                        query_output_dir,
-                        args.keep_query_outputs,
-                        args.keep_segment_dirs,
-                        args.split_publish_overlay,
+                if args.base_generation_only:
+                    if base_segment_summary is None:
+                        raise RuntimeError('base segment was not published')
+                    results.append(
+                        run_base_generation_query(
+                            sql_context,
+                            state,
+                            base_segment_summary,
+                            query_index,
+                            segment_args,
+                            query_output_dir,
+                            args.keep_query_outputs,
+                        )
                     )
-                )
+                else:
+                    results.append(
+                        run_query(
+                            sql_context,
+                            state,
+                            query_index,
+                            segment_args,
+                            query_output_dir,
+                            args.keep_query_outputs,
+                            args.keep_segment_dirs,
+                            args.split_publish_overlay,
+                        )
+                    )
     finally:
         if base_context is not None:
             base_context.cleanup()
@@ -1702,7 +1918,11 @@ def main() -> int:
                 state.vector_hivf_cache is not None
             ),
             'segment_static_body_cached': state.segment_static_body is not None,
-            'query_specific_segment_metadata': not args.split_publish_overlay,
+            'query_specific_segment_metadata': (
+                not args.split_publish_overlay and
+                not args.base_generation_only
+            ),
+            'base_generation_only': args.base_generation_only,
             'query_specific_section_overlay': args.split_publish_overlay,
             'split_publish_overlay': args.split_publish_overlay,
             'full_oracle_evaluated': not args.skip_full_oracle,
@@ -1715,8 +1935,16 @@ def main() -> int:
         'queries': results,
         'summary': summary,
     }
+    if args.compact_output:
+        payload['queries'] = [
+            compact_query_result(result)
+            for result in results
+        ]
     segment_bench.write_json(args.output, payload)
-    print(json.dumps(payload, indent=2, sort_keys=True))
+    if args.quiet:
+        print(args.output)
+    else:
+        print(json.dumps(payload, indent=2, sort_keys=True))
     if args.fail_on_inexact and (
         not summary.get('all_success') or
         summary.get('all_exact') is False or

@@ -12,14 +12,17 @@ CREATE FUNCTION psql_bm25s_bm25v_query(
 )
 RETURNS TABLE(
     doc_id int8,
+    ctid tid,
     rank int4,
     score real,
+    bm25_score real,
+    vector_score real,
     generation_id int8
 )
 LANGUAGE SQL STABLE STRICT PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
-    SELECT doc_id, rank, score, generation_id
+    SELECT doc_id, ctid, rank, score, bm25_score, vector_score, generation_id
     FROM psql_bm25s_bm25v_index_query_source_union(
         $1,
         $2,

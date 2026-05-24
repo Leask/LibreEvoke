@@ -174,7 +174,8 @@ generations:
 
 - `scripts/bm25v_build_index_from_table.py` builds and publishes a generation
   from a PostgreSQL table into a `USING bm25v(segment)` index relation.
-- `psql_bm25s_bm25v_query(...)` returns exact fused top-k rows.
+- `psql_bm25s_bm25v_query(...)` returns exact fused top-k rows with nullable
+  heap `ctid` plus BM25 and vector score components.
 - `psql_bm25s_bm25v_explain(...)` returns JSON telemetry for the same path.
 
 This surface is intentionally smaller than the BM25v diagnostic inventory.

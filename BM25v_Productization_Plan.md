@@ -195,18 +195,21 @@ Current implementation:
   `scheduler = 'source_aware_verify'`.
 - `psql_bm25s_bm25v_explain(...)` returns the same fixed-default telemetry as
   JSONB without exposing scheduler knobs.
-- The V0 wrapper returns `doc_id`, `rank`, `score`, and `generation_id`. `ctid`
-  and component score columns are deferred until the row-id mapping and
-  component extraction path are added.
+- The V0 wrapper returns `doc_id`, nullable `ctid`, `rank`, `score`,
+  `bm25_score`, `vector_score`, and `generation_id`. New V0 table-builder
+  generations include a `BM25VI1` heap TID map; older diagnostic generations
+  without that section return `NULL ctid`.
 - `scripts/benchmark_bm25v_source_union_v0_parity.py` can now run with
   `--sql-surface public-wrapper`, so q100/q300 gates can validate
   `psql_bm25s_bm25v_query(...)` instead of only the diagnostic function.
-- The public-wrapper q100 gate passed `1342 / 1342` qrels-aware queries across
-  the 15-dataset Snowflake matrix with `C/Python set overlap = 1.0`, failures
-  `0`, and mean C union candidates `334.03`.
-- The public-wrapper q300 gate passed `3742 / 3742` qrels-aware queries across
-  the same matrix with `C/Python set overlap = 1.0`, failures `0`, and mean C
-  union candidates `336.16`.
+- The latest storage-shaped base-generation batch q100 gate passed
+  `1342 / 1342` qrels-aware queries across the 15-dataset Snowflake matrix
+  with `C/Python set overlap = 1.0`, failures `0`, and mean C union candidates
+  `332.492548`.
+- The latest storage-shaped base-generation batch q300 gate passed
+  `3742 / 3742` qrels-aware queries across the same matrix with
+  `C/Python set overlap = 1.0`, failures `0`, and mean C union candidates
+  `336.157670`.
 - Strict row order differed on a small number of equal-score/tie cases, but the
   gate contract is top-k doc-set parity plus exact rerank correctness.
 
@@ -252,17 +255,17 @@ Tasks:
 
 Evidence:
 
-- Public-wrapper q100 gate: `1342 / 1342` queries, set overlap `1.0`, mean C
-  union candidates `334.030551`.
-- Public-wrapper q300 gate: `3742 / 3742` queries, set overlap `1.0`, mean C
-  union candidates `336.157670`.
+- Base-generation batch q100 gate: `1342 / 1342` queries, set overlap `1.0`,
+  mean C union candidates `332.492548`.
+- Base-generation batch q300 gate: `3742 / 3742` queries, set overlap `1.0`,
+  mean C union candidates `336.157670`.
 - The earlier broad source-union research baseline materialized thousands of
   candidates. The product wrapper now keeps candidate materialization near
   `3.3x` top-k while preserving exact fused rerank parity.
 
 Acceptance:
 
-- q100/q300 wrapper parity remains exact. Done.
+- q100/q300 source-union parity remains exact. Done.
 - Candidate materialization is materially below broad source-union on the
   standard matrix. Done for V0.
 
@@ -297,15 +300,79 @@ Tasks:
 Acceptance:
 
 - Vector acceleration does not become scoring truth. Done.
-- q100/q300 source-union parity remains stable. Done through the public-wrapper
-  q100/q300 gates.
+- q100/q300 source-union parity remains stable. Done through the
+  base-generation batch q100/q300 gates.
 - Vector-source telemetry and the ANN/RabitQ guard are recorded in
   `BM25v_BM25VP1_Vector_Acceleration_Report.md`.
 
+## Phase 5B: VectorChord / RabitQ Optimizer Gate
+
+Status: in progress as an optional optimizer gate; not part of the default
+executor yet.
+
+Goal: determine whether a VectorChord-style `rabitq8` ANN source can safely
+replace the current BM25VP1 vector-prefix scan as an optional vector optimizer
+while preserving exact fused rerank semantics.
+
+Current state:
+
+- The default V0 executor already uses generation-owned `BM25VP1` compressed
+  PQ ordering and stores full-vector payload for exact rerank.
+- That is correctness-safe, but it still scans almost the full 5k evaluation
+  window on the q100/q300 gates. The q300 vector source averages about `3.5ms`
+  and dominates the BM25 source cost.
+- External VectorChord/rabitq8 measurements are promising but not yet safe
+  enough for default promotion. The previous balanced-2k guard showed:
+  - `candidate_k=100`, `probes=64`: top-100 overlap `0.905650`, too lossy;
+  - `candidate_k=300`, `probes=128`: top-100 overlap `0.997600`, close but
+    still not exact enough to be the only source of truth.
+- A local smoke on `scifact`, Snowflake 256d, 500 docs, 5 queries confirms the
+  current environment can run `vchordrq` over `rabitq8(256)`:
+  `candidate_k=300` reached top-k overlap `1.0` in that tiny smoke, but this
+  is not a promotion result.
+- The 15-dataset Snowflake q100 guard is now complete. The best tested
+  conservative setting, `candidate_k=300` with `probes=128`, reaches mean
+  top-k overlap `0.996203`, but the minimum dataset overlap is `0.9714`
+  (`nfcorpus`) and mean union candidates rise to about `509.8`, above the
+  current Source-Union V0 q100 mean of `332.5`.
+
+Tasks:
+
+1. Run a larger q100 guard over the 15-dataset Snowflake 256d fixture.
+   Done:
+   - `docs_limit=5000`;
+   - `query_limit=100`;
+   - `candidate_k=100,300`;
+   - `probes=64,128`;
+   - `lists=256`.
+2. Measure:
+   - vector ANN latency;
+   - vector candidate recall;
+   - hybrid top-k overlap vs quantized exact;
+   - qrels recall;
+   - candidate count after union with BM25.
+3. Treat VectorChord/RabitQ as an optimizer only if it remains behind exact
+   fused rerank. It may reduce vector-source candidate discovery cost, but it
+   must not become final scoring truth.
+4. If q100 has any non-trivial exact-overlap loss, keep it diagnostic-only and
+   do not expose it in the product API.
+5. Do not run q300 for the current ANN shape. q100 already shows non-exact
+   overlap and higher candidate materialization than Source-Union V0.
+
+Acceptance:
+
+- Required for default promotion: q100/q300 top-k set overlap `1.0` against
+  the current exact Source-Union V0 gate, with lower vector-source cost.
+- Acceptable for optional experimental optimizer: near-exact overlap plus a
+  conservative fallback that recovers exact fused rerank before returning
+  results. The current q100 guard does not yet provide that fallback.
+- Not acceptable: approximate ANN results returned as final truth, or public
+  knobs that expose VectorChord/RabitQ internals before the fallback contract is
+  proven.
+
 ## Phase 6: BM25VR2 Lexical Acceleration
 
-Status: baseline gate and standalone C block-upper diagnostic started;
-production pruning not started.
+Status: generation-owned source-order pruning started; decode-time pruning remains future work.
 
 Goal: reduce lexical-source work without changing BM25 semantics.
 
@@ -334,21 +401,26 @@ Current baseline:
 - q100/q300 wrapper parity remains exact at the top-k set boundary.
 - On q300, BM25VR2 touches about `0.7711` of the 5k evaluation window and
   decodes about `17789.8` postings per query on average.
-- Existing BM25 bound counters are useful for source-union verification, but
-  they happen after candidate materialization. They do not yet avoid query
-  posting decode or dense-score source-order materialization.
+- Existing BM25 bound counters are useful for source-union verification, and
+  `BM25RW1` now provides the first certified source-order pruning step.
+  Deeper pruning before posting decode and dense-score construction remains
+  the next lexical optimization target.
 - The standalone `scripts/bm25v_lexical_row_diag.c` reader now accepts an
   optional `block_rows` argument and emits query-active block-upper telemetry.
   On the 1024-document fixture with `block_rows = 8`, it preserves top-k
   parity, has `0` block-bound violations, and exposes a mean `83.2`
   skippable rows across five smoke queries.
+- The PostgreSQL source-union smoke validates `BM25RW1` source-order pruning
+  counters with qrels parity intact: `5 / 5` smoke queries, mean checked rows
+  `1516.0`, mean pruned rows `567.2`, mean prune ratio `0.3915`.
 
 Next implementation boundary:
 
-- Move the standalone block-upper diagnostic into generation-owned BM25VR2
-  block metadata first.
-- Promote pruning only if q100/q300 wrapper parity stays exact and the BM25
-  main benchmark does not regress.
+- Move certified pruning earlier into lexical decode/source construction only
+  if the product/API gate needs more lexical performance.
+- Any further C/SQL/AM pruning change must rerun q100 wrapper parity first and
+  q300 only after q100 remains exact.
+- BM25 main benchmark regression must be rerun after further C/SQL/AM changes.
 
 ## Phase 7: Storage And Maintenance Hardening
 
@@ -402,8 +474,9 @@ Goal: ship BM25v as an experimental feature only after correctness and
 regression gates pass.
 
 Status: pre-API readiness gate is validated locally. See
-`BM25v_Productization_Readiness.md` for the combined q100/q300 wrapper parity,
-storage safety, BM25 main regression, and local user-table smoke evidence.
+`BM25v_Productization_Readiness.md` for the combined q100/q300
+base-generation parity, storage safety, BM25 main regression, and local
+user-table smoke evidence.
 
 Tasks:
 
@@ -417,8 +490,8 @@ Tasks:
 2. Keep research documents linked from an analysis/research section, not from
    the quick start.
 3. Run gates:
-   - q100 wrapper parity;
-   - q300 wrapper parity;
+   - q100 source-union parity;
+   - q300 source-union parity;
    - storage safety;
    - BM25 main 10-run regression;
    - small local user-table smoke.
@@ -437,21 +510,22 @@ Stop and reassess if any of these happen:
 - Source-Union wrapper cannot maintain q100/q300 parity.
 - BM25 main regression shows a repeatable slowdown.
 - `BM25VP1` acceleration requires approximate scoring truth.
+- VectorChord/RabitQ optimization cannot recover exact Source-Union output
+  through fallback.
 - `BM25VR2` pruning changes exact BM25 semantics.
 - Storage cleanup can remove a generation visible to a running scan.
 
 ## Immediate Next Commit Scope
 
-The next implementation scope should move from BM25VP1 vector acceleration to
-BM25VR2 lexical acceleration:
+The next implementation scope should move from engine exploration to the
+experimental product/API gate:
 
 1. keep Source-Union V0 as the default product executor;
-2. add block-max/WAND-style lexical pruning as a diagnostic hidden inside
-   `BM25VR2`;
-3. keep pruning strictly safe: a pruned block must have an upper bound below
-   the current exact top-k threshold;
-4. measure postings touched, blocks skipped, lexical-source latency, and
-   q100/q300 wrapper parity;
-5. run BM25 main regression after any C/SQL/AM change.
+2. keep `BM25VP1`, `BM25VR2`, and `BM25RW1` as internal source details;
+3. finish the VectorChord/RabitQ optimizer gate and decide whether it remains
+   diagnostic-only or becomes an optional optimizer with exact fallback;
+4. expose one minimal weighted query wrapper and one explain/inspect path;
+5. document BM25v as experimental and hide scheduler/frontier/VU knobs;
+6. rerun q100/q300 parity and BM25 main regression after any C/SQL/AM change.
 
 Do not start broad Deep Fusion work in this phase.

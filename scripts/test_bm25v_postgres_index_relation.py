@@ -291,6 +291,20 @@ def build_prunable_shard_forest_segment_bytes(
         },
         local_docs,
     )
+    lexical_row_block_metadata = (
+        segment_format.pack_lexical_row_block_metadata(
+            {
+                'title:alpha': (
+                    [(row, 1.0) for row in range(midpoint)] +
+                    [(midpoint + row, 0.5) for row in range(
+                        local_docs - midpoint
+                    )]
+                ),
+            },
+            local_docs,
+            block_rows=8,
+        )
+    )
     score_table_metadata = segment_format.pack_score_table_metadata(
         prunable_shard_fused_scores(local_docs)
     )
@@ -303,6 +317,10 @@ def build_prunable_shard_forest_segment_bytes(
             generation.base_index.records,
         )
     )
+    heap_tid_map_metadata = segment_format.pack_heap_tid_map_metadata([
+        (row + 1, 1)
+        for row in range(local_docs)
+    ])
     forest_metadata = segment_format.pack_shard_forest_metadata(
         [
             {
@@ -332,9 +350,11 @@ def build_prunable_shard_forest_segment_bytes(
         },
         lexical_upper_metadata=lexical_upper_metadata,
         lexical_row_metadata=lexical_row_metadata,
+        lexical_row_block_metadata=lexical_row_block_metadata,
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
         tail_vector_upper_metadata=tail_vector_upper_metadata,
+        heap_tid_map_metadata=heap_tid_map_metadata,
     )
     segment_path = root / (
         f'prunable-shard-forest-generation-{generation_id}.bm25vseg'
@@ -1034,7 +1054,7 @@ def assert_index_fused_frontier_query(
 
     cur.execute(
         """
-        SELECT doc_id, rank, score
+        SELECT doc_id, ctid, rank, score, bm25_score, vector_score
         FROM psql_bm25s_bm25v_query(
             'bm25v_index_storage_idx'::regclass,
             %s::real[],
@@ -1050,11 +1070,28 @@ def assert_index_fused_frontier_query(
         (list(query), k),
     )
     public_query_rows = cur.fetchall()
-    if public_query_rows != source_union_rows:
+    public_topk_rows = [(row[0], row[2], row[3]) for row in public_query_rows]
+    if public_topk_rows != source_union_rows:
         raise AssertionError(
             'BM25v public-shaped query wrapper changed top-k rows: '
             f'{public_query_rows!r} != {source_union_rows!r}'
         )
+    for row in public_query_rows:
+        expected_ctid = f'({int(row[0])},1)'
+        if str(row[1]) != expected_ctid:
+            raise AssertionError(
+                'BM25v public-shaped query returned unexpected ctid: '
+                f'{row!r} != {expected_ctid}'
+            )
+        score = float(row[3])
+        bm25_score = float(row[4])
+        vector_score = float(row[5])
+
+        if abs(score - (bm25_score + vector_score)) > 1e-5:
+            raise AssertionError(
+                'BM25v public-shaped query component scores do not sum: '
+                f'{row!r}'
+            )
 
     cur.execute(
         """
@@ -1103,7 +1140,15 @@ def assert_index_fused_frontier_query(
             source_union_probe_bound_skipped_rows,
             source_union_probe_bound_vector_upper_cache_hits,
             source_union_probe_bound_vector_upper_cache_misses,
-            source_union_probe_bound_ms
+            source_union_probe_bound_ms,
+            score_source_lexical_block_upper_enabled,
+            score_source_lexical_block_upper_block_rows,
+            score_source_lexical_block_upper_block_count,
+            score_source_lexical_block_upper_matched_labels,
+            score_source_lexical_block_upper_refs,
+            score_source_lexical_block_upper_distinct_blocks,
+            score_source_lexical_block_upper_source_order_checked_rows,
+            score_source_lexical_block_upper_source_order_pruned_rows
         FROM psql_bm25s_bm25v_index_query_source_union_explain(
             'bm25v_index_storage_idx'::regclass,
             %s::real[],
@@ -1145,6 +1190,14 @@ def assert_index_fused_frontier_query(
         source_union_probe_bound_vector_upper_cache_hits,
         source_union_probe_bound_vector_upper_cache_misses,
         source_union_probe_bound_ms,
+        score_source_lexical_block_upper_enabled,
+        score_source_lexical_block_upper_block_rows,
+        score_source_lexical_block_upper_block_count,
+        score_source_lexical_block_upper_matched_labels,
+        score_source_lexical_block_upper_refs,
+        score_source_lexical_block_upper_distinct_blocks,
+        score_source_lexical_block_upper_source_order_checked_rows,
+        score_source_lexical_block_upper_source_order_pruned_rows,
     ) = source_union_explain
     stable_prefix = min(k * 2, local_docs)
     # Bound-aware probes can skip rows whose safe upper bound cannot enter the
@@ -1165,6 +1218,18 @@ def assert_index_fused_frontier_query(
             source_union_probe_bound_vector_upper_cache_misses >
             source_union_probe_bound_checked_rows or
         float(source_union_probe_bound_ms) < 0.0 or
+        score_source_lexical_block_upper_enabled != 1 or
+        score_source_lexical_block_upper_block_rows != 8 or
+        score_source_lexical_block_upper_block_count <= 0 or
+        score_source_lexical_block_upper_matched_labels <= 0 or
+        score_source_lexical_block_upper_refs <
+            score_source_lexical_block_upper_matched_labels or
+        score_source_lexical_block_upper_distinct_blocks >
+            score_source_lexical_block_upper_block_count or
+        score_source_lexical_block_upper_source_order_checked_rows <= 0 or
+        score_source_lexical_block_upper_source_order_pruned_rows <= 0 or
+        score_source_lexical_block_upper_source_order_pruned_rows >
+            score_source_lexical_block_upper_source_order_checked_rows or
         float(final_vector_multiplier) < 2.0 or
         float(final_bm25_multiplier) < 2.0 or
         stop_reason != 'adaptive_source_axis_stable'

@@ -112,12 +112,15 @@ def parse_qualified_name(value: str) -> tuple[str, ...]:
     return parts
 
 
-def ctid_doc_id(value: str) -> int:
+def parse_ctid(value: str) -> tuple[int, int]:
     match = re.fullmatch(r'\((\d+),(\d+)\)', value.strip())
     if match is None:
         raise ValueError(f'could not parse ctid value: {value!r}')
-    block = int(match.group(1))
-    offset = int(match.group(2))
+    return int(match.group(1)), int(match.group(2))
+
+
+def ctid_doc_id(value: str) -> int:
+    block, offset = parse_ctid(value)
     return (block << 16) | offset
 
 
@@ -125,7 +128,9 @@ def tokenize_text(text: str) -> tuple[str, ...]:
     return oracle.tokenize_text(text, allow_empty=True)
 
 
-def read_source_documents(args: argparse.Namespace) -> tuple[list[oracle.Document], int]:
+def read_source_documents(
+    args: argparse.Namespace,
+) -> tuple[list[oracle.Document], int, dict[int, tuple[int, int]]]:
     try:
         import psycopg
         from psycopg import sql
@@ -164,6 +169,7 @@ def read_source_documents(args: argparse.Namespace) -> tuple[list[oracle.Documen
         query += sql.SQL(' LIMIT {}').format(sql.Literal(args.limit))
 
     documents: list[oracle.Document] = []
+    ctid_by_doc_id: dict[int, tuple[int, int]] = {}
     dimensions = 0
     with psycopg.connect(args.dsn, row_factory=dict_row) as conn:
         with conn.cursor() as cur:
@@ -194,6 +200,9 @@ def read_source_documents(args: argparse.Namespace) -> tuple[list[oracle.Documen
                     if args.doc_id_column else
                     ctid_doc_id(row['_bm25v_ctid'])
                 )
+                if doc_id in ctid_by_doc_id:
+                    raise ValueError(f'duplicate BM25v doc id: {doc_id}')
+                ctid_by_doc_id[doc_id] = parse_ctid(row['_bm25v_ctid'])
                 documents.append(
                     oracle.Document(
                         doc_id=doc_id,
@@ -207,7 +216,7 @@ def read_source_documents(args: argparse.Namespace) -> tuple[list[oracle.Documen
                 )
     if len(documents) < 2:
         raise ValueError('BM25v V0 builder requires at least two documents')
-    return documents, dimensions
+    return documents, dimensions, ctid_by_doc_id
 
 
 def product_builder_args(args: argparse.Namespace) -> argparse.Namespace:
@@ -238,6 +247,7 @@ def product_builder_args(args: argparse.Namespace) -> argparse.Namespace:
 
 def build_segment(
     documents: list[oracle.Document],
+    ctid_by_doc_id: dict[int, tuple[int, int]],
     args: argparse.Namespace,
     segment_path: Path,
 ) -> dict[str, Any]:
@@ -250,6 +260,7 @@ def build_segment(
         build_args,
         workload_queries=None,
         score_query=None,
+        heap_tid_by_doc_id=ctid_by_doc_id,
     )
     segment_format.write_generation_segment(
         generation,
@@ -316,13 +327,18 @@ def main() -> int:
     if args.levels != 256:
         raise ValueError('BM25v Source-Union V0 currently requires 256 levels')
 
-    documents, dimensions = read_source_documents(args)
+    documents, dimensions, ctid_by_doc_id = read_source_documents(args)
     with tempfile.TemporaryDirectory() as temp_dir:
         segment_path = args.segment_output or (
             Path(temp_dir) / 'generation.bm25vseg'
         )
         segment_path.parent.mkdir(parents=True, exist_ok=True)
-        build_summary = build_segment(documents, args, segment_path)
+        build_summary = build_segment(
+            documents,
+            ctid_by_doc_id,
+            args,
+            segment_path,
+        )
         segment_bytes = segment_path.read_bytes()
         publish_message = None
         if not args.no_publish:
