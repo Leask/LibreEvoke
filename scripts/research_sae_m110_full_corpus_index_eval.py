@@ -53,6 +53,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--rrf-k', type=float, default=60.0)
     parser.add_argument('--score-fusion-sae-weight', type=float, default=1.0)
     parser.add_argument('--score-fusion-bm25-weight', type=float, default=1.0)
+    parser.add_argument('--score-fusion-dense-weight', type=float, default=1.0)
+    parser.add_argument('--write-rankings', action='store_true')
     return parser.parse_args()
 
 
@@ -407,6 +409,14 @@ def main() -> int:
         )
         for bm25_ranking, sae_ranking in zip(bm25_rankings, sae_rankings)
     ]
+    bm25_dense_rrf = [
+        rrf_fusion(
+            [bm25_ranking, dense_ranking],
+            top_k=args.top_k,
+            rrf_k=args.rrf_k,
+        )
+        for bm25_ranking, dense_ranking in zip(bm25_rankings, dense_rankings)
+    ]
     fusion_score = [
         minmax_score_fusion(
             sae_ranking,
@@ -417,9 +427,24 @@ def main() -> int:
         )
         for bm25_ranking, sae_ranking in zip(bm25_rankings, sae_rankings)
     ]
+    bm25_dense_score = [
+        minmax_score_fusion(
+            dense_ranking,
+            bm25_ranking,
+            weight_a=args.score_fusion_dense_weight,
+            weight_b=args.score_fusion_bm25_weight,
+            top_k=args.top_k,
+        )
+        for bm25_ranking, dense_ranking in zip(bm25_rankings, dense_rankings)
+    ]
 
     metrics = {
         'bm25': evaluate_rankings(bm25_rankings, relevant),
+        'bm25_dense_rrf': evaluate_rankings(bm25_dense_rrf, relevant),
+        'bm25_dense_score_fusion': evaluate_rankings(
+            bm25_dense_score,
+            relevant,
+        ),
         'bm25_sae_rrf': evaluate_rankings(fusion_rrf, relevant),
         'bm25_sae_score_fusion': evaluate_rankings(fusion_score, relevant),
         'dense': evaluate_rankings(dense_rankings, relevant),
@@ -444,6 +469,23 @@ def main() -> int:
         'metrics': metrics,
     }
     write_json(args.output_dir / 'm110_full_corpus_index_eval.json', payload)
+    if args.write_rankings:
+        rankings_path = args.output_dir / 'm110_full_corpus_rankings.jsonl'
+        with rankings_path.open('w', encoding='utf-8') as handle:
+            for index, query_id in enumerate(query_ids):
+                row = {
+                    'query_id': query_id,
+                    'query_text': query_texts[index],
+                    'relevant': sorted(relevant[index]),
+                    'bm25': bm25_rankings[index],
+                    'dense': dense_rankings[index],
+                    'sae': sae_rankings[index],
+                    'bm25_dense_rrf': bm25_dense_rrf[index],
+                    'bm25_dense_score_fusion': bm25_dense_score[index],
+                    'bm25_sae_rrf': fusion_rrf[index],
+                    'bm25_sae_score_fusion': fusion_score[index],
+                }
+                handle.write(json.dumps(row, sort_keys=True) + '\n')
     print(json.dumps(payload, indent=2, sort_keys=True))
     return 0
 

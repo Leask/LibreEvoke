@@ -98,6 +98,13 @@ M128 with `score_fusion_sae_weight=1.0` reaches Recall@100 `0.4261`, MRR@10
 postings/query. M125 remains the highest Recall@100 balanced checkpoint. The
 active next step should be data-side candidate-neighborhood refresh, not more
 scalar loss or fusion sweeps on the same candidate bank.
+M130 starts that next step. It saves the M129 frontier, adds same-surface
+BM25+dense full-corpus controls, introduces miss taxonomy for dense/BM25+dense
+hits that BM25+SAE misses, and evaluates `perplexity-ai/pplx-embed-v1-0.6B`
+as a new semantic teacher/backbone beside Snowflake and Stella. The M130
+promotion gate is no longer "improve BM25+SAE slightly"; it is to beat
+BM25+dense on the same full-corpus index-contract evaluator while reporting
+candidate docs, BM25 postings, SAE postings, rerank terms, and latency.
 
 Allowed now:
 
@@ -128,7 +135,7 @@ Allowed now:
   BM25/qrel complementarity only after Stage A passes. `diffsae-codex` is now
   the main engineering reference because it already has adaptive TopK SAE,
   candidate-set training, BEIR general preparation, and Python/C++ sparse-index
-  parity. M80-A0 is implemented: the neutral candidate-set corpus builder
+  execution parity. M80-A0 is implemented: the neutral candidate-set corpus builder
   produced `/Volumes/Betty/Tmp/psql_bm25s_sae_m80/neutral-stage-a-v0` with
   28,351 documents, 540 queries, and 440 candidate rows. M80-A1 smoke is also
   implemented with a lightweight token dual encoder over candidate rows. That
@@ -172,6 +179,9 @@ Allowed now:
   retrieval-aware atom allocation, active-budget-aware support learning, and a
   larger Stage-A surface. It is still research; it does not authorize
   dense-removal product claims.
+- M130: use the BM25+SAE super-recall plan as the active full-corpus training
+  line. First complete same-surface BM25+dense baselines and miss taxonomy,
+  then train BM25-aware SAE with pplx/Snowflake/Stella teacher controls.
 - M90: promote Stage-A closure evidence. The promoted profile is a single
   interpolated `8192/k1024` sparse encoder between the recall-selected M89
   checkpoint and the MRR-selected M88 checkpoint. The clean canonical point is
