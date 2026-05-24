@@ -518,6 +518,11 @@ Product-index benchmark checkpoint:
   self-query probes against the product indexes. Mean latency is `25.36 ms`
   for arXiv and `26.67 ms` for PubMed; mean rerank rows stay compact
   (`570.92` and `521.12`), but exact vector source ordering scans all 20k rows.
+- The first safe vector source-order optimization is implemented: bounded
+  1 MiB batch reads over `BM25VV1`. It keeps exact vector ordering and rerank
+  candidates unchanged while reducing Commons 20k mean latency to `20.20 ms`
+  for arXiv and `21.66 ms` for PubMed. On BEIR15 q300, vector source time drops
+  from `3.30 ms` to `2.61 ms` with zero recall or candidate delta.
 - The BEIR15 q100 gate builds real product indexes for 15 datasets with 0
   failures. Same-window Python oracle diagnosis shows product C/SQL, fixed-L2
   exact, and fixed-L2 source-union all return the same top-k; the earlier gap

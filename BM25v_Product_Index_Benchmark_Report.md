@@ -56,6 +56,38 @@ BEIR fixtures. It also strengthens the current bottleneck diagnosis: lexical
 source time and final rerank are modest, while exact vector source ordering
 still scans the whole product window.
 
+## Exact Vector Batch-Read Check
+
+The next source-order optimization keeps the exact full-vector source order and
+only changes how `BM25VV1` is read: instead of one small range read per row, the
+executor streams contiguous full-vector rows in bounded 1 MiB batches. This
+does not change ranking semantics, source-order contents, or rerank candidate
+counts.
+
+Artifacts:
+
+- `docs/performance/data/diagnostics/bm25v-commons-product-query-batch-current.json`
+- `docs/performance/data/diagnostics/bm25v-beir15-product-index-q100-vw32-source-aware-batch-current.json`
+- `docs/performance/data/diagnostics/bm25v-beir15-product-index-q300-vw32-source-aware-batch-current.json`
+
+Commons 20k query comparison:
+
+| Corpus | Mean latency before | Mean latency after | p50 before | p50 after | Vector source before | Vector source after | Rerank rows |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| arXiv 20k | 25.36 ms | 20.20 ms | 25.18 ms | 21.15 ms | 17.76 ms | 13.31 ms | 570.92 |
+| PubMed 20k | 26.67 ms | 21.66 ms | 25.56 ms | 22.81 ms | 16.19 ms | 12.55 ms | 521.12 |
+
+BEIR15 product-index comparison:
+
+| Gate | recall delta | Candidate delta | Mean latency delta | p50 delta | Vector source delta |
+|---|---:|---:|---:|---:|---:|
+| q100 | 0.000000 | 0.00 | +0.71 ms | -1.40 ms | -0.72 ms |
+| q300 | 0.000000 | 0.00 | -0.01 ms | -0.60 ms | -0.69 ms |
+
+The q100 mean/p95 still shows local-machine noise, but q300 and the real
+Commons-shaped check show the intended effect: exact vector source ordering is
+cheaper without widening the rerank surface.
+
 ## BEIR15 Product-Index q100 Gate
 
 The second gate builds real PostgreSQL-owned product indexes for 15 BEIR

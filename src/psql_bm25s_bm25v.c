@@ -112,6 +112,8 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_overlay);
 #define PSQL_BM25S_BM25V_VECTOR_DENSE_MAX_CODE_BYTES \
     UINT64_C(67108864)
 #define PSQL_BM25S_BM25V_VECTOR_DENSE_MIN_RECORDS UINT64_C(8192)
+#define PSQL_BM25S_BM25V_EXACT_VECTOR_BATCH_MAX_BYTES \
+    UINT64_C(1048576)
 #define PSQL_BM25S_BM25V_VECTOR_LEAF_BATCH_MAX_CODE_BYTES \
     UINT64_C(1048576)
 #define PSQL_BM25S_BM25V_FUSED_LAZY_SHARD_LIMIT UINT64_C(128)
@@ -14782,6 +14784,9 @@ psql_bm25s_bm25v_build_exact_vector_source_order(
     uint64_t order_limit;
     uint64_t order_bytes;
     size_t order_count = 0;
+    uint64_t batch_records = 0;
+    uint64_t batch_bytes = 0;
+    uint8_t *batch = NULL;
 
     if (source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2 &&
         source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR)
@@ -14806,28 +14811,124 @@ psql_bm25s_bm25v_build_exact_vector_source_order(
         order_bytes,
         "BM25v exact vector source order"
     ));
-    for (uint64_t row = 0; row < source->score_count; row++)
+    if (source->has_full_vectors &&
+        source->full_vector_bytes_per_record > 0)
     {
-        float score = psql_bm25s_bm25v_score_source_lookup_vector_l2(
-            source,
-            row
-        );
-
-        if (!isfinite(score))
+        batch_records = PSQL_BM25S_BM25V_EXACT_VECTOR_BATCH_MAX_BYTES /
+            source->full_vector_bytes_per_record;
+        if (batch_records == 0)
         {
-            continue;
+            batch_records = 1;
         }
-        psql_bm25s_bm25v_source_heap_offer(
-            order,
-            &order_count,
-            (size_t) order_limit,
-            (psql_bm25s_bm25v_source_order_item) {
-                .row = row,
-                .doc_id = psql_bm25s_bm25v_doc_id_reader_get(doc_ids, row),
-                .value = score,
-            },
-            false
-        );
+        if (batch_records > source->score_count)
+        {
+            batch_records = source->score_count;
+        }
+        if (!psql_bm25s_bm25v_mul_u64(
+                batch_records,
+                source->full_vector_bytes_per_record,
+                &batch_bytes))
+        {
+            ereport(
+                ERROR,
+                (errmsg("BM25v exact vector source batch overflows"))
+            );
+        }
+        batch = palloc(psql_bm25s_bm25v_alloc_size(
+            batch_bytes,
+            "BM25v exact vector source batch"
+        ));
+    }
+    for (uint64_t row_start = 0; row_start < source->score_count;)
+    {
+        uint64_t rows_available = source->score_count - row_start;
+        uint64_t rows_in_batch = batch != NULL ?
+            Min(batch_records, rows_available) : 1;
+        uint64_t row_bytes;
+        uint64_t vector_offset;
+        uint64_t read_bytes;
+
+        if (batch != NULL)
+        {
+            if (!psql_bm25s_bm25v_mul_u64(
+                    row_start,
+                    source->full_vector_bytes_per_record,
+                    &row_bytes) ||
+                !psql_bm25s_bm25v_add_u64(
+                    source->full_vector_global_offset,
+                    row_bytes,
+                    &vector_offset) ||
+                !psql_bm25s_bm25v_mul_u64(
+                    rows_in_batch,
+                    source->full_vector_bytes_per_record,
+                    &read_bytes))
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("BM25v exact vector source batch range overflows"))
+                );
+            }
+            psql_bm25s_bm25v_read_index_range(
+                source->indexRelation,
+                source->directory,
+                vector_offset,
+                read_bytes,
+                batch
+            );
+        }
+        for (uint64_t offset = 0; offset < rows_in_batch; offset++)
+        {
+            uint64_t row = row_start + offset;
+            float score;
+
+            if (batch != NULL)
+            {
+                const uint8_t *row_vector = batch +
+                    offset * source->full_vector_bytes_per_record;
+                double squared = 0.0;
+
+                for (uint32_t dim = 0; dim < source->dimensions; dim++)
+                {
+                    float value = psql_bm25s_bm25v_read_f32_le(
+                        row_vector + (uint64_t) dim * sizeof(float)
+                    );
+                    double delta =
+                        (double) value - (double) source->query[dim];
+
+                    squared += delta * delta;
+                }
+                score = source->vector_weight *
+                    psql_bm25s_bm25v_fixed_vector_norm_l2(sqrt(squared));
+            }
+            else
+            {
+                score = psql_bm25s_bm25v_score_source_lookup_vector_l2(
+                    source,
+                    row
+                );
+            }
+
+            if (!isfinite(score))
+            {
+                continue;
+            }
+            psql_bm25s_bm25v_source_heap_offer(
+                order,
+                &order_count,
+                (size_t) order_limit,
+                (psql_bm25s_bm25v_source_order_item) {
+                    .row = row,
+                    .doc_id = psql_bm25s_bm25v_doc_id_reader_get(doc_ids, row),
+                    .value = score,
+                },
+                false
+            );
+        }
+        row_start += rows_in_batch;
+    }
+    if (batch != NULL)
+    {
+        pfree(batch);
     }
     qsort(
         order,
