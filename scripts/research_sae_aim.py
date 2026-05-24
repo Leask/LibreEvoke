@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import os
 from pathlib import Path
 from typing import Any
 
@@ -107,13 +108,27 @@ def make_clearml_task(
             'installed.'
         ) from exc
 
-    if args.clearml_api_host or args.clearml_web_host or args.clearml_files_host:
+    api_host = args.clearml_api_host or os.environ.get('CLEARML_API_HOST')
+    web_host = args.clearml_web_host or os.environ.get('CLEARML_WEB_HOST')
+    files_host = args.clearml_files_host or os.environ.get('CLEARML_FILES_HOST')
+    access_key = (
+        args.clearml_access_key
+        or os.environ.get('CLEARML_ACCESS_KEY')
+        or os.environ.get('CLEARML_API_ACCESS_KEY')
+    )
+    secret_key = (
+        args.clearml_secret_key
+        or os.environ.get('CLEARML_SECRET_KEY')
+        or os.environ.get('CLEARML_API_SECRET_KEY')
+    )
+
+    if api_host or web_host or files_host:
         Task.set_credentials(
-            api_host=args.clearml_api_host,
-            web_host=args.clearml_web_host,
-            files_host=args.clearml_files_host,
-            key=args.clearml_access_key,
-            secret=args.clearml_secret_key,
+            api_host=api_host,
+            web_host=web_host,
+            files_host=files_host,
+            key=access_key,
+            secret=secret_key,
             store_conf_file=False,
         )
     task = Task.init(

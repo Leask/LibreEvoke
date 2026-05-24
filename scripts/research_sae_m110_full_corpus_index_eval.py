@@ -8,6 +8,7 @@ import heapq
 import json
 import math
 from pathlib import Path
+import pickle
 import re
 import time
 from typing import Any, Iterable, Sequence
@@ -54,11 +55,30 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--score-fusion-dense-weight', type=float, default=1.0)
     parser.add_argument('--write-rankings', action='store_true')
     parser.add_argument(
+        '--bm25-cache',
+        type=Path,
+        default=None,
+        help='Optional pickle cache for the full-corpus BM25 index.',
+    )
+    parser.add_argument(
+        '--bm25-rankings-cache',
+        type=Path,
+        default=None,
+        help=(
+            'Optional rankings JSONL produced by this evaluator. When set, '
+            'BM25 rankings are reused instead of recomputed.'
+        ),
+    )
+    parser.add_argument(
         '--skip-sae',
         action='store_true',
         help='Evaluate only BM25, dense, and BM25+dense controls.',
     )
     return parser.parse_args()
+
+
+def log_progress(message: str) -> None:
+    print(f'[m110_eval] {message}', flush=True)
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -130,6 +150,7 @@ class BM25Index:
         doc_texts: Sequence[str],
         k1: float,
         b: float,
+        progress_every: int = 100000,
     ) -> None:
         self.doc_ids = list(doc_ids)
         self.k1 = float(k1)
@@ -138,6 +159,8 @@ class BM25Index:
         self.postings: dict[str, list[tuple[int, int]]] = defaultdict(list)
         df: Counter[str] = Counter()
         for doc_index, text in enumerate(doc_texts):
+            if doc_index > 0 and doc_index % progress_every == 0:
+                log_progress(f'bm25 index docs={doc_index}/{len(doc_texts)}')
             counts = Counter(tokenize(text))
             length = sum(counts.values())
             self.doc_len.append(length)
@@ -151,7 +174,41 @@ class BM25Index:
             for term, value in df.items()
         }
 
-    def search(self, query: str, *, top_k: int) -> tuple[list[tuple[str, float]], dict[str, int]]:
+    def to_payload(self) -> dict[str, Any]:
+        return {
+            'avgdl': self.avgdl,
+            'b': self.b,
+            'doc_count': self.doc_count,
+            'doc_ids': self.doc_ids,
+            'doc_len': self.doc_len,
+            'idf': self.idf,
+            'k1': self.k1,
+            'postings': dict(self.postings),
+        }
+
+    @classmethod
+    def from_payload(cls, payload: dict[str, Any]) -> 'BM25Index':
+        index = cls.__new__(cls)
+        index.avgdl = float(payload['avgdl'])
+        index.b = float(payload['b'])
+        index.doc_count = int(payload['doc_count'])
+        index.doc_ids = [str(value) for value in payload['doc_ids']]
+        index.doc_len = [int(value) for value in payload['doc_len']]
+        index.idf = {
+            str(key): float(value)
+            for key, value in payload['idf'].items()
+        }
+        index.k1 = float(payload['k1'])
+        index.postings = defaultdict(list)
+        index.postings.update(payload['postings'])
+        return index
+
+    def search(
+        self,
+        query: str,
+        *,
+        top_k: int,
+    ) -> tuple[list[tuple[str, float]], dict[str, int]]:
         scores: dict[int, float] = defaultdict(float)
         postings_touched = 0
         for term in tokenize(query):
@@ -180,8 +237,15 @@ def load_retriever(checkpoint: Path, *, device: torch.device) -> Any:
 
     payload = torch.load(checkpoint, map_location='cpu', weights_only=False)
     config = payload.get('config') or {}
+    model_state = payload['model']
+    d_model = config.get('d_model') or config.get('input_dim')
+    if d_model is None:
+        # Older checkpoints did not persist input dimensionality in config.
+        # Infer it from the SAE encoder so PPLX 1024-d checkpoints do not
+        # silently fall back to the legacy Snowflake 768-d shape.
+        d_model = model_state['query_sae.encoder.weight'].shape[1]
     sae = AdaptiveTopKSAE(
-        d_model=int(config.get('d_model') or config.get('input_dim') or 768),
+        d_model=int(d_model),
         n_features=int(config['n_features']),
         fixed_k=int(config['feature_k']),
         dynamic_k=False,
@@ -192,7 +256,7 @@ def load_retriever(checkpoint: Path, *, device: torch.device) -> Any:
         retrieval_k=int(config.get('retrieval_k') or 10),
         scoring=SparseDotConfig(normalize=True, score_scale=20.0),
     )
-    retriever.load_state_dict(payload['model'])
+    retriever.load_state_dict(model_state)
     retriever.to(device)
     retriever.eval()
     return retriever
@@ -272,6 +336,76 @@ def dense_search(
     return results
 
 
+def load_or_build_bm25(
+    *,
+    cache_path: Path | None,
+    doc_ids: Sequence[str],
+    doc_texts: Sequence[str],
+    k1: float,
+    b: float,
+) -> BM25Index:
+    if cache_path is not None and cache_path.exists():
+        log_progress(f'loading BM25 cache {cache_path}')
+        with cache_path.open('rb') as handle:
+            payload = pickle.load(handle)
+        if (
+            int(payload.get('doc_count', -1)) == len(doc_ids)
+            and abs(float(payload.get('k1', k1)) - k1) < 1.0e-8
+            and abs(float(payload.get('b', b)) - b) < 1.0e-8
+        ):
+            log_progress('BM25 cache loaded')
+            return BM25Index.from_payload(payload)
+        log_progress('BM25 cache mismatch; rebuilding')
+    log_progress('building BM25 index')
+    started = time.perf_counter()
+    index = BM25Index(doc_ids=doc_ids, doc_texts=doc_texts, k1=k1, b=b)
+    log_progress(f'BM25 index built in {time.perf_counter() - started:.2f}s')
+    if cache_path is not None:
+        cache_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = cache_path.with_suffix(cache_path.suffix + '.tmp')
+        log_progress(f'writing BM25 cache {cache_path}')
+        with tmp_path.open('wb') as handle:
+            pickle.dump(index.to_payload(), handle, protocol=pickle.HIGHEST_PROTOCOL)
+        tmp_path.replace(cache_path)
+        log_progress('BM25 cache written')
+    return index
+
+
+def load_bm25_rankings_cache(
+    cache_path: Path,
+    *,
+    query_ids: Sequence[str],
+) -> tuple[list[list[tuple[str, float]]], dict[str, Any] | None]:
+    by_query: dict[str, list[tuple[str, float]]] = {}
+    with cache_path.open(encoding='utf-8') as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            query_id = str(row.get('query_id'))
+            ranking = [
+                (str(doc_id), float(score))
+                for doc_id, score in row.get('bm25', [])
+            ]
+            by_query[query_id] = ranking
+
+    missing = [query_id for query_id in query_ids if query_id not in by_query]
+    if missing:
+        raise ValueError(
+            f'BM25 rankings cache is missing {len(missing)} query ids; '
+            f'first missing id: {missing[0]}',
+        )
+
+    diagnostics: dict[str, Any] | None = None
+    eval_path = cache_path.with_name('m110_full_corpus_index_eval.json')
+    if eval_path.exists():
+        payload = json.loads(eval_path.read_text(encoding='utf-8'))
+        diagnostics = (payload.get('diagnostics') or {}).get('bm25')
+
+    return ([by_query[query_id] for query_id in query_ids], diagnostics)
+
+
 def rrf_fusion(
     rankings: Sequence[Sequence[tuple[str, float]]],
     *,
@@ -330,10 +464,15 @@ def main() -> int:
     device = torch.device(args.device if torch.cuda.is_available() else 'cpu')
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
+    log_progress(f'loading qrels from {args.corpus_root}')
     qrels = json.loads((args.corpus_root / 'quality_qrels.json').read_text())
+    log_progress('reading document rows')
     doc_rows = read_jsonl(args.corpus_root / 'documents.jsonl')
+    log_progress('reading query rows')
     query_rows = read_jsonl(args.corpus_root / 'queries.jsonl')
+    log_progress('loading document embeddings')
     doc_ids, doc_texts, doc_embeddings = load_embeddings(doc_rows)
+    log_progress('loading query embeddings')
     query_ids, query_texts, query_embeddings, relevant = load_queries(query_rows, qrels)
     embed_doc_set = set(doc_ids)
     full_relevant_queries = [
@@ -354,9 +493,11 @@ def main() -> int:
         from diffsae import SparseDotConfig
         from diffsae.index import SparseInvertedIndex, encode_sparse_vectors
 
+        log_progress(f'loading SAE checkpoint {args.checkpoint}')
         retriever = load_retriever(args.checkpoint, device=device)
         scoring = SparseDotConfig(normalize=True, score_scale=20.0)
 
+        log_progress('encoding document sparse vectors')
         doc_vectors = encode_sparse_vectors(
             retriever.query_sae,
             doc_embeddings,
@@ -365,11 +506,13 @@ def main() -> int:
             batch_size=args.doc_batch_size,
             device=device,
         )
+        log_progress('building sparse inverted index')
         sparse_index = SparseInvertedIndex.from_sparse_vectors(
             doc_vectors,
             scoring=scoring,
             doc_ids=doc_ids,
         )
+        log_progress('encoding query sparse vectors')
         query_vectors = encode_sparse_vectors(
             retriever.query_sae,
             query_embeddings,
@@ -378,7 +521,10 @@ def main() -> int:
             batch_size=args.query_batch_size,
             device=device,
         )
-        for vector in query_vectors:
+        log_progress('searching sparse index')
+        for index, vector in enumerate(query_vectors, start=1):
+            if index % 100 == 0:
+                log_progress(f'sparse queries={index}/{len(query_vectors)}')
             result = sparse_index.search_with_stats(vector, top_k=args.top_k)
             sae_rankings.append(
                 [(str(row.doc_id), float(row.score)) for row in result.results],
@@ -391,6 +537,7 @@ def main() -> int:
                 },
             )
 
+    log_progress('running dense search')
     dense_rankings = dense_search(
         query_embeddings,
         doc_embeddings,
@@ -399,19 +546,34 @@ def main() -> int:
         batch_size=args.query_batch_size,
         device=device,
     )
+    log_progress('dense search done')
 
-    bm25 = BM25Index(
-        doc_ids=doc_ids,
-        doc_texts=doc_texts,
-        k1=args.bm25_k1,
-        b=args.bm25_b,
-    )
     bm25_rankings: list[list[tuple[str, float]]] = []
     bm25_stats: list[dict[str, int]] = []
-    for text in query_texts:
-        ranking, stats = bm25.search(text, top_k=args.top_k)
-        bm25_rankings.append(ranking)
-        bm25_stats.append(stats)
+    bm25_diagnostics: dict[str, Any] | None = None
+    if args.bm25_rankings_cache is not None:
+        log_progress(f'loading BM25 rankings {args.bm25_rankings_cache}')
+        bm25_rankings, bm25_diagnostics = load_bm25_rankings_cache(
+            args.bm25_rankings_cache,
+            query_ids=query_ids,
+        )
+        log_progress('BM25 rankings loaded')
+    else:
+        bm25 = load_or_build_bm25(
+            cache_path=args.bm25_cache,
+            doc_ids=doc_ids,
+            doc_texts=doc_texts,
+            k1=args.bm25_k1,
+            b=args.bm25_b,
+        )
+        log_progress('running BM25 search')
+        for index, text in enumerate(query_texts, start=1):
+            if index % 100 == 0:
+                log_progress(f'bm25 queries={index}/{len(query_texts)}')
+            ranking, stats = bm25.search(text, top_k=args.top_k)
+            bm25_rankings.append(ranking)
+            bm25_stats.append(stats)
+        log_progress('BM25 search done')
 
     bm25_dense_rrf = [
         rrf_fusion(
@@ -474,7 +636,7 @@ def main() -> int:
         fusion_rrf = [[] for _row in bm25_rankings]
         fusion_score = [[] for _row in bm25_rankings]
     diagnostics = {
-        'bm25': average_metrics(bm25_stats),
+        'bm25': bm25_diagnostics or average_metrics(bm25_stats),
     }
     if sae_stats:
         diagnostics['sae'] = average_metrics(sae_stats)
@@ -495,6 +657,7 @@ def main() -> int:
     write_json(args.output_dir / 'm110_full_corpus_index_eval.json', payload)
     if args.write_rankings:
         rankings_path = args.output_dir / 'm110_full_corpus_rankings.jsonl'
+        log_progress(f'writing rankings {rankings_path}')
         with rankings_path.open('w', encoding='utf-8') as handle:
             for index, query_id in enumerate(query_ids):
                 row = {
@@ -510,6 +673,7 @@ def main() -> int:
                     'bm25_sae_score_fusion': fusion_score[index],
                 }
                 handle.write(json.dumps(row, sort_keys=True) + '\n')
+        log_progress('rankings written')
     print(json.dumps(payload, indent=2, sort_keys=True))
     return 0
 

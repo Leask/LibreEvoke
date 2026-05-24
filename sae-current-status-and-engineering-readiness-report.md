@@ -1,7 +1,7 @@
 # SAE Current Status And Engineering Readiness Report
 
 Date: 2026-05-13
-Last updated: 2026-05-23
+Last updated: 2026-05-24
 
 ## Executive Decision
 
@@ -115,6 +115,16 @@ new scalar fusion sweep. M130 is also redirected away from legacy checkpoint
 initialization: M128/Snowflake is a control only. The active model path is a
 fresh PPLX/DiffSAE run trained from scratch on the largest available non-test
 surface, with M97/M130 eval query IDs excluded from training qrels.
+M130 Stage A/B now has a full-corpus held-out result on the `993,336`-document
+PPLX all-data eval surface. `bm25sae-pplx16384k96-stageb-v2` passes the
+canonical M130 gate against BM25+dense score fusion: BM25+SAE score fusion
+reaches Recall@100 `0.3281`, MRR@20 `0.3448`, NDCG@10 `0.2351`, and MAP@100
+`0.1495`, versus BM25+dense score fusion at Recall@100 `0.3155`, MRR@20
+`0.2851`, NDCG@10 `0.2115`, and MAP@100 `0.1393`. It also beats dense-only on
+Recall@100/MRR@20/NDCG@10, but remains slightly behind dense-only MAP@100
+(`0.1495` vs `0.1504`). Stage C is therefore running as a stricter
+dense-beating push, using train-split full-corpus Stage-B rankings to refresh
+hard negatives without leaking eval qrels.
 
 Allowed now:
 
@@ -189,11 +199,13 @@ Allowed now:
   retrieval-aware atom allocation, active-budget-aware support learning, and a
   larger Stage-A surface. It is still research; it does not authorize
   dense-removal product claims.
-- M130: use the BM25+SAE super-recall plan as the active full-corpus training
-  line. Same-surface PPLX baselines and miss taxonomy are complete enough to
-  promote PPLX as the main teacher/control. Next train a fresh PPLX/DiffSAE SAE
-  on all available non-test data, then run BM25-aware calibration and compare
-  directly against BM25+PPLX dense.
+- M130: use `sae-m130-bm25-sae-super-recall-plan.md` as the single canonical
+  `bm25sae` training plan. Same-surface PPLX baselines and miss taxonomy are
+  complete enough to promote PPLX as the main teacher/control. The next active
+  line is no longer the bridge `m130-pplx-diffsae-*` candidate-surface route:
+  train a fresh full-data PPLX/DiffSAE representation model under the
+  `bm25sae-` run family, then run BM25-aware ranking and full-corpus
+  hard-negative refresh against the fixed BM25+PPLX dense gate.
 - M90: promote Stage-A closure evidence. The promoted profile is a single
   interpolated `8192/k1024` sparse encoder between the recall-selected M89
   checkpoint and the MRR-selected M88 checkpoint. The clean canonical point is

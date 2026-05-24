@@ -1,0 +1,485 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+import time
+from pathlib import Path
+from typing import Any, Sequence
+
+import torch
+import torch.nn.functional as F
+
+from diffsae import AdaptiveTopKSAE, DifferentiableSparseRetriever, SparseDotConfig
+from diffsae.losses import (
+    k_budget_loss,
+    multi_positive_cross_entropy_loss,
+    reconstruction_loss,
+    score_cross_entropy_loss,
+    score_kl_distillation_loss,
+    topk_recall_loss,
+)
+from research_sae_aim import (
+    add_aim_args,
+    close_aim_run,
+    make_aim_run,
+    track_aim_metrics,
+)
+from research_sae_common import write_json
+from research_sae_m109_diffsae_aligned_train import (
+    CandidateBank,
+    evaluate_baselines,
+    group_indices,
+    load_candidate_bank,
+    rank_metrics,
+    summarize_bank,
+)
+
+
+DEFAULT_TRAIN_ROOT = Path('/home/huoju/leask/runs/m130-pplx-all-data-candidate-rows')
+DEFAULT_EVAL_ROOT = Path('/home/huoju/leask/runs/bm25sae-pplx-all-data-eval-candidate-rows')
+DEFAULT_OUTPUT_DIR = Path('/home/huoju/leask/runs/bm25sae-pplx16384k96-stageb-v1')
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            'Stage B BM25-aware ranking training for the canonical M130 '
+            'bm25sae route.'
+        ),
+    )
+    parser.add_argument('--train-root', type=Path, default=DEFAULT_TRAIN_ROOT)
+    parser.add_argument('--eval-root', type=Path, default=DEFAULT_EVAL_ROOT)
+    parser.add_argument('--output-dir', type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument('--init-checkpoint', type=Path, required=True)
+    parser.add_argument('--run-name', default='bm25sae-pplx16384k96-stageb-v1')
+    parser.add_argument('--candidate-k', type=int, default=80)
+    parser.add_argument('--n-features', type=int, default=16384)
+    parser.add_argument('--feature-k', type=int, default=96)
+    parser.add_argument('--retrieval-k', type=int, default=10)
+    parser.add_argument('--steps', type=int, default=5000)
+    parser.add_argument('--st-after', type=int, default=3500)
+    parser.add_argument('--batch-size', type=int, default=24)
+    parser.add_argument('--lr', type=float, default=5.0e-5)
+    parser.add_argument('--loss-recall', type=float, default=1.0)
+    parser.add_argument('--loss-single-ce', type=float, default=0.2)
+    parser.add_argument('--loss-multi-ce', type=float, default=0.8)
+    parser.add_argument('--loss-teacher-kl', type=float, default=0.25)
+    parser.add_argument('--loss-complement', type=float, default=0.35)
+    parser.add_argument('--loss-reconstruction', type=float, default=0.02)
+    parser.add_argument('--loss-k-budget', type=float, default=0.001)
+    parser.add_argument('--ce-temperature', type=float, default=0.2)
+    parser.add_argument('--distill-temperature', type=float, default=1.0)
+    parser.add_argument('--initial-sae-scale', type=float, default=1.0)
+    parser.add_argument('--initial-bm25-scale', type=float, default=1.0)
+    parser.add_argument('--seed', type=int, default=1301)
+    parser.add_argument('--device', default='cuda')
+    parser.add_argument('--eval-every', type=int, default=250)
+    parser.add_argument('--max-train-rows', type=int, default=0)
+    parser.add_argument('--max-eval-rows', type=int, default=0)
+    add_aim_args(parser)
+    return parser.parse_args()
+
+
+def row_minmax(scores: torch.Tensor) -> torch.Tensor:
+    lo = scores.amin(dim=-1, keepdim=True)
+    hi = scores.amax(dim=-1, keepdim=True)
+    return (scores - lo) / (hi - lo).clamp_min(1.0e-8)
+
+
+def positive_weighted_multi_ce(
+    scores: torch.Tensor,
+    relevant: torch.Tensor,
+    row_weight: torch.Tensor,
+    *,
+    temperature: float,
+) -> torch.Tensor:
+    relevant = relevant.to(dtype=torch.bool, device=scores.device)
+    logits = scores / temperature
+    positive_logits = logits.masked_fill(~relevant, torch.finfo(logits.dtype).min)
+    row_loss = -(torch.logsumexp(positive_logits, dim=-1) - torch.logsumexp(logits, dim=-1))
+    weight = row_weight.to(device=scores.device, dtype=scores.dtype).detach()
+    return (row_loss * weight).sum() / weight.sum().clamp_min(1.0)
+
+
+def final_bm25_sae_scores(
+    sae_scores: torch.Tensor,
+    bm25_scores: torch.Tensor,
+    *,
+    sae_scale: torch.Tensor,
+    bm25_scale: torch.Tensor,
+) -> torch.Tensor:
+    return F.softplus(sae_scale) * sae_scores + F.softplus(bm25_scale) * row_minmax(bm25_scores)
+
+
+def build_retriever(
+    *,
+    args: argparse.Namespace,
+    device: torch.device,
+) -> DifferentiableSparseRetriever:
+    sae = AdaptiveTopKSAE(
+        d_model=1024,
+        n_features=args.n_features,
+        fixed_k=args.feature_k,
+        dynamic_k=False,
+        k_max=max(args.feature_k + 1, args.n_features),
+    )
+    retriever = DifferentiableSparseRetriever(
+        query_sae=sae,
+        retrieval_k=args.retrieval_k,
+        scoring=SparseDotConfig(normalize=True, score_scale=20.0),
+    )
+    payload = torch.load(args.init_checkpoint, map_location='cpu', weights_only=False)
+    retriever.load_state_dict(payload['model'])
+    retriever.to(device)
+    return retriever
+
+
+def evaluate_model(
+    retriever: DifferentiableSparseRetriever,
+    bank: CandidateBank,
+    rows: torch.Tensor,
+    *,
+    batch_size: int,
+    device: torch.device,
+    sae_scale: torch.Tensor,
+    bm25_scale: torch.Tensor,
+) -> dict[str, dict[str, float]]:
+    retriever.eval()
+    sae_chunks: list[torch.Tensor] = []
+    final_chunks: list[torch.Tensor] = []
+    with torch.no_grad():
+        for start in range(0, int(rows.numel()), batch_size):
+            batch_rows = rows[start: start + batch_size]
+            out = retriever(
+                query_emb=bank.query_embeddings[batch_rows].to(device),
+                doc_embs=bank.doc_embeddings[batch_rows].to(device),
+                feature_mode='hard',
+                retrieval_mode='hard',
+            )
+            bm25 = bank.bm25_scores[batch_rows].to(device)
+            final = final_bm25_sae_scores(
+                out.scores,
+                bm25,
+                sae_scale=sae_scale,
+                bm25_scale=bm25_scale,
+            )
+            sae_chunks.append(out.scores.detach().cpu())
+            final_chunks.append(final.detach().cpu())
+    retriever.train()
+    labels = bank.labels[rows]
+    return {
+        'bm25_sae_model': rank_metrics(torch.cat(final_chunks, dim=0), labels),
+        'sae_model': rank_metrics(torch.cat(sae_chunks, dim=0), labels),
+    }
+
+
+def evaluate_all_groups(
+    retriever: DifferentiableSparseRetriever,
+    bank: CandidateBank,
+    *,
+    batch_size: int,
+    device: torch.device,
+    sae_scale: torch.Tensor,
+    bm25_scale: torch.Tensor,
+) -> dict[str, Any]:
+    output: dict[str, Any] = {}
+    for group, rows in group_indices(bank).items():
+        output[group] = {
+            **evaluate_model(
+                retriever,
+                bank,
+                rows,
+                batch_size=batch_size,
+                device=device,
+                sae_scale=sae_scale,
+                bm25_scale=bm25_scale,
+            ),
+            **evaluate_baselines(bank, rows),
+            'rows': int(rows.numel()),
+        }
+    return output
+
+
+def flatten_numeric_metrics(
+    payload: dict[str, Any],
+    *,
+    prefix: str = '',
+) -> dict[str, float]:
+    output: dict[str, float] = {}
+    for key, value in payload.items():
+        name = f'{prefix}/{key}' if prefix else str(key)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)):
+            output[name] = float(value)
+        elif isinstance(value, dict):
+            output.update(flatten_numeric_metrics(value, prefix=name))
+    return output
+
+
+def checkpoint_payload(
+    *,
+    args: argparse.Namespace,
+    retriever: DifferentiableSparseRetriever,
+    event: dict[str, Any],
+    sae_scale: torch.Tensor,
+    bm25_scale: torch.Tensor,
+    train: CandidateBank,
+    eval_bank: CandidateBank,
+) -> dict[str, Any]:
+    config = {
+        key: str(value) if isinstance(value, Path) else value
+        for key, value in vars(args).items()
+    }
+    config.update(
+        {
+            'd_model': 1024,
+            'model_family': 'bm25sae',
+            'score_fusion_bm25_weight': float(F.softplus(bm25_scale).detach().cpu()),
+            'score_fusion_sae_weight': float(F.softplus(sae_scale).detach().cpu()),
+            'stage': 'stage_b_bm25_aware_ranking',
+        },
+    )
+    return {
+        'best_event': event,
+        'config': config,
+        'eval_summary': summarize_bank(eval_bank),
+        'model': retriever.state_dict(),
+        'train_summary': summarize_bank(train),
+    }
+
+
+def scale_init(value: float) -> torch.Tensor:
+    raw = max(1.0e-6, float(value))
+    return torch.tensor(math_log_expm1(raw), dtype=torch.float32)
+
+
+def math_log_expm1(value: float) -> float:
+    return torch.log(torch.expm1(torch.tensor(value))).item()
+
+
+def main() -> int:
+    args = parse_args()
+    if not str(args.run_name).startswith('bm25sae-'):
+        raise ValueError('M130 mainline run names must start with bm25sae-')
+    random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    if torch.cuda.is_available():
+        torch.cuda.manual_seed_all(args.seed)
+    device = torch.device(args.device if torch.cuda.is_available() else 'cpu')
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+    started = time.perf_counter()
+
+    train = load_candidate_bank(
+        args.train_root,
+        name='train',
+        candidate_k=args.candidate_k,
+        max_rows=args.max_train_rows,
+        seed=args.seed,
+    )
+    eval_bank = load_candidate_bank(
+        args.eval_root,
+        name='eval',
+        candidate_k=args.candidate_k,
+        max_rows=args.max_eval_rows,
+        seed=args.seed + 1,
+    )
+    retriever = build_retriever(args=args, device=device)
+    sae_scale = torch.nn.Parameter(scale_init(args.initial_sae_scale).to(device))
+    bm25_scale = torch.nn.Parameter(scale_init(args.initial_bm25_scale).to(device))
+    optimizer = torch.optim.AdamW(
+        [
+            {'params': retriever.parameters()},
+            {'params': [sae_scale, bm25_scale], 'weight_decay': 0.0},
+        ],
+        lr=args.lr,
+        weight_decay=1.0e-4,
+    )
+
+    train_rows = torch.arange(train.kept_rows, dtype=torch.long)
+    best_metric = -1.0
+    best_event: dict[str, Any] | None = None
+    best_path = args.output_dir / 'bm25sae_stageb_best.pt'
+    events_path = args.output_dir / 'events.jsonl'
+    tracking_run = make_aim_run(
+        args=args,
+        run_kind='m130_bm25sae_stage_b_train',
+        hparams={
+            **vars(args),
+            'eval_summary': summarize_bank(eval_bank),
+            'train_summary': summarize_bank(train),
+        },
+    )
+
+    try:
+        with events_path.open('w', encoding='utf-8') as event_handle:
+            for step in range(1, args.steps + 1):
+                positions = train_rows[
+                    torch.randint(0, train_rows.numel(), (args.batch_size,))
+                ]
+                progress = step / max(1, args.steps)
+                tau = 0.35 + (1.0 - 0.35) * (1.0 - progress)
+                mode = 'soft' if step < args.st_after else 'straight_through'
+                query = train.query_embeddings[positions].to(device)
+                docs = train.doc_embeddings[positions].to(device)
+                labels = train.labels[positions].to(device)
+                positive = train.positive_index[positions].to(device)
+                dense_scores = train.dense_scores[positions].to(device)
+                bm25_scores = train.bm25_scores[positions].to(device)
+                out = retriever(
+                    query_emb=query,
+                    doc_embs=docs,
+                    feature_mode=mode,
+                    retrieval_mode=mode,
+                    tau_features=tau,
+                    tau_docs=tau,
+                )
+                final_scores = final_bm25_sae_scores(
+                    out.scores,
+                    bm25_scores,
+                    sae_scale=sae_scale,
+                    bm25_scale=bm25_scale,
+                )
+                bm25_norm = row_minmax(bm25_scores)
+                positive_bm25 = (bm25_norm * labels).amax(dim=-1).clamp(0.0, 1.0)
+                complement_weight = 1.0 - positive_bm25
+
+                query_target = query.unsqueeze(0) if query.ndim == 1 else query
+                doc_recon = retriever.doc_sae.reconstruct(
+                    out.docs.z.reshape(-1, out.docs.z.size(-1)),
+                ).reshape_as(docs)
+                query_recon = retriever.query_sae.reconstruct(out.query.z)
+                loss_reconstruction = (
+                    reconstruction_loss(query_target, query_recon)
+                    + reconstruction_loss(docs, doc_recon)
+                )
+                loss_recall = topk_recall_loss(out.retrieval_mask, labels)
+                loss_single = score_cross_entropy_loss(
+                    final_scores,
+                    positive,
+                    temperature=args.ce_temperature,
+                )
+                loss_multi = multi_positive_cross_entropy_loss(
+                    final_scores,
+                    labels,
+                    temperature=args.ce_temperature,
+                )
+                loss_teacher = score_kl_distillation_loss(
+                    final_scores,
+                    dense_scores,
+                    temperature=args.distill_temperature,
+                )
+                loss_complement = positive_weighted_multi_ce(
+                    out.scores,
+                    labels,
+                    complement_weight,
+                    temperature=args.ce_temperature,
+                )
+                loss_k = (
+                    k_budget_loss(out.query.k, target_mean_k=float(args.feature_k))
+                    + k_budget_loss(out.docs.k, target_mean_k=float(args.feature_k))
+                )
+                loss = (
+                    args.loss_recall * loss_recall
+                    + args.loss_single_ce * loss_single
+                    + args.loss_multi_ce * loss_multi
+                    + args.loss_teacher_kl * loss_teacher
+                    + args.loss_complement * loss_complement
+                    + args.loss_reconstruction * loss_reconstruction
+                    + args.loss_k_budget * loss_k
+                )
+                optimizer.zero_grad(set_to_none=True)
+                loss.backward()
+                torch.nn.utils.clip_grad_norm_(retriever.parameters(), 1.0)
+                optimizer.step()
+
+                should_eval = (
+                    step == 1
+                    or step == args.steps
+                    or (args.eval_every > 0 and step % args.eval_every == 0)
+                )
+                if not should_eval:
+                    continue
+                eval_groups = evaluate_all_groups(
+                    retriever,
+                    eval_bank,
+                    batch_size=args.batch_size,
+                    device=device,
+                    sae_scale=sae_scale,
+                    bm25_scale=bm25_scale,
+                )
+                train_groups = evaluate_all_groups(
+                    retriever,
+                    train,
+                    batch_size=args.batch_size,
+                    device=device,
+                    sae_scale=sae_scale,
+                    bm25_scale=bm25_scale,
+                )
+                metric = (
+                    eval_groups['all']['bm25_sae_model']['mrr@10']
+                    + eval_groups['all']['bm25_sae_model']['hit@10']
+                )
+                event = {
+                    'elapsed_seconds': time.perf_counter() - started,
+                    'event': 'eval',
+                    'loss': float(loss.detach().cpu()),
+                    'loss_complement': float(loss_complement.detach().cpu()),
+                    'loss_k_budget': float(loss_k.detach().cpu()),
+                    'loss_multi_ce': float(loss_multi.detach().cpu()),
+                    'loss_recall': float(loss_recall.detach().cpu()),
+                    'loss_reconstruction': float(loss_reconstruction.detach().cpu()),
+                    'loss_single_ce': float(loss_single.detach().cpu()),
+                    'loss_teacher_kl': float(loss_teacher.detach().cpu()),
+                    'mode': mode,
+                    'scale_bm25': float(F.softplus(bm25_scale).detach().cpu()),
+                    'scale_sae': float(F.softplus(sae_scale).detach().cpu()),
+                    'step': step,
+                    'tau': tau,
+                    'eval': eval_groups,
+                    'train': {'all': train_groups['all']},
+                }
+                event_handle.write(json.dumps(event, sort_keys=True) + '\n')
+                event_handle.flush()
+                print(json.dumps(event, sort_keys=True), flush=True)
+                track_aim_metrics(
+                    tracking_run,
+                    flatten_numeric_metrics(event),
+                    step=step,
+                    context={'stage': 'stage_b'},
+                )
+                if metric > best_metric:
+                    best_metric = float(metric)
+                    best_event = event
+                    torch.save(
+                        checkpoint_payload(
+                            args=args,
+                            retriever=retriever,
+                            event=event,
+                            sae_scale=sae_scale,
+                            bm25_scale=bm25_scale,
+                            train=train,
+                            eval_bank=eval_bank,
+                        ),
+                        best_path,
+                    )
+    finally:
+        close_aim_run(tracking_run)
+
+    summary = {
+        'best_event': best_event,
+        'best_metric': best_metric,
+        'best_path': str(best_path),
+        'elapsed_seconds': time.perf_counter() - started,
+        'run_name': args.run_name,
+    }
+    write_json(args.output_dir / 'bm25sae_stageb_summary.json', summary)
+    print(json.dumps(summary, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

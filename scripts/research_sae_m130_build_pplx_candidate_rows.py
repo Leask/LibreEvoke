@@ -97,14 +97,27 @@ def build_row(
     relevant_set = set(relevant)
     max_sources = candidate_k * 4
 
-    dense = row.get('dense') or []
-    bm25_dense = row.get('bm25_dense_score_fusion') or []
     bm25 = row.get('bm25') or []
+    bm25_dense = row.get('bm25_dense_score_fusion') or []
     bm25_dense_rrf = row.get('bm25_dense_rrf') or []
+    bm25_sae = row.get('bm25_sae_score_fusion') or []
+    bm25_sae_rrf = row.get('bm25_sae_rrf') or []
+    dense = row.get('dense') or []
+    sae = row.get('sae') or []
 
     candidates: list[str] = []
     append_unique(candidates, relevant, max_sources)
-    for ranking in (dense, bm25_dense, bm25_dense_rrf, bm25):
+    # Stage C uses actual BM25+SAE output as hard negatives: if SAE retrieved
+    # a high-scoring wrong doc, the candidate row must expose it to the ranker.
+    for ranking in (
+        dense,
+        bm25_dense,
+        bm25_sae,
+        sae,
+        bm25_dense_rrf,
+        bm25_sae_rrf,
+        bm25,
+    ):
         append_unique(
             candidates,
             ranking_ids(ranking, top_k=source_top_k),
