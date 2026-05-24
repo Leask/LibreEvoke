@@ -1,0 +1,1046 @@
+{
+  "build_ms": 61832.1792089846,
+  "dimensions": 256,
+  "doc_id_column": "bm25v_doc_id",
+  "documents": 20000,
+  "field_labels": [
+    "title",
+    "body"
+  ],
+  "generation_id": 2,
+  "heap_tid_map_records": 20000,
+  "index_name": "bm25v_eval.pubmed_bm25v_idx",
+  "metric": "l2",
+  "publish_inspect": {
+    "active_generation_id": 2,
+    "base_records": 20000,
+    "dimensions": 256,
+    "has_visible_generation": true,
+    "pages": 25837,
+    "payload_page_count": 25835,
+    "segment_total_bytes": 209979310,
+    "visible_generation_id": 2
+  },
+  "publish_message": "published BM25v generation directory block 25836",
+  "published": true,
+  "segment_bytes": 209979310,
+  "segment_summary": {
+    "base_records": 20000,
+    "block_count": 157,
+    "block_metadata_bytes": 81640,
+    "block_size": 128,
+    "code_bytes_per_record": 256,
+    "code_payload_bytes": 5120000,
+    "dimensions": 256,
+    "format": "bm25v_segment_v1",
+    "full_vector_bytes": 20480000,
+    "full_vector_bytes_per_record": 1024,
+    "generation_id": 2,
+    "header_bytes": 128,
+    "hivf_metadata_bytes": 0,
+    "levels": 256,
+    "magic": "BM25VSG1",
+    "payload_offsets": {
+      "block_count": 157,
+      "block_metadata_bytes": 81640,
+      "block_metadata_offset": 5362176,
+      "block_size": 128,
+      "codes_offset": 242176,
+      "doc_ids_offset": 82176,
+      "errors_offset": 2176,
+      "header_bytes": 128,
+      "hivf_metadata_bytes": 0,
+      "hivf_metadata_offset": 0,
+      "mins_offset": 128,
+      "shard_forest_metadata_bytes": 204535494,
+      "shard_forest_metadata_offset": 5443816,
+      "steps_offset": 1152,
+      "total_bytes": 209979310
+    },
+    "segment_to_full_vector_ratio": 10.25289599609375,
+    "shard_forest_metadata": {
+      "base_records": 20000,
+      "bytes": 204535494,
+      "field_term_block_metadata": {
+        "best_single_layout_block_ref_bytes": 11948064,
+        "best_single_layout_block_refs": 995672,
+        "best_single_layout_block_rows": 64,
+        "best_single_layout_bytes": 16368489,
+        "block_ref_bytes": 12,
+        "block_ref_count": 5648588,
+        "block_refs_bytes": 67783056,
+        "block_refs_offset": 13808937,
+        "bytes": 81591993,
+        "format": "bm25v_field_term_block_directory_v1",
+        "header_bytes": 124,
+        "label_record_bytes": 32,
+        "label_record_count": 391184,
+        "label_records_bytes": 12517888,
+        "label_records_offset": 252,
+        "labels_bytes": 1290797,
+        "labels_offset": 12518140,
+        "layout_count": 4,
+        "layout_record_bytes": 32,
+        "layout_records_bytes": 128,
+        "layout_records_offset": 124,
+        "layouts": [
+          {
+            "block_ref_bytes": 22108404,
+            "block_ref_count": 1842367,
+            "block_rows": 8,
+            "label_record_bytes": 3129472,
+            "label_record_count": 97796,
+            "mean_block_refs_per_label": 18.838878890752177,
+            "single_layout_total_bytes": 26528829
+          },
+          {
+            "block_ref_bytes": 18597708,
+            "block_ref_count": 1549809,
+            "block_rows": 16,
+            "label_record_bytes": 3129472,
+            "label_record_count": 97796,
+            "mean_block_refs_per_label": 15.847365945437442,
+            "single_layout_total_bytes": 23018133
+          },
+          {
+            "block_ref_bytes": 15128880,
+            "block_ref_count": 1260740,
+            "block_rows": 32,
+            "label_record_bytes": 3129472,
+            "label_record_count": 97796,
+            "mean_block_refs_per_label": 12.891529305902083,
+            "single_layout_total_bytes": 19549305
+          },
+          {
+            "block_ref_bytes": 11948064,
+            "block_ref_count": 995672,
+            "block_rows": 64,
+            "label_record_bytes": 3129472,
+            "label_record_count": 97796,
+            "mean_block_refs_per_label": 10.1811117019101,
+            "single_layout_total_bytes": 16368489
+          }
+        ],
+        "offset": 24775517,
+        "total_bytes": 81591993,
+        "version": 1
+      },
+      "field_term_block_stream_metadata": {
+        "block_ref_count": 1260740,
+        "block_rows": 32,
+        "bytes": 10579309,
+        "bytes_per_block_ref": 8.391348731697256,
+        "fixed_block_ref_bytes_equivalent": 15128880,
+        "format": "bm25v_field_term_block_stream_v1",
+        "header_bytes": 112,
+        "label_count": 97796,
+        "label_record_bytes": 40,
+        "label_records_bytes": 3911840,
+        "label_records_offset": 112,
+        "labels_bytes": 1290797,
+        "labels_offset": 3911952,
+        "mean_block_refs_per_label": 12.891529305902083,
+        "mean_stream_bytes_per_label": 54.977299685058696,
+        "offset": 106367510,
+        "stream_to_fixed_ref_ratio": 0.3553838750786575,
+        "streams_bytes": 5376560,
+        "streams_offset": 5202749,
+        "total_bytes": 10579309,
+        "version": 1
+      },
+      "format": "bm25v_shard_forest_metadata_v1",
+      "full_vector_metadata": {
+        "bytes": 20480088,
+        "bytes_per_record": 1024,
+        "dimensions": 256,
+        "dtype_bytes": 4,
+        "format": "bm25v_full_vector_payload_v1",
+        "header_bytes": 88,
+        "metric": "l2",
+        "offset": 189499222,
+        "row_count": 20000,
+        "total_bytes": 20480088,
+        "vectors_bytes": 20480000,
+        "vectors_offset": 88,
+        "version": 1
+      },
+      "header_bytes": 96,
+      "heap_tid_map_metadata": {
+        "bytes": 160072,
+        "flags": 0,
+        "format": "bm25v_heap_tid_map_v1",
+        "header_bytes": 72,
+        "offset": 116946819,
+        "record_bytes": 8,
+        "record_count": 20000,
+        "records_offset": 72,
+        "sample": [
+          {
+            "block_number": 0,
+            "ctid": "(0,1)",
+            "flags": 1,
+            "offset_number": 1,
+            "valid": true
+          },
+          {
+            "block_number": 0,
+            "ctid": "(0,2)",
+            "flags": 1,
+            "offset_number": 2,
+            "valid": true
+          },
+          {
+            "block_number": 0,
+            "ctid": "(0,3)",
+            "flags": 1,
+            "offset_number": 3,
+            "valid": true
+          },
+          {
+            "block_number": 0,
+            "ctid": "(0,4)",
+            "flags": 1,
+            "offset_number": 4,
+            "valid": true
+          },
+          {
+            "block_number": 1,
+            "ctid": "(1,1)",
+            "flags": 1,
+            "offset_number": 1,
+            "valid": true
+          },
+          {
+            "block_number": 1,
+            "ctid": "(1,2)",
+            "flags": 1,
+            "offset_number": 2,
+            "valid": true
+          },
+          {
+            "block_number": 1,
+            "ctid": "(1,3)",
+            "flags": 1,
+            "offset_number": 3,
+            "valid": true
+          },
+          {
+            "block_number": 1,
+            "ctid": "(1,4)",
+            "flags": 1,
+            "offset_number": 4,
+            "valid": true
+          },
+          {
+            "block_number": 2,
+            "ctid": "(2,2)",
+            "flags": 1,
+            "offset_number": 2,
+            "valid": true
+          },
+          {
+            "block_number": 2,
+            "ctid": "(2,3)",
+            "flags": 1,
+            "offset_number": 3,
+            "valid": true
+          },
+          {
+            "block_number": 2,
+            "ctid": "(2,4)",
+            "flags": 1,
+            "offset_number": 4,
+            "valid": true
+          },
+          {
+            "block_number": 2,
+            "ctid": "(2,5)",
+            "flags": 1,
+            "offset_number": 5,
+            "valid": true
+          },
+          {
+            "block_number": 3,
+            "ctid": "(3,3)",
+            "flags": 1,
+            "offset_number": 3,
+            "valid": true
+          },
+          {
+            "block_number": 31,
+            "ctid": "(31,4)",
+            "flags": 1,
+            "offset_number": 4,
+            "valid": true
+          },
+          {
+            "block_number": 33,
+            "ctid": "(33,5)",
+            "flags": 1,
+            "offset_number": 5,
+            "valid": true
+          },
+          {
+            "block_number": 34,
+            "ctid": "(34,1)",
+            "flags": 1,
+            "offset_number": 1,
+            "valid": true
+          }
+        ],
+        "total_bytes": 160072,
+        "valid_count": 20000,
+        "version": 1
+      },
+      "hivf_blobs_offset": 1568,
+      "labels_bytes": 120,
+      "labels_offset": 544,
+      "layout_metadata": {
+        "active_documents": 20000,
+        "allocator_kind": "postgres_segment_vector_hivf",
+        "field_term_block_metadata_bytes": 81591993,
+        "field_term_block_stream_metadata_bytes": 10579309,
+        "full_vector_bytes_per_record": 1024,
+        "full_vector_metadata_bytes": 20480088,
+        "heap_tid_map_metadata_bytes": 160072,
+        "iterations": 2,
+        "largest_shard": 5109,
+        "lexical_row_block_metadata_bytes": 19159317,
+        "lexical_row_block_rows": 8,
+        "lexical_row_metadata_bytes": 18014829,
+        "lexical_upper_metadata_bytes": 13533509,
+        "selection_reason": "query_independent_vector_hivf",
+        "selector_config": "8x1x1",
+        "shard_count": 8,
+        "shard_hivf_config": "4x2x16",
+        "smallest_shard": 368,
+        "tail_aware_proof_metadata_bytes": 340104,
+        "tail_compact_metadata_bytes": 34678149,
+        "tail_vector_upper_metadata_bytes": 5440092,
+        "tail_vector_upper_row_record_bytes": 272,
+        "vector_pq_build_ms": 327.7183750178665,
+        "vector_pq_centroid_count": 64,
+        "vector_pq_metadata_bytes": 385648,
+        "vector_pq_subvector_count": 16
+      },
+      "layout_metadata_bytes": 904,
+      "layout_metadata_offset": 664,
+      "layout_metadata_summary": {
+        "active_documents": 20000,
+        "allocator_kind": "postgres_segment_vector_hivf",
+        "format": "bm25v_shard_forest_layout_metadata_summary_v1",
+        "metadata_key_count": 26,
+        "metadata_keys": [
+          "active_documents",
+          "allocator_kind",
+          "field_term_block_metadata_bytes",
+          "field_term_block_stream_metadata_bytes",
+          "full_vector_bytes_per_record",
+          "full_vector_metadata_bytes",
+          "heap_tid_map_metadata_bytes",
+          "iterations",
+          "largest_shard",
+          "lexical_row_block_metadata_bytes",
+          "lexical_row_block_rows",
+          "lexical_row_metadata_bytes",
+          "lexical_upper_metadata_bytes",
+          "selection_reason",
+          "selector_config",
+          "shard_count",
+          "shard_hivf_config",
+          "smallest_shard",
+          "tail_aware_proof_metadata_bytes",
+          "tail_compact_metadata_bytes",
+          "tail_vector_upper_metadata_bytes",
+          "tail_vector_upper_row_record_bytes",
+          "vector_pq_build_ms",
+          "vector_pq_centroid_count",
+          "vector_pq_metadata_bytes",
+          "vector_pq_subvector_count"
+        ],
+        "selection_reason": "query_independent_vector_hivf"
+      },
+      "lexical_row_block_metadata": {
+        "block_count": 2500,
+        "block_ref_bytes": 8,
+        "block_ref_count": 1842367,
+        "block_refs_bytes": 14738936,
+        "block_refs_offset": 4420381,
+        "block_rows": 8,
+        "bytes": 19159317,
+        "format": "bm25v_lexical_row_block_upper_v1",
+        "header_bytes": 112,
+        "label_count": 97796,
+        "label_record_bytes": 32,
+        "label_records_bytes": 3129472,
+        "label_records_offset": 112,
+        "labels_bytes": 1290797,
+        "labels_offset": 3129584,
+        "mean_block_refs_per_label": 18.838878890752177,
+        "offset": 5616200,
+        "total_bytes": 19159317,
+        "version": 1
+      },
+      "lexical_row_metadata": {
+        "bytes": 18014829,
+        "compressed_postings_bytes": 13594456,
+        "field_term_count": 97796,
+        "field_term_record_bytes": 32,
+        "field_term_records_offset": 104,
+        "format": "bm25v_lexical_row_metadata_v2",
+        "header_bytes": 104,
+        "labels_bytes": 1290797,
+        "labels_offset": 3129576,
+        "offset": 131026048,
+        "posting_count": 2622319,
+        "posting_record_bytes": 0,
+        "postings_offset": 4420373,
+        "total_bytes": 18014829,
+        "uncompressed_u32_f32_postings_bytes": 20978552,
+        "version": 2
+      },
+      "lexical_upper_metadata": {
+        "bytes": 13533509,
+        "field_term_count": 97796,
+        "field_term_record_bytes": 32,
+        "field_term_records_offset": 104,
+        "field_terms_sample": [
+          {
+            "label": "body:0",
+            "posting_count": 123,
+            "posting_offset": 0
+          },
+          {
+            "label": "body:00",
+            "posting_count": 71,
+            "posting_offset": 123
+          },
+          {
+            "label": "body:000",
+            "posting_count": 118,
+            "posting_offset": 194
+          },
+          {
+            "label": "body:0000",
+            "posting_count": 3,
+            "posting_offset": 312
+          },
+          {
+            "label": "body:0000001",
+            "posting_count": 3,
+            "posting_offset": 315
+          },
+          {
+            "label": "body:000001",
+            "posting_count": 12,
+            "posting_offset": 318
+          },
+          {
+            "label": "body:0000078",
+            "posting_count": 3,
+            "posting_offset": 330
+          },
+          {
+            "label": "body:00001",
+            "posting_count": 18,
+            "posting_offset": 333
+          },
+          {
+            "label": "body:00002",
+            "posting_count": 3,
+            "posting_offset": 351
+          },
+          {
+            "label": "body:000024",
+            "posting_count": 3,
+            "posting_offset": 354
+          },
+          {
+            "label": "body:00003",
+            "posting_count": 6,
+            "posting_offset": 357
+          },
+          {
+            "label": "body:000044",
+            "posting_count": 3,
+            "posting_offset": 363
+          },
+          {
+            "label": "body:00005",
+            "posting_count": 3,
+            "posting_offset": 366
+          },
+          {
+            "label": "body:000052",
+            "posting_count": 3,
+            "posting_offset": 369
+          },
+          {
+            "label": "body:000065",
+            "posting_count": 3,
+            "posting_offset": 372
+          },
+          {
+            "label": "body:00007",
+            "posting_count": 3,
+            "posting_offset": 375
+          }
+        ],
+        "fixed_u32_f32_postings_bytes": 9113136,
+        "format": "bm25v_lexical_upper_metadata_v1",
+        "header_bytes": 104,
+        "labels_bytes": 1290797,
+        "labels_offset": 3129576,
+        "offset": 117106891,
+        "posting_count": 1139142,
+        "posting_record_bytes": 8,
+        "postings_offset": 4420373,
+        "total_bytes": 13533509,
+        "version": 1
+      },
+      "lexical_upper_metadata_offset": 171968,
+      "metadata_extension_offset": 171968,
+      "offset": 5443816,
+      "section_directory": {
+        "bytes": 204363526,
+        "format": "bm25v_section_directory_v1",
+        "header_bytes": 64,
+        "offset": 5615784,
+        "section_count": 11,
+        "section_record_bytes": 32,
+        "section_records_offset": 64,
+        "sections": [
+          {
+            "flags": 0,
+            "section_bytes": 19159317,
+            "section_offset": 172384,
+            "tag": "BM25RW1"
+          },
+          {
+            "flags": 0,
+            "section_bytes": 81591993,
+            "section_offset": 19331701,
+            "tag": "BM25VB1"
+          },
+          {
+            "flags": 0,
+            "section_bytes": 10579309,
+            "section_offset": 100923694,
+            "tag": "BM25VC1"
+          },
+          {
+            "flags": 0,
+            "section_bytes": 160072,
+            "section_offset": 111503003,
+            "tag": "BM25VI1"
+          },
+          {
+            "flags": 0,
+            "section_bytes": 13533509,
+            "section_offset": 111663075,
+            "tag": "BM25VL1"
+          },
+          {
+            "flags": 0,
+            "section_bytes": 385648,
+            "section_offset": 125196584,
+            "tag": "BM25VP1"
+          },
+          {
+            "flags": 0,
+            "section_bytes": 18014829,
+            "section_offset": 125582232,
+            "tag": "BM25VR2"
+          },
+          {
+            "flags": 0,
+            "section_bytes": 34678149,
+            "section_offset": 143597061,
+            "tag": "BM25VT1"
+          },
+          {
+            "flags": 0,
+            "section_bytes": 340104,
+            "section_offset": 178275210,
+            "tag": "BM25VU1"
+          },
+          {
+            "flags": 0,
+            "section_bytes": 5440092,
+            "section_offset": 178615314,
+            "tag": "BM25VU2"
+          },
+          {
+            "flags": 0,
+            "section_bytes": 20480088,
+            "section_offset": 184055406,
+            "tag": "BM25VV1"
+          }
+        ],
+        "total_bytes": 204363526,
+        "version": 1
+      },
+      "shard_count": 8,
+      "shard_record_bytes": 56,
+      "shard_records_offset": 96,
+      "shards_sample": [
+        {
+          "hivf_bytes": 22360,
+          "label": "vector_hivf_000",
+          "leaf_count": 16,
+          "node_count": 21,
+          "row_count": 2257,
+          "row_start": 0
+        },
+        {
+          "hivf_bytes": 13880,
+          "label": "vector_hivf_001",
+          "leaf_count": 10,
+          "node_count": 13,
+          "row_count": 368,
+          "row_start": 2257
+        },
+        {
+          "hivf_bytes": 22360,
+          "label": "vector_hivf_002",
+          "leaf_count": 16,
+          "node_count": 21,
+          "row_count": 5109,
+          "row_start": 2625
+        },
+        {
+          "hivf_bytes": 22360,
+          "label": "vector_hivf_003",
+          "leaf_count": 16,
+          "node_count": 21,
+          "row_count": 2283,
+          "row_start": 7734
+        },
+        {
+          "hivf_bytes": 22360,
+          "label": "vector_hivf_004",
+          "leaf_count": 16,
+          "node_count": 21,
+          "row_count": 3160,
+          "row_start": 10017
+        },
+        {
+          "hivf_bytes": 22360,
+          "label": "vector_hivf_005",
+          "leaf_count": 16,
+          "node_count": 21,
+          "row_count": 1032,
+          "row_start": 13177
+        },
+        {
+          "hivf_bytes": 22360,
+          "label": "vector_hivf_006",
+          "leaf_count": 16,
+          "node_count": 21,
+          "row_count": 3874,
+          "row_start": 14209
+        },
+        {
+          "hivf_bytes": 22360,
+          "label": "vector_hivf_007",
+          "leaf_count": 16,
+          "node_count": 21,
+          "row_count": 1917,
+          "row_start": 18083
+        }
+      ],
+      "tail_aware_proof_metadata": {
+        "block_count": 625,
+        "block_record_bytes": 32,
+        "block_records_bytes": 20000,
+        "block_records_offset": 104,
+        "block_rows": 32,
+        "blocks_sample": [
+          {
+            "block_id": 0,
+            "flags": 0,
+            "lexical_upper_max": 769.6964721679688,
+            "row_count": 32,
+            "row_start": 0
+          },
+          {
+            "block_id": 1,
+            "flags": 0,
+            "lexical_upper_max": 626.8896484375,
+            "row_count": 32,
+            "row_start": 32
+          },
+          {
+            "block_id": 2,
+            "flags": 0,
+            "lexical_upper_max": 542.5665283203125,
+            "row_count": 32,
+            "row_start": 64
+          },
+          {
+            "block_id": 3,
+            "flags": 0,
+            "lexical_upper_max": 592.7474365234375,
+            "row_count": 32,
+            "row_start": 96
+          },
+          {
+            "block_id": 4,
+            "flags": 0,
+            "lexical_upper_max": 624.0982666015625,
+            "row_count": 32,
+            "row_start": 128
+          },
+          {
+            "block_id": 5,
+            "flags": 0,
+            "lexical_upper_max": 652.1751098632812,
+            "row_count": 32,
+            "row_start": 160
+          },
+          {
+            "block_id": 6,
+            "flags": 0,
+            "lexical_upper_max": 638.6796875,
+            "row_count": 32,
+            "row_start": 192
+          },
+          {
+            "block_id": 7,
+            "flags": 0,
+            "lexical_upper_max": 829.1891479492188,
+            "row_count": 32,
+            "row_start": 224
+          },
+          {
+            "block_id": 8,
+            "flags": 0,
+            "lexical_upper_max": 653.0999755859375,
+            "row_count": 32,
+            "row_start": 256
+          },
+          {
+            "block_id": 9,
+            "flags": 0,
+            "lexical_upper_max": 657.1798095703125,
+            "row_count": 32,
+            "row_start": 288
+          },
+          {
+            "block_id": 10,
+            "flags": 0,
+            "lexical_upper_max": 681.1889038085938,
+            "row_count": 32,
+            "row_start": 320
+          },
+          {
+            "block_id": 11,
+            "flags": 0,
+            "lexical_upper_max": 696.2726440429688,
+            "row_count": 32,
+            "row_start": 352
+          },
+          {
+            "block_id": 12,
+            "flags": 0,
+            "lexical_upper_max": 697.8634643554688,
+            "row_count": 32,
+            "row_start": 384
+          },
+          {
+            "block_id": 13,
+            "flags": 0,
+            "lexical_upper_max": 757.9821166992188,
+            "row_count": 32,
+            "row_start": 416
+          },
+          {
+            "block_id": 14,
+            "flags": 0,
+            "lexical_upper_max": 681.77197265625,
+            "row_count": 32,
+            "row_start": 448
+          },
+          {
+            "block_id": 15,
+            "flags": 0,
+            "lexical_upper_max": 643.6279907226562,
+            "row_count": 32,
+            "row_start": 480
+          }
+        ],
+        "bytes": 340104,
+        "bytes_per_proof_block": 512,
+        "bytes_per_real_row": 17.0052,
+        "format": "bm25v_tail_aware_proof_source_v1",
+        "header_bytes": 104,
+        "offset": 183719026,
+        "overread_ratio": 0.0,
+        "padded_row_count": 0,
+        "proof_payload_bytes": 16,
+        "proof_payload_bytes_total": 320000,
+        "proof_payload_offset": 20104,
+        "proof_row_count": 20000,
+        "reserved32": 0,
+        "row_count": 20000,
+        "total_bytes": 340104,
+        "version": 1
+      },
+      "tail_compact_metadata": {
+        "block_ref_bytes": 24,
+        "block_ref_count": 1260740,
+        "block_refs_bytes": 30257760,
+        "block_refs_offset": 4420389,
+        "block_rows": 32,
+        "bytes": 34678149,
+        "bytes_per_block_ref": 27.506186049463015,
+        "fixed_block_ref_bytes_equivalent": 15128880,
+        "format": "bm25v_tail_compact_source_v1",
+        "header_bytes": 120,
+        "label_count": 97796,
+        "label_record_bytes": 32,
+        "label_records_bytes": 3129472,
+        "label_records_offset": 120,
+        "labels_bytes": 1290797,
+        "labels_offset": 3129592,
+        "labels_sample": [
+          {
+            "block_ref_count": 549,
+            "block_ref_offset": 0,
+            "label": "body:0",
+            "label_bytes": 6,
+            "label_offset": 0
+          },
+          {
+            "block_ref_count": 102,
+            "block_ref_offset": 13176,
+            "label": "body:00",
+            "label_bytes": 7,
+            "label_offset": 6
+          },
+          {
+            "block_ref_count": 318,
+            "block_ref_offset": 15624,
+            "label": "body:000",
+            "label_bytes": 8,
+            "label_offset": 13
+          },
+          {
+            "block_ref_count": 1,
+            "block_ref_offset": 23256,
+            "label": "body:0000",
+            "label_bytes": 9,
+            "label_offset": 21
+          },
+          {
+            "block_ref_count": 1,
+            "block_ref_offset": 23280,
+            "label": "body:0000001",
+            "label_bytes": 12,
+            "label_offset": 30
+          },
+          {
+            "block_ref_count": 5,
+            "block_ref_offset": 23304,
+            "label": "body:000001",
+            "label_bytes": 11,
+            "label_offset": 42
+          },
+          {
+            "block_ref_count": 1,
+            "block_ref_offset": 23424,
+            "label": "body:0000078",
+            "label_bytes": 12,
+            "label_offset": 53
+          },
+          {
+            "block_ref_count": 7,
+            "block_ref_offset": 23448,
+            "label": "body:00001",
+            "label_bytes": 10,
+            "label_offset": 65
+          },
+          {
+            "block_ref_count": 1,
+            "block_ref_offset": 23616,
+            "label": "body:00002",
+            "label_bytes": 10,
+            "label_offset": 75
+          },
+          {
+            "block_ref_count": 1,
+            "block_ref_offset": 23640,
+            "label": "body:000024",
+            "label_bytes": 11,
+            "label_offset": 85
+          },
+          {
+            "block_ref_count": 2,
+            "block_ref_offset": 23664,
+            "label": "body:00003",
+            "label_bytes": 10,
+            "label_offset": 96
+          },
+          {
+            "block_ref_count": 1,
+            "block_ref_offset": 23712,
+            "label": "body:000044",
+            "label_bytes": 11,
+            "label_offset": 106
+          },
+          {
+            "block_ref_count": 1,
+            "block_ref_offset": 23736,
+            "label": "body:00005",
+            "label_bytes": 10,
+            "label_offset": 117
+          },
+          {
+            "block_ref_count": 1,
+            "block_ref_offset": 23760,
+            "label": "body:000052",
+            "label_bytes": 11,
+            "label_offset": 127
+          },
+          {
+            "block_ref_count": 1,
+            "block_ref_offset": 23784,
+            "label": "body:000065",
+            "label_bytes": 11,
+            "label_offset": 138
+          },
+          {
+            "block_ref_count": 1,
+            "block_ref_offset": 23808,
+            "label": "body:00007",
+            "label_bytes": 10,
+            "label_offset": 149
+          }
+        ],
+        "mean_block_refs_per_label": 12.891529305902083,
+        "offset": 149040877,
+        "reserved32": 0,
+        "row_ref_count": 2622319,
+        "row_refs_per_block_ref": 2.0799839776639115,
+        "total_bytes": 34678149,
+        "version": 1
+      },
+      "tail_vector_upper_metadata": {
+        "bytes": 5440092,
+        "bytes_per_row": 272.0046,
+        "code_bytes_per_record": 256,
+        "code_payload_bytes_total": 5120000,
+        "dimensions": 256,
+        "format": "bm25v_tail_vector_upper_input_v1",
+        "header_bytes": 92,
+        "max_error": 0.008983489125967026,
+        "min_error": 0.0071517787873744965,
+        "offset": 184059130,
+        "record_bytes_per_row": 272,
+        "record_count": 20000,
+        "records_offset": 92,
+        "reserved32": 0,
+        "row_count": 20000,
+        "row_header_bytes": 16,
+        "row_payload_bytes_total": 5440000,
+        "row_record_bytes": 272,
+        "rows_sample": [
+          {
+            "code_bytes": 256,
+            "error": 0.008163299411535263,
+            "flags": 1,
+            "row_id": 0
+          },
+          {
+            "code_bytes": 256,
+            "error": 0.00789832603186369,
+            "flags": 1,
+            "row_id": 1
+          },
+          {
+            "code_bytes": 256,
+            "error": 0.008532978594303131,
+            "flags": 1,
+            "row_id": 2
+          },
+          {
+            "code_bytes": 256,
+            "error": 0.008108405396342278,
+            "flags": 1,
+            "row_id": 3
+          },
+          {
+            "code_bytes": 256,
+            "error": 0.008094888180494308,
+            "flags": 1,
+            "row_id": 4
+          },
+          {
+            "code_bytes": 256,
+            "error": 0.007876475341618061,
+            "flags": 1,
+            "row_id": 5
+          },
+          {
+            "code_bytes": 256,
+            "error": 0.008120769634842873,
+            "flags": 1,
+            "row_id": 6
+          },
+          {
+            "code_bytes": 256,
+            "error": 0.00815005972981453,
+            "flags": 1,
+            "row_id": 7
+          }
+        ],
+        "total_bytes": 5440092,
+        "version": 1
+      },
+      "total_bytes": 204535494,
+      "total_shard_rows": 20000,
+      "vector_pq_metadata": {
+        "bytes": 385648,
+        "centroid_count": 64,
+        "code_dtype_bytes": 1,
+        "codebook_bytes": 65536,
+        "codebook_float_count": 16384,
+        "codebook_offset": 112,
+        "codes_bytes": 320000,
+        "codes_bytes_per_row": 16,
+        "codes_offset": 65648,
+        "codes_per_row": 16,
+        "dimensions": 256,
+        "format": "bm25v_vector_pq_metadata_v1",
+        "header_bytes": 112,
+        "metric": "l2",
+        "offset": 130640400,
+        "row_count": 20000,
+        "subvector_count": 16,
+        "subvector_width": 16,
+        "total_bytes": 385648,
+        "version": 1
+      },
+      "version": 1
+    },
+    "shard_forest_metadata_bytes": 204535494,
+    "total_bytes": 209979310,
+    "version": 1
+  },
+  "shard_forest": {
+    "iterations": 2,
+    "largest_shard": 5109,
+    "selector_config": "8x1x1",
+    "shard_count": 8,
+    "shard_hivf_config": "4x2x16",
+    "smallest_shard": 368,
+    "source": "vector-hivf"
+  },
+  "source_table": "bm25v_eval.pubmed_documents",
+  "storage_table": "bm25v_eval.pubmed_bm25v_storage",
+  "text_fields": [
+    "title",
+    "abstract"
+  ],
+  "vector_field": "embedding"
+}

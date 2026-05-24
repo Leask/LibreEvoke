@@ -396,10 +396,19 @@ def build_segment(
 ) -> dict[str, Any]:
     build_args = product_builder_args(args)
     started = time.perf_counter()
+
+    phase_started = time.perf_counter()
     ordered_documents = pgseg.partition_documents(documents, build_args)
+    partition_ms = (time.perf_counter() - phase_started) * 1000.0
+
+    phase_started = time.perf_counter()
     generation = pgseg.build_compacted_generation(ordered_documents, build_args)
+    compacted_generation_ms = (time.perf_counter() - phase_started) * 1000.0
+
     if args.generation_id > 0:
         generation = replace(generation, generation_id=args.generation_id)
+
+    phase_started = time.perf_counter()
     shard_forest = pgseg.optional_shard_forest_metadata(
         generation,
         build_args,
@@ -407,6 +416,9 @@ def build_segment(
         score_query=None,
         heap_tid_by_doc_id=ctid_by_doc_id,
     )
+    shard_forest_ms = (time.perf_counter() - phase_started) * 1000.0
+
+    phase_started = time.perf_counter()
     segment_format.write_generation_segment(
         generation,
         segment_path,
@@ -414,10 +426,23 @@ def build_segment(
         record_order=shard_forest.record_order,
         shard_forest_metadata=shard_forest.metadata,
     )
+    write_segment_ms = (time.perf_counter() - phase_started) * 1000.0
+
     build_ms = (time.perf_counter() - started) * 1000.0
+
+    phase_started = time.perf_counter()
     summary = segment_format.segment_file_summary(segment_path)
+    summary_ms = (time.perf_counter() - phase_started) * 1000.0
+
     return {
         'build_ms': build_ms,
+        'build_phase_ms': {
+            'partition': partition_ms,
+            'compacted_generation': compacted_generation_ms,
+            'shard_forest_metadata': shard_forest_ms,
+            'write_segment': write_segment_ms,
+            'segment_summary': summary_ms,
+        },
         'segment_bytes': segment_path.stat().st_size,
         'segment_summary': summary,
         'shard_forest': shard_forest.summary,
@@ -486,9 +511,16 @@ def ensure_storage_and_publish(
 def main() -> int:
     args = parse_args()
     validate_args(args)
-    args.generation_id = resolve_generation_id(args)
+    total_started = time.perf_counter()
 
+    phase_started = time.perf_counter()
+    args.generation_id = resolve_generation_id(args)
+    resolve_generation_ms = (time.perf_counter() - phase_started) * 1000.0
+
+    phase_started = time.perf_counter()
     documents, dimensions, ctid_by_doc_id = read_source_documents(args)
+    read_source_ms = (time.perf_counter() - phase_started) * 1000.0
+
     validate_dimensions(documents, dimensions, args)
     with tempfile.TemporaryDirectory() as temp_dir:
         segment_path = args.segment_output or (
@@ -503,8 +535,13 @@ def main() -> int:
         )
         segment_bytes = segment_path.read_bytes()
         publish = None
+        publish_ms = 0.0
         if not args.no_publish:
+            phase_started = time.perf_counter()
             publish = ensure_storage_and_publish(args, segment_bytes)
+            publish_ms = (time.perf_counter() - phase_started) * 1000.0
+
+    total_ms = (time.perf_counter() - total_started) * 1000.0
 
     summary = {
         'source_table': args.source_table,
@@ -522,6 +559,12 @@ def main() -> int:
         'published': not args.no_publish,
         'publish_message': publish['message'] if publish else None,
         'publish_inspect': publish['inspect'] if publish else None,
+        'total_ms': total_ms,
+        'phase_ms': {
+            'resolve_generation': resolve_generation_ms,
+            'read_source': read_source_ms,
+            'publish': publish_ms,
+        },
         **build_summary,
     }
     payload = json.dumps(summary, indent=2, sort_keys=True)
