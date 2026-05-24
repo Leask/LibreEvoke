@@ -119,11 +119,16 @@ Current implementation:
   table, builds canonical generation-owned `BM25VR2` and `BM25VP1` metadata,
   writes a segment, and publishes it into a PostgreSQL-owned bm25v index
   relation.
+- The builder now validates field overlap, duplicate text fields, vector
+  dimension/PQ compatibility, non-finite vectors, document id uniqueness, and
+  heap TID parseability before publish.
 - This deliberately does not claim to be final AM-native `ambuild`; it is the
   smallest safe productization bridge between q100/q300 research artifacts and
   real table-sourced index generations.
-- A local small-table smoke has built and published a generation, then queried
-  it through the product-shaped Source-Union wrapper.
+- `scripts/test_bm25v_table_builder.py` builds a real source table, publishes a
+  generation through the helper, joins `psql_bm25s_bm25v_query(...)` results
+  back to the table by `ctid`, and verifies top-k rows, component scores, heap
+  TID mapping, and explain telemetry.
 
 Tasks:
 
@@ -152,6 +157,8 @@ Tasks:
 Acceptance:
 
 - Small local table can build and publish a BM25v generation.
+- Product-shaped query rows can join back to the source heap table by captured
+  `ctid`.
 - Crash-before-publish and crash-after-publish smokes pass.
 - Existing BM25 indexes are unaffected.
 

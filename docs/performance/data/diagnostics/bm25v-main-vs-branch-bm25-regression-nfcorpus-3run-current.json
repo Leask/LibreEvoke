@@ -1,0 +1,466 @@
+{
+  "run_id": "6de9996c-308e-42e0-bb1b-3e77332336d1",
+  "created_at": "2026-05-24T01:18:10.907400+00:00",
+  "scope": "same-machine BM25 main-path regression",
+  "dataset": "nfcorpus",
+  "top_k": 1000,
+  "repeats": 3,
+  "paths": [
+    "psql_bm25s_ids",
+    "psql_bm25s_text"
+  ],
+  "main_ref": "origin/main",
+  "main_sha": "ba1dcb526fd3c5b991fe651e10bbc79cf1caa2b8",
+  "branch_ref": "HEAD",
+  "branch_sha": "e12f2ead82eb5662761ec9ffe15d8ed301f0b600",
+  "install_command": "make clean install PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config PG_SYSROOT=$(xcrun --show-sdk-path)",
+  "output_dir": "/tmp/psql_bm25s_bm25v_bm25_main_regression_3run",
+  "runs": {
+    "main": [
+      {
+        "run": 1,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_3run/main/run-01.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_3run/main/run-01.stdout",
+        "elapsed_s": 4.0336623339680955,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 167.49025008175522,
+            "query_avg_ms": 0.30003914959552636,
+            "query_count": 3237,
+            "query_p50_ms": 0.24283304810523987,
+            "query_p95_ms": 0.4466000711545345,
+            "query_qps": 3332.898394586405
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 138.4626659564674,
+            "query_avg_ms": 0.3091352969462125,
+            "query_count": 3237,
+            "query_p50_ms": 0.24562503676861525,
+            "query_p95_ms": 0.45580025762319565,
+            "query_qps": 3234.8295709952313
+          }
+        }
+      },
+      {
+        "run": 2,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_3run/main/run-02.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_3run/main/run-02.stdout",
+        "elapsed_s": 3.9769554999656975,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 152.03524997923523,
+            "query_avg_ms": 0.2973328525350672,
+            "query_count": 3237,
+            "query_p50_ms": 0.24937489069998264,
+            "query_p95_ms": 0.4592827986925839,
+            "query_qps": 3363.2341380172943
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 140.88950003497303,
+            "query_avg_ms": 0.30517896776429093,
+            "query_count": 3237,
+            "query_p50_ms": 0.2495830412954092,
+            "query_p95_ms": 0.47220010310411437,
+            "query_qps": 3276.7657854205845
+          }
+        }
+      },
+      {
+        "run": 3,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_3run/main/run-03.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_3run/main/run-03.stdout",
+        "elapsed_s": 3.705772499903105,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 117.2266670037061,
+            "query_avg_ms": 0.2810678480479004,
+            "query_count": 3237,
+            "query_p50_ms": 0.2416670322418213,
+            "query_p95_ms": 0.43930001556873316,
+            "query_qps": 3557.8598083889588
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 109.62541692424566,
+            "query_avg_ms": 0.3037292058995367,
+            "query_count": 3237,
+            "query_p50_ms": 0.259083928540349,
+            "query_p95_ms": 0.4543168470263481,
+            "query_qps": 3292.4064613357136
+          }
+        }
+      }
+    ],
+    "branch": [
+      {
+        "run": 1,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_3run/branch/run-01.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_3run/branch/run-01.stdout",
+        "elapsed_s": 3.7450163749745116,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 96.67241701390594,
+            "query_avg_ms": 0.2873038167391717,
+            "query_count": 3237,
+            "query_p50_ms": 0.250374898314476,
+            "query_p95_ms": 0.47021640930324793,
+            "query_qps": 3480.6359739656655
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 115.95079209655523,
+            "query_avg_ms": 0.3031826543771041,
+            "query_count": 3237,
+            "query_p50_ms": 0.2590829972177744,
+            "query_p95_ms": 0.4877414088696241,
+            "query_qps": 3298.341727545474
+          }
+        }
+      },
+      {
+        "run": 2,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_3run/branch/run-02.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_3run/branch/run-02.stdout",
+        "elapsed_s": 4.175311208004132,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 147.73466694168746,
+            "query_avg_ms": 0.288140462476393,
+            "query_count": 3237,
+            "query_p50_ms": 0.25229097809642553,
+            "query_p95_ms": 0.45642461627721775,
+            "query_qps": 3470.529586180312
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 152.26370806340128,
+            "query_avg_ms": 0.3135454669266198,
+            "query_count": 3237,
+            "query_p50_ms": 0.2699169563129544,
+            "query_p95_ms": 0.49589981790632004,
+            "query_qps": 3189.330114710393
+          }
+        }
+      },
+      {
+        "run": 3,
+        "output": "/tmp/psql_bm25s_bm25v_bm25_main_regression_3run/branch/run-03.json",
+        "stdout": "/tmp/psql_bm25s_bm25v_bm25_main_regression_3run/branch/run-03.stdout",
+        "elapsed_s": 3.652128832996823,
+        "metrics": {
+          "psql_bm25s_ids": {
+            "build_bytes": 4833280,
+            "build_ms": 105.00900004990399,
+            "query_avg_ms": 0.29254999636233103,
+            "query_count": 3237,
+            "query_p50_ms": 0.26300002355128527,
+            "query_p95_ms": 0.48035872168838967,
+            "query_qps": 3418.2191503481445
+          },
+          "psql_bm25s_text": {
+            "build_bytes": 5038080,
+            "build_ms": 111.19754204992205,
+            "query_avg_ms": 0.28980950070968015,
+            "query_count": 3237,
+            "query_p50_ms": 0.24500000290572643,
+            "query_p95_ms": 0.45266617089509964,
+            "query_qps": 3450.542503096753
+          }
+        }
+      }
+    ]
+  },
+  "summary": {
+    "psql_bm25s_ids": {
+      "build_bytes": {
+        "main": {
+          "n": 3.0,
+          "min": 4833280.0,
+          "max": 4833280.0,
+          "mean": 4833280.0,
+          "median": 4833280.0,
+          "stdev": 0.0
+        },
+        "branch": {
+          "n": 3.0,
+          "min": 4833280.0,
+          "max": 4833280.0,
+          "mean": 4833280.0,
+          "median": 4833280.0,
+          "stdev": 0.0
+        },
+        "delta_mean_percent": 0.0,
+        "delta_median_percent": 0.0
+      },
+      "build_ms": {
+        "main": {
+          "n": 3.0,
+          "min": 117.2266670037061,
+          "max": 167.49025008175522,
+          "mean": 145.58405568823218,
+          "median": 152.03524997923523,
+          "stdev": 25.74529814929688
+        },
+        "branch": {
+          "n": 3.0,
+          "min": 96.67241701390594,
+          "max": 147.73466694168746,
+          "mean": 116.47202800183247,
+          "median": 105.00900004990399,
+          "stdev": 27.393230902758187
+        },
+        "delta_mean_percent": -19.99671430279634,
+        "delta_median_percent": -30.93114914847315
+      },
+      "query_avg_ms": {
+        "main": {
+          "n": 3.0,
+          "min": 0.2810678480479004,
+          "max": 0.30003914959552636,
+          "mean": 0.29281328339283136,
+          "median": 0.2973328525350672,
+          "stdev": 0.010261454552173713
+        },
+        "branch": {
+          "n": 3.0,
+          "min": 0.2873038167391717,
+          "max": 0.29254999636233103,
+          "mean": 0.28933142519263194,
+          "median": 0.288140462476393,
+          "stdev": 0.0028185801927950124
+        },
+        "delta_mean_percent": -1.1891052755035838,
+        "delta_median_percent": -3.091616005530377
+      },
+      "query_count": {
+        "main": {
+          "n": 3.0,
+          "min": 3237.0,
+          "max": 3237.0,
+          "mean": 3237.0,
+          "median": 3237.0,
+          "stdev": 0.0
+        },
+        "branch": {
+          "n": 3.0,
+          "min": 3237.0,
+          "max": 3237.0,
+          "mean": 3237.0,
+          "median": 3237.0,
+          "stdev": 0.0
+        },
+        "delta_mean_percent": 0.0,
+        "delta_median_percent": 0.0
+      },
+      "query_p50_ms": {
+        "main": {
+          "n": 3.0,
+          "min": 0.2416670322418213,
+          "max": 0.24937489069998264,
+          "mean": 0.2446249903490146,
+          "median": 0.24283304810523987,
+          "stdev": 0.004154643577556407
+        },
+        "branch": {
+          "n": 3.0,
+          "min": 0.250374898314476,
+          "max": 0.26300002355128527,
+          "mean": 0.25522196665406227,
+          "median": 0.25229097809642553,
+          "stdev": 0.006803783304531942
+        },
+        "delta_mean_percent": 4.331927122379689,
+        "delta_median_percent": 3.8948281813300607
+      },
+      "query_p95_ms": {
+        "main": {
+          "n": 3.0,
+          "min": 0.43930001556873316,
+          "max": 0.4592827986925839,
+          "mean": 0.4483942951386172,
+          "median": 0.4466000711545345,
+          "stdev": 0.010111495197175685
+        },
+        "branch": {
+          "n": 3.0,
+          "min": 0.45642461627721775,
+          "max": 0.48035872168838967,
+          "mean": 0.46899991575628514,
+          "median": 0.47021640930324793,
+          "stdev": 0.012013336042524731
+        },
+        "delta_mean_percent": 4.595424348853024,
+        "delta_median_percent": 5.288028299606252
+      },
+      "query_qps": {
+        "main": {
+          "n": 3.0,
+          "min": 3332.898394586405,
+          "max": 3557.8598083889588,
+          "mean": 3417.9974469975527,
+          "median": 3363.2341380172943,
+          "stdev": 122.07036672698815
+        },
+        "branch": {
+          "n": 3.0,
+          "min": 3418.2191503481445,
+          "max": 3480.6359739656655,
+          "mean": 3456.461570164707,
+          "median": 3470.529586180312,
+          "stdev": 33.50219057892579
+        },
+        "delta_mean_percent": 1.1253408981022552,
+        "delta_median_percent": 3.190246166633848
+      }
+    },
+    "psql_bm25s_text": {
+      "build_bytes": {
+        "main": {
+          "n": 3.0,
+          "min": 5038080.0,
+          "max": 5038080.0,
+          "mean": 5038080.0,
+          "median": 5038080.0,
+          "stdev": 0.0
+        },
+        "branch": {
+          "n": 3.0,
+          "min": 5038080.0,
+          "max": 5038080.0,
+          "mean": 5038080.0,
+          "median": 5038080.0,
+          "stdev": 0.0
+        },
+        "delta_mean_percent": 0.0,
+        "delta_median_percent": 0.0
+      },
+      "build_ms": {
+        "main": {
+          "n": 3.0,
+          "min": 109.62541692424566,
+          "max": 140.88950003497303,
+          "mean": 129.65919430522868,
+          "median": 138.4626659564674,
+          "stdev": 17.392140696999885
+        },
+        "branch": {
+          "n": 3.0,
+          "min": 111.19754204992205,
+          "max": 152.26370806340128,
+          "mean": 126.47068073662619,
+          "median": 115.95079209655523,
+          "stdev": 22.463493506382296
+        },
+        "delta_mean_percent": -2.4591496080844513,
+        "delta_median_percent": -16.258443172681567
+      },
+      "query_avg_ms": {
+        "main": {
+          "n": 3.0,
+          "min": 0.3037292058995367,
+          "max": 0.3091352969462125,
+          "mean": 0.30601449020334676,
+          "median": 0.30517896776429093,
+          "stdev": 0.002798218792528793
+        },
+        "branch": {
+          "n": 3.0,
+          "min": 0.28980950070968015,
+          "max": 0.3135454669266198,
+          "mean": 0.30217920733780135,
+          "median": 0.3031826543771041,
+          "stdev": 0.011899756406474839
+        },
+        "delta_mean_percent": -1.253301065252453,
+        "delta_median_percent": -0.6541451404110815
+      },
+      "query_count": {
+        "main": {
+          "n": 3.0,
+          "min": 3237.0,
+          "max": 3237.0,
+          "mean": 3237.0,
+          "median": 3237.0,
+          "stdev": 0.0
+        },
+        "branch": {
+          "n": 3.0,
+          "min": 3237.0,
+          "max": 3237.0,
+          "mean": 3237.0,
+          "median": 3237.0,
+          "stdev": 0.0
+        },
+        "delta_mean_percent": 0.0,
+        "delta_median_percent": 0.0
+      },
+      "query_p50_ms": {
+        "main": {
+          "n": 3.0,
+          "min": 0.24562503676861525,
+          "max": 0.259083928540349,
+          "mean": 0.2514306688681245,
+          "median": 0.2495830412954092,
+          "stdev": 0.0069170613461501124
+        },
+        "branch": {
+          "n": 3.0,
+          "min": 0.24500000290572643,
+          "max": 0.2699169563129544,
+          "mean": 0.2579999854788184,
+          "median": 0.2590829972177744,
+          "stdev": 0.012493731532033574
+        },
+        "delta_mean_percent": 2.612774583254814,
+        "delta_median_percent": 3.8063306998174355
+      },
+      "query_p95_ms": {
+        "main": {
+          "n": 3.0,
+          "min": 0.4543168470263481,
+          "max": 0.47220010310411437,
+          "mean": 0.4607724025845527,
+          "median": 0.45580025762319565,
+          "stdev": 0.00992443354168399
+        },
+        "branch": {
+          "n": 3.0,
+          "min": 0.45266617089509964,
+          "max": 0.49589981790632004,
+          "mean": 0.47876913255701464,
+          "median": 0.4877414088696241,
+          "stdev": 0.022970924342417345
+        },
+        "delta_mean_percent": 3.9057742763054253,
+        "delta_median_percent": 7.007708028290275
+      },
+      "query_qps": {
+        "main": {
+          "n": 3.0,
+          "min": 3234.8295709952313,
+          "max": 3292.4064613357136,
+          "mean": 3268.000605917177,
+          "median": 3276.7657854205845,
+          "stdev": 29.772400879257383
+        },
+        "branch": {
+          "n": 3.0,
+          "min": 3189.330114710393,
+          "max": 3450.542503096753,
+          "mean": 3312.73811511754,
+          "median": 3298.341727545474,
+          "stdev": 131.19992356312756
+        },
+        "delta_mean_percent": 1.3689565760593652,
+        "delta_median_percent": 0.6584523746215853
+      }
+    }
+  }
+}

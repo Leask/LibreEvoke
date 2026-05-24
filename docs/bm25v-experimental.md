@@ -66,6 +66,15 @@ The vector field may be returned by PostgreSQL as a numeric array or as a
 comma-separated bracketed value such as `pgvector` text output. The build helper
 parses it into `real[]`-like values before constructing the generation.
 
+The helper performs early validation before publishing:
+
+- vector dimensions must be fixed and divisible by `--pq-subvectors`;
+- `--pq-centroids` must not exceed the source row count;
+- text fields must be unique and cannot overlap the vector or document-id
+  field;
+- vectors must be non-empty and finite;
+- explicit document ids must be unique and non-negative.
+
 Text-field mapping in V0 is fixed:
 
 - the first `--text-field` maps to the BM25v `title` field;
@@ -101,6 +110,35 @@ EXECUTE bm25v_query(
 
 The query vector must have the same dimension as the indexed vector field. The
 short vector above is only a compact example.
+
+For application reads, join the result rowset back to the source table through
+the captured heap `ctid`:
+
+```sql
+SELECT
+    d.id,
+    d.title,
+    q.rank,
+    q.score,
+    q.bm25_score,
+    q.vector_score
+FROM psql_bm25s_bm25v_query(
+    'documents_bm25v_idx'::regclass,
+    ARRAY[0.01, 0.02, 0.03]::real[],
+    ARRAY['neural', 'retrieval']::text[],
+    ARRAY['title', 'body']::text[],
+    ARRAY[2.0, 1.0]::real[],
+    1.0,
+    1.0,
+    100
+) AS q
+JOIN documents AS d ON d.ctid = q.ctid
+ORDER BY q.rank;
+```
+
+`ctid` is a heap-location identity, not a stable application id. Rebuild and
+republish the BM25v generation after table rewrites such as `VACUUM FULL`,
+`CLUSTER`, or application-level table rebuilds that can move heap tuples.
 
 The function returns:
 

@@ -95,16 +95,50 @@ Interpretation:
 - `psql_bm25s_text` query metrics are non-regressed; build mean is slightly faster and median is slower by `7.31%`, which is within the observed local build noise.
 - No C/SQL/AM changes were made after this regression gate; subsequent changes were Python harness, report, and documentation updates.
 
+Latest small regression after the table-builder integration gate:
+
+- artifact: `docs/performance/data/diagnostics/bm25v-main-vs-branch-bm25-regression-nfcorpus-3run-current.json`
+- install command required `PG_SYSROOT=$(xcrun --show-sdk-path)` because the local Homebrew PostgreSQL 18 `pg_config` still references a removed `MacOSX26.sdk` CommandLineTools sysroot.
+- repeats: `3`
+- result: query QPS mean stayed non-regressed for both main BM25 paths.
+
+| Path | Metric | Main mean | Branch mean | Mean delta | Median delta |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `psql_bm25s_ids` | query qps | 3417.997 | 3456.462 | +1.13% | +3.19% |
+| `psql_bm25s_ids` | query avg ms | 0.293 | 0.289 | -1.19% | -3.09% |
+| `psql_bm25s_ids` | query p95 ms | 0.448 | 0.469 | +4.60% | +5.29% |
+| `psql_bm25s_text` | query qps | 3268.001 | 3312.738 | +1.37% | +0.66% |
+| `psql_bm25s_text` | query avg ms | 0.306 | 0.302 | -1.25% | -0.65% |
+| `psql_bm25s_text` | query p95 ms | 0.461 | 0.479 | +3.91% | +7.01% |
+
+Interpretation:
+
+- The Python/table-builder changes do not introduce a measured BM25 main-path regression.
+- The p95 rows are local latency noise indicators rather than a functional blocker; qps and avg latency both stayed slightly better than `origin/main` in this run.
+
 ## Local User-Table Smoke
 
 Validated command:
 
 ```bash
-python3 scripts/test_bm25v_postgres_index_relation.py \
+python3 scripts/test_bm25v_table_builder.py \
   --admin-dsn 'dbname=postgres user=leask'
 ```
 
-This smoke creates a local table, creates `USING bm25v(segment)`, publishes generation bytes into the PostgreSQL-owned index relation, and verifies the experimental `psql_bm25s_bm25v_query(...)` / explain wrapper against the diagnostic source-union path. The newest product-shaped check also verifies nullable heap `ctid` output through the generation-owned `BM25VI1` map.
+This integration smoke creates a local application-style table, runs
+`scripts/bm25v_build_index_from_table.py`, publishes generation bytes into the
+PostgreSQL-owned index relation, and verifies that
+`psql_bm25s_bm25v_query(...)` rows can join back to the source table by the
+generation-owned `BM25VI1` heap `ctid` map. It also checks top-k ranks,
+component score sums, generation ids, and `psql_bm25s_bm25v_explain(...)`
+telemetry.
+
+The lower-level storage smoke remains:
+
+```bash
+python3 scripts/test_bm25v_postgres_index_relation.py \
+  --admin-dsn 'dbname=postgres user=leask'
+```
 
 ## Remaining Productization Work
 

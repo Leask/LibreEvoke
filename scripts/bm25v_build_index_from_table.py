@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import re
 import tempfile
 import time
@@ -112,11 +113,22 @@ def parse_qualified_name(value: str) -> tuple[str, ...]:
     return parts
 
 
+def parse_simple_identifier(value: str) -> str:
+    parts = parse_qualified_name(value)
+    if len(parts) != 1:
+        raise ValueError(f'expected an unqualified column name: {value}')
+    return parts[0]
+
+
 def parse_ctid(value: str) -> tuple[int, int]:
     match = re.fullmatch(r'\((\d+),(\d+)\)', value.strip())
     if match is None:
         raise ValueError(f'could not parse ctid value: {value!r}')
-    return int(match.group(1)), int(match.group(2))
+    block = int(match.group(1))
+    offset = int(match.group(2))
+    if offset <= 0:
+        raise ValueError(f'ctid offset must be positive: {value!r}')
+    return block, offset
 
 
 def ctid_doc_id(value: str) -> int:
@@ -126,6 +138,74 @@ def ctid_doc_id(value: str) -> int:
 
 def tokenize_text(text: str) -> tuple[str, ...]:
     return oracle.tokenize_text(text, allow_empty=True)
+
+
+def validate_args(args: argparse.Namespace) -> None:
+    if len(args.text_field) > 2:
+        raise ValueError(
+            'BM25v V0 table builder accepts at most two text fields: '
+            'the first maps to title and the second maps to body'
+        )
+    if len(set(args.text_field)) != len(args.text_field):
+        raise ValueError('--text-field values must be unique')
+    if args.vector_field in set(args.text_field):
+        raise ValueError('--vector-field must not also be a --text-field')
+    if args.doc_id_column and args.doc_id_column in set(args.text_field):
+        raise ValueError('--doc-id-column must not also be a --text-field')
+    if args.doc_id_column and args.doc_id_column == args.vector_field:
+        raise ValueError('--doc-id-column must not equal --vector-field')
+    if args.limit < 0:
+        raise ValueError('--limit must be non-negative')
+    if args.dimensions < 0:
+        raise ValueError('--dimensions must be non-negative')
+    if args.segment_block_size <= 0:
+        raise ValueError('--segment-block-size must be positive')
+    if args.levels != 256:
+        raise ValueError('BM25v Source-Union V0 currently requires 256 levels')
+    if args.pq_subvectors <= 0:
+        raise ValueError('--pq-subvectors must be positive')
+    if args.pq_centroids <= 0:
+        raise ValueError('--pq-centroids must be positive')
+    if args.pq_iterations <= 0:
+        raise ValueError('--pq-iterations must be positive')
+    if args.shard_iterations <= 0:
+        raise ValueError('--shard-iterations must be positive')
+    parse_qualified_name(args.source_table)
+    index_parts = parse_qualified_name(args.index_name)
+    storage_parts = parse_qualified_name(args.storage_table)
+    if (
+        len(index_parts) == 2 and
+        len(storage_parts) == 2 and
+        index_parts[0] != storage_parts[0]
+    ):
+        raise ValueError(
+            'schema-qualified --index-name must use the same schema as '
+            '--storage-table'
+        )
+    for field in [*args.text_field, args.vector_field]:
+        parse_simple_identifier(field)
+    if args.doc_id_column:
+        parse_simple_identifier(args.doc_id_column)
+
+
+def validate_dimensions(
+    documents: list[oracle.Document],
+    dimensions: int,
+    args: argparse.Namespace,
+) -> None:
+    if dimensions <= 0:
+        raise ValueError('BM25v vectors must contain at least one dimension')
+    if dimensions % args.pq_subvectors != 0:
+        raise ValueError(
+            'vector dimensions must be divisible by --pq-subvectors: '
+            f'{dimensions} % {args.pq_subvectors} != 0'
+        )
+    if args.pq_centroids > len(documents):
+        raise ValueError(
+            '--pq-centroids must not exceed the document count for the '
+            'experimental V0 builder: '
+            f'{args.pq_centroids} > {len(documents)}'
+        )
 
 
 def read_source_documents(
@@ -175,7 +255,18 @@ def read_source_documents(
         with conn.cursor() as cur:
             cur.execute(query)
             for row_index, row in enumerate(cur, start=1):
-                vector = oracle.parse_vector_value(row['_bm25v_vector'])
+                try:
+                    vector = oracle.parse_vector_value(row['_bm25v_vector'])
+                except ValueError as exc:
+                    raise ValueError(
+                        f'invalid vector value at source row {row_index} '
+                        f'for field {args.vector_field!r}: {exc}'
+                    ) from exc
+                if any(not math.isfinite(value) for value in vector):
+                    raise ValueError(
+                        f'non-finite vector value at source row {row_index} '
+                        f'for field {args.vector_field!r}'
+                    )
                 if args.dimensions and len(vector) != args.dimensions:
                     raise ValueError(
                         f'vector dimension mismatch at row {row_index}: '
@@ -200,6 +291,10 @@ def read_source_documents(
                     if args.doc_id_column else
                     ctid_doc_id(row['_bm25v_ctid'])
                 )
+                if doc_id < 0:
+                    raise ValueError(
+                        f'BM25v doc id must be non-negative: {doc_id}'
+                    )
                 if doc_id in ctid_by_doc_id:
                     raise ValueError(f'duplicate BM25v doc id: {doc_id}')
                 ctid_by_doc_id[doc_id] = parse_ctid(row['_bm25v_ctid'])
@@ -290,7 +385,8 @@ def ensure_storage_and_publish(
         raise RuntimeError('bm25v table builder requires psycopg') from exc
 
     storage_table = sql.Identifier(*parse_qualified_name(args.storage_table))
-    index_name = sql.Identifier(*parse_qualified_name(args.index_name))
+    index_name_parts = parse_qualified_name(args.index_name)
+    create_index_name = sql.Identifier(index_name_parts[-1])
 
     with psycopg.connect(args.dsn) as conn:
         with conn.cursor() as cur:
@@ -304,7 +400,7 @@ def ensure_storage_and_publish(
                     sql.SQL(
                         'CREATE INDEX IF NOT EXISTS {} ON {} '
                         'USING bm25v(segment)'
-                    ).format(index_name, storage_table)
+                    ).format(create_index_name, storage_table)
                 )
             cur.execute(
                 'SELECT psql_bm25s_bm25v_index_publish(%s::regclass, %s)',
@@ -317,17 +413,10 @@ def ensure_storage_and_publish(
 
 def main() -> int:
     args = parse_args()
-    if len(args.text_field) > 2:
-        raise ValueError(
-            'BM25v V0 table builder accepts at most two text fields: '
-            'the first maps to title and the second maps to body'
-        )
-    if args.segment_block_size <= 0:
-        raise ValueError('--segment-block-size must be positive')
-    if args.levels != 256:
-        raise ValueError('BM25v Source-Union V0 currently requires 256 levels')
+    validate_args(args)
 
     documents, dimensions, ctid_by_doc_id = read_source_documents(args)
+    validate_dimensions(documents, dimensions, args)
     with tempfile.TemporaryDirectory() as temp_dir:
         segment_path = args.segment_output or (
             Path(temp_dir) / 'generation.bm25vseg'
@@ -348,12 +437,14 @@ def main() -> int:
         'source_table': args.source_table,
         'index_name': args.index_name,
         'storage_table': args.storage_table,
+        'doc_id_column': args.doc_id_column,
         'text_fields': args.text_field,
         'field_labels': ['title'] + (['body'] if len(args.text_field) > 1 else []),
         'vector_field': args.vector_field,
         'metric': args.metric,
         'dimensions': dimensions,
         'documents': len(documents),
+        'heap_tid_map_records': len(ctid_by_doc_id),
         'published': not args.no_publish,
         'publish_message': publish_message,
         **build_summary,
