@@ -2,6 +2,16 @@
 
 Date: 2026-05-23
 
+Superseded by:
+
+```text
+sae-m123-m124-recall-recovery-results-report.md
+```
+
+M116-M122 identify the overlap-constrained route and promote M121/M122 as the
+first quality/cost-improving checkpoint family. M123-M124 continue from that
+result and promote the current balanced SOTA profile.
+
 ## Decision
 
 M116-M122 move the DiffSAE-aligned full-corpus route forward. The promoted

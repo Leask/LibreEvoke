@@ -83,10 +83,14 @@ candidate ranking but explodes postings, M118 fusion-weight tuning cannot close
 the ranking gap, M119 does not recover ranking from M114, and M120 proves that
 low random background score mean alone is not enough. M121 adds a posting
 overlap proxy and becomes the first checkpoint that improves quality and cost
-together: postings drop to about `44.6k`, while M122 `sae_weight=0.75` reaches
-fusion MRR@10 `0.5013` and NDCG@10 `0.3683`. This is the current SOTA
-candidate for the DiffSAE-aligned route. The active next step is recall
-recovery under the M121 overlap-constrained objective.
+together. M123 then keeps the overlap-constrained objective and adds stronger
+recall/teacher coverage pressure. M124 confirms the promoted profile:
+`score_fusion_sae_weight=1.0` reaches fusion Recall@100 `0.4261`, NDCG@10
+`0.3691`, MAP@100 `0.2363`, and about `39.95k` postings/query. The alternate
+top-rank profile, `score_fusion_sae_weight=0.75`, reaches MRR@10 `0.5007` and
+NDCG@10 `0.3692`. This is the current SOTA candidate family for the
+DiffSAE-aligned route. The active next step is a narrow teacher-neighborhood
+coverage push under the M123 cost ceiling, not broad loss or fusion sweeps.
 
 Allowed now:
 
