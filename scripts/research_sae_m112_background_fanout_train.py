@@ -109,6 +109,50 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--loss-activation-l1', type=float, default=0.0)
     parser.add_argument('--background-margin', type=float, default=0.2)
     parser.add_argument('--background-score-threshold', type=float, default=0.0)
+    parser.add_argument(
+        '--background-score-ramp-start',
+        type=int,
+        default=0,
+        help='Step where background score loss starts ramping from zero.',
+    )
+    parser.add_argument(
+        '--background-score-ramp-end',
+        type=int,
+        default=0,
+        help='Step where background score loss reaches full weight.',
+    )
+    parser.add_argument(
+        '--background-margin-ramp-start',
+        type=int,
+        default=0,
+        help='Step where background margin loss starts ramping from zero.',
+    )
+    parser.add_argument(
+        '--background-margin-ramp-end',
+        type=int,
+        default=0,
+        help='Step where background margin loss reaches full weight.',
+    )
+    parser.add_argument(
+        '--selection-background-top20-weight',
+        type=float,
+        default=0.05,
+        help=(
+            'Penalty per random background document in top-20 for best '
+            'checkpoint selection. The default matches the historical '
+            'background_top20_count / 20 behavior.'
+        ),
+    )
+    parser.add_argument(
+        '--selection-background-score-weight',
+        type=float,
+        default=0.01,
+        help=(
+            'Penalty per point of random background score mean for best '
+            'checkpoint selection. Increase this when candidate ranking looks '
+            'good but full-corpus postings explode.'
+        ),
+    )
     parser.add_argument('--ce-temperature', type=float, default=0.2)
     parser.add_argument('--distill-temperature', type=float, default=1.0)
     parser.add_argument('--seed', type=int, default=1120)
@@ -501,6 +545,25 @@ def training_step(
     return logs
 
 
+def ramp_weight(
+    *,
+    base_weight: float,
+    step: int,
+    start: int,
+    end: int,
+) -> float:
+    if base_weight == 0.0:
+        return 0.0
+    if start <= 0 and end <= 0:
+        return float(base_weight)
+    if step < start:
+        return 0.0
+    if end <= start:
+        return float(base_weight)
+    progress = min(1.0, max(0.0, (step - start) / float(end - start)))
+    return float(base_weight) * progress
+
+
 def background_diagnostics(
     retriever: DifferentiableSparseRetriever,
     bank: CandidateBank,
@@ -621,6 +684,7 @@ def main() -> int:
     best_metric = -1.0
     best_payload: dict[str, Any] | None = None
     best_path = args.output_dir / 'm112_background_fanout_best.pt'
+    final_path = args.output_dir / 'm112_background_fanout_final.pt'
     events_path = args.output_dir / 'events.jsonl'
 
     initial_eval = evaluate_all_groups(
@@ -684,17 +748,41 @@ def main() -> int:
             target_mean_feature_k=float(args.feature_k),
             ce_temperature=args.ce_temperature,
             distill_temperature=args.distill_temperature,
-            loss_background_margin=args.loss_background_margin,
-            loss_background_score=args.loss_background_score,
+            loss_background_margin=ramp_weight(
+                base_weight=args.loss_background_margin,
+                step=step,
+                start=args.background_margin_ramp_start,
+                end=args.background_margin_ramp_end,
+            ),
+            loss_background_score=ramp_weight(
+                base_weight=args.loss_background_score,
+                step=step,
+                start=args.background_score_ramp_start,
+                end=args.background_score_ramp_end,
+            ),
             loss_background_overlap=args.loss_background_overlap,
             loss_activation_l1=args.loss_activation_l1,
             background_score_threshold=args.background_score_threshold,
         )
+        last_logs = {
+            **tensor_logs_to_float(logs),
+            'effective_loss_background_margin': ramp_weight(
+                base_weight=args.loss_background_margin,
+                step=step,
+                start=args.background_margin_ramp_start,
+                end=args.background_margin_ramp_end,
+            ),
+            'effective_loss_background_score': ramp_weight(
+                base_weight=args.loss_background_score,
+                step=step,
+                start=args.background_score_ramp_start,
+                end=args.background_score_ramp_end,
+            ),
+        }
         optimizer.zero_grad(set_to_none=True)
         logs['loss'].backward()
         torch.nn.utils.clip_grad_norm_(retriever.parameters(), 1.0)
         optimizer.step()
-        last_logs = tensor_logs_to_float(logs)
 
         should_eval = (
             step == 1
@@ -736,8 +824,14 @@ def main() -> int:
             eval_groups['all']['model']['mrr@10']
             + eval_groups['all']['model']['hit@10']
         )
-        background_penalty = bg_diag.get('background_top20_count', 0.0) / 20.0
-        background_penalty += bg_diag.get('background_score_mean', 0.0) / 100.0
+        background_penalty = (
+            args.selection_background_top20_weight
+            * bg_diag.get('background_top20_count', 0.0)
+        )
+        background_penalty += (
+            args.selection_background_score_weight
+            * bg_diag.get('background_score_mean', 0.0)
+        )
         metric = float(candidate_metric - background_penalty)
         event = {
             'background_diagnostics': bg_diag,
@@ -784,6 +878,20 @@ def main() -> int:
         'last_logs': last_logs,
         'train_summary': summarize_bank(train),
     }
+    torch.save(
+        {
+            'best_event': best_payload,
+            'config': {
+                **vars(args),
+                'd_model': d_model,
+            },
+            'eval_summary': summarize_bank(eval_bank),
+            'model': retriever.state_dict(),
+            'train_summary': summarize_bank(train),
+        },
+        final_path,
+    )
+    final_payload['final_path'] = str(final_path)
     write_json(args.output_dir / 'm112_background_fanout_summary.json', final_payload)
     print(json.dumps(final_payload, indent=2, sort_keys=True))
     return 0

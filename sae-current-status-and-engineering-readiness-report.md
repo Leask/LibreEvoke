@@ -73,13 +73,20 @@ candidate-set gain does not fully transfer: SAE alone is below BM25, while
 BM25+SAE improves BM25 but remains below dense. M111 then tests full-corpus
 hard-negative refresh. It improves the refreshed candidate-set metrics beyond
 dense, but regresses full-corpus SAE retrieval and increases postings touched.
-M112-M115 now close the first fanout-aware push: margin-only background
-negative training can make the candidate surface strong, but it opens too many
-full-corpus postings. Hard background-score control in M114 is the useful
-direction because it drops postings below M109 and slightly improves
-BM25+SAE fusion Recall@100/MRR@10, but NDCG@10 and MAP@100 remain below M109.
-The active next step is therefore ranking recovery under the M114
-fanout-constrained objective, not more candidate-row fine-tuning.
+M112-M115 close the first fanout-aware push: margin-only background negative
+training can make the candidate surface strong, but it opens too many
+full-corpus postings. Hard background-score control in M114 is useful because
+it drops postings below M109 and slightly improves BM25+SAE fusion
+Recall@100/MRR@10, but NDCG@10 and MAP@100 remain below M109. M116-M122 now
+close the next SOTA push. Score-only recovery routes are negative: M117 keeps
+candidate ranking but explodes postings, M118 fusion-weight tuning cannot close
+the ranking gap, M119 does not recover ranking from M114, and M120 proves that
+low random background score mean alone is not enough. M121 adds a posting
+overlap proxy and becomes the first checkpoint that improves quality and cost
+together: postings drop to about `44.6k`, while M122 `sae_weight=0.75` reaches
+fusion MRR@10 `0.5013` and NDCG@10 `0.3683`. This is the current SOTA
+candidate for the DiffSAE-aligned route. The active next step is recall
+recovery under the M121 overlap-constrained objective.
 
 Allowed now:
 

@@ -2,6 +2,16 @@
 
 Date: 2026-05-23
 
+Superseded by:
+
+```text
+sae-m116-m122-sota-push-results-report.md
+```
+
+M112-M115 identify the fanout blocker and promote M114 as the first useful
+background-score checkpoint. M116-M122 continue from that result and promote
+M121/M122 as the current SOTA candidate.
+
 ## Decision
 
 M112-M115 validate the next constraint for the DiffSAE-aligned route:
