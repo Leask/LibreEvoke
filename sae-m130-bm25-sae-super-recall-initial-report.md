@@ -208,3 +208,98 @@ are absent from the current BM25+SAE candidate surface, while `1,532` relevant
 docs are candidates and need ranking calibration. The next model step should
 not be another scalar fusion sweep; it should explicitly optimize dense-hit
 coverage, candidate-surface inclusion, and BM25/SAE score calibration together.
+
+## Full-Data Correction
+
+The first executable PPLX route reused an M107-compatible train surface. That
+is useful for wiring, but it is too small for the M130 product question. The
+available staged data is larger:
+
+| Surface | Documents | Queries | Supervised rows |
+| --- | ---: | ---: | ---: |
+| M107 train root | 71,417 | 3,920 | 3,920 |
+| M81 large Stage-A stable | 315,840 | 54,807 | 4,806 |
+| M52 balanced Stage-A source | 797,754 | 199,438 | 0 |
+| M60 MS MARCO supervised split | 100,000 | 2,000 | 2,000 |
+
+M130 is therefore redirected to a fresh, all-data PPLX/DiffSAE route:
+
+1. rebuild the source surface with full M52 and full M60 limits instead of the
+   earlier capped smoke limits;
+2. filter out the held-out M97/M130 eval query IDs before constructing
+   training qrels and candidate rows;
+3. materialize PPLX embeddings for the resulting full document/query surface
+   with resumable output;
+4. train the Stage-A PPLX SAE from scratch, then run BM25-aware Stage-B
+   ranking calibration from that fresh PPLX checkpoint.
+
+This also corrects an important design point: M128/Snowflake checkpoints remain
+controls only. M130 should not initialize from them unless the run is explicitly
+marked as a legacy ablation.
+
+## Full-Data Source Built
+
+The first full-data source build completed on `spark`:
+
+```text
+/home/huoju/leask/data/psql_bm25s_sae_m130/all-data-source-v0
+```
+
+Source size:
+
+| Item | Count |
+| --- | ---: |
+| Documents | 993,336 |
+| Queries | 205,945 |
+| Candidate rows | 6,506 |
+
+After filtering held-out M97/M130 eval query IDs, the train input is:
+
+```text
+/home/huoju/leask/data/psql_bm25s_sae_m130/all-data-train-input-v0
+```
+
+Filtered training surface:
+
+| Item | Count |
+| --- | ---: |
+| Documents | 993,336 |
+| Queries | 205,059 |
+| Qrel queries | 5,620 |
+| Qrel pairs | 100,060 |
+| Candidate rows | 5,620 |
+
+Documents are intentionally not filtered out by eval doc ID. The protected
+signal is query/qrel relevance; index-time document encoding must still cover
+the corpus.
+
+The input has been sharded for distributed PPLX materialization:
+
+```text
+/home/huoju/leask/data/psql_bm25s_sae_m130/all-data-train-shards-v0
+```
+
+Current shard execution:
+
+| Host | Shards |
+| --- | --- |
+| `spark` | `documents.shard004-007`, `queries.shard002-003` |
+| `homeai` GPU1 | `documents.shard000-003`, `queries.shard000-001` |
+
+Spark tmux/log:
+
+```text
+tmux: m130_pplx_embed_spark
+log: /home/huoju/leask/logs/m130_pplx_embed_spark.log
+```
+
+Homeai starts after the first shard transfer completes.
+
+ClearML SDK smoke succeeded against the no-password server:
+
+```text
+http://100.84.113.69:8080/projects/0c10e0ce204049fd9ce88fc009b04885/experiments/fd987fd9ab8f409099284f19b4a015ba/output/log
+```
+
+The M109 fresh PPLX DiffSAE trainer now supports ClearML logging through the
+shared tracking helper.

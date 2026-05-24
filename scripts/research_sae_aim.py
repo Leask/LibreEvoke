@@ -27,6 +27,21 @@ def add_aim_args(parser: argparse.ArgumentParser) -> None:
         action='store_true',
         help='Disable Aim terminal log capture for this run.',
     )
+    parser.add_argument(
+        '--clearml-project',
+        default=None,
+        help='Optional ClearML project name. Tracking is disabled when omitted.',
+    )
+    parser.add_argument('--clearml-task-name', default=None)
+    parser.add_argument(
+        '--clearml-api-host',
+        default=None,
+        help='ClearML API host, for example http://host:8008.',
+    )
+    parser.add_argument('--clearml-web-host', default=None)
+    parser.add_argument('--clearml-files-host', default=None)
+    parser.add_argument('--clearml-access-key', default=None)
+    parser.add_argument('--clearml-secret-key', default=None)
 
 
 def _sanitize(value: Any) -> Any:
@@ -47,8 +62,14 @@ def make_aim_run(
     run_kind: str,
     hparams: dict[str, Any],
 ) -> Any | None:
-    if args.aim_repo is None:
+    if args.aim_repo is None and args.clearml_project is None:
         return None
+    if args.clearml_project is not None:
+        return make_clearml_task(
+            args=args,
+            run_kind=run_kind,
+            hparams=hparams,
+        )
     try:
         from aim import Run
     except ImportError as exc:
@@ -72,6 +93,44 @@ def make_aim_run(
     return run
 
 
+def make_clearml_task(
+    *,
+    args: argparse.Namespace,
+    run_kind: str,
+    hparams: dict[str, Any],
+) -> Any:
+    try:
+        from clearml import Task
+    except ImportError as exc:
+        raise RuntimeError(
+            'ClearML tracking requested, but the `clearml` package is not '
+            'installed.'
+        ) from exc
+
+    if args.clearml_api_host or args.clearml_web_host or args.clearml_files_host:
+        Task.set_credentials(
+            api_host=args.clearml_api_host,
+            web_host=args.clearml_web_host,
+            files_host=args.clearml_files_host,
+            key=args.clearml_access_key,
+            secret=args.clearml_secret_key,
+            store_conf_file=False,
+        )
+    task = Task.init(
+        project_name=str(args.clearml_project),
+        task_name=str(args.clearml_task_name or args.aim_run_name or run_kind),
+        auto_connect_frameworks=False,
+    )
+    task.connect(
+        {
+            'hparams': _sanitize(hparams),
+            'run_kind': run_kind,
+        },
+        name='configuration',
+    )
+    return task
+
+
 def track_aim_metrics(
     run: Any | None,
     metrics: dict[str, Any],
@@ -80,6 +139,24 @@ def track_aim_metrics(
     context: dict[str, Any] | None = None,
 ) -> None:
     if run is None:
+        return
+    if hasattr(run, 'get_logger'):
+        logger = run.get_logger()
+        series = ','.join(
+            f'{key}={value}'
+            for key, value in sorted((context or {}).items())
+        )
+        series = series or 'default'
+        for name, value in metrics.items():
+            if isinstance(value, bool):
+                continue
+            if isinstance(value, (int, float)):
+                logger.report_scalar(
+                    title=name,
+                    series=series,
+                    value=float(value),
+                    iteration=step,
+                )
         return
     for name, value in metrics.items():
         if isinstance(value, bool):

@@ -111,7 +111,10 @@ Recall@100 `0.4600`, MRR@10 `0.5157`, NDCG@10 `0.4003`, and MAP@100
 `0.2712`, versus M128 BM25+SAE at Recall@100 `0.4261`, MRR@10 `0.5077`,
 NDCG@10 `0.3755`, and MAP@100 `0.2401`. The active M130 training target is
 therefore PPLX-neighborhood coverage plus BM25-aware score calibration, not a
-new scalar fusion sweep.
+new scalar fusion sweep. M130 is also redirected away from legacy checkpoint
+initialization: M128/Snowflake is a control only. The active model path is a
+fresh PPLX/DiffSAE run trained from scratch on the largest available non-test
+surface, with M97/M130 eval query IDs excluded from training qrels.
 
 Allowed now:
 
@@ -187,8 +190,10 @@ Allowed now:
   larger Stage-A surface. It is still research; it does not authorize
   dense-removal product claims.
 - M130: use the BM25+SAE super-recall plan as the active full-corpus training
-  line. First complete same-surface BM25+dense baselines and miss taxonomy,
-  then train BM25-aware SAE with pplx/Snowflake/Stella teacher controls.
+  line. Same-surface PPLX baselines and miss taxonomy are complete enough to
+  promote PPLX as the main teacher/control. Next train a fresh PPLX/DiffSAE SAE
+  on all available non-test data, then run BM25-aware calibration and compare
+  directly against BM25+PPLX dense.
 - M90: promote Stage-A closure evidence. The promoted profile is a single
   interpolated `8192/k1024` sparse encoder between the recall-selected M89
   checkpoint and the MRR-selected M88 checkpoint. The clean canonical point is

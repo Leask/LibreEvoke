@@ -23,6 +23,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--text-field', default='text')
     parser.add_argument('--normalize', action='store_true')
     parser.add_argument('--trust-remote-code', action='store_true')
+    parser.add_argument(
+        '--resume',
+        action='store_true',
+        help='Append only rows whose id is not already present in output.',
+    )
+    parser.add_argument(
+        '--progress-every',
+        type=int,
+        default=1000,
+        help='Print progress every N embedded rows.',
+    )
     return parser.parse_args()
 
 
@@ -42,27 +53,54 @@ def main() -> int:
     from sentence_transformers import SentenceTransformer
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    existing_ids = read_existing_ids(args.output) if args.resume else set()
+    open_mode = 'a' if args.resume else 'w'
     model = SentenceTransformer(
         args.model_id,
         device=args.device,
         trust_remote_code=args.trust_remote_code,
     )
     written = 0
+    skipped = 0
 
-    with args.output.open('w', encoding='utf-8') as output:
+    with args.output.open(open_mode, encoding='utf-8') as output:
         batch: list[dict[str, Any]] = []
         for row in read_jsonl(args.input):
+            if str(row[args.id_field]) in existing_ids:
+                skipped += 1
+                continue
             batch.append(row)
             if len(batch) < args.batch_size:
                 continue
             written += write_batch(args=args, model=model, batch=batch, output=output)
-            print(f'embedded {written}', flush=True)
+            if written % max(1, args.progress_every) == 0:
+                print(f'embedded {written} skipped {skipped}', flush=True)
             batch = []
         if batch:
             written += write_batch(args=args, model=model, batch=batch, output=output)
 
-    print(json.dumps({'embedded': written, 'output': str(args.output)}))
+    print(
+        json.dumps(
+            {
+                'embedded': written,
+                'output': str(args.output),
+                'resume': bool(args.resume),
+                'skipped': skipped,
+            },
+        ),
+    )
     return 0
+
+
+def read_existing_ids(path: Path) -> set[str]:
+    if not path.exists():
+        return set()
+    ids: set[str] = set()
+    for row in read_jsonl(path):
+        row_id = row.get('id')
+        if row_id is not None:
+            ids.add(str(row_id))
+    return ids
 
 
 def write_batch(

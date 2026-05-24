@@ -19,6 +19,12 @@ from diffsae import (
     SparseDotConfig,
     retrieval_training_step,
 )
+from research_sae_aim import (
+    add_aim_args,
+    close_aim_run,
+    make_aim_run,
+    track_aim_metrics,
+)
 from research_sae_common import write_json
 
 
@@ -63,6 +69,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--train-root', type=Path, default=DEFAULT_TRAIN_ROOT)
     parser.add_argument('--eval-root', type=Path, default=DEFAULT_EVAL_ROOT)
     parser.add_argument('--output-dir', type=Path, default=DEFAULT_OUTPUT_DIR)
+    parser.add_argument('--init-checkpoint', type=Path, default=None)
     parser.add_argument('--candidate-k', type=int, default=80)
     parser.add_argument('--n-features', type=int, default=4096)
     parser.add_argument('--feature-k', type=int, default=64)
@@ -84,6 +91,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--eval-every', type=int, default=250)
     parser.add_argument('--max-train-rows', type=int, default=0)
     parser.add_argument('--max-eval-rows', type=int, default=0)
+    add_aim_args(parser)
     return parser.parse_args()
 
 
@@ -361,6 +369,23 @@ def summarize_bank(bank: CandidateBank) -> dict[str, Any]:
     }
 
 
+def flatten_numeric_metrics(
+    payload: dict[str, Any],
+    *,
+    prefix: str = '',
+) -> dict[str, float]:
+    output: dict[str, float] = {}
+    for key, value in payload.items():
+        name = f'{prefix}/{key}' if prefix else str(key)
+        if isinstance(value, bool):
+            continue
+        if isinstance(value, (int, float)):
+            output[name] = float(value)
+        elif isinstance(value, dict):
+            output.update(flatten_numeric_metrics(value, prefix=name))
+    return output
+
+
 def main() -> int:
     args = parse_args()
     random.seed(args.seed)
@@ -400,6 +425,13 @@ def main() -> int:
         retrieval_k=args.retrieval_k,
         scoring=SparseDotConfig(normalize=True, score_scale=20.0),
     ).to(device)
+    if args.init_checkpoint is not None:
+        payload = torch.load(
+            args.init_checkpoint,
+            map_location='cpu',
+            weights_only=False,
+        )
+        retriever.load_state_dict(payload['model'])
     optimizer = torch.optim.AdamW(
         retriever.parameters(),
         lr=args.lr,
@@ -420,6 +452,15 @@ def main() -> int:
     best_payload: dict[str, Any] | None = None
     best_path = args.output_dir / 'm109_diffsae_aligned_best.pt'
     events_path = args.output_dir / 'events.jsonl'
+    tracking_run = make_aim_run(
+        args=args,
+        run_kind='m109_diffsae_aligned_train',
+        hparams={
+            **vars(args),
+            'train_summary': summarize_bank(train),
+            'eval_summary': summarize_bank(eval_bank),
+        },
+    )
 
     initial = {
         'event': 'initial',
@@ -440,93 +481,108 @@ def main() -> int:
     with events_path.open('w', encoding='utf-8') as handle:
         handle.write(json.dumps(initial, sort_keys=True) + '\n')
     print(json.dumps(initial, sort_keys=True), flush=True)
+    track_aim_metrics(
+        tracking_run,
+        flatten_numeric_metrics(initial),
+        step=0,
+        context={'event': 'initial'},
+    )
 
     last_loss = 0.0
-    for step in range(1, args.steps + 1):
-        positions = train_rows[
-            torch.randint(0, train_rows.numel(), (args.batch_size,))
-        ]
-        progress = step / max(1, args.steps)
-        tau = 0.35 + (1.0 - 0.35) * (1.0 - progress)
-        mode = 'soft' if step < args.st_after else 'straight_through'
-        out = retrieval_training_step(
-            retriever,
-            query_emb=train.query_embeddings[positions].to(device),
-            doc_embs=train.doc_embeddings[positions].to(device),
-            relevant=train.labels[positions].to(device),
-            positive_index=train.positive_index[positions].to(device),
-            teacher_scores=train.dense_scores[positions].to(device),
-            tau_features=tau,
-            tau_docs=tau,
-            feature_mode=mode,
-            retrieval_mode=mode,
-            weights=weights,
-            target_mean_feature_k=float(args.feature_k),
-            ce_temperature=args.ce_temperature,
-            distill_temperature=args.distill_temperature,
-        )
-        optimizer.zero_grad(set_to_none=True)
-        out['loss'].backward()
-        torch.nn.utils.clip_grad_norm_(retriever.parameters(), 1.0)
-        optimizer.step()
-        last_loss = float(out['loss'].detach().cpu())
-
-        should_eval = (
-            step == 1
-            or step == args.steps
-            or (args.eval_every > 0 and step % args.eval_every == 0)
-        )
-        if not should_eval:
-            continue
-        eval_groups = evaluate_all_groups(
-            retriever,
-            eval_bank,
-            batch_size=args.batch_size,
-            device=device,
-        )
-        train_group = {
-            'all': {
-                'model': evaluate_model(
-                    retriever,
-                    train,
-                    train_rows,
-                    batch_size=args.batch_size,
-                    device=device,
-                ),
-                **evaluate_baselines(train, train_rows),
-                'rows': int(train_rows.numel()),
-            },
-        }
-        metric = (
-            eval_groups['all']['model']['mrr@10']
-            + eval_groups['all']['model']['hit@10']
-        )
-        event = {
-            'elapsed_seconds': time.perf_counter() - started,
-            'event': 'eval',
-            'last_loss': last_loss,
-            'mode': mode,
-            'step': step,
-            'tau': tau,
-            'eval': eval_groups,
-            'train': train_group,
-        }
-        with events_path.open('a', encoding='utf-8') as handle:
-            handle.write(json.dumps(event, sort_keys=True) + '\n')
-        print(json.dumps(event, sort_keys=True), flush=True)
-        if metric > best_metric:
-            best_metric = float(metric)
-            best_payload = event
-            torch.save(
-                {
-                    'config': vars(args),
-                    'model': retriever.state_dict(),
-                    'best_event': event,
-                    'train_summary': summarize_bank(train),
-                    'eval_summary': summarize_bank(eval_bank),
-                },
-                best_path,
+    try:
+        for step in range(1, args.steps + 1):
+            positions = train_rows[
+                torch.randint(0, train_rows.numel(), (args.batch_size,))
+            ]
+            progress = step / max(1, args.steps)
+            tau = 0.35 + (1.0 - 0.35) * (1.0 - progress)
+            mode = 'soft' if step < args.st_after else 'straight_through'
+            out = retrieval_training_step(
+                retriever,
+                query_emb=train.query_embeddings[positions].to(device),
+                doc_embs=train.doc_embeddings[positions].to(device),
+                relevant=train.labels[positions].to(device),
+                positive_index=train.positive_index[positions].to(device),
+                teacher_scores=train.dense_scores[positions].to(device),
+                tau_features=tau,
+                tau_docs=tau,
+                feature_mode=mode,
+                retrieval_mode=mode,
+                weights=weights,
+                target_mean_feature_k=float(args.feature_k),
+                ce_temperature=args.ce_temperature,
+                distill_temperature=args.distill_temperature,
             )
+            optimizer.zero_grad(set_to_none=True)
+            out['loss'].backward()
+            torch.nn.utils.clip_grad_norm_(retriever.parameters(), 1.0)
+            optimizer.step()
+            last_loss = float(out['loss'].detach().cpu())
+
+            should_eval = (
+                step == 1
+                or step == args.steps
+                or (args.eval_every > 0 and step % args.eval_every == 0)
+            )
+            if not should_eval:
+                continue
+            eval_groups = evaluate_all_groups(
+                retriever,
+                eval_bank,
+                batch_size=args.batch_size,
+                device=device,
+            )
+            train_group = {
+                'all': {
+                    'model': evaluate_model(
+                        retriever,
+                        train,
+                        train_rows,
+                        batch_size=args.batch_size,
+                        device=device,
+                    ),
+                    **evaluate_baselines(train, train_rows),
+                    'rows': int(train_rows.numel()),
+                },
+            }
+            metric = (
+                eval_groups['all']['model']['mrr@10']
+                + eval_groups['all']['model']['hit@10']
+            )
+            event = {
+                'elapsed_seconds': time.perf_counter() - started,
+                'event': 'eval',
+                'last_loss': last_loss,
+                'mode': mode,
+                'step': step,
+                'tau': tau,
+                'eval': eval_groups,
+                'train': train_group,
+            }
+            with events_path.open('a', encoding='utf-8') as handle:
+                handle.write(json.dumps(event, sort_keys=True) + '\n')
+            print(json.dumps(event, sort_keys=True), flush=True)
+            track_aim_metrics(
+                tracking_run,
+                flatten_numeric_metrics(event),
+                step=step,
+                context={'event': 'eval'},
+            )
+            if metric > best_metric:
+                best_metric = float(metric)
+                best_payload = event
+                torch.save(
+                    {
+                        'config': vars(args),
+                        'model': retriever.state_dict(),
+                        'best_event': event,
+                        'train_summary': summarize_bank(train),
+                        'eval_summary': summarize_bank(eval_bank),
+                    },
+                    best_path,
+                )
+    finally:
+        close_aim_run(tracking_run)
 
     final_payload = {
         'best': best_payload,

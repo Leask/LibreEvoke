@@ -1,0 +1,215 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import random
+from pathlib import Path
+from typing import Any, Iterable, Sequence
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            'Build DiffSAE candidate rows from PPLX dense/BM25 rankings. The '
+            'output is compatible with research_sae_m109_diffsae_aligned_train.'
+        ),
+    )
+    parser.add_argument('--embedding-root', type=Path, required=True)
+    parser.add_argument('--rankings', type=Path, required=True)
+    parser.add_argument('--output-root', type=Path, required=True)
+    parser.add_argument('--candidate-k', type=int, default=80)
+    parser.add_argument('--source-top-k', type=int, default=100)
+    parser.add_argument('--seed', type=int, default=1300)
+    parser.add_argument('--split', default='train')
+    parser.add_argument(
+        '--source-family',
+        default='m130_pplx_bm25_diffsae_candidate_refresh',
+    )
+    parser.add_argument('--teacher-dense-weight', type=float, default=1.0)
+    parser.add_argument('--teacher-fusion-rank-weight', type=float, default=0.3)
+    parser.add_argument('--teacher-bm25-rank-weight', type=float, default=0.0)
+    return parser.parse_args()
+
+
+def read_jsonl(path: Path) -> Iterable[dict[str, Any]]:
+    with path.open(encoding='utf-8') as handle:
+        for line in handle:
+            line = line.strip()
+            if line:
+                yield json.loads(line)
+
+
+def ranking_ids(
+    ranking: Sequence[Sequence[Any]],
+    *,
+    top_k: int,
+) -> list[str]:
+    return [str(row[0]) for row in ranking[:top_k]]
+
+
+def score_map(ranking: Sequence[Sequence[Any]]) -> dict[str, float]:
+    return {str(row[0]): float(row[1]) for row in ranking}
+
+
+def append_unique(target: list[str], values: Iterable[str], limit: int) -> None:
+    seen = set(target)
+    for value in values:
+        if value in seen:
+            continue
+        target.append(value)
+        seen.add(value)
+        if len(target) >= limit:
+            return
+
+
+def add_rank_scores(
+    scores: dict[str, float],
+    ranking: Sequence[Sequence[Any]],
+    *,
+    weight: float,
+    top_k: int,
+) -> None:
+    if weight == 0.0:
+        return
+    for rank, row in enumerate(ranking[:top_k], start=1):
+        doc_id = str(row[0])
+        scores[doc_id] = scores.get(doc_id, 0.0) + weight / rank
+
+
+def build_row(
+    *,
+    row: dict[str, Any],
+    candidate_k: int,
+    source_top_k: int,
+    rng: random.Random,
+    split: str,
+    source_family: str,
+    teacher_dense_weight: float,
+    teacher_fusion_rank_weight: float,
+    teacher_bm25_rank_weight: float,
+) -> dict[str, Any] | None:
+    query_id = str(row['query_id'])
+    relevant = [str(value) for value in row.get('relevant') or []]
+    if not relevant:
+        return None
+    relevant_set = set(relevant)
+    max_sources = candidate_k * 4
+
+    dense = row.get('dense') or []
+    bm25_dense = row.get('bm25_dense_score_fusion') or []
+    bm25 = row.get('bm25') or []
+    bm25_dense_rrf = row.get('bm25_dense_rrf') or []
+
+    candidates: list[str] = []
+    append_unique(candidates, relevant, max_sources)
+    for ranking in (dense, bm25_dense, bm25_dense_rrf, bm25):
+        append_unique(
+            candidates,
+            ranking_ids(ranking, top_k=source_top_k),
+            max_sources,
+        )
+
+    positives = [doc_id for doc_id in candidates if doc_id in relevant_set]
+    negatives = [doc_id for doc_id in candidates if doc_id not in relevant_set]
+    rng.shuffle(negatives)
+    retained = (positives + negatives)[:candidate_k]
+    rng.shuffle(retained)
+    if not any(doc_id in relevant_set for doc_id in retained):
+        return None
+
+    dense_raw = score_map(dense)
+    bm25_raw = score_map(bm25)
+    teacher_scores: dict[str, float] = {}
+    if teacher_dense_weight != 0.0:
+        for doc_id, score in dense_raw.items():
+            teacher_scores[doc_id] = teacher_dense_weight * score
+    add_rank_scores(
+        teacher_scores,
+        bm25_dense,
+        weight=teacher_fusion_rank_weight,
+        top_k=source_top_k,
+    )
+    add_rank_scores(
+        teacher_scores,
+        bm25,
+        weight=teacher_bm25_rank_weight,
+        top_k=source_top_k,
+    )
+    labels = [1.0 if doc_id in relevant_set else 0.0 for doc_id in retained]
+    return {
+        'bm25_scores': [bm25_raw.get(doc_id, 0.0) for doc_id in retained],
+        'candidate_doc_ids': retained,
+        'dense_scores': [
+            teacher_scores.get(doc_id, 0.0)
+            for doc_id in retained
+        ],
+        'id': f'm130-pplx:{split}:{query_id}',
+        'labels': labels,
+        'query_id': query_id,
+        'source_family': source_family,
+        'split': split,
+    }
+
+
+def symlink_or_replace(source: Path, target: Path) -> None:
+    if target.exists() or target.is_symlink():
+        target.unlink()
+    target.symlink_to(source)
+
+
+def main() -> int:
+    args = parse_args()
+    rng = random.Random(args.seed)
+    rows = []
+    raw_rows = 0
+    for row in read_jsonl(args.rankings):
+        raw_rows += 1
+        candidate = build_row(
+            row=row,
+            candidate_k=args.candidate_k,
+            source_top_k=args.source_top_k,
+            rng=rng,
+            split=str(args.split),
+            source_family=str(args.source_family),
+            teacher_dense_weight=args.teacher_dense_weight,
+            teacher_fusion_rank_weight=args.teacher_fusion_rank_weight,
+            teacher_bm25_rank_weight=args.teacher_bm25_rank_weight,
+        )
+        if candidate is not None:
+            rows.append(candidate)
+
+    args.output_root.mkdir(parents=True, exist_ok=True)
+    with (args.output_root / 'candidate_rows.jsonl').open(
+        'w',
+        encoding='utf-8',
+    ) as handle:
+        for row in rows:
+            handle.write(json.dumps(row, sort_keys=True) + '\n')
+    for name in ('documents.jsonl', 'queries.jsonl', 'quality_qrels.json'):
+        symlink_or_replace(args.embedding_root / name, args.output_root / name)
+    summary = {
+        'candidate_k': args.candidate_k,
+        'embedding_root': str(args.embedding_root),
+        'output_root': str(args.output_root),
+        'rankings': str(args.rankings),
+        'raw_rows': raw_rows,
+        'rows': len(rows),
+        'source_family': args.source_family,
+        'source_top_k': args.source_top_k,
+        'split': args.split,
+        'teacher_bm25_rank_weight': args.teacher_bm25_rank_weight,
+        'teacher_dense_weight': args.teacher_dense_weight,
+        'teacher_fusion_rank_weight': args.teacher_fusion_rank_weight,
+    }
+    (args.output_root / 'm130_candidate_rows_summary.json').write_text(
+        json.dumps(summary, indent=2, sort_keys=True) + '\n',
+        encoding='utf-8',
+    )
+    print(json.dumps(summary, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

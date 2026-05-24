@@ -27,6 +27,18 @@ on the same full-corpus evaluation surface.
 The M129 frontier is saved with tag
 `m129-bm25-sae-frontier-before-m130`.
 
+Experiment tracking uses the ClearML service at:
+
+```text
+Web UI: http://100.84.113.69:8080
+API: http://100.84.113.69:8008
+File Server: http://100.84.113.69:8081
+```
+
+The server is in simple/no-password mode. The SDK credentials come from the
+ClearML webapp static configuration, and every promoted M130 training run must
+log scalar metrics there in addition to local `events.jsonl`.
+
 Runtime note: TEI remains the preferred serving shape, but current pplx
 materialization uses PyTorch/SentenceTransformer because TEI did not become
 stable on the available `homeai`/`spark` targets. This does not change the
@@ -49,6 +61,29 @@ M130 must complete these gates in order:
    together, not as independent post-hoc fusion.
 
 ## Training Design
+
+M130 is now explicitly an all-data, fresh-model route. The old M128/Snowflake
+checkpoint is only a baseline/control. The promoted M130 path must train a new
+PPLX/DiffSAE SAE from scratch in the PPLX embedding space; hard-negative
+continuation may initialize from that fresh PPLX SAE, but not from the previous
+Snowflake checkpoint.
+
+Data scale is part of the gate. The small M107-compatible surface is only a
+smoke path. The main run uses the largest available non-test surface:
+
+- full M52 representation corpus: Wikipedia/arXiv/PubMed/BEIR mix,
+  approximately `797k` documents and `199k` representation queries;
+- full M60/MS MARCO supervised split, approximately `100k` documents and
+  `2k` supervised queries;
+- full M39 broad-query supervised sources and non-held-out supervised rows;
+- all available documents for Stage-A representation learning;
+- only non-held-out query labels for Stage-B ranking supervision.
+
+The held-out M97/M130 full-corpus eval query IDs remain excluded from training
+candidate rows and qrels. Eval documents may stay in Stage-A/index
+materialization because the production index must encode the corpus documents;
+the reserved signal is query/qrel relevance, not the existence of document
+text.
 
 Stage A builds semantic teachers. It materializes pplx/Snowflake/Stella dense
 neighborhoods and trains SAE atoms to preserve dense near-miss coverage while
