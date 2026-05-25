@@ -46,6 +46,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument('--doc-batch-size', type=int, default=2048)
     parser.add_argument('--query-batch-size', type=int, default=64)
+    parser.add_argument(
+        '--doc-active-k',
+        type=int,
+        default=0,
+        help='Optional post-hoc top-k clipping for document sparse atoms.',
+    )
+    parser.add_argument(
+        '--query-active-k',
+        type=int,
+        default=0,
+        help='Optional post-hoc top-k clipping for query sparse atoms.',
+    )
     parser.add_argument('--device', default='cuda')
     parser.add_argument('--bm25-k1', type=float, default=1.2)
     parser.add_argument('--bm25-b', type=float, default=0.75)
@@ -458,6 +470,25 @@ def evaluate_rankings(
     return average_metrics(rows)
 
 
+def clip_sparse_vector(vector: Any, *, active_k: int) -> Any:
+    if active_k <= 0 or vector.indices.numel() <= active_k:
+        return vector
+    from diffsae.index import SparseVector
+
+    order = vector.values.abs().argsort(descending=True)[:active_k]
+    return SparseVector(
+        indices=vector.indices[order].cpu(),
+        values=vector.values[order].cpu(),
+    )
+
+
+def clip_sparse_vectors(vectors: Sequence[Any], *, active_k: int) -> list[Any]:
+    return [
+        clip_sparse_vector(vector, active_k=active_k)
+        for vector in vectors
+    ]
+
+
 def main() -> int:
     args = parse_args()
     started = time.perf_counter()
@@ -506,6 +537,12 @@ def main() -> int:
             batch_size=args.doc_batch_size,
             device=device,
         )
+        if args.doc_active_k > 0:
+            log_progress(f'clipping document sparse vectors k={args.doc_active_k}')
+            doc_vectors = clip_sparse_vectors(
+                doc_vectors,
+                active_k=args.doc_active_k,
+            )
         log_progress('building sparse inverted index')
         sparse_index = SparseInvertedIndex.from_sparse_vectors(
             doc_vectors,
@@ -521,6 +558,12 @@ def main() -> int:
             batch_size=args.query_batch_size,
             device=device,
         )
+        if args.query_active_k > 0:
+            log_progress(f'clipping query sparse vectors k={args.query_active_k}')
+            query_vectors = clip_sparse_vectors(
+                query_vectors,
+                active_k=args.query_active_k,
+            )
         log_progress('searching sparse index')
         for index, vector in enumerate(query_vectors, start=1):
             if index % 100 == 0:

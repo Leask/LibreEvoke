@@ -115,16 +115,18 @@ new scalar fusion sweep. M130 is also redirected away from legacy checkpoint
 initialization: M128/Snowflake is a control only. The active model path is a
 fresh PPLX/DiffSAE run trained from scratch on the largest available non-test
 surface, with M97/M130 eval query IDs excluded from training qrels.
-M130 Stage A/B now has a full-corpus held-out result on the `993,336`-document
-PPLX all-data eval surface. `bm25sae-pplx16384k96-stageb-v2` passes the
-canonical M130 gate against BM25+dense score fusion: BM25+SAE score fusion
-reaches Recall@100 `0.3281`, MRR@20 `0.3448`, NDCG@10 `0.2351`, and MAP@100
-`0.1495`, versus BM25+dense score fusion at Recall@100 `0.3155`, MRR@20
-`0.2851`, NDCG@10 `0.2115`, and MAP@100 `0.1393`. It also beats dense-only on
-Recall@100/MRR@20/NDCG@10, but remains slightly behind dense-only MAP@100
-(`0.1495` vs `0.1504`). Stage C is therefore running as a stricter
-dense-beating push, using train-split full-corpus Stage-B rankings to refresh
-hard negatives without leaking eval qrels.
+M130 Stage A/B/C now has full-corpus held-out results on the
+`993,336`-document PPLX all-data eval surface. Stage B passed the canonical
+BM25+dense gate but remained slightly behind dense-only MAP@100. Stage C closes
+that gap: default Stage-C BM25+SAE reaches Recall@100 `0.3388`, MRR@20
+`0.3648`, NDCG@10 `0.2490`, and MAP@100 `0.1583`, beating dense-only and
+BM25+dense on all reported metrics. Its default `doc96/query96` sparse profile
+is too expensive, so the active production-shaped profile is `doc_active_k=64`
+and `query_active_k=80`: BM25+SAE reaches Recall@100 `0.3349`, MRR@20
+`0.3688`, NDCG@10 `0.2521`, and MAP@100 `0.1626`, while reducing SAE
+postings from `1.981M/query` to `1.536M/query` and sparse elapsed from about
+`1.125s/query` to `0.735s/query`. A global DF stoplist is not promoted because
+even a `5%` DF cap collapses sample recall and ranking quality.
 
 Allowed now:
 

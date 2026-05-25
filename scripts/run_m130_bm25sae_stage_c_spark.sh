@@ -28,6 +28,8 @@ STAGE_C_TRAIN=${STAGE_C_TRAIN:-$RUNS_ROOT/bm25sae-pplx16384k96-stagec-v1-candida
 STAGE_C_EVAL_ROWS=${STAGE_C_EVAL_ROWS:-$RUNS_ROOT/bm25sae-pplx16384k96-stagec-v1-eval-candidate-rows}
 STAGE_C_DIR=${STAGE_C_DIR:-$RUNS_ROOT/bm25sae-pplx16384k96-stagec-v1}
 STAGE_C_EVAL=${STAGE_C_EVAL:-$RUNS_ROOT/bm25sae-pplx16384k96-stagec-v1-full-corpus-eval}
+STAGE_C_DOC_ACTIVE_K=${STAGE_C_DOC_ACTIVE_K:-64}
+STAGE_C_QUERY_ACTIVE_K=${STAGE_C_QUERY_ACTIVE_K:-80}
 
 ssh "$SPARK_HOST" bash -s <<REMOTE
 set -euo pipefail
@@ -52,6 +54,8 @@ tmux new-session -d -s "$SESSION" "docker run --rm \\
     -e STAGE_C_EVAL_ROWS='$STAGE_C_EVAL_ROWS' \\
     -e STAGE_C_DIR='$STAGE_C_DIR' \\
     -e STAGE_C_EVAL='$STAGE_C_EVAL' \\
+    -e STAGE_C_DOC_ACTIVE_K='$STAGE_C_DOC_ACTIVE_K' \\
+    -e STAGE_C_QUERY_ACTIVE_K='$STAGE_C_QUERY_ACTIVE_K' \\
     -v $REPO_DIR:/workspace \\
     -v $DIFFSAE_DIR:/diffsae-codex \\
     -v $REMOTE_ROOT:$REMOTE_ROOT \\
@@ -130,6 +134,8 @@ python3 scripts/research_sae_m110_full_corpus_index_eval.py \\
     --bm25-rankings-cache \"\\\$EVAL_BASELINE/m110_full_corpus_rankings.jsonl\" \\
     --score-fusion-sae-weight \"\\\$STAGE_C_SAE_WEIGHT\" \\
     --score-fusion-bm25-weight \"\\\$STAGE_C_BM25_WEIGHT\" \\
+    --doc-active-k \"\\\$STAGE_C_DOC_ACTIVE_K\" \\
+    --query-active-k \"\\\$STAGE_C_QUERY_ACTIVE_K\" \\
     --query-batch-size 64 \\
     --doc-batch-size 2048 \\
     --device cuda

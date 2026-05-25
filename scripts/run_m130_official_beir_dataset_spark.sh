@@ -1,0 +1,149 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+SPARK_HOST=${SPARK_HOST:-huoju@100.123.2.95}
+REMOTE_ROOT=${REMOTE_ROOT:-/home/huoju/leask}
+REPO_DIR=${REPO_DIR:-$REMOTE_ROOT/psql_bm25s_sae}
+DIFFSAE_DIR=${DIFFSAE_DIR:-$REMOTE_ROOT/diffsae-codex}
+RUNS_ROOT=${RUNS_ROOT:-$REMOTE_ROOT/runs}
+DATA_ROOT=${DATA_ROOT:-$REMOTE_ROOT/data}
+IMAGE=${IMAGE:-leask/psql-bm25s-sae:pytorch26.03}
+
+DATASET=${DATASET:?DATASET is required}
+SPLIT_NAME=${SPLIT_NAME:-all-test}
+SESSION_SAFE_SPLIT=${SPLIT_NAME//[^A-Za-z0-9_]/_}
+SESSION=${SESSION:-m130_official_beir_${SESSION_SAFE_SPLIT}_$DATASET}
+CONTAINER=${CONTAINER:-m130_official_beir_${SESSION_SAFE_SPLIT}_$DATASET}
+LOG=${LOG:-$REMOTE_ROOT/logs/m130_official_beir_${SPLIT_NAME}_$DATASET.log}
+
+BEIR_ROOT=${BEIR_ROOT:-$DATA_ROOT/beir_official}
+WORK_ROOT=${WORK_ROOT:-$RUNS_ROOT/m130-official-beir/$SPLIT_NAME/$DATASET}
+CHECKPOINT=${CHECKPOINT:-$RUNS_ROOT/bm25sae-pplx16384k96-stagec-v1/bm25sae_stageb_best.pt}
+PPLX_MODEL_ID=${PPLX_MODEL_ID:-perplexity-ai/pplx-embed-v1-0.6B}
+DOC_BATCH_SIZE=${DOC_BATCH_SIZE:-64}
+QUERY_BATCH_SIZE=${QUERY_BATCH_SIZE:-64}
+DOC_ACTIVE_K=${DOC_ACTIVE_K:-64}
+QUERY_ACTIVE_K=${QUERY_ACTIVE_K:-80}
+EXCLUDE_QUERY_IDS_JSON=${EXCLUDE_QUERY_IDS_JSON:-}
+REUSE_DOCS_FROM=${REUSE_DOCS_FROM:-}
+
+ssh "$SPARK_HOST" \
+    REMOTE_ROOT="$REMOTE_ROOT" \
+    REPO_DIR="$REPO_DIR" \
+    DIFFSAE_DIR="$DIFFSAE_DIR" \
+    BEIR_ROOT="$BEIR_ROOT" \
+    WORK_ROOT="$WORK_ROOT" \
+    CHECKPOINT="$CHECKPOINT" \
+    PPLX_MODEL_ID="$PPLX_MODEL_ID" \
+    DATASET="$DATASET" \
+    SPLIT_NAME="$SPLIT_NAME" \
+    SESSION="$SESSION" \
+    CONTAINER="$CONTAINER" \
+    LOG="$LOG" \
+    IMAGE="$IMAGE" \
+    DOC_BATCH_SIZE="$DOC_BATCH_SIZE" \
+    QUERY_BATCH_SIZE="$QUERY_BATCH_SIZE" \
+    DOC_ACTIVE_K="$DOC_ACTIVE_K" \
+    QUERY_ACTIVE_K="$QUERY_ACTIVE_K" \
+    EXCLUDE_QUERY_IDS_JSON="$EXCLUDE_QUERY_IDS_JSON" \
+    REUSE_DOCS_FROM="$REUSE_DOCS_FROM" \
+    bash -s <<'REMOTE'
+set -euo pipefail
+
+mkdir -p "$REMOTE_ROOT/logs" "$REMOTE_ROOT/tmp" "$REMOTE_ROOT/hf-cache"
+RUN_SCRIPT="$REMOTE_ROOT/tmp/${SESSION}.sh"
+tmux kill-session -t "$SESSION" >/dev/null 2>&1 || true
+docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
+
+cat > "$RUN_SCRIPT" <<'SCRIPT'
+#!/usr/bin/env bash
+set -euo pipefail
+
+export PYTHONPATH="$REPO_DIR/scripts:$DIFFSAE_DIR/src"
+
+prepare_args=(
+    --beir-root "$BEIR_ROOT"
+    --dataset "$DATASET"
+    --output-root "$WORK_ROOT"
+    --split-name "$SPLIT_NAME"
+)
+if [ -n "$EXCLUDE_QUERY_IDS_JSON" ]; then
+    prepare_args+=(--exclude-query-ids-json "$EXCLUDE_QUERY_IDS_JSON")
+fi
+python3 "$REPO_DIR/scripts/research_sae_prepare_official_beir_dataset.py" \
+    "${prepare_args[@]}"
+
+if [ -n "$REUSE_DOCS_FROM" ] && [ -f "$REUSE_DOCS_FROM/documents.jsonl" ]; then
+    ln -f "$REUSE_DOCS_FROM/documents.jsonl" "$WORK_ROOT/documents.jsonl" \
+        || ln -sf "$REUSE_DOCS_FROM/documents.jsonl" "$WORK_ROOT/documents.jsonl"
+fi
+
+docker run --rm \
+    --name "$CONTAINER" \
+    --gpus all \
+    --shm-size 8g \
+    -e "HF_HOME=$REMOTE_ROOT/hf-cache" \
+    -e "HF_HUB_CACHE=$REMOTE_ROOT/hf-cache/hub" \
+    -e "TRANSFORMERS_CACHE=$REMOTE_ROOT/hf-cache/transformers" \
+    -v "$REPO_DIR:/workspace" \
+    -v "$DIFFSAE_DIR:/diffsae-codex" \
+    -v "$REMOTE_ROOT:$REMOTE_ROOT" \
+    -w /workspace \
+    "$IMAGE" \
+    bash -lc "
+set -euo pipefail
+export PYTHONPATH=/workspace/scripts:/diffsae-codex/src
+if [ ! -f '$WORK_ROOT/documents.jsonl' ]; then
+    python3 scripts/research_sae_m130_st_embed_jsonl.py \
+        --input '$WORK_ROOT/documents.input.jsonl' \
+        --output '$WORK_ROOT/documents.jsonl' \
+        --model-id '$PPLX_MODEL_ID' \
+        --batch-size '$DOC_BATCH_SIZE' \
+        --device cuda \
+        --trust-remote-code \
+        --resume \
+        --progress-every 1000
+fi
+python3 scripts/research_sae_m130_st_embed_jsonl.py \
+    --input '$WORK_ROOT/queries.input.jsonl' \
+    --output '$WORK_ROOT/queries.jsonl' \
+    --model-id '$PPLX_MODEL_ID' \
+    --batch-size '$QUERY_BATCH_SIZE' \
+    --device cuda \
+    --trust-remote-code \
+    --resume \
+    --progress-every 1000
+read SAE_WEIGHT BM25_WEIGHT < <(
+    python3 scripts/research_sae_checkpoint_scales.py '$CHECKPOINT'
+)
+python3 scripts/research_sae_m110_full_corpus_index_eval.py \
+    --corpus-root '$WORK_ROOT' \
+    --checkpoint '$CHECKPOINT' \
+    --output-dir '$WORK_ROOT/eval' \
+    --write-rankings \
+    --bm25-cache '$WORK_ROOT/bm25_index_cache.pkl' \
+    --score-fusion-sae-weight \"\$SAE_WEIGHT\" \
+    --score-fusion-bm25-weight \"\$BM25_WEIGHT\" \
+    --doc-active-k '$DOC_ACTIVE_K' \
+    --query-active-k '$QUERY_ACTIVE_K' \
+    --query-batch-size 64 \
+    --doc-batch-size 2048 \
+    --device cuda
+"
+SCRIPT
+
+chmod +x "$RUN_SCRIPT"
+tmux new-session -d -s "$SESSION" \
+    "env REMOTE_ROOT='$REMOTE_ROOT' REPO_DIR='$REPO_DIR' \
+DIFFSAE_DIR='$DIFFSAE_DIR' BEIR_ROOT='$BEIR_ROOT' \
+WORK_ROOT='$WORK_ROOT' CHECKPOINT='$CHECKPOINT' \
+PPLX_MODEL_ID='$PPLX_MODEL_ID' DATASET='$DATASET' \
+SPLIT_NAME='$SPLIT_NAME' CONTAINER='$CONTAINER' IMAGE='$IMAGE' \
+DOC_BATCH_SIZE='$DOC_BATCH_SIZE' QUERY_BATCH_SIZE='$QUERY_BATCH_SIZE' \
+DOC_ACTIVE_K='$DOC_ACTIVE_K' QUERY_ACTIVE_K='$QUERY_ACTIVE_K' \
+EXCLUDE_QUERY_IDS_JSON='$EXCLUDE_QUERY_IDS_JSON' \
+REUSE_DOCS_FROM='$REUSE_DOCS_FROM' bash '$RUN_SCRIPT' 2>&1 | tee '$LOG'"
+
+echo "started $SESSION; log=$LOG; work=$WORK_ROOT"
+REMOTE

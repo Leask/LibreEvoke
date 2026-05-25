@@ -1,0 +1,200 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any, Iterable
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description=(
+            'Prepare one official BEIR dataset for the full-corpus dense/SAE '
+            'evaluator. The output keeps full corpus documents but only uses '
+            'official test qrels as evaluable queries.'
+        ),
+    )
+    parser.add_argument('--beir-root', type=Path, required=True)
+    parser.add_argument('--dataset', required=True)
+    parser.add_argument('--output-root', type=Path, required=True)
+    parser.add_argument(
+        '--exclude-query-ids-json',
+        type=Path,
+        help=(
+            'Optional JSON object mapping dataset names to raw query ids that '
+            'must be removed from qrels-backed evaluation.'
+        ),
+    )
+    parser.add_argument(
+        '--split-name',
+        default='all-test',
+        help='Human-readable split name written into the summary.',
+    )
+    return parser.parse_args()
+
+
+def read_jsonl(path: Path) -> Iterable[dict[str, Any]]:
+    with path.open(encoding='utf-8') as handle:
+        for line in handle:
+            line = line.strip()
+            if line:
+                yield json.loads(line)
+
+
+def doc_text(row: dict[str, Any]) -> str:
+    title = str(row.get('title') or '').strip()
+    text = str(row.get('text') or '').strip()
+    if title and text:
+        return f'{title}\n{text}'
+    return title or text
+
+
+def read_qrels(path: Path) -> dict[str, dict[str, float]]:
+    qrels: dict[str, dict[str, float]] = {}
+    with path.open(encoding='utf-8') as handle:
+        header = next(handle, '').rstrip('\n').split('\t')
+        if len(header) < 3:
+            raise ValueError(f'invalid qrels header: {path}')
+        for line in handle:
+            parts = line.rstrip('\n').split('\t')
+            if len(parts) < 3:
+                continue
+            query_id, doc_id, score_text = parts[:3]
+            score = float(score_text)
+            qrels.setdefault(query_id, {})
+            current = qrels[query_id].get(doc_id)
+            if current is None or score > current:
+                qrels[query_id][doc_id] = score
+    return qrels
+
+
+def write_documents(src: Path, dst: Path) -> int:
+    count = 0
+    with dst.open('w', encoding='utf-8') as output:
+        for row in read_jsonl(src):
+            output.write(
+                json.dumps(
+                    {
+                        'id': str(row['_id']),
+                        'metadata': row.get('metadata') or {},
+                        'text': doc_text(row),
+                    },
+                    sort_keys=True,
+                )
+                + '\n',
+            )
+            count += 1
+    return count
+
+
+def write_queries(
+    src: Path,
+    dst: Path,
+    qrels: dict[str, dict[str, float]],
+) -> tuple[int, int]:
+    total = 0
+    evaluable = 0
+    with dst.open('w', encoding='utf-8') as output:
+        for row in read_jsonl(src):
+            total += 1
+            query_id = str(row['_id'])
+            if query_id not in qrels:
+                continue
+            output.write(
+                json.dumps(
+                    {
+                        'id': query_id,
+                        'metadata': row.get('metadata') or {},
+                        'text': str(row.get('text') or ''),
+                    },
+                    sort_keys=True,
+                )
+                + '\n',
+            )
+            evaluable += 1
+    return total, evaluable
+
+
+def load_excluded_query_ids(
+    path: Path | None,
+    *,
+    dataset: str,
+) -> set[str]:
+    if path is None:
+        return set()
+    payload = json.loads(path.read_text(encoding='utf-8'))
+    values = payload.get(dataset, [])
+    return {str(value) for value in values}
+
+
+def filter_qrels(
+    qrels: dict[str, dict[str, float]],
+    *,
+    excluded_query_ids: set[str],
+) -> dict[str, dict[str, float]]:
+    if not excluded_query_ids:
+        return qrels
+    return {
+        query_id: values
+        for query_id, values in qrels.items()
+        if query_id not in excluded_query_ids
+    }
+
+
+def main() -> int:
+    args = parse_args()
+    dataset_root = args.beir_root / args.dataset
+    corpus_path = dataset_root / 'corpus.jsonl'
+    queries_path = dataset_root / 'queries.jsonl'
+    qrels_path = dataset_root / 'qrels' / 'test.tsv'
+    if not corpus_path.exists():
+        raise FileNotFoundError(corpus_path)
+    if not queries_path.exists():
+        raise FileNotFoundError(queries_path)
+    if not qrels_path.exists():
+        raise FileNotFoundError(qrels_path)
+
+    args.output_root.mkdir(parents=True, exist_ok=True)
+    qrels = read_qrels(qrels_path)
+    excluded_query_ids = load_excluded_query_ids(
+        args.exclude_query_ids_json,
+        dataset=args.dataset,
+    )
+    qrels = filter_qrels(qrels, excluded_query_ids=excluded_query_ids)
+    documents = write_documents(
+        corpus_path,
+        args.output_root / 'documents.input.jsonl',
+    )
+    total_queries, evaluable_queries = write_queries(
+        queries_path,
+        args.output_root / 'queries.input.jsonl',
+        qrels,
+    )
+    (args.output_root / 'quality_qrels.json').write_text(
+        json.dumps(qrels, indent=2, sort_keys=True) + '\n',
+        encoding='utf-8',
+    )
+    summary = {
+        'beir_root': str(args.beir_root),
+        'dataset': args.dataset,
+        'documents': documents,
+        'evaluable_test_queries': evaluable_queries,
+        'excluded_query_ids': len(excluded_query_ids),
+        'output_root': str(args.output_root),
+        'qrels': sum(len(row) for row in qrels.values()),
+        'qrels_queries': len(qrels),
+        'split_name': args.split_name,
+        'total_queries': total_queries,
+    }
+    (args.output_root / 'official_prepare_summary.json').write_text(
+        json.dumps(summary, indent=2, sort_keys=True) + '\n',
+        encoding='utf-8',
+    )
+    print(json.dumps(summary, indent=2, sort_keys=True))
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

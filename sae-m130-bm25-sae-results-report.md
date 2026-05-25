@@ -4,10 +4,11 @@ Date: 2026-05-24
 
 ## Status
 
-M130 is active. Stage A and Stage B have completed on the full PPLX
-all-data surface. Stage B passes the canonical M130 gate against BM25+dense on
-the held-out full-corpus evaluator. Stage C is running because the stricter
-"beat dense on every reported metric" target still has a tiny MAP@100 gap.
+M130 is active. Stage A, Stage B, and Stage C have completed on the full PPLX
+all-data surface. Stage C passes the stricter dense and BM25+dense gate, but
+the default `k96/k96` sparse profile has too much fanout. The current
+production-shaped evaluation profile is therefore `doc_active_k=64` and
+`query_active_k=80`.
 
 ## Data Surface
 
@@ -29,6 +30,14 @@ Stage-B full-corpus artifacts:
 ```text
 /home/huoju/leask/runs/bm25sae-pplx16384k96-stageb-v2
 /home/huoju/leask/runs/bm25sae-pplx16384k96-stageb-v2-full-corpus-eval
+```
+
+Stage-C full-corpus artifacts:
+
+```text
+/home/huoju/leask/runs/bm25sae-pplx16384k96-stagec-v1
+/home/huoju/leask/runs/bm25sae-pplx16384k96-stagec-v1-full-corpus-eval
+/home/huoju/leask/runs/bm25sae-pplx16384k96-stagec-v1-full-corpus-eval-doc64-q80
 ```
 
 ## Stage A
@@ -146,14 +155,13 @@ Interpretation:
 
 ## Stage C
 
-Stage C has been launched:
+Stage C completed:
 
 ```text
-tmux session: bm25sae_stage_c_v1
-log: /home/huoju/leask/logs/bm25sae_stage_c_v1.log
+/home/huoju/leask/runs/bm25sae-pplx16384k96-stagec-v1
 ```
 
-Stage C is configured to:
+Stage C was configured to:
 
 - generate train split full-corpus Stage-B rankings against
   `/home/huoju/leask/runs/m130-pplx-all-data-corpus`;
@@ -162,8 +170,78 @@ Stage C is configured to:
 - continue from `bm25sae-pplx16384k96-stageb-v2`;
 - re-run the held-out full-corpus gate with BM25 rankings reused from cache.
 
-Promotion target for Stage C:
+Default Stage-C `k96/k96` full-corpus eval:
 
-- keep or improve Recall@100, MRR@20, and NDCG@10 over Stage B;
-- close the dense-only MAP@100 gap;
-- reduce or at least not worsen SAE postings/query and elapsed/query.
+```text
+/home/huoju/leask/runs/bm25sae-pplx16384k96-stagec-v1-full-corpus-eval/m110_full_corpus_index_eval.json
+```
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| BM25 | 0.2439 | 0.2211 | 0.1542 | 0.0965 |
+| Dense | 0.3132 | 0.2992 | 0.2251 | 0.1504 |
+| BM25+dense score fusion | 0.3154 | 0.2849 | 0.2111 | 0.1391 |
+| SAE | 0.3394 | 0.3653 | 0.2570 | 0.1642 |
+| BM25+SAE score fusion | 0.3388 | 0.3648 | 0.2490 | 0.1583 |
+
+Interpretation:
+
+- Stage C beats dense-only and BM25+dense score fusion on all reported
+  full-corpus quality metrics.
+- The new bottleneck is physical cost: default Stage C increases SAE postings
+  to `1.981M/query`, accumulator entries to `691.958k/query`, and sparse
+  elapsed to about `1.125s/query`.
+
+## Fanout/Latency Sweep
+
+The fanout sweep tested post-hoc sparse profile changes before retraining.
+
+Artifacts:
+
+```text
+/home/huoju/leask/runs/bm25sae-m130-fanout-sweep-sample-v1
+/home/huoju/leask/runs/bm25sae-m130-fanout-docq-sample-v1
+/home/huoju/leask/runs/bm25sae-m130-fanout-full-doc64-q80-v1
+/home/huoju/leask/runs/bm25sae-pplx16384k96-stagec-v1-full-corpus-eval-doc64-q80
+```
+
+Key findings:
+
+- Global DF stoplist is not a safe default. A `max_df_ratio=0.05` cap drops
+  sample BM25+SAE Recall@100 from `0.3531` to `0.2937` for `query_active_k=48`,
+  so high-DF atoms still carry useful semantic evidence.
+- Query-only clipping helps, but doc-side clipping is better. `doc64/query80`
+  keeps strong ranking quality while removing weak document-side semantic tail
+  postings.
+- The current production-shaped profile is `doc_active_k=64` and
+  `query_active_k=80`.
+
+Full-corpus `doc64/query80` eval:
+
+```text
+/home/huoju/leask/runs/bm25sae-pplx16384k96-stagec-v1-full-corpus-eval-doc64-q80/m110_full_corpus_index_eval.json
+```
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| BM25 | 0.2439 | 0.2211 | 0.1542 | 0.0965 |
+| Dense | 0.3132 | 0.2992 | 0.2251 | 0.1504 |
+| BM25+dense score fusion | 0.3154 | 0.2849 | 0.2111 | 0.1391 |
+| SAE | 0.3302 | 0.3471 | 0.2457 | 0.1536 |
+| BM25+SAE score fusion | 0.3349 | 0.3688 | 0.2521 | 0.1626 |
+
+Physical comparison:
+
+| Profile | SAE postings/query | Accumulator entries/query | Sparse elapsed/query |
+| --- | ---: | ---: | ---: |
+| Stage B default | 1,752,814 | 652,513 | 1.065 s |
+| Stage C default `doc96/query96` | 1,980,963 | 691,958 | 1.125 s |
+| Stage C clipped `doc64/query80` | 1,536,353 | 603,979 | 0.735 s |
+
+Interpretation:
+
+- `doc64/query80` keeps the M130 gate passed against dense and BM25+dense.
+- Compared with default Stage C, it trades about `-0.0040` Recall@100 for
+  higher MRR@20, NDCG@10, and MAP@100.
+- It reduces SAE postings by about `22%`, accumulator entries by about `13%`,
+  and sparse elapsed by about `35%` relative to default Stage C.
