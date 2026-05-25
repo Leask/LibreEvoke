@@ -44,6 +44,7 @@ class QueryBatch:
     doc_ids: list[str]
     features: torch.Tensor
     anchor: torch.Tensor
+    fixed_mask: torch.Tensor
     labels: torch.Tensor
 
 
@@ -88,10 +89,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--score-mode',
         default='residual',
-        choices=('direct', 'residual'),
+        choices=('direct', 'residual', 'two-band'),
         help=(
             'direct scores from the model, or residual scores anchored to the '
-            'fixed BM25+SAE fusion feature.'
+            'fixed BM25+SAE fusion feature. two-band preserves that residual '
+            'head and separately admits non-fixed candidates.'
         ),
     )
     parser.add_argument(
@@ -99,6 +101,21 @@ def parse_args() -> argparse.Namespace:
         type=float,
         default=0.20,
         help='Maximum residual size in normalized fixed-fusion score units.',
+    )
+    parser.add_argument(
+        '--admission-base',
+        type=float,
+        default=-0.03,
+        help=(
+            'Base score for non-fixed candidates in two-band mode. Values '
+            'slightly below zero only admit candidates that the scorer lifts.'
+        ),
+    )
+    parser.add_argument(
+        '--admission-scale',
+        type=float,
+        default=0.12,
+        help='Maximum two-band lift for candidates outside fixed BM25+SAE.',
     )
     parser.add_argument('--temperature', type=float, default=0.25)
     parser.add_argument('--pairwise-weight', type=float, default=1.0)
@@ -161,6 +178,10 @@ def batches_for_cases(
             ],
             dtype=np.float32,
         )
+        fixed_mask = np.array(
+            [row.doc_id in fixed_ids for row in rows],
+            dtype=np.float32,
+        )
         labels = np.array([row.relevant for row in rows], dtype=np.float32)
         if require_positive and labels.sum() <= 0:
             continue
@@ -172,6 +193,7 @@ def batches_for_cases(
                 doc_ids=[row.doc_id for row in rows],
                 features=torch.from_numpy(features).to(device),
                 anchor=torch.from_numpy(anchor).to(device),
+                fixed_mask=torch.from_numpy(fixed_mask).to(device),
                 labels=torch.from_numpy(labels).to(device),
             ),
         )
@@ -213,9 +235,12 @@ def score_batch(
     model: HybridRanker,
     features: torch.Tensor,
     anchor: torch.Tensor,
+    fixed_mask: torch.Tensor,
     *,
     score_mode: str,
     residual_scale: float,
+    admission_base: float,
+    admission_scale: float,
 ) -> torch.Tensor:
     raw = model(features)
     if score_mode == 'direct':
@@ -223,7 +248,16 @@ def score_batch(
     # Anchor to fixed BM25+SAE fusion. Candidates missing from the fixed fusion
     # top-k get -1.0, below the min-max score range, so residual_scale=0 exactly
     # reproduces the fixed fusion ordering instead of interleaving missing docs.
-    return anchor + residual_scale * torch.tanh(raw)
+    residual_scores = anchor + residual_scale * torch.tanh(raw)
+    if score_mode == 'residual':
+        return residual_scores
+
+    # Stage-D two-band scoring keeps the trusted fixed-fusion head conservative
+    # while giving non-fixed BM25/SAE candidates a narrow admission lane. The
+    # lane can improve recall only when the learned scorer has enough evidence
+    # to lift an outside candidate above weak fixed-tail documents.
+    admission_scores = admission_base + admission_scale * torch.tanh(raw)
+    return torch.where(fixed_mask > 0.5, residual_scores, admission_scores)
 
 
 def learned_rankings(
@@ -236,6 +270,8 @@ def learned_rankings(
     top_k: int,
     score_mode: str,
     residual_scale: float,
+    admission_base: float,
+    admission_scale: float,
 ) -> list[list[tuple[str, float]]]:
     model.eval()
     rankings: list[list[tuple[str, float]]] = []
@@ -251,8 +287,11 @@ def learned_rankings(
                 model,
                 batch.features,
                 batch.anchor,
+                batch.fixed_mask,
                 score_mode=score_mode,
                 residual_scale=residual_scale,
+                admission_base=admission_base,
+                admission_scale=admission_scale,
             )
             order = torch.argsort(scores, descending=True)[:top_k].cpu().tolist()
             rankings.append(
@@ -274,6 +313,8 @@ def evaluate_model(
     top_k: int,
     score_mode: str,
     residual_scale: float,
+    admission_base: float,
+    admission_scale: float,
 ) -> dict[str, float]:
     rankings = learned_rankings(
         cases,
@@ -284,6 +325,8 @@ def evaluate_model(
         top_k=top_k,
         score_mode=score_mode,
         residual_scale=residual_scale,
+        admission_base=admission_base,
+        admission_scale=admission_scale,
     )
     return metric_subset(evaluate_ranked(cases, rankings))
 
@@ -325,8 +368,11 @@ def train_fold(
                 model,
                 batch.features,
                 batch.anchor,
+                batch.fixed_mask,
                 score_mode=args.score_mode,
                 residual_scale=args.residual_scale,
+                admission_base=args.admission_base,
+                admission_scale=args.admission_scale,
             )
             loss = query_loss(
                 scores,
@@ -352,6 +398,8 @@ def train_fold(
                 top_k=args.top_k,
                 score_mode=args.score_mode,
                 residual_scale=args.residual_scale,
+                admission_base=args.admission_base,
+                admission_scale=args.admission_scale,
             )
             event = {
                 'dataset': dataset,
@@ -377,6 +425,8 @@ def train_fold(
         top_k=args.top_k,
         score_mode=args.score_mode,
         residual_scale=args.residual_scale,
+        admission_base=args.admission_base,
+        admission_scale=args.admission_scale,
     )
     return {
         'loss': final_loss,
@@ -444,6 +494,10 @@ def write_report(payload: dict[str, Any], output_dir: Path) -> None:
         '',
         f'- Split: `{payload["config"]["split"]}`',
         f'- Datasets: `{", ".join(payload["config"]["datasets"])}`',
+        f'- Score mode: `{payload["config"]["score_mode"]}`',
+        f'- Residual scale: `{payload["config"]["residual_scale"]}`',
+        f'- Admission base: `{payload["config"]["admission_base"]}`',
+        f'- Admission scale: `{payload["config"]["admission_scale"]}`',
         f'- ClearML task: `{payload["config"].get("clearml_task_name")}`',
         '',
         '## Macro Metrics',

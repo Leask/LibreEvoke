@@ -193,3 +193,78 @@ Interpretation:
   preserve a conservative residual for the fixed-fusion head while separately
   learning a controlled admission gate for SAE/BM25 candidates outside the
   fixed top-100.
+
+## M140.2 Stage-D Two-Band Admission Probe
+
+Stage-D keeps the M130 BM25+SAE model unchanged and adds only a quick
+query-level admission scorer. This is intentionally a downstream calibration
+test: it asks whether bad rows in the completed official BEIR matrix can be
+improved by letting selected non-fixed BM25/SAE candidates enter the final
+top-100.
+
+Implementation:
+
+- `score_mode=two-band` in
+  `scripts/research_sae_m140_listwise_hybrid_ranker.py`;
+- fixed-fusion candidates use the conservative residual head
+  `anchor + 0.03 * tanh(raw_score)`;
+- non-fixed candidates use an admission lane
+  `admission_base + admission_scale * tanh(raw_score)`;
+- training remains leave-one-dataset-out and ClearML-tracked.
+
+Two settings were tested:
+
+```text
+conservative: admission_base=-0.03, admission_scale=0.12, epochs=100
+aggressive:   admission_base=0.00,  admission_scale=0.30, epochs=80
+```
+
+ClearML tasks:
+
+```text
+strict conservative: bm25sae-m140-stage-d-strict-twoband-v0
+strict aggressive:   bm25sae-m140-stage-d-strict-twoband-aggressive-v0
+all-test aggressive: bm25sae-m140-stage-d-all-test-twoband-aggressive-v0
+```
+
+Strict-heldout aggressive result:
+
+| Source | R@20 | R@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BM25+SAE fixed fusion | 0.5602 | 0.6615 | 0.4578 | 0.4051 | 0.3075 |
+| M140 Stage-D two-band | 0.5608 | 0.6645 | 0.4604 | 0.4076 | 0.3105 |
+| BM25+dense fusion | 0.5924 | 0.6856 | 0.4790 | 0.4269 | 0.3221 |
+
+All-test aggressive result:
+
+| Source | R@20 | R@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BM25+SAE fixed fusion | 0.5821 | 0.6762 | 0.4982 | 0.4364 | 0.3348 |
+| M140 Stage-D two-band | 0.5833 | 0.6787 | 0.4997 | 0.4383 | 0.3370 |
+| BM25+dense fusion | 0.5970 | 0.6902 | 0.4895 | 0.4353 | 0.3295 |
+
+Weak-row deltas:
+
+| Split | Dataset | R@100 fixed | R@100 Stage-D | R@100 dense | NDCG fixed | NDCG Stage-D | NDCG dense |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| strict | `nfcorpus` | 0.2843 | 0.2871 | 0.3190 | 0.3138 | 0.3149 | 0.3562 |
+| strict | `scidocs` | 0.4220 | 0.4220 | 0.4705 | 0.1790 | 0.1789 | 0.2071 |
+| strict | `arguana` | 0.9955 | 0.9955 | 0.9992 | 0.4023 | 0.4051 | 0.4300 |
+| all-test | `nfcorpus` | 0.3273 | 0.3273 | 0.3284 | 0.3723 | 0.3718 | 0.3683 |
+| all-test | `scidocs` | 0.4220 | 0.4220 | 0.4705 | 0.1790 | 0.1798 | 0.2071 |
+| all-test | `arguana` | 0.9957 | 0.9957 | 0.9993 | 0.4098 | 0.4127 | 0.4281 |
+
+Interpretation:
+
+- Stage-D is positive overall and improves the fixed BM25+SAE matrix without
+  changing the underlying SAE model.
+- It helps `nfcorpus` slightly on strict-heldout and improves top-rank quality
+  for `arguana` and `scifact`.
+- It does not fix `scidocs` Recall@100. Even aggressive admission cannot
+  promote the missing `scidocs` positives into top-100, so that row is not a
+  downstream rerank-only problem. The likely blocker is candidate generation or
+  atom allocation for scientific-document semantic neighborhoods.
+- Therefore M140 Stage-D is useful as a final calibration layer, but it is not
+  sufficient to close the remaining BM25+dense gap. The next substantive work
+  should return to the M130 candidate/atom surface for `scidocs`-like misses,
+  not keep widening the admission gate.

@@ -151,6 +151,16 @@ strict-heldout, but it confirms that bounded query-level hybrid training can
 improve ordering without sacrificing Recall@100. The next M140 path should be
 a two-band scorer: conservative residual within the fixed-fusion head plus a
 separate admission gate for useful non-fixed SAE/BM25 candidates.
+M140.2 implements that two-band Stage-D admission probe. The best quick
+setting (`admission_base=0.0`, `admission_scale=0.30`) improves the completed
+strict-heldout macro from `0.6615/0.4578/0.4051/0.3075` to
+`0.6645/0.4604/0.4076/0.3105`, and all-test from
+`0.6762/0.4982/0.4364/0.3348` to `0.6787/0.4997/0.4383/0.3370`.
+This confirms Stage-D can be a useful calibration/admission layer. It does not
+solve the `scidocs` Recall@100 failure: both strict-heldout and all-test remain
+at `0.4220` versus BM25+dense `0.4705`. The remaining gap is therefore likely
+in candidate generation or atom allocation for scientific semantic
+neighborhoods, not in another downstream admission threshold.
 
 Allowed now:
 
