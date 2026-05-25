@@ -17,8 +17,11 @@ Artifacts:
 
 ```text
 scripts/research_sae_m140_hybrid_complement_probe.py
+scripts/research_sae_m140_listwise_hybrid_ranker.py
 results/sae/m140-hybrid-complement-probe/strict-heldout-v1
 results/sae/m140-hybrid-complement-probe/all-test-v1
+results/sae/m140-listwise-hybrid-ranker/strict-heldout-v3-scale003
+results/sae/m140-listwise-hybrid-ranker/all-test-v3-scale003
 ```
 
 The `results/` tree is intentionally not tracked by git; the summarized
@@ -130,3 +133,63 @@ The negative conclusion is also clear: another scalar fusion or global
 weight-sweep is unlikely to solve the current gap. The candidate union already
 has enough headroom; the training objective needs to learn ordering inside that
 union.
+
+## M140.1 Listwise Residual Probe
+
+After the linear scorer, M140 tested a small query-level listwise/pairwise
+ranker. Two implementation checks were necessary before trusting the numbers:
+
+- ClearML logging was fixed in `scripts/research_sae_aim.py` so SDK host and
+  credential environment variables are explicitly set before `Task.init`.
+- The residual scorer was forced to reproduce fixed BM25+SAE when
+  `residual_scale=0`. Candidates absent from fixed fusion now receive anchor
+  score `-1.0`; otherwise absent candidates tied with the lowest fixed-fusion
+  score and corrupted the sanity check.
+
+The promoted probe setting is intentionally conservative:
+
+```text
+score_mode=residual
+residual_scale=0.03
+epochs=80
+hidden_dim=16
+loss=listwise + pairwise
+training=leave-one-dataset-out
+```
+
+ClearML tasks:
+
+```text
+strict-heldout: bm25sae-m140-listwise-strict-heldout-v3-scale003
+all-test: bm25sae-m140-listwise-all-test-v3-scale003
+```
+
+Strict-heldout result:
+
+| Source | R@20 | R@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BM25+SAE fixed fusion | 0.5602 | 0.6615 | 0.4578 | 0.4051 | 0.3075 |
+| M140 listwise residual | 0.5613 | 0.6615 | 0.4582 | 0.4056 | 0.3080 |
+| BM25+dense fusion | 0.5924 | 0.6856 | 0.4790 | 0.4269 | 0.3221 |
+| Oracle pool | 0.6915 | 0.6948 | 0.9337 | 0.8002 | 0.6948 |
+
+All-test result:
+
+| Source | R@20 | R@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BM25+SAE fixed fusion | 0.5821 | 0.6762 | 0.4982 | 0.4364 | 0.3348 |
+| M140 listwise residual | 0.5823 | 0.6762 | 0.4984 | 0.4366 | 0.3359 |
+| BM25+dense fusion | 0.5970 | 0.6902 | 0.4895 | 0.4353 | 0.3295 |
+| Oracle pool | 0.7042 | 0.7070 | 0.9443 | 0.8151 | 0.7070 |
+
+Interpretation:
+
+- The listwise residual scorer is a small but consistent positive signal over
+  fixed BM25+SAE on both available splits.
+- It does not improve Recall@100 because `residual_scale=0.03` keeps non-fixed
+  candidates below the fixed-fusion top-100. This was deliberate: the first
+  reliable step should not trade away the strong head ranking.
+- The large oracle gap remains. The next useful M140 step is a two-band scorer:
+  preserve a conservative residual for the fixed-fusion head while separately
+  learning a controlled admission gate for SAE/BM25 candidates outside the
+  fixed top-100.

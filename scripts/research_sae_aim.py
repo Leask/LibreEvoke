@@ -123,6 +123,16 @@ def make_clearml_task(
     )
 
     if api_host or web_host or files_host:
+        if api_host:
+            os.environ['CLEARML_API_HOST'] = str(api_host)
+        if web_host:
+            os.environ['CLEARML_WEB_HOST'] = str(web_host)
+        if files_host:
+            os.environ['CLEARML_FILES_HOST'] = str(files_host)
+        if access_key:
+            os.environ['CLEARML_API_ACCESS_KEY'] = str(access_key)
+        if secret_key:
+            os.environ['CLEARML_API_SECRET_KEY'] = str(secret_key)
         Task.set_credentials(
             api_host=api_host,
             web_host=web_host,

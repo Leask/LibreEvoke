@@ -139,6 +139,18 @@ NDCG/MAP. The active M140 interpretation is therefore: candidate coverage has
 headroom, but ranking/calibration inside the BM25+SAE union is the blocker.
 The next useful experiment is differentiable/listwise hybrid ranking, not
 another scalar fusion sweep.
+M140.1 then tests that next step with ClearML-tracked residual listwise
+ranking. A direct scorer and a large residual are negative because they damage
+the strong fixed-fusion head. A conservative residual scorer
+(`residual_scale=0.03`) is small but positive: on the completed strict-heldout
+surface, BM25+SAE improves from Recall@100/MRR@20/NDCG@10/MAP@100
+`0.6615/0.4578/0.4051/0.3075` to `0.6615/0.4582/0.4056/0.3080`; on all-test
+it improves from `0.6762/0.4982/0.4364/0.3348` to
+`0.6762/0.4984/0.4366/0.3359`. This does not close the BM25+dense gap on
+strict-heldout, but it confirms that bounded query-level hybrid training can
+improve ordering without sacrificing Recall@100. The next M140 path should be
+a two-band scorer: conservative residual within the fixed-fusion head plus a
+separate admission gate for useful non-fixed SAE/BM25 candidates.
 
 Allowed now:
 
