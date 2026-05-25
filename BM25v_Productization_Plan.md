@@ -357,6 +357,17 @@ Current state:
   mean vector-source time on q100 from `3.37 ms` to `1.69 ms`, but expands
   rerank candidates from `347.17` to `1590.97` and raises mean query latency to
   `21.83 ms`.
+- A certified PQ residual prefix gate is also rejected. It preserves coverage
+  but selects essentially the whole 5k window, so it cannot reduce exact
+  full-vector reads.
+- A certified scalar byte prefix gate is promising. On the 15-dataset
+  Snowflake q300 product gate it preserves exact vector prefix coverage with
+  `0` failures across `3742` queries, while reducing exact full-vector
+  candidates from about `4890` rows to about `601` rows.
+- The C diagnostic scheduler `source_aware_verify_scalar_bound` now implements
+  this gate. On q300 it keeps recall, nDCG, MAP, precision, vector source
+  prefix size, and exact rerank rows unchanged, while reducing vector source
+  time from `2.61 ms` to `1.85 ms`.
 - A full-vector bulk-read experiment is also rejected. Query-local
   materialization of the whole `BM25VV1` vector payload improves the measured
   vector scoring loop, but worsens total query latency because the payload read
@@ -387,11 +398,17 @@ Tasks:
 6. Keep `source_aware_verify_pq` as an A/B diagnostic only. The next BM25VP1
    optimizer must reduce source-order cost without widening the compact
    `source_aware_verify` rerank set.
+7. Promote the scalar byte bound prefix to the next product-default candidate:
+   the C diagnostic path exists and must now pass Commons 20k plus repeated
+   local regression before the wrapper default changes.
 
 Acceptance:
 
 - Required for default promotion: q100/q300 top-k set overlap `1.0` against
   the current exact Source-Union V0 gate, with lower vector-source cost.
+- Required for the scalar prefix implementation: exact vector source prefix
+  coverage `1.0`, unchanged Source-Union candidate/rerank counts, and lower
+  measured vector-source latency on q100/q300 plus Commons 20k query checks.
 - Acceptable for optional experimental optimizer: near-exact overlap plus a
   conservative fallback that recovers exact fused rerank before returning
   results. The current q100 guard does not yet provide that fallback.
@@ -548,6 +565,13 @@ Product-index benchmark checkpoint:
   vector source order with BM25VP1/PQ reduces vector-source time, but it
   expands rerank candidates by roughly `4.6x`. This is not promotable until the
   optimizer preserves the compact source-aware candidate surface.
+- A certified scalar byte bound prefix diagnostic is now the accepted next
+  vector-source implementation candidate. On BEIR15 q300 it keeps `0`
+  coverage failures across `3742` queries and reduces required exact
+  full-vector payload reads from almost the full 5k window to about `601` rows.
+- The C scalar-bound scheduler preserves q100/q300 product quality and rerank
+  counts while reducing q300 vector source time by about `29%`. It remains a
+  diagnostic scheduler until Commons 20k and repeated regression pass.
 
 Status: pre-API readiness gate is validated locally. See
 `BM25v_Productization_Readiness.md` for the combined q100/q300

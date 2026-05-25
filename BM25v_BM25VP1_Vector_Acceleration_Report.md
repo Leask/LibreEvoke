@@ -115,6 +115,51 @@ Conclusion: keep VectorChord/rabitq8 as a diagnostic and future large-index
 optimizer candidate. Do not expose it in the product API and do not run q300
 for this phase unless a stronger fallback/certification path is added.
 
+## Certified Scalar Bound Prefix Follow-Up
+
+The next vector-source diagnostic compared certified prefix gates over the
+current product q100/q300 artifacts. The goal was narrower than ANN: preserve
+the exact vector source prefix, but avoid reading the full `BM25VV1` vector
+payload for rows whose safe lower bound cannot enter that prefix.
+
+Artifacts:
+
+- `docs/performance/data/diagnostics/bm25v-vector-bound-prefix-q100-pq-current.json`
+- `docs/performance/data/diagnostics/bm25v-vector-bound-prefix-q100-scalar-current.json`
+- `docs/performance/data/diagnostics/bm25v-vector-bound-prefix-q300-scalar-current.json`
+
+| Bound source | Gate | Queries | Coverage failures | Mean exact prefix | Mean full-vector candidates | Read reduction |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| PQ residual | q100 | `1342` | `0` | `420.27` | `4898.14` | `0.00%` |
+| Scalar byte | q100 | `1342` | `0` | `420.27` | `602.92` | `87.58%` |
+| Scalar byte | q300 | `3742` | `0` | `422.98` | `601.22` | `87.59%` |
+
+Decision:
+
+- PQ residual bounds are safe but too loose for this exact-prefix gate.
+- The existing scalar byte quantization shape is a better C implementation
+  target: it can scan compact codes/errors, certify about 600 rows for exact
+  full-vector reads, and then sort those rows by exact distance to produce the
+  same vector source prefix.
+- This remains an implementation candidate, not a scoring shortcut. Final
+  fused ranking still goes through exact source-union rerank.
+
+## C Scalar-Bound Scheduler Check
+
+The diagnostic scheduler `source_aware_verify_scalar_bound` implements the
+same scalar-bound prefix gate in C. It is not yet the product wrapper default.
+
+| Gate | Exact scheduler vector ms | Scalar-bound vector ms | Exact full-vector reads | Scalar-bound reads | Quality delta | Rerank delta |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| q100 | `2.65` | `1.89` | `4898.14` | `602.94` | `0` | `0` |
+| q300 | `2.61` | `1.85` | `4890.41` | `601.23` | `0` | `0` |
+
+The `scifact` q20 C/Python parity smoke passed with set overlap `1.0` against
+both the Python source-union oracle and exact fused oracle. The next decision
+gate is Commons 20k plus repeated local regression; if those hold, this
+scheduler can replace the current exact full-vector source in the product
+wrapper.
+
 ## Phase 5 Acceptance
 
 | Requirement | Status |
@@ -127,8 +172,10 @@ for this phase unless a stronger fallback/certification path is added.
 
 ## Next Phase
 
-Move to the experimental product/API gate with Source-Union V0 as the default.
-VectorChord/rabitq8 remains a future optimizer line that needs a stronger
-fallback/certification strategy before it can affect default execution.
+Run Commons 20k and repeated local regression for
+`source_aware_verify_scalar_bound`. If those hold, promote it behind the
+product wrapper. VectorChord/rabitq8 remains a future optimizer line that needs
+a stronger fallback/certification strategy before it can affect default
+execution.
 
 Machine-readable summary: `docs/performance/data/diagnostics/bm25v-bm25vp1-vector-acceleration-current.json`

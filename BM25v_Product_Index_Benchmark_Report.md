@@ -209,6 +209,57 @@ payload materialization cost moved outside the vector-source loop. The product
 default keeps the row-local exact vector lookup path until vector-source
 ordering can be reduced without increasing candidate materialization.
 
+## Certified Vector-Bound Prefix Diagnostic
+
+The next diagnostic tested whether a certified lower/upper vector-distance
+bound can recover the exact vector source prefix while avoiding most
+full-vector reads. The gate keeps the current exact vector source semantics:
+the bound only chooses which rows need `BM25VV1` exact payload reads, and the
+final vector source prefix is still sorted by exact full-vector distance.
+
+Artifacts:
+
+- `docs/performance/data/diagnostics/bm25v-vector-bound-prefix-q100-pq-current.json`
+- `docs/performance/data/diagnostics/bm25v-vector-bound-prefix-q100-scalar-current.json`
+- `docs/performance/data/diagnostics/bm25v-vector-bound-prefix-q300-scalar-current.json`
+
+| Bound source | Gate | Queries | Coverage failures | Target vector prefix | Certified full-vector candidates | Read reduction |
+|---|---:|---:|---:|---:|---:|---:|
+| PQ residual bound | q100 | 1342 | 0 | 420.27 | 4898.14 | 0.00% |
+| Scalar byte bound | q100 | 1342 | 0 | 420.27 | 602.92 | 87.58% |
+| Scalar byte bound | q300 | 3742 | 0 | 422.98 | 601.22 | 87.59% |
+
+The PQ residual bound is correctness-safe but too loose: its lower/upper ranges
+include essentially the entire 5k window. The scalar byte bound is both safe
+and much tighter on the same Snowflake 256-d windows.
+
+## C Scalar-Bound Scheduler Check
+
+The C diagnostic scheduler `source_aware_verify_scalar_bound` now applies that
+same certified scalar-byte prefix gate inside the vector source. It still
+returns the exact vector source prefix: scalar codes/errors only decide which
+rows need exact `BM25VV1` reads, then those rows are sorted by exact full-vector
+distance before Source-Union rerank.
+
+Artifacts:
+
+- `docs/performance/data/diagnostics/bm25v-beir15-product-index-q100-vw32-source-aware-scalar-bound-current.json`
+- `docs/performance/data/diagnostics/bm25v-beir15-product-index-q300-vw32-source-aware-scalar-bound-current.json`
+- `docs/performance/data/diagnostics/bm25v-source-union-v0-parity-scifact-q20-scalar-bound-current.json`
+
+| Gate | Scheduler | recall@100 | nDCG@10 | Query mean | Query p50 | Query p95 | Vector source | Full-vector reads | Rerank rows |
+|---|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| q100 | `source_aware_verify` | 0.863386 | 0.696253 | 13.90 ms | 11.64 ms | 17.77 ms | 2.65 ms | 4898.14 | 347.17 |
+| q100 | `source_aware_verify_scalar_bound` | 0.863386 | 0.696253 | 13.85 ms | 9.19 ms | 21.67 ms | 1.89 ms | 602.94 | 347.17 |
+| q300 | `source_aware_verify` | 0.870114 | 0.688343 | 12.51 ms | 11.56 ms | 15.28 ms | 2.61 ms | 4890.41 | 349.74 |
+| q300 | `source_aware_verify_scalar_bound` | 0.870114 | 0.688343 | 11.95 ms | 10.20 ms | 15.08 ms | 1.85 ms | 601.23 | 349.74 |
+
+The q20 `scifact` C/Python parity smoke also passed with C/Python set overlap
+`1.0` and C/exact set overlap `1.0` on all 20 queries. This is enough to keep
+the scalar-bound path as a strong promotion candidate, but the p95 noise on
+q100 means it should still go through Commons 20k and repeated local regression
+before becoming the product wrapper default.
+
 ## BEIR15 Product-Index q300 Gate
 
 The q300 gate builds qrels-aware 5k product indexes for up to 300 queries per
@@ -261,9 +312,9 @@ Telemetry-only rerun on the same q300 product indexes:
 | Union candidates / exact rerank rows | 345.71 |
 
 The rerank set is already compact. The next performance target remains BM25VP1
-source-order construction, but the first PQ diagnostic shows that reducing the
-vector-source scan is not enough on its own: the replacement source must also
-preserve the compact `source_aware_verify` rerank set.
+source-order construction. The scalar bound prefix diagnostic indicates that
+the exact full-vector payload portion can be reduced from nearly the whole 5k
+window to roughly 600 rows while preserving exact source-prefix coverage.
 
 ## Current Interpretation
 
@@ -288,8 +339,9 @@ PostgreSQL index generation and avoids per-query full-corpus normalization.
    query path and future public API design.
 2. Optimize latency for the `vector_weight=32` + `source_aware_verify` product
    baseline. Candidate materialization is already down to roughly 346 rows on
-   q300; any BM25VP1 optimizer must reduce vector-source work without expanding
-   the exact rerank set the way the first PQ diagnostic did.
+   q300. The next concrete implementation target is a C scalar-bound vector
+   prefix path that reduces exact full-vector reads without expanding the
+   exact rerank set the way the first PQ diagnostic did.
 3. Improve q300 window construction speed for large-qrel datasets; the current
    `CREATE TABLE AS` step can dominate benchmark wall time.
 4. Move from script-built product generations toward an AM-native build path

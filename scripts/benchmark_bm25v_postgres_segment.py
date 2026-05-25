@@ -343,6 +343,7 @@ def parse_args() -> argparse.Namespace:
             'source_aware_verify_exact_eval',
             'source_aware_verify_half_vector',
             'source_aware_verify_tail_vector_upper',
+            'source_aware_verify_scalar_bound',
         ),
         default='adaptive_stable',
         help=(
