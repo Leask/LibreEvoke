@@ -6,6 +6,7 @@ SPARK_HOST=${SPARK_HOST:-huoju@100.123.2.95}
 REMOTE_ROOT=${REMOTE_ROOT:-/home/huoju/leask}
 RUNS_ROOT=${RUNS_ROOT:-$REMOTE_ROOT/runs}
 DATA_ROOT=${DATA_ROOT:-$REMOTE_ROOT/data}
+RUN_NAME=${RUN_NAME:-m130-official-beir}
 EXCLUDE_QUERY_IDS_JSON=${EXCLUDE_QUERY_IDS_JSON:-$RUNS_ROOT/m130_train_raw_query_ids_by_dataset.json}
 WAIT_FOR_FULL_SYNC=${WAIT_FOR_FULL_SYNC:-0}
 
@@ -36,19 +37,20 @@ wait_full_sync() {
 run_split() {
     local dataset=$1
     local split=$2
-    local eval_json="$RUNS_ROOT/m130-official-beir/$split/$dataset/eval/m110_full_corpus_index_eval.json"
+    local eval_json="$RUNS_ROOT/$RUN_NAME/$split/$dataset/eval/m110_full_corpus_index_eval.json"
     if remote_exists "$eval_json"; then
         echo "skip completed $split/$dataset"
         return
     fi
 
     local session_split=${split//[^A-Za-z0-9_]/_}
-    local session="m130_official_beir_${session_split}_$dataset"
+    local run_safe_name=${RUN_NAME//[^A-Za-z0-9_]/_}
+    local session="${run_safe_name}_${session_split}_$dataset"
     local reuse=()
     local exclude=()
     if [ "$split" = "strict-heldout" ]; then
         reuse=(
-            REUSE_DOCS_FROM="$RUNS_ROOT/m130-official-beir/all-test/$dataset"
+            REUSE_DOCS_FROM="$RUNS_ROOT/$RUN_NAME/all-test/$dataset"
         )
         exclude=(EXCLUDE_QUERY_IDS_JSON="$EXCLUDE_QUERY_IDS_JSON")
     fi
@@ -61,6 +63,7 @@ run_split() {
         REMOTE_ROOT="$REMOTE_ROOT" \
         RUNS_ROOT="$RUNS_ROOT" \
         DATA_ROOT="$DATA_ROOT" \
+        RUN_NAME="$RUN_NAME" \
         "${reuse[@]}" \
         "${exclude[@]}" \
         bash scripts/run_m130_official_beir_dataset_spark.sh

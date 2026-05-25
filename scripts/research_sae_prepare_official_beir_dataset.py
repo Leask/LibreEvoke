@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
+import random
 from typing import Any, Iterable
 
 
@@ -31,6 +32,22 @@ def parse_args() -> argparse.Namespace:
         '--split-name',
         default='all-test',
         help='Human-readable split name written into the summary.',
+    )
+    parser.add_argument(
+        '--max-eval-queries',
+        type=int,
+        default=0,
+        help=(
+            'Optional deterministic query sample size for canary evaluation. '
+            'Documents remain full corpus; only qrels-backed eval queries are '
+            'sampled.'
+        ),
+    )
+    parser.add_argument(
+        '--query-sample-seed',
+        type=int,
+        default=130,
+        help='Seed used with --max-eval-queries.',
     )
     return parser.parse_args()
 
@@ -133,13 +150,26 @@ def filter_qrels(
     qrels: dict[str, dict[str, float]],
     *,
     excluded_query_ids: set[str],
+    max_eval_queries: int,
+    query_sample_seed: int,
 ) -> dict[str, dict[str, float]]:
     if not excluded_query_ids:
-        return qrels
+        filtered = dict(qrels)
+    else:
+        filtered = {
+            query_id: values
+            for query_id, values in qrels.items()
+            if query_id not in excluded_query_ids
+        }
+    if max_eval_queries <= 0 or len(filtered) <= max_eval_queries:
+        return filtered
+    query_ids = sorted(filtered)
+    rng = random.Random(query_sample_seed)
+    sampled = set(rng.sample(query_ids, k=max_eval_queries))
     return {
         query_id: values
-        for query_id, values in qrels.items()
-        if query_id not in excluded_query_ids
+        for query_id, values in filtered.items()
+        if query_id in sampled
     }
 
 
@@ -162,7 +192,12 @@ def main() -> int:
         args.exclude_query_ids_json,
         dataset=args.dataset,
     )
-    qrels = filter_qrels(qrels, excluded_query_ids=excluded_query_ids)
+    qrels = filter_qrels(
+        qrels,
+        excluded_query_ids=excluded_query_ids,
+        max_eval_queries=args.max_eval_queries,
+        query_sample_seed=args.query_sample_seed,
+    )
     documents = write_documents(
         corpus_path,
         args.output_root / 'documents.input.jsonl',
@@ -185,6 +220,8 @@ def main() -> int:
         'output_root': str(args.output_root),
         'qrels': sum(len(row) for row in qrels.values()),
         'qrels_queries': len(qrels),
+        'requested_max_eval_queries': args.max_eval_queries,
+        'query_sample_seed': args.query_sample_seed,
         'split_name': args.split_name,
         'total_queries': total_queries,
     }

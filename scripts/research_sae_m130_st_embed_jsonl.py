@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import time
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -23,6 +24,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--text-field', default='text')
     parser.add_argument('--normalize', action='store_true')
     parser.add_argument('--trust-remote-code', action='store_true')
+    parser.add_argument(
+        '--max-seq-length',
+        type=int,
+        default=0,
+        help=(
+            'Optional SentenceTransformer max_seq_length override. This keeps '
+            'long-document corpora from creating very large attention tensors.'
+        ),
+    )
+    parser.add_argument(
+        '--max-text-chars',
+        type=int,
+        default=0,
+        help='Optional UTF-8 text character cap before embedding.',
+    )
     parser.add_argument(
         '--resume',
         action='store_true',
@@ -60,8 +76,12 @@ def main() -> int:
         device=args.device,
         trust_remote_code=args.trust_remote_code,
     )
+    if args.max_seq_length > 0:
+        model.max_seq_length = args.max_seq_length
     written = 0
     skipped = 0
+    started_at = time.monotonic()
+    last_report = 0
 
     with args.output.open(open_mode, encoding='utf-8') as output:
         batch: list[dict[str, Any]] = []
@@ -73,17 +93,27 @@ def main() -> int:
             if len(batch) < args.batch_size:
                 continue
             written += write_batch(args=args, model=model, batch=batch, output=output)
-            if written % max(1, args.progress_every) == 0:
-                print(f'embedded {written} skipped {skipped}', flush=True)
+            if written - last_report >= max(1, args.progress_every):
+                elapsed = max(time.monotonic() - started_at, 1e-9)
+                print(
+                    'embedded '
+                    f'{written} skipped {skipped} '
+                    f'elapsed_s {elapsed:.1f} rows_per_s {written / elapsed:.2f}',
+                    flush=True,
+                )
+                last_report = written
             batch = []
         if batch:
             written += write_batch(args=args, model=model, batch=batch, output=output)
 
+    elapsed = max(time.monotonic() - started_at, 1e-9)
     print(
         json.dumps(
             {
                 'embedded': written,
+                'elapsed_s': round(elapsed, 3),
                 'output': str(args.output),
+                'rows_per_s': round(written / elapsed, 3),
                 'resume': bool(args.resume),
                 'skipped': skipped,
             },
@@ -110,7 +140,10 @@ def write_batch(
     batch: list[dict[str, Any]],
     output: Any,
 ) -> int:
-    texts = [str(row.get(args.text_field) or '') for row in batch]
+    texts = [
+        truncate_text(str(row.get(args.text_field) or ''), args.max_text_chars)
+        for row in batch
+    ]
     embeddings = model.encode(
         texts,
         batch_size=args.batch_size,
@@ -123,7 +156,10 @@ def write_batch(
             json.dumps(
                 {
                     'id': str(row[args.id_field]),
-                    'text': str(row.get(args.text_field) or ''),
+                    'text': truncate_text(
+                        str(row.get(args.text_field) or ''),
+                        args.max_text_chars,
+                    ),
                     'embedding': values,
                     'metadata': row.get('metadata') or {},
                 },
@@ -132,6 +168,12 @@ def write_batch(
             + '\n'
         )
     return len(batch)
+
+
+def truncate_text(text: str, max_text_chars: int) -> str:
+    if max_text_chars <= 0 or len(text) <= max_text_chars:
+        return text
+    return text[:max_text_chars]
 
 
 if __name__ == '__main__':
