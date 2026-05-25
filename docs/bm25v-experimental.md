@@ -168,8 +168,10 @@ The function returns:
 | `generation_id` | Immutable generation used by the scan. |
 
 The wrapper fixes the internal scheduler to the current Source-Union V0
-`source_aware_verify` default validated by the q100/q300 product gates. Use
-BM25 and vector weights to control the fused ranking; do not rely on diagnostic
+`source_aware_verify_scalar_bound` default. It keeps the same exact rerank
+surface as `source_aware_verify`, but uses certified scalar byte bounds to
+avoid most full-vector payload reads before vector-source ordering. Use BM25
+and vector weights to control the fused ranking; do not rely on diagnostic
 scheduler constants. The current BEIR15 product-index calibration uses BM25
 weight `1.0`, vector weight `32.0`, title field weight `1.5`, body field weight
 `1.0`, and BM25 pivot `8.0`.

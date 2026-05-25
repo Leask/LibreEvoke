@@ -1336,6 +1336,11 @@ def main() -> int:
             'max_multiplier': args.max_multiplier,
             'growth': args.growth,
             'scheduler': args.scheduler,
+            'effective_scheduler': (
+                'source_aware_verify_scalar_bound'
+                if args.query_surface == 'wrapper'
+                else args.scheduler
+            ),
             'title_weight': args.title_weight,
             'body_weight': args.body_weight,
             'bm25_weight': args.bm25_weight,

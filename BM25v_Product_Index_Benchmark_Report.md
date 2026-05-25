@@ -166,8 +166,9 @@ Selected q100 sweep points:
 min/max-cosine q100 oracle on recall, nDCG, MAP, and precision while keeping
 candidate materialization below the vector-only path.
 
-At `vector_weight=32`, the Source-Union scheduler sweep shows that
-`source_aware_verify` should be the product default:
+At `vector_weight=32`, the Source-Union scheduler sweep first promoted
+`source_aware_verify` as the product default before the later scalar-bound
+vector-source optimization:
 
 Artifact:
 
@@ -249,6 +250,9 @@ Artifacts:
 - `docs/performance/data/diagnostics/bm25v-commons-product-query-source-union-current.json`
 - `docs/performance/data/diagnostics/bm25v-commons-product-query-scalar-bound-current.json`
 - `docs/performance/data/diagnostics/bm25v-commons-product-query-scalar-bound-ab-current.json`
+- `docs/performance/data/diagnostics/bm25v-beir15-product-index-q100-vw32-wrapper-scalar-bound-current.json`
+- `docs/performance/data/diagnostics/bm25v-beir15-product-index-q300-vw32-wrapper-scalar-bound-current.json`
+- `docs/performance/data/diagnostics/bm25v-commons-product-query-wrapper-scalar-bound-current.json`
 
 | Gate | Scheduler | recall@100 | nDCG@10 | Query mean | Query p50 | Query p95 | Vector source | Full-vector reads | Rerank rows |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -278,6 +282,23 @@ full-vector reads fall by about `94-95%`, vector-source time falls by about
 surface stays unchanged. arXiv p95 remains noisy in this local run, but the
 mean, p50, PubMed p95, and unchanged rerank counts support promoting this from
 a diagnostic-only candidate to the next wrapper-default candidate.
+
+The product-shaped wrapper now uses `source_aware_verify_scalar_bound` as its
+fixed internal scheduler. The wrapper gates preserve the calibrated
+`vector_weight=32` quality while applying the same certified full-vector read
+reduction:
+
+| Gate | Wrapper recall@100 | nDCG@10 | Query mean | Vector source | Full-vector reads | Rerank rows |
+|---|---:|---:|---:|---:|---:|---:|
+| q100 | 0.852110 | 0.706568 | 9.30 ms | 1.69 ms | 599.21 | 344.88 |
+| q300 | 0.850353 | 0.706428 | 9.35 ms | 1.70 ms | 595.57 | 345.71 |
+
+The promoted Commons wrapper gate also passed with zero failures:
+
+| Corpus | Query mean | Query p50 | Query p95 | Vector source | Full-vector reads | Rerank rows |
+|---|---:|---:|---:|---:|---:|---:|
+| arXiv 20k | 13.53 ms | 13.73 ms | 18.36 ms | 7.06 ms | 1110.92 | 570.92 |
+| PubMed 20k | 15.09 ms | 15.09 ms | 19.91 ms | 6.78 ms | 987.16 | 521.12 |
 
 ## BEIR15 Product-Index q300 Gate
 

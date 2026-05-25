@@ -210,7 +210,7 @@ Current implementation:
 - `psql_bm25s_bm25v_query(...)` wraps Source-Union V0 with fixed safe defaults:
   `bm25_pivot = 8.0`, `initial_multiplier = 1.0`,
   `max_multiplier = 64.0`, `growth = 2.0`, and
-  `scheduler = 'source_aware_verify'`.
+  `scheduler = 'source_aware_verify_scalar_bound'`.
 - `psql_bm25s_bm25v_explain(...)` returns the same fixed-default telemetry as
   JSONB without exposing scheduler knobs.
 - The V0 wrapper returns `doc_id`, nullable `ctid`, `rank`, `score`,
@@ -244,8 +244,10 @@ Status: complete for V0 default; continue only as telemetry-guided tuning.
 Goal: reduce internal candidate materialization while preserving fallback.
 
 Original research labels were `source_union_top256` and `source_union_top512`.
-The implemented V0 default now uses the stricter `source_aware_verify` path
-behind `psql_bm25s_bm25v_query(...)`: it starts compact, verifies coverage, and
+The implemented V0 default now uses the stricter
+`source_aware_verify_scalar_bound` path behind
+`psql_bm25s_bm25v_query(...)`: it starts compact, verifies coverage, uses
+certified scalar byte bounds to avoid most full-vector payload reads, and
 widen/fallback remains internal. This keeps exact top-k parity without exposing
 source-window knobs.
 
@@ -548,9 +550,9 @@ Product-index benchmark checkpoint:
   product setting. It reaches q100 present-qrels recall@100 `0.851888` and
   q300 recall@100 `0.850353`, beating both the main BM25 lexical baseline and
   the legacy in-memory BM25v readiness oracle.
-- A scheduler sweep promotes `source_aware_verify` as the product default. On
-  q300 it preserves the calibrated recall (`0.850353`) while reducing exact
-  rerank candidates from roughly `1541` to `346`.
+- A scheduler sweep first promoted `source_aware_verify` as the product
+  default. On q300 it preserves the calibrated recall (`0.850353`) while
+  reducing exact rerank candidates from roughly `1541` to `346`.
 - Removing `BM25VL1` from the product profile keeps only `BM25VP1`, `BM25VR2`,
   `BM25RW1`, `BM25VV1`, and `BM25VI1` in the runtime segment. The q300 BEIR15
   gate keeps the same quality metrics while reducing mean product segment size
@@ -574,7 +576,13 @@ Product-index benchmark checkpoint:
 - The same scheduler passes the local Commons 20k A/B gate: full-vector reads
   fall by about `94-95%`, vector-source time falls by about `39-42%`, mean
   query time falls by about `22-26%`, and rerank counts remain unchanged.
-  It is now ready for wrapper-default promotion as the next controlled step.
+  It is now promoted behind the product-shaped wrapper for the next controlled
+  q100/q300 and Commons validation round.
+- The promoted wrapper validation is complete. BEIR15 q100/q300 stays at the
+  calibrated `vector_weight=32` quality (`q300 recall@100 = 0.850353`,
+  `nDCG@10 = 0.706428`) while reading about `596` full vectors per query
+  instead of almost the full 5k window. The promoted Commons wrapper gate also
+  passes with zero failures on arXiv/PubMed 20k.
 
 Status: pre-API readiness gate is validated locally. See
 `BM25v_Productization_Readiness.md` for the combined q100/q300

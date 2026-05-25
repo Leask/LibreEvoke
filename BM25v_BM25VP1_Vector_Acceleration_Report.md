@@ -20,7 +20,7 @@ current V0 candidate materialization enough to enter the default path.
 ## Source-Union Wrapper Evidence
 
 The product-shaped wrappers use `BM25VP1` plus `BM25VR2` through
-`source_aware_verify`. Final ranking remains exact fused rerank.
+`source_aware_verify_scalar_bound`. Final ranking remains exact fused rerank.
 
 | Metric | Value |
 | --- | ---: |
@@ -146,8 +146,8 @@ Decision:
 
 ## C Scalar-Bound Scheduler Check
 
-The diagnostic scheduler `source_aware_verify_scalar_bound` implements the
-same scalar-bound prefix gate in C. It is not yet the product wrapper default.
+The scheduler `source_aware_verify_scalar_bound` implements the same
+scalar-bound prefix gate in C and is now the product wrapper default.
 
 | Gate | Exact scheduler vector ms | Scalar-bound vector ms | Exact full-vector reads | Scalar-bound reads | Quality delta | Rerank delta |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -169,6 +169,17 @@ This completes the local Commons gate for the scalar-bound scheduler. It is
 now a wrapper-default promotion candidate rather than only a diagnostic
 experiment.
 
+The product-shaped wrappers have been switched to
+`source_aware_verify_scalar_bound` and rerun through BEIR15 q100/q300 plus the
+local Commons query gate:
+
+| Gate | recall@100 | nDCG@10 | Query mean | Vector source | Full-vector reads | Rerank rows |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| q100 wrapper | `0.852110` | `0.706568` | `9.30 ms` | `1.69 ms` | `599.21` | `344.88` |
+| q300 wrapper | `0.850353` | `0.706428` | `9.35 ms` | `1.70 ms` | `595.57` | `345.71` |
+| arXiv 20k wrapper | n/a | n/a | `13.53 ms` | `7.06 ms` | `1110.92` | `570.92` |
+| PubMed 20k wrapper | n/a | n/a | `15.09 ms` | `6.78 ms` | `987.16` | `521.12` |
+
 ## Phase 5 Acceptance
 
 | Requirement | Status |
@@ -181,9 +192,10 @@ experiment.
 
 ## Next Phase
 
-Promote `source_aware_verify_scalar_bound` behind the product wrapper, then
-rerun the wrapper q100/q300 and Commons 20k gates under the promoted default.
-VectorChord/rabitq8 remains a future optimizer line that needs a stronger
-fallback/certification strategy before it can affect default execution.
+The scalar-bound wrapper default has passed its local q100/q300 and Commons
+gates. The next phase should move from promotion validation to product API and
+packaging hardening. VectorChord/rabitq8 remains a future optimizer line that
+needs a stronger fallback/certification strategy before it can affect default
+execution.
 
 Machine-readable summary: `docs/performance/data/diagnostics/bm25v-bm25vp1-vector-acceleration-current.json`

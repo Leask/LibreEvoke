@@ -258,6 +258,11 @@ def main() -> int:
         'top_k': args.top_k,
         'query_surface': args.query_surface,
         'scheduler': args.scheduler,
+        'effective_scheduler': (
+            'source_aware_verify_scalar_bound'
+            if args.query_surface == 'wrapper'
+            else args.scheduler
+        ),
         'initial_multiplier': args.initial_multiplier,
         'max_multiplier': args.max_multiplier,
         'growth': args.growth,
