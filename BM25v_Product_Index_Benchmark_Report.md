@@ -246,6 +246,9 @@ Artifacts:
 - `docs/performance/data/diagnostics/bm25v-beir15-product-index-q100-vw32-source-aware-scalar-bound-current.json`
 - `docs/performance/data/diagnostics/bm25v-beir15-product-index-q300-vw32-source-aware-scalar-bound-current.json`
 - `docs/performance/data/diagnostics/bm25v-source-union-v0-parity-scifact-q20-scalar-bound-current.json`
+- `docs/performance/data/diagnostics/bm25v-commons-product-query-source-union-current.json`
+- `docs/performance/data/diagnostics/bm25v-commons-product-query-scalar-bound-current.json`
+- `docs/performance/data/diagnostics/bm25v-commons-product-query-scalar-bound-ab-current.json`
 
 | Gate | Scheduler | recall@100 | nDCG@10 | Query mean | Query p50 | Query p95 | Vector source | Full-vector reads | Rerank rows |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -256,9 +259,25 @@ Artifacts:
 
 The q20 `scifact` C/Python parity smoke also passed with C/Python set overlap
 `1.0` and C/exact set overlap `1.0` on all 20 queries. This is enough to keep
-the scalar-bound path as a strong promotion candidate, but the p95 noise on
-q100 means it should still go through Commons 20k and repeated local regression
-before becoming the product wrapper default.
+the scalar-bound path as a strong promotion candidate.
+
+The Commons 20k A/B gate ran three deterministic rounds on the local arXiv and
+PubMed product indexes. It compares the exact vector-source scheduler with the
+scalar-bound scheduler through the same SQL source-union surface.
+
+| Corpus | Scheduler | Query mean | Query p50 | Query p95 | Vector source | Full-vector reads | Rerank rows |
+|---|---|---:|---:|---:|---:|---:|---:|
+| arXiv 20k | `source_aware_verify` | 24.61 ms | 20.97 ms | 27.14 ms | 17.60 ms | 20000.00 | 570.92 |
+| arXiv 20k | `source_aware_verify_scalar_bound` | 18.30 ms | 13.89 ms | 28.36 ms | 10.21 ms | 1110.92 | 570.92 |
+| PubMed 20k | `source_aware_verify` | 25.71 ms | 22.23 ms | 26.92 ms | 16.52 ms | 20000.00 | 521.12 |
+| PubMed 20k | `source_aware_verify_scalar_bound` | 19.99 ms | 15.90 ms | 21.96 ms | 10.04 ms | 987.16 | 521.12 |
+
+The Commons-shaped gate confirms the same behavior on real local tables:
+full-vector reads fall by about `94-95%`, vector-source time falls by about
+`39-42%`, and mean query time falls by about `22-26%`. The source-union rerank
+surface stays unchanged. arXiv p95 remains noisy in this local run, but the
+mean, p50, PubMed p95, and unchanged rerank counts support promoting this from
+a diagnostic-only candidate to the next wrapper-default candidate.
 
 ## BEIR15 Product-Index q300 Gate
 

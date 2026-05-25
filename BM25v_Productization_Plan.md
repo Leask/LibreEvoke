@@ -399,8 +399,8 @@ Tasks:
    optimizer must reduce source-order cost without widening the compact
    `source_aware_verify` rerank set.
 7. Promote the scalar byte bound prefix to the next product-default candidate:
-   the C diagnostic path exists and must now pass Commons 20k plus repeated
-   local regression before the wrapper default changes.
+   the C diagnostic path now preserves q100/q300 quality, passes the Commons
+   20k A/B gate, and has a clean BM25 main 10-run regression artifact.
 
 Acceptance:
 
@@ -570,8 +570,11 @@ Product-index benchmark checkpoint:
   coverage failures across `3742` queries and reduces required exact
   full-vector payload reads from almost the full 5k window to about `601` rows.
 - The C scalar-bound scheduler preserves q100/q300 product quality and rerank
-  counts while reducing q300 vector source time by about `29%`. It remains a
-  diagnostic scheduler until Commons 20k and repeated regression pass.
+  counts while reducing q300 vector source time by about `29%`.
+- The same scheduler passes the local Commons 20k A/B gate: full-vector reads
+  fall by about `94-95%`, vector-source time falls by about `39-42%`, mean
+  query time falls by about `22-26%`, and rerank counts remain unchanged.
+  It is now ready for wrapper-default promotion as the next controlled step.
 
 Status: pre-API readiness gate is validated locally. See
 `BM25v_Productization_Readiness.md` for the combined q100/q300

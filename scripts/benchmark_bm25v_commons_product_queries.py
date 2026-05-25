@@ -35,6 +35,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--corpora', default=DEFAULT_CORPORA)
     parser.add_argument('--query-limit', type=int, default=50)
     parser.add_argument('--top-k', type=int, default=100)
+    parser.add_argument(
+        '--query-surface',
+        choices=('wrapper', 'source-union'),
+        default='wrapper',
+    )
+    parser.add_argument('--scheduler', default='source_aware_verify')
+    parser.add_argument('--initial-multiplier', type=float, default=1.0)
+    parser.add_argument('--max-multiplier', type=float, default=64.0)
+    parser.add_argument('--growth', type=float, default=2.0)
+    parser.add_argument('--bm25-pivot', type=float, default=8.0)
     parser.add_argument('--bm25-weight', type=float, default=1.0)
     parser.add_argument('--vector-weight', type=float, default=32.0)
     parser.add_argument('--title-weight', type=float, default=1.5)
@@ -111,30 +121,68 @@ def run_query(
         raise ValueError(f'no query terms for {row["source_id"]}')
     started = time.perf_counter()
     with conn.cursor(row_factory=dict_row) as cur:
-        cur.execute(
-            """
-            SELECT psql_bm25s_bm25v_explain(
-                %s::regclass,
-                %s::real[],
-                %s::text[],
-                ARRAY['title', 'abstract']::text[],
-                %s::real[],
-                %s::real,
-                %s::real,
-                %s::integer
-            ) AS explain
-            """,
-            (
-                index_name,
-                row['embedding'],
-                terms,
-                [args.title_weight, args.abstract_weight],
-                args.bm25_weight,
-                args.vector_weight,
-                args.top_k,
-            ),
-        )
-        explain = dict(cur.fetchone()['explain'])
+        if args.query_surface == 'wrapper':
+            cur.execute(
+                """
+                SELECT psql_bm25s_bm25v_explain(
+                    %s::regclass,
+                    %s::real[],
+                    %s::text[],
+                    ARRAY['title', 'abstract']::text[],
+                    %s::real[],
+                    %s::real,
+                    %s::real,
+                    %s::integer
+                ) AS explain
+                """,
+                (
+                    index_name,
+                    row['embedding'],
+                    terms,
+                    [args.title_weight, args.abstract_weight],
+                    args.bm25_weight,
+                    args.vector_weight,
+                    args.top_k,
+                ),
+            )
+            explain = dict(cur.fetchone()['explain'])
+        else:
+            cur.execute(
+                """
+                SELECT *
+                FROM psql_bm25s_bm25v_index_query_source_union_explain(
+                    %s::regclass,
+                    %s::real[],
+                    %s::text[],
+                    ARRAY['title', 'abstract']::text[],
+                    %s::real[],
+                    %s::real,
+                    %s::real,
+                    %s::real,
+                    %s::integer,
+                    %s::real,
+                    %s::real,
+                    %s::real,
+                    %s::text,
+                    0::int8
+                )
+                """,
+                (
+                    index_name,
+                    row['embedding'],
+                    terms,
+                    [args.title_weight, args.abstract_weight],
+                    args.bm25_weight,
+                    args.vector_weight,
+                    args.bm25_pivot,
+                    args.top_k,
+                    args.initial_multiplier,
+                    args.max_multiplier,
+                    args.growth,
+                    args.scheduler,
+                ),
+            )
+            explain = dict(cur.fetchone())
     elapsed_ms = (time.perf_counter() - started) * 1000.0
     return {
         'source_id': row['source_id'],
@@ -208,6 +256,12 @@ def main() -> int:
         'schema': args.schema,
         'query_limit': args.query_limit,
         'top_k': args.top_k,
+        'query_surface': args.query_surface,
+        'scheduler': args.scheduler,
+        'initial_multiplier': args.initial_multiplier,
+        'max_multiplier': args.max_multiplier,
+        'growth': args.growth,
+        'bm25_pivot': args.bm25_pivot,
         'bm25_weight': args.bm25_weight,
         'vector_weight': args.vector_weight,
         'title_weight': args.title_weight,

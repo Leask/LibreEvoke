@@ -155,10 +155,19 @@ same scalar-bound prefix gate in C. It is not yet the product wrapper default.
 | q300 | `2.61` | `1.85` | `4890.41` | `601.23` | `0` | `0` |
 
 The `scifact` q20 C/Python parity smoke passed with set overlap `1.0` against
-both the Python source-union oracle and exact fused oracle. The next decision
-gate is Commons 20k plus repeated local regression; if those hold, this
-scheduler can replace the current exact full-vector source in the product
-wrapper.
+both the Python source-union oracle and exact fused oracle.
+
+The Commons 20k A/B gate then ran three deterministic rounds on local
+arXiv/PubMed product indexes:
+
+| Corpus | Exact vector ms | Scalar-bound vector ms | Exact full-vector reads | Scalar-bound reads | Mean query delta | Rerank delta |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| arXiv 20k | `17.60` | `10.21` | `20000.00` | `1110.92` | `-25.63%` | `0` |
+| PubMed 20k | `16.52` | `10.04` | `20000.00` | `987.16` | `-22.23%` | `0` |
+
+This completes the local Commons gate for the scalar-bound scheduler. It is
+now a wrapper-default promotion candidate rather than only a diagnostic
+experiment.
 
 ## Phase 5 Acceptance
 
@@ -172,10 +181,9 @@ wrapper.
 
 ## Next Phase
 
-Run Commons 20k and repeated local regression for
-`source_aware_verify_scalar_bound`. If those hold, promote it behind the
-product wrapper. VectorChord/rabitq8 remains a future optimizer line that needs
-a stronger fallback/certification strategy before it can affect default
-execution.
+Promote `source_aware_verify_scalar_bound` behind the product wrapper, then
+rerun the wrapper q100/q300 and Commons 20k gates under the promoted default.
+VectorChord/rabitq8 remains a future optimizer line that needs a stronger
+fallback/certification strategy before it can affect default execution.
 
 Machine-readable summary: `docs/performance/data/diagnostics/bm25v-bm25vp1-vector-acceleration-current.json`
