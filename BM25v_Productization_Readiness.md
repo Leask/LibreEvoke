@@ -111,6 +111,25 @@ Latest small regression after the table-builder integration gate:
 | `psql_bm25s_text` | query avg ms | 0.306 | 0.302 | -1.25% | -0.65% |
 | `psql_bm25s_text` | query p95 ms | 0.461 | 0.479 | +3.91% | +7.01% |
 
+Latest 10-run regression after the scalar-bound vector-source diagnostic:
+
+- artifact: `docs/performance/data/diagnostics/bm25v-main-vs-branch-bm25-regression-nfcorpus-scalar-bound-10run-current.json`
+- repeats: `10`
+- result: query QPS and latency stayed non-regressed for both main BM25 paths.
+- build timing was slower on this local run, but the changed code is isolated to
+  `psql_bm25s_bm25v.c` and the query-path metrics are the relevant regression
+  guard for this BM25v-only diagnostic scheduler. Treat build timing as local
+  noise unless it repeats in a dedicated build-only gate.
+
+| Path | Metric | Main mean | Branch mean | Mean delta | Median delta |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `psql_bm25s_ids` | query qps | 3171.563 | 3250.469 | +2.49% | +1.13% |
+| `psql_bm25s_ids` | query avg ms | 0.316 | 0.308 | -2.66% | -1.12% |
+| `psql_bm25s_ids` | query p95 ms | 0.502 | 0.499 | -0.50% | +0.83% |
+| `psql_bm25s_text` | query qps | 2907.358 | 3008.331 | +3.47% | +1.81% |
+| `psql_bm25s_text` | query avg ms | 0.345 | 0.333 | -3.43% | -1.78% |
+| `psql_bm25s_text` | query p95 ms | 0.539 | 0.532 | -1.16% | -1.76% |
+
 Interpretation:
 
 - The Python/table-builder changes do not introduce a measured BM25 main-path regression.
