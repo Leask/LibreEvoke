@@ -127,6 +127,18 @@ and `query_active_k=80`: BM25+SAE reaches Recall@100 `0.3349`, MRR@20
 postings from `1.981M/query` to `1.536M/query` and sparse elapsed from about
 `1.125s/query` to `0.735s/query`. A global DF stoplist is not promoted because
 even a `5%` DF cap collapses sample recall and ranking quality.
+M140 then preserves M130 as a milestone and runs a small hybrid-complement
+probe over the currently completed official BEIR full-corpus artifacts. The
+probe is not a promoted model result: it trains only a runtime-safe linear
+scorer over existing BM25/SAE rankings. It does show useful direction. On the
+completed strict-heldout datasets (`arguana`, `nfcorpus`, `scidocs`,
+`scifact`), the BM25+SAE oracle candidate pool reaches Recall@100 `0.6948`,
+roughly matching dense `0.6931`, while the learned scorer only improves
+Recall@100 over fixed BM25+SAE (`0.6670` vs `0.6615`) and slightly regresses
+NDCG/MAP. The active M140 interpretation is therefore: candidate coverage has
+headroom, but ranking/calibration inside the BM25+SAE union is the blocker.
+The next useful experiment is differentiable/listwise hybrid ranking, not
+another scalar fusion sweep.
 
 Allowed now:
 

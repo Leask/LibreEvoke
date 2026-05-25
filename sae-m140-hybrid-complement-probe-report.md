@@ -1,0 +1,132 @@
+# SAE M140 Hybrid Complement Probe Report
+
+Date: 2026-05-25
+
+## Status
+
+M140 is a small quick probe after the M130 milestone, not a promoted training
+line. M130 remains preserved at commit `6e7a795` with tag
+`m130-official-beir-milestone-20260525`.
+
+The goal was to test whether a more integrated BM25+SAE scoring route has
+signal before starting another expensive training branch. This probe does not
+train atoms. It uses existing official full-corpus ranking JSONL artifacts and
+learns only a runtime-safe linear scorer over BM25 and SAE evidence features.
+
+Artifacts:
+
+```text
+scripts/research_sae_m140_hybrid_complement_probe.py
+results/sae/m140-hybrid-complement-probe/strict-heldout-v1
+results/sae/m140-hybrid-complement-probe/all-test-v1
+```
+
+The `results/` tree is intentionally not tracked by git; the summarized
+numbers below are the tracked milestone record.
+
+## Method
+
+The probe builds one candidate pool per query from existing full-corpus
+rankings:
+
+- BM25 top results;
+- SAE top results;
+- fixed BM25+SAE score-fusion results;
+- dense and BM25+dense rows as controls only.
+
+It then trains a leave-one-dataset-out linear model with features that are safe
+at runtime:
+
+- normalized BM25 score;
+- normalized SAE score;
+- normalized fixed BM25+SAE fusion score;
+- reciprocal ranks for BM25, SAE, and fixed fusion;
+- BM25/SAE interaction and disagreement features;
+- source indicators for BM25-only, SAE-only, and shared candidates.
+
+The model is intentionally weak. The useful output is diagnostic:
+
+- if the BM25+SAE candidate-pool oracle approaches dense, coverage is not the
+  immediate blocker;
+- if the learned scorer still cannot beat fixed fusion, the next work should be
+  listwise/differentiable ranking and calibration, not another scalar fusion
+  sweep.
+
+## Strict-Heldout Result
+
+Completed datasets at this probe point:
+
+```text
+arguana, nfcorpus, scidocs, scifact
+```
+
+| Source | R@20 | R@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BM25 | 0.5017 | 0.5980 | 0.4068 | 0.3569 | 0.2683 |
+| SAE | 0.5129 | 0.6304 | 0.3851 | 0.3461 | 0.2606 |
+| BM25+SAE fixed fusion | 0.5602 | 0.6615 | 0.4578 | 0.4051 | 0.3075 |
+| M140 learned scorer | 0.5629 | 0.6670 | 0.4523 | 0.4022 | 0.3043 |
+| Dense | 0.5936 | 0.6931 | 0.4778 | 0.4266 | 0.3226 |
+| BM25+dense fusion | 0.5924 | 0.6856 | 0.4790 | 0.4269 | 0.3221 |
+| BM25+SAE oracle pool | 0.6915 | 0.6948 | 0.9337 | 0.8002 | 0.6948 |
+
+Interpretation:
+
+- The learned scorer improves Recall@100 over fixed BM25+SAE by `+0.0055`.
+- It regresses top-rank quality versus fixed BM25+SAE:
+  NDCG@10 `-0.0029`, MAP@100 `-0.0032`.
+- The BM25+SAE candidate-pool oracle reaches Recall@100 `0.6948`, slightly
+  above dense `0.6931` and BM25+dense fusion `0.6856` on these completed
+  datasets.
+
+This means the completed strict-heldout surface does not primarily lack
+candidate coverage. The blocker is ranking/calibration inside the union.
+
+## All-Test Result
+
+Completed datasets at this probe point:
+
+```text
+arguana, nfcorpus, scidocs, scifact
+```
+
+| Source | R@20 | R@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BM25 | 0.5100 | 0.6042 | 0.4143 | 0.3652 | 0.2749 |
+| SAE | 0.5427 | 0.6490 | 0.4455 | 0.3920 | 0.3044 |
+| BM25+SAE fixed fusion | 0.5821 | 0.6762 | 0.4982 | 0.4364 | 0.3348 |
+| M140 learned scorer | 0.5838 | 0.6805 | 0.4938 | 0.4326 | 0.3303 |
+| Dense | 0.5941 | 0.6955 | 0.4867 | 0.4327 | 0.3276 |
+| BM25+dense fusion | 0.5970 | 0.6902 | 0.4895 | 0.4353 | 0.3295 |
+| BM25+SAE oracle pool | 0.7042 | 0.7070 | 0.9443 | 0.8151 | 0.7070 |
+
+Interpretation:
+
+- Fixed BM25+SAE already beats BM25+dense on MRR@20, NDCG@10, and MAP@100 in
+  this partial all-test surface, but remains behind on Recall@100.
+- M140 learned scoring improves Recall@100 by `+0.0042` over fixed BM25+SAE,
+  but again loses NDCG/MAP.
+- The oracle pool is far above dense/fusion ranking metrics, so the candidate
+  surface contains useful positives that the scorer cannot order correctly.
+
+## Decision
+
+M140 has enough signal to continue, but not as a linear scorer. The useful next
+route is a differentiable hybrid training objective that learns BM25 and SAE
+complementarity together:
+
+1. keep the M130 official full-corpus queue running to finish the complete BEIR
+   table before making a broad claim;
+2. use the BM25+SAE oracle gap as the training target: reduce the gap between
+   actual fixed/learned ranking and oracle pool ranking;
+3. train a listwise or pairwise scorer against qrels and teacher neighborhoods,
+   not pointwise relevance over a small union;
+4. make BM25 suppression and SAE over-promotion explicit loss terms;
+5. only after the scorer improves NDCG/MAP should atom allocation be retrained
+   so semantic atoms are optimized for BM25 complementarity rather than dense
+   imitation alone.
+
+The negative conclusion is also clear: another scalar fusion or global
+weight-sweep is unlikely to solve the current gap. The candidate union already
+has enough headroom; the training objective needs to learn ordering inside that
+union.
