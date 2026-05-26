@@ -319,6 +319,11 @@ Current implementation status:
   scalar-global prefix bound with per-row RQ-affine byte codes and writes
   q100/q300 artifacts such as
   `docs/performance/data/diagnostics/bm25v-rq-vector-source-q300-current.json`;
+- The product-shaped source-union builder now emits the corresponding
+  generation-owned `BM25VP2` section, and
+  `source_aware_verify_rq_affine` is the C diagnostic/default wrapper
+  scheduler. The full q100/q300 parity matrix should be rerun after vector
+  source changes; small C/Python smoke is sufficient while iterating locally;
 - `scripts/test_bm25v_lexical_row_diag.py` is the C reader parity smoke for
   `BM25VR2`. It compiles `scripts/bm25v_lexical_row_diag.c`, runs it against
   segment-owned lexical metadata, and asserts that C BM25 candidate rows,

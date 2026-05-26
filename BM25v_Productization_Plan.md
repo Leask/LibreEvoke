@@ -215,7 +215,7 @@ Current implementation:
 - `psql_bm25s_bm25v_query(...)` wraps Source-Union V0 with fixed safe defaults:
   `bm25_pivot = 8.0`, `initial_multiplier = 1.0`,
   `max_multiplier = 64.0`, `growth = 2.0`, and
-  `scheduler = 'source_aware_verify_scalar_bound'`.
+  `scheduler = 'source_aware_verify_rq_affine'`.
 - `psql_bm25s_bm25v_explain(...)` returns the same fixed-default telemetry as
   JSONB without exposing scheduler knobs.
 - The V0 wrapper returns `doc_id`, nullable `ctid`, `rank`, `score`,
@@ -250,11 +250,11 @@ Goal: reduce internal candidate materialization while preserving fallback.
 
 Original research labels were `source_union_top256` and `source_union_top512`.
 The implemented V0 default now uses the stricter
-`source_aware_verify_scalar_bound` path behind
+`source_aware_verify_rq_affine` path behind
 `psql_bm25s_bm25v_query(...)`: it starts compact, verifies coverage, uses
-certified scalar byte bounds to avoid most full-vector payload reads, and
-widen/fallback remains internal. This keeps exact top-k parity without exposing
-source-window knobs.
+generation-owned `BM25VP2` RQ-affine byte codes to avoid most full-vector
+payload reads, and keeps scalar-bound fallback internal for older generations.
+This keeps exact top-k parity without exposing source-window knobs.
 
 Tasks:
 
@@ -371,10 +371,14 @@ Current state:
   Snowflake q300 product gate it preserves exact vector prefix coverage with
   `0` failures across `3742` queries, while reducing exact full-vector
   candidates from about `4890` rows to about `601` rows.
-- The C diagnostic scheduler `source_aware_verify_scalar_bound` now implements
-  this gate. On q300 it keeps recall, nDCG, MAP, precision, vector source
+- The C diagnostic scheduler `source_aware_verify_scalar_bound` implements
+  the scalar gate. On q300 it keeps recall, nDCG, MAP, precision, vector source
   prefix size, and exact rerank rows unchanged, while reducing vector source
   time from `2.61 ms` to `1.85 ms`.
+- The C diagnostic scheduler `source_aware_verify_rq_affine` now layers the
+  BM25v-owned `BM25VP2` RQ-affine vector source on top of that exact-fallback
+  contract. Local C/Python smoke passed with set overlap `1.0`; q100/q300
+  wrapper parity remains the next matrix gate.
 - A full-vector bulk-read experiment is also rejected. Query-local
   materialization of the whole `BM25VV1` vector payload improves the measured
   vector scoring loop, but worsens total query latency because the payload read
@@ -405,9 +409,12 @@ Tasks:
 6. Keep `source_aware_verify_pq` as an A/B diagnostic only. The next BM25VP1
    optimizer must reduce source-order cost without widening the compact
    `source_aware_verify` rerank set.
-7. Promote the scalar byte bound prefix to the next product-default candidate:
-   the C diagnostic path now preserves q100/q300 quality, passes the Commons
-   20k A/B gate, and has a clean BM25 main 10-run regression artifact.
+7. Promote the certified vector bound path behind the product default. The
+   scalar byte bound path preserved q100/q300 quality, passed the Commons 20k
+   A/B gate, and has a clean BM25 main 10-run regression artifact. The current
+   default scheduler is the BM25VP2 RQ-affine variant, which keeps the same
+   exact-fallback contract and has passed local C/Python smoke; full q100/q300
+   wrapper validation is still the next matrix gate.
 
 Acceptance:
 
@@ -596,13 +603,13 @@ user-table smoke evidence.
 
 Active performance planning:
 
-- `BM25VP1` vector source is still the largest performance lever. The promoted
-  scalar-bound wrapper reduced q300 full-vector reads from almost the full
+- The vector source is still the largest performance lever. `BM25VP1`
+  scalar-bound reduced q300 full-vector reads from almost the full
   `4890 / 5000` window to about `596`, with q300 wrapper query mean around
-  `9.35 ms`. The next vector work must remain exact-fallback/certified:
-  approximate ANN, RabitQ, or VectorChord-style roots can be optimizer
-  candidates, but must not become final scoring truth or silently widen the
-  rerank surface.
+  `9.35 ms`. `BM25VP2` RQ-affine is the current BM25v-owned refinement of that
+  path and stays exact-fallback/certified: approximate ANN, RabitQ, or
+  VectorChord-style roots can be optimizer candidates, but must not become
+  final scoring truth or silently widen the rerank surface.
 - `BM25VR2` lexical pruning remains worth one bounded pass, but it is not the
   current primary bottleneck. q300 BM25 source time is about `0.13 ms`, while
   the source still touches about `77%` of the 5k window and decodes many
@@ -649,9 +656,10 @@ Stop and reassess if any of these happen:
 
 - Source-Union wrapper cannot maintain q100/q300 parity.
 - BM25 main regression shows a repeatable slowdown.
-- `BM25VP1` acceleration requires approximate scoring truth.
-- VectorChord/RabitQ optimization cannot recover exact Source-Union output
-  through fallback.
+- Certified vector acceleration requires approximate scoring truth.
+- External VectorChord/RabitQ optimization cannot recover exact Source-Union
+  output through fallback. The BM25v-owned `BM25VP2` path is exempt from this
+  stop condition only while it preserves exact fallback and q100/q300 parity.
 - `BM25VR2` pruning changes exact BM25 semantics.
 - Storage cleanup can remove a generation visible to a running scan.
 
@@ -664,15 +672,16 @@ The final bounded performance pass is recorded in
 
 Result:
 
-- `BM25VP1` 256-level scalar-bound remains the best current exact-fallback
-  vector optimizer. q300 keeps exact coverage with about `601.22` full-vector
+- `BM25VP1` 256-level scalar-bound remains the certified fallback vector
+  optimizer. q300 keeps exact coverage with about `601.22` full-vector
   candidates in the standalone prefix gate; 128-level scalar increases this to
   about `843.98`.
 - The later RQ-affine pass is recorded in
   [BM25v RQ Vector Source Report](BM25v_RQ_Vector_Source_Report.md). It keeps
   q100/q300 prefix coverage at `0` failures and reduces q300 full-vector
-  candidates from `601.18` to `572.71` in Python diagnostics. This makes
-  `BM25VP2` RQ-affine a bounded C diagnostic target, not yet the default.
+  candidates from `601.18` to `572.71` in Python diagnostics. `BM25VP2`
+  RQ-affine is now integrated into the C diagnostic/default wrapper path, with
+  full q100/q300 wrapper parity still pending after the local smoke.
 - `BM25VR2` block metadata is safe, but current diagnostic pruning is still
   after decode/materialization. It is a later C integration target, not a
   blocker for product/API work.

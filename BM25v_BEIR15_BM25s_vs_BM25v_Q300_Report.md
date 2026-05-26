@@ -2,6 +2,11 @@
 
 Generated at: `2026-05-26T00:19:54+00:00`
 
+Update note: this report captures the pre-BM25VP2 scalar-bound wrapper matrix.
+The current product-shaped wrapper default has moved to
+`source_aware_verify_rq_affine`; rerun the q300 matrix before using this report
+as the latest vector-source latency comparison.
+
 ## Scope
 
 This is the strict same-window comparison that is available now:
@@ -63,4 +68,5 @@ BM25v wrapper runtime telemetry, macro-averaged across datasets:
 
 - This is the qrels-aware 5k PostgreSQL window, not the older full-corpus main matrix.
 - `msmarco`, `trec-covid`, and `webis-touche2020` have fewer than 300 qrels-aware queries available in the current local store.
-- BM25v metrics come from the current product wrapper default `source_aware_verify_scalar_bound`.
+- BM25v metrics in this historical artifact come from the previous product
+  wrapper default `source_aware_verify_scalar_bound`.

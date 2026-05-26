@@ -32,7 +32,10 @@ good but its row materialization is not yet competitive with Source-Union V0.
 A BM25v index is a normal PostgreSQL index relation using the experimental
 `bm25v` access method. A published generation owns:
 
-- `BM25VP1`: vector candidate order and vector score input.
+- `BM25VP2`: RQ-affine vector candidate order metadata used by the current
+  default Source-Union V0 scheduler.
+- `BM25VP1`: scalar-bound/PQ vector candidate metadata retained as certified
+  fallback for older generations and diagnostics.
 - `BM25VR2`: query-independent lexical row scoring data.
 - `BM25RW1`: lexical row block-upper metadata.
 - `BM25VV1`: full-vector exact rerank payload.
@@ -232,13 +235,14 @@ The function returns:
 | `generation_id` | Immutable generation used by the scan. |
 
 The wrapper fixes the internal scheduler to the current Source-Union V0
-`source_aware_verify_scalar_bound` default. It keeps the same exact rerank
-surface as `source_aware_verify`, but uses certified scalar byte bounds to
-avoid most full-vector payload reads before vector-source ordering. Use BM25
-and vector weights to control the fused ranking; do not rely on diagnostic
-scheduler constants. The current BEIR15 product-index calibration uses BM25
-weight `1.0`, vector weight `32.0`, title field weight `1.5`, body field weight
-`1.0`, and BM25 pivot `8.0`.
+`source_aware_verify_rq_affine` default. It keeps the same exact rerank surface
+as `source_aware_verify`, but uses generation-owned `BM25VP2` RQ-affine vector
+codes to reduce full-vector payload reads before vector-source ordering. If a
+generation does not contain `BM25VP2`, the diagnostic path falls back to the
+certified scalar-bound vector source. Use BM25 and vector weights to control
+the fused ranking; do not rely on diagnostic scheduler constants. The current
+BEIR15 product-index calibration uses BM25 weight `1.0`, vector weight `32.0`,
+title field weight `1.5`, body field weight `1.0`, and BM25 pivot `8.0`.
 
 ## Explain
 

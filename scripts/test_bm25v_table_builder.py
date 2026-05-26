@@ -273,6 +273,7 @@ def assert_summary(summary: dict[str, Any], doc_count: int) -> None:
         'BM25RW1',
         'BM25VI1',
         'BM25VP1',
+        'BM25VP2',
         'BM25VR2',
         'BM25VV1',
     }

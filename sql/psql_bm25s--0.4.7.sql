@@ -981,7 +981,7 @@ AS $$
         1.0,
         64.0,
         2.0,
-        'source_aware_verify_scalar_bound',
+        'source_aware_verify_rq_affine',
         0
     )
 $$;
@@ -1014,7 +1014,7 @@ AS $$
         1.0,
         64.0,
         2.0,
-        'source_aware_verify_scalar_bound',
+        'source_aware_verify_rq_affine',
         0
     ) AS explain_row
 $$;

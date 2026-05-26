@@ -391,6 +391,7 @@ def product_builder_args(args: argparse.Namespace) -> argparse.Namespace:
         index_source_union_pq_centroids=args.pq_centroids,
         index_source_union_pq_iterations=args.pq_iterations,
         index_source_union_full_vector_rerank=True,
+        index_source_union_rq_affine=True,
         index_source_union_active_gather_only=False,
         index_source_union_compact_proof_prefix_multiplier=0.0,
         seed=args.seed,

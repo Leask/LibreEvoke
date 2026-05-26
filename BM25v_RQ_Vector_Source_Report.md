@@ -113,9 +113,10 @@ The observed gain is modest:
 This is not a new ANN truth path. It is a better certified exact-fallback
 vector-source bound.
 
-## Next Engineering Step
+## C Diagnostic Integration
 
-Add a C diagnostic section, tentatively `BM25VP2`, with this layout:
+The useful RQ-affine shape has been integrated as the generation-owned
+`BM25VP2` vector section:
 
 | Field | Purpose |
 | --- | --- |
@@ -124,19 +125,33 @@ Add a C diagnostic section, tentatively `BM25VP2`, with this layout:
 | `float4 row_scale` | Per-row affine scale. |
 | `float4 error_norm` | Certified L2 reconstruction error. |
 
-Then add a diagnostic scheduler:
+The source-union diagnostic scheduler is:
 
 ```text
 source_aware_verify_rq_affine
 ```
 
-Promotion gate:
+It is now the default product-shaped wrapper scheduler. It remains an
+exact-fallback path: BM25VP2 changes vector-source ordering and reduces
+full-vector reads, while final ranking still uses exact fused rerank over the
+generation-owned score source.
+
+Current implementation checkpoint:
+
+- Python segment builder emits `BM25VP2` when source-union diagnostics are
+  enabled.
+- The table builder emits `BM25VP2` for product-shaped BM25v generations.
+- C segment parsing validates the `BM25VP2` layout and canonical byte ranges.
+- C source-union accepts `source_aware_verify_rq_affine`.
+- SQL wrappers use `source_aware_verify_rq_affine` by default.
+- Local C/Python smoke passed on `scifact --docs-limit 500 --query-limit 3`
+  with set overlap `1.0` against both Python source-union and exact fused
+  oracle.
+
+Remaining promotion gate:
 
 1. q100 wrapper parity: set overlap `1.0`, failures `0`;
 2. q300 wrapper parity: set overlap `1.0`, failures `0`;
 3. vector full-vector reads lower than `source_aware_verify_scalar_bound`;
 4. union candidate and exact rerank counts unchanged;
 5. BM25 main 10-run regression after C/SQL/AM changes.
-
-Until that gate passes, the default remains
-`source_aware_verify_scalar_bound`.

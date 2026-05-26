@@ -111,7 +111,7 @@ def parse_args() -> argparse.Namespace:
         default='psql_bm25s_bm25v_su_v0',
         help='Prefix for isolated benchmark databases.',
     )
-    parser.add_argument('--scheduler', default='source_aware_verify')
+    parser.add_argument('--scheduler', default='source_aware_verify_rq_affine')
     parser.add_argument(
         '--sql-surface',
         choices=('diagnostic', 'public-wrapper'),
@@ -144,6 +144,11 @@ def parse_args() -> argparse.Namespace:
             'Do not attach BM25VV1 full vectors. Default keeps final C scoring '
             'aligned with the exact fused oracle.'
         ),
+    )
+    parser.add_argument(
+        '--no-rq-affine',
+        action='store_true',
+        help='Do not attach BM25VP2 RQ-affine vector-source metadata.',
     )
     parser.add_argument(
         '--keep-work-root',
@@ -675,6 +680,8 @@ def run_c_source_union(
     ]
     if not args.no_full_vector_rerank:
         command.append('--index-source-union-full-vector-rerank')
+    if not args.no_rq_affine:
+        command.append('--index-source-union-rq-affine')
     if args.sql_surface == 'public-wrapper':
         command.append('--index-source-union-public-wrapper')
     try:
@@ -1014,6 +1021,7 @@ def run_parameters(args: argparse.Namespace) -> dict[str, Any]:
         'shard_selector_config': args.shard_selector_config,
         'shard_hivf_config': args.shard_hivf_config,
         'full_vector_rerank': not args.no_full_vector_rerank,
+        'rq_affine': not args.no_rq_affine,
     }
 
 
@@ -1038,6 +1046,7 @@ def resumable_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
             'shard_selector_config',
             'shard_hivf_config',
             'full_vector_rerank',
+            'rq_affine',
         )
     }
 

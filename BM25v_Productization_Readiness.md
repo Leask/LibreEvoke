@@ -9,8 +9,8 @@ BM25v Source-Union V0 is ready for the next engineering step: the experimental p
 The current gate says:
 
 - Source-Union V0 base-generation batch parity is stable on q100 and q300.
-- The C path uses one PostgreSQL-owned generation per dataset and generation-owned `BM25VP1`, `BM25VR2`, and `BM25RW1` metadata.
-- VectorChord/rabitq8 was rechecked as an optional vector optimizer. It remains diagnostic-only because the 15-dataset q100 guard is not exact and does not reduce candidate materialization versus Source-Union V0.
+- The C path uses one PostgreSQL-owned generation per dataset and generation-owned `BM25VP2`, `BM25VP1`, `BM25VR2`, and `BM25RW1` metadata.
+- External VectorChord/rabitq8 remains diagnostic-only. The BM25v-owned RQ-affine variant has been integrated as `BM25VP2`, keeps exact fused rerank semantics, and is the current default wrapper vector source after local C/Python smoke.
 - Immutable generation storage safety smoke passes locally.
 - Existing BM25 main paths do not show a repeatable regression against `origin/main`.
 - A small local `USING bm25v` user-table smoke passes with the current installed branch.

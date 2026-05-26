@@ -283,10 +283,12 @@ surface stays unchanged. arXiv p95 remains noisy in this local run, but the
 mean, p50, PubMed p95, and unchanged rerank counts support promoting this from
 a diagnostic-only candidate to the next wrapper-default candidate.
 
-The product-shaped wrapper now uses `source_aware_verify_scalar_bound` as its
-fixed internal scheduler. The wrapper gates preserve the calibrated
-`vector_weight=32` quality while applying the same certified full-vector read
-reduction:
+This report records the pre-BM25VP2 scalar-bound wrapper checkpoint. The
+product-shaped wrapper now uses `source_aware_verify_rq_affine` as its fixed
+internal scheduler, with scalar-bound fallback for older generations. Rerun the
+q100/q300 matrix before treating the table below as the latest vector-source
+latency comparison. The scalar-bound wrapper gates preserved the calibrated
+`vector_weight=32` quality while applying certified full-vector read reduction:
 
 | Gate | Wrapper recall@100 | nDCG@10 | Query mean | Vector source | Full-vector reads | Rerank rows |
 |---|---:|---:|---:|---:|---:|---:|
