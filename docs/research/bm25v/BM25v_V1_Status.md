@@ -94,7 +94,7 @@ Use repeat medians and exact-score counters on the local Mac. Single wall-clock
 runs are too noisy.
 
 Latest recorded regression:
-[docs/performance/reports/bm25v-v1-regression-20260506.md](docs/performance/reports/bm25v-v1-regression-20260506.md).
+[docs/performance/reports/bm25v-v1-regression-20260506.md](../../performance/reports/bm25v-v1-regression-20260506.md).
 
 SciDocs pressure guard:
 

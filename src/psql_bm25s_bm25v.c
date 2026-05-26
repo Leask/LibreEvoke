@@ -135,6 +135,11 @@ PG_FUNCTION_INFO_V1(psql_bm25s_bm25v_index_query_source_union_overlay);
 #define PSQL_BM25S_BM25V_VECTOR_RQ_AFFINE_CODE_DTYPE_UINT8 UINT32_C(1)
 #define PSQL_BM25S_BM25V_VECTOR_RQ_AFFINE_SCALAR_DTYPE_FLOAT32 UINT32_C(4)
 #define PSQL_BM25S_BM25V_VECTOR_RQ_AFFINE_METRIC_L2 UINT32_C(1)
+#define PSQL_BM25S_BM25V_VECTOR_AFFINE_QUANT_MAGIC "BM25VQ1"
+#define PSQL_BM25S_BM25V_VECTOR_AFFINE_QUANT_HEADER_BYTES UINT32_C(140)
+#define PSQL_BM25S_BM25V_VECTOR_AFFINE_QUANT_VERSION UINT32_C(1)
+#define PSQL_BM25S_BM25V_VECTOR_AFFINE_QUANT_SCALAR_DTYPE_FLOAT32 UINT32_C(4)
+#define PSQL_BM25S_BM25V_VECTOR_AFFINE_QUANT_METRIC_L2 UINT32_C(1)
 #define PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_MAGIC "BM25VU2"
 #define PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_HEADER_BYTES UINT32_C(92)
 #define PSQL_BM25S_BM25V_TAIL_VECTOR_UPPER_ROW_HEADER_BYTES UINT32_C(16)
@@ -771,6 +776,10 @@ typedef struct psql_bm25s_bm25v_score_source
     uint64_t vector_rq_scales_global_offset;
     uint64_t vector_rq_errors_global_offset;
     uint64_t vector_rq_codes_global_offset;
+    uint64_t vector_affine_quant_mins_global_offset;
+    uint64_t vector_affine_quant_scales_global_offset;
+    uint64_t vector_affine_quant_errors_global_offset;
+    uint64_t vector_affine_quant_codes_global_offset;
     uint64_t full_vector_global_offset;
     uint64_t full_vector_bytes;
     uint64_t full_vector_bytes_per_record;
@@ -784,6 +793,8 @@ typedef struct psql_bm25s_bm25v_score_source
     uint32_t dimensions;
     uint32_t code_bytes_per_record;
     uint32_t vector_rq_code_bytes_per_record;
+    uint32_t vector_affine_quant_code_bits;
+    uint32_t vector_affine_quant_code_bytes_per_record;
     uint32_t tail_vector_upper_row_record_bytes;
     uint32_t tail_vector_upper_gather_map_slot_bytes;
     uint32_t tail_vector_upper_gather_row_record_bytes;
@@ -791,6 +802,7 @@ typedef struct psql_bm25s_bm25v_score_source
     uint32_t tail_vector_upper_compact_proof_row_record_bytes;
     bool has_full_vectors;
     bool has_vector_rq_affine;
+    bool has_vector_affine_quant;
     bool has_tail_vector_upper;
     bool has_tail_vector_upper_gather;
     bool has_tail_vector_upper_active_gather;
@@ -6462,6 +6474,79 @@ psql_bm25s_bm25v_l2_rq_affine_code(
     return sqrtf(sum);
 }
 
+static uint32_t
+psql_bm25s_bm25v_affine_quant_code_bytes_per_record(
+    uint32_t dimensions,
+    uint32_t code_bits
+)
+{
+    uint64_t bits;
+    uint64_t bytes;
+
+    if (dimensions == 0 || (code_bits != 4 && code_bits != 8))
+    {
+        ereport(ERROR, (errmsg("invalid BM25v affine quant code shape")));
+    }
+    if (!psql_bm25s_bm25v_mul_u64(dimensions, code_bits, &bits) ||
+        !psql_bm25s_bm25v_add_u64(bits, UINT64_C(7), &bits))
+    {
+        ereport(ERROR, (errmsg("BM25v affine quant code shape overflows")));
+    }
+    bytes = bits / UINT64_C(8);
+    if (bytes > PG_UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("BM25v affine quant code stride overflows")));
+    }
+    return (uint32_t) bytes;
+}
+
+static inline uint8_t
+psql_bm25s_bm25v_affine_quant_code_at(
+    const uint8_t *code,
+    uint32_t code_bits,
+    size_t dimension
+)
+{
+    if (code_bits == 8)
+    {
+        return code[dimension];
+    }
+    if ((dimension & 1) == 0)
+    {
+        return code[dimension / 2] & UINT8_C(0x0F);
+    }
+    return (code[dimension / 2] >> 4) & UINT8_C(0x0F);
+}
+
+static float
+psql_bm25s_bm25v_l2_affine_quant_code(
+    const uint8_t *code,
+    uint32_t code_bits,
+    float row_min,
+    float row_scale,
+    const float *query,
+    size_t dimensions
+)
+{
+    size_t i;
+    float sum = 0.0f;
+
+    for (i = 0; i < dimensions; i++)
+    {
+        uint8_t code_value = psql_bm25s_bm25v_affine_quant_code_at(
+            code,
+            code_bits,
+            i
+        );
+        float rebuilt = row_min + ((float) code_value * row_scale);
+        float diff = rebuilt - query[i];
+
+        sum += diff * diff;
+    }
+
+    return sqrtf(sum);
+}
+
 static void
 psql_bm25s_bm25v_block_error_bounds(
     const uint8_t *metadata,
@@ -10274,6 +10359,141 @@ psql_bm25s_bm25v_score_source_try_init_vector_rq_affine(
 }
 
 static bool
+psql_bm25s_bm25v_score_source_try_init_vector_affine_quant(
+    psql_bm25s_bm25v_score_source *source,
+    Relation indexRelation,
+    const psql_bm25s_bm25v_index_directory_page *directory,
+    const psql_bm25s_bm25v_segment_view *segment
+)
+{
+    uint64_t section_global_offset;
+    uint64_t section_bytes;
+    uint64_t row_count;
+    uint64_t mins_offset;
+    uint64_t mins_bytes;
+    uint64_t scales_offset;
+    uint64_t scales_bytes;
+    uint64_t errors_offset;
+    uint64_t errors_bytes;
+    uint64_t codes_offset;
+    uint64_t codes_bytes;
+    uint64_t total_bytes;
+    uint64_t scalar_bytes;
+    uint64_t code_bytes;
+    uint32_t code_bits;
+    uint32_t code_bytes_per_record;
+    uint8_t header[PSQL_BM25S_BM25V_VECTOR_AFFINE_QUANT_HEADER_BYTES];
+
+    if (!psql_bm25s_bm25v_locate_index_shard_forest_section(
+            indexRelation,
+            directory,
+            segment,
+            PSQL_BM25S_BM25V_VECTOR_AFFINE_QUANT_MAGIC,
+            &section_global_offset,
+            &section_bytes))
+    {
+        return false;
+    }
+    if (section_bytes < PSQL_BM25S_BM25V_VECTOR_AFFINE_QUANT_HEADER_BYTES)
+    {
+        ereport(ERROR, (errmsg("BM25VQ1 affine quant section is too small")));
+    }
+    psql_bm25s_bm25v_read_index_range(
+        indexRelation,
+        directory,
+        section_global_offset,
+        PSQL_BM25S_BM25V_VECTOR_AFFINE_QUANT_HEADER_BYTES,
+        header
+    );
+    code_bits = psql_bm25s_bm25v_read_u32_le(header + 20);
+    row_count = psql_bm25s_bm25v_read_u64_le(header + 36);
+    mins_offset = psql_bm25s_bm25v_read_u64_le(header + 44);
+    mins_bytes = psql_bm25s_bm25v_read_u64_le(header + 52);
+    scales_offset = psql_bm25s_bm25v_read_u64_le(header + 60);
+    scales_bytes = psql_bm25s_bm25v_read_u64_le(header + 68);
+    errors_offset = psql_bm25s_bm25v_read_u64_le(header + 76);
+    errors_bytes = psql_bm25s_bm25v_read_u64_le(header + 84);
+    codes_offset = psql_bm25s_bm25v_read_u64_le(header + 92);
+    codes_bytes = psql_bm25s_bm25v_read_u64_le(header + 100);
+    total_bytes = psql_bm25s_bm25v_read_u64_le(header + 108);
+
+    if (memcmp(header, PSQL_BM25S_BM25V_VECTOR_AFFINE_QUANT_MAGIC, 8) != 0 ||
+        psql_bm25s_bm25v_read_u32_le(header + 8) !=
+            PSQL_BM25S_BM25V_VECTOR_AFFINE_QUANT_VERSION ||
+        psql_bm25s_bm25v_read_u32_le(header + 12) !=
+            PSQL_BM25S_BM25V_VECTOR_AFFINE_QUANT_HEADER_BYTES ||
+        psql_bm25s_bm25v_read_u32_le(header + 16) != segment->dimensions ||
+        (code_bits != 4 && code_bits != 8) ||
+        psql_bm25s_bm25v_read_u32_le(header + 24) !=
+            PSQL_BM25S_BM25V_VECTOR_AFFINE_QUANT_SCALAR_DTYPE_FLOAT32 ||
+        psql_bm25s_bm25v_read_u32_le(header + 28) !=
+            PSQL_BM25S_BM25V_VECTOR_AFFINE_QUANT_METRIC_L2 ||
+        psql_bm25s_bm25v_read_u32_le(header + 32) != 0 ||
+        row_count != segment->base_records)
+    {
+        ereport(ERROR, (errmsg("unsupported BM25VQ1 affine quant header")));
+    }
+    code_bytes_per_record =
+        psql_bm25s_bm25v_affine_quant_code_bytes_per_record(
+            segment->dimensions,
+            code_bits
+        );
+    if (!psql_bm25s_bm25v_mul_u64(
+            row_count,
+            sizeof(float),
+            &scalar_bytes) ||
+        !psql_bm25s_bm25v_mul_u64(
+            row_count,
+            code_bytes_per_record,
+            &code_bytes))
+    {
+        ereport(ERROR, (errmsg("BM25VQ1 affine quant layout overflows")));
+    }
+    if (mins_offset != PSQL_BM25S_BM25V_VECTOR_AFFINE_QUANT_HEADER_BYTES ||
+        mins_bytes != scalar_bytes ||
+        scales_offset != mins_offset + mins_bytes ||
+        scales_bytes != scalar_bytes ||
+        errors_offset != scales_offset + scales_bytes ||
+        errors_bytes != scalar_bytes ||
+        codes_offset != errors_offset + errors_bytes ||
+        codes_bytes != code_bytes ||
+        total_bytes != section_bytes ||
+        total_bytes != codes_offset + codes_bytes ||
+        !psql_bm25s_bm25v_range_valid(section_bytes, mins_offset,
+            mins_bytes) ||
+        !psql_bm25s_bm25v_range_valid(section_bytes, scales_offset,
+            scales_bytes) ||
+        !psql_bm25s_bm25v_range_valid(section_bytes, errors_offset,
+            errors_bytes) ||
+        !psql_bm25s_bm25v_range_valid(section_bytes, codes_offset,
+            codes_bytes) ||
+        !psql_bm25s_bm25v_add_u64(
+            section_global_offset,
+            mins_offset,
+            &source->vector_affine_quant_mins_global_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            section_global_offset,
+            scales_offset,
+            &source->vector_affine_quant_scales_global_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            section_global_offset,
+            errors_offset,
+            &source->vector_affine_quant_errors_global_offset) ||
+        !psql_bm25s_bm25v_add_u64(
+            section_global_offset,
+            codes_offset,
+            &source->vector_affine_quant_codes_global_offset))
+    {
+        ereport(ERROR, (errmsg("non-canonical BM25VQ1 affine quant layout")));
+    }
+    source->vector_affine_quant_code_bits = code_bits;
+    source->vector_affine_quant_code_bytes_per_record =
+        code_bytes_per_record;
+    source->has_vector_affine_quant = true;
+    return true;
+}
+
+static bool
 psql_bm25s_bm25v_score_source_try_init_full_vectors(
     psql_bm25s_bm25v_score_source *source,
     Relation indexRelation,
@@ -10834,6 +11054,12 @@ psql_bm25s_bm25v_score_source_init_vector_l2(
     source->query = query;
     if (vector_weight > 0.0f)
     {
+        (void) psql_bm25s_bm25v_score_source_try_init_vector_affine_quant(
+            source,
+            indexRelation,
+            directory,
+            segment
+        );
         (void) psql_bm25s_bm25v_score_source_try_init_vector_rq_affine(
             source,
             indexRelation,
@@ -15464,13 +15690,35 @@ psql_bm25s_bm25v_build_rq_affine_vector_source_order(
     uint8_t *scales;
     uint8_t *errors;
     float upper_gate;
+    bool use_affine_quant = source->has_vector_affine_quant;
+    uint64_t mins_global_offset = use_affine_quant ?
+        source->vector_affine_quant_mins_global_offset :
+        source->vector_rq_mins_global_offset;
+    uint64_t scales_global_offset = use_affine_quant ?
+        source->vector_affine_quant_scales_global_offset :
+        source->vector_rq_scales_global_offset;
+    uint64_t errors_global_offset = use_affine_quant ?
+        source->vector_affine_quant_errors_global_offset :
+        source->vector_rq_errors_global_offset;
+    uint64_t codes_global_offset = use_affine_quant ?
+        source->vector_affine_quant_codes_global_offset :
+        source->vector_rq_codes_global_offset;
+    uint32_t code_bytes_per_record = use_affine_quant ?
+        source->vector_affine_quant_code_bytes_per_record :
+        source->vector_rq_code_bytes_per_record;
+    uint32_t code_bits = use_affine_quant ?
+        source->vector_affine_quant_code_bits :
+        8;
+    const char *label = use_affine_quant ? "affine quant" : "RQ-affine";
 
     if (source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_VECTOR_L2 &&
         source->kind != PSQL_BM25S_BM25V_SCORE_SOURCE_LEXICAL_ROW_VECTOR)
     {
         ereport(ERROR, (errmsg("BM25v RQ-affine source requires vectors")));
     }
-    if (!source->has_vector_rq_affine || !source->has_full_vectors)
+    if ((!source->has_vector_affine_quant &&
+         !source->has_vector_rq_affine) ||
+        !source->has_full_vectors)
     {
         return psql_bm25s_bm25v_build_scalar_bound_vector_source_order(
             source,
@@ -15494,10 +15742,10 @@ psql_bm25s_bm25v_build_rq_affine_vector_source_order(
             sizeof(*order),
             &order_bytes))
     {
-        ereport(ERROR, (errmsg("BM25v RQ-affine source order overflows")));
+        ereport(ERROR, (errmsg("BM25v affine vector source order overflows")));
     }
     batch_records = PSQL_BM25S_BM25V_EXACT_VECTOR_BATCH_MAX_BYTES /
-        (source->vector_rq_code_bytes_per_record + 3 * sizeof(float));
+        (code_bytes_per_record + 3 * sizeof(float));
     if (batch_records == 0)
     {
         batch_records = 1;
@@ -15505,38 +15753,38 @@ psql_bm25s_bm25v_build_rq_affine_vector_source_order(
     batch_records = Min(batch_records, source->score_count);
     if (!psql_bm25s_bm25v_mul_u64(
             batch_records,
-            source->vector_rq_code_bytes_per_record,
+            code_bytes_per_record,
             &code_batch_bytes) ||
         !psql_bm25s_bm25v_mul_u64(
             batch_records,
             sizeof(float),
             &scalar_batch_bytes))
     {
-        ereport(ERROR, (errmsg("BM25v RQ-affine batch overflows")));
+        ereport(ERROR, (errmsg("BM25v affine vector batch overflows")));
     }
     upper_heap = palloc(psql_bm25s_bm25v_alloc_size(
         order_bytes,
-        "BM25v RQ-affine upper heap"
+        "BM25v affine vector upper heap"
     ));
     order = palloc(psql_bm25s_bm25v_alloc_size(
         order_bytes,
-        "BM25v RQ-affine vector source order"
+        "BM25v affine vector source order"
     ));
     codes = palloc(psql_bm25s_bm25v_alloc_size(
         code_batch_bytes,
-        "BM25v RQ-affine code batch"
+        "BM25v affine vector code batch"
     ));
     mins = palloc(psql_bm25s_bm25v_alloc_size(
         scalar_batch_bytes,
-        "BM25v RQ-affine min batch"
+        "BM25v affine vector min batch"
     ));
     scales = palloc(psql_bm25s_bm25v_alloc_size(
         scalar_batch_bytes,
-        "BM25v RQ-affine scale batch"
+        "BM25v affine vector scale batch"
     ));
     errors = palloc(psql_bm25s_bm25v_alloc_size(
         scalar_batch_bytes,
-        "BM25v RQ-affine error batch"
+        "BM25v affine vector error batch"
     ));
 
     for (uint64_t row_start = 0; row_start < source->score_count;)
@@ -15554,30 +15802,30 @@ psql_bm25s_bm25v_build_rq_affine_vector_source_order(
 
         if (!psql_bm25s_bm25v_mul_u64(
                 row_start,
-                source->vector_rq_code_bytes_per_record,
+                code_bytes_per_record,
                 &row_code_bytes) ||
             !psql_bm25s_bm25v_add_u64(
-                source->vector_rq_codes_global_offset,
+                codes_global_offset,
                 row_code_bytes,
                 &code_offset) ||
             !psql_bm25s_bm25v_mul_u64(
                 rows_in_batch,
-                source->vector_rq_code_bytes_per_record,
+                code_bytes_per_record,
                 &code_bytes) ||
             !psql_bm25s_bm25v_mul_u64(
                 row_start,
                 sizeof(float),
                 &row_scalar_bytes) ||
             !psql_bm25s_bm25v_add_u64(
-                source->vector_rq_mins_global_offset,
+                mins_global_offset,
                 row_scalar_bytes,
                 &min_offset) ||
             !psql_bm25s_bm25v_add_u64(
-                source->vector_rq_scales_global_offset,
+                scales_global_offset,
                 row_scalar_bytes,
                 &scale_offset) ||
             !psql_bm25s_bm25v_add_u64(
-                source->vector_rq_errors_global_offset,
+                errors_global_offset,
                 row_scalar_bytes,
                 &error_offset) ||
             !psql_bm25s_bm25v_mul_u64(
@@ -15585,7 +15833,7 @@ psql_bm25s_bm25v_build_rq_affine_vector_source_order(
                 sizeof(float),
                 &scalar_bytes))
         {
-            ereport(ERROR, (errmsg("BM25v RQ-affine range overflows")));
+            ereport(ERROR, (errmsg("BM25v affine vector range overflows")));
         }
         psql_bm25s_bm25v_read_index_range(
             source->indexRelation,
@@ -15619,7 +15867,7 @@ psql_bm25s_bm25v_build_rq_affine_vector_source_order(
         {
             uint64_t row = row_start + offset;
             const uint8_t *row_code =
-                codes + (offset * source->vector_rq_code_bytes_per_record);
+                codes + (offset * code_bytes_per_record);
             float row_min = psql_bm25s_bm25v_read_f32_le(
                 mins + offset * sizeof(float)
             );
@@ -15635,15 +15883,27 @@ psql_bm25s_bm25v_build_rq_affine_vector_source_order(
             if (!isfinite(row_min) || !isfinite(row_scale) ||
                 !isfinite(error) || row_scale < 0.0f || error < 0.0f)
             {
-                ereport(ERROR, (errmsg("BM25v RQ-affine scalar is invalid")));
+                ereport(
+                    ERROR,
+                    (errmsg("BM25v %s scalar is invalid", label))
+                );
             }
-            approx = psql_bm25s_bm25v_l2_rq_affine_code(
-                row_code,
-                row_min,
-                row_scale,
-                source->query,
-                source->dimensions
-            );
+            approx = use_affine_quant ?
+                psql_bm25s_bm25v_l2_affine_quant_code(
+                    row_code,
+                    code_bits,
+                    row_min,
+                    row_scale,
+                    source->query,
+                    source->dimensions
+                ) :
+                psql_bm25s_bm25v_l2_rq_affine_code(
+                    row_code,
+                    row_min,
+                    row_scale,
+                    source->query,
+                    source->dimensions
+                );
             upper = approx + error;
             if (!isfinite(upper))
             {
@@ -15691,30 +15951,30 @@ psql_bm25s_bm25v_build_rq_affine_vector_source_order(
 
         if (!psql_bm25s_bm25v_mul_u64(
                 row_start,
-                source->vector_rq_code_bytes_per_record,
+                code_bytes_per_record,
                 &row_code_bytes) ||
             !psql_bm25s_bm25v_add_u64(
-                source->vector_rq_codes_global_offset,
+                codes_global_offset,
                 row_code_bytes,
                 &code_offset) ||
             !psql_bm25s_bm25v_mul_u64(
                 rows_in_batch,
-                source->vector_rq_code_bytes_per_record,
+                code_bytes_per_record,
                 &code_bytes) ||
             !psql_bm25s_bm25v_mul_u64(
                 row_start,
                 sizeof(float),
                 &row_scalar_bytes) ||
             !psql_bm25s_bm25v_add_u64(
-                source->vector_rq_mins_global_offset,
+                mins_global_offset,
                 row_scalar_bytes,
                 &min_offset) ||
             !psql_bm25s_bm25v_add_u64(
-                source->vector_rq_scales_global_offset,
+                scales_global_offset,
                 row_scalar_bytes,
                 &scale_offset) ||
             !psql_bm25s_bm25v_add_u64(
-                source->vector_rq_errors_global_offset,
+                errors_global_offset,
                 row_scalar_bytes,
                 &error_offset) ||
             !psql_bm25s_bm25v_mul_u64(
@@ -15722,7 +15982,7 @@ psql_bm25s_bm25v_build_rq_affine_vector_source_order(
                 sizeof(float),
                 &scalar_bytes))
         {
-            ereport(ERROR, (errmsg("BM25v RQ-affine range overflows")));
+            ereport(ERROR, (errmsg("BM25v affine vector range overflows")));
         }
         psql_bm25s_bm25v_read_index_range(
             source->indexRelation,
@@ -15756,7 +16016,7 @@ psql_bm25s_bm25v_build_rq_affine_vector_source_order(
         {
             uint64_t row = row_start + offset;
             const uint8_t *row_code =
-                codes + (offset * source->vector_rq_code_bytes_per_record);
+                codes + (offset * code_bytes_per_record);
             float row_min = psql_bm25s_bm25v_read_f32_le(
                 mins + offset * sizeof(float)
             );
@@ -15773,15 +16033,27 @@ psql_bm25s_bm25v_build_rq_affine_vector_source_order(
             if (!isfinite(row_min) || !isfinite(row_scale) ||
                 !isfinite(error) || row_scale < 0.0f || error < 0.0f)
             {
-                ereport(ERROR, (errmsg("BM25v RQ-affine scalar is invalid")));
+                ereport(
+                    ERROR,
+                    (errmsg("BM25v %s scalar is invalid", label))
+                );
             }
-            approx = psql_bm25s_bm25v_l2_rq_affine_code(
-                row_code,
-                row_min,
-                row_scale,
-                source->query,
-                source->dimensions
-            );
+            approx = use_affine_quant ?
+                psql_bm25s_bm25v_l2_affine_quant_code(
+                    row_code,
+                    code_bits,
+                    row_min,
+                    row_scale,
+                    source->query,
+                    source->dimensions
+                ) :
+                psql_bm25s_bm25v_l2_rq_affine_code(
+                    row_code,
+                    row_min,
+                    row_scale,
+                    source->query,
+                    source->dimensions
+                );
             lower = approx - error;
             if (lower < 0.0f)
             {

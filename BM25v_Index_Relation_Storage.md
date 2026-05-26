@@ -7,9 +7,9 @@ Branch: `bm25v`
 
 Related:
 
-- [BM25v Design](BM25v_Design.md)
-- [BM25v PostgreSQL Storage](BM25v_PostgreSQL_Storage.md)
-- [BM25v PostgreSQL-Facing Prototype](BM25v_PostgreSQL_Prototype.md)
+- [BM25v Design](docs/research/bm25v/BM25v_Design.md)
+- [BM25v PostgreSQL Storage](docs/research/bm25v/BM25v_PostgreSQL_Storage.md)
+- [BM25v PostgreSQL-Facing Prototype](docs/research/bm25v/BM25v_PostgreSQL_Prototype.md)
 
 ## Decision
 

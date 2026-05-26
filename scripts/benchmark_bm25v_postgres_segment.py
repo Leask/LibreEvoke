@@ -82,6 +82,8 @@ class VectorHivfShardForestCache:
     tail_vector_upper_metadata: bytes
     vector_pq_metadata: bytes
     vector_rq_affine_metadata: bytes
+    vector_affine_quant_metadata: bytes
+    vector_field_metadata: bytes
     full_vector_metadata: bytes
 
 
@@ -322,6 +324,16 @@ def parse_args() -> argparse.Namespace:
         help=(
             'Attach BM25VP2 row-affine uint8 vector metadata for the '
             'source-aware RQ-affine diagnostic scheduler.'
+        ),
+    )
+    parser.add_argument(
+        '--index-source-union-affine-quant-bits',
+        type=int,
+        choices=(0, 4, 8),
+        default=0,
+        help=(
+            'Attach BM25VQ1 generic affine-quantized vector metadata with '
+            'the requested code width. 0 disables this section.'
         ),
     )
     parser.add_argument(
@@ -770,6 +782,20 @@ def pack_vector_rq_affine_for_records(
     return segment_format.pack_vector_rq_affine_metadata(vectors)
 
 
+def pack_vector_affine_quant_for_records(
+    records: list[oracle.QuantizedVectorRecord],
+    code_bits: int,
+) -> bytes:
+    vectors = np.asarray(
+        [record.doc.vector for record in records],
+        dtype=np.float32,
+    )
+    return segment_format.pack_vector_affine_quant_metadata(
+        vectors,
+        code_bits=code_bits,
+    )
+
+
 def optional_shard_forest_metadata(
     generation: oracle.QuantizedVectorGeneration,
     args: argparse.Namespace,
@@ -953,6 +979,24 @@ def build_shard_forest_from_partitions(
     score_table_metadata = b''
     vector_pq_metadata = b''
     vector_rq_affine_metadata = b''
+    vector_affine_quant_metadata = getattr(
+        args,
+        'index_source_union_vector_affine_quant_metadata',
+        b'',
+    )
+    if vector_affine_quant_metadata:
+        layout_payload['vector_affine_quant_metadata_bytes'] = len(
+            vector_affine_quant_metadata
+        )
+    vector_field_metadata = getattr(
+        args,
+        'index_source_union_vector_field_metadata',
+        b'',
+    )
+    if vector_field_metadata:
+        layout_payload['vector_field_metadata_bytes'] = len(
+            vector_field_metadata
+        )
     full_vector_metadata = b''
     if needs_generation_fusion_metadata(args):
         ordered_records = [records[index] for index in record_order]
@@ -1210,6 +1254,22 @@ def build_shard_forest_from_partitions(
                 layout_payload['vector_rq_affine_bytes_per_record'] = (
                     dimensions + 12
                 )
+            affine_quant_bits = int(getattr(
+                args,
+                'index_source_union_affine_quant_bits',
+                0,
+            ))
+            if affine_quant_bits:
+                vector_affine_quant_metadata = (
+                    pack_vector_affine_quant_for_records(
+                        ordered_records,
+                        affine_quant_bits,
+                    )
+                )
+                layout_payload['vector_affine_quant_metadata_bytes'] = len(
+                    vector_affine_quant_metadata
+                )
+                layout_payload['vector_affine_quant_bits'] = affine_quant_bits
             if args.index_source_union_full_vector_rerank:
                 full_vector_metadata = pack_full_vector_for_records(
                     ordered_records,
@@ -1247,6 +1307,8 @@ def build_shard_forest_from_partitions(
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
         vector_rq_affine_metadata=vector_rq_affine_metadata,
+        vector_affine_quant_metadata=vector_affine_quant_metadata,
+        vector_field_metadata=vector_field_metadata,
         full_vector_metadata=full_vector_metadata,
     )
     return ShardForestPayload(
@@ -1385,6 +1447,24 @@ def build_vector_hivf_shard_forest_cache(
     tail_vector_upper_metadata = b''
     vector_pq_metadata = b''
     vector_rq_affine_metadata = b''
+    vector_affine_quant_metadata = getattr(
+        args,
+        'index_source_union_vector_affine_quant_metadata',
+        b'',
+    )
+    if vector_affine_quant_metadata:
+        layout_metadata['vector_affine_quant_metadata_bytes'] = len(
+            vector_affine_quant_metadata
+        )
+    vector_field_metadata = getattr(
+        args,
+        'index_source_union_vector_field_metadata',
+        b'',
+    )
+    if vector_field_metadata:
+        layout_metadata['vector_field_metadata_bytes'] = len(
+            vector_field_metadata
+        )
     full_vector_metadata = b''
     ordered_records: list[Any] = [records[index] for index in record_order]
     stats = None
@@ -1559,6 +1639,22 @@ def build_vector_hivf_shard_forest_cache(
                 layout_metadata['vector_rq_affine_bytes_per_record'] = (
                     dimensions + 12
                 )
+            affine_quant_bits = int(getattr(
+                args,
+                'index_source_union_affine_quant_bits',
+                0,
+            ))
+            if affine_quant_bits:
+                vector_affine_quant_metadata = (
+                    pack_vector_affine_quant_for_records(
+                        ordered_records,
+                        affine_quant_bits,
+                    )
+                )
+                layout_metadata['vector_affine_quant_metadata_bytes'] = len(
+                    vector_affine_quant_metadata
+                )
+                layout_metadata['vector_affine_quant_bits'] = affine_quant_bits
             if args.index_source_union_full_vector_rerank:
                 full_vector_metadata = pack_full_vector_for_records(
                     ordered_records,
@@ -1592,6 +1688,8 @@ def build_vector_hivf_shard_forest_cache(
         tail_vector_upper_metadata=tail_vector_upper_metadata,
         vector_pq_metadata=vector_pq_metadata,
         vector_rq_affine_metadata=vector_rq_affine_metadata,
+        vector_affine_quant_metadata=vector_affine_quant_metadata,
+        vector_field_metadata=vector_field_metadata,
         full_vector_metadata=full_vector_metadata,
     )
 
@@ -1791,6 +1889,8 @@ def build_vector_hivf_shard_forest_from_cache(
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=cache.vector_pq_metadata,
         vector_rq_affine_metadata=cache.vector_rq_affine_metadata,
+        vector_affine_quant_metadata=cache.vector_affine_quant_metadata,
+        vector_field_metadata=cache.vector_field_metadata,
         full_vector_metadata=cache.full_vector_metadata,
         heap_tid_map_metadata=heap_tid_map_metadata,
     )
@@ -5323,6 +5423,14 @@ def main() -> int:
             '--index-source-union-diagnostic'
         )
     if (
+        args.index_source_union_affine_quant_bits and
+        not args.index_source_union_diagnostic
+    ):
+        raise ValueError(
+            '--index-source-union-affine-quant-bits requires '
+            '--index-source-union-diagnostic'
+        )
+    if (
         args.index_source_union_public_wrapper and
         not args.index_source_union_diagnostic
     ):
@@ -5500,6 +5608,9 @@ def main() -> int:
                 args.index_source_union_full_vector_rerank
             ),
             'index_source_union_rq_affine': args.index_source_union_rq_affine,
+            'index_source_union_affine_quant_bits': (
+                args.index_source_union_affine_quant_bits
+            ),
             'index_source_union_initial_multiplier': (
                 args.index_source_union_initial_multiplier
             ),

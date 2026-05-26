@@ -14,10 +14,10 @@ Phase 0 branch-versus-main report:
 [docs/performance/reports/bm25v-main-comparison.md](docs/performance/reports/bm25v-main-comparison.md)
 
 PostgreSQL-facing prototype plan:
-[BM25v_PostgreSQL_Prototype.md](BM25v_PostgreSQL_Prototype.md)
+[BM25v_PostgreSQL_Prototype.md](docs/research/bm25v/BM25v_PostgreSQL_Prototype.md)
 
 PostgreSQL storage plan:
-[BM25v_PostgreSQL_Storage.md](BM25v_PostgreSQL_Storage.md)
+[BM25v_PostgreSQL_Storage.md](docs/research/bm25v/BM25v_PostgreSQL_Storage.md)
 
 Index-relation storage design:
 [BM25v_Index_Relation_Storage.md](BM25v_Index_Relation_Storage.md)
@@ -2417,7 +2417,7 @@ Proceed to BM25v internal fusion only if the benchmark/oracle harness can:
 If this gate is not met, implementation work would be premature.
 
 The current engine-exploration closeout is
-[BM25v_Engine_Exploration_Closeout.md](BM25v_Engine_Exploration_Closeout.md).
+[BM25v_Engine_Exploration_Closeout.md](docs/research/bm25v/BM25v_Engine_Exploration_Closeout.md).
 It records the accepted source-union / active-gather split-overlay baseline,
 the rejected scheduler and layout directions, and the next gate for entering a
 mainstream implementation phase.

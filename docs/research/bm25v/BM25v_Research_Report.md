@@ -4,7 +4,7 @@ Status: first-pass synthesis
 
 Detailed notes live under `research/bm25v/`.
 
-Benchmark/oracle design: [BM25v_Benchmark_Guide.md](BM25v_Benchmark_Guide.md)
+Benchmark/oracle design: [BM25v_Benchmark_Guide.md](../../../BM25v_Benchmark_Guide.md)
 
 ## Source Map
 

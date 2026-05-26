@@ -19,32 +19,32 @@ in
 [BM25v_Tail_Aware_Physical_Source_Plan.md](BM25v_Tail_Aware_Physical_Source_Plan.md).
 
 Latest V1 repeat regression:
-[docs/performance/reports/bm25v-v1-regression-20260506.md](docs/performance/reports/bm25v-v1-regression-20260506.md).
+[docs/performance/reports/bm25v-v1-regression-20260506.md](../../performance/reports/bm25v-v1-regression-20260506.md).
 The checkpoint kept exact/full-oracle exactness on SciDocs10k-trunc1536
 q5/q11/q14 and Quora5k q15/q21/q24 with repeat `3`. Mean/median exact score
 evaluations stayed at `36.0` for both cases.
 
 Latest tail-aware physical-source estimate:
-[docs/performance/reports/bm25v-tail-aware-source-20260506.md](docs/performance/reports/bm25v-tail-aware-source-20260506.md).
+[docs/performance/reports/bm25v-tail-aware-source-20260506.md](../../performance/reports/bm25v-tail-aware-source-20260506.md).
 The estimator kept the same exact/full-oracle exact input boundary and returned
 `prototype_estimator_next`. This is evidence for a real `BM25VU1`
 row-window proof-block segment prototype, not permission to add another
 scheduler shortcut.
 
 Latest `BM25VU1` segment prototype:
-[docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md](docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md).
+[docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md](../../performance/reports/bm25v-tail-aware-proof-segment-20260506.md).
 The prototype adds immutable section packing, validation, summary reporting,
 and a standalone C reader. It still does not touch the scheduler.
 
 Latest `BM25VU1` medium read-work validation:
-[docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md](docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md).
+[docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md](../../performance/reports/bm25v-tail-aware-proof-read-work-20260506.md).
 The analyzer uses kept source-union query artifacts and the C reader to
 measure real proof rows/bytes. It returned
 `candidate_medium_read_work_pass` with exact/full-oracle exactness preserved.
 This is the first acceptable evidence for a guarded scheduler probe.
 
 Latest `BM25VU1` projection-guard simulation:
-[docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md](docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md).
+[docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md](../../performance/reports/bm25v-tail-aware-guarded-probe-20260506.md).
 The guard checks exactness, section presence, complete tail-row projection,
 and positive read-work gains. The medium checkpoint passed all six queries
 with no fallback. This is still a projection/layout checkpoint: current
@@ -53,7 +53,7 @@ query-dependent vector-upper code/error inputs. The next engineering step is
 to design that scheduler-ready payload for the same guarded tail rows.
 
 Latest `BM25VU2` vector-upper input probe:
-[docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md](docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md).
+[docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md](../../performance/reports/bm25v-tail-vector-upper-probe-20260506.md).
 `BM25VU2` stores direct row projection of quantized code bytes plus row error,
 so the C reader can compute the same query-dependent vector upper bound as
 the hot proof path. The medium probe stayed exact/full-oracle exact and
@@ -62,7 +62,7 @@ on one contiguous-tail query where payload bytes would be slightly worse. This
 supports a guarded C scheduler experiment, not unconditional replacement.
 
 Latest guarded PostgreSQL hot-path checkpoint:
-[docs/performance/reports/bm25v-tail-vector-upper-hotpath-20260506.md](docs/performance/reports/bm25v-tail-vector-upper-hotpath-20260506.md).
+[docs/performance/reports/bm25v-tail-vector-upper-hotpath-20260506.md](../../performance/reports/bm25v-tail-vector-upper-hotpath-20260506.md).
 The opt-in `source_aware_verify_tail_vector_upper` scheduler validates and
 uses `BM25VU2` only when a per-query row/payload guard beats the legacy
 code/error range-read path. On SciDocs10k q5/q11/q14 it stayed exact and
@@ -107,7 +107,7 @@ while Quora still needed `9.36` record pages. This means the next real storage
 step is no longer row-to-slot mapping; it is a compact proof or field/term-aware
 physical section that reduces full-record page fanout.
 The latest repeat-10 active-only source-aware validation is recorded in
-[docs/performance/reports/bm25v-next5-postmerge-exploration-20260511.md](docs/performance/reports/bm25v-next5-postmerge-exploration-20260511.md).
+[docs/performance/reports/bm25v-next5-postmerge-exploration-20260511.md](../../performance/reports/bm25v-next5-postmerge-exploration-20260511.md).
 It kept exact/full-oracle exactness on Quora5k, FiQA5k, and SciDocs5k q0-q24.
 A k-seed candidate-reduction probe was rejected after it regressed SciDocs by
 about `9.3%` despite preserving exactness. This reinforces the same design

@@ -51,6 +51,8 @@ def small_shard_forest_blob(
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
     vector_rq_affine_metadata: bytes = b'',
+    vector_affine_quant_metadata: bytes = b'',
+    vector_field_metadata: bytes = b'',
     heap_tid_map_metadata: bytes = b'',
 ) -> bytes:
     config = hivf.HivfConfig(branch_factor=2, max_depth=2, leaf_size=1)
@@ -112,6 +114,8 @@ def small_shard_forest_blob(
         score_table_metadata=score_table_metadata,
         vector_pq_metadata=vector_pq_metadata,
         vector_rq_affine_metadata=vector_rq_affine_metadata,
+        vector_affine_quant_metadata=vector_affine_quant_metadata,
+        vector_field_metadata=vector_field_metadata,
         heap_tid_map_metadata=heap_tid_map_metadata,
     )
 
@@ -247,6 +251,39 @@ def small_vector_rq_affine_blob() -> bytes:
         dtype=np.float32,
     )
     return segment_format.pack_vector_rq_affine_metadata(vectors)
+
+
+def small_vector_affine_quant_blob(code_bits: int = 4) -> bytes:
+    vectors = np.asarray(
+        [
+            [0.0, 1.0, 2.0],
+            [1.0, 2.0, 3.0],
+            [2.0, 3.0, 4.0],
+        ],
+        dtype=np.float32,
+    )
+    return segment_format.pack_vector_affine_quant_metadata(
+        vectors,
+        code_bits=code_bits,
+    )
+
+
+def small_vector_field_blob() -> bytes:
+    return segment_format.pack_vector_field_metadata([
+        {
+            'field_name': 'embedding',
+            'source_type': 'double precision[]',
+            'source_precision': 'f64',
+            'source_precision_bits': 64,
+            'index_precision': 'f32',
+            'index_precision_bits': 32,
+            'default_max_index_precision': 'f32',
+            'exact': True,
+            'dimensions': 3,
+            'metric': 'l2',
+            'storage_sections': ['BM25VQ1\0', 'BM25VV1\0'],
+        },
+    ])
 
 
 def small_heap_tid_map_blob() -> bytes:
@@ -1149,6 +1186,44 @@ def test_segment_header_roundtrip_with_vector_rq_affine_metadata() -> None:
         )
 
 
+def test_segment_header_roundtrip_with_vector_field_metadata() -> None:
+    generation = small_generation()
+    forest = small_shard_forest_blob(
+        generation,
+        lexical_upper_metadata=small_lexical_upper_blob(),
+        lexical_row_metadata=small_lexical_row_blob(),
+        vector_affine_quant_metadata=small_vector_affine_quant_blob(),
+        vector_field_metadata=small_vector_field_blob(),
+    )
+    with tempfile.TemporaryDirectory() as temp_dir:
+        path = Path(temp_dir) / 'generation.bm25vseg'
+        segment_format.write_generation_segment(
+            generation,
+            path,
+            record_order=[0, 1, 2],
+            shard_forest_metadata=forest,
+        )
+        summary = segment_format.segment_file_summary(path)
+        forest_summary = summary['shard_forest_metadata']
+        directory = forest_summary['section_directory']
+        vector_field = forest_summary['vector_field_metadata']
+
+        assert_true(
+            [section['tag'] for section in directory['sections']] ==
+            ['BM25VL1', 'BM25VQ1', 'BM25VR2', 'BM25VX1'],
+            'section directory should include vector field metadata',
+        )
+        assert_true(
+            vector_field['format'] == 'bm25v_vector_field_metadata_v1',
+            'vector field format',
+        )
+        assert_true(vector_field['field_count'] == 1, 'vector field count')
+        field = vector_field['fields'][0]
+        assert_true(field['source_precision'] == 'f64', 'source precision')
+        assert_true(field['index_precision'] == 'f32', 'index precision')
+        assert_true(field['exact'] is True, 'exact vector policy')
+
+
 def test_segment_header_roundtrip_with_heap_tid_map_metadata() -> None:
     generation = small_generation()
     forest = small_shard_forest_blob(
@@ -1595,6 +1670,30 @@ def test_vector_rq_affine_metadata_rejects_bad_row_count() -> None:
         )
     else:
         raise AssertionError('bad vector RQ row count should raise ValueError')
+
+
+def test_vector_affine_quant_metadata_decodes_q4_arrays() -> None:
+    payload = small_vector_affine_quant_blob(code_bits=4)
+    header, mins, scales, errors, codes = (
+        segment_format.read_vector_affine_quant_metadata_arrays_from_blob(
+            payload,
+            0,
+            len(payload),
+            base_records=3,
+        )
+    )
+
+    assert_true(header.row_count == 3, 'decoded vector quant row count')
+    assert_true(header.dimensions == 3, 'decoded vector quant dimensions')
+    assert_true(header.code_bits == 4, 'decoded vector quant code bits')
+    assert_true(
+        np.allclose(mins, np.asarray([0.0, 1.0, 2.0], dtype=np.float32)),
+        'decoded vector quant mins',
+    )
+    assert_true(np.all(scales > 0.0), 'decoded vector quant scales')
+    assert_true(np.all(errors >= 0.0), 'decoded vector quant errors')
+    assert_true(codes.shape == (3, 3), 'decoded vector quant code shape')
+    assert_true(np.max(codes) <= 15, 'decoded vector quant code range')
 
 
 def test_segment_header_roundtrip_with_shard_forest_without_layout() -> None:

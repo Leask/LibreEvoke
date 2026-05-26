@@ -8,7 +8,7 @@ Research plan: [BM25v_Research_Plan.md](BM25v_Research_Plan.md)
 
 Research report: [BM25v_Research_Report.md](BM25v_Research_Report.md)
 
-Benchmark/oracle guide: [BM25v_Benchmark_Guide.md](BM25v_Benchmark_Guide.md)
+Benchmark/oracle guide: [BM25v_Benchmark_Guide.md](../../../BM25v_Benchmark_Guide.md)
 
 V1 status: [BM25v_V1_Status.md](BM25v_V1_Status.md)
 
@@ -27,7 +27,7 @@ PostgreSQL storage plan:
 [BM25v_PostgreSQL_Storage.md](BM25v_PostgreSQL_Storage.md)
 
 Index-relation storage design:
-[BM25v_Index_Relation_Storage.md](BM25v_Index_Relation_Storage.md)
+[BM25v_Index_Relation_Storage.md](../../../BM25v_Index_Relation_Storage.md)
 
 Pre-productization report:
 [BM25v_PreProductization_Report.md](BM25v_PreProductization_Report.md)
@@ -624,7 +624,7 @@ FROM bm25v_explain(
 BM25v should not proceed without a benchmark harness from day one.
 
 The detailed benchmark and oracle contract is defined in
-[BM25v_Benchmark_Guide.md](BM25v_Benchmark_Guide.md). The key point is that
+[BM25v_Benchmark_Guide.md](../../../BM25v_Benchmark_Guide.md). The key point is that
 BM25v needs a correctness oracle before it needs a new physical index.
 
 Required baselines:

@@ -275,4 +275,4 @@ record fanout, not by shrinking the initial BM25 source window blindly.
 
 The full short-term phase assessment, including the full-overlay rejection and
 C telemetry smoke, is recorded in
-[BM25v_Phase6_Report.md](../../../BM25v_Phase6_Report.md).
+[BM25v_Phase6_Report.md](../../research/bm25v/BM25v_Phase6_Report.md).

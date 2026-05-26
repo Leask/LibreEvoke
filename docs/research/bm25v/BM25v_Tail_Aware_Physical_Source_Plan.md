@@ -8,22 +8,22 @@ behind a conservative per-query guard.
 Branch: `bm25v`
 
 Latest estimator:
-[docs/performance/reports/bm25v-tail-aware-source-20260506.md](docs/performance/reports/bm25v-tail-aware-source-20260506.md).
+[docs/performance/reports/bm25v-tail-aware-source-20260506.md](../../performance/reports/bm25v-tail-aware-source-20260506.md).
 
 Latest segment prototype checkpoint:
-[docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md](docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md).
+[docs/performance/reports/bm25v-tail-aware-proof-segment-20260506.md](../../performance/reports/bm25v-tail-aware-proof-segment-20260506.md).
 
 Latest medium read-work checkpoint:
-[docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md](docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md).
+[docs/performance/reports/bm25v-tail-aware-proof-read-work-20260506.md](../../performance/reports/bm25v-tail-aware-proof-read-work-20260506.md).
 
 Latest projection-guard checkpoint:
-[docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md](docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md).
+[docs/performance/reports/bm25v-tail-aware-guarded-probe-20260506.md](../../performance/reports/bm25v-tail-aware-guarded-probe-20260506.md).
 
 Latest vector-upper payload checkpoint:
-[docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md](docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md).
+[docs/performance/reports/bm25v-tail-vector-upper-probe-20260506.md](../../performance/reports/bm25v-tail-vector-upper-probe-20260506.md).
 
 Latest PostgreSQL hot-path checkpoint:
-[docs/performance/reports/bm25v-tail-vector-upper-hotpath-20260506.md](docs/performance/reports/bm25v-tail-vector-upper-hotpath-20260506.md).
+[docs/performance/reports/bm25v-tail-vector-upper-hotpath-20260506.md](../../performance/reports/bm25v-tail-vector-upper-hotpath-20260506.md).
 
 ## Problem
 

@@ -172,6 +172,19 @@ VECTOR_RQ_AFFINE_HEADER_FORMAT = '<8sIIIIIIIQQQQQQQQQQ24s'
 VECTOR_RQ_AFFINE_HEADER_BYTES = struct.calcsize(
     VECTOR_RQ_AFFINE_HEADER_FORMAT
 )
+VECTOR_AFFINE_QUANT_MAGIC = b'BM25VQ1\0'
+VECTOR_AFFINE_QUANT_VERSION = 1
+VECTOR_AFFINE_QUANT_SCALAR_DTYPE_FLOAT32 = 4
+VECTOR_AFFINE_QUANT_METRIC_L2 = 1
+VECTOR_AFFINE_QUANT_METRIC_NAMES = {VECTOR_AFFINE_QUANT_METRIC_L2: 'l2'}
+VECTOR_AFFINE_QUANT_HEADER_FORMAT = '<8sIIIIIIIQQQQQQQQQQ24s'
+VECTOR_AFFINE_QUANT_HEADER_BYTES = struct.calcsize(
+    VECTOR_AFFINE_QUANT_HEADER_FORMAT
+)
+VECTOR_FIELD_MAGIC = b'BM25VX1\0'
+VECTOR_FIELD_VERSION = 1
+VECTOR_FIELD_HEADER_FORMAT = '<8sIIIIQQ24s'
+VECTOR_FIELD_HEADER_BYTES = struct.calcsize(VECTOR_FIELD_HEADER_FORMAT)
 FULL_VECTOR_MAGIC = b'BM25VV1\0'
 FULL_VECTOR_VERSION = 1
 FULL_VECTOR_DTYPE_FLOAT32 = 4
@@ -1655,6 +1668,112 @@ class VectorRqAffineHeader:
             'codes_offset': self.codes_offset,
             'codes_bytes': self.codes_bytes,
             'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class VectorAffineQuantHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    dimensions: int
+    code_bits: int
+    scalar_dtype_bytes: int
+    metric: int
+    reserved32: int
+    row_count: int
+    mins_offset: int
+    mins_bytes: int
+    scales_offset: int
+    scales_bytes: int
+    errors_offset: int
+    errors_bytes: int
+    codes_offset: int
+    codes_bytes: int
+    total_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            VECTOR_AFFINE_QUANT_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.dimensions,
+            self.code_bits,
+            self.scalar_dtype_bytes,
+            self.metric,
+            self.reserved32,
+            self.row_count,
+            self.mins_offset,
+            self.mins_bytes,
+            self.scales_offset,
+            self.scales_bytes,
+            self.errors_offset,
+            self.errors_bytes,
+            self.codes_offset,
+            self.codes_bytes,
+            self.total_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_vector_affine_quant_metadata_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'dimensions': self.dimensions,
+            'code_bits': self.code_bits,
+            'scalar_dtype_bytes': self.scalar_dtype_bytes,
+            'metric': VECTOR_AFFINE_QUANT_METRIC_NAMES.get(
+                self.metric,
+                'unknown',
+            ),
+            'row_count': self.row_count,
+            'mins_offset': self.mins_offset,
+            'mins_bytes': self.mins_bytes,
+            'scales_offset': self.scales_offset,
+            'scales_bytes': self.scales_bytes,
+            'errors_offset': self.errors_offset,
+            'errors_bytes': self.errors_bytes,
+            'codes_offset': self.codes_offset,
+            'codes_bytes': self.codes_bytes,
+            'total_bytes': self.total_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class VectorFieldHeader:
+    magic: bytes
+    version: int
+    header_bytes: int
+    field_count: int
+    reserved32: int
+    payload_offset: int
+    payload_bytes: int
+    reserved: bytes = b'\0' * 24
+
+    def pack(self) -> bytes:
+        return struct.pack(
+            VECTOR_FIELD_HEADER_FORMAT,
+            self.magic,
+            self.version,
+            self.header_bytes,
+            self.field_count,
+            self.reserved32,
+            self.payload_offset,
+            self.payload_bytes,
+            self.reserved,
+        )
+
+    def to_dict(self) -> dict[str, int | str]:
+        return {
+            'format': 'bm25v_vector_field_metadata_v1',
+            'version': self.version,
+            'header_bytes': self.header_bytes,
+            'field_count': self.field_count,
+            'payload_offset': self.payload_offset,
+            'payload_bytes': self.payload_bytes,
         }
 
 
@@ -5770,6 +5889,231 @@ def validate_vector_rq_affine_metadata_blob(
     return header
 
 
+def vector_affine_quant_code_bytes(dimensions: int, code_bits: int) -> int:
+    if dimensions <= 0:
+        raise ValueError('vector affine quant dimensions must be positive')
+    if code_bits not in (4, 8):
+        raise ValueError('vector affine quant code bits must be 4 or 8')
+    return (dimensions * code_bits + 7) // 8
+
+
+def pack_vector_affine_quant_codes(codes: np.ndarray, code_bits: int) -> bytes:
+    if code_bits == 8:
+        return np.ascontiguousarray(codes.astype(np.uint8)).tobytes()
+    if code_bits != 4:
+        raise ValueError('vector affine quant code bits must be 4 or 8')
+    row_count, dimensions = codes.shape
+    bytes_per_row = vector_affine_quant_code_bytes(dimensions, code_bits)
+    packed = np.zeros((row_count, bytes_per_row), dtype=np.uint8)
+    clipped = np.clip(codes, 0, 15).astype(np.uint8)
+    for dim in range(dimensions):
+        byte_index = dim // 2
+        shift = 4 if dim % 2 else 0
+        packed[:, byte_index] |= clipped[:, dim] << shift
+    return np.ascontiguousarray(packed).tobytes()
+
+
+def unpack_vector_affine_quant_codes(
+    packed: np.ndarray,
+    dimensions: int,
+    code_bits: int,
+) -> np.ndarray:
+    if code_bits == 8:
+        return np.ascontiguousarray(packed.reshape((-1, dimensions)).copy())
+    if code_bits != 4:
+        raise ValueError('vector affine quant code bits must be 4 or 8')
+    row_count = int(packed.shape[0])
+    codes = np.zeros((row_count, dimensions), dtype=np.uint8)
+    for dim in range(dimensions):
+        byte_index = dim // 2
+        shift = 4 if dim % 2 else 0
+        codes[:, dim] = (packed[:, byte_index] >> shift) & 0x0F
+    return np.ascontiguousarray(codes)
+
+
+def pack_vector_affine_quant_metadata(
+    vectors: Any,
+    code_bits: int,
+    metric: str = 'l2',
+) -> bytes:
+    if metric != 'l2':
+        raise ValueError('unsupported vector affine quant metric')
+    if code_bits not in (4, 8):
+        raise ValueError('vector affine quant code bits must be 4 or 8')
+    array = np.asarray(vectors, dtype=np.float32)
+    if array.ndim != 2:
+        raise ValueError('vector affine quant payload must be two-dimensional')
+    if not np.all(np.isfinite(array)):
+        raise ValueError('vector affine quant payload must be finite')
+
+    row_count = int(array.shape[0])
+    dimensions = int(array.shape[1])
+    if row_count <= 0 or dimensions <= 0:
+        raise ValueError('vector affine quant shape must be positive')
+
+    levels = 1 << code_bits
+    row_min = np.min(array, axis=1).astype(np.float32)
+    row_max = np.max(array, axis=1).astype(np.float32)
+    span = row_max - row_min
+    row_scale = np.where(span > 0.0, span / (levels - 1), 1.0)
+    row_scale = row_scale.astype(np.float32)
+    codes = np.rint(
+        (array - row_min.reshape(-1, 1)) / row_scale.reshape(-1, 1)
+    )
+    codes = np.clip(codes, 0.0, float(levels - 1)).astype(np.uint8)
+    reconstructed = (
+        row_min.reshape(-1, 1) +
+        codes.astype(np.float32) * row_scale.reshape(-1, 1)
+    )
+    reconstructed[span <= 0.0, :] = row_min[span <= 0.0].reshape(-1, 1)
+    errors = np.linalg.norm(array - reconstructed, axis=1).astype(np.float32)
+
+    mins_payload = np.ascontiguousarray(row_min).tobytes()
+    scales_payload = np.ascontiguousarray(row_scale).tobytes()
+    errors_payload = np.ascontiguousarray(errors).tobytes()
+    codes_payload = pack_vector_affine_quant_codes(codes, code_bits)
+
+    mins_offset = VECTOR_AFFINE_QUANT_HEADER_BYTES
+    scales_offset = mins_offset + len(mins_payload)
+    errors_offset = scales_offset + len(scales_payload)
+    codes_offset = errors_offset + len(errors_payload)
+    total_bytes = codes_offset + len(codes_payload)
+    header = VectorAffineQuantHeader(
+        magic=VECTOR_AFFINE_QUANT_MAGIC,
+        version=VECTOR_AFFINE_QUANT_VERSION,
+        header_bytes=VECTOR_AFFINE_QUANT_HEADER_BYTES,
+        dimensions=dimensions,
+        code_bits=code_bits,
+        scalar_dtype_bytes=VECTOR_AFFINE_QUANT_SCALAR_DTYPE_FLOAT32,
+        metric=VECTOR_AFFINE_QUANT_METRIC_L2,
+        reserved32=0,
+        row_count=row_count,
+        mins_offset=mins_offset,
+        mins_bytes=len(mins_payload),
+        scales_offset=scales_offset,
+        scales_bytes=len(scales_payload),
+        errors_offset=errors_offset,
+        errors_bytes=len(errors_payload),
+        codes_offset=codes_offset,
+        codes_bytes=len(codes_payload),
+        total_bytes=total_bytes,
+    )
+    payload = (
+        header.pack() +
+        mins_payload +
+        scales_payload +
+        errors_payload +
+        codes_payload
+    )
+    validate_vector_affine_quant_metadata_blob(
+        payload,
+        0,
+        len(payload),
+        row_count,
+    )
+    return payload
+
+
+def unpack_vector_affine_quant_header(
+    data: bytes,
+    offset: int,
+) -> VectorAffineQuantHeader:
+    if not range_is_valid(
+        len(data),
+        offset,
+        VECTOR_AFFINE_QUANT_HEADER_BYTES,
+    ):
+        raise ValueError('vector affine quant header is outside segment')
+    return VectorAffineQuantHeader(*struct.unpack(
+        VECTOR_AFFINE_QUANT_HEADER_FORMAT,
+        data[offset:offset + VECTOR_AFFINE_QUANT_HEADER_BYTES],
+    ))
+
+
+def validate_vector_affine_quant_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> VectorAffineQuantHeader:
+    header = unpack_vector_affine_quant_header(data, offset)
+    if header.magic != VECTOR_AFFINE_QUANT_MAGIC:
+        raise ValueError('invalid vector affine quant metadata magic')
+    if (
+        header.version != VECTOR_AFFINE_QUANT_VERSION or
+        header.header_bytes != VECTOR_AFFINE_QUANT_HEADER_BYTES
+    ):
+        raise ValueError('unsupported vector affine quant metadata header')
+    if header.code_bits not in (4, 8):
+        raise ValueError('vector affine quant code bits must be 4 or 8')
+    if header.scalar_dtype_bytes != VECTOR_AFFINE_QUANT_SCALAR_DTYPE_FLOAT32:
+        raise ValueError('vector affine quant scalars must be float32')
+    if header.metric not in VECTOR_AFFINE_QUANT_METRIC_NAMES:
+        raise ValueError('unsupported vector affine quant metric')
+    if header.row_count != base_records:
+        raise ValueError('vector affine quant row count must match records')
+    if header.dimensions <= 0:
+        raise ValueError('vector affine quant dimensions must be positive')
+    if header.total_bytes != byte_size:
+        raise ValueError('vector affine quant metadata size mismatch')
+
+    scalar_bytes = header.row_count * header.scalar_dtype_bytes
+    code_bytes = (
+        header.row_count *
+        vector_affine_quant_code_bytes(header.dimensions, header.code_bits)
+    )
+    if (
+        header.mins_offset != VECTOR_AFFINE_QUANT_HEADER_BYTES or
+        header.mins_bytes != scalar_bytes or
+        header.scales_offset != header.mins_offset + header.mins_bytes or
+        header.scales_bytes != scalar_bytes or
+        header.errors_offset != (
+            header.scales_offset + header.scales_bytes
+        ) or
+        header.errors_bytes != scalar_bytes or
+        header.codes_offset != header.errors_offset + header.errors_bytes or
+        header.codes_bytes != code_bytes or
+        header.total_bytes != header.codes_offset + header.codes_bytes
+    ):
+        raise ValueError('vector affine quant offsets are not canonical')
+    for local_offset, length in (
+        (header.mins_offset, header.mins_bytes),
+        (header.scales_offset, header.scales_bytes),
+        (header.errors_offset, header.errors_bytes),
+        (header.codes_offset, header.codes_bytes),
+    ):
+        if not range_is_valid(byte_size, local_offset, length):
+            raise ValueError('vector affine quant contains invalid offsets')
+
+    mins = np.frombuffer(
+        data,
+        dtype='<f4',
+        count=header.row_count,
+        offset=offset + header.mins_offset,
+    )
+    scales = np.frombuffer(
+        data,
+        dtype='<f4',
+        count=header.row_count,
+        offset=offset + header.scales_offset,
+    )
+    errors = np.frombuffer(
+        data,
+        dtype='<f4',
+        count=header.row_count,
+        offset=offset + header.errors_offset,
+    )
+    if (
+        not np.all(np.isfinite(mins)) or
+        not np.all(np.isfinite(scales)) or
+        not np.all(np.isfinite(errors)) or
+        np.any(scales < 0.0) or
+        np.any(errors < 0.0)
+    ):
+        raise ValueError('vector affine quant scalars must be finite and valid')
+    return header
+
+
 def pack_full_vector_metadata(
     vectors: Any,
     metric: str = 'l2',
@@ -7005,6 +7349,209 @@ def read_vector_rq_affine_metadata_arrays_from_blob(
     return header, mins, scales, errors, codes
 
 
+def read_vector_affine_quant_metadata_summary_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> dict[str, Any]:
+    header = validate_vector_affine_quant_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+    )
+    payload = header.to_dict()
+    payload['offset'] = offset
+    payload['bytes'] = byte_size
+    payload['codes_bytes_per_row'] = vector_affine_quant_code_bytes(
+        header.dimensions,
+        header.code_bits,
+    )
+    payload['scalar_bytes_per_row'] = 3 * header.scalar_dtype_bytes
+    payload['total_bytes_per_row'] = (
+        payload['codes_bytes_per_row'] +
+        payload['scalar_bytes_per_row']
+    )
+    return payload
+
+
+def read_vector_affine_quant_metadata_arrays_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+    base_records: int,
+) -> tuple[
+    VectorAffineQuantHeader,
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+    np.ndarray,
+]:
+    header = validate_vector_affine_quant_metadata_blob(
+        data,
+        offset,
+        byte_size,
+        base_records,
+    )
+    mins = np.frombuffer(
+        data,
+        dtype='<f4',
+        count=header.row_count,
+        offset=offset + header.mins_offset,
+    ).copy()
+    scales = np.frombuffer(
+        data,
+        dtype='<f4',
+        count=header.row_count,
+        offset=offset + header.scales_offset,
+    ).copy()
+    errors = np.frombuffer(
+        data,
+        dtype='<f4',
+        count=header.row_count,
+        offset=offset + header.errors_offset,
+    ).copy()
+    packed = np.frombuffer(
+        data,
+        dtype=np.uint8,
+        count=header.codes_bytes,
+        offset=offset + header.codes_offset,
+    ).reshape((
+        header.row_count,
+        vector_affine_quant_code_bytes(header.dimensions, header.code_bits),
+    )).copy()
+    codes = unpack_vector_affine_quant_codes(
+        packed,
+        header.dimensions,
+        header.code_bits,
+    )
+    return header, mins, scales, errors, codes
+
+
+def pack_vector_field_metadata(
+    fields: list[dict[str, Any]],
+) -> bytes:
+    if not fields:
+        raise ValueError('vector field metadata requires at least one field')
+    payload = {
+        'format': 'bm25v_vector_field_metadata_v1',
+        'fields': fields,
+    }
+    payload_bytes = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(',', ':'),
+    ).encode('utf-8')
+    header = VectorFieldHeader(
+        magic=VECTOR_FIELD_MAGIC,
+        version=VECTOR_FIELD_VERSION,
+        header_bytes=VECTOR_FIELD_HEADER_BYTES,
+        field_count=len(fields),
+        reserved32=0,
+        payload_offset=VECTOR_FIELD_HEADER_BYTES,
+        payload_bytes=len(payload_bytes),
+    )
+    blob = header.pack() + payload_bytes
+    validate_vector_field_metadata_blob(blob, 0, len(blob))
+    return blob
+
+
+def unpack_vector_field_header(data: bytes, offset: int) -> VectorFieldHeader:
+    if not range_is_valid(len(data), offset, VECTOR_FIELD_HEADER_BYTES):
+        raise ValueError('vector field metadata header is outside segment')
+    return VectorFieldHeader(*struct.unpack(
+        VECTOR_FIELD_HEADER_FORMAT,
+        data[offset:offset + VECTOR_FIELD_HEADER_BYTES],
+    ))
+
+
+def validate_vector_field_payload(payload: dict[str, Any]) -> None:
+    if payload.get('format') != 'bm25v_vector_field_metadata_v1':
+        raise ValueError('unsupported vector field metadata format')
+    fields = payload.get('fields')
+    if not isinstance(fields, list) or not fields:
+        raise ValueError('vector field metadata requires fields')
+    seen_names: set[str] = set()
+    for field in fields:
+        if not isinstance(field, dict):
+            raise ValueError('vector field metadata field must be an object')
+        name = field.get('field_name')
+        if not isinstance(name, str) or not name:
+            raise ValueError('vector field metadata requires field_name')
+        if name in seen_names:
+            raise ValueError('vector field metadata field names must be unique')
+        seen_names.add(name)
+        for key in ('source_precision', 'index_precision'):
+            value = field.get(key)
+            if value not in ('f64', 'f32', 'f16', 'q8', 'q4'):
+                raise ValueError(
+                    f'vector field metadata has unsupported {key}'
+                )
+        if not isinstance(field.get('exact'), bool):
+            raise ValueError('vector field metadata exact must be boolean')
+        dimensions = field.get('dimensions')
+        if not isinstance(dimensions, int) or dimensions <= 0:
+            raise ValueError('vector field metadata dimensions must be positive')
+        sections = field.get('storage_sections')
+        if not isinstance(sections, list) or not sections:
+            raise ValueError('vector field metadata requires storage_sections')
+        for section in sections:
+            if not isinstance(section, str) or len(section) != 8:
+                raise ValueError('vector field section tags must be strings')
+
+
+def validate_vector_field_metadata_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+) -> VectorFieldHeader:
+    header = unpack_vector_field_header(data, offset)
+    if header.magic != VECTOR_FIELD_MAGIC:
+        raise ValueError('invalid vector field metadata magic')
+    if (
+        header.version != VECTOR_FIELD_VERSION or
+        header.header_bytes != VECTOR_FIELD_HEADER_BYTES
+    ):
+        raise ValueError('unsupported vector field metadata header')
+    if header.field_count <= 0:
+        raise ValueError('vector field metadata field count must be positive')
+    if header.payload_offset != VECTOR_FIELD_HEADER_BYTES:
+        raise ValueError('vector field metadata offset is not canonical')
+    if header.payload_bytes == 0:
+        raise ValueError('vector field metadata payload must not be empty')
+    if header.payload_offset + header.payload_bytes != byte_size:
+        raise ValueError('vector field metadata size mismatch')
+    if not range_is_valid(byte_size, header.payload_offset, header.payload_bytes):
+        raise ValueError('vector field metadata payload range is invalid')
+    payload_start = offset + header.payload_offset
+    payload_end = payload_start + header.payload_bytes
+    try:
+        payload = json.loads(data[payload_start:payload_end].decode('utf-8'))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ValueError('vector field metadata payload is not valid JSON') from exc
+    validate_vector_field_payload(payload)
+    if len(payload['fields']) != header.field_count:
+        raise ValueError('vector field metadata field count mismatch')
+    return header
+
+
+def read_vector_field_metadata_summary_from_blob(
+    data: bytes,
+    offset: int,
+    byte_size: int,
+) -> dict[str, Any]:
+    header = validate_vector_field_metadata_blob(data, offset, byte_size)
+    payload_start = offset + header.payload_offset
+    payload_end = payload_start + header.payload_bytes
+    payload = json.loads(data[payload_start:payload_end].decode('utf-8'))
+    summary = header.to_dict()
+    summary['offset'] = offset
+    summary['bytes'] = byte_size
+    summary['fields'] = payload['fields']
+    return summary
+
+
 def read_section_directory_summary_from_blob(
     data: bytes,
     offset: int,
@@ -7267,6 +7814,25 @@ def validate_shard_forest_metadata_extension(
                 'vector RQ-affine dimensions must match segment dimensions'
             )
         return 0, 0
+    if magic == VECTOR_AFFINE_QUANT_MAGIC:
+        quant_header = validate_vector_affine_quant_metadata_blob(
+            data,
+            offset + extension_offset,
+            header.total_bytes - extension_offset,
+            base_records,
+        )
+        if quant_header.dimensions != dimensions:
+            raise ValueError(
+                'vector affine quant dimensions must match segment dimensions'
+            )
+        return 0, 0
+    if magic == VECTOR_FIELD_MAGIC:
+        validate_vector_field_metadata_blob(
+            data,
+            offset + extension_offset,
+            header.total_bytes - extension_offset,
+        )
+        return 0, 0
     if magic == FULL_VECTOR_MAGIC:
         full_vector_header = validate_full_vector_metadata_blob(
             data,
@@ -7461,6 +8027,24 @@ def validate_shard_forest_metadata_extension(
                 raise ValueError(
                     'vector RQ-affine dimensions must match segment dimensions'
                 )
+        elif record.tag == VECTOR_AFFINE_QUANT_MAGIC:
+            quant_header = validate_vector_affine_quant_metadata_blob(
+                data,
+                section_offset,
+                record.section_bytes,
+                base_records,
+            )
+            if quant_header.dimensions != dimensions:
+                raise ValueError(
+                    'vector affine quant dimensions must match segment '
+                    'dimensions'
+                )
+        elif record.tag == VECTOR_FIELD_MAGIC:
+            validate_vector_field_metadata_blob(
+                data,
+                section_offset,
+                record.section_bytes,
+            )
         elif record.tag == FULL_VECTOR_MAGIC:
             full_vector_header = validate_full_vector_metadata_blob(
                 data,
@@ -7681,6 +8265,8 @@ def pack_shard_forest_metadata(
     score_table_metadata: bytes = b'',
     vector_pq_metadata: bytes = b'',
     vector_rq_affine_metadata: bytes = b'',
+    vector_affine_quant_metadata: bytes = b'',
+    vector_field_metadata: bytes = b'',
     full_vector_metadata: bytes = b'',
     heap_tid_map_metadata: bytes = b'',
 ) -> bytes:
@@ -7850,6 +8436,23 @@ def pack_shard_forest_metadata(
             raise ValueError(
                 'vector RQ-affine metadata requires shard dimensions'
             )
+    if vector_affine_quant_metadata:
+        quant_header = validate_vector_affine_quant_metadata_blob(
+            vector_affine_quant_metadata,
+            0,
+            len(vector_affine_quant_metadata),
+            base_records,
+        )
+        if quant_header.dimensions != dimensions:
+            raise ValueError(
+                'vector affine quant metadata requires shard dimensions'
+            )
+    if vector_field_metadata:
+        validate_vector_field_metadata_blob(
+            vector_field_metadata,
+            0,
+            len(vector_field_metadata),
+        )
     if full_vector_metadata:
         validate_full_vector_metadata_blob(
             full_vector_metadata,
@@ -7879,6 +8482,8 @@ def pack_shard_forest_metadata(
         tail_vector_upper_compact_proof_metadata or
         vector_pq_metadata or
         vector_rq_affine_metadata or
+        vector_affine_quant_metadata or
+        vector_field_metadata or
         full_vector_metadata or
         heap_tid_map_metadata
     ):
@@ -7936,6 +8541,13 @@ def pack_shard_forest_metadata(
                 VECTOR_RQ_AFFINE_MAGIC,
                 vector_rq_affine_metadata,
             ))
+        if vector_affine_quant_metadata:
+            sections.append((
+                VECTOR_AFFINE_QUANT_MAGIC,
+                vector_affine_quant_metadata,
+            ))
+        if vector_field_metadata:
+            sections.append((VECTOR_FIELD_MAGIC, vector_field_metadata))
         if full_vector_metadata:
             sections.append((FULL_VECTOR_MAGIC, full_vector_metadata))
         if heap_tid_map_metadata:
@@ -8369,6 +8981,37 @@ def read_shard_forest_metadata_summary_from_path(
                 metadata_start,
                 metadata_bytes,
                 header.base_records,
+            )
+        )
+    vector_quant_section = find_shard_forest_section(
+        data,
+        header.shard_forest_metadata_offset,
+        header.shard_forest_metadata_bytes,
+        VECTOR_AFFINE_QUANT_MAGIC,
+    )
+    if vector_quant_section is not None:
+        metadata_start, metadata_bytes = vector_quant_section
+        payload['vector_affine_quant_metadata'] = (
+            read_vector_affine_quant_metadata_summary_from_blob(
+                data,
+                metadata_start,
+                metadata_bytes,
+                header.base_records,
+            )
+        )
+    vector_field_section = find_shard_forest_section(
+        data,
+        header.shard_forest_metadata_offset,
+        header.shard_forest_metadata_bytes,
+        VECTOR_FIELD_MAGIC,
+    )
+    if vector_field_section is not None:
+        metadata_start, metadata_bytes = vector_field_section
+        payload['vector_field_metadata'] = (
+            read_vector_field_metadata_summary_from_blob(
+                data,
+                metadata_start,
+                metadata_bytes,
             )
         )
     full_vector_section = find_shard_forest_section(

@@ -1547,7 +1547,7 @@ access method:
   stronger per-block certificates such as centroid/radius with tighter
   residual bounds, pivot bounds, product/subvector bounds, or a learned/codebook
   partition that produces certifiable compact regions;
-- use [`BM25v_PostgreSQL_Storage.md`](../../../BM25v_PostgreSQL_Storage.md)
+- use [`BM25v_PostgreSQL_Storage.md`](../../research/bm25v/BM25v_PostgreSQL_Storage.md)
   and
   [`BM25v_Index_Relation_Storage.md`](../../../BM25v_Index_Relation_Storage.md)
   as the active storage design references;

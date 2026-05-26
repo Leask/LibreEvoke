@@ -11,6 +11,10 @@ The current gate says:
 - Source-Union V0 base-generation batch parity is stable on q100 and q300.
 - The C path uses one PostgreSQL-owned generation per dataset and generation-owned `BM25VP2`, `BM25VP1`, `BM25VR2`, and `BM25RW1` metadata.
 - External VectorChord/rabitq8 remains diagnostic-only. The BM25v-owned RQ-affine variant has been integrated as `BM25VP2`, keeps exact fused rerank semantics, and is the current default wrapper vector source after local C/Python smoke.
+- The newer vector precision work adds `BM25VX1` field declarations and
+  `BM25VQ1` q4/q8 affine payloads. That path is still a diagnostic candidate:
+  `BM25VP2` remains the readiness baseline until the q100/q300 `BM25VQ1`
+  gates pass.
 - Immutable generation storage safety smoke passes locally.
 - Existing BM25 main paths do not show a repeatable regression against `origin/main`.
 - A small local `USING bm25v` user-table smoke passes with the current installed branch.
@@ -183,5 +187,7 @@ The next phase should implement only the minimal experimental user surface:
 3. Finalize one weighted query function and one explain/inspect path.
 4. Document the feature as experimental/internal-first.
 5. Keep field/term frontier, scheduler constants, and Deep Fusion variants research-only.
+6. Keep vector precision experiments behind the Source-Union V0 exact-rerank
+   contract until q100/q300 parity is complete.
 
 Do not expose source-window knobs, field/term frontier variants, VU labels, or approximate ANN shortcuts in the public API.

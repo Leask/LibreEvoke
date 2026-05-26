@@ -26,6 +26,7 @@ from typing import Any
 import benchmark_bm25v_oracle as oracle
 import benchmark_bm25v_postgres_segment as pgseg
 import bm25v_segment_format as segment_format
+import bm25v_vector_precision as vector_precision
 
 
 DEFAULT_DSN = 'dbname=postgres'
@@ -68,6 +69,32 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--limit', type=int, default=0)
     parser.add_argument('--dimensions', type=int, default=0)
     parser.add_argument('--metric', choices=('l2',), default='l2')
+    parser.add_argument(
+        '--vector-source-precision',
+        choices=vector_precision.VALID_PRECISION_VALUES,
+        default='auto',
+        help=(
+            'External vector column precision. auto infers common PostgreSQL, '
+            'pgvector, and VectorChord types.'
+        ),
+    )
+    parser.add_argument(
+        '--vector-index-precision',
+        choices=vector_precision.VALID_PRECISION_VALUES,
+        default='auto',
+        help=(
+            'BM25v internal vector precision. auto preserves source precision '
+            'up to f32; f64 sources default to f32.'
+        ),
+    )
+    parser.add_argument(
+        '--no-vector-exact',
+        action='store_true',
+        help=(
+            'Do not store the exact full-vector rerank payload. This is not '
+            'the default product-safe path.'
+        ),
+    )
     parser.add_argument(
         '--segment-profile',
         choices=('product', 'diagnostic'),
@@ -231,6 +258,70 @@ def validate_dimensions(
         )
 
 
+def storage_sections_for_policy(
+    policy: vector_precision.VectorPrecisionPolicy,
+) -> list[str]:
+    sections = ['BM25VP1\0']
+    if affine_quant_bits_for_policy(policy) > 0:
+        sections.append('BM25VQ1\0')
+    else:
+        sections.append('BM25VP2\0')
+    if policy.exact:
+        sections.append('BM25VV1\0')
+    return sections
+
+
+def affine_quant_bits_for_policy(
+    policy: vector_precision.VectorPrecisionPolicy,
+) -> int:
+    if policy.index_precision == 'q4':
+        return 4
+    if policy.index_precision == 'q8':
+        return 8
+    return 0
+
+
+def prepare_vector_precision_policy(
+    args: argparse.Namespace,
+    dimensions: int,
+    source_type: str,
+) -> vector_precision.VectorPrecisionPolicy:
+    policy = vector_precision.resolve_vector_precision_policy(
+        source_type=source_type,
+        source_precision=args.vector_source_precision,
+        index_precision=args.vector_index_precision,
+        exact=not args.no_vector_exact,
+    )
+    field_metadata = segment_format.pack_vector_field_metadata([
+        {
+            'field_name': args.vector_field,
+            'source_type': policy.source_type,
+            'source_precision': policy.source_precision,
+            'source_precision_bits': policy.to_dict()[
+                'source_precision_bits'
+            ],
+            'index_precision': policy.index_precision,
+            'index_precision_bits': policy.to_dict()['index_precision_bits'],
+            'optimizer_precision': (
+                'q4' if policy.index_precision == 'q4' else 'q8'
+            ),
+            'default_max_index_precision': (
+                policy.default_max_index_precision
+            ),
+            'exact': policy.exact,
+            'dimensions': dimensions,
+            'metric': args.metric,
+            'storage_sections': storage_sections_for_policy(policy),
+        },
+    ])
+    args.index_source_union_vector_field_metadata = field_metadata
+    args.index_source_union_affine_quant_bits = affine_quant_bits_for_policy(
+        policy
+    )
+    args.vector_precision_policy = policy
+    return policy
+
+
 def resolve_generation_id(args: argparse.Namespace) -> int:
     if args.generation_id > 0:
         return args.generation_id
@@ -267,7 +358,7 @@ def resolve_generation_id(args: argparse.Namespace) -> int:
 
 def read_source_documents(
     args: argparse.Namespace,
-) -> tuple[list[oracle.Document], int, dict[int, tuple[int, int]]]:
+) -> tuple[list[oracle.Document], int, dict[int, tuple[int, int]], str]:
     try:
         import psycopg
         from psycopg import sql
@@ -279,6 +370,9 @@ def read_source_documents(
     select_items = [
         sql.SQL('ctid::text AS _bm25v_ctid'),
         sql.SQL('{} AS _bm25v_vector').format(sql.Identifier(args.vector_field)),
+        sql.SQL('pg_typeof({})::text AS _bm25v_vector_type').format(
+            sql.Identifier(args.vector_field)
+        ),
     ]
     if args.doc_id_column:
         select_items.append(
@@ -308,6 +402,7 @@ def read_source_documents(
     documents: list[oracle.Document] = []
     ctid_by_doc_id: dict[int, tuple[int, int]] = {}
     dimensions = 0
+    vector_source_type = 'unknown'
     with psycopg.connect(args.dsn, row_factory=dict_row) as conn:
         with conn.cursor() as cur:
             cur.execute(query)
@@ -331,6 +426,7 @@ def read_source_documents(
                     )
                 if dimensions == 0:
                     dimensions = len(vector)
+                    vector_source_type = str(row['_bm25v_vector_type'])
                 elif len(vector) != dimensions:
                     raise ValueError(
                         f'mixed vector dimensions at row {row_index}: '
@@ -368,10 +464,11 @@ def read_source_documents(
                 )
     if len(documents) < 2:
         raise ValueError('BM25v V0 builder requires at least two documents')
-    return documents, dimensions, ctid_by_doc_id
+    return documents, dimensions, ctid_by_doc_id, vector_source_type
 
 
 def product_builder_args(args: argparse.Namespace) -> argparse.Namespace:
+    policy = args.vector_precision_policy
     return SimpleNamespace(
         segment_partition_mode='sequential',
         generation_delta_docs=0,
@@ -390,8 +487,16 @@ def product_builder_args(args: argparse.Namespace) -> argparse.Namespace:
         index_source_union_pq_subvectors=args.pq_subvectors,
         index_source_union_pq_centroids=args.pq_centroids,
         index_source_union_pq_iterations=args.pq_iterations,
-        index_source_union_full_vector_rerank=True,
-        index_source_union_rq_affine=True,
+        index_source_union_full_vector_rerank=policy.exact,
+        index_source_union_rq_affine=(
+            affine_quant_bits_for_policy(policy) == 0
+        ),
+        index_source_union_affine_quant_bits=(
+            affine_quant_bits_for_policy(policy)
+        ),
+        index_source_union_vector_field_metadata=(
+            args.index_source_union_vector_field_metadata
+        ),
         index_source_union_active_gather_only=False,
         index_source_union_compact_proof_prefix_multiplier=0.0,
         seed=args.seed,
@@ -529,7 +634,14 @@ def main() -> int:
     resolve_generation_ms = (time.perf_counter() - phase_started) * 1000.0
 
     phase_started = time.perf_counter()
-    documents, dimensions, ctid_by_doc_id = read_source_documents(args)
+    documents, dimensions, ctid_by_doc_id, vector_source_type = (
+        read_source_documents(args)
+    )
+    vector_policy = prepare_vector_precision_policy(
+        args,
+        dimensions,
+        vector_source_type,
+    )
     read_source_ms = (time.perf_counter() - phase_started) * 1000.0
 
     validate_dimensions(documents, dimensions, args)
@@ -562,6 +674,8 @@ def main() -> int:
         'text_fields': args.text_field,
         'field_labels': ['title'] + (['body'] if len(args.text_field) > 1 else []),
         'vector_field': args.vector_field,
+        'vector_source_type': vector_source_type,
+        'vector_precision_policy': vector_policy.to_dict(),
         'metric': args.metric,
         'segment_profile': args.segment_profile,
         'dimensions': dimensions,

@@ -151,6 +151,16 @@ def parse_args() -> argparse.Namespace:
         help='Do not attach BM25VP2 RQ-affine vector-source metadata.',
     )
     parser.add_argument(
+        '--affine-quant-bits',
+        type=int,
+        choices=(0, 4, 8),
+        default=0,
+        help=(
+            'Attach BM25VQ1 affine-quantized vector-source metadata. '
+            'Use with --no-rq-affine to force the generic q4/q8 path.'
+        ),
+    )
+    parser.add_argument(
         '--keep-work-root',
         action='store_true',
         help='Keep temporary work root when --work-root is omitted.',
@@ -682,6 +692,11 @@ def run_c_source_union(
         command.append('--index-source-union-full-vector-rerank')
     if not args.no_rq_affine:
         command.append('--index-source-union-rq-affine')
+    if args.affine_quant_bits:
+        command.extend([
+            '--index-source-union-affine-quant-bits',
+            str(args.affine_quant_bits),
+        ])
     if args.sql_surface == 'public-wrapper':
         command.append('--index-source-union-public-wrapper')
     try:
@@ -1022,6 +1037,7 @@ def run_parameters(args: argparse.Namespace) -> dict[str, Any]:
         'shard_hivf_config': args.shard_hivf_config,
         'full_vector_rerank': not args.no_full_vector_rerank,
         'rq_affine': not args.no_rq_affine,
+        'affine_quant_bits': args.affine_quant_bits,
     }
 
 
@@ -1047,6 +1063,7 @@ def resumable_parameters(parameters: dict[str, Any]) -> dict[str, Any]:
             'shard_hivf_config',
             'full_vector_rerank',
             'rq_affine',
+            'affine_quant_bits',
         )
     }
 

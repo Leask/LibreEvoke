@@ -55,7 +55,7 @@ Inputs:
 - [BM25v Exploration Final Closeout](BM25v_Exploration_Final_Closeout.md)
 - [BM25v Research Document Index](BM25v_Research_Doc_Index.md)
 - [BM25v Source-Union V0 Report](BM25v_Source_Union_V0_Report.md)
-- [BM25v Physical Ideas Round 2 Final Report](BM25v_Physical_Ideas_Round2_Final_Report.md)
+- [BM25v Physical Ideas Round 2 Final Report](docs/research/bm25v/BM25v_Physical_Ideas_Round2_Final_Report.md)
 - [BM25v Productization Scope Cutline](BM25v_Productization_Scope_Cutline.md)
 
 Acceptance:
@@ -682,6 +682,12 @@ Result:
   candidates from `601.18` to `572.71` in Python diagnostics. `BM25VP2`
   RQ-affine is now integrated into the C diagnostic/default wrapper path, with
   full q100/q300 wrapper parity still pending after the local smoke.
+- The active vector precision work is recorded in
+  [BM25v Vector Precision Storage Plan](BM25v_Vector_Precision_Storage_Plan.md).
+  `BM25VX1` records source/index precision and exact policy. `BM25VQ1`
+  provides q4/q8 affine payloads for diagnostic vector-source gates. `BM25VP2`
+  remains the product-active vector source until the BM25VQ1 q100/q300 matrix
+  passes.
 - `BM25VR2` block metadata is safe, but current diagnostic pruning is still
   after decode/materialization. It is a later C integration target, not a
   blocker for product/API work.
@@ -708,9 +714,10 @@ The current active scope is now deliberately small:
    restart survival.
 7. Run production-shaped smoke on Commons arXiv/PubMed larger windows,
    including cold/hot latency.
-8. Keep only three bounded performance tracks open:
+8. Keep only four bounded performance tracks open:
    `BM25VP1` exact-fallback vector optimization, `BM25VP2` RQ-affine vector
-   source integration, and `BM25VR2` decode-before-materialization pruning.
+   source integration, `BM25VQ1` q4/q8 diagnostic precision gates, and
+   `BM25VR2` decode-before-materialization pruning.
 
 Everything else is cut, deferred, or diagnostic-only as recorded in
 [BM25v Productization Scope Cutline](BM25v_Productization_Scope_Cutline.md).

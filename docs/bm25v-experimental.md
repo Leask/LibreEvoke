@@ -19,6 +19,8 @@ BM25v is experimental. The supported development baseline is:
 - One vector field per BM25v index.
 - One or two text fields per BM25v index.
 - `l2` vector distance.
+- Vector source/index precision policy with `f32` as the default maximum index
+  precision and exact rerank enabled by default.
 - PostgreSQL-owned immutable generations.
 - Exact fused rerank as the final ranking truth.
 
@@ -36,6 +38,10 @@ A BM25v index is a normal PostgreSQL index relation using the experimental
   default Source-Union V0 scheduler.
 - `BM25VP1`: scalar-bound/PQ vector candidate metadata retained as certified
   fallback for older generations and diagnostics.
+- `BM25VX1`: vector field declaration metadata, including source precision,
+  index precision, exact policy, metric, and owned vector sections.
+- `BM25VQ1`: generic q4/q8 affine-quantized vector payload used by diagnostic
+  lower-precision vector-source gates.
 - `BM25VR2`: query-independent lexical row scoring data.
 - `BM25RW1`: lexical row block-upper metadata.
 - `BM25VV1`: full-vector exact rerank payload.
@@ -59,6 +65,8 @@ python3 scripts/bm25v_build_index_from_table.py \
   --text-field title \
   --text-field body \
   --vector-field embedding \
+  --vector-source-precision auto \
+  --vector-index-precision auto \
   --dimensions 256 \
   --summary-output /tmp/documents-bm25v-build.json
 ```
@@ -81,6 +89,24 @@ application queries join back to the source heap through the captured `ctid`.
 The vector field may be returned by PostgreSQL as a numeric array or as a
 comma-separated bracketed value such as `pgvector` text output. The build helper
 parses it into `real[]`-like values before constructing the generation.
+
+Vector source precision and index precision are separate. The default is
+`--vector-source-precision auto`, `--vector-index-precision auto`, and
+`exact=true`. Automatic source inference recognizes common PostgreSQL,
+pgvector, and VectorChord-style type names:
+
+| Source type | Inferred source precision | Default index precision |
+|---|---|---|
+| `double precision[]`, `float8[]` | `f64` | `f32` |
+| `real[]`, `float4[]`, `vector` | `f32` | `f32` |
+| `halfvec` | `f16` | `f16` |
+| `rabitq8` | `q8` | `q8` |
+| `rabitq4` | `q4` | `q4` |
+
+The index precision cannot exceed the source precision. `f64` sources default
+to `f32` inside the index because more than 32-bit precision is not useful for
+the current BM25v search path. Use `--no-vector-exact` only for diagnostics;
+the product path keeps `BM25VV1` exact rerank payloads.
 
 The helper performs early validation before publishing:
 
@@ -310,6 +336,8 @@ are diagnostics rather than application API.
 - No mutable realtime maintenance path yet; rebuild publishes a new immutable
   generation.
 - One vector field, one or two text fields, and `l2` distance only.
+- q4/q8 `BM25VQ1` vector-source payloads are diagnostic until their q100/q300
+  gates pass; `BM25VP2` remains the product-active vector optimizer.
 - Snowflake 256-d normalized embeddings are the current benchmark baseline, but
   the extension only sees numeric vectors.
 - Public `CREATE INDEX USING bm25v` DDL and final weighted-query syntax remain

@@ -6,7 +6,7 @@ Branch: `bm25v`
 
 First-pass report: [BM25v_Research_Report.md](BM25v_Research_Report.md)
 
-Benchmark/oracle guide: [BM25v_Benchmark_Guide.md](BM25v_Benchmark_Guide.md)
+Benchmark/oracle guide: [BM25v_Benchmark_Guide.md](../../../BM25v_Benchmark_Guide.md)
 
 ## Purpose
 
@@ -56,26 +56,26 @@ next gate is empirical:
 - only then continue to adaptive frontier execution.
 
 The benchmark/oracle design has been drafted in
-[BM25v_Benchmark_Guide.md](BM25v_Benchmark_Guide.md). It adopts the
+[BM25v_Benchmark_Guide.md](../../../BM25v_Benchmark_Guide.md). It adopts the
 VectorChord/ANN pattern of recall-versus-throughput evaluation, but extends it
 with exact fused-ranking oracle checks, database filters, maintenance state,
 and branch-versus-`main` regression comparison.
 
 The initial executable harness is now available as
 `scripts/benchmark_bm25v_oracle.py`, with a focused smoke report at
-[docs/performance/reports/bm25v-oracle-harness.md](docs/performance/reports/bm25v-oracle-harness.md).
+[docs/performance/reports/bm25v-oracle-harness.md](../../performance/reports/bm25v-oracle-harness.md).
 It proves the exact fused-oracle contract on deterministic synthetic data and a
 BEIR-backed local slice.
 
 The first PostgreSQL-backed comparison runner is also available as
 `scripts/benchmark_bm25v_postgres.py`, with a focused smoke report at
-[docs/performance/reports/bm25v-postgres-comparison.md](docs/performance/reports/bm25v-postgres-comparison.md).
+[docs/performance/reports/bm25v-postgres-comparison.md](../../performance/reports/bm25v-postgres-comparison.md).
 It measures the current PostgreSQL BM25 fusion and hybrid candidate-fusion
 paths against the exact oracle.
 
 Branch-versus-`main` regression automation is available as
 `scripts/benchmark_bm25v_compare_main.py`, with a focused smoke report at
-[docs/performance/reports/bm25v-main-comparison.md](docs/performance/reports/bm25v-main-comparison.md).
+[docs/performance/reports/bm25v-main-comparison.md](../../performance/reports/bm25v-main-comparison.md).
 The PostgreSQL runner now also supports `--vector-source pgvector-exact` as an
 exact dense-vector control and `--vector-source vectorchord-rq` for hosts with
 the `vchord` extension installed. The local development machine now has

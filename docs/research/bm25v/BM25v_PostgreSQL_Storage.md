@@ -8,7 +8,7 @@ Related:
 
 - [BM25v Design](BM25v_Design.md)
 - [BM25v PostgreSQL-Facing Prototype](BM25v_PostgreSQL_Prototype.md)
-- [BM25v Index-Relation Storage](BM25v_Index_Relation_Storage.md)
+- [BM25v Index-Relation Storage](../../../BM25v_Index_Relation_Storage.md)
 
 ## Purpose
 
@@ -200,7 +200,7 @@ parity parts of this gate.
 
 Move the same immutable generation concept into index pages.
 
-Detailed design: [BM25v Index-Relation Storage](BM25v_Index_Relation_Storage.md)
+Detailed design: [BM25v Index-Relation Storage](../../../BM25v_Index_Relation_Storage.md)
 
 Current status: V1 implemented as an experimental `bm25v` access method and
 index-relation storage shell.

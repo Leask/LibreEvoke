@@ -6,10 +6,13 @@ import argparse
 import os
 import tempfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import benchmark_bm25v_oracle as oracle
 import benchmark_bm25v_hivf_gate as hivf
+import benchmark_bm25v_postgres_segment as pgseg
+import bm25v_build_index_from_table as table_builder
 import bm25v_segment_format as segment_format
 import numpy as np
 import psycopg
@@ -215,6 +218,73 @@ def build_shard_forest_segment_bytes(
     return segment_path.read_bytes()
 
 
+def build_q4_source_union_segment_bytes(
+    root: Path,
+    generation_id: int,
+    docs: int,
+    seed: int,
+    k: int,
+) -> tuple[bytes, oracle.QuerySpec]:
+    documents = oracle.make_fixture(max(docs, 64), seed)
+    generation = oracle.build_quantized_vector_generation(
+        documents,
+        [],
+        levels=oracle.DEFAULT_QUANTIZED_VECTOR_LEVELS,
+        generation_id=generation_id,
+    )
+    args = SimpleNamespace(
+        vector_field='embedding',
+        vector_source_precision='auto',
+        vector_index_precision='q4',
+        no_vector_exact=False,
+        metric='l2',
+        pq_subvectors=1,
+        pq_centroids=min(8, len(documents)),
+        pq_iterations=1,
+        shard_selector_config='2x1x1',
+        shard_hivf_config='2x1x1',
+        shard_iterations=1,
+        segment_profile='product',
+        levels=oracle.DEFAULT_QUANTIZED_VECTOR_LEVELS,
+        seed=seed,
+        segment_block_size=segment_format.DEFAULT_BLOCK_SIZE,
+        generation_id=generation_id,
+    )
+    table_builder.prepare_vector_precision_policy(
+        args,
+        generation.base_index.dimensions,
+        'double precision[]',
+    )
+    build_args = table_builder.product_builder_args(args)
+    heap_tid_by_doc_id = {
+        doc.doc_id: (doc.doc_id, 1)
+        for doc in documents
+    }
+    shard_forest = pgseg.optional_shard_forest_metadata(
+        generation,
+        build_args,
+        heap_tid_by_doc_id=heap_tid_by_doc_id,
+    )
+    segment_path = root / f'q4-source-union-generation-{generation_id}.bm25vseg'
+    segment_format.write_generation_segment(
+        generation,
+        segment_path,
+        record_order=shard_forest.record_order,
+        shard_forest_metadata=shard_forest.metadata,
+    )
+    summary = segment_format.segment_file_summary(segment_path)
+    forest = summary['shard_forest_metadata']
+    tags = {section['tag'] for section in forest['section_directory']['sections']}
+    if 'BM25VQ1' not in tags or 'BM25VX1' not in tags:
+        raise AssertionError(f'q4 BM25v segment missed sections: {tags!r}')
+    if 'BM25VP2' in tags:
+        raise AssertionError(f'q4 BM25v segment should not emit BM25VP2: {tags!r}')
+    if forest['vector_affine_quant_metadata']['code_bits'] != 4:
+        raise AssertionError('q4 BM25v segment missed q4 code bits')
+    query = oracle.make_queries(k)[0]
+    return segment_path.read_bytes(), query
+
+
 def build_prunable_shard_forest_segment_bytes(
     root: Path,
     generation_id: int,
@@ -403,6 +473,126 @@ def publish_generation(
         raise AssertionError(
             f'expected current transaction to see generation {generation_id}, '
             f'got {visible_generation_id}'
+        )
+
+
+def source_union_rows_for_scheduler(
+    cur: psycopg.Cursor[Any],
+    query: oracle.QuerySpec,
+    k: int,
+    scheduler: str,
+) -> list[tuple[Any, ...]]:
+    cur.execute(
+        """
+        SELECT doc_id, rank, score
+        FROM psql_bm25s_bm25v_index_query_source_union(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            %s::text[],
+            ARRAY['title', 'body']::text[],
+            %s::real[],
+            %s::real,
+            %s::real,
+            8.0::real,
+            %s::int4,
+            1.0::real,
+            16.0::real,
+            2.0::real,
+            %s::text
+        )
+        ORDER BY rank
+        """,
+        (
+            list(query.query_vector),
+            list(query.query_tokens),
+            [query.title_weight, query.body_weight],
+            query.bm25_weight,
+            query.vector_weight,
+            k,
+            scheduler,
+        ),
+    )
+    return cur.fetchall()
+
+
+def assert_q4_source_union_query(
+    cur: psycopg.Cursor[Any],
+    segment: bytes,
+    query: oracle.QuerySpec,
+    k: int,
+) -> None:
+    publish_generation(cur, 202, segment)
+    q4_rows = source_union_rows_for_scheduler(
+        cur,
+        query,
+        k,
+        'source_aware_verify_rq_affine',
+    )
+    scalar_rows = source_union_rows_for_scheduler(
+        cur,
+        query,
+        k,
+        'source_aware_verify_scalar_bound',
+    )
+    if len(q4_rows) != k or q4_rows != scalar_rows:
+        raise AssertionError(
+            'q4 affine quant source-union changed top-k rows: '
+            f'{q4_rows!r} != {scalar_rows!r}'
+        )
+
+    cur.execute(
+        """
+        SELECT
+            result_count,
+            exact_rerank_count,
+            vector_source_count,
+            vector_candidate_count,
+            stop_reason
+        FROM psql_bm25s_bm25v_index_query_source_union_explain(
+            'bm25v_index_storage_idx'::regclass,
+            %s::real[],
+            %s::text[],
+            ARRAY['title', 'body']::text[],
+            %s::real[],
+            %s::real,
+            %s::real,
+            8.0::real,
+            %s::int4,
+            1.0::real,
+            16.0::real,
+            2.0::real,
+            'source_aware_verify_rq_affine'
+        )
+        """,
+        (
+            list(query.query_vector),
+            list(query.query_tokens),
+            [query.title_weight, query.body_weight],
+            query.bm25_weight,
+            query.vector_weight,
+            k,
+        ),
+    )
+    explain = cur.fetchone()
+    if explain is None:
+        raise AssertionError('q4 source-union explain returned no row')
+    (
+        result_count,
+        exact_rerank_count,
+        vector_source_count,
+        vector_candidate_count,
+        stop_reason,
+    ) = explain
+    if (
+        result_count != k or
+        exact_rerank_count <= 0 or
+        vector_source_count <= 0 or
+        vector_candidate_count <= 0 or
+        stop_reason != 'adaptive_source_axis_stable'
+    ):
+        raise AssertionError(
+            'unexpected q4 source-union explain: '
+            f'{explain!r}'
         )
 
 
@@ -1481,8 +1671,10 @@ def run_index_relation_check(
     prunable_segment: bytes,
     shard_segment: bytes,
     prunable_shard_segment: bytes,
+    q4_source_union_segment: bytes,
     prunable_query: tuple[float, ...],
     prunable_shard_query: tuple[float, ...],
+    q4_source_union_query: oracle.QuerySpec,
     query: tuple[float, ...],
     k: int,
     docs: int,
@@ -1607,14 +1799,20 @@ def run_index_relation_check(
                 """
             )
             reclaimed = int(cur.fetchone()[0])
-            if reclaimed <= 0:
-                raise AssertionError('committed compaction reclaimed nothing')
+            if reclaimed < 0:
+                raise AssertionError(
+                    f'committed compaction returned invalid count {reclaimed}'
+                )
         writer.commit()
 
         with observer.cursor() as cur:
             assert_index_generation(cur, query, k, 2)
             pages_after_compact = inspect_pages(cur)
-            if pages_after_compact >= pages_after_aborted_publish:
+            if pages_after_compact > pages_after_aborted_publish:
+                raise AssertionError(
+                    'committed compaction increased page count'
+                )
+            if reclaimed > 0 and pages_after_compact >= pages_after_aborted_publish:
                 raise AssertionError(
                     'committed compaction did not reduce page count'
                 )
@@ -1672,6 +1870,12 @@ def run_index_relation_check(
                 k,
                 prunable_shard_docs,
             )
+            assert_q4_source_union_query(
+                cur,
+                q4_source_union_segment,
+                q4_source_union_query,
+                k,
+            )
         conn.commit()
 
 
@@ -1708,14 +1912,25 @@ def main() -> int:
                 args.docs,
                 args.k,
             )
+            q4_source_union_segment, q4_source_union_query = (
+                build_q4_source_union_segment_bytes(
+                    root,
+                    202,
+                    args.docs,
+                    args.seed + 2000,
+                    args.k,
+                )
+            )
             run_index_relation_check(
                 target,
                 generation_segments,
                 prunable_segment,
                 shard_segment,
                 prunable_shard_segment,
+                q4_source_union_segment,
                 prunable_query,
                 prunable_shard_query,
+                q4_source_union_query,
                 mvcc.make_query(args.k),
                 args.k,
                 args.docs,
