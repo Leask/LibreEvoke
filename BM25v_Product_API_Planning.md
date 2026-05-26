@@ -44,6 +44,8 @@ decision is archived in
 [BM25v Exploration Final Closeout](BM25v_Exploration_Final_Closeout.md).
 The final bounded performance pass is archived in
 [BM25v Final Performance Squeeze Report](BM25v_Final_Performance_Squeeze_Report.md).
+The active productization cutline is recorded in
+[BM25v Productization Scope Cutline](BM25v_Productization_Scope_Cutline.md).
 
 ## Current Internal Shape
 
@@ -300,15 +302,15 @@ them under diagnostics or omit them.
 11. Run BM25 main-path 10-run regression after any AM or SQL changes.
 12. Only then document BM25v as experimental user-facing functionality.
 
-## Open Decisions
+## Closed And Remaining Decisions
 
 | Decision | Current direction |
 | --- | --- |
 | Vector type support | Start with `vector`/`halfvec` only if available. Keep `float4[]` as diagnostic bridge, not the preferred public path. |
-| Multiple vector fields | Out of V0 scope; one vector source is enough for the first product API. |
+| Multiple vector fields | Cut from V0. One vector source is enough for the first product API. |
 | Text field declaration | Explicit build-time field list plus query-time JSON weights. |
 | Consistency policy | Default `eventual`; realtime held until mutable maintenance is designed. |
-| Maintenance | V0 requires explicit rebuild/refresh; background mutable-tail maintenance is a later phase. |
+| Maintenance | V0 requires explicit rebuild/refresh; background mutable-tail maintenance is deferred. |
 | API stability | BM25v remains experimental until one product wrapper passes q100/q300 and storage gates. |
 
 ## Next Concrete Step
@@ -333,3 +335,8 @@ experimental API/DDL path in the smallest safe order:
 Do not expose source scheduler knobs, fused-frontier variants, `BM25VS1`,
 file/bytea segment scanners, VU version switches, or field/term frontier
 diagnostics as public API.
+
+The following are out of V0 product API scope: Deep Fusion, field/term
+frontiers, fixed source-window policy, RabitQ/VectorChord as scoring truth,
+multiple vector fields, mutable realtime maintenance, and public access to
+scheduler/frontier/VU knobs.

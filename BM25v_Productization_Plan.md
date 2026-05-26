@@ -19,6 +19,10 @@ BM25VR2 lexical source
 Deep Fusion, field/term frontier, and ACORN/NaviX predicate-aware traversal are
 research-only until a new real source model changes the evidence.
 
+The active scope is now governed by
+[BM25v Productization Scope Cutline](BM25v_Productization_Scope_Cutline.md).
+When older reports disagree with that cutline, the cutline wins.
+
 ## Design Principles
 
 1. **Exact final ranking remains the default contract.**
@@ -52,6 +56,7 @@ Inputs:
 - [BM25v Research Document Index](BM25v_Research_Doc_Index.md)
 - [BM25v Source-Union V0 Report](BM25v_Source_Union_V0_Report.md)
 - [BM25v Physical Ideas Round 2 Final Report](BM25v_Physical_Ideas_Round2_Final_Report.md)
+- [BM25v Productization Scope Cutline](BM25v_Productization_Scope_Cutline.md)
 
 Acceptance:
 
@@ -671,20 +676,37 @@ Result:
 - Product-path engineering is now the highest-confidence next source of real
   improvement.
 
-## Immediate Next Commit Scope
+## Active Remaining Scope
 
-The next implementation scope is the experimental product/API gate:
+The current active scope is now deliberately small:
 
-1. keep Source-Union V0 as the default product executor;
-2. keep `BM25VP1`, `BM25VR2`, and `BM25RW1` as internal source details;
-3. expose one minimal weighted query wrapper and one explain/inspect path;
-4. document the helper-driven build/inspect/rebuild lifecycle, with AM-native
-   heap build explicitly left as the later hardening step;
-5. run storage hardening and production smoke: generation metadata,
-   field/vector declaration, crash/pinning/cleanup, Commons arXiv/PubMed larger
-   windows, and cold/hot query latency;
-6. keep only two bounded performance tracks active: `BM25VP1` exact-fallback
-   vector optimization and `BM25VR2` block-max decode pruning;
-7. rerun q100/q300 parity and BM25 main regression after any C/SQL/AM change.
+1. Keep Source-Union V0 as the default executor.
+2. Keep `psql_bm25s_bm25v_query(...)` and
+   `psql_bm25s_bm25v_explain(...)` as the only product-shaped query
+   entrypoints.
+3. Keep `BM25VP1`, `BM25VR2`, and `BM25RW1` internal.
+4. Use the helper-driven build/publish flow for V0 and document it clearly.
+   AM-native heap `ambuild` is deferred, not part of the immediate gate.
+5. Add or expose enough field/vector declaration metadata for inspect,
+   explain, and build summaries.
+6. Harden storage lifecycle: generation metadata, publish ordering,
+   scan-pinning, cleanup/compact guards, failed-publish invisibility, and
+   restart survival.
+7. Run production-shaped smoke on Commons arXiv/PubMed larger windows,
+   including cold/hot latency.
+8. Keep only two bounded performance tracks open:
+   `BM25VP1` exact-fallback vector optimization and `BM25VR2`
+   decode-before-materialization pruning.
 
-Do not start broad Deep Fusion work in this phase.
+Everything else is cut, deferred, or diagnostic-only as recorded in
+[BM25v Productization Scope Cutline](BM25v_Productization_Scope_Cutline.md).
+
+Validation rule:
+
+- local table-builder smoke after lifecycle/API changes;
+- storage safety smokes after generation-layout or publish changes;
+- q100 wrapper parity before q300 when query execution changes;
+- BM25 main 10-run regression after any C/SQL/AM change.
+
+Do not restart broad Deep Fusion, frontier, fixed-window scheduler, or ANN
+promotion work in this phase.

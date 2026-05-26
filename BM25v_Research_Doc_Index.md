@@ -17,6 +17,7 @@ current productization decision and which documents are preserved as evidence.
 | --- | --- |
 | [BM25v Exploration Final Closeout](BM25v_Exploration_Final_Closeout.md) | Final exploration decision: Source-Union V0 is the productization baseline; Deep Fusion is research-only. |
 | [BM25v Productization Plan](BM25v_Productization_Plan.md) | Next engineering plan for turning Source-Union V0 into a product path. |
+| [BM25v Productization Scope Cutline](BM25v_Productization_Scope_Cutline.md) | Active keep/cut/defer scope for current productization work. |
 | [BM25v Product API Planning](BM25v_Product_API_Planning.md) | Public API direction after Deep Fusion was closed as product track. |
 | [BM25v Source-Union V0 Report](BM25v_Source_Union_V0_Report.md) | Engineering evidence for q100/q300 C/Python parity, storage safety, and BM25 regression. |
 | [BM25v Physical Ideas Round 2 Final Report](BM25v_Physical_Ideas_Round2_Final_Report.md) | Final evidence for compact source shaping and the failed real-root Deep Fusion gate. |
@@ -36,6 +37,7 @@ time now.
 | [BM25v PostgreSQL Storage](BM25v_PostgreSQL_Storage.md) | PostgreSQL storage prototype details. |
 | [BM25v PostgreSQL-Facing Prototype](BM25v_PostgreSQL_Prototype.md) | Prototype notes for PostgreSQL-facing diagnostics. |
 | [BM25v Product API Planning](BM25v_Product_API_Planning.md) | API boundary and query wrapper direction. |
+| [BM25v Productization Scope Cutline](BM25v_Productization_Scope_Cutline.md) | Current source of truth for active, cut, and deferred product work. |
 | [BM25v V1 Status](BM25v_V1_Status.md) | Prior V1 status snapshot; secondary to the final closeout. |
 
 ## Quality And Benchmark Evidence
@@ -107,7 +109,8 @@ current plan unless explicitly cross-referenced by an authoritative document.
 When documents disagree, use this priority order:
 
 1. [BM25v Exploration Final Closeout](BM25v_Exploration_Final_Closeout.md)
-2. [BM25v Productization Plan](BM25v_Productization_Plan.md)
-3. [BM25v Source-Union V0 Report](BM25v_Source_Union_V0_Report.md)
-4. [BM25v Physical Ideas Round 2 Final Report](BM25v_Physical_Ideas_Round2_Final_Report.md)
-5. Older phase reports and design logs
+2. [BM25v Productization Scope Cutline](BM25v_Productization_Scope_Cutline.md)
+3. [BM25v Productization Plan](BM25v_Productization_Plan.md)
+4. [BM25v Source-Union V0 Report](BM25v_Source_Union_V0_Report.md)
+5. [BM25v Physical Ideas Round 2 Final Report](BM25v_Physical_Ideas_Round2_Final_Report.md)
+6. Older phase reports and design logs
