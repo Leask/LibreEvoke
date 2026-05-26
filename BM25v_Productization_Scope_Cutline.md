@@ -28,6 +28,7 @@ into scope.
 | Helper-driven table build | Keep for experimental V0 | `scripts/bm25v_build_index_from_table.py` is the smallest safe bridge from heap tables to PostgreSQL-owned immutable generations. |
 | Index inspect/layout inspect/compact | Keep for ops | These functions are needed to validate visible generations, section layout, and cleanup. |
 | `BM25VP1` 256-level scalar-bound vector source | Keep as default vector optimizer | It is exact-fallback/certified and reduces q300 full-vector reads to about `601` in the standalone gate. |
+| `BM25VP2` RQ-affine vector source candidate | Keep as bounded integration target | It preserves q100/q300 prefix coverage in Python diagnostics and reduces full-vector reads by about `4.7%` versus scalar-global control. |
 | `BM25VR2` + `BM25RW1` metadata | Keep as internal source detail | It preserves lexical scoring ownership and enables later decode-before-materialization pruning. |
 | Storage safety gate | Keep active | Publish ordering, scan pinning, failed-publish invisibility, compaction guards, and restart survival are product-critical. |
 | Commons larger-window smoke | Keep active | arXiv/PubMed style workloads are the target deployment shape and should validate cold/hot latency before product claims. |
@@ -58,7 +59,7 @@ into scope.
 | AM-native heap `ambuild` | Start after helper-driven build/query/inspect/rebuild lifecycle is stable and documented. |
 | BM25VR2 decode-before-materialization pruning | Start only as a bounded C increment, then run q100 before q300 and BM25 main regression after any C/SQL/AM change. |
 | Dedicated BM25v prewarm/cache API | Start after cold/hot query telemetry shows a repeatable production need. |
-| VectorChord/RabitQ optimizer integration | Revisit only with certified exact fallback that preserves q100/q300 set parity and does not widen rerank rows. |
+| External VectorChord/RabitQ optimizer integration | Revisit only with certified exact fallback that preserves q100/q300 set parity and does not widen rerank rows. Internal RQ-affine is now tracked separately as `BM25VP2`. |
 | Mutable-tail/background maintenance | Revisit after immutable generation publish, scan pinning, cleanup, and rebuild lifecycle are stable. |
 | More vector metrics or dimensions policy | Add only after a new q100/q300 matrix gates the metric and storage shape. |
 

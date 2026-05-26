@@ -314,6 +314,11 @@ Current implementation status:
 - `scripts/benchmark_bm25v_vector_pq_diag.py` is the JSON-producing C/Python
   parity contract. The current artifact is
   `docs/performance/data/diagnostics/bm25v-vector-pq-c-diag-current.json`;
+- `scripts/benchmark_bm25v_rq_vector_source.py` is the VectorChord/RabitQ-
+  inspired internal vector-source bound gate. It compares the current
+  scalar-global prefix bound with per-row RQ-affine byte codes and writes
+  q100/q300 artifacts such as
+  `docs/performance/data/diagnostics/bm25v-rq-vector-source-q300-current.json`;
 - `scripts/test_bm25v_lexical_row_diag.py` is the C reader parity smoke for
   `BM25VR2`. It compiles `scripts/bm25v_lexical_row_diag.c`, runs it against
   segment-owned lexical metadata, and asserts that C BM25 candidate rows,

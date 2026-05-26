@@ -22,6 +22,7 @@ current productization decision and which documents are preserved as evidence.
 | [BM25v Source-Union V0 Report](BM25v_Source_Union_V0_Report.md) | Engineering evidence for q100/q300 C/Python parity, storage safety, and BM25 regression. |
 | [BM25v Physical Ideas Round 2 Final Report](BM25v_Physical_Ideas_Round2_Final_Report.md) | Final evidence for compact source shaping and the failed real-root Deep Fusion gate. |
 | [BM25v Final Performance Squeeze Report](BM25v_Final_Performance_Squeeze_Report.md) | Final bounded BM25VP1/BM25VR2 performance pass before product/API work. |
+| [BM25v RQ Vector Source Report](BM25v_RQ_Vector_Source_Report.md) | Current VectorChord/RabitQ-inspired internal vector-source upgrade gate. |
 
 ## Productization Baseline
 
@@ -57,6 +58,7 @@ or making product claims.
 | [BM25v Embedding Model Comparison](BM25v_Embedding_Model_Comparison.md) | Snowflake vs BGE and RabitQ/ANN guard evidence. |
 | [BM25v PreProductization Report](BM25v_PreProductization_Report.md) | Earlier pre-productization quality snapshot. |
 | [BM25v Final Performance Squeeze Report](BM25v_Final_Performance_Squeeze_Report.md) | Current final bounded performance squeeze before product/API gate. |
+| [BM25v RQ Vector Source Report](BM25v_RQ_Vector_Source_Report.md) | q100/q300 internal RQ-affine vector source diagnostics. |
 
 ## Research-Only / Hold Lines
 

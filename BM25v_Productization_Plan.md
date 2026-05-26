@@ -668,6 +668,11 @@ Result:
   vector optimizer. q300 keeps exact coverage with about `601.22` full-vector
   candidates in the standalone prefix gate; 128-level scalar increases this to
   about `843.98`.
+- The later RQ-affine pass is recorded in
+  [BM25v RQ Vector Source Report](BM25v_RQ_Vector_Source_Report.md). It keeps
+  q100/q300 prefix coverage at `0` failures and reduces q300 full-vector
+  candidates from `601.18` to `572.71` in Python diagnostics. This makes
+  `BM25VP2` RQ-affine a bounded C diagnostic target, not yet the default.
 - `BM25VR2` block metadata is safe, but current diagnostic pruning is still
   after decode/materialization. It is a later C integration target, not a
   blocker for product/API work.
@@ -694,9 +699,9 @@ The current active scope is now deliberately small:
    restart survival.
 7. Run production-shaped smoke on Commons arXiv/PubMed larger windows,
    including cold/hot latency.
-8. Keep only two bounded performance tracks open:
-   `BM25VP1` exact-fallback vector optimization and `BM25VR2`
-   decode-before-materialization pruning.
+8. Keep only three bounded performance tracks open:
+   `BM25VP1` exact-fallback vector optimization, `BM25VP2` RQ-affine vector
+   source integration, and `BM25VR2` decode-before-materialization pruning.
 
 Everything else is cut, deferred, or diagnostic-only as recorded in
 [BM25v Productization Scope Cutline](BM25v_Productization_Scope_Cutline.md).
