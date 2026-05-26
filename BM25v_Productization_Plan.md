@@ -650,23 +650,30 @@ Stop and reassess if any of these happen:
 - `BM25VR2` pruning changes exact BM25 semantics.
 - Storage cleanup can remove a generation visible to a running scan.
 
+## Final Bounded Performance Squeeze
+
+Status: complete for the current checkpoint.
+
+The final bounded performance pass is recorded in
+[BM25v Final Performance Squeeze Report](BM25v_Final_Performance_Squeeze_Report.md).
+
+Result:
+
+- `BM25VP1` 256-level scalar-bound remains the best current exact-fallback
+  vector optimizer. q300 keeps exact coverage with about `601.22` full-vector
+  candidates in the standalone prefix gate; 128-level scalar increases this to
+  about `843.98`.
+- `BM25VR2` block metadata is safe, but current diagnostic pruning is still
+  after decode/materialization. It is a later C integration target, not a
+  blocker for product/API work.
+- Source-union rerank is already compact enough that fixed-window shrinking is
+  not acceptable without certified fallback.
+- Product-path engineering is now the highest-confidence next source of real
+  improvement.
+
 ## Immediate Next Commit Scope
 
-The next implementation scope has two explicit stages.
-
-Stage A is one final bounded performance squeeze. It must not restart broad
-Deep Fusion research:
-
-1. recheck whether `BM25VP1` can use a stronger exact-fallback vector-source
-   optimizer than scalar-bound without increasing rerank rows;
-2. recheck whether `BM25VR2` block-max metadata can prune lexical decode before
-   dense materialization without changing BM25 semantics;
-3. recheck whether source-union source limits can be certified by fallback, not
-   fixed-window optimism;
-4. quantify whether product-path engineering work gives larger wins than any
-   remaining algorithmic change.
-
-Stage B returns to the experimental product/API gate:
+The next implementation scope is the experimental product/API gate:
 
 1. keep Source-Union V0 as the default product executor;
 2. keep `BM25VP1`, `BM25VR2`, and `BM25RW1` as internal source details;

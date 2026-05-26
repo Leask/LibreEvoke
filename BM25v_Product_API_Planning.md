@@ -42,6 +42,8 @@ engineering sequence is tracked in
 [BM25v Productization Plan](BM25v_Productization_Plan.md). The final research
 decision is archived in
 [BM25v Exploration Final Closeout](BM25v_Exploration_Final_Closeout.md).
+The final bounded performance pass is archived in
+[BM25v Final Performance Squeeze Report](BM25v_Final_Performance_Squeeze_Report.md).
 
 ## Current Internal Shape
 
@@ -311,20 +313,8 @@ them under diagnostics or omit them.
 
 ## Next Concrete Step
 
-Before implementing more public surface, run one final bounded performance
-squeeze:
-
-1. keep `BM25VP1` optimization exact-fallback/certified; RabitQ and
-   VectorChord-style roots remain diagnostic unless they preserve q100/q300
-   exact set parity and do not widen rerank rows;
-2. test `BM25VR2` block-max/WAND-style pruning only if it can happen before
-   dense lexical materialization while preserving exact BM25 scoring;
-3. avoid fixed `top256` / `top512` source limits as default unless broad
-   fallback certifies them;
-4. compare remaining algorithmic wins against product-path wins such as build
-   metadata, inspect, prewarm/cache, and cold/hot query lifecycle.
-
-Then implement the experimental API/DDL path in the smallest safe order:
+The final bounded performance squeeze is complete. Now implement the
+experimental API/DDL path in the smallest safe order:
 
 1. Keep the V0 default executor as Source-Union over generation-owned
    `BM25VP1` + `BM25VR2`.
