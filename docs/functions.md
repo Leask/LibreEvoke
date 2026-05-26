@@ -106,13 +106,17 @@ For usage details, see [Experimental BM25v](bm25v-experimental.md).
 | `psql_bm25s_bm25v_query` | `(index_name regclass, query_vector real[], query_terms text[], field_names text[], field_weights real[], bm25_weight real = 1.0, vector_weight real = 1.0, top_k int4 = 100)` | `TABLE(doc_id int8, ctid tid, rank int4, score real, bm25_score real, vector_score real, generation_id int8)` | Query a PostgreSQL-owned BM25v Source-Union V0 generation and return exact fused top-k rows with optional heap TID plus BM25/vector score components. `ctid` is `NULL` for generations without a heap TID map. | Experimental BM25v API. |
 | `psql_bm25s_bm25v_explain` | `(index_name regclass, query_vector real[], query_terms text[], field_names text[], field_weights real[], bm25_weight real = 1.0, vector_weight real = 1.0, top_k int4 = 100)` | `jsonb` | Explain the same Source-Union V0 query path with candidate, rerank, source multiplier, stop reason, payload-page, and timing telemetry. | Experimental BM25v API. |
 
-## Experimental BM25v Segment Diagnostics
+## Internal BM25v Diagnostics
 
-These functions are part of the BM25v engineering harness, not the stable BM25
-retrieval API. The file-path variants are superuser-only because they read
-external segment files from the server filesystem. The `_bytes` variants read
-caller-supplied `bytea` payloads and support the database-owned storage
-prototype.
+These functions are part of the BM25v engineering harness, not the
+product-shaped BM25v API. Application code should use
+`psql_bm25s_bm25v_query(...)` and `psql_bm25s_bm25v_explain(...)` instead.
+The diagnostics remain SQL-visible while BM25v is experimental, but scheduler
+constants, fused-frontier variants, VU sections, file-path segment scanners,
+and `BM25VS1` paths are not stable product surface. The file-path variants are
+superuser-only because they read external segment files from the server
+filesystem. The `_bytes` variants read caller-supplied `bytea` payloads and
+support the database-owned storage prototype.
 
 | Function | Parameters | Returns | Purpose | Scope |
 |---|---|---|---|---|

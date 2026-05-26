@@ -98,6 +98,70 @@ Text-field mapping in V0 is fixed:
 V0 accepts at most two text fields. Broader field declaration belongs to the
 future product DDL design.
 
+## Build / Inspect / Rebuild Lifecycle
+
+The V0 lifecycle is explicit and generation-based:
+
+1. Run `scripts/bm25v_build_index_from_table.py` against the source heap table.
+2. The helper validates fields, vectors, document ids, and heap TIDs.
+3. It writes a new immutable generation and publishes it into the bm25v storage
+   index.
+4. New scans use the visible generation after commit.
+5. Rerunning the helper publishes a newer generation. Existing old generations
+   remain storage history until compacted.
+
+Inspect the active generation after every build:
+
+```sql
+SELECT *
+FROM psql_bm25s_bm25v_index_inspect(
+    'documents_bm25v_idx'::regclass
+);
+
+SELECT *
+FROM psql_bm25s_bm25v_index_layout_inspect(
+    'documents_bm25v_idx'::regclass
+);
+```
+
+The build helper also writes `publish_inspect` into the JSON summary. Treat a
+missing visible generation, wrong dimensions, wrong base record count, or
+unexpected payload-page count as a failed build.
+
+Rebuild is intentionally the same operation as build:
+
+```bash
+python3 scripts/bm25v_build_index_from_table.py \
+  --dsn 'dbname=mydb' \
+  --source-table public.documents \
+  --index-name documents_bm25v_idx \
+  --storage-table public.documents_bm25v_storage \
+  --doc-id-column id \
+  --text-field title \
+  --text-field body \
+  --vector-field embedding \
+  --dimensions 256 \
+  --summary-output /tmp/documents-bm25v-rebuild.json
+```
+
+After a rebuild, rerun `psql_bm25s_bm25v_index_inspect(...)` and verify that
+`visible_generation_id` increased and `base_records` matches the source table
+snapshot used by the helper.
+
+Compact only after readers no longer need old generations:
+
+```sql
+SELECT psql_bm25s_bm25v_index_compact(
+    'documents_bm25v_idx'::regclass
+);
+```
+
+The product gate should validate both cold and warm query latency with
+`psql_bm25s_bm25v_explain(...)`. A dedicated BM25v prewarm API is not part of
+V0 yet; if a workload needs connection-pool warmup, use a representative
+read-only explain/query smoke during application startup and measure the
+resulting cold/hot difference.
+
 ## Query
 
 Use the product-shaped wrapper:
