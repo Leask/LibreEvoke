@@ -45,6 +45,7 @@ or making product claims.
 | Document | Evidence type |
 | --- | --- |
 | [BM25v Recall Comparison Report](BM25v_Recall_Comparison_Report.md) | BM25-only vs BM25v recall comparison. |
+| [BM25s vs BM25v BEIR15 q300 Quality Matrix](BM25v_BEIR15_BM25s_vs_BM25v_Q300_Report.md) | Current strict q300 same-window BM25s lexical vs BM25v product-wrapper quality matrix. |
 | [BM25v Main Comparison](BM25v_Main_Comparison.md) | Main branch comparison notes. |
 | [BM25v Main Full Matrix Comparison](BM25v_Main_Full_Matrix_Comparison.md) | Full matrix comparison with main. |
 | [BM25v Readiness Gate Report](BM25v_Readiness_Gate_Report.md) | q100 readiness matrix. |

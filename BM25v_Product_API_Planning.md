@@ -26,6 +26,7 @@ important product gate numbers are:
 | q300 wrapper parity | 3742 / 3742 queries passed, C/exact set overlap 1.0 |
 | storage safety | index-relation MVCC/crash and generation MVCC/crash smokes passed |
 | BM25 regression | ids QPS +4.37%; text QPS mean -1.29%, median +0.70% |
+| q300 BM25s vs BM25v quality | BM25v product wrapper improves macro recall@100 by `+0.096243`, nDCG@10 by `+0.130718`, MAP@100 by `+0.130067`, and P@10 by `+0.052828` on the strict BEIR15 5k qrels-aware window. |
 
 The Source-Union V0 gate is now saved as milestone
 `bm25v-milestone-2-source-union-v0`.
@@ -310,7 +311,20 @@ them under diagnostics or omit them.
 
 ## Next Concrete Step
 
-Implement the experimental API/DDL path in the smallest safe order:
+Before implementing more public surface, run one final bounded performance
+squeeze:
+
+1. keep `BM25VP1` optimization exact-fallback/certified; RabitQ and
+   VectorChord-style roots remain diagnostic unless they preserve q100/q300
+   exact set parity and do not widen rerank rows;
+2. test `BM25VR2` block-max/WAND-style pruning only if it can happen before
+   dense lexical materialization while preserving exact BM25 scoring;
+3. avoid fixed `top256` / `top512` source limits as default unless broad
+   fallback certifies them;
+4. compare remaining algorithmic wins against product-path wins such as build
+   metadata, inspect, prewarm/cache, and cold/hot query lifecycle.
+
+Then implement the experimental API/DDL path in the smallest safe order:
 
 1. Keep the V0 default executor as Source-Union over generation-owned
    `BM25VP1` + `BM25VR2`.

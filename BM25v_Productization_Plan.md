@@ -589,6 +589,30 @@ Status: pre-API readiness gate is validated locally. See
 base-generation parity, storage safety, BM25 main regression, and local
 user-table smoke evidence.
 
+Active performance planning:
+
+- `BM25VP1` vector source is still the largest performance lever. The promoted
+  scalar-bound wrapper reduced q300 full-vector reads from almost the full
+  `4890 / 5000` window to about `596`, with q300 wrapper query mean around
+  `9.35 ms`. The next vector work must remain exact-fallback/certified:
+  approximate ANN, RabitQ, or VectorChord-style roots can be optimizer
+  candidates, but must not become final scoring truth or silently widen the
+  rerank surface.
+- `BM25VR2` lexical pruning remains worth one bounded pass, but it is not the
+  current primary bottleneck. q300 BM25 source time is about `0.13 ms`, while
+  the source still touches about `77%` of the 5k window and decodes many
+  postings. The only useful next increment is certified block-max/WAND-style
+  pruning before dense materialization. If it changes exact BM25 semantics, it
+  stays diagnostic-only.
+- Source-union candidate/rerank work is already compact. q300 rerank is about
+  `345` rows. Fixed `top256` / `top512` source shrinking must not become a
+  default policy unless a certified fallback preserves q100/q300 exact set
+  parity.
+- The largest remaining product gains are likely engineering gains rather than
+  new ranking algorithms: native build flow, generation metadata, inspect,
+  rebuild/compact lifecycle, prewarm/cache behavior, cold/hot query telemetry,
+  and repeatable benchmark harnesses.
+
 Tasks:
 
 1. Document:
@@ -628,15 +652,32 @@ Stop and reassess if any of these happen:
 
 ## Immediate Next Commit Scope
 
-The next implementation scope should move from engine exploration to the
-experimental product/API gate:
+The next implementation scope has two explicit stages.
+
+Stage A is one final bounded performance squeeze. It must not restart broad
+Deep Fusion research:
+
+1. recheck whether `BM25VP1` can use a stronger exact-fallback vector-source
+   optimizer than scalar-bound without increasing rerank rows;
+2. recheck whether `BM25VR2` block-max metadata can prune lexical decode before
+   dense materialization without changing BM25 semantics;
+3. recheck whether source-union source limits can be certified by fallback, not
+   fixed-window optimism;
+4. quantify whether product-path engineering work gives larger wins than any
+   remaining algorithmic change.
+
+Stage B returns to the experimental product/API gate:
 
 1. keep Source-Union V0 as the default product executor;
 2. keep `BM25VP1`, `BM25VR2`, and `BM25RW1` as internal source details;
-3. finish the VectorChord/RabitQ optimizer gate and decide whether it remains
-   diagnostic-only or becomes an optional optimizer with exact fallback;
-4. expose one minimal weighted query wrapper and one explain/inspect path;
-5. document BM25v as experimental and hide scheduler/frontier/VU knobs;
-6. rerun q100/q300 parity and BM25 main regression after any C/SQL/AM change.
+3. expose one minimal weighted query wrapper and one explain/inspect path;
+4. document the helper-driven build/inspect/rebuild lifecycle, with AM-native
+   heap build explicitly left as the later hardening step;
+5. run storage hardening and production smoke: generation metadata,
+   field/vector declaration, crash/pinning/cleanup, Commons arXiv/PubMed larger
+   windows, and cold/hot query latency;
+6. keep only two bounded performance tracks active: `BM25VP1` exact-fallback
+   vector optimization and `BM25VR2` block-max decode pruning;
+7. rerun q100/q300 parity and BM25 main regression after any C/SQL/AM change.
 
 Do not start broad Deep Fusion work in this phase.
