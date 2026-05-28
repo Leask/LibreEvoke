@@ -10639,6 +10639,13 @@ psql_bm25s_am_online_maintain_relation(
     table_close(heapRelation, AccessShareLock);
     heapRelation = NULL;
 
+    /*
+     * The caller holds the per-index advisory maintenance lock across this
+     * whole function. That lock serializes maintenance writers before front
+     * segment staging can reuse retired pages, while still letting ordinary
+     * RowExclusive delta writers move until the publish/tail-carry section
+     * takes ShareUpdateExclusiveLock below.
+     */
     if (replacement.index_valid)
     {
         psql_bm25s_am_stage_generation_from_index(
@@ -25789,8 +25796,9 @@ psql_bm25s_am_try_maintain_index_oid(Oid index_oid)
     /*
      * Online maintenance releases heavyweight relation locks while building
      * the replacement index so normal queries and RowExclusive writes keep
-     * moving. This per-index advisory lock only deduplicates psql_bm25s
-     * maintenance workers, preventing parallel rebuilds of the same index.
+     * moving. This per-index advisory lock deduplicates psql_bm25s maintenance
+     * workers before they can build, stage retired front pages, or publish a
+     * replacement generation for the same index.
      */
     if (!psql_bm25s_am_try_maintenance_lock(index_oid))
     {
