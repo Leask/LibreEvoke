@@ -4651,6 +4651,64 @@ COPY (
     )
 ) TO STDOUT;
 
+CREATE TABLE docs_text_segment_reuse (
+    id int primary key,
+    tokens text[] not null
+);
+
+INSERT INTO docs_text_segment_reuse VALUES
+    (1, ARRAY['segment','base']),
+    (2, ARRAY['segment','stable']);
+
+CREATE INDEX docs_text_segment_reuse_bm25_idx
+    ON docs_text_segment_reuse USING psql_bm25s (tokens)
+    WITH (
+        consistency = 'eventual',
+        auto_rebuild_threshold = 1,
+        query_overlay_max_records = 10
+    );
+
+INSERT INTO docs_text_segment_reuse VALUES
+    (3, ARRAY['segment','first']);
+
+COPY (
+    SELECT regexp_replace(
+        public.psql_bm25s_index_try_maintain(
+            'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
+        )::text,
+        'shared_preload_published=(true|false)',
+        'shared_preload_published=<bool>'
+    )
+) TO STDOUT;
+
+INSERT INTO docs_text_segment_reuse VALUES
+    (4, ARRAY['segment','second']);
+
+COPY (
+    SELECT regexp_replace(
+        public.psql_bm25s_index_try_maintain(
+            'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass
+        )::text,
+        'shared_preload_published=(true|false)',
+        'shared_preload_published=<bool>'
+    )
+) TO STDOUT;
+
+INSERT INTO docs_text_segment_reuse VALUES
+    (5, ARRAY['segment','fresh']);
+
+COPY (
+    SELECT d.id
+    FROM public.psql_bm25s_query_tokens(
+        'bm25_it.docs_text_segment_reuse_bm25_idx'::regclass,
+        ARRAY['fresh'],
+        5
+    ) h
+    JOIN bm25_it.docs_text_segment_reuse d ON d.ctid = h.ctid
+    WHERE h.score > 0
+    ORDER BY h.score DESC, d.id
+) TO STDOUT;
+
 SELECT *
 FROM public.psql_bm25s_query_ids(
     'bm25_it.docs_ids_auto_threshold_ratio_bm25_idx'::regclass,

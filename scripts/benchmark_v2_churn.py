@@ -155,9 +155,9 @@ def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         '''
         SELECT format(
-            'psql_bm25s_maintenance_state(rebuilds=%s, '
-            'pending_writes=%s, pending_deletes=%s, delta_records=%s, '
-            'delta_bytes=%s, stale=%s)',
+            'psql_bm25s_maintenance_state(rebuilds=%%s, '
+            'pending_writes=%%s, pending_deletes=%%s, delta_records=%%s, '
+            'delta_bytes=%%s, stale=%%s)',
             rebuilds,
             pending_writes,
             pending_deletes,
@@ -176,9 +176,9 @@ def maintenance_policy(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         '''
         SELECT format(
-            'psql_bm25s_maintenance_policy(consistency=%s, '
-            'auto_rebuild_threshold=%s, auto_rebuild_delta_bytes=%s, '
-            'auto_rebuild_churn_ratio=%s)',
+            'psql_bm25s_maintenance_policy(consistency=%%s, '
+            'auto_rebuild_threshold=%%s, auto_rebuild_delta_bytes=%%s, '
+            'auto_rebuild_churn_ratio=%%s)',
             consistency,
             coalesce(auto_rebuild_threshold::text, 'NULL'),
             coalesce(auto_rebuild_delta_bytes::text, 'NULL'),
@@ -389,7 +389,7 @@ def main() -> None:
     with psycopg.connect('dbname=postgres', autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute(f'DROP DATABASE IF EXISTS {cfg.db_name}')
-            cur.execute(f'CREATE DATABASE {cfg.db_name}')
+            cur.execute(f'CREATE DATABASE {cfg.db_name} TEMPLATE template0')
 
     output: dict[str, object] = {
         'config': asdict(cfg),

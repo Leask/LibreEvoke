@@ -155,19 +155,31 @@ it still has the finished index in memory. A later preload cycle is the fallback
 when direct shared-preload publish is not possible.
 
 For eventual-consistency indexes, the auto-preload worker also warms bounded
-append-only delta pages from the PostgreSQL index relation when those delta
+segmented delta pages from the PostgreSQL index relation when those delta
 records remain eligible for query-time overlay. The immutable base generation
 lives in the shared arena, but the delta tail remains in the index relation;
 warming it in the background keeps first foreground queries from paying cold
 `DataFileRead` latency after restart or active ingest. Indexes whose metapage
-does not identify an append-only active generation are no longer
-query-compatible; diagnostics report `unsupported_storage_layout`, and
-background or manual maintenance must rebuild them from the heap.
+does not identify a segmented active generation are no longer query-compatible;
+diagnostics report `unsupported_storage_layout`, and background or manual
+maintenance must rebuild them from the heap.
+
+The shared-preload descriptor key includes the on-disk storage version. That is
+intentional: after online maintenance publishes a segmented replacement, a
+backend cannot accidentally attach an obsolete resident payload whose metapage
+identity belonged to a previous storage layout. Resident payloads are copied
+into shared memory; retired on-disk generation pages can only be reused after a
+non-blocking relation-lock fence proves no disk reader is still using them.
 
 When the shared-preload arena is configured, first use of an unmarked
 share-capable index still uses shared publication. The difference is that
 `auto_preload = 0` does not spend background startup capacity on that index
 before it is queried.
+
+Shared publication is single-flight per generation. If another backend is
+already loading the exact same generation into the arena, foreground queries
+wait for that resident entry to become ready instead of reserving another slot
+or privately loading a second copy.
 
 Automatic maintenance also obeys
 `psql_bm25s.maintenance_rebuild_memory_budget`. The worker chooses rebuild

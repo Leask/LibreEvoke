@@ -102,11 +102,12 @@ background worker rebuilds the full index; use `auto_rebuild_threshold` or
 | `query_overlay_max_records` | `50000` | Maximum pending delta records that a query may merge inline under the eventual policy. `0` disables inline overlay. |
 | `query_overlay_max_bytes` | `16777216` | Maximum pending delta bytes that a query may merge inline under the eventual policy. `0` disables inline overlay. |
 
-Query-time overlay is only used when the current generation records an
-append-only delta start block. Older on-disk storage layouts are not
-query-compatible in this test line; health checks mark them
+Query-time overlay is only used when the current generation uses segmented
+relation storage and records both a delta start block and delta page count.
+Readers do not infer delta extent from relation EOF. Older on-disk storage
+layouts are not query-compatible in this test line; health checks mark them
 `unsupported_storage_layout` / `rebuild_required`, and the index must be
-rebuilt from the heap into the current append-only generation layout.
+rebuilt from the heap into the current segmented generation layout.
 
 ## Shared-Preload Parameters
 

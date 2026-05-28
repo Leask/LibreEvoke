@@ -1,6 +1,6 @@
 # Online Maintenance Future Plan
 
-> Historical note: the active implementation has moved to staged append-only
+> Historical note: the active implementation has moved to staged segmented
 > generation publish. See
 > [Reliable Maintenance, Preload, and Generation Publish Plan](reliable-maintenance-preload-generations.md)
 > for the current design. This document remains as background for future
@@ -13,9 +13,9 @@ The current implementation is intentionally conservative:
 
 - build a replacement payload from a normal MVCC heap snapshot;
 - let writers continue while the replacement is being built;
-- carry forward append-only delta records that arrive during staging;
+- carry forward segmented delta records that arrive during staging;
 - take a short non-blocking swap lock;
-- if the index changed in a way that is not an append-only tail, discard the
+- if the index changed in a way that is not a compatible segmented tail, discard the
   staged payload and retry later.
 
 That is enough to avoid the worst production failure mode where sustained
@@ -55,7 +55,7 @@ publishes the generation by updating the metapage.
 
 ## Delta Tail Model
 
-The V1 carry-forward path copies append-only tail records after a staged
+The V1 carry-forward path copies segmented tail records after a staged
 rebuild. A more complete design should track:
 
 - `base_snapshot_lsn` or equivalent build watermark;
@@ -119,7 +119,7 @@ initially conservative.
 ## Why This Is Bigger Than Delta-Tail Carry-Forward
 
 Delta-tail carry-forward is a targeted improvement to the current staged swap:
-it preserves append-only work that arrived during staging and avoids throwing
+it preserves segmented tail work that arrived during staging and avoids throwing
 away a useful replacement payload.
 
 Generationed online maintenance changes the physical index format and publish

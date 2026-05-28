@@ -77,25 +77,29 @@ Phase 1 keeps the current builder logic but adds hard safety checks.
 Phase 2 changes online maintenance publish semantics while keeping the builder
 algorithm intact.
 
-1. Write the new generation to append-only generation pages.
+1. Write the new generation into segmented relation storage.
    - The active metapage still points at the old generation during the write.
    - Crash before publish leaves the old generation active.
+   - When no old disk reader is active, maintenance may reuse a retired front
+     segment. Otherwise it appends the staged generation at the relation tail
+     and leaves reuse for a later cycle.
 
 2. Publish by atomically updating the metapage.
    - The metapage switch records active generation id, start block, page count,
-     payload lengths, and a new delta start block.
+     payload lengths, delta start block, and delta page count.
    - Crash after publish leaves the new generation fully readable.
 
 3. Scope delta pages to the active generation.
    - Delta records appended before the switch belong to the old generation.
-   - New writes after publish append after the new generation and are counted
-     from the new `delta_start_blkno`.
-   - Query-time delta overlay is only enabled for append-only generations.
+   - New writes after publish append inside the explicit delta segment recorded
+     by `delta_start_blkno` and `delta_data_pages`; readers never infer delta
+     extent from relation EOF.
+   - Query-time delta overlay is only enabled for segmented generations.
      Older storage layouts are no longer query-compatible in this test line;
      they are reported as `unsupported_storage_layout` and must be rebuilt from
      the heap.
    - If concurrent writes occurred during build and the previous active
-     generation is append-only-compatible, carry concrete delta records forward
+     generation is segmented-compatible, carry concrete delta records forward
      to the new generation and keep the new base non-stale with a normal query
      overlay.
    - If the concurrent tail also contains unmaterialized `indexUnchanged`
@@ -110,7 +114,7 @@ algorithm intact.
    - If the current metapage points to a corrupt generation and no resident
      generation can be attached, query fails fast with a deterministic
      corruption error.
-   - If the metapage does not identify an append-only active generation, query
+   - If the metapage does not identify a segmented active generation, query
      fails fast and background/manual maintenance rebuilds the index into the
      current layout.
    - It must not segfault, block indefinitely, or cold-load an impossible
@@ -118,10 +122,21 @@ algorithm intact.
 
 5. Garbage collection.
    - Shared-preload obsolete entries are released after lease refs drop.
-   - On-disk obsolete generation pages are not reclaimed on the query path.
-   - Disk compaction is a separate maintenance operation because an append-only
-     relation cannot reclaim old pages at the front without rewriting the
-     active generation.
+   - Shared-preload entries store copied immutable payloads, so reusing retired
+     on-disk pages does not invalidate an already attached resident generation.
+   - Retired on-disk pages are reused only after a non-blocking
+     `AccessExclusiveLock` fence proves no relation reader is still using the
+     retired range. If the fence is busy, maintenance appends instead of
+     waiting behind foreground queries.
+   - When the active generation starts at the front and no live delta segment
+     sits past retired pages, maintenance opportunistically truncates the
+     retired tail under the same non-blocking fence. Query paths never perform
+     disk compaction.
+   - If the active generation fills the retired front exactly, publish may
+     temporarily leave an empty delta marker at the old relation tail to avoid
+     overwriting pages that pre-publish readers could still access. Once the
+     fence is acquired, maintenance WAL-logs the empty delta marker back to the
+     active end before truncating.
 
 ## Phase 3: Lower-Memory Builders
 
@@ -146,7 +161,7 @@ Phase 3 reduces rebuild peak memory, then adds a spill path.
    - Implemented for online maintenance publish and explicit
      `CREATE INDEX` / `REINDEX` when the compact or spill builder is selected.
    - Serializes the finished BM25 index through a write callback directly into
-     staged append-only generation pages.
+     staged segmented generation pages.
    - Avoids allocating a complete `index_bytes` copy before publish.
 
 3. Spill builder.
@@ -179,6 +194,7 @@ Local validation:
 - run compact maintenance builder smoke;
 - run spill maintenance builder smoke;
 - run query-first eventual delta-tail smoke;
+- run segmented generation bloat smoke;
 - run query-first eventual background/cancel smoke;
 - run replication lifecycle smoke if local primary/standby helpers are
   available.
