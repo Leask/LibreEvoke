@@ -8487,6 +8487,93 @@ psql_bm25s_am_delta_record_value_fits(uint32 value_bytes_len)
 }
 
 static void
+psql_bm25s_am_copy_delta_segment_to_tail(
+    Relation indexRelation,
+    BlockNumber old_start,
+    uint32 delta_data_pages,
+    BlockNumber *new_start_out,
+    BlockNumber *new_end_out
+)
+{
+    const Size header_size = psql_bm25s_am_delta_page_header_size();
+    const Size max_payload = psql_bm25s_am_delta_page_max_payload();
+    char page_contents[BLCKSZ - SizeOfPageHeaderData];
+    BlockNumber nblocks;
+    BlockNumber new_start;
+    uint64 old_end;
+    uint32 page_index;
+
+    nblocks = RelationGetNumberOfBlocks(indexRelation);
+    if (delta_data_pages == 0)
+    {
+        *new_start_out = nblocks;
+        *new_end_out = nblocks;
+        return;
+    }
+
+    old_end = (uint64) old_start + (uint64) delta_data_pages;
+    if (old_start == InvalidBlockNumber ||
+        old_start >= nblocks ||
+        old_end > (uint64) nblocks)
+    {
+        ereport(ERROR, (errmsg("psql_bm25s delta segment is out of bounds")));
+    }
+    if (old_end == (uint64) nblocks)
+    {
+        *new_start_out = old_start;
+        *new_end_out = (BlockNumber) old_end;
+        return;
+    }
+
+    /*
+     * The delta segment can live in a reclaimed front gap after online
+     * maintenance carries a concurrent tail forward. That is safe until it
+     * needs to grow. Before appending a new delta page, move the current delta
+     * pages to the physical relation tail so growth never overwrites retired
+     * active-generation pages that may still be visible to older scans.
+     */
+    new_start = nblocks;
+    for (page_index = 0; page_index < delta_data_pages; page_index++)
+    {
+        Buffer buffer;
+        Page page;
+        psql_bm25s_am_data_page *page_header;
+        Size page_len;
+
+        buffer = ReadBufferExtended(
+            indexRelation,
+            MAIN_FORKNUM,
+            old_start + (BlockNumber) page_index,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(buffer, BUFFER_LOCK_SHARE);
+        page = BufferGetPage(buffer);
+        page_header = (psql_bm25s_am_data_page *) PageGetContents(page);
+        if (page_header->magic != PSQL_BM25S_AM_MAGIC ||
+            page_header->version != PSQL_BM25S_AM_VERSION ||
+            page_header->page_kind != PSQL_BM25S_AM_PAGE_DELTA ||
+            page_header->used_bytes > max_payload)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("invalid psql_bm25s delta page")));
+        }
+        page_len = header_size + (Size) page_header->used_bytes;
+        memcpy(page_contents, PageGetContents(page), page_len);
+        UnlockReleaseBuffer(buffer);
+
+        psql_bm25s_am_write_page_at(
+            indexRelation,
+            new_start + (BlockNumber) page_index,
+            page_contents,
+            page_len
+        );
+    }
+    *new_start_out = new_start;
+    *new_end_out = new_start + (BlockNumber) delta_data_pages;
+}
+
+static void
 psql_bm25s_am_note_delta_record(
     Relation indexRelation,
     const ItemPointerData *heap_tid,
@@ -8667,6 +8754,64 @@ psql_bm25s_am_note_delta_record(
         }
         delta_blkno = meta->delta_start_blkno +
             (BlockNumber) meta->delta_data_pages;
+        if (delta_blkno < RelationGetNumberOfBlocks(indexRelation))
+        {
+            BlockNumber old_delta_start = meta->delta_start_blkno;
+            uint32 old_delta_pages = meta->delta_data_pages;
+            BlockNumber new_delta_start;
+            BlockNumber new_delta_end;
+
+            /*
+             * Copying a large carried delta tail may take noticeable IO. Keep
+             * the relation-level maintenance lock for writer serialization,
+             * but release the metapage buffer lock while copying so foreground
+             * scans can keep reading the old metapage and old delta pages.
+             * The final metapage pointer switch below is short and atomic.
+             */
+            UnlockReleaseBuffer(meta_buffer);
+            PG_TRY();
+            {
+                psql_bm25s_am_copy_delta_segment_to_tail(
+                    indexRelation,
+                    old_delta_start,
+                    old_delta_pages,
+                    &new_delta_start,
+                    &new_delta_end
+                );
+            }
+            PG_CATCH();
+            {
+                psql_bm25s_am_unlock_maintenance(indexRelation);
+                PG_RE_THROW();
+            }
+            PG_END_TRY();
+
+            meta_buffer = ReadBufferExtended(
+                indexRelation,
+                MAIN_FORKNUM,
+                0,
+                RBM_NORMAL,
+                NULL
+            );
+            LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+            meta_page_raw = BufferGetPage(meta_buffer);
+            meta = (psql_bm25s_am_meta_page *) PageGetContents(meta_page_raw);
+            if (meta->magic != PSQL_BM25S_AM_MAGIC ||
+                meta->version != PSQL_BM25S_AM_VERSION ||
+                meta->page_kind != PSQL_BM25S_AM_PAGE_META ||
+                meta->delta_start_blkno != old_delta_start ||
+                meta->delta_data_pages != old_delta_pages)
+            {
+                UnlockReleaseBuffer(meta_buffer);
+                psql_bm25s_am_unlock_maintenance(indexRelation);
+                ereport(
+                    ERROR,
+                    (errmsg("psql_bm25s delta metapage changed during copy"))
+                );
+            }
+            meta->delta_start_blkno = new_delta_start;
+            delta_blkno = new_delta_end;
+        }
         psql_bm25s_am_write_page_at(
             indexRelation,
             delta_blkno,
