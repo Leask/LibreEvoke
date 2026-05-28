@@ -4,11 +4,11 @@ Date: 2026-05-24
 
 ## Status
 
-M130 is active. Stage A, Stage B, and Stage C have completed on the full PPLX
-all-data surface. Stage C passes the stricter dense and BM25+dense gate, but
-the default `k96/k96` sparse profile has too much fanout. The current
-production-shaped evaluation profile is therefore `doc_active_k=64` and
-`query_active_k=80`.
+M130 is the current completed candidate baseline. Stage A, Stage B, and
+Stage C have completed on the full PPLX all-data surface. Stage C passes the
+stricter dense and BM25+dense gate, but the default `k96/k96` sparse profile
+has too much fanout. The current production-shaped evaluation profile is
+therefore `doc_active_k=64` and `query_active_k=80`.
 
 ## Data Surface
 

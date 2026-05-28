@@ -4,9 +4,13 @@ Date: 2026-05-24
 
 ## Summary
 
-M130 is the single active `bm25sae` training line. It replaces the split
-`super-recall`, distributed execution, and realignment notes with one canonical
-plan.
+M130 is the current completed `bm25sae` candidate baseline. It replaces the
+older split `super-recall`, distributed execution, and realignment notes with
+one canonical M130 plan.
+
+After M150 started, M130 is no longer the only active project track. Its role
+is now to preserve the best completed PPLX/DiffSAE BM25+SAE candidate and the
+comparison gate that the broader M150 Stage-A reset must beat.
 
 The goal is direct SOTA on the same full-corpus retrieval surface:
 
@@ -20,7 +24,7 @@ The goal is direct SOTA on the same full-corpus retrieval surface:
 - promote only if `BM25+SAE` beats `BM25+dense` on the same corpus, qrels,
   metrics, and top-k.
 
-The active run family name is `bm25sae`. All new runs, ClearML tasks, tmux
+The M130 run family name is `bm25sae`. M130-related runs, ClearML tasks, tmux
 sessions, logs, and output directories must begin with `bm25sae-`. Earlier
 `m130-pplx-diffsae-*` artifacts are controls only, not the promoted mainline.
 
@@ -121,9 +125,9 @@ not another small sweep. It is a full `bm25sae` training line.
 ClearML:
 
 ```text
-Web UI: http://100.84.113.69:8080
-API: http://100.84.113.69:8008
-File Server: http://100.84.113.69:8081
+Web UI: http://100.116.110.26:8080
+API: http://100.116.110.26:8008
+File Server: http://100.116.110.26:8081
 ```
 
 Tracking rules:

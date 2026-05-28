@@ -25,6 +25,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--normalize', action='store_true')
     parser.add_argument('--trust-remote-code', action='store_true')
     parser.add_argument(
+        '--line-start',
+        type=int,
+        default=1,
+        help='1-based inclusive input line to start embedding from.',
+    )
+    parser.add_argument(
+        '--line-end',
+        type=int,
+        default=0,
+        help='1-based inclusive input line to stop at; 0 means no limit.',
+    )
+    parser.add_argument(
         '--max-seq-length',
         type=int,
         default=0,
@@ -63,6 +75,10 @@ def read_jsonl(path: Path) -> Iterable[dict[str, Any]]:
 
 def main() -> int:
     args = parse_args()
+    if args.line_start < 1:
+        raise ValueError('--line-start must be >= 1')
+    if args.line_end and args.line_end < args.line_start:
+        raise ValueError('--line-end must be 0 or >= --line-start')
 
     # Import lazily so the rest of the research tooling does not depend on
     # sentence-transformers unless this embedding path is used.
@@ -85,7 +101,11 @@ def main() -> int:
 
     with args.output.open(open_mode, encoding='utf-8') as output:
         batch: list[dict[str, Any]] = []
-        for row in read_jsonl(args.input):
+        for line_no, row in enumerate(read_jsonl(args.input), start=1):
+            if line_no < args.line_start:
+                continue
+            if args.line_end and line_no > args.line_end:
+                break
             if str(row[args.id_field]) in existing_ids:
                 skipped += 1
                 continue
@@ -112,6 +132,8 @@ def main() -> int:
             {
                 'embedded': written,
                 'elapsed_s': round(elapsed, 3),
+                'line_end': args.line_end,
+                'line_start': args.line_start,
                 'output': str(args.output),
                 'rows_per_s': round(written / elapsed, 3),
                 'resume': bool(args.resume),

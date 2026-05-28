@@ -46,6 +46,8 @@ run_split() {
     local session_split=${split//[^A-Za-z0-9_]/_}
     local run_safe_name=${RUN_NAME//[^A-Za-z0-9_]/_}
     local session="${run_safe_name}_${session_split}_$dataset"
+    local work_root="$RUNS_ROOT/$RUN_NAME/$split/$dataset"
+    local log_path="$REMOTE_ROOT/logs/${run_safe_name}_${split}_$dataset.log"
     local reuse=()
     local exclude=()
     if [ "$split" = "strict-heldout" ]; then
@@ -64,6 +66,10 @@ run_split() {
         RUNS_ROOT="$RUNS_ROOT" \
         DATA_ROOT="$DATA_ROOT" \
         RUN_NAME="$RUN_NAME" \
+        WORK_ROOT="$work_root" \
+        SESSION="$session" \
+        CONTAINER="$session" \
+        LOG="$log_path" \
         "${reuse[@]}" \
         "${exclude[@]}" \
         bash scripts/run_m130_official_beir_dataset_spark.sh

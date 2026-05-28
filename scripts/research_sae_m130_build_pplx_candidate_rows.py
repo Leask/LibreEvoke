@@ -30,6 +30,22 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--teacher-dense-weight', type=float, default=1.0)
     parser.add_argument('--teacher-fusion-rank-weight', type=float, default=0.3)
     parser.add_argument('--teacher-bm25-rank-weight', type=float, default=0.0)
+    parser.add_argument(
+        '--teacher-bm25-sae-rank-weight',
+        type=float,
+        default=0.0,
+        help=(
+            'Rank teacher weight from BM25+SAE score fusion. M150 uses this '
+            'as the primary Stage-C teacher because Stage B is already a '
+            'BM25+SAE surface, not a dense-only surface.'
+        ),
+    )
+    parser.add_argument(
+        '--teacher-sae-rank-weight',
+        type=float,
+        default=0.0,
+        help='Rank teacher weight from standalone SAE rankings.',
+    )
     return parser.parse_args()
 
 
@@ -89,6 +105,8 @@ def build_row(
     teacher_dense_weight: float,
     teacher_fusion_rank_weight: float,
     teacher_bm25_rank_weight: float,
+    teacher_bm25_sae_rank_weight: float,
+    teacher_sae_rank_weight: float,
 ) -> dict[str, Any] | None:
     query_id = str(row['query_id'])
     relevant = [str(value) for value in row.get('relevant') or []]
@@ -150,6 +168,18 @@ def build_row(
         weight=teacher_bm25_rank_weight,
         top_k=source_top_k,
     )
+    add_rank_scores(
+        teacher_scores,
+        bm25_sae,
+        weight=teacher_bm25_sae_rank_weight,
+        top_k=source_top_k,
+    )
+    add_rank_scores(
+        teacher_scores,
+        sae,
+        weight=teacher_sae_rank_weight,
+        top_k=source_top_k,
+    )
     labels = [1.0 if doc_id in relevant_set else 0.0 for doc_id in retained]
     return {
         'bm25_scores': [bm25_raw.get(doc_id, 0.0) for doc_id in retained],
@@ -189,6 +219,8 @@ def main() -> int:
             teacher_dense_weight=args.teacher_dense_weight,
             teacher_fusion_rank_weight=args.teacher_fusion_rank_weight,
             teacher_bm25_rank_weight=args.teacher_bm25_rank_weight,
+            teacher_bm25_sae_rank_weight=args.teacher_bm25_sae_rank_weight,
+            teacher_sae_rank_weight=args.teacher_sae_rank_weight,
         )
         if candidate is not None:
             rows.append(candidate)
@@ -213,8 +245,10 @@ def main() -> int:
         'source_top_k': args.source_top_k,
         'split': args.split,
         'teacher_bm25_rank_weight': args.teacher_bm25_rank_weight,
+        'teacher_bm25_sae_rank_weight': args.teacher_bm25_sae_rank_weight,
         'teacher_dense_weight': args.teacher_dense_weight,
         'teacher_fusion_rank_weight': args.teacher_fusion_rank_weight,
+        'teacher_sae_rank_weight': args.teacher_sae_rank_weight,
     }
     (args.output_root / 'm130_candidate_rows_summary.json').write_text(
         json.dumps(summary, indent=2, sort_keys=True) + '\n',

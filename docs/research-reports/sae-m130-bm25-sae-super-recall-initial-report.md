@@ -322,7 +322,7 @@ one clears the BM25+dense full-corpus gate or all configured variants fail.
 ClearML SDK smoke succeeded against the no-password server:
 
 ```text
-http://100.84.113.69:8080/projects/0c10e0ce204049fd9ce88fc009b04885/experiments/fd987fd9ab8f409099284f19b4a015ba/output/log
+http://100.116.110.26:8080/projects/0c10e0ce204049fd9ce88fc009b04885/experiments/fd987fd9ab8f409099284f19b4a015ba/output/log
 ```
 
 The M109 fresh PPLX DiffSAE trainer now supports ClearML logging through the

@@ -74,6 +74,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--distill-temperature', type=float, default=1.0)
     parser.add_argument('--initial-sae-scale', type=float, default=1.0)
     parser.add_argument('--initial-bm25-scale', type=float, default=1.0)
+    parser.add_argument(
+        '--fusion-normalize-sae',
+        action='store_true',
+        help=(
+            'Normalize SAE scores before BM25+SAE fusion. The full-corpus '
+            'evaluator min-max normalizes source scores, so this option tests '
+            'whether candidate-surface scale learning transfers better when '
+            'the training geometry matches evaluation.'
+        ),
+    )
     parser.add_argument('--seed', type=int, default=1301)
     parser.add_argument('--device', default='cuda')
     parser.add_argument('--eval-every', type=int, default=250)
@@ -110,8 +120,13 @@ def final_bm25_sae_scores(
     *,
     sae_scale: torch.Tensor,
     bm25_scale: torch.Tensor,
+    normalize_sae: bool = False,
 ) -> torch.Tensor:
-    return F.softplus(sae_scale) * sae_scores + F.softplus(bm25_scale) * row_minmax(bm25_scores)
+    sae = row_minmax(sae_scores) if normalize_sae else sae_scores
+    return (
+        F.softplus(sae_scale) * sae
+        + F.softplus(bm25_scale) * row_minmax(bm25_scores)
+    )
 
 
 def build_retriever(
@@ -146,6 +161,7 @@ def evaluate_model(
     device: torch.device,
     sae_scale: torch.Tensor,
     bm25_scale: torch.Tensor,
+    normalize_sae: bool,
 ) -> dict[str, dict[str, float]]:
     retriever.eval()
     sae_chunks: list[torch.Tensor] = []
@@ -165,6 +181,7 @@ def evaluate_model(
                 bm25,
                 sae_scale=sae_scale,
                 bm25_scale=bm25_scale,
+                normalize_sae=normalize_sae,
             )
             sae_chunks.append(out.scores.detach().cpu())
             final_chunks.append(final.detach().cpu())
@@ -184,6 +201,7 @@ def evaluate_all_groups(
     device: torch.device,
     sae_scale: torch.Tensor,
     bm25_scale: torch.Tensor,
+    normalize_sae: bool,
 ) -> dict[str, Any]:
     output: dict[str, Any] = {}
     for group, rows in group_indices(bank).items():
@@ -196,6 +214,7 @@ def evaluate_all_groups(
                 device=device,
                 sae_scale=sae_scale,
                 bm25_scale=bm25_scale,
+                normalize_sae=normalize_sae,
             ),
             **evaluate_baselines(bank, rows),
             'rows': int(rows.numel()),
@@ -237,6 +256,7 @@ def checkpoint_payload(
     config.update(
         {
             'd_model': 1024,
+            'fusion_normalize_sae': bool(args.fusion_normalize_sae),
             'model_family': 'bm25sae',
             'score_fusion_bm25_weight': float(F.softplus(bm25_scale).detach().cpu()),
             'score_fusion_sae_weight': float(F.softplus(sae_scale).detach().cpu()),
@@ -342,6 +362,7 @@ def main() -> int:
                     bm25_scores,
                     sae_scale=sae_scale,
                     bm25_scale=bm25_scale,
+                    normalize_sae=args.fusion_normalize_sae,
                 )
                 bm25_norm = row_minmax(bm25_scores)
                 positive_bm25 = (bm25_norm * labels).amax(dim=-1).clamp(0.0, 1.0)
@@ -410,6 +431,7 @@ def main() -> int:
                     device=device,
                     sae_scale=sae_scale,
                     bm25_scale=bm25_scale,
+                    normalize_sae=args.fusion_normalize_sae,
                 )
                 train_groups = evaluate_all_groups(
                     retriever,
@@ -418,6 +440,7 @@ def main() -> int:
                     device=device,
                     sae_scale=sae_scale,
                     bm25_scale=bm25_scale,
+                    normalize_sae=args.fusion_normalize_sae,
                 )
                 metric = (
                     eval_groups['all']['bm25_sae_model']['mrr@10']

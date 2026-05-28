@@ -49,9 +49,21 @@ def parse_args() -> argparse.Namespace:
         default=DEFAULT_CORPUS_ROOT / 'documents.jsonl',
     )
     parser.add_argument(
+        '--documents-list',
+        type=Path,
+        default=None,
+        help='Newline-delimited document embedding JSONL paths.',
+    )
+    parser.add_argument(
         '--queries',
         type=Path,
         default=DEFAULT_CORPUS_ROOT / 'queries.jsonl',
+    )
+    parser.add_argument(
+        '--queries-list',
+        type=Path,
+        default=None,
+        help='Newline-delimited query embedding JSONL paths.',
     )
     parser.add_argument('--output-dir', type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument('--run-name', default='bm25sae-pplx16384k96-stagea-v1')
@@ -125,6 +137,62 @@ def read_embedding_rows(
                 return
 
 
+def load_input_paths(
+    single_path: Path,
+    list_path: Path | None,
+    *,
+    label: str,
+) -> list[Path]:
+    if list_path is None:
+        paths = [single_path]
+    else:
+        paths = []
+        with list_path.open(encoding='utf-8') as handle:
+            for line in handle:
+                value = line.strip()
+                if not value or value.startswith('#'):
+                    continue
+                paths.append(Path(value).expanduser())
+    if not paths:
+        raise ValueError(f'empty {label} input path list')
+    missing = [str(path) for path in paths if not path.is_file()]
+    if missing:
+        sample = ', '.join(missing[:5])
+        raise FileNotFoundError(f'missing {label} embedding files: {sample}')
+    return paths
+
+
+def read_embedding_rows_many(
+    paths: Sequence[Path],
+    *,
+    source: str,
+    max_rows: int,
+) -> Iterable[tuple[str, str, list[float]]]:
+    seen = 0
+    for path in paths:
+        for row in read_embedding_rows(path, source=source, max_rows=0):
+            yield row
+            seen += 1
+            if max_rows > 0 and seen >= max_rows:
+                return
+
+
+def repeated_embedding_rows_many(
+    paths: Sequence[Path],
+    *,
+    source: str,
+    repeats: int,
+    max_rows: int,
+) -> Iterable[tuple[str, str, list[float]]]:
+    seen = 0
+    for _ in range(max(1, repeats)):
+        for row in read_embedding_rows_many(paths, source=source, max_rows=0):
+            yield row
+            seen += 1
+            if max_rows > 0 and seen >= max_rows:
+                return
+
+
 def shuffled_stream(
     sources: Sequence[tuple[Path, str, int]],
     *,
@@ -152,8 +220,8 @@ def shuffled_stream(
 
 def interleaved_stream(
     *,
-    documents: Path,
-    queries: Path,
+    documents: Sequence[Path],
+    queries: Sequence[Path],
     query_repeat: int,
     max_rows: int,
     rng: random.Random,
@@ -161,14 +229,23 @@ def interleaved_stream(
     streams = [
         {
             'iterator': iter(
-                read_embedding_rows(documents, source='document', max_rows=max_rows),
+                read_embedding_rows_many(
+                    documents,
+                    source='document',
+                    max_rows=max_rows,
+                ),
             ),
             'source': 'document',
             'weight': 1.0,
         },
         {
             'iterator': iter(
-                read_embedding_rows(queries, source='query', max_rows=max_rows),
+                repeated_embedding_rows_many(
+                    queries,
+                    source='query',
+                    repeats=query_repeat,
+                    max_rows=max_rows,
+                ),
             ),
             'source': 'query',
             'weight': float(max(1, query_repeat)),
@@ -195,13 +272,23 @@ def iter_batches(
     args: argparse.Namespace,
     rng: random.Random,
 ) -> Iterable[tuple[int, EmbeddingBatch]]:
+    document_paths = load_input_paths(
+        args.documents,
+        args.documents_list,
+        label='document',
+    )
+    query_paths = load_input_paths(
+        args.queries,
+        args.queries_list,
+        label='query',
+    )
     for epoch in range(1, args.epochs + 1):
         ids: list[str] = []
         source_names: list[str] = []
         vectors: list[list[float]] = []
         stream = interleaved_stream(
-            documents=args.documents,
-            queries=args.queries,
+            documents=document_paths,
+            queries=query_paths,
             query_repeat=args.query_repeat,
             max_rows=args.max_records_per_epoch,
             rng=rng,

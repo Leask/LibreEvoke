@@ -1,6 +1,6 @@
 # SAE Research Report Archive
 
-Date: 2026-05-17
+Date: 2026-05-26
 
 This directory contains closed or superseded SAE research reports, plans,
 roadmaps, design notes, and decision summaries that were previously stored in
@@ -12,12 +12,29 @@ The root directory is intentionally kept small:
 - `README.md` remains the project entrypoint.
 - `sae-current-status-and-engineering-readiness-report.md` remains the active
   state entrypoint.
-- `sae-m27-exploration-closure-report.md` remains the latest review report.
-- `sae-m28-post-m27-next-phase-plan.md` remains the active next-phase plan.
-- `sae-m28-post-m27-results-report.md` remains the latest M28 result report.
+- `sae-m130-bm25-sae-super-recall-plan.md` remains the canonical completed
+  candidate/training gate.
+- `sae-m130-bm25-sae-results-report.md` remains the current M130 candidate
+  result.
+- `sae-m150-broad-stage-a-from-scratch-plan.md` remains the active broad
+  Stage-A exploration plan.
+- `sae-m150-execution-control-plan.md` remains the live M150 execution control
+  and machine-assignment plan.
 
 Historical bare filenames in older notes should be read as paths under this
 archive unless the file still exists in the repository root.
+
+## 2026-05-26 Root Cleanup
+
+The May 26 cleanup moved the closed M27-M129 plan/report ladder, the M130
+initial wiring note, the M140 quick probe, and the pre-M150 current-status
+snapshot into this archive. The current work is now intentionally split into:
+
+- M130: best completed candidate and comparison baseline.
+- M150: active broad-data Stage-A reset and materialization/training route.
+
+M140 remains useful evidence for downstream admission/ranking, but it is not an
+active root-level plan.
 
 ## Archived Reports
 
