@@ -232,7 +232,34 @@ python3 scripts/test_compact_maintenance_builder.py \
 This runs the same online maintenance path with a tighter memory budget that
 rejects standard and compact builders under their headroom rules but admits the
 spill builder. It verifies `builder=spill` and confirms the streamed
-append-only generation is searchable.
+segmented generation is searchable.
+
+Focused segmented generation storage bloat smoke:
+
+```bash
+python3 scripts/test_segmented_generation_storage_bloat.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+```
+
+This script starts a temporary shared-preload cluster, repeatedly writes new
+rows, runs online maintenance, preloads the active generation, and verifies the
+index remains searchable while relation size stays bounded by active generation
+size instead of growing by one full retired generation per rebuild.
+
+Focused shared-preload generation rollout smoke:
+
+```bash
+python3 scripts/test_shared_preload_generation_rollout.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+```
+
+This script starts a temporary shared-preload cluster, pins the current resident
+generation with open cursors, warms multiple long-lived idle connections,
+publishes a new online-maintained generation, and verifies the new generation
+becomes resident while the old generation stays usable until each cursor
+releases its ref. It also checks warmed idle connections and former holder
+connections can query the new generation after rollout, then confirms the
+obsolete shared entry is reclaimed after all cursors close.
 
 ## Benchmark Validation
 
