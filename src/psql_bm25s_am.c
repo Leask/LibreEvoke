@@ -8769,13 +8769,22 @@ psql_bm25s_am_note_delta_record(
              * The final metapage pointer switch below is short and atomic.
              */
             UnlockReleaseBuffer(meta_buffer);
-            psql_bm25s_am_copy_delta_segment_to_tail(
-                indexRelation,
-                old_delta_start,
-                old_delta_pages,
-                &new_delta_start,
-                &new_delta_end
-            );
+            PG_TRY();
+            {
+                psql_bm25s_am_copy_delta_segment_to_tail(
+                    indexRelation,
+                    old_delta_start,
+                    old_delta_pages,
+                    &new_delta_start,
+                    &new_delta_end
+                );
+            }
+            PG_CATCH();
+            {
+                psql_bm25s_am_unlock_maintenance(indexRelation);
+                PG_RE_THROW();
+            }
+            PG_END_TRY();
 
             meta_buffer = ReadBufferExtended(
                 indexRelation,
