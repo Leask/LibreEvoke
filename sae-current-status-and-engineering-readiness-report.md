@@ -11,9 +11,12 @@ The project has two active SAE/BM25+SAE tracks:
    the comparison gate against `BM25+dense`.
 2. M150 is the active new exploration route. Its broad Stage A checkpoint has
    now produced a viable Stage B result on the M130 held-out full-corpus
-   surface. The normalized-fusion Stage B control nearly matches M130 Stage C
-   on MRR/NDCG/MAP, but still trails M130 Stage C on Recall@100, so it is not
-   yet promoted.
+   surface. The normalized-fusion Stage B control nearly matches M130 Stage C,
+   and M150-aware Stage C now has two useful Pareto profiles. C0 calibrated
+   balance nearly matches M130 Recall while beating M130 MRR/NDCG at much
+   lower sparse cost. C1 calibrated ranking beats M130 MAP/MRR/NDCG but gives
+   up Recall. M150 is therefore viable but not yet a single-profile replacement
+   for M130.
 
 No SQL/API/native-index productization is approved yet. Engineering work is
 allowed only if it prepares reproducible evaluation, artifact management,
@@ -89,6 +92,11 @@ Latest M150 Stage B full-corpus matrix:
 | BM25+SAE score fusion | 0.3248 | 0.3428 | 0.2348 | 0.1498 |
 | BM25+SAE score fusion `doc64/query80` | 0.3173 | 0.3386 | 0.2318 | 0.1476 |
 | BM25+SAE normalized-fusion Stage B | 0.3211 | 0.3655 | 0.2497 | 0.1596 |
+| BM25+SAE Stage C C0 `doc64/query80` | 0.3328 | 0.3771 | 0.2542 | 0.1579 |
+| BM25+SAE Stage C C0 calibrated balance | 0.3340 | 0.3758 | 0.2562 | 0.1602 |
+| BM25+SAE Stage C C0 calibrated recall | 0.3374 | 0.3596 | 0.2468 | 0.1573 |
+| BM25+SAE Stage C C1 `doc64/query80` | 0.3279 | 0.3817 | 0.2559 | 0.1608 |
+| BM25+SAE Stage C C1 calibrated ranking | 0.3278 | 0.3748 | 0.2568 | 0.1634 |
 
 Interpretation:
 
@@ -105,8 +113,17 @@ Interpretation:
 - Normalized Stage B still trails the promoted M130 Stage C `doc64/query80`
   profile by `-0.0138` Recall@100, `-0.0033` MRR@20, `-0.0024` NDCG@10,
   and `-0.0030` MAP@100.
-- Conclusion: M150 Stage B itself should use normalized fusion, but Stage C is
-  still needed to close the remaining Recall@100 gap.
+- M150-aware Stage C C0 learned fusion beats M130 Stage C on MRR@20 by
+  `+0.0084` and NDCG@10 by `+0.0021`, while reducing SAE postings/query from
+  `1,536,353` to `942,155`.
+- C0 calibrated balance improves the single fixed-weight tradeoff:
+  Recall@100 is only `-0.0009` behind M130, MRR@20 is `+0.0070`, NDCG@10 is
+  `+0.0041`, and sparse cost is much lower.
+- C1 calibrated ranking beats M130 MAP@100 by `+0.0008`, MRR@20 by `+0.0060`,
+  and NDCG@10 by `+0.0046`, but Recall@100 is `-0.0071`.
+- Conclusion: the active blocker is no longer sparse model viability or
+  physical cost. It is the fixed fusion calibration tradeoff between
+  Recall@100 and ranking metrics.
 
 Inventory totals:
 
@@ -126,7 +143,9 @@ Latest completed execution state:
 | Broad Stage A | Completed enough to provide the current best checkpoint |
 | Stage B from Stage A best | Completed |
 | Normalized-fusion Stage B control | Completed |
-| M150-aware Stage C C0 from normalized Stage B | Starting |
+| M150-aware Stage C C0 from normalized Stage B | Completed, not promoted |
+| M150-aware Stage C C1 clipped-aware refresh | Completed, not promoted |
+| Stage C fixed-weight calibration | Completed |
 | M130-surface full-corpus gate | Completed |
 | Miss taxonomy | Completed |
 | Full official BEIR15 matrix | Not completed in this run |
@@ -166,16 +185,14 @@ Not allowed yet:
 
 ## Next Work
 
-1. Treat normalized fusion as the M150 Stage B training geometry unless a later
-   Stage C result contradicts it.
-2. Run M150-aware Stage C as two controlled variants:
-   - `C0` candidate refresh from uncompressed full-corpus rankings;
-   - `C1` clipped-aware candidate refresh from `doc64/query80` rankings.
-   Both use normalized `BM25+SAE` ranking as the dominant teacher signal, with
-   dense/BM25+dense/BM25 only as auxiliary coverage controls.
-3. Re-run the M130-surface full-corpus gate for both variants and compare
-   against M130 Stage C `doc64/query80`.
-4. If quality closes the M130 gap, run representative official BEIR gates
-   before the full official BEIR15 matrix.
-5. Keep M130 Stage C as the engineering baseline until M150 passes both
-   quality and physical-cost gates.
+1. Treat normalized fusion as the M150 Stage B/Stage C training geometry.
+2. Keep C0 calibrated balance as the current M150 engineering candidate for
+   representative BEIR gates: `BM25=0.5`, `SAE=1.0`, `doc64/query80`.
+3. Keep C0 calibrated recall and C1 calibrated ranking as Pareto endpoints for
+   diagnosis, not as separate product defaults.
+4. Do not run another blind Stage C variant. The next model step should
+   explicitly target fusion calibration: fixed-ratio training, fusion-scale
+   regularization, or a runtime-safe per-query calibration gate.
+5. Keep M130 Stage C as the baseline until M150 either dominates it on the
+   M130-surface gate or wins the representative official BEIR gates clearly
+   enough to justify the Recall/MAP tradeoff.

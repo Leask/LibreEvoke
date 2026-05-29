@@ -340,3 +340,202 @@ M150-specific adaptation:
   `teacher_dense_weight=0.4`,
   `teacher_fusion_rank_weight=0.2`, and
   `teacher_bm25_rank_weight=0.1`.
+
+## M150-Aware Stage C C0
+
+Run:
+
+```text
+bm25sae-m150-pplx16384k96-stagec-c0-m150aware-v1
+```
+
+Remote artifacts:
+
+```text
+/home/huoju/leask/runs/bm25sae-m150-pplx16384k96-stagec-c0-m150aware-v1
+/home/huoju/leask/runs/bm25sae-m150-pplx16384k96-stagec-c0-m150aware-v1-full-corpus-eval
+```
+
+C0 starts from normalized-fusion Stage B, builds Stage C rows from
+uncompressed full-corpus rankings, and evaluates the final checkpoint with the
+deployment-shaped `doc64/query80` profile.
+
+Candidate-surface validation at step `5000`:
+
+| Row | Hit@20 | MRR@20 |
+| --- | ---: | ---: |
+| Dense | 0.7144 | 0.4985 |
+| SAE model | 0.8589 | 0.6382 |
+| BM25+SAE model | 0.8149 | 0.5550 |
+
+Learned final fusion weights:
+
+| Weight | Value |
+| --- | ---: |
+| SAE | 1.1606 |
+| BM25 | 0.8651 |
+
+Full-corpus quality:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| BM25 | 0.2439 | 0.2211 | 0.1542 | 0.0965 |
+| Dense | 0.3132 | 0.2992 | 0.2251 | 0.1504 |
+| BM25+dense score fusion | 0.3157 | 0.2859 | 0.2120 | 0.1399 |
+| SAE | 0.3231 | 0.3538 | 0.2422 | 0.1533 |
+| BM25+SAE score fusion | 0.3328 | 0.3771 | 0.2542 | 0.1579 |
+| BM25+SAE RRF | 0.3326 | 0.3571 | 0.2409 | 0.1446 |
+
+Delta for C0 BM25+SAE score fusion:
+
+| Comparison | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| Versus normalized Stage B | +0.0118 | +0.0116 | +0.0044 | -0.0017 |
+| Versus dense | +0.0197 | +0.0779 | +0.0291 | +0.0075 |
+| Versus BM25+dense score fusion | +0.0171 | +0.0912 | +0.0422 | +0.0180 |
+| Versus M130 Stage C `doc64/query80` | -0.0020 | +0.0084 | +0.0021 | -0.0047 |
+
+Physical cost:
+
+| Profile | SAE postings/query | Accumulator entries/query | Sparse elapsed/query |
+| --- | ---: | ---: | ---: |
+| M150 normalized Stage B | 1,466,511 | 609,635 | 0.918 s |
+| M150 Stage C C0 `doc64/query80` | 942,155 | 464,836 | 0.555 s |
+| M130 Stage C `doc64/query80` | 1,536,353 | 603,979 | 0.735 s |
+
+Miss taxonomy summary:
+
+| Category | Count |
+| --- | ---: |
+| Relevant docs | 23,475 |
+| Dense relevant hits | 3,449 |
+| BM25+dense relevant hits | 3,361 |
+| BM25+SAE relevant hits | 3,628 |
+| Dense-hit but SAE candidate missed | 431 |
+| Dense-only candidate missed | 327 |
+| Candidate hit but score low | 1,126 |
+| Not retrieved by controls | 17,963 |
+
+Interpretation:
+
+- C0 is a real improvement over normalized Stage B on Recall@100, MRR@20, and
+  NDCG@10, while sharply lowering sparse postings and elapsed time.
+- C0 beats the promoted M130 Stage C profile on MRR@20 and NDCG@10 and is much
+  cheaper, but still trails M130 on Recall@100 and MAP@100.
+- The remaining issue is not basic coverage. BM25+SAE retrieves more relevant
+  hits than dense and BM25+dense on this surface. The blocker is top-100
+  ranking/calibration, visible in `candidate_hit_score_low`.
+- Therefore C0 is not yet promoted. C1 should test whether building Stage C
+  rows from the same `doc64/query80` deployment shape closes the Recall/MAP
+  gap without losing C0's cost improvement.
+
+## M150-Aware Stage C C1
+
+Run:
+
+```text
+bm25sae-m150-pplx16384k96-stagec-c1-m150aware-doc64q80-v1
+```
+
+Remote artifacts:
+
+```text
+/home/huoju/leask/runs/bm25sae-m150-pplx16384k96-stagec-c1-m150aware-doc64q80-v1
+/home/huoju/leask/runs/bm25sae-m150-pplx16384k96-stagec-c1-m150aware-doc64q80-v1-full-corpus-eval
+```
+
+C1 uses the same M150-aware teacher as C0, but builds Stage C rows from
+`doc64/query80` deployment-shaped rankings. This tests whether training on the
+same candidate shape as final serving closes the Recall/MAP gap.
+
+Candidate-surface validation at step `5000`:
+
+| Row | Hit@20 | MRR@20 |
+| --- | ---: | ---: |
+| Dense | 0.7156 | 0.4895 |
+| SAE model | 0.8555 | 0.6432 |
+| BM25+SAE model | 0.8115 | 0.5546 |
+
+Learned final fusion weights:
+
+| Weight | Value |
+| --- | ---: |
+| SAE | 1.1608 |
+| BM25 | 0.8649 |
+
+Full-corpus quality:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| BM25 | 0.2439 | 0.2211 | 0.1542 | 0.0965 |
+| Dense | 0.3132 | 0.2992 | 0.2251 | 0.1504 |
+| BM25+dense score fusion | 0.3157 | 0.2859 | 0.2120 | 0.1399 |
+| SAE | 0.3186 | 0.3627 | 0.2455 | 0.1569 |
+| BM25+SAE score fusion | 0.3279 | 0.3817 | 0.2559 | 0.1608 |
+| BM25+SAE RRF | 0.3255 | 0.3561 | 0.2397 | 0.1454 |
+
+Delta for C1 BM25+SAE score fusion:
+
+| Comparison | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| Versus C0 learned fusion | -0.0050 | +0.0046 | +0.0017 | +0.0029 |
+| Versus dense | +0.0147 | +0.0825 | +0.0308 | +0.0104 |
+| Versus BM25+dense score fusion | +0.0122 | +0.0958 | +0.0439 | +0.0208 |
+| Versus M130 Stage C `doc64/query80` | -0.0070 | +0.0130 | +0.0038 | -0.0018 |
+
+Physical cost:
+
+| Profile | SAE postings/query | Accumulator entries/query | Sparse elapsed/query |
+| --- | ---: | ---: | ---: |
+| M150 Stage C C0 `doc64/query80` | 942,155 | 464,836 | 0.555 s |
+| M150 Stage C C1 `doc64/query80` | 950,920 | 469,514 | 0.612 s |
+| M130 Stage C `doc64/query80` | 1,536,353 | 603,979 | 0.735 s |
+
+Interpretation:
+
+- C1 does not fix the Recall@100 gap. It moves the profile toward ranking
+  quality: MRR@20 and NDCG@10 are the best learned-fusion rows so far, and
+  MAP@100 improves over C0, but Recall@100 falls.
+- The clipped-aware training shape is therefore not a universal improvement.
+  It is useful as a ranking/MAP profile, while C0 remains the better recall
+  profile.
+- Both C0 and C1 are physically cheaper than M130 Stage C by a large margin.
+
+## Stage C Fusion Calibration
+
+After C0/C1 completed, a low-cost calibration sweep over the final
+`BM25+SAE` fusion ratio showed that the learned candidate-surface fusion scale
+is not the full-corpus optimum. Official evaluator reruns confirmed the
+following calibrated profiles:
+
+| Profile | BM25 weight | SAE weight | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | SAE postings/query | Sparse elapsed/query |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| M130 Stage C learned | 0.9140 | 0.9168 | 0.3349 | 0.3688 | 0.2521 | 0.1626 | 1,536,353 | 0.735 s |
+| M150 C0 learned | 0.8651 | 1.1606 | 0.3328 | 0.3771 | 0.2542 | 0.1579 | 942,155 | 0.555 s |
+| M150 C0 calibrated recall | 0.1000 | 1.0000 | 0.3374 | 0.3596 | 0.2468 | 0.1573 | 942,155 | 0.603 s |
+| M150 C0 calibrated balance | 0.5000 | 1.0000 | 0.3340 | 0.3758 | 0.2562 | 0.1602 | 942,155 | 0.555 s |
+| M150 C1 learned | 0.8649 | 1.1608 | 0.3279 | 0.3817 | 0.2559 | 0.1608 | 950,920 | 0.612 s |
+| M150 C1 calibrated ranking | 0.5000 | 1.0000 | 0.3278 | 0.3748 | 0.2568 | 0.1634 | 950,920 | 0.558 s |
+
+Interpretation:
+
+- C0 calibrated recall beats M130 learned Recall@100, but sacrifices ranking
+  metrics.
+- C1 calibrated ranking beats M130 learned MAP@100, MRR@20, and NDCG@10, but
+  sacrifices Recall@100.
+- C0 calibrated balance is the best single fixed-weight compromise from this
+  round: it nearly matches M130 Recall@100, beats M130 MRR@20/NDCG@10, and is
+  materially cheaper.
+- No single fixed-weight M150 profile dominates M130 on all four quality
+  metrics yet. The remaining blocker is fusion calibration, not sparse model
+  viability or physical cost.
+
+Decision:
+
+- Do not promote C1 as the only Stage C successor.
+- Keep C0 calibrated balance as the current M150 engineering candidate for
+  follow-up evaluation.
+- Keep C0 calibrated recall and C1 calibrated ranking as Pareto endpoints.
+- The next training step should not be another blind Stage C rerun. It should
+  explicitly model the fusion tradeoff, either through fixed-ratio training,
+  scale regularization, or a runtime-safe per-query calibration gate.
