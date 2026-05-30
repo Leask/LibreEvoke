@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import json
 import random
 from pathlib import Path
@@ -46,6 +47,20 @@ def parse_args() -> argparse.Namespace:
         default=0.0,
         help='Rank teacher weight from standalone SAE rankings.',
     )
+    parser.add_argument(
+        '--keep-hard-negative-order',
+        action='store_true',
+        help=(
+            'Retain negatives in source-ranking order before truncation. This '
+            'is useful for Stage-B hard rows because the highest-ranked false '
+            'positives are the training signal.'
+        ),
+    )
+    parser.add_argument('--row-weight-default', type=float, default=1.0)
+    parser.add_argument('--row-weight-bm25-sae-hit', type=float, default=1.0)
+    parser.add_argument('--row-weight-dense-miss', type=float, default=1.0)
+    parser.add_argument('--row-weight-score-low', type=float, default=1.0)
+    parser.add_argument('--row-weight-not-retrieved', type=float, default=1.0)
     return parser.parse_args()
 
 
@@ -94,6 +109,60 @@ def add_rank_scores(
         scores[doc_id] = scores.get(doc_id, 0.0) + weight / rank
 
 
+def ranking_set(
+    ranking: Sequence[Sequence[Any]],
+    *,
+    top_k: int,
+) -> set[str]:
+    return set(ranking_ids(ranking, top_k=top_k))
+
+
+def row_hard_category(
+    *,
+    relevant: Sequence[str],
+    bm25: Sequence[Sequence[Any]],
+    dense: Sequence[Sequence[Any]],
+    sae: Sequence[Sequence[Any]],
+    bm25_dense: Sequence[Sequence[Any]],
+    bm25_sae: Sequence[Sequence[Any]],
+    top_k: int,
+) -> str:
+    relevant_set = set(relevant)
+    bm25_set = ranking_set(bm25, top_k=top_k)
+    dense_set = ranking_set(dense, top_k=top_k)
+    sae_set = ranking_set(sae, top_k=top_k)
+    bm25_dense_set = ranking_set(bm25_dense, top_k=top_k)
+    bm25_sae_set = ranking_set(bm25_sae, top_k=top_k)
+
+    if relevant_set & bm25_sae_set:
+        return 'bm25_sae_hit'
+    if relevant_set & (bm25_dense_set | dense_set):
+        return 'dense_miss'
+    if relevant_set & (bm25_set | sae_set):
+        return 'candidate_hit_score_low'
+    return 'not_retrieved_by_controls'
+
+
+def category_weight(
+    *,
+    category: str,
+    row_weight_default: float,
+    row_weight_bm25_sae_hit: float,
+    row_weight_dense_miss: float,
+    row_weight_score_low: float,
+    row_weight_not_retrieved: float,
+) -> float:
+    if category == 'bm25_sae_hit':
+        return row_weight_bm25_sae_hit
+    if category == 'dense_miss':
+        return row_weight_dense_miss
+    if category == 'candidate_hit_score_low':
+        return row_weight_score_low
+    if category == 'not_retrieved_by_controls':
+        return row_weight_not_retrieved
+    return row_weight_default
+
+
 def build_row(
     *,
     row: dict[str, Any],
@@ -107,6 +176,12 @@ def build_row(
     teacher_bm25_rank_weight: float,
     teacher_bm25_sae_rank_weight: float,
     teacher_sae_rank_weight: float,
+    keep_hard_negative_order: bool,
+    row_weight_default: float,
+    row_weight_bm25_sae_hit: float,
+    row_weight_dense_miss: float,
+    row_weight_score_low: float,
+    row_weight_not_retrieved: float,
 ) -> dict[str, Any] | None:
     query_id = str(row['query_id'])
     relevant = [str(value) for value in row.get('relevant') or []]
@@ -122,6 +197,24 @@ def build_row(
     bm25_sae_rrf = row.get('bm25_sae_rrf') or []
     dense = row.get('dense') or []
     sae = row.get('sae') or []
+
+    category = row_hard_category(
+        relevant=relevant,
+        bm25=bm25,
+        dense=dense,
+        sae=sae,
+        bm25_dense=bm25_dense,
+        bm25_sae=bm25_sae,
+        top_k=source_top_k,
+    )
+    row_weight = category_weight(
+        category=category,
+        row_weight_default=row_weight_default,
+        row_weight_bm25_sae_hit=row_weight_bm25_sae_hit,
+        row_weight_dense_miss=row_weight_dense_miss,
+        row_weight_score_low=row_weight_score_low,
+        row_weight_not_retrieved=row_weight_not_retrieved,
+    )
 
     candidates: list[str] = []
     append_unique(candidates, relevant, max_sources)
@@ -144,7 +237,8 @@ def build_row(
 
     positives = [doc_id for doc_id in candidates if doc_id in relevant_set]
     negatives = [doc_id for doc_id in candidates if doc_id not in relevant_set]
-    rng.shuffle(negatives)
+    if not keep_hard_negative_order:
+        rng.shuffle(negatives)
     retained = (positives + negatives)[:candidate_k]
     rng.shuffle(retained)
     if not any(doc_id in relevant_set for doc_id in retained):
@@ -191,6 +285,8 @@ def build_row(
         'id': f'm130-pplx:{split}:{query_id}',
         'labels': labels,
         'query_id': query_id,
+        'row_category': category,
+        'row_weight': row_weight,
         'source_family': source_family,
         'split': split,
     }
@@ -206,6 +302,7 @@ def main() -> int:
     args = parse_args()
     rng = random.Random(args.seed)
     rows = []
+    categories: Counter[str] = Counter()
     raw_rows = 0
     for row in read_jsonl(args.rankings):
         raw_rows += 1
@@ -221,9 +318,16 @@ def main() -> int:
             teacher_bm25_rank_weight=args.teacher_bm25_rank_weight,
             teacher_bm25_sae_rank_weight=args.teacher_bm25_sae_rank_weight,
             teacher_sae_rank_weight=args.teacher_sae_rank_weight,
+            keep_hard_negative_order=args.keep_hard_negative_order,
+            row_weight_default=args.row_weight_default,
+            row_weight_bm25_sae_hit=args.row_weight_bm25_sae_hit,
+            row_weight_dense_miss=args.row_weight_dense_miss,
+            row_weight_score_low=args.row_weight_score_low,
+            row_weight_not_retrieved=args.row_weight_not_retrieved,
         )
         if candidate is not None:
             rows.append(candidate)
+            categories[str(candidate.get('row_category') or 'unknown')] += 1
 
     args.output_root.mkdir(parents=True, exist_ok=True)
     with (args.output_root / 'candidate_rows.jsonl').open(
@@ -241,6 +345,7 @@ def main() -> int:
         'rankings': str(args.rankings),
         'raw_rows': raw_rows,
         'rows': len(rows),
+        'row_category_counts': dict(sorted(categories.items())),
         'source_family': args.source_family,
         'source_top_k': args.source_top_k,
         'split': args.split,
@@ -249,6 +354,12 @@ def main() -> int:
         'teacher_dense_weight': args.teacher_dense_weight,
         'teacher_fusion_rank_weight': args.teacher_fusion_rank_weight,
         'teacher_sae_rank_weight': args.teacher_sae_rank_weight,
+        'keep_hard_negative_order': args.keep_hard_negative_order,
+        'row_weight_bm25_sae_hit': args.row_weight_bm25_sae_hit,
+        'row_weight_default': args.row_weight_default,
+        'row_weight_dense_miss': args.row_weight_dense_miss,
+        'row_weight_not_retrieved': args.row_weight_not_retrieved,
+        'row_weight_score_low': args.row_weight_score_low,
     }
     (args.output_root / 'm130_candidate_rows_summary.json').write_text(
         json.dumps(summary, indent=2, sort_keys=True) + '\n',

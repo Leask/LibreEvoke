@@ -18,6 +18,8 @@ DOCUMENTS_LIST="${DOCUMENTS_LIST:-$MANIFEST_ROOT/documents.files}"
 QUERIES_LIST="${QUERIES_LIST:-$MANIFEST_ROOT/queries.files}"
 OUTPUT_DIR="${OUTPUT_DIR:-$RUNS_ROOT/$RUN_NAME}"
 LOG_PATH="${LOG_PATH:-$LOG_ROOT/$SESSION_NAME.log}"
+COVERAGE_TRAIN_ROOT="${COVERAGE_TRAIN_ROOT:-$RUNS_ROOT/m130-pplx-all-data-candidate-rows}"
+CANDIDATE_EVAL_ROOT="${CANDIDATE_EVAL_ROOT:-$RUNS_ROOT/bm25sae-pplx-all-data-eval-candidate-rows}"
 
 BATCH_SIZE="${BATCH_SIZE:-384}"
 EPOCHS="${EPOCHS:-3}"
@@ -26,6 +28,11 @@ QUERY_REPEAT="${QUERY_REPEAT:-2}"
 FEATURE_K="${FEATURE_K:-96}"
 N_FEATURES="${N_FEATURES:-16384}"
 TOPK_ITERS="${TOPK_ITERS:-24}"
+COVERAGE_EVERY="${COVERAGE_EVERY:-4}"
+COVERAGE_BATCH_SIZE="${COVERAGE_BATCH_SIZE:-24}"
+COVERAGE_RECALL_WEIGHT="${COVERAGE_RECALL_WEIGHT:-0.05}"
+COVERAGE_COMPLEMENT_WEIGHT="${COVERAGE_COMPLEMENT_WEIGHT:-0.10}"
+COVERAGE_DENSE_KL_WEIGHT="${COVERAGE_DENSE_KL_WEIGHT:-0.02}"
 
 DATASETS=(
     nfcorpus
@@ -137,6 +144,27 @@ PY
     )"
 fi
 
+COVERAGE_ARGS=""
+if [ -f "$COVERAGE_TRAIN_ROOT/candidate_rows.jsonl" ]; then
+    COVERAGE_ARGS="$COVERAGE_ARGS --coverage-train-root $COVERAGE_TRAIN_ROOT"
+    COVERAGE_ARGS="$COVERAGE_ARGS --coverage-candidate-k 80"
+    COVERAGE_ARGS="$COVERAGE_ARGS --coverage-batch-size $COVERAGE_BATCH_SIZE"
+    COVERAGE_ARGS="$COVERAGE_ARGS --coverage-every $COVERAGE_EVERY"
+    COVERAGE_ARGS="$COVERAGE_ARGS --weight-coverage-recall $COVERAGE_RECALL_WEIGHT"
+    COVERAGE_ARGS="$COVERAGE_ARGS --weight-coverage-complement-ce $COVERAGE_COMPLEMENT_WEIGHT"
+    COVERAGE_ARGS="$COVERAGE_ARGS --weight-coverage-dense-kl $COVERAGE_DENSE_KL_WEIGHT"
+else
+    echo "coverage auxiliary disabled; missing $COVERAGE_TRAIN_ROOT" >&2
+fi
+
+CANDIDATE_EVAL_ARGS=""
+if [ -f "$CANDIDATE_EVAL_ROOT/candidate_rows.jsonl" ]; then
+    CANDIDATE_EVAL_ARGS="$CANDIDATE_EVAL_ARGS --candidate-eval-root $CANDIDATE_EVAL_ROOT"
+    CANDIDATE_EVAL_ARGS="$CANDIDATE_EVAL_ARGS --candidate-eval-k 80"
+else
+    echo "candidate eval disabled; missing $CANDIDATE_EVAL_ROOT" >&2
+fi
+
 if [ -d "$OUTPUT_DIR" ]; then
     backup="${OUTPUT_DIR}.backup.$(date +%Y%m%d-%H%M%S)"
     echo "existing output directory moved to $backup"
@@ -186,5 +214,7 @@ docker run --rm \
             --topk-iters '$TOPK_ITERS' \
             --device cuda \
             --clearml-project psql_bm25s_sae/M150 \
-            --clearml-task-name '$RUN_NAME'
+            --clearml-task-name '$RUN_NAME' \
+            $COVERAGE_ARGS \
+            $CANDIDATE_EVAL_ARGS
     " 2>&1 | tee "$LOG_PATH"

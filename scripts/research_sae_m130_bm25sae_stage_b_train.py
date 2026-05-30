@@ -70,10 +70,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--loss-complement', type=float, default=0.35)
     parser.add_argument('--loss-reconstruction', type=float, default=0.02)
     parser.add_argument('--loss-k-budget', type=float, default=0.001)
+    parser.add_argument('--loss-scale-regularization', type=float, default=0.0)
     parser.add_argument('--ce-temperature', type=float, default=0.2)
     parser.add_argument('--distill-temperature', type=float, default=1.0)
     parser.add_argument('--initial-sae-scale', type=float, default=1.0)
     parser.add_argument('--initial-bm25-scale', type=float, default=1.0)
+    parser.add_argument('--target-sae-scale', type=float, default=1.0)
+    parser.add_argument('--target-bm25-scale', type=float, default=1.0)
     parser.add_argument(
         '--fusion-normalize-sae',
         action='store_true',
@@ -89,6 +92,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--eval-every', type=int, default=250)
     parser.add_argument('--max-train-rows', type=int, default=0)
     parser.add_argument('--max-eval-rows', type=int, default=0)
+    parser.add_argument(
+        '--weighted-row-sampling',
+        action='store_true',
+        help=(
+            'Sample training rows proportional to row_weight from candidate '
+            'rows. M150A2 hard-row training uses this to focus on full-corpus '
+            'miss categories without changing the default Stage-B path.'
+        ),
+    )
+    parser.add_argument('--selection-hit-k', type=int, default=10)
+    parser.add_argument('--selection-hit-weight', type=float, default=1.0)
+    parser.add_argument('--selection-mrr-weight', type=float, default=1.0)
+    parser.add_argument('--selection-scale-drift-weight', type=float, default=0.0)
     add_aim_args(parser)
     return parser.parse_args()
 
@@ -222,6 +238,49 @@ def evaluate_all_groups(
     return output
 
 
+def sample_positions(
+    rows: torch.Tensor,
+    *,
+    batch_size: int,
+    bank: CandidateBank,
+    weighted: bool,
+) -> torch.Tensor:
+    if not weighted:
+        return rows[torch.randint(0, rows.numel(), (batch_size,))]
+    weights = bank.row_weights[rows].float().clamp_min(0.0)
+    if float(weights.sum()) <= 0.0:
+        return rows[torch.randint(0, rows.numel(), (batch_size,))]
+    offsets = torch.multinomial(
+        weights,
+        num_samples=batch_size,
+        replacement=True,
+    )
+    return rows[offsets]
+
+
+def selection_metric(
+    groups: dict[str, Any],
+    *,
+    hit_k: int,
+    hit_weight: float,
+    mrr_weight: float,
+    scale_drift: float = 0.0,
+    scale_drift_weight: float = 0.0,
+) -> float:
+    metrics = groups['all']['bm25_sae_model']
+    hit_key = f'hit@{hit_k}'
+    mrr_key = f'mrr@{hit_k}'
+    if hit_key not in metrics:
+        raise KeyError(f'missing selection metric: {hit_key}')
+    if mrr_key not in metrics:
+        raise KeyError(f'missing selection metric: {mrr_key}')
+    return (
+        float(hit_weight) * float(metrics[hit_key])
+        + float(mrr_weight) * float(metrics[mrr_key])
+        - float(scale_drift_weight) * float(scale_drift)
+    )
+
+
 def flatten_numeric_metrics(
     payload: dict[str, Any],
     *,
@@ -281,6 +340,47 @@ def math_log_expm1(value: float) -> float:
     return torch.log(torch.expm1(torch.tensor(value))).item()
 
 
+def scale_regularization(
+    *,
+    sae_scale: torch.Tensor,
+    bm25_scale: torch.Tensor,
+    target_sae: float,
+    target_bm25: float,
+) -> torch.Tensor:
+    if target_sae <= 0.0 or target_bm25 <= 0.0:
+        raise ValueError('target fusion scales must be positive')
+    current_sae = F.softplus(sae_scale).clamp_min(1.0e-8)
+    current_bm25 = F.softplus(bm25_scale).clamp_min(1.0e-8)
+    target_sae_tensor = torch.tensor(
+        float(target_sae),
+        dtype=current_sae.dtype,
+        device=current_sae.device,
+    )
+    target_bm25_tensor = torch.tensor(
+        float(target_bm25),
+        dtype=current_bm25.dtype,
+        device=current_bm25.device,
+    )
+    sae_drift = torch.log(current_sae / target_sae_tensor)
+    bm25_drift = torch.log(current_bm25 / target_bm25_tensor)
+    return sae_drift.square() + bm25_drift.square()
+
+
+def resolve_device(name: str) -> torch.device:
+    requested = name.lower()
+    if requested == 'auto':
+        if torch.cuda.is_available():
+            return torch.device('cuda')
+        if torch.backends.mps.is_available():
+            return torch.device('mps')
+        return torch.device('cpu')
+    if requested == 'cuda' and not torch.cuda.is_available():
+        return torch.device('cpu')
+    if requested == 'mps' and not torch.backends.mps.is_available():
+        return torch.device('cpu')
+    return torch.device(name)
+
+
 def main() -> int:
     args = parse_args()
     if not str(args.run_name).startswith('bm25sae-'):
@@ -289,7 +389,7 @@ def main() -> int:
     torch.manual_seed(args.seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(args.seed)
-    device = torch.device(args.device if torch.cuda.is_available() else 'cpu')
+    device = resolve_device(args.device)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     started = time.perf_counter()
 
@@ -337,9 +437,12 @@ def main() -> int:
     try:
         with events_path.open('w', encoding='utf-8') as event_handle:
             for step in range(1, args.steps + 1):
-                positions = train_rows[
-                    torch.randint(0, train_rows.numel(), (args.batch_size,))
-                ]
+                positions = sample_positions(
+                    train_rows,
+                    batch_size=args.batch_size,
+                    bank=train,
+                    weighted=args.weighted_row_sampling,
+                )
                 progress = step / max(1, args.steps)
                 tau = 0.35 + (1.0 - 0.35) * (1.0 - progress)
                 mode = 'soft' if step < args.st_after else 'straight_through'
@@ -403,6 +506,12 @@ def main() -> int:
                     k_budget_loss(out.query.k, target_mean_k=float(args.feature_k))
                     + k_budget_loss(out.docs.k, target_mean_k=float(args.feature_k))
                 )
+                loss_scale = scale_regularization(
+                    sae_scale=sae_scale,
+                    bm25_scale=bm25_scale,
+                    target_sae=args.target_sae_scale,
+                    target_bm25=args.target_bm25_scale,
+                )
                 loss = (
                     args.loss_recall * loss_recall
                     + args.loss_single_ce * loss_single
@@ -411,6 +520,7 @@ def main() -> int:
                     + args.loss_complement * loss_complement
                     + args.loss_reconstruction * loss_reconstruction
                     + args.loss_k_budget * loss_k
+                    + args.loss_scale_regularization * loss_scale
                 )
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
@@ -442,9 +552,13 @@ def main() -> int:
                     bm25_scale=bm25_scale,
                     normalize_sae=args.fusion_normalize_sae,
                 )
-                metric = (
-                    eval_groups['all']['bm25_sae_model']['mrr@10']
-                    + eval_groups['all']['bm25_sae_model']['hit@10']
+                metric = selection_metric(
+                    eval_groups,
+                    hit_k=args.selection_hit_k,
+                    hit_weight=args.selection_hit_weight,
+                    mrr_weight=args.selection_mrr_weight,
+                    scale_drift=float(loss_scale.detach().cpu()),
+                    scale_drift_weight=args.selection_scale_drift_weight,
                 )
                 event = {
                     'elapsed_seconds': time.perf_counter() - started,
@@ -455,6 +569,7 @@ def main() -> int:
                     'loss_multi_ce': float(loss_multi.detach().cpu()),
                     'loss_recall': float(loss_recall.detach().cpu()),
                     'loss_reconstruction': float(loss_reconstruction.detach().cpu()),
+                    'loss_scale_regularization': float(loss_scale.detach().cpu()),
                     'loss_single_ce': float(loss_single.detach().cpu()),
                     'loss_teacher_kl': float(loss_teacher.detach().cpu()),
                     'mode': mode,

@@ -1,6 +1,6 @@
 # SAE Current Status And Engineering Readiness Report
 
-Date: 2026-05-28
+Date: 2026-05-30
 
 ## Executive Decision
 
@@ -12,11 +12,13 @@ The project has two active SAE/BM25+SAE tracks:
 2. M150 is the active new exploration route. Its broad Stage A checkpoint has
    now produced a viable Stage B result on the M130 held-out full-corpus
    surface. The normalized-fusion Stage B control nearly matches M130 Stage C,
-   and M150-aware Stage C now has two useful Pareto profiles. C0 calibrated
+   and M150-aware Stage C now has three useful Pareto profiles. C0 calibrated
    balance nearly matches M130 Recall while beating M130 MRR/NDCG at much
    lower sparse cost. C1 calibrated ranking beats M130 MAP/MRR/NDCG but gives
-   up Recall. M150 is therefore viable but not yet a single-profile replacement
-   for M130.
+   up Recall. C2 mixed-surface training reduces sparse cost further and keeps a
+   good MAP profile. C3 miss-aware training sets the best M150 ranking endpoint
+   so far, but it also gives up too much Recall@100. M150 is therefore viable
+   but not yet a single-profile replacement for M130.
 
 No SQL/API/native-index productization is approved yet. Engineering work is
 allowed only if it prepares reproducible evaluation, artifact management,
@@ -97,6 +99,8 @@ Latest M150 Stage B full-corpus matrix:
 | BM25+SAE Stage C C0 calibrated recall | 0.3374 | 0.3596 | 0.2468 | 0.1573 |
 | BM25+SAE Stage C C1 `doc64/query80` | 0.3279 | 0.3817 | 0.2559 | 0.1608 |
 | BM25+SAE Stage C C1 calibrated ranking | 0.3278 | 0.3748 | 0.2568 | 0.1634 |
+| BM25+SAE Stage C C2 mixed-surface | 0.3294 | 0.3691 | 0.2545 | 0.1614 |
+| BM25+SAE Stage C C3 miss-aware | 0.3252 | 0.3900 | 0.2583 | 0.1629 |
 
 Interpretation:
 
@@ -121,6 +125,28 @@ Interpretation:
   `+0.0041`, and sparse cost is much lower.
 - C1 calibrated ranking beats M130 MAP@100 by `+0.0008`, MRR@20 by `+0.0060`,
   and NDCG@10 by `+0.0046`, but Recall@100 is `-0.0071`.
+- C2 mixed-surface training is cheaper than C0/C1 and beats BM25+dense on every
+  tracked metric, but it does not dominate the existing C0/C1 Pareto frontier:
+  compared with C0 balance it is `-0.0046` Recall@100, `-0.0067` MRR@20,
+  `-0.0018` NDCG@10, and `+0.0012` MAP@100.
+- C3 miss-aware training is the strongest ranking endpoint so far. It beats
+  M130 Stage C by `+0.0212` MRR@20, `+0.0062` NDCG@10, and `+0.0003` MAP@100,
+  but it is `-0.0097` behind on Recall@100.
+- C3's Recall@100 loss also appears in standalone SAE, so the problem is not
+  just the fixed fusion weight. The C3 representation is too hard-negative
+  shaped for broad top-100 coverage.
+- A C0/C1/C2/C3 endpoint oracle shows real complementarity. A per-query
+  Recall@100 oracle reaches `0.3613`, while the best fixed Recall@100 endpoint
+  is C0 recall at `0.3374`. This makes runtime-safe endpoint/weight gating the
+  next highest-value step before more Stage C training.
+- The first runtime-safe gate probe is negative for Recall@100. Ridge and
+  stump selectors can slightly improve C3 ranking metrics, but they do not
+  recover C0/M130 recall. This means the current diagnostics are not enough to
+  pick the recall endpoint reliably.
+- C4 recall-preserving Stage C is complete. It is a useful Pareto point:
+  compared with C3, it recovers `+0.0058` Recall@100; compared with C0 balance,
+  it improves MRR@20/NDCG@10/MAP@100. It still remains `-0.0039` Recall@100
+  behind M130 Stage C `doc64/query80`, so it is not promoted as the default.
 - Conclusion: the active blocker is no longer sparse model viability or
   physical cost. It is the fixed fusion calibration tradeoff between
   Recall@100 and ranking metrics.
@@ -146,6 +172,11 @@ Latest completed execution state:
 | M150-aware Stage C C0 from normalized Stage B | Completed, not promoted |
 | M150-aware Stage C C1 clipped-aware refresh | Completed, not promoted |
 | Stage C fixed-weight calibration | Completed |
+| M150A2 hard-row Stage B | Completed, not promoted |
+| A1 C2 mixed-surface Stage C | Completed, not promoted |
+| A1 C3 from-B miss-aware Stage C | Completed, ranking endpoint only |
+| A1 C0/C1/C2/C3 endpoint gate | Completed, negative for recall |
+| A1 C4 recall-preserving Stage C | Completed, Pareto point only |
 | M130-surface full-corpus gate | Completed |
 | Miss taxonomy | Completed |
 | Full official BEIR15 matrix | Not completed in this run |
@@ -180,8 +211,8 @@ Not allowed yet:
 - No product SQL/API freeze.
 - No mutable native SAE index work.
 - No dense-removal claim.
-- No Stage B training before Stage A shows a materially smaller standalone
-  SAE-vs-dense gap on representative datasets.
+- No further Stage B/Stage C training without a specific full-corpus failure
+  target, an acceptance gate, and a physical-cost gate.
 
 ## Next Work
 
@@ -190,9 +221,21 @@ Not allowed yet:
    representative BEIR gates: `BM25=0.5`, `SAE=1.0`, `doc64/query80`.
 3. Keep C0 calibrated recall and C1 calibrated ranking as Pareto endpoints for
    diagnosis, not as separate product defaults.
-4. Do not run another blind Stage C variant. The next model step should
-   explicitly target fusion calibration: fixed-ratio training, fusion-scale
-   regularization, or a runtime-safe per-query calibration gate.
-5. Keep M130 Stage C as the baseline until M150 either dominates it on the
+4. Keep C2 as a low-cost diagnostic profile, not the default. It proves
+   C0+C1 mixed rows plus scale regularization can reduce fanout, but it does
+   not preserve C0's recall/ranking profile.
+5. Keep C3 as the ranking endpoint, not the default. It proves miss-aware
+   hard-negative training can improve top-rank quality, but the same pressure
+   damages top-100 recall.
+6. Treat the first endpoint-gating probe as negative for recall. Do not spend
+   more time fitting simple gates over the same diagnostics unless a new
+   runtime-safe feature source is added.
+7. Keep C4 as a Pareto point, not the default. It partially recovers C3's
+   Recall@100 loss while retaining most ranking quality, but it still does not
+   cleanly dominate C0 or M130 Stage C.
+8. Keep M150A2 as a parked research branch. Its BM25-complement Stage A idea is
+   useful, but the current A2 checkpoint is lower quality and more expensive
+   than A1 C0/C1 on the continuity surface.
+9. Keep M130 Stage C as the baseline until M150 either dominates it on the
    M130-surface gate or wins the representative official BEIR gates clearly
    enough to justify the Recall/MAP tradeoff.

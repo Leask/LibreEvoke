@@ -238,6 +238,31 @@ The runner must use:
 --clearml-project psql_bm25s_sae/M150
 ```
 
+Objective update after the first M150/M130 same-surface comparison:
+
+- Stage A must not optimize dense-neighborhood overlap alone. M150 improved
+  overlap and SAE-only average Recall@100, but BM25+SAE Recall@100 regressed.
+- The corrected objective keeps dense-retention as the base loss and adds a
+  conservative BM25-complement coverage auxiliary when candidate rows are
+  available.
+- The auxiliary trains SAE-only coverage for qrel positives that BM25 scores
+  weakly. It does not train the final BM25+SAE ranker; that remains Stage B.
+- Checkpoint review must include the Stage A recall decomposition:
+  `SAE-only`, `BM25+SAE`, relevant-hit totals, qrel-count buckets, and
+  dataset-level deltas.
+
+The Spark runner now enables the auxiliary automatically if the standard
+candidate-row roots exist:
+
+```text
+--coverage-train-root $RUNS_ROOT/m130-pplx-all-data-candidate-rows
+--candidate-eval-root $RUNS_ROOT/bm25sae-pplx-all-data-eval-candidate-rows
+--coverage-every 4
+--weight-coverage-recall 0.05
+--weight-coverage-complement-ce 0.10
+--weight-coverage-dense-kl 0.02
+```
+
 The current shell runner still expects one `documents.jsonl` and one
 `queries.jsonl`. That is not sufficient for the actual M150 materialization
 layout. Update the runner before training so it consumes a manifest of

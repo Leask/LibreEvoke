@@ -15,6 +15,7 @@ import torch
 import torch.nn.functional as F
 
 from diffsae import AdaptiveTopKSAE, DifferentiableSparseRetriever, SparseDotConfig
+from diffsae.losses import score_kl_distillation_loss, topk_recall_loss
 from research_sae_aim import (
     add_aim_args,
     close_aim_run,
@@ -99,6 +100,27 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--candidate-eval-k', type=int, default=80)
     parser.add_argument('--candidate-eval-batch-size', type=int, default=64)
     parser.add_argument('--max-candidate-eval-rows', type=int, default=0)
+    parser.add_argument(
+        '--coverage-train-root',
+        type=Path,
+        default=None,
+        help=(
+            'Optional candidate-row root used as a Stage A recall-coverage '
+            'auxiliary. This keeps Stage A representation-first, but teaches '
+            'the sparse space to cover positives that BM25 does not already '
+            'cover well.'
+        ),
+    )
+    parser.add_argument('--coverage-candidate-k', type=int, default=80)
+    parser.add_argument('--coverage-max-rows', type=int, default=0)
+    parser.add_argument('--coverage-batch-size', type=int, default=24)
+    parser.add_argument('--coverage-every', type=int, default=4)
+    parser.add_argument('--coverage-start-frac', type=float, default=0.05)
+    parser.add_argument('--coverage-temperature', type=float, default=0.2)
+    parser.add_argument('--coverage-distill-temperature', type=float, default=1.0)
+    parser.add_argument('--weight-coverage-recall', type=float, default=0.0)
+    parser.add_argument('--weight-coverage-complement-ce', type=float, default=0.0)
+    parser.add_argument('--weight-coverage-dense-kl', type=float, default=0.0)
     parser.add_argument('--seed', type=int, default=1300)
     parser.add_argument('--device', default='auto')
     add_aim_args(parser)
@@ -340,6 +362,30 @@ def masked_similarity_loss(
     return kl, mse
 
 
+def row_minmax(scores: torch.Tensor) -> torch.Tensor:
+    lo = scores.amin(dim=-1, keepdim=True)
+    hi = scores.amax(dim=-1, keepdim=True)
+    return (scores - lo) / (hi - lo).clamp_min(1.0e-8)
+
+
+def positive_weighted_multi_ce(
+    scores: torch.Tensor,
+    relevant: torch.Tensor,
+    row_weight: torch.Tensor,
+    *,
+    temperature: float,
+) -> torch.Tensor:
+    relevant = relevant.to(dtype=torch.bool, device=scores.device)
+    logits = scores / temperature
+    positive_logits = logits.masked_fill(~relevant, torch.finfo(logits.dtype).min)
+    row_loss = -(
+        torch.logsumexp(positive_logits, dim=-1)
+        - torch.logsumexp(logits, dim=-1)
+    )
+    weight = row_weight.to(device=scores.device, dtype=scores.dtype).detach()
+    return (row_loss * weight).sum() / weight.sum().clamp_min(1.0)
+
+
 def neighbor_overlap(
     dense_scores: torch.Tensor,
     sparse_scores: torch.Tensor,
@@ -444,6 +490,20 @@ def load_candidate_eval(args: argparse.Namespace) -> tuple[Any, Any, Any, Any] |
     return bank, evaluate_all_groups, summarize_bank, None
 
 
+def load_coverage_train(args: argparse.Namespace) -> Any | None:
+    if args.coverage_train_root is None:
+        return None
+    from research_sae_m109_diffsae_aligned_train import load_candidate_bank
+
+    return load_candidate_bank(
+        args.coverage_train_root,
+        name='coverage_train',
+        candidate_k=args.coverage_candidate_k,
+        max_rows=args.coverage_max_rows,
+        seed=args.seed + 11,
+    )
+
+
 def evaluate_candidate_bank(
     candidate_eval: tuple[Any, Any, Any, Any] | None,
     retriever: DifferentiableSparseRetriever,
@@ -460,6 +520,66 @@ def evaluate_candidate_bank(
         batch_size=args.candidate_eval_batch_size,
         device=device,
     )
+
+
+def coverage_training_loss(
+    retriever: DifferentiableSparseRetriever,
+    bank: Any,
+    *,
+    args: argparse.Namespace,
+    device: torch.device,
+    mode: str,
+    tau: float,
+) -> tuple[torch.Tensor, dict[str, float]]:
+    positions = torch.randint(
+        0,
+        bank.kept_rows,
+        (args.coverage_batch_size,),
+        dtype=torch.long,
+    )
+    query = bank.query_embeddings[positions].to(device)
+    docs = bank.doc_embeddings[positions].to(device)
+    labels = bank.labels[positions].to(device)
+    dense_scores = bank.dense_scores[positions].to(device)
+    bm25_scores = bank.bm25_scores[positions].to(device)
+    out = retriever(
+        query_emb=query,
+        doc_embs=docs,
+        feature_mode=mode,
+        retrieval_mode=mode,
+        tau_features=tau,
+        tau_docs=tau,
+    )
+    bm25_norm = row_minmax(bm25_scores)
+    positive_bm25 = (bm25_norm * labels).amax(dim=-1).clamp(0.0, 1.0)
+    complement_weight = 1.0 - positive_bm25
+    recall = topk_recall_loss(out.retrieval_mask, labels)
+    complement = positive_weighted_multi_ce(
+        out.scores,
+        labels,
+        complement_weight,
+        temperature=args.coverage_temperature,
+    )
+    dense_kl = score_kl_distillation_loss(
+        out.scores,
+        dense_scores,
+        temperature=args.coverage_distill_temperature,
+    )
+    loss = (
+        args.weight_coverage_recall * recall
+        + args.weight_coverage_complement_ce * complement
+        + args.weight_coverage_dense_kl * dense_kl
+    )
+    metrics = {
+        'loss_coverage': float(loss.detach().cpu()),
+        'loss_coverage_complement_ce': float(complement.detach().cpu()),
+        'loss_coverage_dense_kl': float(dense_kl.detach().cpu()),
+        'loss_coverage_recall': float(recall.detach().cpu()),
+        'mean_coverage_complement_weight': float(
+            complement_weight.detach().mean().cpu(),
+        ),
+    }
+    return loss, metrics
 
 
 def main() -> int:
@@ -500,6 +620,15 @@ def main() -> int:
     total_steps = args.max_steps if args.max_steps > 0 else estimated_steps
     st_after = int(total_steps * float(args.straight_through_after_frac))
     candidate_eval = load_candidate_eval(args)
+    coverage_train = load_coverage_train(args)
+    has_coverage_loss = (
+        coverage_train is not None
+        and (
+            args.weight_coverage_recall > 0.0
+            or args.weight_coverage_complement_ce > 0.0
+            or args.weight_coverage_dense_kl > 0.0
+        )
+    )
     tracking_run = make_aim_run(
         args=args,
         run_kind='m130_bm25sae_stage_a_pretrain',
@@ -562,6 +691,22 @@ def main() -> int:
                     + args.weight_activation_l1 * activation_l1
                     + args.weight_fanout * fanout
                 )
+                coverage_metrics: dict[str, float] = {}
+                coverage_start = int(total_steps * args.coverage_start_frac)
+                if (
+                    has_coverage_loss
+                    and global_step >= coverage_start
+                    and global_step % max(1, args.coverage_every) == 0
+                ):
+                    coverage_loss, coverage_metrics = coverage_training_loss(
+                        retriever,
+                        coverage_train,
+                        args=args,
+                        device=device,
+                        mode=mode,
+                        tau=tau,
+                    )
+                    loss = loss + coverage_loss
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
                 torch.nn.utils.clip_grad_norm_(retriever.parameters(), 1.0)
@@ -610,6 +755,7 @@ def main() -> int:
                         'step': global_step,
                         'tau': tau,
                     }
+                    metrics.update(coverage_metrics)
                     candidate_metrics = evaluate_candidate_bank(
                         candidate_eval,
                         retriever,

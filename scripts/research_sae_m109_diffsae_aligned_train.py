@@ -52,6 +52,8 @@ class CandidateBank:
     positive_index: torch.Tensor
     splits: list[str]
     source_families: list[str]
+    row_categories: list[str]
+    row_weights: torch.Tensor
     row_ids: list[str]
     query_ids: list[str]
     positive_at_zero: int
@@ -158,6 +160,8 @@ def load_candidate_bank(
     positive_indices: list[int] = []
     splits: list[str] = []
     source_families: list[str] = []
+    row_categories: list[str] = []
+    row_weights: list[float] = []
     row_ids: list[str] = []
     kept_query_ids: list[str] = []
     positive_at_zero = 0
@@ -211,6 +215,8 @@ def load_candidate_bank(
             positive_at_zero += 1
         splits.append(str(row.get('split') or 'unknown'))
         source_families.append(str(row.get('source_family') or 'unknown'))
+        row_categories.append(str(row.get('row_category') or 'unknown'))
+        row_weights.append(max(0.0, float(row.get('row_weight') or 1.0)))
         row_ids.append(str(row.get('id') or len(row_ids)))
         kept_query_ids.append(query_id)
 
@@ -227,6 +233,8 @@ def load_candidate_bank(
         positive_index=torch.tensor(positive_indices, dtype=torch.long),
         splits=splits,
         source_families=source_families,
+        row_categories=row_categories,
+        row_weights=torch.tensor(row_weights, dtype=torch.float32),
         row_ids=row_ids,
         query_ids=kept_query_ids,
         positive_at_zero=positive_at_zero,
@@ -275,6 +283,8 @@ def group_indices(bank: CandidateBank) -> dict[str, torch.Tensor]:
         groups.setdefault(f'split:{split}', []).append(index)
     for index, family in enumerate(bank.source_families):
         groups.setdefault(f'family:{family}', []).append(index)
+    for index, category in enumerate(bank.row_categories):
+        groups.setdefault(f'category:{category}', []).append(index)
     return {
         key: torch.tensor(value, dtype=torch.long)
         for key, value in groups.items()
@@ -353,10 +363,13 @@ def evaluate_all_groups(
 def summarize_bank(bank: CandidateBank) -> dict[str, Any]:
     split_counts: dict[str, int] = {}
     family_counts: dict[str, int] = {}
+    category_counts: dict[str, int] = {}
     for split in bank.splits:
         split_counts[split] = split_counts.get(split, 0) + 1
     for family in bank.source_families:
         family_counts[family] = family_counts.get(family, 0) + 1
+    for category in bank.row_categories:
+        category_counts[category] = category_counts.get(category, 0) + 1
     return {
         'candidate_k': int(bank.labels.shape[1]),
         'd_model': int(bank.query_embeddings.shape[1]),
@@ -364,6 +377,10 @@ def summarize_bank(bank: CandidateBank) -> dict[str, Any]:
         'kept_rows': bank.kept_rows,
         'positive_at_zero': bank.positive_at_zero,
         'positive_at_zero_rate': bank.positive_at_zero / max(1, bank.kept_rows),
+        'row_weight_max': float(bank.row_weights.max()),
+        'row_weight_mean': float(bank.row_weights.mean()),
+        'row_weight_min': float(bank.row_weights.min()),
+        'row_category_counts': category_counts,
         'source_family_counts': family_counts,
         'split_counts': split_counts,
     }

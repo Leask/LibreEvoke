@@ -192,6 +192,72 @@ Loss components:
 5. Fanout/DF regularization with warmup, so useful high-DF atoms are not
    killed before the model learns semantic structure.
 
+### M150.4.1 Stage A Objective Revision
+
+The first broad M150 Stage A run proved that a larger neutral corpus improves
+the dense-retention objective but does not automatically improve product
+recall after BM25+SAE fusion.
+
+Observed same-surface Stage A deltas versus M130:
+
+| Signal | M130 Stage A v2 | M150 Stage A | Interpretation |
+| --- | ---: | ---: | --- |
+| training examples | `3.60M` | `107.71M` | broader corpus worked |
+| neighbor overlap | `0.8586` | `0.9445` | dense-neighborhood retention improved |
+| SAE Recall@100 | `0.2335` | `0.2404` | average SAE recall improved |
+| BM25+SAE Recall@100 | `0.2832` | `0.2799` | fusion recall regressed |
+| SAE postings/query | `825k` | `778k` | representation became more compact |
+
+The failure mode is therefore not "Stage A did not learn dense shape". It is
+that the learned shape is not sufficiently aligned with BM25 complementarity.
+M150 improves query-average SAE recall while losing total relevant hits on
+multi-positive queries, especially in `nfcorpus` and biomedical-style query
+families. Fixed BM25+SAE fusion then pushes some SAE-only positives out of
+top-100.
+
+Revised Stage A objective:
+
+1. Keep dense reconstruction, cosine preservation, and in-batch
+   dense-neighborhood KL/MSE as the base representation objective.
+2. Add a lightweight candidate-surface coverage auxiliary when safe train
+   candidate rows are available.
+3. In that auxiliary, optimize SAE-only retrieval coverage, not final
+   BM25+SAE ranking. Stage B remains responsible for final fusion ranking.
+4. Weight positive rows by BM25 weakness:
+   positives already covered well by BM25 get less pressure, while positives
+   that BM25 scores poorly get stronger SAE coverage pressure.
+5. Keep dense teacher KL inside the auxiliary so the model does not turn qrels
+   into a narrow supervised overfit signal.
+6. Select checkpoints using both dense-neighborhood retention and candidate
+   coverage diagnostics. Do not choose a checkpoint by neighbor overlap alone.
+
+Implementation status:
+
+- `scripts/research_sae_m130_bm25sae_stage_a_pretrain.py` now supports
+  optional `--coverage-train-root` candidate rows.
+- Coverage loss is off by default and only activates when both a root and
+  non-zero coverage weights are supplied.
+- `scripts/run_m150_broad_stage_a_spark.sh` enables the auxiliary when the
+  standard M130 candidate-row roots are present on Spark.
+
+Canonical M150 Stage A v2 coverage defaults:
+
+```text
+--coverage-candidate-k 80
+--coverage-batch-size 24
+--coverage-every 4
+--coverage-start-frac 0.05
+--weight-coverage-recall 0.05
+--weight-coverage-complement-ce 0.10
+--weight-coverage-dense-kl 0.02
+```
+
+These values are intentionally conservative. Stage A should learn a
+BM25-complement-aware sparse semantic space, not memorize a small candidate
+surface. If full-corpus evaluation shows `SAE Recall@100` rises but
+`BM25+SAE Recall@100` still falls, the next correction is per-query fusion
+calibration in Stage B, not a stronger Stage A supervised loss.
+
 Model selection should not use a single aggregate loss. It should rank
 checkpoints by:
 

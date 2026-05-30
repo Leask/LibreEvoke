@@ -274,6 +274,25 @@ def load_retriever(checkpoint: Path, *, device: torch.device) -> Any:
     return retriever
 
 
+def load_fusion_calibrator(checkpoint: Path) -> dict[str, Any] | None:
+    payload = torch.load(checkpoint, map_location='cpu', weights_only=False)
+    calibrator = payload.get('fusion_calibrator')
+    if not isinstance(calibrator, dict):
+        return None
+    if calibrator.get('type') != 'query_linear_v1':
+        raise ValueError(f'unsupported fusion calibrator: {calibrator.get("type")}')
+    state = calibrator.get('state_dict') or {}
+    weight = state.get('linear.weight')
+    bias = state.get('linear.bias')
+    if weight is None or bias is None:
+        raise ValueError('fusion calibrator is missing linear weights')
+    return {
+        'bias': bias.detach().float().reshape(-1),
+        'feature_names': list(calibrator.get('feature_names') or []),
+        'weight': weight.detach().float().reshape(-1),
+    }
+
+
 def ranking_metrics(
     ranked_doc_ids: Sequence[str],
     relevant: set[str],
@@ -459,6 +478,109 @@ def minmax_score_fusion(
     return heapq.nlargest(top_k, scores.items(), key=lambda item: item[1])
 
 
+def entropy_from_scores(values: Sequence[float]) -> float:
+    if not values:
+        return 1.0
+    tensor = torch.tensor(values, dtype=torch.float32)
+    probs = torch.softmax(minmax_values(values), dim=-1)
+    entropy = -(probs * probs.clamp_min(1.0e-8).log()).sum()
+    return float(entropy / math.log(max(2, tensor.numel())))
+
+
+def minmax_values(values: Sequence[float]) -> torch.Tensor:
+    if not values:
+        return torch.zeros(1, dtype=torch.float32)
+    tensor = torch.tensor(values, dtype=torch.float32)
+    lo = tensor.amin()
+    hi = tensor.amax()
+    return (tensor - lo) / (hi - lo).clamp_min(1.0e-8)
+
+
+def top_gap_from_scores(values: Sequence[float]) -> float:
+    norm = minmax_values(values)
+    if norm.numel() < 2:
+        return 1.0
+    top = norm.topk(k=2).values
+    return float(top[0] - top[1])
+
+
+def score_span(values: Sequence[float]) -> float:
+    if not values:
+        return 0.0
+    return float(max(values) - min(values))
+
+
+def ranking_overlap(
+    scored_a: Sequence[tuple[str, float]],
+    scored_b: Sequence[tuple[str, float]],
+    *,
+    top_k: int,
+) -> float:
+    a = {doc_id for doc_id, _score in scored_a[:top_k]}
+    b = {doc_id for doc_id, _score in scored_b[:top_k]}
+    if not a or not b:
+        return 0.0
+    return len(a & b) / max(1, min(len(a), len(b)))
+
+
+def score_corr_from_rankings(
+    scored_a: Sequence[tuple[str, float]],
+    scored_b: Sequence[tuple[str, float]],
+) -> float:
+    docs = sorted({doc_id for doc_id, _score in scored_a} | {doc_id for doc_id, _score in scored_b})
+    if len(docs) < 2:
+        return 0.0
+    a_map = {doc_id: score for doc_id, score in scored_a}
+    b_map = {doc_id: score for doc_id, score in scored_b}
+    a = minmax_values([a_map.get(doc_id, 0.0) for doc_id in docs])
+    b = minmax_values([b_map.get(doc_id, 0.0) for doc_id in docs])
+    a = a - a.mean()
+    b = b - b.mean()
+    denom = (a.square().sum().sqrt() * b.square().sum().sqrt()).clamp_min(1.0e-8)
+    return float((a * b).sum() / denom)
+
+
+def fusion_calibrator_features(
+    sae_ranking: Sequence[tuple[str, float]],
+    bm25_ranking: Sequence[tuple[str, float]],
+) -> torch.Tensor:
+    sae_scores = [score for _doc_id, score in sae_ranking]
+    bm25_scores = [score for _doc_id, score in bm25_ranking]
+    return torch.tensor(
+        [
+            entropy_from_scores(sae_scores),
+            entropy_from_scores(bm25_scores),
+            top_gap_from_scores(sae_scores),
+            top_gap_from_scores(bm25_scores),
+            score_corr_from_rankings(sae_ranking, bm25_ranking),
+            ranking_overlap(sae_ranking, bm25_ranking, top_k=10),
+            score_span(sae_scores),
+            score_span(bm25_scores),
+        ],
+        dtype=torch.float32,
+    )
+
+
+def calibrated_score_fusion(
+    scored_sae: Sequence[tuple[str, float]],
+    scored_bm25: Sequence[tuple[str, float]],
+    *,
+    calibrator: dict[str, Any],
+    top_k: int,
+) -> list[tuple[str, float]]:
+    features = fusion_calibrator_features(scored_sae, scored_bm25)
+    weight = calibrator['weight']
+    bias = calibrator['bias']
+    sae_gate = float(torch.sigmoid((features * weight).sum() + bias[0]))
+    return minmax_score_fusion(
+        scored_sae,
+        scored_bm25,
+        weight_a=sae_gate,
+        weight_b=1.0 - sae_gate,
+        top_k=top_k,
+    )
+
+
 def evaluate_rankings(
     rankings: Sequence[Sequence[tuple[str, float]]],
     relevant: Sequence[set[str]],
@@ -520,12 +642,14 @@ def main() -> int:
 
     sae_rankings: list[list[tuple[str, float]]] = []
     sae_stats: list[dict[str, float]] = []
+    fusion_calibrator: dict[str, Any] | None = None
     if not args.skip_sae:
         from diffsae import SparseDotConfig
         from diffsae.index import SparseInvertedIndex, encode_sparse_vectors
 
         log_progress(f'loading SAE checkpoint {args.checkpoint}')
         retriever = load_retriever(args.checkpoint, device=device)
+        fusion_calibrator = load_fusion_calibrator(args.checkpoint)
         scoring = SparseDotConfig(normalize=True, score_scale=20.0)
 
         log_progress('encoding document sparse vectors')
@@ -647,6 +771,7 @@ def main() -> int:
         'dense': evaluate_rankings(dense_rankings, relevant),
     }
     if sae_rankings:
+        calibrated_score = [[] for _row in bm25_rankings]
         fusion_rrf = [
             rrf_fusion(
                 [bm25_ranking, sae_ranking],
@@ -665,6 +790,19 @@ def main() -> int:
             )
             for bm25_ranking, sae_ranking in zip(bm25_rankings, sae_rankings)
         ]
+        if fusion_calibrator is not None:
+            calibrated_score = [
+                calibrated_score_fusion(
+                    sae_ranking,
+                    bm25_ranking,
+                    calibrator=fusion_calibrator,
+                    top_k=args.top_k,
+                )
+                for bm25_ranking, sae_ranking in zip(
+                    bm25_rankings,
+                    sae_rankings,
+                )
+            ]
         metrics.update(
             {
                 'bm25_sae_rrf': evaluate_rankings(fusion_rrf, relevant),
@@ -675,9 +813,15 @@ def main() -> int:
                 'sae': evaluate_rankings(sae_rankings, relevant),
             },
         )
+        if fusion_calibrator is not None:
+            metrics['bm25_sae_calibrated_score_fusion'] = evaluate_rankings(
+                calibrated_score,
+                relevant,
+            )
     else:
         fusion_rrf = [[] for _row in bm25_rankings]
         fusion_score = [[] for _row in bm25_rankings]
+        calibrated_score = [[] for _row in bm25_rankings]
     diagnostics = {
         'bm25': bm25_diagnostics or average_metrics(bm25_stats),
     }
@@ -714,6 +858,7 @@ def main() -> int:
                     'bm25_dense_score_fusion': bm25_dense_score[index],
                     'bm25_sae_rrf': fusion_rrf[index],
                     'bm25_sae_score_fusion': fusion_score[index],
+                    'bm25_sae_calibrated_score_fusion': calibrated_score[index],
                 }
                 handle.write(json.dumps(row, sort_keys=True) + '\n')
         log_progress('rankings written')
