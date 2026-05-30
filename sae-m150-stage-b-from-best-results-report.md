@@ -1155,6 +1155,40 @@ Decision:
   should target representation coverage or a richer runtime-safe signal, not
   another small C0/C3 mixture.
 
+### C4 Active-Budget Diagnostic
+
+After C4 completed, the first follow-up was a post-hoc active-budget sweep.
+This checks whether the remaining Recall@100 gap is caused by representation
+coverage or by query/document atom clipping.
+
+Artifacts:
+
+```text
+scripts/run_m150_a1_c4_active_sweep_spark.sh
+/home/huoju/leask/runs/bm25sae-m150-a1-c4-active-sweep-v1
+/home/huoju/leask/runs/bm25sae-m150-a1-c4-active-sweep-doc-v1
+```
+
+Early sweep rows:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | SAE postings/query |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| C4 `doc64/query80` | 0.3309 | 0.3776 | 0.2582 | 0.1628 | 924,079 |
+| C4 `doc64/query96` | 0.3363 | 0.3833 | 0.2606 | 0.1647 | 1,026,844 |
+| M130 Stage C `doc64/query80` | 0.3349 | 0.3688 | 0.2521 | 0.1626 | 1,536,353 |
+
+Decision:
+
+- The remaining C4 recall problem is primarily query-side active clipping, not
+  a hard representation failure. Increasing query active atoms from `80` to
+  `96` improves every tracked quality metric.
+- `doc64/query96` cleanly beats M130 Stage C `doc64/query80` on Recall@100,
+  MRR@20, NDCG@10, and MAP@100 while touching substantially fewer SAE
+  postings.
+- The broad `query0` sweep was stopped because unclipped query atoms create a
+  poor fanout/latency diagnostic. The focused continuation tests
+  `doc80/96/128 × query96` to decide whether document budget should also move.
+
 ## M150A2 Stage B Strategy Probe
 
 Date: 2026-05-30

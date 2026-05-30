@@ -147,9 +147,14 @@ Interpretation:
   compared with C3, it recovers `+0.0058` Recall@100; compared with C0 balance,
   it improves MRR@20/NDCG@10/MAP@100. It still remains `-0.0039` Recall@100
   behind M130 Stage C `doc64/query80`, so it is not promoted as the default.
+- A post-hoc active-budget diagnostic found the missing lever: C4
+  `doc64/query96` reaches `0.3363` Recall@100, `0.3833` MRR@20, `0.2606`
+  NDCG@10, and `0.1647` MAP@100. This beats M130 Stage C `doc64/query80` on
+  all tracked quality metrics while using fewer SAE postings/query
+  (`1,026,844` vs `1,536,353`).
 - Conclusion: the active blocker is no longer sparse model viability or
-  physical cost. It is the fixed fusion calibration tradeoff between
-  Recall@100 and ranking metrics.
+  physical cost. The immediate blocker was query-side active clipping. The next
+  check is whether document active budget should stay at `64` or move upward.
 
 Inventory totals:
 
@@ -177,6 +182,7 @@ Latest completed execution state:
 | A1 C3 from-B miss-aware Stage C | Completed, ranking endpoint only |
 | A1 C0/C1/C2/C3 endpoint gate | Completed, negative for recall |
 | A1 C4 recall-preserving Stage C | Completed, Pareto point only |
+| A1 C4 active-budget diagnostic | Running focused doc-budget sweep |
 | M130-surface full-corpus gate | Completed |
 | Miss taxonomy | Completed |
 | Full official BEIR15 matrix | Not completed in this run |
@@ -230,9 +236,9 @@ Not allowed yet:
 6. Treat the first endpoint-gating probe as negative for recall. Do not spend
    more time fitting simple gates over the same diagnostics unless a new
    runtime-safe feature source is added.
-7. Keep C4 as a Pareto point, not the default. It partially recovers C3's
-   Recall@100 loss while retaining most ranking quality, but it still does not
-   cleanly dominate C0 or M130 Stage C.
+7. Promote C4 `doc64/query96` as the current M150 candidate profile pending the
+   focused doc-budget sweep. It fixes the C4 Recall@100 gap by relaxing
+   query-side clipping without returning to M130-level postings.
 8. Keep M150A2 as a parked research branch. Its BM25-complement Stage A idea is
    useful, but the current A2 checkpoint is lower quality and more expensive
    than A1 C0/C1 on the continuity surface.
