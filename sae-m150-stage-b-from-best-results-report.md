@@ -1190,10 +1190,56 @@ Decision:
   there is no evidence for going beyond the model's effective `96`-atom budget.
 - `doc96/query96` cleanly beats M130 Stage C `doc64/query80` on Recall@100,
   MRR@20, NDCG@10, and MAP@100 while still touching fewer SAE postings.
-- Current M150 candidate profile: C4 `doc96/query96`.
+- Active-budget candidate before DF pruning: C4 `doc96/query96`.
 - The broad `query0` sweep was stopped because unclipped query atoms create a
   poor fanout/latency diagnostic. The focused continuation tests
   `doc80/96/128 × query96` to decide whether document budget should also move.
+
+### C4 DF-Pruning Diagnostic
+
+After the active-budget sweep, the next question was whether high-DF SAE atoms
+were still adding noise and fanout. This diagnostic keeps the C4
+`doc96/query96` active budget fixed and filters query-side SAE atoms whose
+document frequency is above a fixed corpus ratio. The document index is not
+rebuilt for each threshold; this is a query-time pruning policy that maps
+directly to native posting metadata.
+
+Artifacts:
+
+```text
+/home/huoju/leask/runs/bm25sae-m150-a1-c4-df-sweep-doc96q96-v1
+/home/huoju/leask/runs/bm25sae-m150-a1-c4-df-bracket-doc96q96-v1
+```
+
+Sweep rows:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | SAE postings/query |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| C4 `doc96/query96`, no DF pruning | 0.3409 | 0.4073 | 0.2720 | 0.1711 | 1,368,358 |
+| C4 `doc96/query96`, `max_df_ratio=0.20` | 0.3458 | 0.4050 | 0.2743 | 0.1719 | 1,200,702 |
+| C4 `doc96/query96`, `max_df_ratio=0.18` | 0.3458 | 0.4050 | 0.2743 | 0.1719 | 1,200,702 |
+| C4 `doc96/query96`, `max_df_ratio=0.15` | 0.3458 | 0.4050 | 0.2743 | 0.1719 | 1,200,702 |
+| C4 `doc96/query96`, `max_df_ratio=0.12` | 0.3458 | 0.4050 | 0.2742 | 0.1719 | 1,196,693 |
+| C4 `doc96/query96`, `max_df_ratio=0.10` | 0.3497 | 0.3911 | 0.2706 | 0.1710 | 1,113,886 |
+| C4 `doc96/query96`, `max_df_ratio=0.05` | 0.3161 | 0.3083 | 0.2246 | 0.1534 | 872,475 |
+| M130 Stage C `doc64/query80` | 0.3349 | 0.3688 | 0.2521 | 0.1626 | 1,536,353 |
+
+Decision:
+
+- High-DF SAE atoms are a real noise and cost source. A threshold around
+  `0.12-0.20` improves Recall@100, NDCG@10, MAP@100, and physical cost versus
+  the unfiltered C4 `doc96/query96` profile.
+- The effective balanced point is `max_df_ratio=0.12`: it gives the same
+  ranking profile as `0.15/0.18/0.20`, a tiny additional posting reduction,
+  and the best MAP@100 among the balanced rows.
+- `max_df_ratio=0.10` is a recall-max profile, but it trades away too much
+  MRR@20 and NDCG@10 to be the default.
+- `max_df_ratio=0.05` is below the safe pruning boundary and collapses quality.
+- Current M150 balanced candidate profile: C4 `doc96/query96` with
+  `max_df_ratio=0.12`.
+- This policy is runtime-safe. It only requires per-atom document frequency in
+  the query path, which the native sparse posting payload already needs for
+  diagnostics and block selection.
 
 ## M150A2 Stage B Strategy Probe
 

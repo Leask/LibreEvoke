@@ -152,13 +152,20 @@ Interpretation:
   NDCG@10, and `0.1647` MAP@100. This beats M130 Stage C `doc64/query80` on
   all tracked quality metrics while using fewer SAE postings/query
   (`1,026,844` vs `1,536,353`).
-- The focused doc-budget continuation found the stronger profile:
+- The focused doc-budget continuation found the stronger active-budget profile:
   C4 `doc96/query96` reaches `0.3409` Recall@100, `0.4073` MRR@20, `0.2720`
   NDCG@10, and `0.1711` MAP@100 with `1,368,358` SAE postings/query.
   `doc128/query96` is identical, so `96` is the effective active budget ceiling.
+- Query-time DF pruning then improves the same profile. C4
+  `doc96/query96/max_df_ratio=0.12` reaches `0.3458` Recall@100, `0.4050`
+  MRR@20, `0.2742` NDCG@10, and `0.1719` MAP@100 with `1,196,693` SAE
+  postings/query. This is the current balanced M150 candidate. A lower
+  `max_df_ratio=0.10` reaches higher Recall@100 (`0.3497`) but loses too much
+  MRR/NDCG to be the default; `0.05` collapses quality.
 - Conclusion: the active blocker is no longer sparse model viability or
-  physical cost. The immediate blocker was active clipping. The current M150
-  candidate profile is C4 `doc96/query96`.
+  physical cost. The immediate blockers were active clipping and high-DF atom
+  fanout. The current M150 candidate profile is C4
+  `doc96/query96/max_df_ratio=0.12`.
 
 Inventory totals:
 
@@ -186,7 +193,8 @@ Latest completed execution state:
 | A1 C3 from-B miss-aware Stage C | Completed, ranking endpoint only |
 | A1 C0/C1/C2/C3 endpoint gate | Completed, negative for recall |
 | A1 C4 recall-preserving Stage C | Completed, Pareto point only |
-| A1 C4 active-budget diagnostic | Completed; current candidate `doc96/query96` |
+| A1 C4 active-budget diagnostic | Completed; active ceiling is `doc96/query96` |
+| A1 C4 DF-pruning diagnostic | Completed; current balanced candidate `doc96/query96/max_df_ratio=0.12` |
 | M130-surface full-corpus gate | Completed |
 | Miss taxonomy | Completed |
 | Full official BEIR15 matrix | Not completed in this run |
@@ -240,9 +248,9 @@ Not allowed yet:
 6. Treat the first endpoint-gating probe as negative for recall. Do not spend
    more time fitting simple gates over the same diagnostics unless a new
    runtime-safe feature source is added.
-7. Promote C4 `doc96/query96` as the current M150 candidate profile. It fixes
-   the C4 Recall@100 gap by relaxing active clipping without returning to
-   M130-level postings.
+7. Promote C4 `doc96/query96/max_df_ratio=0.12` as the current balanced M150
+   candidate profile. It fixes the C4 Recall@100 gap by relaxing active
+   clipping, removes high-DF atom noise, and stays below M130-level postings.
 8. Keep M150A2 as a parked research branch. Its BM25-complement Stage A idea is
    useful, but the current A2 checkpoint is lower quality and more expensive
    than A1 C0/C1 on the continuity surface.
