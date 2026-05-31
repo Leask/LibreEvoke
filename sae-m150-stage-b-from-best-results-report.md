@@ -1169,22 +1169,28 @@ scripts/run_m150_a1_c4_active_sweep_spark.sh
 /home/huoju/leask/runs/bm25sae-m150-a1-c4-active-sweep-doc-v1
 ```
 
-Early sweep rows:
+Sweep rows:
 
 | Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | SAE postings/query |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | C4 `doc64/query80` | 0.3309 | 0.3776 | 0.2582 | 0.1628 | 924,079 |
 | C4 `doc64/query96` | 0.3363 | 0.3833 | 0.2606 | 0.1647 | 1,026,844 |
+| C4 `doc80/query96` | 0.3403 | 0.3993 | 0.2684 | 0.1708 | 1,202,786 |
+| C4 `doc96/query96` | 0.3409 | 0.4073 | 0.2720 | 0.1711 | 1,368,358 |
+| C4 `doc128/query96` | 0.3409 | 0.4073 | 0.2720 | 0.1711 | 1,368,358 |
 | M130 Stage C `doc64/query80` | 0.3349 | 0.3688 | 0.2521 | 0.1626 | 1,536,353 |
 
 Decision:
 
-- The remaining C4 recall problem is primarily query-side active clipping, not
-  a hard representation failure. Increasing query active atoms from `80` to
-  `96` improves every tracked quality metric.
-- `doc64/query96` cleanly beats M130 Stage C `doc64/query80` on Recall@100,
-  MRR@20, NDCG@10, and MAP@100 while touching substantially fewer SAE
-  postings.
+- The remaining C4 recall problem is active clipping, not a hard representation
+  failure. Increasing query active atoms from `80` to `96` improves every
+  tracked quality metric.
+- Increasing document active atoms from `64` to `80` and then `96` improves the
+  ranking profile further. `doc128/query96` is identical to `doc96/query96`, so
+  there is no evidence for going beyond the model's effective `96`-atom budget.
+- `doc96/query96` cleanly beats M130 Stage C `doc64/query80` on Recall@100,
+  MRR@20, NDCG@10, and MAP@100 while still touching fewer SAE postings.
+- Current M150 candidate profile: C4 `doc96/query96`.
 - The broad `query0` sweep was stopped because unclipped query atoms create a
   poor fanout/latency diagnostic. The focused continuation tests
   `doc80/96/128 × query96` to decide whether document budget should also move.
