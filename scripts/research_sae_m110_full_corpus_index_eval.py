@@ -58,6 +58,16 @@ def parse_args() -> argparse.Namespace:
         default=0,
         help='Optional post-hoc top-k clipping for query sparse atoms.',
     )
+    parser.add_argument(
+        '--max-df-ratio',
+        type=float,
+        default=1.0,
+        help=(
+            'Optional query-time SAE atom DF cap. Values below 1.0 remove '
+            'query atoms whose document frequency after doc clipping exceeds '
+            'this corpus ratio.'
+        ),
+    )
     parser.add_argument('--device', default='cuda')
     parser.add_argument('--bm25-k1', type=float, default=1.2)
     parser.add_argument('--bm25-b', type=float, default=0.75)
@@ -592,23 +602,50 @@ def evaluate_rankings(
     return average_metrics(rows)
 
 
-def clip_sparse_vector(vector: Any, *, active_k: int) -> Any:
-    if active_k <= 0 or vector.indices.numel() <= active_k:
-        return vector
+def clip_sparse_vector(
+    vector: Any,
+    *,
+    active_k: int,
+    allowed: set[int] | None = None,
+) -> Any:
     from diffsae.index import SparseVector
 
-    order = vector.values.abs().argsort(descending=True)[:active_k]
+    indices = vector.indices
+    values = vector.values
+    if allowed is not None:
+        mask = torch.tensor(
+            [int(index) in allowed for index in indices.tolist()],
+            dtype=torch.bool,
+        )
+        indices = indices[mask]
+        values = values[mask]
+    if active_k > 0 and indices.numel() > active_k:
+        order = values.abs().argsort(descending=True)[:active_k]
+        indices = indices[order]
+        values = values[order]
     return SparseVector(
-        indices=vector.indices[order].cpu(),
-        values=vector.values[order].cpu(),
+        indices=indices.cpu(),
+        values=values.cpu(),
     )
 
 
-def clip_sparse_vectors(vectors: Sequence[Any], *, active_k: int) -> list[Any]:
+def clip_sparse_vectors(
+    vectors: Sequence[Any],
+    *,
+    active_k: int,
+    allowed: set[int] | None = None,
+) -> list[Any]:
     return [
-        clip_sparse_vector(vector, active_k=active_k)
+        clip_sparse_vector(vector, active_k=active_k, allowed=allowed)
         for vector in vectors
     ]
+
+
+def sparse_df_counter(vectors: Sequence[Any]) -> Counter[int]:
+    counts: Counter[int] = Counter()
+    for vector in vectors:
+        counts.update(int(index) for index in vector.indices.tolist())
+    return counts
 
 
 def main() -> int:
@@ -667,6 +704,18 @@ def main() -> int:
                 doc_vectors,
                 active_k=args.doc_active_k,
             )
+        allowed_query_atoms = None
+        if args.max_df_ratio < 1.0:
+            max_df = int(args.max_df_ratio * max(1, len(doc_vectors)))
+            log_progress(
+                'building SAE DF allow-list '
+                f'max_df_ratio={args.max_df_ratio:g} max_df={max_df}',
+            )
+            doc_df = sparse_df_counter(doc_vectors)
+            allowed_query_atoms = {
+                atom for atom, count in doc_df.items()
+                if count <= max_df
+            }
         log_progress('building sparse inverted index')
         sparse_index = SparseInvertedIndex.from_sparse_vectors(
             doc_vectors,
@@ -683,10 +732,20 @@ def main() -> int:
             device=device,
         )
         if args.query_active_k > 0:
-            log_progress(f'clipping query sparse vectors k={args.query_active_k}')
+            log_progress(
+                f'clipping query sparse vectors k={args.query_active_k}',
+            )
             query_vectors = clip_sparse_vectors(
                 query_vectors,
                 active_k=args.query_active_k,
+                allowed=allowed_query_atoms,
+            )
+        elif allowed_query_atoms is not None:
+            log_progress('filtering query sparse vectors by DF allow-list')
+            query_vectors = clip_sparse_vectors(
+                query_vectors,
+                active_k=0,
+                allowed=allowed_query_atoms,
             )
         log_progress('searching sparse index')
         for index, vector in enumerate(query_vectors, start=1):

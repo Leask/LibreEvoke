@@ -9,6 +9,10 @@ DATA_ROOT=${DATA_ROOT:-$REMOTE_ROOT/data}
 RUN_NAME=${RUN_NAME:-m130-official-beir}
 EXCLUDE_QUERY_IDS_JSON=${EXCLUDE_QUERY_IDS_JSON:-$RUNS_ROOT/m130_train_raw_query_ids_by_dataset.json}
 WAIT_FOR_FULL_SYNC=${WAIT_FOR_FULL_SYNC:-0}
+REUSE_DOCS_BASE=${REUSE_DOCS_BASE:-}
+DOC_ACTIVE_K=${DOC_ACTIVE_K:-64}
+QUERY_ACTIVE_K=${QUERY_ACTIVE_K:-80}
+MAX_DF_RATIO=${MAX_DF_RATIO:-1.0}
 
 DATASETS=${DATASETS:-"nfcorpus scifact arguana scidocs fiqa trec-covid webis-touche2020 cqadupstack quora nq dbpedia-entity hotpotqa fever climate-fever msmarco"}
 
@@ -50,10 +54,17 @@ run_split() {
     local log_path="$REMOTE_ROOT/logs/${run_safe_name}_${split}_$dataset.log"
     local reuse=()
     local exclude=()
-    if [ "$split" = "strict-heldout" ]; then
+    if [ -n "$REUSE_DOCS_BASE" ]; then
+        reuse=(
+            REUSE_DOCS_FROM="$REUSE_DOCS_BASE/$dataset"
+        )
+    elif [ "$split" = "strict-heldout" ]; then
         reuse=(
             REUSE_DOCS_FROM="$RUNS_ROOT/$RUN_NAME/all-test/$dataset"
         )
+        exclude=(EXCLUDE_QUERY_IDS_JSON="$EXCLUDE_QUERY_IDS_JSON")
+    fi
+    if [ "$split" = "strict-heldout" ]; then
         exclude=(EXCLUDE_QUERY_IDS_JSON="$EXCLUDE_QUERY_IDS_JSON")
     fi
 
@@ -70,6 +81,9 @@ run_split() {
         SESSION="$session" \
         CONTAINER="$session" \
         LOG="$log_path" \
+        DOC_ACTIVE_K="$DOC_ACTIVE_K" \
+        QUERY_ACTIVE_K="$QUERY_ACTIVE_K" \
+        MAX_DF_RATIO="$MAX_DF_RATIO" \
         "${reuse[@]}" \
         "${exclude[@]}" \
         bash scripts/run_m130_official_beir_dataset_spark.sh
