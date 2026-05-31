@@ -37,6 +37,7 @@ The repository root is intentionally small. Active entrypoints are:
 | `sae-m150-broad-stage-a-from-scratch-plan.md` | M150 model/data plan |
 | `sae-m150-execution-control-plan.md` | Live M150 execution and machine-assignment plan |
 | `sae-m150-stage-b-from-best-results-report.md` | Latest M150 Stage B result and full-corpus gate |
+| `sae-m150-stage-c-c5-rescue-plan.md` | Active C5 Stage C rescue plan |
 
 Historical M27-M129 reports, the M130 initial wiring note, and the M140 quick
 probe have been archived under `docs/research-reports/`.
@@ -162,10 +163,15 @@ Interpretation:
   postings/query. This is the current balanced M150 candidate. A lower
   `max_df_ratio=0.10` reaches higher Recall@100 (`0.3497`) but loses too much
   MRR/NDCG to be the default; `0.05` collapses quality.
-- Conclusion: the active blocker is no longer sparse model viability or
-  physical cost. The immediate blockers were active clipping and high-DF atom
-  fanout. The current M150 candidate profile is C4
-  `doc96/query96/max_df_ratio=0.12`.
+- The official BEIR gate then exposed a broader distribution gap. On
+  `cqadupstack/all-test`, dense reaches `0.7826` Recall@100, standalone SAE
+  reaches `0.6782`, BM25+dense reaches `0.7686`, and BM25+SAE reaches
+  `0.6993`. This is too large to fix with only post-hoc fusion weights.
+- Conclusion: C4 remains the current balanced candidate, but it is not the
+  final endpoint. The active blocker has moved from physical cost to semantic
+  coverage under official large-query distributions. C5 restarts Stage C from
+  normalized Stage B and focuses dense-hit/SAE-miss and BM25-weak positives
+  without using official test qrels for training.
 
 Inventory totals:
 
@@ -195,9 +201,10 @@ Latest completed execution state:
 | A1 C4 recall-preserving Stage C | Completed, Pareto point only |
 | A1 C4 active-budget diagnostic | Completed; active ceiling is `doc96/query96` |
 | A1 C4 DF-pruning diagnostic | Completed; current balanced candidate `doc96/query96/max_df_ratio=0.12` |
+| A1 C5 Stage C rescue | Active; restarts from normalized Stage B |
 | M130-surface full-corpus gate | Completed |
 | Miss taxonomy | Completed |
-| Full official BEIR15 matrix | Not completed in this run |
+| Full official BEIR15 matrix | Running; C4 gate shows large QA semantic gap |
 
 Operational constraints:
 
