@@ -49,6 +49,15 @@ def parse_args() -> argparse.Namespace:
         default=130,
         help='Seed used with --max-eval-queries.',
     )
+    parser.add_argument(
+        '--qrel-doc-id-prefix',
+        default='',
+        help=(
+            'Optional prefix applied to qrel document ids. This is needed '
+            'when reusing materialized corpus files whose document ids wrap '
+            'the raw BEIR id.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -68,7 +77,11 @@ def doc_text(row: dict[str, Any]) -> str:
     return title or text
 
 
-def read_qrels(path: Path) -> dict[str, dict[str, float]]:
+def read_qrels(
+    path: Path,
+    *,
+    doc_id_prefix: str = '',
+) -> dict[str, dict[str, float]]:
     qrels: dict[str, dict[str, float]] = {}
     with path.open(encoding='utf-8') as handle:
         header = next(handle, '').rstrip('\n').split('\t')
@@ -79,6 +92,8 @@ def read_qrels(path: Path) -> dict[str, dict[str, float]]:
             if len(parts) < 3:
                 continue
             query_id, doc_id, score_text = parts[:3]
+            if doc_id_prefix:
+                doc_id = f'{doc_id_prefix}{doc_id}'
             score = float(score_text)
             qrels.setdefault(query_id, {})
             current = qrels[query_id].get(doc_id)
@@ -187,7 +202,10 @@ def main() -> int:
         raise FileNotFoundError(qrels_path)
 
     args.output_root.mkdir(parents=True, exist_ok=True)
-    qrels = read_qrels(qrels_path)
+    qrels = read_qrels(
+        qrels_path,
+        doc_id_prefix=args.qrel_doc_id_prefix,
+    )
     excluded_query_ids = load_excluded_query_ids(
         args.exclude_query_ids_json,
         dataset=args.dataset,
@@ -219,6 +237,7 @@ def main() -> int:
         'excluded_query_ids': len(excluded_query_ids),
         'output_root': str(args.output_root),
         'qrels': sum(len(row) for row in qrels.values()),
+        'qrel_doc_id_prefix': args.qrel_doc_id_prefix,
         'qrels_queries': len(qrels),
         'requested_max_eval_queries': args.max_eval_queries,
         'query_sample_seed': args.query_sample_seed,

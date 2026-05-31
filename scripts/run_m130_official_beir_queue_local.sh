@@ -54,9 +54,13 @@ run_split() {
     local log_path="$REMOTE_ROOT/logs/${run_safe_name}_${split}_$dataset.log"
     local reuse=()
     local exclude=()
+    local qrel_doc_prefix=()
     if [ -n "$REUSE_DOCS_BASE" ]; then
         reuse=(
             REUSE_DOCS_FROM="$REUSE_DOCS_BASE/$dataset"
+        )
+        qrel_doc_prefix=(
+            QREL_DOC_ID_PREFIX="beir15:$dataset:d:"
         )
     elif [ "$split" = "strict-heldout" ]; then
         reuse=(
@@ -86,6 +90,7 @@ run_split() {
         MAX_DF_RATIO="$MAX_DF_RATIO" \
         "${reuse[@]}" \
         "${exclude[@]}" \
+        "${qrel_doc_prefix[@]}" \
         bash scripts/run_m130_official_beir_dataset_spark.sh
     wait_session "$session"
     if ! remote_exists "$eval_json"; then

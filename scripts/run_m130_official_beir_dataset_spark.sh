@@ -36,6 +36,7 @@ MAX_EVAL_QUERIES=${MAX_EVAL_QUERIES:-0}
 QUERY_SAMPLE_SEED=${QUERY_SAMPLE_SEED:-130}
 EXCLUDE_QUERY_IDS_JSON=${EXCLUDE_QUERY_IDS_JSON:-}
 REUSE_DOCS_FROM=${REUSE_DOCS_FROM:-}
+QREL_DOC_ID_PREFIX=${QREL_DOC_ID_PREFIX:-}
 
 ssh "$SPARK_HOST" \
     REMOTE_ROOT="$REMOTE_ROOT" \
@@ -65,6 +66,7 @@ ssh "$SPARK_HOST" \
     QUERY_SAMPLE_SEED="$QUERY_SAMPLE_SEED" \
     EXCLUDE_QUERY_IDS_JSON="$EXCLUDE_QUERY_IDS_JSON" \
     REUSE_DOCS_FROM="$REUSE_DOCS_FROM" \
+    QREL_DOC_ID_PREFIX="$QREL_DOC_ID_PREFIX" \
     bash -s <<'REMOTE'
 set -euo pipefail
 
@@ -93,6 +95,9 @@ if [ "$MAX_EVAL_QUERIES" -gt 0 ]; then
 fi
 if [ -n "$EXCLUDE_QUERY_IDS_JSON" ]; then
     prepare_args+=(--exclude-query-ids-json "$EXCLUDE_QUERY_IDS_JSON")
+fi
+if [ -n "$QREL_DOC_ID_PREFIX" ]; then
+    prepare_args+=(--qrel-doc-id-prefix "$QREL_DOC_ID_PREFIX")
 fi
 python3 "$REPO_DIR/scripts/research_sae_prepare_official_beir_dataset.py" \
     "${prepare_args[@]}"
@@ -179,7 +184,9 @@ MAX_DF_RATIO='$MAX_DF_RATIO' \
 MAX_EVAL_QUERIES='$MAX_EVAL_QUERIES' \
 QUERY_SAMPLE_SEED='$QUERY_SAMPLE_SEED' \
 EXCLUDE_QUERY_IDS_JSON='$EXCLUDE_QUERY_IDS_JSON' \
-REUSE_DOCS_FROM='$REUSE_DOCS_FROM' bash '$RUN_SCRIPT' 2>&1 | tee '$LOG'"
+REUSE_DOCS_FROM='$REUSE_DOCS_FROM' \
+QREL_DOC_ID_PREFIX='$QREL_DOC_ID_PREFIX' \
+bash '$RUN_SCRIPT' 2>&1 | tee '$LOG'"
 
 echo "started $SESSION; log=$LOG; work=$WORK_ROOT"
 REMOTE
