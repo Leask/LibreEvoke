@@ -68,9 +68,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--loss-multi-ce', type=float, default=0.8)
     parser.add_argument('--loss-teacher-kl', type=float, default=0.25)
     parser.add_argument('--loss-complement', type=float, default=0.35)
+    parser.add_argument('--loss-final-hard-pairwise', type=float, default=0.0)
+    parser.add_argument('--loss-sae-hard-pairwise', type=float, default=0.0)
     parser.add_argument('--loss-reconstruction', type=float, default=0.02)
     parser.add_argument('--loss-k-budget', type=float, default=0.001)
     parser.add_argument('--loss-scale-regularization', type=float, default=0.0)
+    parser.add_argument('--hard-pairwise-top-negatives', type=int, default=32)
     parser.add_argument('--ce-temperature', type=float, default=0.2)
     parser.add_argument('--distill-temperature', type=float, default=1.0)
     parser.add_argument('--initial-sae-scale', type=float, default=1.0)
@@ -128,6 +131,37 @@ def positive_weighted_multi_ce(
     row_loss = -(torch.logsumexp(positive_logits, dim=-1) - torch.logsumexp(logits, dim=-1))
     weight = row_weight.to(device=scores.device, dtype=scores.dtype).detach()
     return (row_loss * weight).sum() / weight.sum().clamp_min(1.0)
+
+
+def hard_negative_pairwise_loss(
+    scores: torch.Tensor,
+    relevant: torch.Tensor,
+    *,
+    top_negatives: int,
+) -> torch.Tensor:
+    """Push qrel positives above the hardest false positives in each row.
+
+    Stage A can preserve the dense neighborhood while still compressing
+    top-100 scores. This loss is intentionally ranking-first: it does not
+    reduce active atoms or fanout, so Stage C can handle cost compression only
+    after the useful ordering has been restored.
+    """
+    relevant = relevant.to(dtype=torch.bool, device=scores.device)
+    negative = ~relevant
+    valid = relevant.any(dim=-1) & negative.any(dim=-1)
+    if not bool(valid.any()):
+        return scores.sum() * 0.0
+
+    valid_scores = scores[valid]
+    valid_relevant = relevant[valid]
+    positive_scores = valid_scores.masked_fill(~valid_relevant, -1.0e9)
+    negative_scores = valid_scores.masked_fill(valid_relevant, -1.0e9)
+    positive_anchor = torch.logsumexp(positive_scores, dim=-1)
+    k = min(max(1, int(top_negatives)), valid_scores.size(-1))
+    hard_negative_scores = negative_scores.topk(k=k, dim=-1).values
+    return F.softplus(
+        hard_negative_scores - positive_anchor.unsqueeze(-1),
+    ).mean()
 
 
 def final_bm25_sae_scores(
@@ -496,6 +530,16 @@ def main() -> int:
                     dense_scores,
                     temperature=args.distill_temperature,
                 )
+                loss_final_hard = hard_negative_pairwise_loss(
+                    final_scores,
+                    labels,
+                    top_negatives=args.hard_pairwise_top_negatives,
+                )
+                loss_sae_hard = hard_negative_pairwise_loss(
+                    out.scores,
+                    labels,
+                    top_negatives=args.hard_pairwise_top_negatives,
+                )
                 loss_complement = positive_weighted_multi_ce(
                     out.scores,
                     labels,
@@ -518,6 +562,8 @@ def main() -> int:
                     + args.loss_multi_ce * loss_multi
                     + args.loss_teacher_kl * loss_teacher
                     + args.loss_complement * loss_complement
+                    + args.loss_final_hard_pairwise * loss_final_hard
+                    + args.loss_sae_hard_pairwise * loss_sae_hard
                     + args.loss_reconstruction * loss_reconstruction
                     + args.loss_k_budget * loss_k
                     + args.loss_scale_regularization * loss_scale
@@ -565,11 +611,17 @@ def main() -> int:
                     'event': 'eval',
                     'loss': float(loss.detach().cpu()),
                     'loss_complement': float(loss_complement.detach().cpu()),
+                    'loss_final_hard_pairwise': float(
+                        loss_final_hard.detach().cpu(),
+                    ),
                     'loss_k_budget': float(loss_k.detach().cpu()),
                     'loss_multi_ce': float(loss_multi.detach().cpu()),
                     'loss_recall': float(loss_recall.detach().cpu()),
                     'loss_reconstruction': float(loss_reconstruction.detach().cpu()),
                     'loss_scale_regularization': float(loss_scale.detach().cpu()),
+                    'loss_sae_hard_pairwise': float(
+                        loss_sae_hard.detach().cpu(),
+                    ),
                     'loss_single_ce': float(loss_single.detach().cpu()),
                     'loss_teacher_kl': float(loss_teacher.detach().cpu()),
                     'mode': mode,

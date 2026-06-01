@@ -36,6 +36,13 @@ class EmbeddingBatch:
     embeddings: torch.Tensor
 
 
+@dataclass(frozen=True)
+class InputSpec:
+    path: Path
+    source: str
+    repeats: int
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -123,6 +130,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--weight-coverage-dense-kl', type=float, default=0.0)
     parser.add_argument('--seed', type=int, default=1300)
     parser.add_argument('--device', default='auto')
+    parser.add_argument(
+        '--resume-checkpoint',
+        type=Path,
+        default=None,
+        help=(
+            'Optional Stage-A checkpoint to initialize model weights from. '
+            'Use this only for explicit continuation runs; metrics and '
+            'source counters remain scoped to the new run.'
+        ),
+    )
     add_aim_args(parser)
     return parser.parse_args()
 
@@ -159,60 +176,146 @@ def read_embedding_rows(
                 return
 
 
-def load_input_paths(
+def parse_input_spec_line(
+    line: str,
+    *,
+    default_source: str,
+) -> InputSpec:
+    parts = [part.strip() for part in line.split('\t')]
+    if not parts or not parts[0]:
+        raise ValueError('empty input spec line')
+    source = default_source
+    repeats = 1
+    if len(parts) >= 2 and parts[1]:
+        source = parts[1]
+    if len(parts) >= 3 and parts[2]:
+        repeats = int(parts[2])
+    if repeats < 1:
+        raise ValueError(f'input repeat must be positive: {line}')
+    return InputSpec(
+        path=Path(parts[0]).expanduser(),
+        source=source,
+        repeats=repeats,
+    )
+
+
+def load_input_specs(
     single_path: Path,
     list_path: Path | None,
     *,
     label: str,
-) -> list[Path]:
+) -> list[InputSpec]:
     if list_path is None:
-        paths = [single_path]
+        specs = [
+            InputSpec(
+                path=single_path,
+                source=label,
+                repeats=1,
+            ),
+        ]
     else:
-        paths = []
+        specs = []
         with list_path.open(encoding='utf-8') as handle:
             for line in handle:
                 value = line.strip()
                 if not value or value.startswith('#'):
                     continue
-                paths.append(Path(value).expanduser())
-    if not paths:
+                specs.append(
+                    parse_input_spec_line(
+                        value,
+                        default_source=label,
+                    ),
+                )
+    if not specs:
         raise ValueError(f'empty {label} input path list')
-    missing = [str(path) for path in paths if not path.is_file()]
+    missing = [str(spec.path) for spec in specs if not spec.path.is_file()]
     if missing:
         sample = ', '.join(missing[:5])
         raise FileNotFoundError(f'missing {label} embedding files: {sample}')
-    return paths
+    return specs
 
 
-def read_embedding_rows_many(
-    paths: Sequence[Path],
+def read_embedding_rows_specs(
+    specs: Sequence[InputSpec],
     *,
-    source: str,
     max_rows: int,
+    rng: random.Random | None = None,
 ) -> Iterable[tuple[str, str, list[float]]]:
+    if rng is not None:
+        yield from weighted_interleaved_embedding_rows_specs(
+            specs,
+            max_rows=max_rows,
+            rng=rng,
+        )
+        return
     seen = 0
-    for path in paths:
-        for row in read_embedding_rows(path, source=source, max_rows=0):
-            yield row
+    for spec in specs:
+        for _ in range(spec.repeats):
+            for row in read_embedding_rows(
+                spec.path,
+                source=spec.source,
+                max_rows=0,
+            ):
+                yield row
+                seen += 1
+                if max_rows > 0 and seen >= max_rows:
+                    return
+
+
+def weighted_interleaved_embedding_rows_specs(
+    specs: Sequence[InputSpec],
+    *,
+    max_rows: int,
+    rng: random.Random,
+) -> Iterable[tuple[str, str, list[float]]]:
+    active: list[dict[str, Any]] = []
+    for spec in specs:
+        active.append(
+            {
+                'iterator': iter(
+                    read_embedding_rows(
+                        spec.path,
+                        source=spec.source,
+                        max_rows=0,
+                    ),
+                ),
+                'remaining_repeats': spec.repeats,
+                'spec': spec,
+            },
+        )
+    seen = 0
+    while active:
+        total = sum(
+            float(item['remaining_repeats'])
+            for item in active
+        )
+        choice = rng.random() * total
+        upto = 0.0
+        index = 0
+        for index, item in enumerate(active):
+            upto += float(item['remaining_repeats'])
+            if choice <= upto:
+                break
+        item = active[index]
+        try:
+            yield next(item['iterator'])  # type: ignore[arg-type]
             seen += 1
             if max_rows > 0 and seen >= max_rows:
                 return
-
-
-def repeated_embedding_rows_many(
-    paths: Sequence[Path],
-    *,
-    source: str,
-    repeats: int,
-    max_rows: int,
-) -> Iterable[tuple[str, str, list[float]]]:
-    seen = 0
-    for _ in range(max(1, repeats)):
-        for row in read_embedding_rows_many(paths, source=source, max_rows=0):
-            yield row
-            seen += 1
-            if max_rows > 0 and seen >= max_rows:
-                return
+        except StopIteration:
+            remaining = int(item['remaining_repeats']) - 1
+            if remaining <= 0:
+                active.pop(index)
+                continue
+            spec = item['spec']
+            item['remaining_repeats'] = remaining
+            item['iterator'] = iter(
+                read_embedding_rows(
+                    spec.path,
+                    source=spec.source,
+                    max_rows=0,
+                ),
+            )
 
 
 def shuffled_stream(
@@ -242,19 +345,27 @@ def shuffled_stream(
 
 def interleaved_stream(
     *,
-    documents: Sequence[Path],
-    queries: Sequence[Path],
+    documents: Sequence[InputSpec],
+    queries: Sequence[InputSpec],
     query_repeat: int,
     max_rows: int,
     rng: random.Random,
 ) -> Iterable[tuple[str, str, list[float]]]:
+    repeated_queries = [
+        InputSpec(
+            path=spec.path,
+            source=spec.source,
+            repeats=spec.repeats * max(1, query_repeat),
+        )
+        for spec in queries
+    ]
     streams = [
         {
             'iterator': iter(
-                read_embedding_rows_many(
+                read_embedding_rows_specs(
                     documents,
-                    source='document',
                     max_rows=max_rows,
+                    rng=rng,
                 ),
             ),
             'source': 'document',
@@ -262,11 +373,10 @@ def interleaved_stream(
         },
         {
             'iterator': iter(
-                repeated_embedding_rows_many(
-                    queries,
-                    source='query',
-                    repeats=query_repeat,
+                read_embedding_rows_specs(
+                    repeated_queries,
                     max_rows=max_rows,
+                    rng=rng,
                 ),
             ),
             'source': 'query',
@@ -294,12 +404,12 @@ def iter_batches(
     args: argparse.Namespace,
     rng: random.Random,
 ) -> Iterable[tuple[int, EmbeddingBatch]]:
-    document_paths = load_input_paths(
+    document_specs = load_input_specs(
         args.documents,
         args.documents_list,
         label='document',
     )
-    query_paths = load_input_paths(
+    query_specs = load_input_specs(
         args.queries,
         args.queries_list,
         label='query',
@@ -309,8 +419,8 @@ def iter_batches(
         source_names: list[str] = []
         vectors: list[list[float]] = []
         stream = interleaved_stream(
-            documents=document_paths,
-            queries=query_paths,
+            documents=document_specs,
+            queries=query_specs,
             query_repeat=args.query_repeat,
             max_rows=args.max_records_per_epoch,
             rng=rng,
@@ -471,6 +581,32 @@ def make_checkpoint_payload(
     }
 
 
+def load_resume_checkpoint(
+    *,
+    checkpoint_path: Path | None,
+    retriever: DifferentiableSparseRetriever,
+    device: torch.device,
+) -> dict[str, Any] | None:
+    if checkpoint_path is None:
+        return None
+    if not checkpoint_path.is_file():
+        raise FileNotFoundError(f'missing resume checkpoint: {checkpoint_path}')
+    checkpoint = torch.load(
+        checkpoint_path,
+        map_location=device,
+        weights_only=False,
+    )
+    model_state = checkpoint.get('model')
+    if not isinstance(model_state, dict):
+        raise ValueError(f'checkpoint has no model state: {checkpoint_path}')
+    retriever.load_state_dict(model_state)
+    return {
+        'best_event': checkpoint.get('best_event'),
+        'config': checkpoint.get('config'),
+        'path': str(checkpoint_path),
+    }
+
+
 def load_candidate_eval(args: argparse.Namespace) -> tuple[Any, Any, Any, Any] | None:
     if args.candidate_eval_root is None:
         return None
@@ -608,6 +744,11 @@ def main() -> int:
         retrieval_k=args.retrieval_k,
         scoring=SparseDotConfig(normalize=True, score_scale=20.0),
     ).to(device)
+    resume_info = load_resume_checkpoint(
+        checkpoint_path=args.resume_checkpoint,
+        retriever=retriever,
+        device=device,
+    )
     optimizer = torch.optim.AdamW(
         retriever.parameters(),
         lr=args.lr,
@@ -635,6 +776,7 @@ def main() -> int:
         hparams={
             **vars(args),
             'estimated_steps': estimated_steps,
+            'resume_info': resume_info,
             'stage': 'stage_a',
         },
     )
@@ -734,6 +876,17 @@ def main() -> int:
                         sparse_scores.detach(),
                         k=args.neighbor_k,
                     )
+                    source_counts_snapshot = dict(sorted(source_counts.items()))
+                    source_beir = sum(
+                        value
+                        for source, value in source_counts_snapshot.items()
+                        if source.startswith('beir')
+                    )
+                    source_neutral = sum(
+                        value
+                        for source, value in source_counts_snapshot.items()
+                        if source.startswith('neutral')
+                    )
                     metrics: dict[str, Any] = {
                         'elapsed_seconds': time.perf_counter() - started,
                         'epoch': epoch,
@@ -750,7 +903,10 @@ def main() -> int:
                         'mean_feature_k': float(encoded.k.detach().mean().cpu()),
                         'mode': mode,
                         'neighbor_overlap': overlap,
+                        'source_beir': source_beir,
+                        'source_counts': source_counts_snapshot,
                         'source_document': source_counts.get('document', 0),
+                        'source_neutral': source_neutral,
                         'source_query': source_counts.get('query', 0),
                         'step': global_step,
                         'tau': tau,

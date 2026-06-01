@@ -37,7 +37,13 @@ The repository root is intentionally small. Active entrypoints are:
 | `sae-m150-broad-stage-a-from-scratch-plan.md` | M150 model/data plan |
 | `sae-m150-execution-control-plan.md` | Live M150 execution and machine-assignment plan |
 | `sae-m150-stage-b-from-best-results-report.md` | Latest M150 Stage B result and full-corpus gate |
-| `sae-m150-stage-c-c5-rescue-plan.md` | Active C5 Stage C rescue plan |
+| `sae-m150-stage-c-c5-rescue-plan.md` | Completed C5 Stage C rescue plan |
+| `sae-m150-stage-c-c6-official-dense-miss-plan.md` | Completed C6 official non-test dense-miss plan |
+| `sae-m150-c6-posthoc-fusion-diagnostic-report.md` | C6 low-cost fusion diagnostic |
+| `sae-m150-c7-fusion-policy-diagnostic-report.md` | C7 fixed profile and runtime gate diagnostic |
+| `sae-m150-c7-official-representative-gate-plan.md` | Active C7 official representative gate plan |
+| `sae-m150-c7-official-representative-gate-report.md` | Running C7 official representative gate report |
+| `sae-m151-ranking-first-stageb-report.md` | Closed ranking-first high-active Stage-B probe |
 
 Historical M27-M129 reports, the M130 initial wiring note, and the M140 quick
 probe have been archived under `docs/research-reports/`.
@@ -167,11 +173,52 @@ Interpretation:
   `cqadupstack/all-test`, dense reaches `0.7826` Recall@100, standalone SAE
   reaches `0.6782`, BM25+dense reaches `0.7686`, and BM25+SAE reaches
   `0.6993`. This is too large to fix with only post-hoc fusion weights.
+- C5 completed on the M130 continuity surface. It reached `0.3405` Recall@100,
+  `0.3973` MRR@20, `0.2696` NDCG@10, and `0.1720` MAP@100 with
+  `1,145,063` SAE postings/query. This improves over normalized Stage B and
+  M130 Stage C, but it does not beat C4 `doc96/query96/max_df_ratio=0.12` on
+  Recall, MRR, or NDCG. C5 is therefore not promoted.
+- The C5 failure is explainable: the generated train rows contained only
+  `31 / 5620` `dense_miss` rows. Upweighting that category could not repair
+  the official dense-hit/SAE-miss failure because the category was too rare.
 - Conclusion: C4 remains the current balanced candidate, but it is not the
   final endpoint. The active blocker has moved from physical cost to semantic
-  coverage under official large-query distributions. C5 restarts Stage C from
-  normalized Stage B and focuses dense-hit/SAE-miss and BM25-weak positives
-  without using official test qrels for training.
+  coverage under official large-query distributions. C6 now builds a larger
+  official non-test qrels surface from `train`/`dev` splits to create real
+  dense-miss and score-low Stage-C rows without using official test qrels for
+  training.
+- C6 completed on the M130 continuity surface. Standalone SAE reached
+  `0.3899` Recall@100, `0.4363` MRR@20, `0.3120` NDCG@10, and `0.2107`
+  MAP@100. The learned BM25+SAE fusion reached only `0.3841` Recall@100,
+  `0.4271` MRR@20, `0.3010` NDCG@10, and `0.2008` MAP@100. This confirms the
+  C6 representation is not the immediate bottleneck on this surface; final
+  BM25 fusion is over-weighted.
+- A post-hoc C6 fusion diagnostic found better points without retraining:
+  `w0.2_bm25top20` reaches `0.3927` Recall@100, `w0.05_bm25top100` reaches
+  `0.2128` MAP@100, and `w0.1_bm25top100` reaches `0.3122` NDCG@10. MRR@20
+  remains strongest with standalone SAE at `0.4363`, so BM25 is useful for
+  recall/MAP but risky for top-rank order.
+- C7 fixed-profile diagnostics confirm the same pattern. `rank_boost`
+  (`w0.05_bm25top100`) reaches `0.3921` Recall@100 and `0.2128` MAP@100;
+  `recall_boost` (`w0.2_bm25top20`) reaches `0.3927` Recall@100; standalone
+  SAE remains best on MRR@20. A simple runtime-safe gate does not promote: its
+  5-fold result is `0.3893` Recall@100, `0.4316` MRR@20, `0.3113` NDCG@10,
+  and `0.2101` MAP@100. The oracle upper bound is still higher, so policy
+  selection has value, but current runtime-safe features are not enough.
+- The C7 official representative gate is now running. The first partial
+  official results on `fiqa` and `scidocs` show C7 fixed profiles improve
+  Recall@100 versus C6 learned fusion, but dense is still ahead on all macro
+  metrics. This is not a promotion result; `cqadupstack`, `trec-covid`, and
+  `msmarco` are still needed.
+- M151 tested a high-active ranking-first Stage-B continuation directly from
+  Stage A using C6 official dense-miss rows. It improved the local
+  candidate-surface ranking signal, but official full-corpus BM25+SAE score
+  fusion reached only `0.3016` Recall@100, `0.2711` MRR@20, `0.2065`
+  NDCG@10, and `0.1434` MAP@100. This is below dense and far below C6, so
+  M151 is closed as a negative result. The useful lesson is that hard-negative
+  ranking should be applied on a broad Stage-B surface before C6-style
+  dense-miss correction, not by jumping from Stage A directly into narrow C6
+  rows.
 
 Inventory totals:
 
@@ -201,7 +248,12 @@ Latest completed execution state:
 | A1 C4 recall-preserving Stage C | Completed, Pareto point only |
 | A1 C4 active-budget diagnostic | Completed; active ceiling is `doc96/query96` |
 | A1 C4 DF-pruning diagnostic | Completed; current balanced candidate `doc96/query96/max_df_ratio=0.12` |
-| A1 C5 Stage C rescue | Active; restarts from normalized Stage B |
+| A1 C5 Stage C rescue | Completed, not promoted |
+| A1 C6 official dense-miss Stage C | Completed; fusion over-weighting confirmed |
+| A1 C6 post-hoc fusion diagnostic | Completed; low BM25 weights dominate learned scale |
+| A1 C7 fusion-policy diagnostic | Completed; fixed profiles useful, adaptive gate not promoted |
+| A1 C7 official representative gate | Running; fixed profiles must transfer to official full-corpus datasets |
+| M151 ranking-first high-active Stage B | Completed, not promoted |
 | M130-surface full-corpus gate | Completed |
 | Miss taxonomy | Completed |
 | Full official BEIR15 matrix | Running; C4 gate shows large QA semantic gap |
@@ -241,26 +293,22 @@ Not allowed yet:
 
 ## Next Work
 
-1. Treat normalized fusion as the M150 Stage B/Stage C training geometry.
-2. Keep C0 calibrated balance as the current M150 engineering candidate for
-   representative BEIR gates: `BM25=0.5`, `SAE=1.0`, `doc64/query80`.
-3. Keep C0 calibrated recall and C1 calibrated ranking as Pareto endpoints for
-   diagnosis, not as separate product defaults.
-4. Keep C2 as a low-cost diagnostic profile, not the default. It proves
-   C0+C1 mixed rows plus scale regularization can reduce fanout, but it does
-   not preserve C0's recall/ranking profile.
-5. Keep C3 as the ranking endpoint, not the default. It proves miss-aware
-   hard-negative training can improve top-rank quality, but the same pressure
-   damages top-100 recall.
-6. Treat the first endpoint-gating probe as negative for recall. Do not spend
-   more time fitting simple gates over the same diagnostics unless a new
+1. Treat C6 as the current representation checkpoint for official gate
+   evaluation, but do not promote its learned BM25+SAE scale.
+2. Use C7 fixed profiles as the next gate: `sae`, `rank_boost`,
+   `ndcg_boost`, `recall_boost`, and `recall20_boost`.
+3. Run the official representative full-corpus gate for `fiqa`, `scidocs`,
+   `cqadupstack`, `trec-covid`, and `msmarco`.
+4. Treat the adaptive C7 runtime gate as negative for now. Do not spend more
+   time fitting simple gates over the same diagnostics unless a new
    runtime-safe feature source is added.
-7. Promote C4 `doc96/query96/max_df_ratio=0.12` as the current balanced M150
-   candidate profile. It fixes the C4 Recall@100 gap by relaxing active
-   clipping, removes high-DF atom noise, and stays below M130-level postings.
-8. Keep M150A2 as a parked research branch. Its BM25-complement Stage A idea is
-   useful, but the current A2 checkpoint is lower quality and more expensive
-   than A1 C0/C1 on the continuity surface.
-9. Keep M130 Stage C as the baseline until M150 either dominates it on the
-   M130-surface gate or wins the representative official BEIR gates clearly
-   enough to justify the Recall/MAP tradeoff.
+5. Keep C4 `doc96/query96/max_df_ratio=0.12` and M130 Stage C as comparison
+   baselines until the C7 official representative gate finishes.
+6. If C7 fixed profiles transfer, product scoring should expose a small number
+   of stable BM25 admission policies before learning a gate.
+7. If C7 fixed profiles do not transfer, the next model work should target
+   official semantic coverage directly rather than more continuity-surface
+   fusion tuning.
+8. Do not retry Stage-A-to-C6 hard-negative training directly. If ranking-first
+   training is retried, use a broad all-data Stage-B surface first, then enter
+   official dense-miss correction.
