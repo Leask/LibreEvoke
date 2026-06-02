@@ -365,3 +365,55 @@ M160A can replace M150 as the base checkpoint only if it satisfies all of:
 If M160A improves dense fidelity but hurts BM25+SAE readiness, the next step is
 not Stage C. It is a Stage-A objective correction that preserves BM25-complement
 semantic coverage without turning Stage A into final ranking training.
+
+## Primary Run Completion
+
+The primary M160A run completed on 2026-06-01:
+
+```text
+run_name: bm25sae-m160a-pplx16384k96-stagea-v1
+output: /home/huoju/leask/runs/bm25sae-m160a-pplx16384k96-stagea-v1
+steps: 269040
+epochs: 2
+examples: 103311067
+latest checkpoint: bm25sae_stagea_latest.pt
+objective-selected checkpoint: bm25sae_stagea_best.pt
+```
+
+Latest candidate-eval result:
+
+| Row | Hit@20 | MRR@10 | MRR@20 |
+| --- | ---: | ---: | ---: |
+| BM25 | `0.6061` | `0.3903` | `0.3951` |
+| Dense | `0.6817` | `0.4639` | `0.4677` |
+| M160A latest | `0.6648` | `0.4354` | `0.4400` |
+
+Best observed candidate-ranking point:
+
+```text
+step: 257250
+hit@20: 0.6749
+mrr@10: 0.4437
+mrr@20: 0.4483
+```
+
+Decision: primary M160A is a saved milestone, but Stage A is not closed. The
+late straight-through phase still improved ranking, so the next step is a
+bounded continuation from `latest.pt`, not Stage B.
+
+Continuation run:
+
+```text
+run_name: bm25sae-m160a-pplx16384k96-stagea-cont-e3-v1
+resume: /home/huoju/leask/runs/bm25sae-m160a-pplx16384k96-stagea-v1/bm25sae_stagea_latest.pt
+max_steps: 50000
+lr: 5e-5
+mode: straight_through from step 1
+tau: 0.35 -> 0.25
+```
+
+Implementation note: the first continuation attempt was stopped after `750`
+steps because the default trainer schedule restarted from `soft/tau ~= 1.0`.
+That was not a true late-stage continuation. The launcher now exposes schedule
+parameters and the continuation defaults to low-learning-rate straight-through
+training.

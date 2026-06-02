@@ -1,6 +1,6 @@
 # SAE Current Status And Engineering Readiness Report
 
-Date: 2026-05-30
+Date: 2026-06-02
 
 ## Executive Decision
 
@@ -9,16 +9,14 @@ The project has two active SAE/BM25+SAE tracks:
 1. M130 is the current candidate/result baseline. It preserves the best
    production-shaped `BM25+SAE` result from the PPLX/DiffSAE route and defines
    the comparison gate against `BM25+dense`.
-2. M150 is the active new exploration route. Its broad Stage A checkpoint has
-   now produced a viable Stage B result on the M130 held-out full-corpus
-   surface. The normalized-fusion Stage B control nearly matches M130 Stage C,
-   and M150-aware Stage C now has three useful Pareto profiles. C0 calibrated
-   balance nearly matches M130 Recall while beating M130 MRR/NDCG at much
-   lower sparse cost. C1 calibrated ranking beats M130 MAP/MRR/NDCG but gives
-   up Recall. C2 mixed-surface training reduces sparse cost further and keeps a
-   good MAP profile. C3 miss-aware training sets the best M150 ranking endpoint
-   so far, but it also gives up too much Recall@100. M150 is therefore viable
-   but not yet a single-profile replacement for M130.
+2. M150 is the latest completed BM25-aware training route. It produced several
+   useful Stage-B/Stage-C Pareto points but did not become a single-profile
+   replacement for M130 on official broader distributions.
+3. M160A is the active Stage-A reset. It corrects the M150 execution gap by
+   actually training on a broad BEIR + Wikipedia/arXiv/PubMed PPLX manifest.
+   The primary run is complete and saved as a milestone, but Stage A is not
+   closed because late straight-through training still improved top-rank
+   dense-fidelity metrics.
 
 No SQL/API/native-index productization is approved yet. Engineering work is
 allowed only if it prepares reproducible evaluation, artifact management,
@@ -44,6 +42,9 @@ The repository root is intentionally small. Active entrypoints are:
 | `sae-m150-c7-official-representative-gate-plan.md` | Active C7 official representative gate plan |
 | `sae-m150-c7-official-representative-gate-report.md` | Running C7 official representative gate report |
 | `sae-m151-ranking-first-stageb-report.md` | Closed ranking-first high-active Stage-B probe |
+| `sae-m152-broad-supervised-stage-b-plan.md` | Paused/stopped canary before M160A reset |
+| `sae-m160-broad-neutral-stage-a-plan.md` | Active M160A broad neutral Stage-A plan |
+| `sae-m160a-stage-a-results-report.md` | Completed M160A primary Stage-A milestone |
 
 Historical M27-M129 reports, the M130 initial wiring note, and the M140 quick
 probe have been archived under `docs/research-reports/`.

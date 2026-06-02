@@ -28,6 +28,10 @@ QUERY_REPEAT="${QUERY_REPEAT:-2}"
 FEATURE_K="${FEATURE_K:-96}"
 N_FEATURES="${N_FEATURES:-16384}"
 TOPK_ITERS="${TOPK_ITERS:-24}"
+LR="${LR:-2.0e-4}"
+TAU_START="${TAU_START:-1.0}"
+TAU_END="${TAU_END:-0.35}"
+STRAIGHT_THROUGH_AFTER_FRAC="${STRAIGHT_THROUGH_AFTER_FRAC:-0.8}"
 MAX_STEPS="${MAX_STEPS:-0}"
 RESUME_CHECKPOINT="${RESUME_CHECKPOINT:-}"
 BEIR_REPEAT="${BEIR_REPEAT:-1}"
@@ -173,9 +177,13 @@ docker run --rm \
             --n-features '$N_FEATURES' \
             --feature-k '$FEATURE_K' \
             --batch-size '$BATCH_SIZE' \
+            --lr '$LR' \
             --epochs '$EPOCHS' \
             --expected-records '$EXPECTED_RECORDS' \
             --query-repeat '$QUERY_REPEAT' \
+            --tau-start '$TAU_START' \
+            --tau-end '$TAU_END' \
+            --straight-through-after-frac '$STRAIGHT_THROUGH_AFTER_FRAC' \
             --eval-every 250 \
             --save-every 500 \
             --topk-iters '$TOPK_ITERS' \
