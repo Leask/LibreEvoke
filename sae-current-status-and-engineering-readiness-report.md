@@ -12,11 +12,12 @@ The project has two active SAE/BM25+SAE tracks:
 2. M150 is the latest completed BM25-aware training route. It produced several
    useful Stage-B/Stage-C Pareto points but did not become a single-profile
    replacement for M130 on official broader distributions.
-3. M160A is the active Stage-A reset. It corrects the M150 execution gap by
-   actually training on a broad BEIR + Wikipedia/arXiv/PubMed PPLX manifest.
-   The primary run is complete and saved as a milestone, but Stage A is not
-   closed because late straight-through training still improved top-rank
-   dense-fidelity metrics.
+3. M160A is the active replacement candidate. It corrects the M150 execution
+   gap by actually training on a broad BEIR + Wikipedia/arXiv/PubMed PPLX
+   manifest. The Stage-A continuation plus a direct BM25-aware Stage-B canary
+   now beats dense and BM25+dense on the M130 continuity full-corpus surface.
+   The next blocker is official BEIR representative validation and sparse
+   fanout reduction.
 
 No SQL/API/native-index productization is approved yet. Engineering work is
 allowed only if it prepares reproducible evaluation, artifact management,
@@ -44,7 +45,7 @@ The repository root is intentionally small. Active entrypoints are:
 | `sae-m151-ranking-first-stageb-report.md` | Closed ranking-first high-active Stage-B probe |
 | `sae-m152-broad-supervised-stage-b-plan.md` | Paused/stopped canary before M160A reset |
 | `sae-m160-broad-neutral-stage-a-plan.md` | Active M160A broad neutral Stage-A plan |
-| `sae-m160a-stage-a-results-report.md` | Completed M160A primary Stage-A milestone |
+| `sae-m160a-stage-a-results-report.md` | M160A Stage-A milestone plus direct Stage-B continuity pass |
 
 Historical M27-M129 reports, the M130 initial wiring note, and the M140 quick
 probe have been archived under `docs/research-reports/`.
@@ -79,9 +80,11 @@ Interpretation:
 
 ## M150 Status
 
-M150 is the active route. It deliberately starts Stage A from scratch rather
-than inheriting M130/M128/M52 checkpoints. The latest completed checkpoint is
-Stage B resumed from the best broad Stage A checkpoint:
+M150 is now a completed comparison route, not the active training route. It
+remains useful because it documents the earlier BM25-aware Stage-B/Stage-C
+Pareto frontier and the official-distribution gap that M160A was designed to
+correct. The latest completed checkpoint was Stage B resumed from the best
+broad Stage A checkpoint:
 
 ```text
 bm25sae-m150-pplx16384k96-stageb-from-best-v1
@@ -271,9 +274,55 @@ Operational constraints:
   `sae-m150-execution-control-plan.md` and live worker logs before restarting
   any queue. Do not restart generic queues that duplicate explicit assignments.
 
+## M160A/M160B Status
+
+M160A is the active replacement candidate. It fixes the M150 data-execution
+gap by training Stage A on a broad BEIR + Wikipedia/arXiv/PubMed PPLX manifest
+instead of only the older BEIR-centered surface. M160B is the direct
+BM25-aware Stage-B canary trained from the M160A continuation checkpoint.
+
+Stage-A latest continuity full-corpus gate:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| Dense | 0.3132 | 0.2992 | 0.2251 | 0.1504 |
+| BM25+dense score fusion | 0.3152 | 0.2815 | 0.2086 | 0.1375 |
+| M160A Stage-A SAE | 0.2866 | 0.2670 | 0.1970 | 0.1342 |
+| M160A Stage-A BM25+SAE | 0.3020 | 0.2739 | 0.2002 | 0.1343 |
+
+Direct Stage-B continuity full-corpus gate:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| Dense | 0.3132 | 0.2992 | 0.2251 | 0.1504 |
+| BM25+dense score fusion | 0.3173 | 0.2994 | 0.2262 | 0.1493 |
+| M160B SAE | 0.3369 | 0.3542 | 0.2487 | 0.1553 |
+| M160B BM25+SAE score fusion | 0.3421 | 0.3581 | 0.2528 | 0.1557 |
+
+M160B is the first M160 result that beats dense and BM25+dense on all tracked
+continuity-surface metrics. The result is not yet a product promotion because
+the same checkpoint still needs official representative BEIR validation and
+the sparse fanout is high.
+
+Physical diagnostics:
+
+| Profile | SAE postings/query | Accumulator entries/query | Sparse elapsed/query |
+| --- | ---: | ---: | ---: |
+| M160A Stage-A latest | 1,872,487 | 771,015 | 1.093 s |
+| M160B direct Stage-B | 2,574,658 | 847,743 | 1.420 s |
+
+Current M160 decision:
+
+- Active candidate: `bm25sae-m160a-latest-stageb-direct-v1`.
+- Checkpoint:
+  `/home/huoju/leask/runs/bm25sae-m160a-latest-stageb-direct-v1/bm25sae_stageb_best.pt`.
+- Next required gate: official BEIR representative full-corpus validation.
+- Next required optimization: reduce postings/fanout without losing the new
+  ranking gain.
+
 ## Engineering Readiness
 
-Allowed while M150 materialization runs:
+Allowed while M160 representative validation runs:
 
 - Build a manifest-based Stage A input layer that consumes per-dataset shards
   rather than a single legacy `documents.jsonl`/`queries.jsonl`.
@@ -282,7 +331,7 @@ Allowed while M150 materialization runs:
 - Add reproducible artifact manifests for local/Spark/HomeAI/Asa roots.
 - Prepare evaluation harnesses for representative official BEIR datasets:
   `trec-covid`, `fiqa`, `scidocs`, one of `nq`/`hotpotqa`, and `msmarco`.
-- Keep the M130 result as the baseline that M150 must justify replacing.
+- Keep M130 and BM25+dense as the baselines that M160B must justify replacing.
 
 Not allowed yet:
 
@@ -294,22 +343,14 @@ Not allowed yet:
 
 ## Next Work
 
-1. Treat C6 as the current representation checkpoint for official gate
-   evaluation, but do not promote its learned BM25+SAE scale.
-2. Use C7 fixed profiles as the next gate: `sae`, `rank_boost`,
-   `ndcg_boost`, `recall_boost`, and `recall20_boost`.
-3. Run the official representative full-corpus gate for `fiqa`, `scidocs`,
-   `cqadupstack`, `trec-covid`, and `msmarco`.
-4. Treat the adaptive C7 runtime gate as negative for now. Do not spend more
-   time fitting simple gates over the same diagnostics unless a new
-   runtime-safe feature source is added.
-5. Keep C4 `doc96/query96/max_df_ratio=0.12` and M130 Stage C as comparison
-   baselines until the C7 official representative gate finishes.
-6. If C7 fixed profiles transfer, product scoring should expose a small number
-   of stable BM25 admission policies before learning a gate.
-7. If C7 fixed profiles do not transfer, the next model work should target
-   official semantic coverage directly rather than more continuity-surface
-   fusion tuning.
-8. Do not retry Stage-A-to-C6 hard-negative training directly. If ranking-first
-   training is retried, use a broad all-data Stage-B surface first, then enter
-   official dense-miss correction.
+1. Run the official representative full-corpus gate for the M160B checkpoint:
+   `fiqa`, `scidocs`, `cqadupstack`, `trec-covid`, and `msmarco`.
+2. Compare M160B against BM25, dense, BM25+dense, M130, and the strongest M150
+   official rows with the same corpus/query/metric contract.
+3. If M160B transfers, run a cost sweep around `doc64/query80` to reduce
+   postings: lower query/doc active budgets and conservative DF caps.
+4. If M160B collapses on any official dataset, inspect miss taxonomy before
+   more training. The next training change should target that failure surface,
+   not another generic Stage-C continuation.
+5. Do not freeze SQL/API, start mutable native-index work, or claim
+   dense-removal until the official representative gate and cost gate pass.

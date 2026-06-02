@@ -147,3 +147,184 @@ mode: straight_through
 tau: 0.349998
 lr: 5e-5
 ```
+
+The continuation completed at `50000` steps. The strongest candidate-surface
+points were:
+
+| Point | Step | Hit@20 | MRR@10 | MRR@20 |
+| --- | ---: | ---: | ---: | ---: |
+| Best Hit@20 | `40750` | `0.6783` | `0.4370` | `0.4417` |
+| Best MRR | `46750` | `0.6772` | `0.4443` | `0.4487` |
+| Final | `50000` | `0.6716` | `0.4367` | `0.4410` |
+
+The continuation slightly improved the primary best MRR point, but the final
+checkpoint regressed from the best intermediate point. This confirms that
+Stage A should select by an explicit gate and not simply take the last epoch.
+
+## Continuity Full-Corpus Gate
+
+The first formal gate uses the existing M130 all-data full-corpus continuity
+surface, with the same `doc64/query80` active clipping used in previous M150A2
+Stage-A comparisons:
+
+```text
+corpus: /home/huoju/leask/runs/m130-pplx-all-data-eval-corpus
+profile: doc_active_k=64, query_active_k=80
+queries: 886
+documents: 993,336
+```
+
+Results:
+
+| Checkpoint | Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Baseline | BM25 | `0.2439` | `0.2211` | `0.1542` | `0.0965` |
+| Baseline | Dense | `0.3132` | `0.2992` | `0.2251` | `0.1504` |
+| Baseline | BM25+dense score fusion | `0.3152` | `0.2815` | `0.2086` | `0.1375` |
+| Continuation best | SAE | `0.2870` | `0.2614` | `0.1946` | `0.1336` |
+| Continuation best | BM25+SAE score fusion | `0.2983` | `0.2726` | `0.2003` | `0.1337` |
+| Continuation latest | SAE | `0.2866` | `0.2670` | `0.1970` | `0.1342` |
+| Continuation latest | BM25+SAE score fusion | `0.3020` | `0.2739` | `0.2002` | `0.1343` |
+
+Physical diagnostics:
+
+| Checkpoint | SAE postings/query | Accumulator entries/query | Sparse elapsed/query |
+| --- | ---: | ---: | ---: |
+| Continuation best | `1,888,436` | `775,293` | `1.071 s` |
+| Continuation latest | `1,872,487` | `771,015` | `1.093 s` |
+
+Interpretation:
+
+- `latest.pt` is the better M160A Stage-A candidate on this full-corpus gate.
+- M160A improves standalone SAE quality versus the earlier M150A2 Stage-A
+  result, but equal-weight BM25+SAE fusion still does not capture the full
+  benefit.
+- The blocker is now score/fusion shape and BM25-complement ranking, not only
+  sparse semantic coverage.
+
+## Post-Hoc Fusion Diagnostic
+
+A rankings-producing run for `latest.pt` was used for a post-hoc sweep over
+simple BM25 weights and BM25 admission limits:
+
+```text
+rankings: /home/huoju/leask/runs/bm25sae-m160a-cont_latest-full-corpus-eval-doc64-q80-rankings/m110_full_corpus_rankings.jsonl
+diagnostic: /home/huoju/leask/runs/bm25sae-m160a-cont_latest-full-corpus-eval-doc64-q80-rankings/posthoc-fusion
+```
+
+Best sweep results:
+
+| Metric | Best source | Value |
+| --- | --- | ---: |
+| Recall@100 | BM25+dense score fusion | `0.3152` |
+| MRR@20 | Dense | `0.2992` |
+| NDCG@10 | Dense | `0.2251` |
+| MAP@100 | Dense | `0.1504` |
+
+Best BM25+SAE sweep points:
+
+| Objective | Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Recall@100 | `w0.35_bm25top100` | `0.3050` | `0.2674` | `0.2017` | `0.1392` |
+| MRR@20 | `w0.75_bm25top50` | `0.3024` | `0.2713` | `0.2037` | `0.1382` |
+| MAP@100 | `w0.5_bm25top100` | `0.3041` | `0.2692` | `0.2023` | `0.1393` |
+
+Conclusion: fixed post-hoc BM25/SAE score fusion is not enough. M160A has a
+stronger sparse representation than M150A2, but it still needs BM25-aware
+Stage-B training to convert that representation into the final retrieval
+surface.
+
+## Stage-B Follow-Up
+
+A direct Stage-B canary was trained from `latest.pt`:
+
+```text
+run_name: bm25sae-m160a-latest-stageb-direct-v1
+session: bm25sae_m160a_latest_stageb_direct_v1
+init_checkpoint: /home/huoju/leask/runs/bm25sae-m160a-pplx16384k96-stagea-cont-e3-v1/bm25sae_stagea_latest.pt
+train_rows: /home/huoju/leask/runs/m130-pplx-all-data-candidate-rows
+eval_rows: /home/huoju/leask/runs/bm25sae-pplx-all-data-eval-candidate-rows
+```
+
+This canary uses normalized SAE fusion, a BM25 scale anchor near the post-hoc
+sweep range, and hard-pairwise losses. The early candidate-surface evals
+already showed a positive signal:
+
+| Step | BM25+SAE Hit@20 | BM25+SAE MRR@20 | Dense Hit@20 | Dense MRR@20 |
+| ---: | ---: | ---: | ---: | ---: |
+| `1` | `0.6772` | `0.4494` | `0.6817` | `0.4677` |
+| `250` | `0.6862` | `0.4556` | `0.6817` | `0.4677` |
+| `500` | `0.6896` | `0.4658` | `0.6817` | `0.4677` |
+
+The candidate-surface trend was not used as promotion evidence. The deciding
+evidence is the full-corpus eval below.
+
+### Stage-B Direct Full-Corpus Result
+
+The direct Stage-B canary completed and produced a clear continuity-surface
+pass:
+
+```text
+run_name: bm25sae-m160a-latest-stageb-direct-v1
+checkpoint: /home/huoju/leask/runs/bm25sae-m160a-latest-stageb-direct-v1/bm25sae_stageb_best.pt
+full_corpus_eval: /home/huoju/leask/runs/bm25sae-m160a-latest-stageb-direct-v1-full-corpus-eval-doc64-q80
+selection_step: 5000
+scale_sae: 1.0972
+scale_bm25: 0.3337
+```
+
+Candidate-surface best event:
+
+| Row | Hit@20 | MRR@20 |
+| --- | ---: | ---: |
+| BM25 | `0.6061` | `0.3951` |
+| Dense | `0.6817` | `0.4677` |
+| SAE model | `0.8205` | `0.5794` |
+| BM25+SAE model | `0.8070` | `0.5532` |
+
+Continuity full-corpus gate:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| BM25 | `0.2439` | `0.2211` | `0.1542` | `0.0965` |
+| Dense | `0.3132` | `0.2992` | `0.2251` | `0.1504` |
+| BM25+dense score fusion | `0.3173` | `0.2994` | `0.2262` | `0.1493` |
+| SAE | `0.3369` | `0.3542` | `0.2487` | `0.1553` |
+| BM25+SAE score fusion | `0.3421` | `0.3581` | `0.2528` | `0.1557` |
+| BM25+SAE RRF | `0.3328` | `0.3393` | `0.2299` | `0.1398` |
+
+Physical diagnostics:
+
+| Profile | SAE postings/query | Accumulator entries/query | Sparse elapsed/query |
+| --- | ---: | ---: | ---: |
+| M160A Stage A latest | `1,872,487` | `771,015` | `1.093 s` |
+| M160A latest + Stage-B direct | `2,574,658` | `847,743` | `1.420 s` |
+
+Interpretation:
+
+- This is the first M160 result that beats both dense and BM25+dense on the
+  continuity full-corpus surface.
+- The result also explains the earlier blocker: Stage A had enough semantic
+  capacity, but the untrained score geometry did not transfer into final
+  BM25+SAE ranking.
+- The cost increased materially versus Stage A. The next optimization cannot
+  ignore sparse fanout/postings.
+- This is still not product promotion. The next gate must be an official BEIR
+  representative full-corpus run to rule out continuity-surface overfitting.
+
+## Official Representative Gate
+
+The first official representative gate has been started with the same active
+profile as the continuity breakthrough:
+
+```text
+run_name: bm25sae-m160a-stageb-direct-official-gate-doc64q80-df1-v1
+checkpoint: /home/huoju/leask/runs/bm25sae-m160a-latest-stageb-direct-v1/bm25sae_stageb_best.pt
+profile: doc_active_k=64, query_active_k=80, max_df_ratio=1.0
+datasets: fiqa, scidocs, cqadupstack, trec-covid, msmarco
+log: /home/huoju/leask/logs/bm25sae-m160a-stageb-direct-official-gate-doc64q80-df1-v1.log
+```
+
+This gate intentionally checks quality transfer before cost compression. If it
+passes, the next step is an active-budget and DF-cap sweep to reduce sparse
+fanout.
