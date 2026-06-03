@@ -2,10 +2,10 @@
 set -euo pipefail
 
 RUN=${RUN:-/home/huoju/leask/runs/m98-stage-b-ranking-calibration-v0}
-REPO=${REPO:-/home/huoju/leask/psql_bm25s_sae}
-CORPUS=${CORPUS:-/home/huoju/leask/data/psql_bm25s_sae_m81/large-stage-a-v0-stable}
-DENSE=${DENSE:-/home/huoju/leask/data/psql_bm25s_sae_m81/dense-cache-v0-stable-sharded}
-IMG=${IMG:-leask/psql-bm25s-sae:pytorch26.03-aim}
+REPO=${REPO:-/home/huoju/leask/ii42_sae}
+CORPUS=${CORPUS:-/home/huoju/leask/data/ii42_sae_m81/large-stage-a-v0-stable}
+DENSE=${DENSE:-/home/huoju/leask/data/ii42_sae_m81/dense-cache-v0-stable-sharded}
+IMG=${IMG:-leask/ii42-sae:pytorch26.03-aim}
 CHECKPOINT=${CHECKPOINT:-/home/huoju/leask/runs/m96-k512-checkpoint-interp-v0/checkpoints/interp_alpha_0.35.pt}
 EPOCHS=${EPOCHS:-240}
 

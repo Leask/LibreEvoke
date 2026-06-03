@@ -210,7 +210,7 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
 
 def run_sweep(args: argparse.Namespace, dsn: str) -> None:
     repo_root = Path(__file__).resolve().parents[1]
-    library = args.library or repo_root / 'psql_bm25s.dylib'
+    library = args.library or repo_root / 'ii42.dylib'
     if not library.exists():
         raise SystemExit(f'extension library does not exist: {library}')
     args.output_dir.mkdir(parents=True, exist_ok=True)

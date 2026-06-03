@@ -103,10 +103,10 @@ def init_primary(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         conf.write('max_wal_senders = 5\n')
         conf.write('max_replication_slots = 5\n')
         conf.write('hot_standby = on\n')
-        conf.write("shared_preload_libraries = 'psql_bm25s'\n")
-        conf.write("psql_bm25s.shared_generation_cache_size = '64MB'\n")
-        conf.write('psql_bm25s.maintenance_worker_limit = 1\n')
-        conf.write("psql_bm25s.maintenance_timer_interval_ms = '1000ms'\n")
+        conf.write("shared_preload_libraries = 'ii42'\n")
+        conf.write("ii42.shared_generation_cache_size = '64MB'\n")
+        conf.write('ii42.maintenance_worker_limit = 1\n')
+        conf.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
 
     run([
         str(bindir / 'pg_ctl'),
@@ -143,7 +143,7 @@ def setup_primary(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         pgdata,
         port,
         '''
-        CREATE EXTENSION psql_bm25s;
+        CREATE EXTENSION ii42;
         CREATE TABLE docs (
             id int primary key,
             tokens text[] not null
@@ -152,7 +152,7 @@ def setup_primary(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         SELECT gs, ARRAY['standby', 'preload', gs::text]
         FROM generate_series(1, 2000) gs;
         CREATE INDEX docs_bm25_idx
-            ON docs USING psql_bm25s (tokens)
+            ON docs USING ii42 (tokens)
             WITH (
                 consistency = 'eventual',
                 auto_rebuild_threshold = 1,
@@ -189,8 +189,8 @@ def start_standby(
         conf.write(f"\nport = {standby_port}\n")
         conf.write(f"unix_socket_directories = '{standby_pgdata}'\n")
         conf.write('hot_standby = on\n')
-        conf.write('psql_bm25s.maintenance_worker_limit = 1\n')
-        conf.write("psql_bm25s.maintenance_timer_interval_ms = '1000ms'\n")
+        conf.write('ii42.maintenance_worker_limit = 1\n')
+        conf.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
 
     run([
         str(bindir / 'pg_ctl'),
@@ -215,7 +215,7 @@ def cache_state(args: argparse.Namespace, pgdata: Path, port: int) -> str:
         args,
         pgdata,
         port,
-        "SELECT public.psql_bm25s_generation_cache_state('docs_bm25_idx');",
+        "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
     )
 
 
@@ -257,7 +257,7 @@ def rebuild_on_primary(args: argparse.Namespace, pgdata: Path, port: int) -> int
         port,
         '''
         INSERT INTO docs VALUES (2001, ARRAY['standby','preload','updated']);
-        SELECT public.psql_bm25s_index_maintain('docs_bm25_idx');
+        SELECT public.ii42_index_maintain('docs_bm25_idx');
         CHECKPOINT;
         ''',
     )
@@ -267,7 +267,7 @@ def rebuild_on_primary(args: argparse.Namespace, pgdata: Path, port: int) -> int
 def main() -> None:
     args = parse_args()
     workdir = Path(tempfile.mkdtemp(
-        prefix='psql_bm25s_shared_standby_',
+        prefix='ii42_shared_standby_',
         dir='/tmp',
     ))
     primary_pgdata = workdir / 'primary'

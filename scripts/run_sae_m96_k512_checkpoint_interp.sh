@@ -2,12 +2,12 @@
 set -euo pipefail
 
 RUN=${RUN:-/home/huoju/leask/runs/m96-k512-checkpoint-interp-v0}
-REPO=${REPO:-/home/huoju/leask/psql_bm25s_sae}
-CORPUS=${CORPUS:-/home/huoju/leask/data/psql_bm25s_sae_m81/large-stage-a-v0-stable}
-DENSE=${DENSE:-/home/huoju/leask/data/psql_bm25s_sae_m81/dense-cache-v0-stable-sharded}
+REPO=${REPO:-/home/huoju/leask/ii42_sae}
+CORPUS=${CORPUS:-/home/huoju/leask/data/ii42_sae_m81/large-stage-a-v0-stable}
+DENSE=${DENSE:-/home/huoju/leask/data/ii42_sae_m81/dense-cache-v0-stable-sharded}
 BASE=${BASE:-/home/huoju/leask/runs/m94-k512-from768-teacher015/m80_sparse_sae.best.pt}
 TARGET=${TARGET:-/home/huoju/leask/runs/m94-k512-from768-teacher025/m80_sparse_sae.best.pt}
-IMG=${IMG:-leask/psql-bm25s-sae:pytorch26.03-aim}
+IMG=${IMG:-leask/ii42-sae:pytorch26.03-aim}
 
 mkdir -p "$RUN"
 cd "$REPO"

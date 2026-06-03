@@ -18,7 +18,7 @@ DEFAULT_OUTPUT = Path(
     'docs/performance/data/diagnostics/hybrid-fusion-current.json'
 )
 DEFAULT_QUERIES = ['bird', 'cat', 'bird OR cat', 'policy']
-BENCHMARK_DB = 'psql_bm25s_hybrid_fusion'
+BENCHMARK_DB = 'ii42_hybrid_fusion'
 
 
 def parse_args() -> argparse.Namespace:
@@ -27,7 +27,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         '--dsn',
-        default=os.environ.get('PSQL_BM25S_BENCH_DSN', 'dbname=postgres'),
+        default=os.environ.get('II42_BENCH_DSN', 'dbname=postgres'),
         help='PostgreSQL DSN used for the local benchmark session.',
     )
     parser.add_argument(
@@ -89,7 +89,7 @@ def drop_database_if_exists(cur: psycopg.Cursor[Any], db_name: str) -> None:
 
 
 def setup_schema(cur: psycopg.Cursor[Any], docs: int) -> None:
-    cur.execute('CREATE EXTENSION psql_bm25s')
+    cur.execute('CREATE EXTENSION ii42')
     cur.execute('CREATE SCHEMA bench')
     cur.execute(
         """
@@ -123,7 +123,7 @@ def setup_schema(cur: psycopg.Cursor[Any], docs: int) -> None:
     cur.execute(
         """
         CREATE INDEX title_tokens_bm25_idx
-        ON bench.docs USING psql_bm25s (title_tokens)
+        ON bench.docs USING ii42 (title_tokens)
         WITH (
             method = 'lucene',
             idf_method = 'lucene',
@@ -135,7 +135,7 @@ def setup_schema(cur: psycopg.Cursor[Any], docs: int) -> None:
     cur.execute(
         """
         CREATE INDEX body_tokens_bm25_idx
-        ON bench.docs USING psql_bm25s (body_tokens)
+        ON bench.docs USING ii42 (body_tokens)
         WITH (
             method = 'lucene',
             idf_method = 'lucene',
@@ -149,7 +149,7 @@ def setup_schema(cur: psycopg.Cursor[Any], docs: int) -> None:
 
 def vector_candidate_sql(candidate_k: int) -> str:
     return f"""
-        SELECT public.psql_bm25s_hybrid_vector_candidate(
+        SELECT public.ii42_hybrid_vector_candidate(
             'embedding',
             d.ctid,
             (
@@ -189,19 +189,19 @@ def sql_variants(
         'bm25_weighted_queries': f"""
             WITH hits AS (
                 SELECT *
-                FROM public.psql_bm25s_fusion_query_weighted(
+                FROM public.ii42_fusion_query_weighted(
                     ARRAY[
-                        public.psql_bm25s_fusion_weighted_query(
+                        public.ii42_fusion_weighted_query(
                             'bench.title_tokens_bm25_idx'::regclass,
                             %(query)s::text,
                             2.0
                         ),
-                        public.psql_bm25s_fusion_weighted_query(
+                        public.ii42_fusion_weighted_query(
                             'bench.body_tokens_bm25_idx'::regclass,
                             %(query)s::text,
                             1.0
                         )
-                    ]::public.psql_bm25s_result_fusion_weighted_query[],
+                    ]::public.ii42_result_fusion_weighted_query[],
                     {k},
                     {candidate_k},
                     NULL::real[]
@@ -215,7 +215,7 @@ def sql_variants(
         'hybrid_rrf_two_bm25': f"""
             WITH title_candidates AS (
                 SELECT c
-                FROM public.psql_bm25s_hybrid_bm25_candidates(
+                FROM public.ii42_hybrid_bm25_candidates(
                     'title',
                     'bench.title_tokens_bm25_idx'::regclass,
                     %(query)s::text,
@@ -225,7 +225,7 @@ def sql_variants(
             ),
             body_candidates AS (
                 SELECT c
-                FROM public.psql_bm25s_hybrid_bm25_candidates(
+                FROM public.ii42_hybrid_bm25_candidates(
                     'body',
                     'bench.body_tokens_bm25_idx'::regclass,
                     %(query)s::text,
@@ -235,7 +235,7 @@ def sql_variants(
             ),
             hits AS (
                 SELECT *
-                FROM public.psql_bm25s_hybrid_fuse_candidates(
+                FROM public.ii42_hybrid_fuse_candidates(
                     ARRAY(
                         SELECT c FROM title_candidates
                         UNION ALL
@@ -254,7 +254,7 @@ def sql_variants(
         'hybrid_rrf_bm25_vector': f"""
             WITH title_candidates AS (
                 SELECT c
-                FROM public.psql_bm25s_hybrid_bm25_candidates(
+                FROM public.ii42_hybrid_bm25_candidates(
                     'title',
                     'bench.title_tokens_bm25_idx'::regclass,
                     %(query)s::text,
@@ -264,7 +264,7 @@ def sql_variants(
             ),
             body_candidates AS (
                 SELECT c
-                FROM public.psql_bm25s_hybrid_bm25_candidates(
+                FROM public.ii42_hybrid_bm25_candidates(
                     'body',
                     'bench.body_tokens_bm25_idx'::regclass,
                     %(query)s::text,
@@ -277,7 +277,7 @@ def sql_variants(
             ),
             hits AS (
                 SELECT *
-                FROM public.psql_bm25s_hybrid_fuse_candidates(
+                FROM public.ii42_hybrid_fuse_candidates(
                     ARRAY(
                         SELECT c FROM title_candidates
                         UNION ALL
@@ -298,7 +298,7 @@ def sql_variants(
         'hybrid_score_minmax_bm25_vector': f"""
             WITH title_candidates AS (
                 SELECT c
-                FROM public.psql_bm25s_hybrid_bm25_candidates(
+                FROM public.ii42_hybrid_bm25_candidates(
                     'title',
                     'bench.title_tokens_bm25_idx'::regclass,
                     %(query)s::text,
@@ -309,7 +309,7 @@ def sql_variants(
             ),
             body_candidates AS (
                 SELECT c
-                FROM public.psql_bm25s_hybrid_bm25_candidates(
+                FROM public.ii42_hybrid_bm25_candidates(
                     'body',
                     'bench.body_tokens_bm25_idx'::regclass,
                     %(query)s::text,
@@ -323,7 +323,7 @@ def sql_variants(
             ),
             hits AS (
                 SELECT *
-                FROM public.psql_bm25s_hybrid_fuse_candidates(
+                FROM public.ii42_hybrid_fuse_candidates(
                     ARRAY(
                         SELECT c FROM title_candidates
                         UNION ALL
@@ -399,12 +399,12 @@ def main() -> None:
     admin_dsn = conninfo.make_conninfo(
         args.dsn,
         dbname='postgres',
-        application_name='psql_bm25s_hybrid_admin',
+        application_name='ii42_hybrid_admin',
     )
     benchmark_dsn = conninfo.make_conninfo(
         args.dsn,
         dbname=BENCHMARK_DB,
-        application_name='psql_bm25s_hybrid_bench',
+        application_name='ii42_hybrid_bench',
     )
 
     with psycopg.connect(admin_dsn, autocommit=True) as conn:

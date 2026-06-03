@@ -113,7 +113,7 @@ def create_generation_table(conn: psycopg.Connection, schema: str) -> None:
     conn.execute(
         sql.SQL(
             """
-            SELECT {}.psql_bm25s_sae_generation_create_table(%s, %s)
+            SELECT {}.ii42_sae_generation_create_table(%s, %s)
             """
         ).format(sql.Identifier(schema)),
         (schema, 'sae_generations'),
@@ -132,7 +132,7 @@ def load_generation(
     conn.execute(
         sql.SQL(
             """
-            SELECT {}.psql_bm25s_sae_generation_upsert(
+            SELECT {}.ii42_sae_generation_upsert(
                 %s::regclass,
                 %s,
                 %s,
@@ -181,7 +181,7 @@ def query_resident(
                 r.posting_slice_hits,
                 r.decoded_postings,
                 r.memory_bytes
-            FROM {}.psql_bm25s_sae_readonly_index_query(
+            FROM {}.ii42_sae_readonly_index_query(
                 %s::regclass,
                 %s::text,
                 %s::int4[],
@@ -358,7 +358,7 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
 
 def run_benchmark(args: argparse.Namespace, dsn: str) -> None:
     repo_root = Path(__file__).resolve().parents[1]
-    library = args.library or repo_root / 'psql_bm25s.dylib'
+    library = args.library or repo_root / 'ii42.dylib'
     if not library.exists():
         raise SystemExit(f'extension library does not exist: {library}')
     args.output_dir.mkdir(parents=True, exist_ok=True)

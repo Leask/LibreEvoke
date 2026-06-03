@@ -108,10 +108,10 @@ def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         conf.write("\nlisten_addresses = ''\n")
         conf.write(f"unix_socket_directories = '{pgdata}'\n")
         conf.write(f'port = {port}\n')
-        conf.write("shared_preload_libraries = 'psql_bm25s'\n")
-        conf.write("psql_bm25s.shared_generation_cache_size = '64MB'\n")
-        conf.write('psql_bm25s.maintenance_worker_limit = 1\n')
-        conf.write("psql_bm25s.maintenance_timer_interval_ms = '1000ms'\n")
+        conf.write("shared_preload_libraries = 'ii42'\n")
+        conf.write("ii42.shared_generation_cache_size = '64MB'\n")
+        conf.write('ii42.maintenance_worker_limit = 1\n')
+        conf.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
 
     run([
         str(bindir / 'pg_ctl'),
@@ -148,7 +148,7 @@ def setup(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         pgdata,
         port,
         f'''
-        CREATE EXTENSION psql_bm25s;
+        CREATE EXTENSION ii42;
         CREATE TABLE docs (
             id int primary key,
             tokens text[] not null
@@ -166,7 +166,7 @@ def setup(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         FROM generate_series(1, {args.row_count}) g;
 
         CREATE INDEX docs_bm25_idx
-            ON docs USING psql_bm25s (tokens)
+            ON docs USING ii42 (tokens)
             WITH (
                 consistency = 'eventual',
                 auto_rebuild_threshold = 1,
@@ -199,7 +199,7 @@ def maintenance_state(
             delta_bytes,
             stale
         )
-        FROM public.psql_bm25s_index_details('docs_bm25_idx'::regclass);
+        FROM public.ii42_index_details('docs_bm25_idx'::regclass);
         ''',
     )
 
@@ -222,7 +222,7 @@ def cache_state(args: argparse.Namespace, pgdata: Path, port: int) -> str:
         args,
         pgdata,
         port,
-        "SELECT public.psql_bm25s_generation_cache_state('docs_bm25_idx');",
+        "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
     )
 
 
@@ -290,7 +290,7 @@ def wait_until_clean(
 def main() -> None:
     args = parse_args()
     workdir = Path(tempfile.mkdtemp(
-        prefix='psql_bm25s_shared_maintenance_',
+        prefix='ii42_shared_maintenance_',
         dir='/tmp',
     ))
     pgdata = workdir / 'pgdata'

@@ -50,7 +50,7 @@ def setup_schema(args: argparse.Namespace) -> None:
         f'''
         DROP SCHEMA IF EXISTS {SCHEMA} CASCADE;
         CREATE SCHEMA {SCHEMA};
-        CREATE EXTENSION IF NOT EXISTS psql_bm25s;
+        CREATE EXTENSION IF NOT EXISTS ii42;
 
         CREATE TABLE {SCHEMA}.docs (
             id int primary key,
@@ -70,7 +70,7 @@ def setup_schema(args: argparse.Namespace) -> None:
 
         CREATE INDEX docs_marker_idx ON {SCHEMA}.docs(marker);
         CREATE INDEX docs_title_bm25_idx
-            ON {SCHEMA}.docs USING psql_bm25s (title_tokens)
+            ON {SCHEMA}.docs USING ii42 (title_tokens)
             WITH (
                 method = 'lucene',
                 idf_method = 'lucene',
@@ -119,7 +119,7 @@ def run_concurrent_query(args: argparse.Namespace) -> float:
         f'''
         SET statement_timeout = '{args.statement_timeout_ms}ms';
         SELECT count(*)
-        FROM public.psql_bm25s_query_tokens(
+        FROM public.ii42_query_tokens(
             '{SCHEMA}.docs_title_bm25_idx'::regclass,
             ARRAY['cancer'],
             10,

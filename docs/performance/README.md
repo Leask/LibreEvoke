@@ -125,13 +125,13 @@ the local microbenchmark target:
 ```bash
 cmake -S . -B build_tmp -DCMAKE_BUILD_TYPE=Release
 cmake --build build_tmp -j
-PSQL_BM25S_SIMD_MODE=scalar ./build_tmp/ii42_simd_bench
-PSQL_BM25S_SIMD_MODE=avx2 ./build_tmp/ii42_simd_bench
+II42_SIMD_MODE=scalar ./build_tmp/ii42_simd_bench
+II42_SIMD_MODE=avx2 ./build_tmp/ii42_simd_bench
 ```
 
 Notes:
 
-- `PSQL_BM25S_SIMD_MODE=auto` is the default.
+- `II42_SIMD_MODE=auto` is the default.
 - The benchmark prints both `simd_env` and `simd_active`.
 - If `simd_env=avx2` but hardware support is unavailable, the active
   path remains `scalar`.

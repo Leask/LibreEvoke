@@ -247,7 +247,7 @@ profiles.
 For query-first eventual backfill behavior, use:
 
 ```bash
-PSQL_BM25S_BENCH_DSN='dbname=postgres user=leask' \
+II42_BENCH_DSN='dbname=postgres user=leask' \
 python3 scripts/benchmark_query_first_eventual_backfill.py \
     --output /tmp/ii42_eventual_backfill.json
 ```

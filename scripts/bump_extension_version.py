@@ -64,7 +64,7 @@ def replace_default_version(control_path: pathlib.Path, version: str) -> None:
 def main() -> int:
     args = parse_args()
     root = repo_root()
-    control_path = root / 'psql_bm25s.control'
+    control_path = root / 'ii42.control'
     sql_dir = root / 'sql'
 
     current_version = read_current_version(control_path)
@@ -77,10 +77,10 @@ def main() -> int:
             f'next version {next_version} matches current version'
         )
 
-    current_sql = sql_dir / f'psql_bm25s--{current_version}.sql'
-    next_sql = sql_dir / f'psql_bm25s--{next_version}.sql'
+    current_sql = sql_dir / f'ii42--{current_version}.sql'
+    next_sql = sql_dir / f'ii42--{next_version}.sql'
     update_sql = sql_dir / (
-        f'psql_bm25s--{current_version}--{next_version}.sql'
+        f'ii42--{current_version}--{next_version}.sql'
     )
 
     if not current_sql.exists():

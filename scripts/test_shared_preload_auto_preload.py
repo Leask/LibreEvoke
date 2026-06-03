@@ -106,13 +106,13 @@ def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         conf.write("\nlisten_addresses = ''\n")
         conf.write(f"unix_socket_directories = '{pgdata}'\n")
         conf.write(f'port = {port}\n')
-        conf.write("shared_preload_libraries = 'psql_bm25s'\n")
+        conf.write("shared_preload_libraries = 'ii42'\n")
         conf.write(
-            f"psql_bm25s.shared_generation_cache_size = '{args.cache_mb}MB'\n"
+            f"ii42.shared_generation_cache_size = '{args.cache_mb}MB'\n"
         )
-        conf.write('psql_bm25s.maintenance_worker_limit = 1\n')
-        conf.write("psql_bm25s.preload_timer_interval_ms = '1000ms'\n")
-        conf.write("psql_bm25s.maintenance_timer_interval_ms = '1000ms'\n")
+        conf.write('ii42.maintenance_worker_limit = 1\n')
+        conf.write("ii42.preload_timer_interval_ms = '1000ms'\n")
+        conf.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
 
     run([
         str(bindir / 'pg_ctl'),
@@ -156,7 +156,7 @@ def require_invalid_auto_preload(
             tokens text[] not null
         );
         CREATE INDEX docs_invalid_bm25_idx
-            ON docs_invalid USING psql_bm25s (tokens)
+            ON docs_invalid USING ii42 (tokens)
             WITH (auto_preload = -1);
         ''',
         check=False,
@@ -177,7 +177,7 @@ def setup(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         pgdata,
         port,
         '''
-        CREATE EXTENSION psql_bm25s;
+        CREATE EXTENSION ii42;
         ''',
     )
     require_invalid_auto_preload(args, pgdata, port)
@@ -208,16 +208,16 @@ def setup(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         FROM generate_series(1, 2000) gs;
 
         CREATE INDEX docs_high_bm25_idx
-            ON docs_high USING psql_bm25s (tokens)
+            ON docs_high USING ii42 (tokens)
             WITH (auto_preload = 10);
         CREATE INDEX docs_low_bm25_idx
-            ON docs_low USING psql_bm25s (tokens)
+            ON docs_low USING ii42 (tokens)
             WITH (auto_preload = 1);
         CREATE INDEX docs_stale_bm25_idx
-            ON docs_stale USING psql_bm25s (tokens)
+            ON docs_stale USING ii42 (tokens)
             WITH (consistency = 'manual', auto_preload = 5);
         CREATE INDEX docs_cold_bm25_idx
-            ON docs_cold USING psql_bm25s (tokens);
+            ON docs_cold USING ii42 (tokens);
 
         INSERT INTO docs_stale VALUES
             (2001, ARRAY['auto', 'preload', 'stale', 'delta']);
@@ -238,7 +238,7 @@ def setup(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         '\n'.join(
             f'''
             CREATE INDEX docs_many_bm25_{i:03d}_idx
-                ON docs_many USING psql_bm25s (tokens)
+                ON docs_many USING ii42 (tokens)
                 WITH (auto_preload = 1);
             '''
             for i in range(MANY_INDEX_COUNT)
@@ -257,7 +257,7 @@ def state(
         pgdata,
         port,
         f"""
-        SELECT public.psql_bm25s_generation_cache_state(
+        SELECT public.ii42_generation_cache_state(
             '{index_name}'::regclass
         );
         """,
@@ -355,7 +355,7 @@ def wait_for_many_preload(
 def main() -> None:
     args = parse_args()
     workdir = Path(tempfile.mkdtemp(
-        prefix='psql_bm25s_shared_auto_preload_',
+        prefix='ii42_shared_auto_preload_',
         dir='/tmp',
     ))
     pgdata = workdir / 'pgdata'

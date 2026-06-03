@@ -16,7 +16,7 @@ on:
 
 env:
     FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
-    PUBLIC_REPOSITORY: Intelligent-Internet/psql_bm25s
+    PUBLIC_REPOSITORY: Intelligent-Internet/ii42
     PUBLIC_BRANCH: main
 
 permissions:
@@ -52,7 +52,7 @@ jobs:
                   source_short_sha="$(git rev-parse --short=12 HEAD)"
                   source_version="$(sed -n \
                     "s/^default_version = '\\(.*\\)'$/\\1/p" \
-                    psql_bm25s.control)"
+                    ii42.control)"
                   {
                       echo "sha=${source_sha}"
                       echo "short_sha=${source_short_sha}"
@@ -97,13 +97,13 @@ jobs:
               run: |
                   public_version="$(sed -n \
                     "s/^default_version = '\\(.*\\)'$/\\1/p" \
-                    psql_bm25s.control)"
+                    ii42.control)"
                   if [ "${public_version}" != "${SOURCE_VERSION}" ]; then
                       cat >&2 <<EOF
                   Public repo version (${public_version}) does not match
                   dev release version (${SOURCE_VERSION}).
 
-                  Backport the public release bump into psql_bm25s-dev:release
+                  Backport the public release bump into ii42-dev:release
                   before syncing, otherwise the sync would overwrite public
                   main with an older extension version.
                   EOF
@@ -133,5 +133,5 @@ jobs:
                     '41898282+github-actions[bot]@users.noreply.github.com'
                   git add -A
                   git commit -m \
-                    "Sync public release from psql_bm25s-dev@${SOURCE_SHORT_SHA}"
+                    "Sync public release from ii42-dev@${SOURCE_SHORT_SHA}"
                   git push origin "HEAD:${PUBLIC_BRANCH}"

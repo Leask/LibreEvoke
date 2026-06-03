@@ -52,7 +52,7 @@ def run_query(
             """
             SELECT r.doc_ord
             FROM sae_generations AS g,
-                 {}.psql_bm25s_sae_block_max_query_generation(
+                 {}.ii42_sae_block_max_query_generation(
                      g.generation,
                      %s::int4[],
                      %s::real[],
@@ -87,7 +87,7 @@ def run_candidate_query(
                 r.rerank_binary_steps,
                 r.rerank_doc_terms
             FROM sae_generations AS g,
-                 {}.psql_bm25s_sae_candidate_rerank_generation_by_id(
+                 {}.ii42_sae_candidate_rerank_generation_by_id(
                      'sae_generations'::regclass,
                      g.generation_id,
                      %s::int4[],
@@ -121,7 +121,7 @@ def assert_packed_diagnostics(
                 r.memory_bytes,
                 r.decoded_postings
             FROM sae_generations AS g,
-                 {}.psql_bm25s_sae_block_max_query_generation(
+                 {}.ii42_sae_block_max_query_generation(
                      g.generation,
                      %s::int4[],
                      %s::real[],
@@ -223,7 +223,7 @@ def run_smoke(
         check=True,
     )
 
-    library = args.library or repo_root / 'psql_bm25s.dylib'
+    library = args.library or repo_root / 'ii42.dylib'
     if not library.exists():
         raise SystemExit(f'extension library does not exist: {library}')
     summary = read_json(summary_path)

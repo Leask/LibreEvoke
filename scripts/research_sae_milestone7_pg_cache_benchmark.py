@@ -120,7 +120,7 @@ def fetch_direct(
         sql.SQL(
             """
             SELECT r.doc_ord
-            FROM {}.psql_bm25s_evidence_atom_query(
+            FROM {}.ii42_evidence_atom_query(
                 %s::bytea,
                 %s::int4[],
                 %s::real[],
@@ -146,7 +146,7 @@ def fetch_by_id(
         sql.SQL(
             """
             SELECT r.doc_ord
-            FROM {}.psql_bm25s_evidence_atom_query_by_id(
+            FROM {}.ii42_evidence_atom_query_by_id(
                 'evidence_generations'::regclass,
                 %s::text,
                 %s::int4[],
@@ -179,7 +179,7 @@ def fetch_by_id_trace(
                 r.candidate_postings,
                 r.rerank_score_terms,
                 r.rerank_doc_terms
-            FROM {}.psql_bm25s_evidence_atom_query_by_id(
+            FROM {}.ii42_evidence_atom_query_by_id(
                 'evidence_generations'::regclass,
                 %s::text,
                 %s::int4[],
@@ -231,7 +231,7 @@ def trace_summary(
 
 def clear_cache(conn: psycopg.Connection, schema: str) -> None:
     conn.execute(
-        sql.SQL('SELECT {}.psql_bm25s_sae_generation_cache_clear()')
+        sql.SQL('SELECT {}.ii42_sae_generation_cache_clear()')
         .format(sql.Identifier(schema))
     )
 
@@ -241,7 +241,7 @@ def cache_state(conn: psycopg.Connection, schema: str) -> list[tuple]:
         sql.SQL(
             """
             SELECT generation_id, payload_kind, hits, memory_bytes, doc_count
-            FROM {}.psql_bm25s_sae_generation_cache_state()
+            FROM {}.ii42_sae_generation_cache_state()
             ORDER BY generation_id, payload_kind
             """
         ).format(sql.Identifier(schema))
@@ -338,7 +338,7 @@ def run_benchmark(base: Path, repo_root: Path, args: argparse.Namespace, dsn: st
     payload.write(payload_path)
     generation = payload_path.read_bytes()
     terms = query_rows(payload, query_bundle)
-    library = args.library or repo_root / 'psql_bm25s.dylib'
+    library = args.library or repo_root / 'ii42.dylib'
     if not library.exists():
         raise SystemExit(f'extension library does not exist: {library}')
 
@@ -350,13 +350,13 @@ def run_benchmark(base: Path, repo_root: Path, args: argparse.Namespace, dsn: st
             )
         )
         conn.execute(
-            sql.SQL('SELECT {}.psql_bm25s_sae_generation_create_table(%s, %s)')
+            sql.SQL('SELECT {}.ii42_sae_generation_create_table(%s, %s)')
             .format(sql.Identifier(args.schema)),
             (args.schema, 'evidence_generations'),
         )
         conn.execute(
             sql.SQL(
-                'SELECT {}.psql_bm25s_sae_generation_upsert('
+                'SELECT {}.ii42_sae_generation_upsert('
                 '%s::regclass, %s, %s, %s::jsonb)'
             ).format(sql.Identifier(args.schema)),
             (

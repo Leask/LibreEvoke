@@ -2,8 +2,8 @@
 set -euo pipefail
 
 RUN=${RUN:-/home/huoju/leask/runs/m103-postings-runtime-candidate-path-v0}
-REPO=${REPO:-/home/huoju/leask/psql_bm25s_sae}
-IMG=${IMG:-leask/psql-bm25s-sae:pytorch26.03-aim}
+REPO=${REPO:-/home/huoju/leask/ii42_sae}
+IMG=${IMG:-leask/ii42-sae:pytorch26.03-aim}
 CORPUS_ROOT=${CORPUS_ROOT:-/home/huoju/leask/runs/m97-stage-a-validation-v2/m21_payload_root/m97_stage_a_eval}
 EXPORT_JSON=${EXPORT_JSON:-/home/huoju/leask/runs/m101-batched-stage-b-ranker-v0/m101_stage_b_ranker_export.json}
 LATENT_RUN=${LATENT_RUN:-m96_k512}

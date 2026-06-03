@@ -105,7 +105,7 @@ def main() -> None:
     failures: list[str] = []
 
     with tempfile.TemporaryDirectory(
-        prefix='psql_bm25s_v2_concurrent_stress_'
+        prefix='ii42_v2_concurrent_stress_'
     ) as td:
         tmpdir = Path(td)
         for round_no in range(1, args.rounds + 1):

@@ -56,8 +56,8 @@ HOST_CPU_AVX2_STATUS := $(shell \
         echo unknown; \
     fi)
 
-ifeq ($(PSQL_BM25S_FORCE_SCALAR),1)
-PG_CPPFLAGS += -DPSQL_BM25S_FORCE_SCALAR=1
+ifeq ($(II42_FORCE_SCALAR),1)
+PG_CPPFLAGS += -DII42_FORCE_SCALAR=1
 $(warning Building ii42 with AVX2 dispatch disabled; query scoring \
 may be slower on this machine.)
 else ifeq ($(HOST_CPU_AVX2_STATUS),no)
@@ -70,18 +70,18 @@ build, but may fall back to the scalar scoring path on this machine.)
 endif
 
 OBJS = \
-    src/psql_bm25s_am.o \
-    src/psql_bm25s_pg.o \
-    src/psql_bm25s_pg_common.o \
-    src/psql_bm25s_sae_blockmax.o \
-    src/psql_bm25s_core.o \
-    src/psql_bm25s_query.o \
-    src/psql_bm25s_storage.o \
-    src/psql_bm25s_stem.o
-OBJS += src/psql_bm25s_text.o
+    src/ii42_am.o \
+    src/ii42_pg.o \
+    src/ii42_pg_common.o \
+    src/ii42_sae_blockmax.o \
+    src/ii42_core.o \
+    src/ii42_query.o \
+    src/ii42_storage.o \
+    src/ii42_stem.o
+OBJS += src/ii42_text.o
 
 DATA = $(wildcard sql/ii42--*.sql)
-REGRESS = psql_bm25s_integration
+REGRESS = ii42_integration
 
 PG_CPPFLAGS = -I$(CURDIR)/src $(ICU_CPPFLAGS)
 SHLIB_LINK += $(ICU_LIBS)

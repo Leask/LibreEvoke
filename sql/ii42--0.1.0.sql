@@ -2,27 +2,27 @@ CREATE TYPE ii42_index;
 
 CREATE FUNCTION ii42_handler(internal)
 RETURNS index_am_handler
-AS 'MODULE_PATHNAME', 'psql_bm25s_handler'
+AS 'MODULE_PATHNAME', 'ii42_handler'
 LANGUAGE C;
 
 CREATE FUNCTION ii42_in(cstring)
 RETURNS ii42_index
-AS 'MODULE_PATHNAME', 'psql_bm25s_in'
+AS 'MODULE_PATHNAME', 'ii42_in'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_out(ii42_index)
 RETURNS cstring
-AS 'MODULE_PATHNAME', 'psql_bm25s_out'
+AS 'MODULE_PATHNAME', 'ii42_out'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_recv(internal)
 RETURNS ii42_index
-AS 'MODULE_PATHNAME', 'psql_bm25s_recv'
+AS 'MODULE_PATHNAME', 'ii42_recv'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_send(ii42_index)
 RETURNS bytea
-AS 'MODULE_PATHNAME', 'psql_bm25s_send'
+AS 'MODULE_PATHNAME', 'ii42_send'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE TYPE ii42_index (
@@ -113,22 +113,22 @@ RETURNS TABLE(
     query_overlay_max_records int4,
     query_overlay_max_bytes int4
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_index_details'
+AS 'MODULE_PATHNAME', 'ii42_index_details'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_generation_cache_clear()
 RETURNS int4
-AS 'MODULE_PATHNAME', 'psql_bm25s_generation_cache_clear'
+AS 'MODULE_PATHNAME', 'ii42_generation_cache_clear'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 CREATE FUNCTION ii42_generation_cache_state(index_name regclass)
 RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_generation_cache_state'
+AS 'MODULE_PATHNAME', 'ii42_generation_cache_state'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_generation_cache_preload(index_name regclass)
 RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_generation_cache_preload'
+AS 'MODULE_PATHNAME', 'ii42_generation_cache_preload'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 CREATE FUNCTION ii42_index_policy_recommend(
@@ -150,7 +150,7 @@ RETURNS TABLE(
     pending_total int8,
     reason text
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_index_policy_recommend'
+AS 'MODULE_PATHNAME', 'ii42_index_policy_recommend'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_fast_path_advice(index_name regclass)
@@ -536,17 +536,17 @@ $$;
 
 CREATE FUNCTION ii42_index_refresh(index_name regclass)
 RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_refresh_index'
+AS 'MODULE_PATHNAME', 'ii42_refresh_index'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 CREATE FUNCTION ii42_index_maintain(index_name regclass)
 RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_maintain_index'
+AS 'MODULE_PATHNAME', 'ii42_maintain_index'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 CREATE FUNCTION ii42_index_try_maintain(index_name regclass)
 RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_try_maintain_index'
+AS 'MODULE_PATHNAME', 'ii42_try_maintain_index'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 CREATE FUNCTION ii42_index_maintain_due(max_indexes integer DEFAULT 1)
@@ -619,12 +619,12 @@ $$;
 
 CREATE FUNCTION ii42_op_score_ids(doc_ids int4[], query_ids int4[])
 RETURNS float8
-AS 'MODULE_PATHNAME', 'psql_bm25s_score_ids_op'
+AS 'MODULE_PATHNAME', 'ii42_score_ids_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE FUNCTION ii42_op_score_tokens(doc_tokens text[], query_tokens text[])
 RETURNS float8
-AS 'MODULE_PATHNAME', 'psql_bm25s_score_tokens_op'
+AS 'MODULE_PATHNAME', 'ii42_score_tokens_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE FUNCTION ii42_op_score_tokens(
@@ -632,7 +632,7 @@ CREATE FUNCTION ii42_op_score_tokens(
     query_tokens varchar[]
 )
 RETURNS float8
-AS 'MODULE_PATHNAME', 'psql_bm25s_score_tokens_op'
+AS 'MODULE_PATHNAME', 'ii42_score_tokens_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE FUNCTION ii42_op_score_tokens(
@@ -640,7 +640,7 @@ CREATE FUNCTION ii42_op_score_tokens(
     query_tokens text[]
 )
 RETURNS float8
-AS 'MODULE_PATHNAME', 'psql_bm25s_score_tokens_op'
+AS 'MODULE_PATHNAME', 'ii42_score_tokens_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE FUNCTION ii42_op_score_tokens(
@@ -648,12 +648,12 @@ CREATE FUNCTION ii42_op_score_tokens(
     query_tokens varchar[]
 )
 RETURNS float8
-AS 'MODULE_PATHNAME', 'psql_bm25s_score_tokens_op'
+AS 'MODULE_PATHNAME', 'ii42_score_tokens_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE FUNCTION ii42_op_match_query_tokens(doc_tokens text[], query_text text)
 RETURNS boolean
-AS 'MODULE_PATHNAME', 'psql_bm25s_match_query_tokens_op'
+AS 'MODULE_PATHNAME', 'ii42_match_query_tokens_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE FUNCTION ii42_op_match_query_tokens(
@@ -661,7 +661,7 @@ CREATE FUNCTION ii42_op_match_query_tokens(
     query_text text
 )
 RETURNS boolean
-AS 'MODULE_PATHNAME', 'psql_bm25s_match_query_tokens_op'
+AS 'MODULE_PATHNAME', 'ii42_match_query_tokens_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE FUNCTION ii42_op_score_scalar_text(
@@ -874,7 +874,7 @@ CREATE FUNCTION ii42_query_ids(
     weight_mask real[] DEFAULT NULL
 )
 RETURNS SETOF ii42_result_hit
-AS 'MODULE_PATHNAME', 'psql_bm25s_search_ids'
+AS 'MODULE_PATHNAME', 'ii42_search_ids'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_query_tokens(
@@ -884,7 +884,7 @@ CREATE FUNCTION ii42_query_tokens(
     weight_mask real[] DEFAULT NULL
 )
 RETURNS SETOF ii42_result_hit
-AS 'MODULE_PATHNAME', 'psql_bm25s_search_tokens'
+AS 'MODULE_PATHNAME', 'ii42_search_tokens'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_field_aware_query_tokens(
@@ -895,7 +895,7 @@ CREATE FUNCTION ii42_field_aware_query_tokens(
     k int4 DEFAULT 10
 )
 RETURNS SETOF ii42_result_hit
-AS 'MODULE_PATHNAME', 'psql_bm25s_field_aware_query_tokens'
+AS 'MODULE_PATHNAME', 'ii42_field_aware_query_tokens'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_field_aware_query(
@@ -930,7 +930,7 @@ CREATE FUNCTION ii42_query(
     fold_diacritics boolean DEFAULT NULL
 )
 RETURNS SETOF ii42_result_hit
-AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_cfg'
+AS 'MODULE_PATHNAME', 'ii42_search_query_cfg'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_search(
@@ -974,7 +974,7 @@ CREATE FUNCTION ii42_prepared_query(
     fold_diacritics boolean DEFAULT NULL
 )
 RETURNS ii42_result_prepared_query
-AS 'MODULE_PATHNAME', 'psql_bm25s_prepare_query_resolved'
+AS 'MODULE_PATHNAME', 'ii42_prepare_query_resolved'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_ranked_query(
@@ -1604,7 +1604,7 @@ CREATE FUNCTION ii42_hybrid_fuse_candidates(
     epsilon real DEFAULT 0.000001
 )
 RETURNS SETOF ii42_result_hybrid_hit
-AS 'MODULE_PATHNAME', 'psql_bm25s_hybrid_fuse_candidates'
+AS 'MODULE_PATHNAME', 'ii42_hybrid_fuse_candidates'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_sae_block_max_query(
@@ -1628,7 +1628,7 @@ RETURNS TABLE(
     decoded_postings int8,
     memory_bytes int8
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_sae_block_max_query'
+AS 'MODULE_PATHNAME', 'ii42_sae_block_max_query'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION ii42_sae_block_max_query(bytea, text, tid[]) IS
@@ -1655,7 +1655,7 @@ RETURNS TABLE(
     decoded_postings int8,
     memory_bytes int8
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_sae_block_max_query_generation'
+AS 'MODULE_PATHNAME', 'ii42_sae_block_max_query_generation'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION ii42_sae_block_max_query_generation(
@@ -1693,7 +1693,7 @@ RETURNS TABLE(
     rerank_doc_terms int8,
     memory_bytes int8
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_sae_candidate_rerank_generation'
+AS 'MODULE_PATHNAME', 'ii42_sae_candidate_rerank_generation'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION ii42_sae_candidate_rerank_generation(
@@ -1731,7 +1731,7 @@ RETURNS TABLE(
     rerank_doc_terms int8,
     memory_bytes int8
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_evidence_atom_query'
+AS 'MODULE_PATHNAME', 'ii42_evidence_atom_query'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION ii42_evidence_atom_query(
@@ -1768,7 +1768,7 @@ RETURNS TABLE(
     rerank_score_terms int8,
     memory_bytes int8
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_unified_payload_query'
+AS 'MODULE_PATHNAME', 'ii42_unified_payload_query'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION ii42_unified_payload_query(bytea, text, tid[]) IS
@@ -1779,7 +1779,7 @@ CREATE FUNCTION ii42_sae_generation_create_table(
     table_name text
 )
 RETURNS void
-AS 'MODULE_PATHNAME', 'psql_bm25s_sae_generation_create_table'
+AS 'MODULE_PATHNAME', 'ii42_sae_generation_create_table'
 LANGUAGE C VOLATILE;
 
 COMMENT ON FUNCTION ii42_sae_generation_create_table(text, text) IS
@@ -1792,7 +1792,7 @@ CREATE FUNCTION ii42_sae_generation_upsert(
     metadata jsonb DEFAULT '{}'::jsonb
 )
 RETURNS void
-AS 'MODULE_PATHNAME', 'psql_bm25s_sae_generation_upsert'
+AS 'MODULE_PATHNAME', 'ii42_sae_generation_upsert'
 LANGUAGE C VOLATILE;
 
 COMMENT ON FUNCTION ii42_sae_generation_upsert(
@@ -1808,7 +1808,7 @@ CREATE FUNCTION ii42_sae_generation_delete(
     generation_id text
 )
 RETURNS boolean
-AS 'MODULE_PATHNAME', 'psql_bm25s_sae_generation_delete'
+AS 'MODULE_PATHNAME', 'ii42_sae_generation_delete'
 LANGUAGE C VOLATILE;
 
 COMMENT ON FUNCTION ii42_sae_generation_delete(regclass, text) IS
@@ -1823,7 +1823,7 @@ RETURNS TABLE(
     metadata jsonb,
     created_at timestamptz
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_sae_generation_list'
+AS 'MODULE_PATHNAME', 'ii42_sae_generation_list'
 LANGUAGE C STABLE;
 
 COMMENT ON FUNCTION ii42_sae_generation_list(regclass) IS
@@ -1831,7 +1831,7 @@ COMMENT ON FUNCTION ii42_sae_generation_list(regclass) IS
 
 CREATE FUNCTION ii42_sae_generation_cache_clear()
 RETURNS void
-AS 'MODULE_PATHNAME', 'psql_bm25s_sae_generation_cache_clear'
+AS 'MODULE_PATHNAME', 'ii42_sae_generation_cache_clear'
 LANGUAGE C VOLATILE;
 
 COMMENT ON FUNCTION ii42_sae_generation_cache_clear() IS
@@ -1847,7 +1847,7 @@ RETURNS TABLE(
     hits int8,
     doc_count int4
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_sae_generation_cache_state'
+AS 'MODULE_PATHNAME', 'ii42_sae_generation_cache_state'
 LANGUAGE C STABLE;
 
 COMMENT ON FUNCTION ii42_sae_generation_cache_state() IS
@@ -1875,7 +1875,7 @@ RETURNS TABLE(
     decoded_postings int8,
     memory_bytes int8
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_sae_block_max_query_generation_by_id'
+AS 'MODULE_PATHNAME', 'ii42_sae_block_max_query_generation_by_id'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION ii42_sae_block_max_query_generation_by_id(
@@ -1915,7 +1915,7 @@ RETURNS TABLE(
     rerank_doc_terms int8,
     memory_bytes int8
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_sae_candidate_rerank_generation_by_id'
+AS 'MODULE_PATHNAME', 'ii42_sae_candidate_rerank_generation_by_id'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION ii42_sae_candidate_rerank_generation_by_id(
@@ -1955,7 +1955,7 @@ RETURNS TABLE(
     rerank_doc_terms int8,
     memory_bytes int8
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_evidence_atom_query_by_id'
+AS 'MODULE_PATHNAME', 'ii42_evidence_atom_query_by_id'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION ii42_evidence_atom_query_by_id(
@@ -1994,7 +1994,7 @@ RETURNS TABLE(
     rerank_score_terms int8,
     memory_bytes int8
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_unified_payload_query_by_id'
+AS 'MODULE_PATHNAME', 'ii42_unified_payload_query_by_id'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION ii42_unified_payload_query_by_id(
@@ -2027,7 +2027,7 @@ RETURNS TABLE(
     decoded_postings int8,
     memory_bytes int8
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_sae_block_max_query_generation_by_id'
+AS 'MODULE_PATHNAME', 'ii42_sae_block_max_query_generation_by_id'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION ii42_sae_readonly_index_query(
@@ -2067,7 +2067,7 @@ RETURNS TABLE(
     rerank_doc_terms int8,
     memory_bytes int8
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_sae_candidate_rerank_generation_by_id'
+AS 'MODULE_PATHNAME', 'ii42_sae_candidate_rerank_generation_by_id'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION ii42_sae_readonly_index_candidate_query(
@@ -2087,7 +2087,7 @@ CREATE FUNCTION ii42_op_match_prepared_query(
     prepared_query ii42_result_prepared_query
 )
 RETURNS boolean
-AS 'MODULE_PATHNAME', 'psql_bm25s_match_prepared_query_op'
+AS 'MODULE_PATHNAME', 'ii42_match_prepared_query_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE FUNCTION ii42_op_match_prepared_query(
@@ -2095,7 +2095,7 @@ CREATE FUNCTION ii42_op_match_prepared_query(
     prepared_query ii42_result_prepared_query
 )
 RETURNS boolean
-AS 'MODULE_PATHNAME', 'psql_bm25s_match_prepared_query_op'
+AS 'MODULE_PATHNAME', 'ii42_match_prepared_query_op'
 LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
 
 CREATE FUNCTION ii42_match_prepared_query(
@@ -2492,7 +2492,7 @@ CREATE FUNCTION ii42_normalize_tokens(
     fold_diacritics boolean DEFAULT false
 )
 RETURNS text[]
-AS 'MODULE_PATHNAME', 'psql_bm25s_normalize_tokens_sql'
+AS 'MODULE_PATHNAME', 'ii42_normalize_tokens_sql'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_normalize_tokens(
@@ -2503,7 +2503,7 @@ CREATE FUNCTION ii42_normalize_tokens(
     fold_diacritics boolean DEFAULT false
 )
 RETURNS text[]
-AS 'MODULE_PATHNAME', 'psql_bm25s_normalize_tokens_sql'
+AS 'MODULE_PATHNAME', 'ii42_normalize_tokens_sql'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_tokenize_text(
@@ -2514,7 +2514,7 @@ CREATE FUNCTION ii42_tokenize_text(
     fold_diacritics boolean DEFAULT false
 )
 RETURNS text[]
-AS 'MODULE_PATHNAME', 'psql_bm25s_tokenize_text_sql'
+AS 'MODULE_PATHNAME', 'ii42_tokenize_text_sql'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_highlight(
@@ -2528,7 +2528,7 @@ CREATE FUNCTION ii42_highlight(
     fold_diacritics boolean DEFAULT false
 )
 RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_highlight_tokens_cfg'
+AS 'MODULE_PATHNAME', 'ii42_highlight_tokens_cfg'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_highlight(
@@ -2542,7 +2542,7 @@ CREATE FUNCTION ii42_highlight(
     fold_diacritics boolean DEFAULT false
 )
 RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_highlight_tokens_cfg'
+AS 'MODULE_PATHNAME', 'ii42_highlight_tokens_cfg'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_highlight(
@@ -2610,7 +2610,7 @@ CREATE FUNCTION ii42_snippet(
     fold_diacritics boolean DEFAULT false
 )
 RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens_cfg'
+AS 'MODULE_PATHNAME', 'ii42_snippet_tokens_cfg'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_snippet(
@@ -2625,7 +2625,7 @@ CREATE FUNCTION ii42_snippet(
     fold_diacritics boolean DEFAULT false
 )
 RETURNS text
-AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens_cfg'
+AS 'MODULE_PATHNAME', 'ii42_snippet_tokens_cfg'
 LANGUAGE C IMMUTABLE PARALLEL SAFE;
 
 CREATE FUNCTION ii42_snippet(
@@ -2688,7 +2688,7 @@ CREATE FUNCTION ii42_a150_model_manifest(
     model_path text
 )
 RETURNS jsonb
-AS 'MODULE_PATHNAME', 'psql_bm25s_a150_model_manifest'
+AS 'MODULE_PATHNAME', 'ii42_a150_model_manifest'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 COMMENT ON FUNCTION ii42_a150_model_manifest(text) IS
@@ -2699,7 +2699,7 @@ CREATE FUNCTION ii42_a150_model_create_table(
     table_name text
 )
 RETURNS void
-AS 'MODULE_PATHNAME', 'psql_bm25s_a150_model_create_table'
+AS 'MODULE_PATHNAME', 'ii42_a150_model_create_table'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 COMMENT ON FUNCTION ii42_a150_model_create_table(text, text) IS
@@ -2726,7 +2726,7 @@ CREATE FUNCTION ii42_a150_model_register(
     metadata jsonb DEFAULT '{}'::jsonb
 )
 RETURNS void
-AS 'MODULE_PATHNAME', 'psql_bm25s_a150_model_register'
+AS 'MODULE_PATHNAME', 'ii42_a150_model_register'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 COMMENT ON FUNCTION ii42_a150_model_register(
@@ -2764,7 +2764,7 @@ RETURNS TABLE(
     manifest_fingerprint text,
     created_at timestamptz
 )
-AS 'MODULE_PATHNAME', 'psql_bm25s_a150_model_list'
+AS 'MODULE_PATHNAME', 'ii42_a150_model_list'
 LANGUAGE C STABLE PARALLEL UNSAFE;
 
 COMMENT ON FUNCTION ii42_a150_model_list(regclass) IS

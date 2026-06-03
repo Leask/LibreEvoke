@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import psycopg
 
 
-DEFAULT_DB_NAME = 'psql_bm25s_v2_churn_bench'
+DEFAULT_DB_NAME = 'ii42_v2_churn_bench'
 DEFAULT_DOC_COUNT = 5000
 DEFAULT_DOC_LEN = 24
 DEFAULT_VOCAB_SIZE = 4000
@@ -130,7 +130,7 @@ def measure_query(
         cur.execute(
             '''
             SELECT *
-            FROM public.psql_bm25s_query_ids(
+            FROM public.ii42_query_ids(
                 %s::regclass,
                 %s::int4[],
                 %s,
@@ -155,7 +155,7 @@ def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         '''
         SELECT format(
-            'psql_bm25s_maintenance_state(rebuilds=%s, '
+            'ii42_maintenance_state(rebuilds=%s, '
             'pending_writes=%s, pending_deletes=%s, delta_records=%s, '
             'delta_bytes=%s, stale=%s)',
             rebuilds,
@@ -165,7 +165,7 @@ def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
             delta_bytes,
             stale
         )
-        FROM public.psql_bm25s_index_details(%s::regclass)
+        FROM public.ii42_index_details(%s::regclass)
         ''',
         (index_name,),
     )
@@ -176,7 +176,7 @@ def maintenance_policy(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         '''
         SELECT format(
-            'psql_bm25s_maintenance_policy(consistency=%s, '
+            'ii42_maintenance_policy(consistency=%s, '
             'auto_rebuild_threshold=%s, auto_rebuild_delta_bytes=%s, '
             'auto_rebuild_churn_ratio=%s)',
             consistency,
@@ -184,7 +184,7 @@ def maintenance_policy(cur: psycopg.Cursor, index_name: str) -> str:
             coalesce(auto_rebuild_delta_bytes::text, 'NULL'),
             coalesce(auto_rebuild_churn_ratio::text, 'NULL')
         )
-        FROM public.psql_bm25s_index_details(%s::regclass)
+        FROM public.ii42_index_details(%s::regclass)
         ''',
         (index_name,),
     )
@@ -219,7 +219,7 @@ def setup_table(
     cur.execute(
         f'''
         CREATE INDEX {mode.table_name}_bm25_idx
-            ON {mode.table_name} USING psql_bm25s (token_ids)
+            ON {mode.table_name} USING ii42 (token_ids)
             WITH ({mode.reloptions})
         '''
     )
@@ -398,7 +398,7 @@ def main() -> None:
 
     with psycopg.connect(f'dbname={cfg.db_name}') as conn:
         with conn.cursor() as cur:
-            cur.execute('CREATE EXTENSION psql_bm25s')
+            cur.execute('CREATE EXTENSION ii42')
             for mode in modes:
                 setup_table(cur, docs, mode)
             conn.commit()

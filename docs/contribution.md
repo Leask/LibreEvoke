@@ -34,14 +34,14 @@ make installcheck PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config
 After installation, create the extension in a target database:
 
 ```sql
-CREATE EXTENSION psql_bm25s;
+CREATE EXTENSION ii42;
 ```
 
 If you need a non-`public` extension schema, choose it when creating the
 extension:
 
 ```sql
-CREATE EXTENSION psql_bm25s WITH SCHEMA ext;
+CREATE EXTENSION ii42 WITH SCHEMA ext;
 ```
 
 The extension is not relocatable after creation because SQL helper functions
@@ -82,7 +82,7 @@ Current release line:
 - release artifact formats:
   - `.zip`
   - GitHub Packages container image at
-    `ghcr.io/intelligent-internet/psql_bm25s`
+    `ghcr.io/intelligent-internet/ii42`
 
 Automation model:
 

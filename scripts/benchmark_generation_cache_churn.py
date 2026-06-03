@@ -47,7 +47,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--state-file',
         type=Path,
-        default=Path('/Volumes/Betty/Tmp/psql_bm25s_generation_churn_state.json'),
+        default=Path('/Volumes/Betty/Tmp/ii42_generation_churn_state.json'),
     )
     parser.add_argument(
         '--keep-db',
@@ -67,7 +67,7 @@ def scalar(conn: psycopg.Connection, query: str) -> str:
 def clear_generation_cache(conn: psycopg.Connection) -> int | None:
     with conn.cursor() as cur:
         try:
-            cur.execute('SELECT public.psql_bm25s_generation_cache_clear()')
+            cur.execute('SELECT public.ii42_generation_cache_clear()')
         except psycopg.errors.UndefinedFunction:
             conn.rollback()
             return None
@@ -82,7 +82,7 @@ def generation_state(
     with conn.cursor() as cur:
         try:
             cur.execute(
-                'SELECT public.psql_bm25s_generation_cache_state(%s::regclass)',
+                'SELECT public.ii42_generation_cache_state(%s::regclass)',
                 (index_name,),
             )
         except psycopg.errors.UndefinedFunction:
@@ -201,7 +201,7 @@ def main() -> int:
                     dsn=db_dsn,
                     cases=cases,
                     top_k=int(state['top_k']),
-                    application_name=f'psql_bm25s_generation_churn_{i}',
+                    application_name=f'ii42_generation_churn_{i}',
                 )
                 latencies_ms.append(latency_ms)
         else:
@@ -214,7 +214,7 @@ def main() -> int:
                         db_dsn,
                         cases,
                         int(state['top_k']),
-                        f'psql_bm25s_generation_churn_{i}',
+                        f'ii42_generation_churn_{i}',
                     )
                     for i in range(args.connections)
                 ]

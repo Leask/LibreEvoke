@@ -69,7 +69,7 @@ def setup_schema(args: argparse.Namespace) -> None:
         f'''
         DROP SCHEMA IF EXISTS {SCHEMA} CASCADE;
         CREATE SCHEMA {SCHEMA};
-        CREATE EXTENSION IF NOT EXISTS psql_bm25s;
+        CREATE EXTENSION IF NOT EXISTS ii42;
 
         CREATE TABLE {SCHEMA}.docs (
             id int primary key,
@@ -90,7 +90,7 @@ def setup_schema(args: argparse.Namespace) -> None:
         FROM generate_series(1, {args.row_count}) g;
 
         CREATE INDEX docs_bm25_idx
-            ON {SCHEMA}.docs USING psql_bm25s (tokens)
+            ON {SCHEMA}.docs USING ii42 (tokens)
             WITH (
                 consistency = 'eventual',
                 auto_rebuild_threshold = 1000000
@@ -124,7 +124,7 @@ def start_maintenance(args: argparse.Namespace) -> tuple[subprocess.Popen[str], 
         stderr = proc.stderr.read() if proc.stderr is not None else ''
         raise RuntimeError(f'could not read maintenance backend pid: {stderr}')
     proc.stdin.write(
-        'SELECT public.psql_bm25s_index_try_maintain('
+        'SELECT public.ii42_index_try_maintain('
         f"'{SCHEMA}.docs_bm25_idx'::regclass);\n"
     )
     proc.stdin.flush()
@@ -140,11 +140,11 @@ def maintenance_state(args: argparse.Namespace) -> str:
     return scalar_sql(
         args,
         (
-            "SELECT format('psql_bm25s_maintenance_state(rebuilds=%s, "
+            "SELECT format('ii42_maintenance_state(rebuilds=%s, "
             "pending_writes=%s, pending_deletes=%s, delta_records=%s, "
             "delta_bytes=%s, stale=%s)', rebuilds, pending_writes, "
             "pending_deletes, delta_records, delta_bytes, stale) "
-            'FROM public.psql_bm25s_index_details('
+            'FROM public.ii42_index_details('
             f"'{SCHEMA}.docs_bm25_idx'::regclass);"
         ),
     )
@@ -183,7 +183,7 @@ def readable_hit_count(args: argparse.Namespace) -> int:
         args,
         f'''
         SELECT count(*)
-        FROM public.psql_bm25s_query_tokens(
+        FROM public.ii42_query_tokens(
             '{SCHEMA}.docs_bm25_idx'::regclass,
             ARRAY['base'],
             10,
@@ -202,7 +202,7 @@ def maintain_until_clean(args: argparse.Namespace) -> str:
         last_result = scalar_sql(
             args,
             (
-                'SELECT public.psql_bm25s_index_try_maintain('
+                'SELECT public.ii42_index_try_maintain('
                 f"'{SCHEMA}.docs_bm25_idx'::regclass);"
             ),
         )

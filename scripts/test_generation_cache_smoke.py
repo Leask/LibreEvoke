@@ -59,7 +59,7 @@ def setup_schema(args: argparse.Namespace) -> None:
         f'''
         DROP SCHEMA IF EXISTS {SCHEMA} CASCADE;
         CREATE SCHEMA {SCHEMA};
-        CREATE EXTENSION IF NOT EXISTS psql_bm25s;
+        CREATE EXTENSION IF NOT EXISTS ii42;
 
         CREATE TABLE {SCHEMA}.docs (
             id int primary key,
@@ -71,7 +71,7 @@ def setup_schema(args: argparse.Namespace) -> None:
             (2, ARRAY['generation','stable']);
 
         CREATE INDEX docs_bm25_idx
-            ON {SCHEMA}.docs USING psql_bm25s (tokens)
+            ON {SCHEMA}.docs USING ii42 (tokens)
             WITH (consistency = 'eventual');
         ''',
     )
@@ -86,7 +86,7 @@ def data_directory(args: argparse.Namespace) -> Path:
 
 
 def generation_cache_dir(args: argparse.Namespace) -> Path:
-    cache_dir = data_directory(args) / 'psql_bm25s_generation_cache'
+    cache_dir = data_directory(args) / 'ii42_generation_cache'
     cache_dir.mkdir(mode=0o700, exist_ok=True)
     return cache_dir
 
@@ -111,7 +111,7 @@ def assert_cache_clear_removes_broken_files(args: argparse.Namespace) -> None:
     files = seed_broken_descriptor_files(args)
     cleared = int(scalar_sql(
         args,
-        'SELECT public.psql_bm25s_generation_cache_clear();',
+        'SELECT public.ii42_generation_cache_clear();',
     ))
     if cleared < len(files):
         raise AssertionError(
@@ -130,7 +130,7 @@ def generation_state(args: argparse.Namespace) -> str:
     return scalar_sql(
         args,
         (
-            'SELECT public.psql_bm25s_generation_cache_state('
+            'SELECT public.ii42_generation_cache_state('
             f"'{SCHEMA}.docs_bm25_idx'::regclass);"
         ),
     )
@@ -141,7 +141,7 @@ def hit_ids(args: argparse.Namespace, term: str) -> list[int]:
         args,
         f'''
         SELECT id
-        FROM public.psql_bm25s_query(
+        FROM public.ii42_query(
             '{SCHEMA}.docs_bm25_idx'::regclass,
             '{term}',
             10,
@@ -177,7 +177,7 @@ def assert_generation_key_changes_across_backends(args: argparse.Namespace) -> N
     run_psql(
         args,
         (
-            'SELECT public.psql_bm25s_index_try_maintain('
+            'SELECT public.ii42_index_try_maintain('
             f"'{SCHEMA}.docs_bm25_idx'::regclass);"
         ),
         raw=True,

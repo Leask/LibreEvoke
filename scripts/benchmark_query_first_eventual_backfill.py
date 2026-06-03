@@ -13,9 +13,9 @@ from dataclasses import dataclass
 import psycopg
 
 
-DEFAULT_DB_NAME = 'psql_bm25s_eventual_backfill_bench'
+DEFAULT_DB_NAME = 'ii42_eventual_backfill_bench'
 DEFAULT_ADMIN_DSN = os.environ.get(
-    'PSQL_BM25S_BENCH_DSN',
+    'II42_BENCH_DSN',
     'dbname=postgres',
 )
 STATE_RE = re.compile(
@@ -116,7 +116,7 @@ def setup_mode_table(
     cur.execute(
         f'''
         CREATE INDEX {table_name}_bm25_idx
-            ON {table_name} USING psql_bm25s (title_tokens)
+            ON {table_name} USING ii42 (title_tokens)
             WITH ({reloptions})
         '''
     )
@@ -138,7 +138,7 @@ def setup_database(args: argparse.Namespace) -> None:
 
     with psycopg.connect(dsn) as conn:
         with conn.cursor() as cur:
-            cur.execute('CREATE EXTENSION psql_bm25s')
+            cur.execute('CREATE EXTENSION ii42')
             setup_mode_table(
                 cur,
                 'docs_eager',
@@ -158,7 +158,7 @@ def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         '''
         SELECT format(
-            'psql_bm25s_maintenance_state(rebuilds=%%s, '
+            'ii42_maintenance_state(rebuilds=%%s, '
             'pending_writes=%%s, pending_deletes=%%s, delta_records=%%s, '
             'delta_bytes=%%s, stale=%%s)',
             rebuilds,
@@ -168,7 +168,7 @@ def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
             delta_bytes,
             stale
         )
-        FROM public.psql_bm25s_index_details(%s::regclass)
+        FROM public.ii42_index_details(%s::regclass)
         ''',
         (index_name,),
     )
@@ -236,7 +236,7 @@ def query_worker(
                         cur.execute(
                             '''
                             SELECT count(*)
-                            FROM public.psql_bm25s_query_tokens(
+                            FROM public.ii42_query_tokens(
                                 %s::regclass,
                                 ARRAY['cancer'],
                                 %s,

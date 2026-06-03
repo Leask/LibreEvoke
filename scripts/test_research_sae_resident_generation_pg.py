@@ -59,7 +59,7 @@ def run_direct_query(
                 r.decoded_postings,
                 r.memory_bytes
             FROM {}.sae_generations AS g,
-                 {}.psql_bm25s_sae_block_max_query_generation(
+                 {}.ii42_sae_block_max_query_generation(
                      g.generation,
                      %s::int4[],
                      %s::real[],
@@ -102,7 +102,7 @@ def run_resident_query(
                 r.block_entry_binary_steps,
                 r.decoded_postings,
                 r.memory_bytes
-            FROM {}.psql_bm25s_sae_readonly_index_query(
+            FROM {}.ii42_sae_readonly_index_query(
                 'sae_generations'::regclass,
                 %s::text,
                 %s::int4[],
@@ -149,7 +149,7 @@ def assert_resident_tid_mapping(
             )
             SELECT r.rank, r.ctid::text, r.doc_ord, r.opened_docs
             FROM doc_tids,
-                 {}.psql_bm25s_sae_readonly_index_query(
+                 {}.ii42_sae_readonly_index_query(
                      'sae_generations'::regclass,
                      %s::text,
                      %s::int4[],
@@ -180,7 +180,7 @@ def assert_resident_visibility_continuation(
         sql.SQL(
             """
             SELECT r.doc_ord, r.score
-            FROM {}.psql_bm25s_sae_readonly_index_query(
+            FROM {}.ii42_sae_readonly_index_query(
                 'sae_generations'::regclass,
                 %s::text,
                 %s::int4[],
@@ -223,7 +223,7 @@ def assert_resident_visibility_continuation(
             )
             SELECT r.rank, r.ctid::text, r.doc_ord, r.opened_docs
             FROM doc_tids,
-                 {}.psql_bm25s_sae_readonly_index_query(
+                 {}.ii42_sae_readonly_index_query(
                      'sae_generations'::regclass,
                      %s::text,
                      %s::int4[],
@@ -302,7 +302,7 @@ def run_smoke(
         check=True,
     )
 
-    library = args.library or repo_root / 'psql_bm25s.dylib'
+    library = args.library or repo_root / 'ii42.dylib'
     if not library.exists():
         raise SystemExit(f'extension library does not exist: {library}')
     summary = read_json(summary_path)
@@ -312,14 +312,14 @@ def run_smoke(
         register_function(conn, args.schema, library.resolve())
         conn.execute(
             sql.SQL(
-                'SELECT {}.psql_bm25s_sae_generation_create_table(%s, %s)'
+                'SELECT {}.ii42_sae_generation_create_table(%s, %s)'
             ).format(sql.Identifier(args.schema)),
             (args.schema, 'sae_generations'),
         )
         relation_name = f'{args.schema}.sae_generations'
         conn.execute(
             sql.SQL(
-                'SELECT {}.psql_bm25s_sae_generation_upsert('
+                'SELECT {}.ii42_sae_generation_upsert('
                 '%s::regclass, %s, %s, %s::jsonb)'
             ).format(sql.Identifier(args.schema)),
             (
@@ -331,21 +331,21 @@ def run_smoke(
         )
         conn.execute(
             sql.SQL(
-                'SELECT {}.psql_bm25s_sae_generation_upsert('
+                'SELECT {}.ii42_sae_generation_upsert('
                 '%s::regclass, %s, %s, %s::jsonb)'
             ).format(sql.Identifier(args.schema)),
             (relation_name, 'smoke', generation, '{"purpose": "direct"}'),
         )
         conn.execute(
             sql.SQL(
-                'SELECT {}.psql_bm25s_sae_generation_upsert('
+                'SELECT {}.ii42_sae_generation_upsert('
                 '%s::regclass, %s, %s, NULL::jsonb)'
             ).format(sql.Identifier(args.schema)),
             (relation_name, 'delete-smoke', generation),
         )
         deleted = conn.execute(
             sql.SQL(
-                'SELECT {}.psql_bm25s_sae_generation_delete('
+                'SELECT {}.ii42_sae_generation_delete('
                 '%s::regclass, %s)'
             ).format(sql.Identifier(args.schema)),
             (relation_name, 'delete-smoke'),
@@ -355,7 +355,7 @@ def run_smoke(
         listed = conn.execute(
             sql.SQL(
                 'SELECT generation_id, generation_bytes, metadata '
-                'FROM {}.psql_bm25s_sae_generation_list(%s::regclass)'
+                'FROM {}.ii42_sae_generation_list(%s::regclass)'
             ).format(sql.Identifier(args.schema)),
             (relation_name,),
         ).fetchall()

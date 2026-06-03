@@ -32,10 +32,10 @@ arch="$(uname -m)"
 os_name="$(uname -s | tr '[:upper:]' '[:lower:]')"
 
 if [ -z "$image_tag" ]; then
-    image_tag="psql_bm25s:pg18-v${version}"
+    image_tag="ii42:pg18-v${version}"
 fi
 
-package_name="psql_bm25s-v${version}-docker-pg18-${os_name}-${arch}"
+package_name="ii42-v${version}-docker-pg18-${os_name}-${arch}"
 dist_dir="${repo_root}/dist"
 archive_path="${dist_dir}/${package_name}.tar.gz"
 checksum_path="${archive_path}.sha256"
@@ -45,7 +45,7 @@ mkdir -p "$dist_dir"
 
 docker build \
     --pull \
-    --build-arg "PSQL_BM25S_VERSION=${version}" \
+    --build-arg "II42_VERSION=${version}" \
     --file "${repo_root}/packaging/docker/postgres18/Dockerfile" \
     --tag "${image_tag}" \
     "${repo_root}"

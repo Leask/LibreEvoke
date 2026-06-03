@@ -2,8 +2,8 @@
 set -euo pipefail
 
 RUN=${RUN:-/home/huoju/leask/runs/m108-mixed-surface-stage-b-v0}
-REPO=${REPO:-/home/huoju/leask/psql_bm25s_sae}
-IMG=${IMG:-leask/psql-bm25s-sae:pytorch26.03-aim}
+REPO=${REPO:-/home/huoju/leask/ii42_sae}
+IMG=${IMG:-leask/ii42-sae:pytorch26.03-aim}
 PRIMARY_ROOT=${PRIMARY_ROOT:-/home/huoju/leask/runs/m107-m81-fulltrain-m96-materialized/m21_payload_root/m107_m81_fulltrain}
 TRANSFER_ROOT=${TRANSFER_ROOT:-/home/huoju/leask/runs/m97-stage-a-validation-v2/m21_payload_root/m97_stage_a_eval}
 LATENT_RUN=${LATENT_RUN:-m96_k512}

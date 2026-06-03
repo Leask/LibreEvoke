@@ -16,14 +16,14 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--psql', default='psql')
     parser.add_argument('--admin-db', default='postgres')
-    parser.add_argument('--fresh-db', default='psql_bm25s_schema_fresh_smoke')
+    parser.add_argument('--fresh-db', default='ii42_schema_fresh_smoke')
     parser.add_argument(
         '--relocate-db',
-        default='psql_bm25s_schema_relocate_smoke',
+        default='ii42_schema_relocate_smoke',
     )
     parser.add_argument(
         '--upgrade-db',
-        default='psql_bm25s_schema_upgrade_smoke',
+        default='ii42_schema_upgrade_smoke',
     )
     return parser.parse_args()
 
@@ -90,7 +90,7 @@ def drop_database(args: argparse.Namespace, dbname: str) -> None:
 def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
     return f'''
     CREATE SCHEMA ext;
-    CREATE EXTENSION psql_bm25s WITH SCHEMA ext {version_sql};
+    CREATE EXTENSION ii42 WITH SCHEMA ext {version_sql};
     {upgrade_sql}
 
     DO $$
@@ -105,50 +105,50 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
             ON n.oid = p.pronamespace
         WHERE n.nspname = 'ext'
           AND p.proname IN (
-            'psql_bm25s_build_ids',
-            'psql_bm25s_build_tokens',
-            'psql_bm25s_describe',
-            'psql_bm25s_from_bytea',
-            'psql_bm25s_field_queries',
-            'psql_bm25s_field_query',
-            'psql_bm25s_fuse',
-            'psql_bm25s_fuse_results',
-            'psql_bm25s_hybrid_check_direction',
-            'psql_bm25s_hybrid_check_fusion',
-            'psql_bm25s_hybrid_check_normalizer',
-            'psql_bm25s_hybrid_fuse_candidates_sql_reference',
-            'psql_bm25s_index_describe',
-            'psql_bm25s_index_maintenance_policy',
-            'psql_bm25s_index_maintenance_policy_details',
-            'psql_bm25s_index_maintenance_policy_recommend',
-            'psql_bm25s_index_maintenance_state',
-            'psql_bm25s_index_value',
-            'psql_bm25s_match_query_tokens',
-            'psql_bm25s_num_docs',
-            'psql_bm25s_recommend_maintenance_policy',
-            'psql_bm25s_hits',
-            'psql_bm25s_query_hits',
-            'psql_bm25s_search',
-            'psql_bm25s_search_field_queries',
-            'psql_bm25s_search_ids',
-            'psql_bm25s_search_ids_result',
-            'psql_bm25s_search_indexes',
-            'psql_bm25s_search_prepared_query',
-            'psql_bm25s_search_prepared_query_result',
-            'psql_bm25s_search_query',
-            'psql_bm25s_search_query_result',
-            'psql_bm25s_search_query_result_cfg',
-            'psql_bm25s_search_result',
-            'psql_bm25s_search_tokens',
-            'psql_bm25s_search_tokens_result',
-            'psql_bm25s_search_weighted_queries',
-            'psql_bm25s_score_query_tokens',
-            'psql_bm25s_to_bytea',
-            'psql_bm25s_topk_ids',
-            'psql_bm25s_topk_tokens',
-            'psql_bm25s_vocab_size',
-            'psql_bm25s_weighted_queries',
-            'psql_bm25s_weighted_query'
+            'ii42_build_ids',
+            'ii42_build_tokens',
+            'ii42_describe',
+            'ii42_from_bytea',
+            'ii42_field_queries',
+            'ii42_field_query',
+            'ii42_fuse',
+            'ii42_fuse_results',
+            'ii42_hybrid_check_direction',
+            'ii42_hybrid_check_fusion',
+            'ii42_hybrid_check_normalizer',
+            'ii42_hybrid_fuse_candidates_sql_reference',
+            'ii42_index_describe',
+            'ii42_index_maintenance_policy',
+            'ii42_index_maintenance_policy_details',
+            'ii42_index_maintenance_policy_recommend',
+            'ii42_index_maintenance_state',
+            'ii42_index_value',
+            'ii42_match_query_tokens',
+            'ii42_num_docs',
+            'ii42_recommend_maintenance_policy',
+            'ii42_hits',
+            'ii42_query_hits',
+            'ii42_search',
+            'ii42_search_field_queries',
+            'ii42_search_ids',
+            'ii42_search_ids_result',
+            'ii42_search_indexes',
+            'ii42_search_prepared_query',
+            'ii42_search_prepared_query_result',
+            'ii42_search_query',
+            'ii42_search_query_result',
+            'ii42_search_query_result_cfg',
+            'ii42_search_result',
+            'ii42_search_tokens',
+            'ii42_search_tokens_result',
+            'ii42_search_weighted_queries',
+            'ii42_score_query_tokens',
+            'ii42_to_bytea',
+            'ii42_topk_ids',
+            'ii42_topk_tokens',
+            'ii42_vocab_size',
+            'ii42_weighted_queries',
+            'ii42_weighted_query'
           );
 
         IF removed_function_count <> 0 THEN
@@ -164,11 +164,11 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
             ON n.oid = t.typnamespace
         WHERE n.nspname = 'ext'
           AND t.typname IN (
-            'psql_bm25s_field_query',
-            'psql_bm25s_result',
-            'psql_bm25s_result_field_query',
-            'psql_bm25s_result_weighted_query',
-            'psql_bm25s_weighted_query'
+            'ii42_field_query',
+            'ii42_result',
+            'ii42_result_field_query',
+            'ii42_result_weighted_query',
+            'ii42_weighted_query'
           );
 
         IF removed_type_count <> 0 THEN
@@ -181,7 +181,7 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
         JOIN pg_namespace n
             ON n.oid = p.pronamespace
         WHERE n.nspname = 'ext'
-          AND p.proname = 'psql_bm25s_query'
+          AND p.proname = 'ii42_query'
           AND pg_get_function_identity_arguments(p.oid)
               = 'regclass, text, boolean, text[], boolean, boolean';
 
@@ -204,56 +204,56 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
         ('theta lambda', 'theta title', ARRAY['theta']);
 
     SET search_path = ext, public;
-    CREATE INDEX docs_body_idx ON public.docs USING psql_bm25s (body);
-    CREATE INDEX docs_title_idx ON public.docs USING psql_bm25s (title);
-    CREATE INDEX docs_tokens_idx ON public.docs USING psql_bm25s (tokens);
+    CREATE INDEX docs_body_idx ON public.docs USING ii42 (body);
+    CREATE INDEX docs_title_idx ON public.docs USING ii42 (title);
+    CREATE INDEX docs_tokens_idx ON public.docs USING ii42 (tokens);
 
     SET search_path = pg_catalog;
 
     SELECT count(*)
-    FROM ext.psql_bm25s_ranked_query(
+    FROM ext.ii42_ranked_query(
         'public.docs_body_idx'::regclass,
         'alpha',
         2
     ) q;
 
     SELECT count(*)
-    FROM ext.psql_bm25s_fusion_query_weighted(
+    FROM ext.ii42_fusion_query_weighted(
         ARRAY[
-            ext.psql_bm25s_fusion_weighted_query(
+            ext.ii42_fusion_weighted_query(
                 'public.docs_body_idx'::regclass,
                 'alpha',
                 2.0
             ),
-            ext.psql_bm25s_fusion_weighted_query(
+            ext.ii42_fusion_weighted_query(
                 'public.docs_title_idx'::regclass,
                 'alpha',
                 1.0
             )
-        ]::ext.psql_bm25s_result_fusion_weighted_query[],
+        ]::ext.ii42_result_fusion_weighted_query[],
         2,
         10,
         NULL
     ) r;
 
     SELECT count(*)
-    FROM ext.psql_bm25s_query(
+    FROM ext.ii42_query(
         'public.docs_body_idx'::regclass,
         'alpha',
         2
     ) r;
 
     SELECT count(*)
-    FROM ext.psql_bm25s_hybrid_fuse_candidates(
+    FROM ext.ii42_hybrid_fuse_candidates(
         ARRAY[
-            ext.psql_bm25s_hybrid_bm25_candidate(
+            ext.ii42_hybrid_bm25_candidate(
                 'body',
                 '(0,1)'::tid,
                 1.0,
                 1,
                 2.0
             ),
-            ext.psql_bm25s_hybrid_vector_candidate(
+            ext.ii42_hybrid_vector_candidate(
                 'embedding',
                 '(0,1)'::tid,
                 0.2,
@@ -261,7 +261,7 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
                 1.0,
                 'minmax'
             ),
-            ext.psql_bm25s_hybrid_vector_candidate(
+            ext.ii42_hybrid_vector_candidate(
                 'embedding',
                 '(0,2)'::tid,
                 0.4,
@@ -269,7 +269,7 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
                 1.0,
                 'minmax'
             )
-        ]::ext.psql_bm25s_result_hybrid_candidate[],
+        ]::ext.ii42_result_hybrid_candidate[],
         2,
         'score'
     ) h;
@@ -284,15 +284,15 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
     DECLARE
         explain_result jsonb;
     BEGIN
-        explain_result := ext.psql_bm25s_fast_path_explain(
+        explain_result := ext.ii42_fast_path_explain(
             'public.docs_body_idx'::regclass,
             $q$SELECT *
               FROM docs
               WHERE body OPERATOR(ext.@@) 'alpha'$q$
         );
-        IF NOT explain_result ? 'used_psql_bm25s_index' THEN
+        IF NOT explain_result ? 'used_ii42_index' THEN
             RAISE EXCEPTION
-                'psql_bm25s_fast_path_explain returned unexpected JSON: %',
+                'ii42_fast_path_explain returned unexpected JSON: %',
                 explain_result;
         END IF;
     END;
@@ -322,12 +322,12 @@ def run_relocation_guard(args: argparse.Namespace) -> None:
             '''
             CREATE SCHEMA ext;
             CREATE SCHEMA ext2;
-            CREATE EXTENSION psql_bm25s WITH SCHEMA ext;
+            CREATE EXTENSION ii42 WITH SCHEMA ext;
             ''',
         )
         result = subprocess.run(
             psql_cmd(args, args.relocate_db),
-            input='ALTER EXTENSION psql_bm25s SET SCHEMA ext2;',
+            input='ALTER EXTENSION ii42 SET SCHEMA ext2;',
             text=True,
             cwd=REPO_ROOT,
             check=False,
@@ -335,9 +335,9 @@ def run_relocation_guard(args: argparse.Namespace) -> None:
         )
         if result.returncode == 0:
             raise AssertionError(
-                'psql_bm25s unexpectedly allowed ALTER EXTENSION SET SCHEMA'
+                'ii42 unexpectedly allowed ALTER EXTENSION SET SCHEMA'
             )
-        expected = 'extension "psql_bm25s" does not support SET SCHEMA'
+        expected = 'extension "ii42" does not support SET SCHEMA'
         if expected not in result.stderr:
             raise AssertionError(
                 'unexpected relocation error: '
@@ -354,7 +354,7 @@ def main() -> None:
         args,
         args.upgrade_db,
         "VERSION '0.2.0'",
-        "ALTER EXTENSION psql_bm25s UPDATE TO '0.4.7';",
+        "ALTER EXTENSION ii42 UPDATE TO '0.4.7';",
     )
     run_relocation_guard(args)
     print('extension schema smoke passed')

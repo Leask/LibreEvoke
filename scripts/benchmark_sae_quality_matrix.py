@@ -58,7 +58,7 @@ DEFAULT_DATASETS = [
 ]
 DEFAULT_OUTPUT = (
     Path('/Volumes/Betty/Tmp')
-    / 'psql_bm25s_sae_quality_matrix'
+    / 'ii42_sae_quality_matrix'
     / 'sae_quality_matrix.json'
 )
 

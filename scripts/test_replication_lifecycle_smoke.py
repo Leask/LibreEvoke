@@ -82,7 +82,7 @@ def top_hit(
     cur.execute(
         f'''
         SELECT d.id
-        FROM public.psql_bm25s_query_ids(
+        FROM public.ii42_query_ids(
             '{index_name}'::regclass,
             %s::int4[],
             1,
@@ -100,7 +100,7 @@ def top_hit(
 
 def index_is_stale(cur: psycopg.Cursor, index_name: str) -> bool:
     cur.execute(
-        'SELECT stale FROM public.psql_bm25s_index_details(%s::regclass)',
+        'SELECT stale FROM public.ii42_index_details(%s::regclass)',
         (f'public.{index_name}',),
     )
     return bool(cur.fetchone()[0])
@@ -139,7 +139,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--module-path',
         required=True,
-        help='Absolute path to psql_bm25s.so on the test host.',
+        help='Absolute path to ii42.so on the test host.',
     )
     parser.add_argument(
         '--role',
@@ -168,7 +168,7 @@ def main() -> None:
 
     tempdir = Path(
         tempfile.mkdtemp(
-            prefix='psql_bm25s_repl_lifecycle_',
+            prefix='ii42_repl_lifecycle_',
             dir=args.temp_root,
         )
     )
@@ -328,7 +328,7 @@ def main() -> None:
                 cur.execute(
                     '''
                     CREATE INDEX docs_live_idx
-                    ON docs_live USING psql_bm25s (token_ids)
+                    ON docs_live USING ii42 (token_ids)
                     WITH (
                         method = 'lucene',
                         idf_method = 'lucene',
@@ -403,7 +403,7 @@ def main() -> None:
                 cur.execute(
                     '''
                     CREATE INDEX docs_manual_idx
-                    ON docs_manual USING psql_bm25s (token_ids)
+                    ON docs_manual USING ii42 (token_ids)
                     WITH (
                         method = 'lucene',
                         idf_method = 'lucene',
@@ -451,7 +451,7 @@ def main() -> None:
         with psycopg.connect(primary_dsn) as conn:
             with conn.cursor() as cur:
                 cur.execute(
-                    "SELECT public.psql_bm25s_index_refresh("
+                    "SELECT public.ii42_index_refresh("
                     "'docs_manual_idx'::regclass)"
                 )
             conn.commit()

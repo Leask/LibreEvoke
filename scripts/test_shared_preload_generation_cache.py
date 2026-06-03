@@ -103,9 +103,9 @@ def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         conf.write("\nlisten_addresses = ''\n")
         conf.write(f"unix_socket_directories = '{pgdata}'\n")
         conf.write(f'port = {port}\n')
-        conf.write("shared_preload_libraries = 'psql_bm25s'\n")
+        conf.write("shared_preload_libraries = 'ii42'\n")
         conf.write(
-            f"psql_bm25s.shared_generation_cache_size = '{args.cache_mb}MB'\n"
+            f"ii42.shared_generation_cache_size = '{args.cache_mb}MB'\n"
         )
 
     run([
@@ -160,7 +160,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         pgdata,
         port,
         '''
-        CREATE EXTENSION psql_bm25s;
+        CREATE EXTENSION ii42;
         CREATE TABLE docs (
             id int primary key,
             tokens text[] not null
@@ -169,7 +169,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         SELECT gs, ARRAY['shared', 'preload', 'generation', gs::text]
         FROM generate_series(1, 1000) gs;
         CREATE INDEX docs_bm25_idx
-            ON docs USING psql_bm25s (tokens);
+            ON docs USING ii42 (tokens);
         ''',
     )
 
@@ -177,7 +177,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        'SHOW psql_bm25s.shared_generation_cache_size;',
+        'SHOW ii42.shared_generation_cache_size;',
     )
     if configured != f'{args.cache_mb}MB':
         raise AssertionError(
@@ -189,7 +189,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        "SELECT public.psql_bm25s_generation_cache_preload('docs_bm25_idx');",
+        "SELECT public.ii42_generation_cache_preload('docs_bm25_idx');",
     )
     if 'tier=shared_preload' not in preload_state:
         raise AssertionError(
@@ -203,7 +203,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         port,
         '''
         SELECT count(*)
-        FROM public.psql_bm25s_query(
+        FROM public.ii42_query(
             'docs_bm25_idx'::regclass,
             'shared',
             10,
@@ -223,7 +223,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        "SELECT public.psql_bm25s_generation_cache_state('docs_bm25_idx');",
+        "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
     )
     require_state_value(state, 'share_required', 'true')
     require_state_value(state, 'shared_preload_available', 'true')
@@ -237,7 +237,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        'SELECT public.psql_bm25s_generation_cache_clear();',
+        'SELECT public.ii42_generation_cache_clear();',
     )
     if int(cleared) <= 0:
         raise AssertionError(f'cache clear did not clear anything: {cleared}')
@@ -246,7 +246,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        "SELECT public.psql_bm25s_generation_cache_state('docs_bm25_idx');",
+        "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
     )
     require_state_value(cleared_state, 'shared_preload_entries', '0')
     require_state_value(cleared_state, 'shared_preload_ready_entries', '0')
@@ -256,7 +256,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        "SELECT public.psql_bm25s_generation_cache_preload('docs_bm25_idx');",
+        "SELECT public.ii42_generation_cache_preload('docs_bm25_idx');",
     )
     if 'tier=shared_preload' not in reloaded_state:
         raise AssertionError(
@@ -270,7 +270,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         port,
         '''
         SELECT count(*)
-        FROM public.psql_bm25s_query(
+        FROM public.ii42_query(
             'docs_bm25_idx'::regclass,
             'preload',
             10,
@@ -290,7 +290,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        "SELECT public.psql_bm25s_generation_cache_state('docs_bm25_idx');",
+        "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
     )
     require_state_value(final_state, 'shared_preload_refcounted_entries', '0')
 
@@ -298,7 +298,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
 def main() -> None:
     args = parse_args()
     workdir = Path(tempfile.mkdtemp(
-        prefix='psql_bm25s_shared_preload_',
+        prefix='ii42_shared_preload_',
         dir='/tmp',
     ))
     pgdata = workdir / 'pgdata'

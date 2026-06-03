@@ -217,7 +217,7 @@ def setup_pg(
         )
     )
     conn.execute(
-        sql.SQL('SELECT {}.psql_bm25s_sae_generation_create_table(%s, %s)')
+        sql.SQL('SELECT {}.ii42_sae_generation_create_table(%s, %s)')
         .format(sql.Identifier(schema)),
         (schema, 'evidence_generations'),
     )
@@ -233,7 +233,7 @@ def cache_state(
         sql.SQL(
             """
             SELECT generation_id, payload_kind, hits, memory_bytes, doc_count
-            FROM {}.psql_bm25s_sae_generation_cache_state()
+            FROM {}.ii42_sae_generation_cache_state()
             WHERE generation_id = %s
             ORDER BY payload_kind
             """
@@ -272,7 +272,7 @@ def query_pg_by_id(
                 r.rerank_doc_terms,
                 r.rerank_score_terms,
                 r.memory_bytes
-            FROM {}.psql_bm25s_evidence_atom_query_by_id(
+            FROM {}.ii42_evidence_atom_query_by_id(
                 %s::regclass,
                 %s::text,
                 %s::int4[],
@@ -318,7 +318,7 @@ def run_pg_payload(
     generation_regclass = f'{schema}.evidence_generations'
     conn.execute(
         sql.SQL(
-            'SELECT {}.psql_bm25s_sae_generation_upsert('
+            'SELECT {}.ii42_sae_generation_upsert('
             '%s::regclass, %s, %s, %s::jsonb)'
         ).format(sql.Identifier(schema)),
         (
@@ -653,7 +653,7 @@ def main() -> int:
     reader = args.output_dir / 'research_sae_evidence_payload_reader'
     compile_reader(repo_root=repo_root, output_path=reader)
 
-    library = args.library or repo_root / 'psql_bm25s.dylib'
+    library = args.library or repo_root / 'ii42.dylib'
     temp_root = tempfile.TemporaryDirectory(
         prefix='m21_runtime_pg_',
     ) if args.temp_postgres else None

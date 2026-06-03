@@ -31,7 +31,7 @@ jobs:
               id: version
               run: |
                   version="$(sed -n "s/^default_version = '\\(.*\\)'$/\\1/p" \
-                    psql_bm25s.control)"
+                    ii42.control)"
                   echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
             - name: Install PostgreSQL toolchain
@@ -114,24 +114,24 @@ jobs:
               id: version
               run: |
                   version="$(sed -n "s/^default_version = '\\(.*\\)'$/\\1/p" \
-                    psql_bm25s.control)"
+                    ii42.control)"
                   echo "version=${version}" >> "${GITHUB_OUTPUT}"
 
             - name: Build PostgreSQL 18 Docker image
               run: |
                   ./scripts/build_release_docker_image.sh \
                     --version "${{ steps.version.outputs.version }}" \
-                    --image-tag psql_bm25s:ci-pg18
+                    --image-tag ii42:ci-pg18
 
             - name: Smoke test Docker image
               run: |
-                  container_name="psql-bm25s-ci-pg18"
+                  container_name="ii42-ci-pg18"
                   docker rm -f "${container_name}" >/dev/null 2>&1 || true
                   docker run -d \
                     --name "${container_name}" \
                     --tmpfs /var/run/postgresql:rw,mode=3775,uid=999,gid=999 \
                     -e POSTGRES_HOST_AUTH_METHOD=trust \
-                    psql_bm25s:ci-pg18
+                    ii42:ci-pg18
                   trap 'docker rm -f "${container_name}" >/dev/null 2>&1 || true' EXIT
                   for _ in $(seq 1 60); do
                       if docker exec "${container_name}" \
@@ -142,5 +142,5 @@ jobs:
                   done
                   docker exec "${container_name}" \
                     psql -U postgres -d postgres -Atqc \
-                    "SELECT extname FROM pg_extension WHERE extname = 'psql_bm25s';" \
-                    | grep -x 'psql_bm25s'
+                    "SELECT extname FROM pg_extension WHERE extname = 'ii42';" \
+                    | grep -x 'ii42'

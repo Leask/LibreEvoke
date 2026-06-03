@@ -146,7 +146,7 @@ def run_family(family: FamilyConfig) -> None:
 
     if family.kind == 'longrun':
         with tempfile.TemporaryDirectory(
-            prefix=f'psql_bm25s_{family.name}_'
+            prefix=f'ii42_{family.name}_'
         ) as td:
             run_commands(longrun_commands(Path(td), family), family.name)
         return
@@ -159,7 +159,7 @@ def main() -> None:
     families = selected_families(args.family)
 
     with tempfile.TemporaryDirectory(
-        prefix='psql_bm25s_v2_concurrent_families_'
+        prefix='ii42_v2_concurrent_families_'
     ):
         for family in families:
             run_family(family)

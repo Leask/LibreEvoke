@@ -51,8 +51,8 @@ DEFAULT_OUTPUT = (
 QUALITY_TOP_K = 100
 ENGINE_ORDER = [
     'upstream_bm25s',
-    'psql_bm25s_ids',
-    'psql_bm25s_text',
+    'ii42_ids',
+    'ii42_text',
     'pg_search',
     'vchord_bm25',
 ]
@@ -62,7 +62,7 @@ def benchmark_admin_dsn(
     env_name: str | None = None,
 ) -> str:
     env_dsn = os.environ.get(env_name) if env_name else None
-    base_dsn = os.environ.get('PSQL_BM25S_BENCH_DSN', 'dbname=postgres')
+    base_dsn = os.environ.get('II42_BENCH_DSN', 'dbname=postgres')
     if env_dsn:
         base_dsn = env_dsn
     params = conninfo.conninfo_to_dict(base_dsn)
@@ -329,10 +329,10 @@ def ensure_psql_ids_index(
     db_prefix: str,
     rebuild: bool,
 ) -> str:
-    db_name = f'{db_prefix}psql_bm25s_{dataset.replace("-", "_")}'
-    admin_dsn = benchmark_admin_dsn('PSQL_BM25S_MATRIX_PSQL_BM25S_DSN')
+    db_name = f'{db_prefix}ii42_{dataset.replace("-", "_")}'
+    admin_dsn = benchmark_admin_dsn('II42_MATRIX_II42_DSN')
     ensure_local_database(admin_dsn, db_name)
-    db_dsn = make_database_dsn(admin_dsn, db_name, 'psql_bm25s_quality')
+    db_dsn = make_database_dsn(admin_dsn, db_name, 'ii42_quality')
 
     with psycopg.connect(db_dsn, autocommit=True) as conn:
         with conn.cursor() as cur:
@@ -364,7 +364,7 @@ def ensure_psql_ids_index(
             cur.execute(
                 """
                 CREATE INDEX docs_ids_bm25_idx
-                ON bench.docs_ids USING psql_bm25s (token_ids)
+                ON bench.docs_ids USING ii42 (token_ids)
                 WITH (
                     method = 'lucene',
                     idf_method = 'lucene',
@@ -386,10 +386,10 @@ def ensure_psql_text_index(
     db_prefix: str,
     rebuild: bool,
 ) -> str:
-    db_name = f'{db_prefix}psql_bm25s_text_{dataset.replace("-", "_")}'
-    admin_dsn = benchmark_admin_dsn('PSQL_BM25S_MATRIX_PSQL_BM25S_DSN')
+    db_name = f'{db_prefix}ii42_text_{dataset.replace("-", "_")}'
+    admin_dsn = benchmark_admin_dsn('II42_MATRIX_II42_DSN')
     ensure_local_database(admin_dsn, db_name)
-    db_dsn = make_database_dsn(admin_dsn, db_name, 'psql_bm25s_quality')
+    db_dsn = make_database_dsn(admin_dsn, db_name, 'ii42_quality')
 
     with psycopg.connect(db_dsn, autocommit=True) as conn:
         with conn.cursor() as cur:
@@ -424,7 +424,7 @@ def ensure_psql_text_index(
             cur.execute(
                 """
                 CREATE INDEX docs_tokens_bm25_idx
-                ON bench.docs_tokens USING psql_bm25s (tokens)
+                ON bench.docs_tokens USING ii42 (tokens)
                 WITH (
                     method = 'lucene',
                     idf_method = 'lucene',
@@ -446,7 +446,7 @@ def ensure_pg_search_index(
     rebuild: bool,
 ) -> str:
     db_name = f'{db_prefix}pg_search_{dataset.replace("-", "_")}'
-    admin_dsn = benchmark_admin_dsn('PSQL_BM25S_MATRIX_PG_SEARCH_DSN')
+    admin_dsn = benchmark_admin_dsn('II42_MATRIX_PG_SEARCH_DSN')
     ensure_local_database(admin_dsn, db_name)
     db_dsn = make_database_dsn(admin_dsn, db_name, 'pg_search_quality')
     rows = docs_text_rows(corpus_id_tokens, vocab_by_id)
@@ -490,7 +490,7 @@ def ensure_vchord_index(
     rebuild: bool,
 ) -> str:
     db_name = f'{db_prefix}vchord_bm25_{dataset.replace("-", "_")}'
-    admin_dsn = benchmark_admin_dsn('PSQL_BM25S_MATRIX_VCHORD_BM25_DSN')
+    admin_dsn = benchmark_admin_dsn('II42_MATRIX_VCHORD_BM25_DSN')
     if not extension_available(admin_dsn, 'vchord_bm25'):
         raise RuntimeError('extension vchord_bm25 is not available locally')
     ensure_local_database(admin_dsn, db_name)
@@ -598,7 +598,7 @@ def evaluate_psql_ids(
 ) -> dict[str, Any]:
     query_sql = """
         SELECT docs.id, hits.score
-        FROM public.psql_bm25s_query_ids(
+        FROM public.ii42_query_ids(
             'bench.docs_ids_bm25_idx'::regclass,
             %s::int4[],
             %s::int4,
@@ -628,7 +628,7 @@ def evaluate_psql_text(
 ) -> dict[str, Any]:
     query_sql = """
         SELECT docs.id, hits.score
-        FROM public.psql_bm25s_query_tokens(
+        FROM public.ii42_query_tokens(
             'bench.docs_tokens_bm25_idx'::regclass,
             %s::text[],
             %s::int4,
@@ -762,7 +762,7 @@ def run_dataset(
                 query_id_tokens,
             )
             return
-        if path == 'psql_bm25s_ids':
+        if path == 'ii42_ids':
             db_dsn = ensure_psql_ids_index(
                 dataset,
                 corpus_id_tokens,
@@ -776,7 +776,7 @@ def run_dataset(
                 query_id_tokens,
             )
             return
-        if path == 'psql_bm25s_text':
+        if path == 'ii42_text':
             db_dsn = ensure_psql_text_index(
                 dataset,
                 corpus_id_tokens,

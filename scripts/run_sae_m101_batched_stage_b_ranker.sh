@@ -2,8 +2,8 @@
 set -euo pipefail
 
 RUN=${RUN:-/home/huoju/leask/runs/m101-batched-stage-b-ranker-v0}
-REPO=${REPO:-/home/huoju/leask/psql_bm25s_sae}
-IMG=${IMG:-leask/psql-bm25s-sae:pytorch26.03-aim}
+REPO=${REPO:-/home/huoju/leask/ii42_sae}
+IMG=${IMG:-leask/ii42-sae:pytorch26.03-aim}
 SCORE_CACHE=${SCORE_CACHE:-/home/huoju/leask/runs/m98-stage-b-ranking-calibration-v0/m98_candidate_scores.pt}
 M100_JSON=${M100_JSON:-/home/huoju/leask/runs/m100-stage-b-robustness-sweep-v0/m100_stage_b_robustness_sweep.json}
 EPOCHS=${EPOCHS:-220}

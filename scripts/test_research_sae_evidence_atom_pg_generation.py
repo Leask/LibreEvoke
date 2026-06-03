@@ -43,7 +43,7 @@ def register_functions(
     conn.execute(
         sql.SQL(
             """
-            CREATE FUNCTION {}.psql_bm25s_evidence_atom_query(
+            CREATE FUNCTION {}.ii42_evidence_atom_query(
                 generation bytea,
                 query_atoms int4[],
                 query_weights real[],
@@ -67,7 +67,7 @@ def register_functions(
                 rerank_doc_terms int8,
                 memory_bytes int8
             )
-            AS {}, 'psql_bm25s_evidence_atom_query'
+            AS {}, 'ii42_evidence_atom_query'
             LANGUAGE C STABLE
             """
         ).format(sql.Identifier(schema), sql.Literal(str(library)))
@@ -75,7 +75,7 @@ def register_functions(
     conn.execute(
         sql.SQL(
             """
-            CREATE FUNCTION {}.psql_bm25s_evidence_atom_query_by_id(
+            CREATE FUNCTION {}.ii42_evidence_atom_query_by_id(
                 generation_table regclass,
                 generation_id text,
                 query_atoms int4[],
@@ -100,7 +100,7 @@ def register_functions(
                 rerank_doc_terms int8,
                 memory_bytes int8
             )
-            AS {}, 'psql_bm25s_evidence_atom_query_by_id'
+            AS {}, 'ii42_evidence_atom_query_by_id'
             LANGUAGE C STABLE
             """
         ).format(sql.Identifier(schema), sql.Literal(str(library)))
@@ -108,12 +108,12 @@ def register_functions(
     conn.execute(
         sql.SQL(
             """
-            CREATE FUNCTION {}.psql_bm25s_sae_generation_create_table(
+            CREATE FUNCTION {}.ii42_sae_generation_create_table(
                 schema_name text,
                 table_name text
             )
             RETURNS void
-            AS {}, 'psql_bm25s_sae_generation_create_table'
+            AS {}, 'ii42_sae_generation_create_table'
             LANGUAGE C VOLATILE
             """
         ).format(sql.Identifier(schema), sql.Literal(str(library)))
@@ -121,14 +121,14 @@ def register_functions(
     conn.execute(
         sql.SQL(
             """
-            CREATE FUNCTION {}.psql_bm25s_sae_generation_upsert(
+            CREATE FUNCTION {}.ii42_sae_generation_upsert(
                 generation_table regclass,
                 generation_id text,
                 generation bytea,
                 metadata jsonb DEFAULT '{{}}'::jsonb
             )
             RETURNS void
-            AS {}, 'psql_bm25s_sae_generation_upsert'
+            AS {}, 'ii42_sae_generation_upsert'
             LANGUAGE C VOLATILE
             """
         ).format(sql.Identifier(schema), sql.Literal(str(library)))
@@ -136,12 +136,12 @@ def register_functions(
     conn.execute(
         sql.SQL(
             """
-            CREATE FUNCTION {}.psql_bm25s_sae_generation_delete(
+            CREATE FUNCTION {}.ii42_sae_generation_delete(
                 generation_table regclass,
                 generation_id text
             )
             RETURNS boolean
-            AS {}, 'psql_bm25s_sae_generation_delete'
+            AS {}, 'ii42_sae_generation_delete'
             LANGUAGE C VOLATILE
             """
         ).format(sql.Identifier(schema), sql.Literal(str(library)))
@@ -149,9 +149,9 @@ def register_functions(
     conn.execute(
         sql.SQL(
             """
-            CREATE FUNCTION {}.psql_bm25s_sae_generation_cache_clear()
+            CREATE FUNCTION {}.ii42_sae_generation_cache_clear()
             RETURNS void
-            AS {}, 'psql_bm25s_sae_generation_cache_clear'
+            AS {}, 'ii42_sae_generation_cache_clear'
             LANGUAGE C VOLATILE
             """
         ).format(sql.Identifier(schema), sql.Literal(str(library)))
@@ -159,7 +159,7 @@ def register_functions(
     conn.execute(
         sql.SQL(
             """
-            CREATE FUNCTION {}.psql_bm25s_sae_generation_cache_state()
+            CREATE FUNCTION {}.ii42_sae_generation_cache_state()
             RETURNS TABLE(
                 relation_oid oid,
                 generation_id text,
@@ -169,7 +169,7 @@ def register_functions(
                 hits int8,
                 doc_count int4
             )
-            AS {}, 'psql_bm25s_sae_generation_cache_state'
+            AS {}, 'ii42_sae_generation_cache_state'
             LANGUAGE C STABLE
             """
         ).format(sql.Identifier(schema), sql.Literal(str(library)))
@@ -240,7 +240,7 @@ def cache_rows(conn: psycopg.Connection, schema: str) -> list[tuple]:
         sql.SQL(
             """
             SELECT generation_id, payload_kind, hits, doc_count
-            FROM {}.psql_bm25s_sae_generation_cache_state()
+            FROM {}.ii42_sae_generation_cache_state()
             ORDER BY generation_id, payload_kind
             """
         ).format(sql.Identifier(schema))
@@ -283,7 +283,7 @@ def query_direct(
                 r.candidate_docs,
                 r.scored_docs,
                 r.rerank_score_terms
-            FROM {}.psql_bm25s_evidence_atom_query(
+            FROM {}.ii42_evidence_atom_query(
                 %s::bytea,
                 %s::int4[],
                 %s::real[],
@@ -318,7 +318,7 @@ def query_by_id(
                 r.candidate_docs,
                 r.scored_docs,
                 r.rerank_score_terms
-            FROM {}.psql_bm25s_evidence_atom_query_by_id(
+            FROM {}.ii42_evidence_atom_query_by_id(
                 'evidence_generations'::regclass,
                 %s::text,
                 %s::int4[],
@@ -365,7 +365,7 @@ def assert_tid_visibility(
             )
             SELECT r.ctid::text, r.doc_ord
             FROM doc_tids,
-                 {}.psql_bm25s_evidence_atom_query(
+                 {}.ii42_evidence_atom_query(
                      %s::bytea,
                      %s::int4[],
                      %s::real[],
@@ -409,7 +409,7 @@ def run_smoke(base: Path, repo_root: Path, args: argparse.Namespace, dsn: str) -
         compact_weights,
         compact_expected,
     ) = make_payload(compact_payload_path, variant='compact')
-    library = args.library or repo_root / 'psql_bm25s.dylib'
+    library = args.library or repo_root / 'ii42.dylib'
     if not library.exists():
         raise SystemExit(f'extension library does not exist: {library}')
 
@@ -452,13 +452,13 @@ def run_smoke(base: Path, repo_root: Path, args: argparse.Namespace, dsn: str) -
             )
 
         conn.execute(
-            sql.SQL('SELECT {}.psql_bm25s_sae_generation_create_table(%s, %s)')
+            sql.SQL('SELECT {}.ii42_sae_generation_create_table(%s, %s)')
             .format(sql.Identifier(args.schema)),
             (args.schema, 'evidence_generations'),
         )
         conn.execute(
             sql.SQL(
-                'SELECT {}.psql_bm25s_sae_generation_upsert('
+                'SELECT {}.ii42_sae_generation_upsert('
                 '%s::regclass, %s, %s, %s::jsonb)'
             ).format(sql.Identifier(args.schema)),
             (
@@ -481,7 +481,7 @@ def run_smoke(base: Path, repo_root: Path, args: argparse.Namespace, dsn: str) -
         assert_cache_state(conn, args.schema, expected_rows=1, min_hits=1)
         conn.execute(
             sql.SQL(
-                'SELECT {}.psql_bm25s_sae_generation_upsert('
+                'SELECT {}.ii42_sae_generation_upsert('
                 '%s::regclass, %s, %s, %s::jsonb)'
             ).format(sql.Identifier(args.schema)),
             (
@@ -495,7 +495,7 @@ def run_smoke(base: Path, repo_root: Path, args: argparse.Namespace, dsn: str) -
             sql.SQL(
                 """
                 SELECT r.doc_ord, r.score
-                FROM {}.psql_bm25s_evidence_atom_query_by_id(
+                FROM {}.ii42_evidence_atom_query_by_id(
                     'evidence_generations'::regclass,
                     %s::text,
                     %s::int4[],
@@ -534,7 +534,7 @@ def run_smoke(base: Path, repo_root: Path, args: argparse.Namespace, dsn: str) -
             raise AssertionError('updated payload should change ranking order')
         conn.execute(
             sql.SQL(
-                'SELECT {}.psql_bm25s_sae_generation_upsert('
+                'SELECT {}.ii42_sae_generation_upsert('
                 '%s::regclass, %s, %s, %s::jsonb)'
             ).format(sql.Identifier(args.schema)),
             (
@@ -561,7 +561,7 @@ def run_smoke(base: Path, repo_root: Path, args: argparse.Namespace, dsn: str) -
 
         deleted = conn.execute(
             sql.SQL(
-                'SELECT {}.psql_bm25s_sae_generation_delete('
+                'SELECT {}.ii42_sae_generation_delete('
                 '%s::regclass, %s)'
             ).format(sql.Identifier(args.schema)),
             (f'{args.schema}.evidence_generations', 'evidence-smoke'),
@@ -570,7 +570,7 @@ def run_smoke(base: Path, repo_root: Path, args: argparse.Namespace, dsn: str) -
             raise AssertionError('expected evidence-smoke generation delete')
         assert_cache_state(conn, args.schema, expected_rows=1)
         conn.execute(
-            sql.SQL('SELECT {}.psql_bm25s_sae_generation_cache_clear()')
+            sql.SQL('SELECT {}.ii42_sae_generation_cache_clear()')
             .format(sql.Identifier(args.schema))
         )
         assert_cache_state(conn, args.schema, expected_rows=0)

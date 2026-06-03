@@ -220,7 +220,7 @@ def register_function(conn: psycopg.Connection, schema: str, library: Path) -> N
     conn.execute(
         sql.SQL(
             """
-            CREATE FUNCTION {}.psql_bm25s_sae_block_max_query(
+            CREATE FUNCTION {}.ii42_sae_block_max_query(
                 payload bytea,
                 query_filter text DEFAULT NULL,
                 doc_tids tid[] DEFAULT NULL
@@ -241,7 +241,7 @@ def register_function(conn: psycopg.Connection, schema: str, library: Path) -> N
                 decoded_postings int8,
                 memory_bytes int8
             )
-            AS {}, 'psql_bm25s_sae_block_max_query'
+            AS {}, 'ii42_sae_block_max_query'
             LANGUAGE C STABLE PARALLEL SAFE
             """
         ).format(sql.Identifier(schema), sql.Literal(str(library)))
@@ -258,7 +258,7 @@ def fetch_rankings(
         sql.SQL(
             """
             SELECT query_id, document_id
-            FROM {}.psql_bm25s_sae_block_max_query(%s, %s, NULL)
+            FROM {}.ii42_sae_block_max_query(%s, %s, NULL)
             ORDER BY query_id, rank
             """
         ).format(sql.Identifier(schema)),
@@ -295,7 +295,7 @@ def assert_tid_mapping(
             )
             SELECT rank, ctid::text, document_id, score, opened_docs
             FROM doc_tids,
-                 {}.psql_bm25s_sae_block_max_query(
+                 {}.ii42_sae_block_max_query(
                      %s,
                      'query-alpha',
                      doc_tids.tids
@@ -360,7 +360,7 @@ def run_smoke(
         check=True,
     )
 
-    library = args.library or repo_root / 'psql_bm25s.dylib'
+    library = args.library or repo_root / 'ii42.dylib'
     if not library.exists():
         raise SystemExit(f'extension library does not exist: {library}')
     payload_bytes = payload_path.read_bytes()

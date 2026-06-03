@@ -12,7 +12,7 @@ from pathlib import Path
 
 
 DEFAULT_CACHED_DATASETS_DIR = Path(
-    '/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official'
+    '/Volumes/Betty/Tmp/ii42_dataset_cache/beir_official'
 )
 DEFAULT_OUTPUT_ROOT = Path(
     '/Volumes/Betty/Tmp/tantivy_followup_local/iterations'
@@ -203,10 +203,10 @@ def is_transient_query_failure(stderr: str | None) -> bool:
     if not stderr:
         return False
     return (
-        'invalid psql_bm25s index metapage' in stderr or
-        'truncated psql_bm25s index payload' in stderr or
+        'invalid ii42 index metapage' in stderr or
+        'truncated ii42 index payload' in stderr or
         (
-            'psql_bm25s index relation' in stderr and
+            'ii42 index relation' in stderr and
             ' is empty' in stderr
         )
     )
@@ -466,7 +466,7 @@ def run_label(
     for dataset in datasets:
         state_file = label_dir / f'{sanitize_name(dataset)}.state.json'
         app_name = (
-            f'psql_bm25s_iter_{sanitize_name(label)}_'
+            f'ii42_iter_{sanitize_name(label)}_'
             f'{sanitize_name(dataset)}'
         )
         prepare_path = label_dir / f'{sanitize_name(dataset)}.prepare.json'

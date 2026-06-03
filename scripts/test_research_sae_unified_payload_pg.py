@@ -129,7 +129,7 @@ def register_functions(
     conn.execute(
         sql.SQL(
             """
-            CREATE FUNCTION {}.psql_bm25s_unified_payload_query(
+            CREATE FUNCTION {}.ii42_unified_payload_query(
                 payload bytea,
                 query_filter text DEFAULT NULL,
                 doc_tids tid[] DEFAULT NULL
@@ -154,7 +154,7 @@ def register_functions(
                 rerank_score_terms int8,
                 memory_bytes int8
             )
-            AS {}, 'psql_bm25s_unified_payload_query'
+            AS {}, 'ii42_unified_payload_query'
             LANGUAGE C STABLE PARALLEL SAFE
             """
         ).format(sql.Identifier(schema), sql.Literal(str(library)))
@@ -162,7 +162,7 @@ def register_functions(
     conn.execute(
         sql.SQL(
             """
-            CREATE FUNCTION {}.psql_bm25s_unified_payload_query_by_id(
+            CREATE FUNCTION {}.ii42_unified_payload_query_by_id(
                 generation_table regclass,
                 generation_id text,
                 query_filter text DEFAULT NULL,
@@ -188,7 +188,7 @@ def register_functions(
                 rerank_score_terms int8,
                 memory_bytes int8
             )
-            AS {}, 'psql_bm25s_unified_payload_query_by_id'
+            AS {}, 'ii42_unified_payload_query_by_id'
             LANGUAGE C STABLE PARALLEL SAFE
             """
         ).format(sql.Identifier(schema), sql.Literal(str(library)))
@@ -205,7 +205,7 @@ def fetch_direct_rankings(
         sql.SQL(
             """
             SELECT query_id, doc_ord
-            FROM {}.psql_bm25s_unified_payload_query(%s, %s, NULL)
+            FROM {}.ii42_unified_payload_query(%s, %s, NULL)
             ORDER BY query_id, rank
             """
         ).format(sql.Identifier(schema)),
@@ -226,7 +226,7 @@ def fetch_by_id_rankings(
         sql.SQL(
             """
             SELECT query_id, doc_ord
-            FROM {}.psql_bm25s_unified_payload_query_by_id(
+            FROM {}.ii42_unified_payload_query_by_id(
                 %s::regclass,
                 'smoke',
                 %s,
@@ -264,7 +264,7 @@ def assert_tid_mapping(
             )
             SELECT r.rank, r.ctid::text, r.doc_ord, r.candidate_docs
             FROM doc_tids,
-                 {}.psql_bm25s_unified_payload_query(
+                 {}.ii42_unified_payload_query(
                      %s,
                      'query-alpha',
                      doc_tids.tids
@@ -331,7 +331,7 @@ def run_smoke(
         check=True,
     )
 
-    library = args.library or repo_root / 'psql_bm25s.dylib'
+    library = args.library or repo_root / 'ii42.dylib'
     if not library.exists():
         raise SystemExit(f'extension library does not exist: {library}')
     payload = payload_path.read_bytes()

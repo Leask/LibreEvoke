@@ -143,7 +143,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         pgdata,
         port,
         '''
-        CREATE EXTENSION psql_bm25s;
+        CREATE EXTENSION ii42;
         CREATE TABLE docs (
             id int primary key,
             tokens text[] not null
@@ -152,7 +152,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         SELECT gs, ARRAY['health', 'payload', 'doc', gs::text]
         FROM generate_series(1, 2000) gs;
         CREATE INDEX docs_bm25_idx
-            ON docs USING psql_bm25s (tokens)
+            ON docs USING ii42 (tokens)
             WITH (consistency = 'eventual');
         SELECT pg_relation_filepath('docs_bm25_idx'::regclass);
         CHECKPOINT;
@@ -170,7 +170,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        "SELECT public.psql_bm25s_generation_cache_state('docs_bm25_idx');",
+        "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
     ).stdout.strip()
     if 'payload_health=corrupt' not in state:
         raise AssertionError(f'corrupt payload was not detected: {state}')
@@ -183,7 +183,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         port,
         '''
         SELECT count(*)
-        FROM public.psql_bm25s_query_tokens(
+        FROM public.ii42_query_tokens(
             'docs_bm25_idx'::regclass,
             ARRAY['health'],
             10,
@@ -194,7 +194,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
     )
     if query.returncode == 0:
         raise AssertionError('corrupt payload query unexpectedly succeeded')
-    if 'corrupt psql_bm25s index payload' not in query.stderr:
+    if 'corrupt ii42 index payload' not in query.stderr:
         raise AssertionError(
             'corrupt payload did not fail fast with the expected error: '
             f'{query.stderr}'
@@ -204,7 +204,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        "SELECT public.psql_bm25s_index_try_maintain('docs_bm25_idx');",
+        "SELECT public.ii42_index_try_maintain('docs_bm25_idx');",
     ).stdout.strip()
     if 'maintained=true' not in repair:
         raise AssertionError(f'corrupt payload was not rebuilt: {repair}')
@@ -213,7 +213,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        "SELECT public.psql_bm25s_generation_cache_state('docs_bm25_idx');",
+        "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
     ).stdout.strip()
     if 'payload_health=ok' not in repaired_state:
         raise AssertionError(f'repaired payload is still unhealthy: {repaired_state}')
@@ -224,7 +224,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         port,
         '''
         SELECT count(*)
-        FROM public.psql_bm25s_query_tokens(
+        FROM public.ii42_query_tokens(
             'docs_bm25_idx'::regclass,
             ARRAY['health'],
             10,
@@ -239,7 +239,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
 def main() -> None:
     args = parse_args()
     workdir = Path(tempfile.mkdtemp(
-        prefix='psql_bm25s_payload_health_',
+        prefix='ii42_payload_health_',
         dir='/tmp',
     ))
     pgdata = workdir / 'pgdata'

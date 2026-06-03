@@ -100,7 +100,7 @@ def fetch_candidate_rows(
                 r.rerank_score_terms,
                 r.rerank_doc_terms,
                 r.memory_bytes
-            FROM {}.psql_bm25s_sae_candidate_rerank_generation_by_id(
+            FROM {}.ii42_sae_candidate_rerank_generation_by_id(
                 'sae_generations'::regclass,
                 %s::text,
                 %s::int4[],
@@ -304,7 +304,7 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
 
 def run_with_dsn(args: argparse.Namespace, dsn: str) -> dict[str, Any]:
     repo_root = Path(__file__).resolve().parents[1]
-    library = args.library or repo_root / 'psql_bm25s.dylib'
+    library = args.library or repo_root / 'ii42.dylib'
     if not library.exists():
         raise SystemExit(f'extension library does not exist: {library}')
     args.output_dir.mkdir(parents=True, exist_ok=True)

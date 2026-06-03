@@ -465,7 +465,7 @@ vector_candidates AS (
 bm25_hits AS (
     SELECT h.ctid, h.score
     FROM params AS p
-    CROSS JOIN LATERAL psql_bm25s_field_aware_query(
+    CROSS JOIN LATERAL ii42_field_aware_query(
         'commons.data_arxiv__title_abstract__field_aware_bm25_idx'::regclass,
         p.bm25_query,
         p.field_names,

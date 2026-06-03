@@ -124,10 +124,10 @@ def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         conf.write("\nlisten_addresses = ''\n")
         conf.write(f"unix_socket_directories = '{pgdata}'\n")
         conf.write(f'port = {port}\n')
-        conf.write("shared_preload_libraries = 'psql_bm25s'\n")
-        conf.write("psql_bm25s.shared_generation_cache_size = '16MB'\n")
-        conf.write("psql_bm25s.preload_timer_interval_ms = '1h'\n")
-        conf.write("psql_bm25s.maintenance_timer_interval_ms = '1h'\n")
+        conf.write("shared_preload_libraries = 'ii42'\n")
+        conf.write("ii42.shared_generation_cache_size = '16MB'\n")
+        conf.write("ii42.preload_timer_interval_ms = '1h'\n")
+        conf.write("ii42.maintenance_timer_interval_ms = '1h'\n")
 
 
 def start_cluster(args: argparse.Namespace, pgdata: Path) -> None:
@@ -179,7 +179,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         pgdata,
         port,
         '''
-        CREATE EXTENSION psql_bm25s;
+        CREATE EXTENSION ii42;
         CREATE TABLE docs (
             id int primary key,
             tokens text[] not null
@@ -193,7 +193,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         ]
         FROM generate_series(1, 30000) gs;
         CREATE INDEX docs_bm25_idx
-            ON docs USING psql_bm25s (tokens)
+            ON docs USING ii42 (tokens)
             WITH (
                 consistency = 'eventual',
                 auto_rebuild_threshold = 1
@@ -204,7 +204,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        "SELECT public.psql_bm25s_generation_cache_state('docs_bm25_idx');",
+        "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
     )
     payload_bytes = payload_from_state(state)
     standard_estimate = payload_bytes * 6
@@ -253,7 +253,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         pgdata,
         port,
         f'''
-        ALTER SYSTEM SET psql_bm25s.maintenance_rebuild_memory_budget =
+        ALTER SYSTEM SET ii42.maintenance_rebuild_memory_budget =
             '{budget_mb}MB';
         SELECT pg_reload_conf();
         INSERT INTO docs VALUES
@@ -266,7 +266,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         port,
         '''
         SELECT result
-        FROM public.psql_bm25s_index_maintain_due(10)
+        FROM public.ii42_index_maintain_due(10)
         WHERE index_oid = 'docs_bm25_idx'::regclass;
         ''',
     )
@@ -281,7 +281,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         args,
         pgdata,
         port,
-        "SELECT public.psql_bm25s_generation_cache_preload('docs_bm25_idx');",
+        "SELECT public.ii42_generation_cache_preload('docs_bm25_idx');",
     )
     rows = psql(
         args,
@@ -289,7 +289,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         port,
         '''
         SELECT count(*)
-        FROM public.psql_bm25s_query(
+        FROM public.ii42_query(
             'docs_bm25_idx',
             'fresh',
             10,
@@ -306,7 +306,7 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
 def main() -> None:
     args = parse_args()
     tmpdir = Path(tempfile.mkdtemp(
-        prefix='psql-bm25s-compact-builder-',
+        prefix='ii42-compact-builder-',
         dir='/tmp',
     ))
     pgdata = tmpdir / 'pgdata'

@@ -2,10 +2,10 @@
 set -euo pipefail
 
 RUN=${RUN:-/home/huoju/leask/runs/m97-stage-a-validation-v0}
-REPO=${REPO:-/home/huoju/leask/psql_bm25s_sae}
-CORPUS=${CORPUS:-/home/huoju/leask/data/psql_bm25s_sae_m81/large-stage-a-v0-stable}
-DENSE=${DENSE:-/home/huoju/leask/data/psql_bm25s_sae_m81/dense-cache-v0-stable-sharded}
-IMG=${IMG:-leask/psql-bm25s-sae:pytorch26.03-aim}
+REPO=${REPO:-/home/huoju/leask/ii42_sae}
+CORPUS=${CORPUS:-/home/huoju/leask/data/ii42_sae_m81/large-stage-a-v0-stable}
+DENSE=${DENSE:-/home/huoju/leask/data/ii42_sae_m81/dense-cache-v0-stable-sharded}
+IMG=${IMG:-leask/ii42-sae:pytorch26.03-aim}
 RUN_PYTHON_FULLSCAN=${RUN_PYTHON_FULLSCAN:-0}
 M20_MAX_QUERIES=${M20_MAX_QUERIES:-20}
 

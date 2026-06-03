@@ -46,7 +46,7 @@ def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
     cur.execute(
         f'''
         SELECT format(
-            'psql_bm25s_maintenance_state(rebuilds=%s, '
+            'ii42_maintenance_state(rebuilds=%s, '
             'pending_writes=%s, pending_deletes=%s, delta_records=%s, '
             'delta_bytes=%s, stale=%s)',
             rebuilds,
@@ -56,7 +56,7 @@ def maintenance_state(cur: psycopg.Cursor, index_name: str) -> str:
             delta_bytes,
             stale
         )
-        FROM public.psql_bm25s_index_details(%s::regclass)
+        FROM public.ii42_index_details(%s::regclass)
         ''',
         (index_name,),
     )
@@ -70,7 +70,7 @@ def top_hit_id(cur: psycopg.Cursor, index_name: str, table_name: str) -> int:
     cur.execute(
         f'''
         SELECT d.id
-        FROM public.psql_bm25s_query_ids(
+        FROM public.ii42_query_ids(
             %s::regclass,
             ARRAY[0,4]::int4[],
             1,
@@ -94,7 +94,7 @@ def matching_ids(
     cur.execute(
         f'''
         SELECT d.id
-        FROM public.psql_bm25s_query_ids(
+        FROM public.ii42_query_ids(
             %s::regclass,
             %s::int4[],
             8,
@@ -114,7 +114,7 @@ def main() -> None:
     initdb = bindir / 'initdb'
     pg_ctl = bindir / 'pg_ctl'
 
-    tempdir = Path(tempfile.mkdtemp(prefix='psql_bm25s_v2_restart_'))
+    tempdir = Path(tempfile.mkdtemp(prefix='ii42_v2_restart_'))
     data_dir = tempdir / 'data'
     socket_dir = tempdir / 'socket'
     logfile = tempdir / 'postgres.log'
@@ -155,7 +155,7 @@ def main() -> None:
         dsn = f'dbname=postgres user=postgres host={socket_dir} port={port}'
         with psycopg.connect(dsn) as conn:
             with conn.cursor() as cur:
-                cur.execute('CREATE EXTENSION psql_bm25s')
+                cur.execute('CREATE EXTENSION ii42')
                 cur.execute(
                     '''
                     CREATE TABLE docs (
@@ -176,7 +176,7 @@ def main() -> None:
                 cur.execute(
                     '''
                     CREATE INDEX docs_bm25_idx
-                        ON docs USING psql_bm25s (token_ids)
+                        ON docs USING ii42 (token_ids)
                         WITH (
                             method = 'bm25+',
                             idf_method = 'bm25+',
@@ -208,7 +208,7 @@ def main() -> None:
                 cur.execute(
                     '''
                     CREATE INDEX docs_update_bm25_idx
-                        ON docs_update USING psql_bm25s (token_ids)
+                        ON docs_update USING ii42 (token_ids)
                         WITH (
                             method = 'bm25+',
                             idf_method = 'bm25+',
@@ -240,7 +240,7 @@ def main() -> None:
                 cur.execute(
                     '''
                     CREATE INDEX docs_delete_bm25_idx
-                        ON docs_delete USING psql_bm25s (token_ids)
+                        ON docs_delete USING ii42 (token_ids)
                         WITH (
                             method = 'bm25+',
                             idf_method = 'bm25+',

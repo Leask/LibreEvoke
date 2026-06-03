@@ -23,7 +23,7 @@ def main() -> None:
     args = parse_args()
 
     with tempfile.TemporaryDirectory(
-        prefix='psql_bm25s_v2_concurrent_smoke_'
+        prefix='ii42_v2_concurrent_smoke_'
     ) as td:
         tmpdir = Path(td)
         commands = [
