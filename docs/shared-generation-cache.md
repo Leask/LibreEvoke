@@ -1,6 +1,6 @@
 # Shared Generation Cache
 
-`psql_bm25s` can keep large immutable decoded index payloads in a
+`ii42` can keep large immutable decoded index payloads in a
 server-visible generation cache. The goal is to reduce repeated cold-load,
 decode, copy, and memory cost when many PostgreSQL backends query the same
 large BM25 index.
@@ -97,8 +97,8 @@ The strongest path is an optional shared-memory arena initialized by
 Deployment shape:
 
 ```conf
-shared_preload_libraries = 'psql_bm25s'
-psql_bm25s.shared_generation_cache_size = '8GB'
+shared_preload_libraries = 'ii42'
+ii42.shared_generation_cache_size = '8GB'
 ```
 
 In this mode, PostgreSQL reserves the cache arena during server start. Backend
@@ -126,7 +126,7 @@ reloption:
 
 ```sql
 CREATE INDEX docs_bm25_idx
-    ON docs USING psql_bm25s (body)
+    ON docs USING ii42 (body)
     WITH (auto_preload = 10);
 ```
 
@@ -137,12 +137,12 @@ size, then OID, so large hot generations reach the shared arena before smaller
 indexes when services restart. The shared-preload background worker uses the
 same global worker cap as eventual-consistency maintenance, but warmup has its
 own
-`psql_bm25s.preload_timer_interval_ms`. Each warmup cycle drains all currently
+`ii42.preload_timer_interval_ms`. Each warmup cycle drains all currently
 due marked indexes in priority order, so startup does not need a separate
 batch-size setting and can finish residency before rebuild/catch-up work is
 considered. This lets startup drain marked indexes quickly even when
 rebuild/catch-up is throttled by
-`psql_bm25s.maintenance_timer_interval_ms`. Workers skip indexes that are
+`ii42.maintenance_timer_interval_ms`. Workers skip indexes that are
 already resident, currently loading, locked, physically corrupt, or too large
 for the remaining arena. A stale but physically readable generation is still
 preloaded first; the next maintenance cycle can then rebuild and publish a
@@ -170,7 +170,7 @@ share-capable index still uses shared publication. The difference is that
 before it is queried.
 
 Automatic maintenance also obeys
-`psql_bm25s.maintenance_rebuild_memory_budget`. The worker chooses rebuild
+`ii42.maintenance_rebuild_memory_budget`. The worker chooses rebuild
 builders conservatively because the shared-preload arena is usually protecting
 foreground query latency:
 
@@ -191,18 +191,18 @@ operator can raise the budget or schedule a controlled rebuild window.
 Typical large-index configuration:
 
 ```conf
-shared_preload_libraries = 'psql_bm25s'
-psql_bm25s.shared_generation_cache_size = '64GB'
-psql_bm25s.maintenance_worker_limit = 1
-psql_bm25s.preload_timer_interval_ms = 1000
-psql_bm25s.maintenance_timer_interval_ms = 60000
-psql_bm25s.maintenance_rebuild_memory_budget = '32768MB'
+shared_preload_libraries = 'ii42'
+ii42.shared_generation_cache_size = '64GB'
+ii42.maintenance_worker_limit = 1
+ii42.preload_timer_interval_ms = 1000
+ii42.maintenance_timer_interval_ms = 60000
+ii42.maintenance_rebuild_memory_budget = '32768MB'
 ```
 
 Verify runtime state with:
 
 ```sql
-SELECT psql_bm25s_generation_cache_state('docs_bm25_idx'::regclass);
+SELECT ii42_generation_cache_state('docs_bm25_idx'::regclass);
 ```
 
 The state includes `shared_preload_resident`, `rebuild_builder`,
@@ -272,15 +272,15 @@ The key includes:
 - document count;
 - pending delta counters.
 
-`REINDEX`, `psql_bm25s_index_refresh(...)`,
-`psql_bm25s_index_maintain(...)`, and staged eventual maintenance all produce
+`REINDEX`, `ii42_index_refresh(...)`,
+`ii42_index_maintain(...)`, and staged eventual maintenance all produce
 a new observable generation key.
 
 ## Operational APIs
 
 Current diagnostics:
 
-- `psql_bm25s_generation_cache_state(index regclass)` reports observable
+- `ii42_generation_cache_state(index regclass)` reports observable
   generation key details, DSM share eligibility, whether sharing is currently
   required, descriptor validity, mapped DSM size, shared-preload
   configuration, shared-preload availability, resident entry counts, whether
@@ -290,17 +290,17 @@ Current diagnostics:
   health fields such as `payload_health`, `payload_health_reason`, and
   `rebuild_required`.
 - In `pg_stat_activity`, preload work reports `application_name =
-  'psql_bm25s preload'` and real rebuild catch-up reports
-  `application_name = 'psql_bm25s maintenance'`. The supervisor and
-  maintenance-capable launch slot use `psql_bm25s background`; that label means
+  'ii42 preload'` and real rebuild catch-up reports
+  `application_name = 'ii42 maintenance'`. The supervisor and
+  maintenance-capable launch slot use `ii42 background`; that label means
   the worker may run both phases, not that query readiness waits for rebuild.
-- `psql_bm25s_generation_cache_clear()` clears backend-local state and
+- `ii42_generation_cache_clear()` clears backend-local state and
   best-effort volatile shared-generation descriptors, failure markers,
   interrupted temp descriptors, old lock files, and shared-preload registry
   entries. Main shared-memory blocks that no backend still references become
   immediately reusable; blocks with live backend-local views are marked
   obsolete and reclaimed when those backends release them.
-- `psql_bm25s_generation_cache_preload(index regclass)` warms the best
+- `ii42_generation_cache_preload(index regclass)` warms the best
   available cache tier for one index. In a configured shared-preload
   deployment, it can populate the main shared-memory arena before application
   traffic reaches the connection pool.
@@ -311,8 +311,8 @@ obsolete generations reclaimable after a publish without waiting for
 application connections to be closed.
 
 Workspace retention is intentionally controlled separately from immutable
-generation sharing. `psql_bm25s.workspace_cache_bytes` defaults to `32MB` per
-backend and `psql_bm25s.workspace_idle_timeout` defaults to `60s`; see
+generation sharing. `ii42.workspace_cache_bytes` defaults to `32MB` per
+backend and `ii42.workspace_idle_timeout` defaults to `60s`; see
 [Connection Memory and Index Prewarming](connection-memory.md) for sizing
 guidance.
 
@@ -363,7 +363,7 @@ python3 scripts/test_shared_preload_generation_cache.py \
     --bindir /opt/homebrew/opt/postgresql@18/bin
 ```
 
-The smoke starts a temporary PostgreSQL cluster with `psql_bm25s` in
+The smoke starts a temporary PostgreSQL cluster with `ii42` in
 `shared_preload_libraries`, configures a bounded main shared-memory arena,
 builds a small BM25 index, prewarms it, runs queries from independent `psql`
 backends, and asserts that the shared-preload arena has one ready resident

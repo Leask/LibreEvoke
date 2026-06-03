@@ -1,6 +1,6 @@
 # Multi-Column Fusion Indexes
 
-This page describes the current multicolumn `psql_bm25s` index feature.
+This page describes the current multicolumn `ii42` index feature.
 
 The goal is to support one BM25 index over several homogeneous
 text-like columns without turning the feature into a hidden tax on the
@@ -8,7 +8,7 @@ existing single-column hot path.
 
 ## What This Feature Is
 
-A multicolumn fusion index lets one `psql_bm25s` index treat multiple
+A multicolumn fusion index lets one `ii42` index treat multiple
 `text[]`, `varchar[]`, `text`, or `varchar` columns as one BM25
 document.
 
@@ -22,7 +22,7 @@ CREATE TABLE docs (
 );
 
 CREATE INDEX docs_fused_bm25_idx
-    ON docs USING psql_bm25s (title_tokens, body_tokens);
+    ON docs USING ii42 (title_tokens, body_tokens);
 ```
 
 In the current implementation:
@@ -66,7 +66,7 @@ index can preserve field identity inside one BM25 payload:
 
 ```sql
 CREATE INDEX docs_field_bm25_idx
-    ON docs USING psql_bm25s (title_tokens, body_tokens)
+    ON docs USING ii42 (title_tokens, body_tokens)
     WITH (field_aware = true);
 ```
 
@@ -75,7 +75,7 @@ query-time field weights:
 
 ```sql
 SELECT d.id, h.score
-FROM psql_bm25s_field_aware_query_tokens(
+FROM ii42_field_aware_query_tokens(
     'docs_field_bm25_idx'::regclass,
     ARRAY['bird'],
     ARRAY['title_tokens', 'body_tokens'],
@@ -86,7 +86,7 @@ JOIN docs AS d ON d.ctid = h.ctid
 ORDER BY h.score DESC, d.id;
 ```
 
-For scalar text columns, `psql_bm25s_field_aware_query(...)`
+For scalar text columns, `ii42_field_aware_query(...)`
 tokenizes the query text with the index text options before the
 field-aware search.
 
@@ -104,15 +104,15 @@ normalization still applies.
 
 Recommended APIs for multicolumn fusion indexes:
 
-- `psql_bm25s_query_tokens(...)`
-- `psql_bm25s_query(...)`
+- `ii42_query_tokens(...)`
+- `ii42_query(...)`
 - prepared-query helpers built on the same regclass retrieval path
 
 Example token query:
 
 ```sql
 SELECT d.id, h.score
-FROM psql_bm25s_query_tokens(
+FROM ii42_query_tokens(
     'docs_fused_bm25_idx'::regclass,
     ARRAY['cat', 'bird'],
     10,
@@ -126,7 +126,7 @@ Example raw query:
 
 ```sql
 SELECT d.id, h.score
-FROM psql_bm25s_query(
+FROM ii42_query(
     'docs_fused_bm25_idx'::regclass,
     'cat AND bird',
     10,
@@ -161,8 +161,8 @@ So the practical rule is:
 - on `field_aware = true` multicolumn indexes, generic direct APIs
   search all fields with equal weight for token and simple raw term
   queries
-- use `psql_bm25s_field_aware_query_tokens(...)` or
-  `psql_bm25s_field_aware_query(...)` when a `field_aware = true`
+- use `ii42_field_aware_query_tokens(...)` or
+  `ii42_field_aware_query(...)` when a `field_aware = true`
   query needs custom field weights or a field subset
 
 ## Build And Refresh Semantics
@@ -229,9 +229,9 @@ Do not use the default fused-document multicolumn index when:
 For the exact reference model, keep separate single-column indexes and
 use:
 
-- `psql_bm25s_fusion_query_weighted(...)`
-- `psql_bm25s_fusion_query_fields(...)`
-- `psql_bm25s_fusion_query(...)`
+- `ii42_fusion_query_weighted(...)`
+- `ii42_fusion_query_fields(...)`
+- `ii42_fusion_query(...)`
 
 If one index object is more important than BM25F-style field
 normalization, use `field_aware = true` and the field-aware

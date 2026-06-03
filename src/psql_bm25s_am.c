@@ -285,6 +285,10 @@ typedef struct psql_bm25s_am_options
     bool text_fold_diacritics;
     bool field_aware;
     int text_stopwords;
+    int a150_model;
+    int a150_model_path;
+    int a150_generation_table;
+    int a150_generation_id;
 } psql_bm25s_am_options;
 
 typedef struct psql_bm25s_am_bgworker_args
@@ -1199,6 +1203,26 @@ static const relopt_parse_elt psql_bm25s_relopt_elems[] = {
         "text_stopwords",
         RELOPT_TYPE_STRING,
         offsetof(psql_bm25s_am_options, text_stopwords)
+    },
+    {
+        "a150_model",
+        RELOPT_TYPE_STRING,
+        offsetof(psql_bm25s_am_options, a150_model)
+    },
+    {
+        "a150_model_path",
+        RELOPT_TYPE_STRING,
+        offsetof(psql_bm25s_am_options, a150_model_path)
+    },
+    {
+        "a150_generation_table",
+        RELOPT_TYPE_STRING,
+        offsetof(psql_bm25s_am_options, a150_generation_table)
+    },
+    {
+        "a150_generation_id",
+        RELOPT_TYPE_STRING,
+        offsetof(psql_bm25s_am_options, a150_generation_id)
     }
 };
 
@@ -5366,7 +5390,7 @@ psql_bm25s_am_flush_pending_maintenance_activity(void)
         {
             if (indexRelation->rd_rel->relkind == RELKIND_INDEX &&
                 indexRelation->rd_rel->relam ==
-                    get_am_oid("psql_bm25s", false))
+                    get_am_oid("ii42", false))
             {
                 psql_bm25s_am_note_maintenance_activity(
                     indexRelation,
@@ -5929,26 +5953,26 @@ psql_bm25s_am_launch_background_maintenance(
         snprintf(
             worker.bgw_name,
             BGW_MAXLEN,
-            "psql_bm25s background %u",
+            "ii42 background %u",
             db_oid
         );
-        snprintf(worker.bgw_type, BGW_MAXLEN, "psql_bm25s background");
+        snprintf(worker.bgw_type, BGW_MAXLEN, "ii42 background");
     }
     else
     {
         snprintf(
             worker.bgw_name,
             BGW_MAXLEN,
-            "psql_bm25s preload %u",
+            "ii42 preload %u",
             db_oid
         );
-        snprintf(worker.bgw_type, BGW_MAXLEN, "psql_bm25s preload");
+        snprintf(worker.bgw_type, BGW_MAXLEN, "ii42 preload");
     }
     worker.bgw_flags =
         BGWORKER_SHMEM_ACCESS | BGWORKER_BACKEND_DATABASE_CONNECTION;
     worker.bgw_start_time = BgWorkerStart_ConsistentState;
     worker.bgw_restart_time = BGW_NEVER_RESTART;
-    snprintf(worker.bgw_library_name, MAXPGPATH, "psql_bm25s");
+    snprintf(worker.bgw_library_name, MAXPGPATH, "ii42");
     snprintf(
         worker.bgw_function_name,
         BGW_MAXLEN,
@@ -5961,7 +5985,7 @@ psql_bm25s_am_launch_background_maintenance(
     {
         ereport(
             DEBUG1,
-            (errmsg("psql_bm25s could not launch maintenance worker"))
+            (errmsg("ii42 could not launch maintenance worker"))
         );
         return false;
     }
@@ -6334,6 +6358,38 @@ psql_bm25s_init_reloptions(void)
         NULL,
         AccessExclusiveLock
     );
+    add_string_reloption(
+        psql_bm25s_relopt_kind,
+        "a150_model",
+        "A150 registered model id attached to this index",
+        NULL,
+        NULL,
+        AccessExclusiveLock
+    );
+    add_string_reloption(
+        psql_bm25s_relopt_kind,
+        "a150_model_path",
+        "A150 server-local model checkout path attached to this index",
+        NULL,
+        NULL,
+        AccessExclusiveLock
+    );
+    add_string_reloption(
+        psql_bm25s_relopt_kind,
+        "a150_generation_table",
+        "A150 resident generation table used by this index",
+        NULL,
+        NULL,
+        AccessExclusiveLock
+    );
+    add_string_reloption(
+        psql_bm25s_relopt_kind,
+        "a150_generation_id",
+        "A150 resident generation id used by this index",
+        NULL,
+        NULL,
+        AccessExclusiveLock
+    );
 
     psql_bm25s_relopts_initialized = true;
 }
@@ -6582,7 +6638,7 @@ psql_bm25s_am_init_gucs(void)
     if (!psql_bm25s_am_workspace_gucs_initialized)
     {
         DefineCustomIntVariable(
-            "psql_bm25s.workspace_cache_bytes",
+            "ii42.workspace_cache_bytes",
             "Sets the retained per-backend query workspace budget.",
             "Mutable score/candidate workspaces larger than this budget are "
             "released after a query finishes. Set to 0 to release all query "
@@ -6599,10 +6655,10 @@ psql_bm25s_am_init_gucs(void)
             NULL
         );
         DefineCustomIntVariable(
-            "psql_bm25s.workspace_idle_timeout",
+            "ii42.workspace_idle_timeout",
             "Sets the idle timeout for retained per-backend query workspace.",
             "Retained mutable query workspace is released lazily when the "
-            "backend next touches a psql_bm25s index after this timeout. "
+            "backend next touches an ii42 index after this timeout. "
             "Set to -1 to disable idle-time workspace release.",
             &psql_bm25s_workspace_idle_timeout_ms,
             PSQL_BM25S_AM_DEFAULT_WORKSPACE_IDLE_TIMEOUT_MS,
@@ -6620,8 +6676,8 @@ psql_bm25s_am_init_gucs(void)
     if (!psql_bm25s_am_maintenance_gucs_initialized)
     {
         DefineCustomIntVariable(
-            "psql_bm25s.maintenance_worker_limit",
-            "Sets the psql_bm25s background maintenance worker limit.",
+            "ii42.maintenance_worker_limit",
+            "Sets the ii42 background maintenance worker limit.",
             "Background maintenance treats this as its own upper bound and "
             "then clamps it to PostgreSQL max_worker_processes. Each worker "
             "maintains at most one due index and exits.",
@@ -6636,8 +6692,8 @@ psql_bm25s_am_init_gucs(void)
             NULL
         );
         DefineCustomIntVariable(
-            "psql_bm25s.maintenance_timer_interval_ms",
-            "Sets the psql_bm25s background maintenance wakeup interval.",
+            "ii42.maintenance_timer_interval_ms",
+            "Sets the ii42 background maintenance wakeup interval.",
             "The shared-preload supervisor uses this only for rebuild/catch-up "
             "cycles. Deployments without shared_preload_libraries use the "
             "same value as the lightweight touch cooldown before launching a "
@@ -6654,8 +6710,8 @@ psql_bm25s_am_init_gucs(void)
             NULL
         );
         DefineCustomIntVariable(
-            "psql_bm25s.preload_timer_interval_ms",
-            "Sets the psql_bm25s shared-preload warmup interval.",
+            "ii42.preload_timer_interval_ms",
+            "Sets the ii42 shared-preload warmup interval.",
             "This timer is independent from maintenance throttling so startup "
             "warmup can finish quickly even when rebuild catch-up is delayed. "
             "Values below one second are clamped to one second.",
@@ -6670,7 +6726,7 @@ psql_bm25s_am_init_gucs(void)
             NULL
         );
         DefineCustomIntVariable(
-            "psql_bm25s.maintenance_rebuild_memory_budget",
+            "ii42.maintenance_rebuild_memory_budget",
             "Sets the automatic rebuild memory admission budget.",
             "Background online maintenance estimates the current in-memory "
             "builder peak before starting. If the estimate exceeds this budget "
@@ -6696,9 +6752,9 @@ psql_bm25s_am_init_gucs(void)
     }
 
     DefineCustomIntVariable(
-        "psql_bm25s.shared_generation_cache_size",
+        "ii42.shared_generation_cache_size",
         "Sets the optional shared-preload generation cache size.",
-        "When psql_bm25s is loaded through shared_preload_libraries, this "
+        "When ii42 is loaded through shared_preload_libraries, this "
         "reserves a main shared-memory arena for immutable BM25 generations. "
         "A value of 0 disables the shared-preload arena and keeps the "
         "zero-configuration DSM path plus the small-index backend-local path.",
@@ -6730,13 +6786,13 @@ _PG_init(void)
         shmem_startup_hook = psql_bm25s_am_shmem_startup;
 
         memset(&worker, 0, sizeof(worker));
-        snprintf(worker.bgw_name, BGW_MAXLEN, "psql_bm25s background supervisor");
-        snprintf(worker.bgw_type, BGW_MAXLEN, "psql_bm25s background supervisor");
+        snprintf(worker.bgw_name, BGW_MAXLEN, "ii42 background supervisor");
+        snprintf(worker.bgw_type, BGW_MAXLEN, "ii42 background supervisor");
         worker.bgw_flags =
             BGWORKER_SHMEM_ACCESS | BGWORKER_BACKEND_DATABASE_CONNECTION;
         worker.bgw_start_time = BgWorkerStart_ConsistentState;
         worker.bgw_restart_time = 60;
-        snprintf(worker.bgw_library_name, MAXPGPATH, "psql_bm25s");
+        snprintf(worker.bgw_library_name, MAXPGPATH, "ii42");
         snprintf(
             worker.bgw_function_name,
             BGW_MAXLEN,
@@ -8987,7 +9043,7 @@ psql_bm25s_am_rebuild_index_oid(Oid index_oid)
         index_close(indexRelation, AccessExclusiveLock);
         return;
     }
-    if (indexRelation->rd_rel->relam != get_am_oid("psql_bm25s", false))
+    if (indexRelation->rd_rel->relam != get_am_oid("ii42", false))
     {
         index_close(indexRelation, AccessExclusiveLock);
         return;
@@ -10128,7 +10184,7 @@ psql_bm25s_am_should_defer_foreground_refresh_oid(Oid index_oid)
 
     indexRelation = index_open(index_oid, AccessShareLock);
     if (indexRelation->rd_rel->relkind != RELKIND_INDEX ||
-        indexRelation->rd_rel->relam != get_am_oid("psql_bm25s", false))
+        indexRelation->rd_rel->relam != get_am_oid("ii42", false))
     {
         index_close(indexRelation, AccessShareLock);
         return false;
@@ -10163,7 +10219,7 @@ psql_bm25s_am_should_flush_scheduled_oid(Oid index_oid)
 
     indexRelation = index_open(index_oid, AccessShareLock);
     if (indexRelation->rd_rel->relkind != RELKIND_INDEX ||
-        indexRelation->rd_rel->relam != get_am_oid("psql_bm25s", false))
+        indexRelation->rd_rel->relam != get_am_oid("ii42", false))
     {
         index_close(indexRelation, AccessShareLock);
         return false;
@@ -12621,11 +12677,11 @@ psql_bm25s_am_require_index_relation(Relation indexRelation)
 {
     Oid am_oid;
 
-    am_oid = get_am_oid("psql_bm25s", false);
+    am_oid = get_am_oid("ii42", false);
     if (indexRelation->rd_rel->relkind != RELKIND_INDEX ||
         indexRelation->rd_rel->relam != am_oid)
     {
-        ereport(ERROR, (errmsg("relation is not a psql_bm25s index")));
+        ereport(ERROR, (errmsg("relation is not an ii42 index")));
     }
 }
 
@@ -24932,7 +24988,7 @@ psql_bm25s_am_get_background_due_candidate(
     {
         return false;
     }
-    am_oid = get_am_oid("psql_bm25s", true);
+    am_oid = get_am_oid("ii42", true);
     if (!OidIsValid(am_oid))
     {
         return false;
@@ -25156,7 +25212,7 @@ psql_bm25s_am_auto_preload_due_indexes(void)
             "    LIMIT 1 "
             ") preload "
             "WHERE c.relkind = 'i' "
-            "AND am.amname = 'psql_bm25s' "
+            "AND am.amname = 'ii42' "
             "AND i.indisvalid "
             "AND i.indisready "
             "AND preload.priority > 0 "
@@ -25267,7 +25323,7 @@ psql_bm25s_am_maintenance_worker_due_indexes(void)
         "JOIN pg_catalog.pg_am am ON am.oid = c.relam "
         "JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid "
         "WHERE c.relkind = 'i' "
-        "AND am.amname = 'psql_bm25s' "
+        "AND am.amname = 'ii42' "
         "AND i.indisvalid "
         "AND i.indisready "
         "AND pg_catalog.pg_has_role(c.relowner, 'USAGE') "
@@ -25411,18 +25467,18 @@ psql_bm25s_am_report_background_worker_phase(
     switch (phase)
     {
         case PSQL_BM25S_AM_WORKER_PHASE_PRELOAD:
-            appname = "psql_bm25s preload";
+            appname = "ii42 preload";
             activity = "auto-preload";
             state = STATE_RUNNING;
             break;
         case PSQL_BM25S_AM_WORKER_PHASE_INDEX_MAINTENANCE:
-            appname = "psql_bm25s maintenance";
+            appname = "ii42 maintenance";
             activity = "index maintenance";
             state = STATE_RUNNING;
             break;
         case PSQL_BM25S_AM_WORKER_PHASE_IDLE:
         default:
-            appname = "psql_bm25s background";
+            appname = "ii42 background";
             activity = "idle";
             state = STATE_IDLE;
             break;
@@ -25734,7 +25790,7 @@ psql_bm25s_maintenance_supervisor_main(Datum main_arg)
         BOOTSTRAP_SUPERUSERID,
         BGWORKER_BYPASS_ALLOWCONN | BGWORKER_BYPASS_ROLELOGINCHECK
     );
-    pgstat_report_appname("psql_bm25s background supervisor");
+    pgstat_report_appname("ii42 background supervisor");
     pgstat_report_activity(STATE_IDLE, "idle");
 
     for (;;)

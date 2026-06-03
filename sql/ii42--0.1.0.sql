@@ -1,0 +1,2877 @@
+CREATE TYPE ii42_index;
+
+CREATE FUNCTION ii42_handler(internal)
+RETURNS index_am_handler
+AS 'MODULE_PATHNAME', 'psql_bm25s_handler'
+LANGUAGE C;
+
+CREATE FUNCTION ii42_in(cstring)
+RETURNS ii42_index
+AS 'MODULE_PATHNAME', 'psql_bm25s_in'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_out(ii42_index)
+RETURNS cstring
+AS 'MODULE_PATHNAME', 'psql_bm25s_out'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_recv(internal)
+RETURNS ii42_index
+AS 'MODULE_PATHNAME', 'psql_bm25s_recv'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_send(ii42_index)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'psql_bm25s_send'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE TYPE ii42_index (
+    INPUT = ii42_in,
+    OUTPUT = ii42_out,
+    RECEIVE = ii42_recv,
+    SEND = ii42_send,
+    INTERNALLENGTH = variable,
+    STORAGE = extended,
+    ALIGNMENT = int4
+);
+
+CREATE TYPE ii42_result_hit AS (
+    ctid tid,
+    doc_id int4,
+    score real
+);
+
+CREATE TYPE ii42_result_prepared_query AS (
+    index_name regclass,
+    query_text text,
+    lowercase boolean,
+    stopwords text[],
+    stem_english boolean,
+    fold_diacritics boolean
+);
+
+CREATE TYPE ii42_result_ranked_query AS (
+    prepared_query ii42_result_prepared_query,
+    order_tokens text[],
+    k int4,
+    weight_mask real[]
+);
+
+CREATE TYPE ii42_result_fusion_weighted_query AS (
+    prepared_query ii42_result_prepared_query,
+    weight real
+);
+
+CREATE TYPE ii42_result_fusion_field_query AS (
+    field_name text,
+    weighted_query ii42_result_fusion_weighted_query
+);
+
+CREATE TYPE ii42_result_hybrid_candidate AS (
+    source_name text,
+    ctid tid,
+    raw_value real,
+    source_rank int4,
+    weight real,
+    normalizer text,
+    direction text
+);
+
+CREATE TYPE ii42_result_hybrid_hit AS (
+    ctid tid,
+    score real,
+    source_count int4,
+    source_names text[],
+    raw_values real[],
+    normalized_scores real[],
+    weighted_scores real[],
+    ranks int4[]
+);
+
+CREATE ACCESS METHOD ii42 TYPE INDEX HANDLER ii42_handler;
+
+COMMENT ON ACCESS METHOD ii42 IS
+'BM25S index access method backed by a serialized eager sparse index';
+
+CREATE FUNCTION ii42_index_details(index_name regclass)
+RETURNS TABLE(
+    index_name regclass,
+    source_type text,
+    docs int8,
+    index_bytes int8,
+    pages int8,
+    stale bool,
+    consistency text,
+    rebuilds int8,
+    pending_writes int8,
+    pending_deletes int8,
+    delta_records int8,
+    delta_bytes int8,
+    auto_rebuild_threshold int4,
+    auto_rebuild_delta_bytes int4,
+    auto_rebuild_churn_ratio float8,
+    query_overlay_max_records int4,
+    query_overlay_max_bytes int4
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_index_details'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_generation_cache_clear()
+RETURNS int4
+AS 'MODULE_PATHNAME', 'psql_bm25s_generation_cache_clear'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION ii42_generation_cache_state(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_generation_cache_state'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_generation_cache_preload(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_generation_cache_preload'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION ii42_index_policy_recommend(
+    index_name regclass,
+    profile text DEFAULT 'balanced'
+)
+RETURNS TABLE(
+    index_name regclass,
+    profile text,
+    confidence text,
+    recommended_options text,
+    recommended_consistency text,
+    recommended_auto_rebuild_threshold int4,
+    recommended_auto_rebuild_delta_bytes int4,
+    recommended_auto_rebuild_churn_ratio float8,
+    matches_current bool,
+    refresh_now bool,
+    docs int8,
+    pending_total int8,
+    reason text
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_index_policy_recommend'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_fast_path_advice(index_name regclass)
+RETURNS jsonb
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    WITH idx AS (
+        SELECT
+            am.amname AS access_method,
+            i.indnatts AS indnatts,
+            a.atttypid::regtype::text AS doc_type,
+            EXISTS (
+                SELECT 1
+                FROM unnest(coalesce(idx.reloptions, ARRAY[]::text[])) AS opt
+                WHERE opt = 'field_aware=true'
+            ) AS field_aware
+        FROM pg_class idx
+        JOIN pg_index i
+            ON i.indexrelid = idx.oid
+        JOIN pg_am am
+            ON am.oid = idx.relam
+        LEFT JOIN pg_attribute a
+            ON a.attrelid = idx.oid
+           AND a.attnum = 1
+           AND NOT a.attisdropped
+        WHERE idx.oid = $1
+    )
+    SELECT CASE
+        WHEN access_method <> 'ii42' THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', false,
+                'supports_prepared_match', false,
+                'supports_ordering', false,
+                'supports_filtered_ranked', false,
+                'canonical_api', NULL,
+                'recommended_filter', NULL,
+                'recommended_order', NULL,
+                'notes', to_jsonb(ARRAY[
+                    'Index does not use the ii42 access method.'
+                ]::text[])
+            )
+        WHEN indnatts > 1
+            AND field_aware
+            AND doc_type IN (
+                'text[]',
+                'character varying[]',
+                'varchar[]',
+                'text',
+                'character varying',
+                'varchar'
+            ) THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', false,
+                'supports_prepared_match', false,
+                'supports_ordering', false,
+                'supports_filtered_ranked', false,
+                'canonical_api',
+                    'ii42_field_aware_query_tokens(index_name, query_tokens, field_names, weights, ...)',
+                'recommended_filter', NULL,
+                'recommended_order', NULL,
+                'notes', to_jsonb(ARRAY[
+                    'Field-aware indexes use field-scoped internal tokens.',
+                    'Generic token and simple raw-query APIs search all fields with equal weight.',
+                    'Use ii42_field_aware_query_tokens(...) or ii42_field_aware_query(...) for custom field weights.'
+                ]::text[])
+            )
+        WHEN indnatts > 1
+            AND doc_type IN ('text[]', 'character varying[]', 'varchar[]') THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', false,
+                'supports_prepared_match', false,
+                'supports_ordering', false,
+                'supports_filtered_ranked', false,
+                'canonical_api',
+                    'ii42_query_tokens(index_name, query_tokens, ...)',
+                'recommended_filter', NULL,
+                'recommended_order', NULL,
+                'notes', to_jsonb(ARRAY[
+                    'Multicolumn fusion indexes use direct regclass retrieval APIs.',
+                    '@@, @@@, and <=> are not exposed for multicolumn fusion indexes.',
+                    'Use ii42_query_tokens(...) or ii42_query(...) for fused retrieval.'
+                ]::text[])
+            )
+        WHEN indnatts > 1
+            AND doc_type IN ('text', 'character varying', 'varchar') THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', false,
+                'supports_prepared_match', false,
+                'supports_ordering', false,
+                'supports_filtered_ranked', false,
+                'canonical_api',
+                    'ii42_query(index_name, query_text, ...)',
+                'recommended_filter', NULL,
+                'recommended_order', NULL,
+                'notes', to_jsonb(ARRAY[
+                    'Scalar multicolumn fusion indexes use direct regclass retrieval APIs.',
+                    '@@, @@@, and <=> are not exposed for multicolumn fusion indexes.',
+                    'Each indexed scalar column is tokenized with the index text options before fusion.'
+                ]::text[])
+            )
+        WHEN doc_type IN ('text[]', 'character varying[]', 'varchar[]') THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', true,
+                'supports_prepared_match', true,
+                'supports_ordering', true,
+                'supports_filtered_ranked', true,
+                'canonical_api',
+                    'ii42_query(index_name, query_text, ...)',
+                'recommended_filter',
+                    'tokens @@@ ii42_prepared_query(index_name, query_text, ...)',
+                'recommended_order',
+                    'ORDER BY tokens <=> ii42_order_tokens(index_name, query_text, ...) ASC LIMIT k',
+                'notes', to_jsonb(ARRAY[
+                    '@@ is a boolean text predicate.',
+                    '@@@ is the structured prepared-query predicate.',
+                    '<=> aligns to BM25 ordering only when PostgreSQL uses a real ii42 index scan.',
+                    'For filtered ranked SQL, prefer @@@ plus ii42_order_tokens(index_name, query_text, ...).'
+                ]::text[])
+            )
+        WHEN doc_type IN ('text', 'character varying', 'varchar') THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', true,
+                'supports_prepared_match', true,
+                'supports_ordering', true,
+                'supports_filtered_ranked', true,
+                'canonical_api',
+                    'ii42_query(index_name, query_text, ...)',
+                'recommended_filter',
+                    'column @@@ ii42_prepared_query(index_name, query_text, ...)',
+                'recommended_order',
+                    'ORDER BY column <=> ii42_order_tokens(index_name, query_text, ...) ASC LIMIT k',
+                'notes', to_jsonb(ARRAY[
+                    '@@ is available for plain-text filtering on scalar text and varchar indexes.',
+                    '@@@ is the structured prepared-query predicate and is preferred when text options matter.',
+                    '<=> aligns to BM25 ordering only when PostgreSQL uses a real ii42 index scan.',
+                    'Outside a real index scan, scalar text and varchar operators use explicit query options, not hidden index reloptions.',
+                    'ii42_prepared_query(index_name, ...) resolves omitted scalar text options from the named index reloptions.',
+                    'When text options matter outside index scans, prefer ii42_match_query(...), ii42_score_query(...), or explicit ii42_prepared_query(...) and ii42_order_tokens(...).',
+                    'Phrase and verified retrieval retokenize heap values with the index text options.'
+                ]::text[])
+            )
+        WHEN doc_type IN ('integer[]', 'int4[]') THEN
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', false,
+                'supports_prepared_match', false,
+                'supports_ordering', true,
+                'supports_filtered_ranked', false,
+                'canonical_api',
+                    'ii42_query_ids(index_name, query_ids, ...)',
+                'recommended_filter', NULL,
+                'recommended_order',
+                    'ORDER BY token_ids <=> query_ids ASC LIMIT k',
+                'notes', to_jsonb(ARRAY[
+                    'int4[] indexes only expose ordered retrieval through <=>.',
+                    'No @@ or @@@ predicate operators are defined for int4[] indexes.',
+                    'Use ii42_query_ids(...) for the clearest exact BM25 contract.'
+                ]::text[])
+            )
+        ELSE
+            jsonb_build_object(
+                'index_name', $1::text,
+                'access_method', access_method,
+                'doc_type', doc_type,
+                'supports_plain_match', false,
+                'supports_prepared_match', false,
+                'supports_ordering', false,
+                'supports_filtered_ranked', false,
+                'canonical_api', NULL,
+                'recommended_filter', NULL,
+                'recommended_order', NULL,
+                'notes', to_jsonb(ARRAY[
+                    'Unrecognized ii42 index key type.'
+                ]::text[])
+            )
+    END
+    FROM idx
+$$;
+
+CREATE FUNCTION ii42_fast_path_plan(
+    index_name regclass,
+    explain_plan jsonb
+)
+RETURNS jsonb
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    WITH RECURSIVE target AS (
+        SELECT relname
+        FROM pg_class
+        WHERE oid = $1
+    ),
+    root(plan_node) AS (
+        SELECT CASE
+            WHEN jsonb_typeof($2) = 'array' THEN ($2->0)->'Plan'
+            WHEN $2 ? 'Plan' THEN $2->'Plan'
+            ELSE $2
+        END
+    ),
+    nodes(plan_node) AS (
+        SELECT plan_node
+        FROM root
+        WHERE plan_node IS NOT NULL
+        UNION ALL
+        SELECT child
+        FROM nodes n
+        CROSS JOIN LATERAL jsonb_array_elements(
+            COALESCE(n.plan_node->'Plans', '[]'::jsonb)
+        ) child
+    ),
+    annotated AS (
+        SELECT
+            plan_node->>'Node Type' AS node_type,
+            plan_node->>'Index Name' AS index_name,
+            plan_node->>'Index Cond' AS index_cond,
+            plan_node->>'Recheck Cond' AS recheck_cond,
+            plan_node->>'Filter' AS filter_cond,
+            plan_node->>'Order By' AS order_by_expr,
+            plan_node->>'Sort Key' AS sort_key_expr
+        FROM nodes
+    )
+    SELECT jsonb_build_object(
+        'index_name', $1::text,
+        'matched_index_nodes',
+        COUNT(*) FILTER (
+            WHERE annotated.index_name = target.relname
+        ),
+        'used_ii42_index',
+        COALESCE(
+            BOOL_OR(annotated.index_name = target.relname),
+            false
+        ),
+        'used_index_scan',
+        COALESCE(
+            BOOL_OR(
+                annotated.index_name = target.relname
+                AND annotated.node_type = 'Index Scan'
+            ),
+            false
+        ),
+        'used_bitmap_index_scan',
+        COALESCE(
+            BOOL_OR(
+                annotated.index_name = target.relname
+                AND annotated.node_type = 'Bitmap Index Scan'
+            ),
+            false
+        ),
+        'used_ordered_index_scan',
+        COALESCE(
+            BOOL_OR(
+                annotated.index_name = target.relname
+                AND annotated.node_type = 'Index Scan'
+                AND POSITION('<=>' IN
+                    COALESCE(annotated.order_by_expr, '')
+                ) > 0
+            ),
+            false
+        ),
+        'uses_plain_match',
+        COALESCE(
+            BOOL_OR(
+                annotated.index_name = target.relname
+                AND POSITION('@@@' IN
+                    CONCAT_WS(
+                        ' ',
+                        COALESCE(annotated.index_cond, ''),
+                        COALESCE(annotated.recheck_cond, ''),
+                        COALESCE(annotated.filter_cond, '')
+                    )
+                ) = 0
+                AND POSITION('@@' IN
+                    CONCAT_WS(
+                        ' ',
+                        COALESCE(annotated.index_cond, ''),
+                        COALESCE(annotated.recheck_cond, ''),
+                        COALESCE(annotated.filter_cond, '')
+                    )
+                ) > 0
+            ),
+            false
+        ),
+        'uses_prepared_match',
+        COALESCE(
+            BOOL_OR(
+                annotated.index_name = target.relname
+                AND POSITION('@@@' IN
+                    CONCAT_WS(
+                        ' ',
+                        COALESCE(annotated.index_cond, ''),
+                        COALESCE(annotated.recheck_cond, ''),
+                        COALESCE(annotated.filter_cond, '')
+                    )
+                ) > 0
+            ),
+            false
+        ),
+        'uses_ordering_operator',
+        COALESCE(
+            BOOL_OR(
+                annotated.index_name = target.relname
+                AND (
+                    POSITION('<=>' IN
+                        COALESCE(annotated.order_by_expr, '')
+                    ) > 0
+                    OR POSITION('<=>' IN
+                        COALESCE(annotated.sort_key_expr, '')
+                    ) > 0
+                )
+            ),
+            false
+        ),
+        'matched_node_types',
+        COALESCE(
+            to_jsonb(
+                ARRAY(
+                    SELECT DISTINCT a.node_type
+                    FROM annotated a, target
+                    WHERE a.index_name = target.relname
+                    ORDER BY 1
+                )
+            ),
+            '[]'::jsonb
+        )
+    )
+    FROM annotated, target
+$$;
+
+CREATE FUNCTION ii42_fast_path_explain(
+    index_name regclass,
+    sql_text text
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+AS $$
+DECLARE
+    explain_row text;
+    extension_schema name;
+    result jsonb;
+BEGIN
+    SELECT n.nspname
+    INTO extension_schema
+    FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE e.extname = 'ii42';
+
+    IF extension_schema IS NULL THEN
+        RAISE EXCEPTION 'ii42 extension schema not found';
+    END IF;
+
+    EXECUTE 'EXPLAIN (FORMAT JSON) ' || sql_text
+        INTO explain_row;
+    EXECUTE format(
+        'SELECT %I.ii42_fast_path_plan($1, $2)',
+        extension_schema
+    )
+    INTO result
+    USING index_name, explain_row::jsonb;
+    RETURN result;
+END;
+$$;
+
+CREATE FUNCTION ii42_index_refresh(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_refresh_index'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION ii42_index_maintain(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_maintain_index'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION ii42_index_try_maintain(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_try_maintain_index'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION ii42_index_maintain_due(max_indexes integer DEFAULT 1)
+RETURNS TABLE(index_oid regclass, result text)
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    candidate regclass;
+    extension_schema name;
+    attempt text;
+    emitted integer := 0;
+BEGIN
+    IF max_indexes IS NULL OR max_indexes < 1 THEN
+        RETURN;
+    END IF;
+
+    SELECT n.nspname
+    INTO extension_schema
+    FROM pg_extension e
+    JOIN pg_namespace n ON n.oid = e.extnamespace
+    WHERE e.extname = 'ii42';
+
+    IF extension_schema IS NULL THEN
+        RAISE EXCEPTION 'ii42 extension schema not found';
+    END IF;
+
+    FOR candidate IN
+        SELECT c.oid::regclass
+        FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_am am ON am.oid = c.relam
+        JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid
+        WHERE c.relkind = 'i'
+          AND am.amname = 'ii42'
+          AND i.indisvalid
+          AND i.indisready
+          AND pg_catalog.pg_has_role(c.relowner, 'USAGE')
+          AND coalesce(c.reloptions, ARRAY[]::text[])
+              @> ARRAY['consistency=eventual']::text[]
+        ORDER BY
+          COALESCE((
+              SELECT substring(opt FROM '^auto_preload=([0-9]+)$')::int4
+              FROM pg_catalog.unnest(c.reloptions) AS opt
+              WHERE opt LIKE 'auto_preload=%'
+              LIMIT 1
+          ), 0) DESC,
+          pg_catalog.pg_relation_size(c.oid) DESC,
+          c.oid
+    LOOP
+        EXECUTE format(
+            'SELECT %I.ii42_index_try_maintain($1)',
+            extension_schema
+        )
+        INTO attempt
+        USING candidate;
+        IF attempt NOT LIKE '%reason=no_pending%'
+           AND attempt NOT LIKE '%reason=lock_busy%'
+           AND attempt NOT LIKE '%reason=concurrent_change%' THEN
+            index_oid := candidate;
+            result := attempt;
+            RETURN NEXT;
+            emitted := emitted + 1;
+            IF emitted >= max_indexes THEN
+                RETURN;
+            END IF;
+        END IF;
+    END LOOP;
+END;
+$$;
+
+CREATE FUNCTION ii42_op_score_ids(doc_ids int4[], query_ids int4[])
+RETURNS float8
+AS 'MODULE_PATHNAME', 'psql_bm25s_score_ids_op'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION ii42_op_score_tokens(doc_tokens text[], query_tokens text[])
+RETURNS float8
+AS 'MODULE_PATHNAME', 'psql_bm25s_score_tokens_op'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION ii42_op_score_tokens(
+    doc_tokens text[],
+    query_tokens varchar[]
+)
+RETURNS float8
+AS 'MODULE_PATHNAME', 'psql_bm25s_score_tokens_op'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION ii42_op_score_tokens(
+    doc_tokens varchar[],
+    query_tokens text[]
+)
+RETURNS float8
+AS 'MODULE_PATHNAME', 'psql_bm25s_score_tokens_op'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION ii42_op_score_tokens(
+    doc_tokens varchar[],
+    query_tokens varchar[]
+)
+RETURNS float8
+AS 'MODULE_PATHNAME', 'psql_bm25s_score_tokens_op'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION ii42_op_match_query_tokens(doc_tokens text[], query_text text)
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'psql_bm25s_match_query_tokens_op'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION ii42_op_match_query_tokens(
+    doc_tokens varchar[],
+    query_text text
+)
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'psql_bm25s_match_query_tokens_op'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION ii42_op_score_scalar_text(
+    doc_text text,
+    query_tokens text[]
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT CASE
+        WHEN COALESCE(array_ndims($2), 0) <> 1 THEN 0::float8
+        ELSE -ii42_op_score_tokens(
+            ii42_tokenize_text($1, true, NULL, false, false),
+            $2
+        )
+    END
+$$;
+
+CREATE FUNCTION ii42_op_score_scalar_text(
+    doc_text text,
+    query_tokens varchar[]
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT CASE
+        WHEN COALESCE(array_ndims($2), 0) <> 1 THEN 0::float8
+        ELSE -ii42_op_score_tokens(
+            ii42_tokenize_text($1, true, NULL, false, false),
+            $2
+        )
+    END
+$$;
+
+CREATE FUNCTION ii42_op_score_scalar_text(
+    doc_text varchar,
+    query_tokens text[]
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT CASE
+        WHEN COALESCE(array_ndims($2), 0) <> 1 THEN 0::float8
+        ELSE -ii42_op_score_tokens(
+            ii42_tokenize_text($1::text, true, NULL, false, false),
+            $2
+        )
+    END
+$$;
+
+CREATE FUNCTION ii42_op_score_scalar_text(
+    doc_text varchar,
+    query_tokens varchar[]
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT CASE
+        WHEN COALESCE(array_ndims($2), 0) <> 1 THEN 0::float8
+        ELSE -ii42_op_score_tokens(
+            ii42_tokenize_text($1::text, true, NULL, false, false),
+            $2
+        )
+    END
+$$;
+
+CREATE FUNCTION ii42_op_match_query_scalar(
+    doc_text text,
+    query_text text
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_op_match_query_tokens(
+        ii42_tokenize_text($1, true, NULL, false, false),
+        $2
+    )
+$$;
+
+CREATE FUNCTION ii42_op_match_query_scalar(
+    doc_text varchar,
+    query_text text
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_op_match_query_tokens(
+        ii42_tokenize_text($1::text, true, NULL, false, false),
+        $2
+    )
+$$;
+
+CREATE OPERATOR <=> (
+    LEFTARG = int4[],
+    RIGHTARG = int4[],
+    PROCEDURE = ii42_op_score_ids
+);
+
+CREATE OPERATOR <=> (
+    LEFTARG = text[],
+    RIGHTARG = text[],
+    PROCEDURE = ii42_op_score_tokens
+);
+
+CREATE OPERATOR <=> (
+    LEFTARG = text[],
+    RIGHTARG = varchar[],
+    PROCEDURE = ii42_op_score_tokens
+);
+
+CREATE OPERATOR <=> (
+    LEFTARG = varchar[],
+    RIGHTARG = text[],
+    PROCEDURE = ii42_op_score_tokens
+);
+
+CREATE OPERATOR <=> (
+    LEFTARG = varchar[],
+    RIGHTARG = varchar[],
+    PROCEDURE = ii42_op_score_tokens
+);
+
+CREATE OPERATOR <=> (
+    LEFTARG = text,
+    RIGHTARG = text[],
+    PROCEDURE = ii42_op_score_scalar_text
+);
+
+CREATE OPERATOR <=> (
+    LEFTARG = text,
+    RIGHTARG = varchar[],
+    PROCEDURE = ii42_op_score_scalar_text
+);
+
+CREATE OPERATOR <=> (
+    LEFTARG = varchar,
+    RIGHTARG = text[],
+    PROCEDURE = ii42_op_score_scalar_text
+);
+
+CREATE OPERATOR <=> (
+    LEFTARG = varchar,
+    RIGHTARG = varchar[],
+    PROCEDURE = ii42_op_score_scalar_text
+);
+
+CREATE OPERATOR @@ (
+    LEFTARG = text[],
+    RIGHTARG = text,
+    PROCEDURE = ii42_op_match_query_tokens
+);
+
+CREATE OPERATOR @@ (
+    LEFTARG = varchar[],
+    RIGHTARG = text,
+    PROCEDURE = ii42_op_match_query_tokens
+);
+
+CREATE OPERATOR @@ (
+    LEFTARG = text,
+    RIGHTARG = text,
+    PROCEDURE = ii42_op_match_query_scalar
+);
+
+CREATE OPERATOR @@ (
+    LEFTARG = varchar,
+    RIGHTARG = text,
+    PROCEDURE = ii42_op_match_query_scalar
+);
+
+CREATE OPERATOR CLASS ii42_text_array_ops
+DEFAULT FOR TYPE text[] USING ii42 AS
+    OPERATOR 1 @@ (text[], text),
+    OPERATOR 1 <=> (text[], text[]) FOR ORDER BY pg_catalog.float_ops,
+    STORAGE text[];
+
+CREATE OPERATOR CLASS ii42_varchar_array_ops
+DEFAULT FOR TYPE varchar[] USING ii42 AS
+    OPERATOR 1 @@ (varchar[], text),
+    OPERATOR 1 <=> (varchar[], text[]) FOR ORDER BY pg_catalog.float_ops,
+    STORAGE varchar[];
+
+CREATE OPERATOR CLASS ii42_text_ops
+DEFAULT FOR TYPE text USING ii42 AS
+    OPERATOR 1 @@ (text, text),
+    OPERATOR 1 <=> (text, text[]) FOR ORDER BY pg_catalog.float_ops,
+    STORAGE text;
+
+CREATE OPERATOR CLASS ii42_varchar_ops
+DEFAULT FOR TYPE varchar USING ii42 AS
+    OPERATOR 1 @@ (varchar, text),
+    OPERATOR 1 <=> (varchar, text[]) FOR ORDER BY pg_catalog.float_ops,
+    STORAGE varchar;
+
+CREATE OPERATOR CLASS ii42_int4_array_ops
+DEFAULT FOR TYPE int4[] USING ii42 AS
+    OPERATOR 1 <=> (int4[], int4[]) FOR ORDER BY pg_catalog.float_ops,
+    STORAGE int4[];
+
+CREATE FUNCTION ii42_query_ids(
+    index_name regclass,
+    query_ids int4[],
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF ii42_result_hit
+AS 'MODULE_PATHNAME', 'psql_bm25s_search_ids'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_query_tokens(
+    index_name regclass,
+    query_tokens text[],
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF ii42_result_hit
+AS 'MODULE_PATHNAME', 'psql_bm25s_search_tokens'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_field_aware_query_tokens(
+    index_name regclass,
+    query_tokens text[],
+    field_names text[],
+    weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10
+)
+RETURNS SETOF ii42_result_hit
+AS 'MODULE_PATHNAME', 'psql_bm25s_field_aware_query_tokens'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_field_aware_query(
+    index_name regclass,
+    query_text text,
+    field_names text[],
+    weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM ii42_field_aware_query_tokens(
+        $1,
+        ii42_order_tokens($1, $2),
+        $3,
+        $4,
+        $5
+    )
+$$;
+
+CREATE FUNCTION ii42_query(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS SETOF ii42_result_hit
+AS 'MODULE_PATHNAME', 'psql_bm25s_search_query_cfg'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_search(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM ii42_query($1, $2, $3, $4, $5, $6, $7, $8)
+$$;
+
+COMMENT ON FUNCTION ii42_search(
+    regclass,
+    text,
+    int4,
+    real[],
+    boolean,
+    text[],
+    boolean,
+    boolean
+) IS
+'Search an ii42 index with a string query.';
+
+
+
+CREATE FUNCTION ii42_prepared_query(
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS ii42_result_prepared_query
+AS 'MODULE_PATHNAME', 'psql_bm25s_prepare_query_resolved'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_ranked_query(
+    prepared_query ii42_result_prepared_query,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS ii42_result_ranked_query
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ROW(
+        $1,
+        ii42_order_tokens($1),
+        $2,
+        $3
+    )::ii42_result_ranked_query
+$$;
+
+CREATE FUNCTION ii42_ranked_query(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS ii42_result_ranked_query
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_ranked_query(
+        ii42_prepared_query($1, $2, $5, $6, $7, $8),
+        $3,
+        $4
+    )
+$$;
+
+CREATE FUNCTION ii42_fusion_weighted_query(
+    prepared_query ii42_result_prepared_query,
+    weight real DEFAULT 1.0
+)
+RETURNS ii42_result_fusion_weighted_query
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ROW($1, COALESCE($2, 1.0))::ii42_result_fusion_weighted_query
+$$;
+
+CREATE FUNCTION ii42_fusion_weighted_query(
+    index_name regclass,
+    query_text text,
+    weight real DEFAULT 1.0,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS ii42_result_fusion_weighted_query
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_fusion_weighted_query(
+        ii42_prepared_query($1, $2, $4, $5, $6, $7),
+        $3
+    )
+$$;
+
+CREATE FUNCTION ii42_fusion_weighted_queries(
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS ii42_result_fusion_weighted_query[]
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT COALESCE(
+        array_agg(
+            ii42_fusion_weighted_query(
+                index_names[i],
+                query_text,
+                COALESCE(weights[i], 1.0),
+                lowercase,
+                stopwords,
+                stem_english,
+                fold_diacritics
+            )
+            ORDER BY i
+        ),
+        ARRAY[]::ii42_result_fusion_weighted_query[]
+    )
+    FROM generate_subscripts(COALESCE(index_names, ARRAY[]::regclass[]), 1) AS i
+$$;
+
+CREATE FUNCTION ii42_fusion_field_query(
+    field_name text,
+    weighted_query ii42_result_fusion_weighted_query
+)
+RETURNS ii42_result_fusion_field_query
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ROW($1, $2)::ii42_result_fusion_field_query
+$$;
+
+CREATE FUNCTION ii42_fusion_field_query(
+    field_name text,
+    prepared_query ii42_result_prepared_query,
+    weight real DEFAULT 1.0
+)
+RETURNS ii42_result_fusion_field_query
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_fusion_field_query(
+        $1,
+        ii42_fusion_weighted_query($2, $3)
+    )
+$$;
+
+CREATE FUNCTION ii42_fusion_field_query(
+    field_name text,
+    index_name regclass,
+    query_text text,
+    weight real DEFAULT 1.0,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS ii42_result_fusion_field_query
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_fusion_field_query(
+        $1,
+        ii42_fusion_weighted_query(
+            $2,
+            $3,
+            $4,
+            $5,
+            $6,
+            $7,
+            $8
+        )
+    )
+$$;
+
+CREATE FUNCTION ii42_fusion_field_queries(
+    field_names text[],
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS ii42_result_fusion_field_query[]
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT COALESCE(
+        array_agg(
+            ii42_fusion_field_query(
+                COALESCE(field_names[i], format('field_%s', i)),
+                index_names[i],
+                query_text,
+                COALESCE(weights[i], 1.0),
+                lowercase,
+                stopwords,
+                stem_english,
+                fold_diacritics
+            )
+            ORDER BY i
+        ),
+        ARRAY[]::ii42_result_fusion_field_query[]
+    )
+    FROM generate_subscripts(COALESCE(index_names, ARRAY[]::regclass[]), 1) AS i
+$$;
+
+CREATE FUNCTION ii42_query_prepared(
+    prepared_query ii42_result_prepared_query,
+    k int4 DEFAULT 10,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM ii42_query(
+        ($1).index_name,
+        ($1).query_text,
+        $2,
+        $3,
+        ($1).lowercase,
+        ($1).stopwords,
+        ($1).stem_english,
+        ($1).fold_diacritics
+    )
+$$;
+
+
+
+CREATE FUNCTION ii42_filter_query(
+    ranked_query ii42_result_ranked_query
+)
+RETURNS ii42_result_prepared_query
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ($1).prepared_query
+$$;
+
+CREATE FUNCTION ii42_order_tokens(
+    prepared_query ii42_result_prepared_query
+)
+RETURNS text[]
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_tokenize_text(
+        ($1).query_text,
+        ($1).lowercase,
+        ($1).stopwords,
+        ($1).stem_english,
+        ($1).fold_diacritics
+    )
+$$;
+
+CREATE FUNCTION ii42_order_tokens(
+    ranked_query ii42_result_ranked_query
+)
+RETURNS text[]
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ($1).order_tokens
+$$;
+
+CREATE FUNCTION ii42_order_tokens(
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS text[]
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_order_tokens(
+        ii42_prepared_query($1, $2, $3, $4, $5, $6)
+    )
+$$;
+CREATE FUNCTION ii42_fusion(
+    left_hits ii42_result_hit[],
+    left_weight real,
+    right_hits ii42_result_hit[],
+    right_weight real,
+    k int4 DEFAULT NULL
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    WITH left_hits AS (
+        SELECT
+            (h).ctid AS ctid,
+            (h).doc_id AS doc_id,
+            (h).score::float8 * COALESCE($2, 1.0)::float8 AS score
+        FROM unnest(COALESCE($1, ARRAY[]::ii42_result_hit[])) AS h
+    ),
+    right_hits AS (
+        SELECT
+            (h).ctid AS ctid,
+            (h).doc_id AS doc_id,
+            (h).score::float8 * COALESCE($4, 1.0)::float8 AS score
+        FROM unnest(COALESCE($3, ARRAY[]::ii42_result_hit[])) AS h
+    ),
+    fused AS (
+        SELECT
+            ctid,
+            MIN(doc_id) AS doc_id,
+            SUM(score) AS score
+        FROM (
+            SELECT * FROM left_hits
+            UNION ALL
+            SELECT * FROM right_hits
+        ) s
+        GROUP BY ctid
+    )
+    SELECT ctid, doc_id, score::real
+    FROM fused
+    ORDER BY score DESC, ctid::text
+    LIMIT COALESCE(
+        $5,
+        GREATEST(
+            COALESCE(cardinality($1), 0),
+            COALESCE(cardinality($3), 0)
+        )
+    )
+$$;
+
+CREATE FUNCTION ii42_fusion(
+    hits ii42_result_hit[],
+    k int4 DEFAULT NULL
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT (h).ctid, (h).doc_id, (h).score
+    FROM unnest(COALESCE($1, ARRAY[]::ii42_result_hit[])) AS h
+    ORDER BY (h).score DESC, (h).ctid::text
+    LIMIT COALESCE($2, COALESCE(cardinality($1), 0))
+$$;
+
+CREATE FUNCTION ii42_fusion_query(
+    field_names text[],
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM ii42_fusion_query_fields(
+        ii42_fusion_field_queries(
+            $1,
+            $2,
+            $3,
+            $4,
+            $8,
+            $9,
+            $10,
+            $11
+        ),
+        $5,
+        $6,
+        $7
+    )
+$$;
+
+CREATE FUNCTION ii42_fusion_query(
+    index_names regclass[],
+    query_text text,
+    weights real[] DEFAULT NULL,
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM ii42_fusion_query_weighted(
+        ii42_fusion_weighted_queries(
+            $1,
+            $2,
+            $3,
+            $7,
+            $8,
+            $9,
+            $10
+        ),
+        $4,
+        $5,
+        $6
+    )
+$$;
+
+CREATE FUNCTION ii42_fusion_query_fields(
+    field_queries ii42_result_fusion_field_query[],
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM ii42_fusion_query_weighted(
+        COALESCE(
+            ARRAY(
+                SELECT (q).weighted_query
+                FROM unnest(
+                    COALESCE($1, ARRAY[]::ii42_result_fusion_field_query[])
+                ) AS q
+            ),
+            ARRAY[]::ii42_result_fusion_weighted_query[]
+        ),
+        $2,
+        $3,
+        $4
+    )
+$$;
+
+CREATE FUNCTION ii42_fusion_query_weighted(
+    weighted_queries ii42_result_fusion_weighted_query[],
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    WITH queries AS (
+        SELECT
+            (q).prepared_query AS prepared_query,
+            COALESCE((q).weight, 1.0)::float8 AS weight
+        FROM unnest(COALESCE($1, ARRAY[]::ii42_result_fusion_weighted_query[])) AS q
+    ),
+    hits AS (
+        SELECT
+            h.ctid,
+            h.doc_id,
+            h.score::float8 * q.weight AS score
+        FROM queries q
+        CROSS JOIN LATERAL ii42_query_prepared(
+            q.prepared_query,
+            COALESCE($3, $2),
+            $4
+        ) AS h
+    ),
+    fused AS (
+        SELECT
+            ctid,
+            MIN(doc_id) AS doc_id,
+            SUM(score) AS score
+        FROM hits
+        GROUP BY ctid
+    )
+    SELECT ctid, doc_id, score::real
+    FROM fused
+    ORDER BY score DESC, ctid::text
+    LIMIT $2
+$$;
+
+CREATE FUNCTION ii42_fusion_query_weighted(
+    weighted_queries ii42_result_fusion_weighted_query[],
+    query_text text,
+    k int4 DEFAULT 10,
+    candidate_k int4 DEFAULT NULL,
+    weight_mask real[] DEFAULT NULL
+)
+RETURNS SETOF ii42_result_hit
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM ii42_fusion_query_weighted(
+        ARRAY(
+            SELECT ii42_fusion_weighted_query(
+                ((q).prepared_query).index_name,
+                $2,
+                (q).weight,
+                ((q).prepared_query).lowercase,
+                ((q).prepared_query).stopwords,
+                ((q).prepared_query).stem_english,
+                ((q).prepared_query).fold_diacritics
+            )
+            FROM unnest(
+                COALESCE($1, ARRAY[]::ii42_result_fusion_weighted_query[])
+            ) AS q
+        ),
+        $3,
+        $4,
+        $5
+    )
+$$;
+
+CREATE FUNCTION ii42_hybrid_candidate(
+    source_name text,
+    ctid tid,
+    raw_value real,
+    source_rank int4,
+    weight real DEFAULT 1.0,
+    normalizer text DEFAULT 'identity',
+    direction text DEFAULT 'higher_is_better'
+)
+RETURNS ii42_result_hybrid_candidate
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    normalized_normalizer text := lower(COALESCE($6, 'identity'));
+    normalized_direction text := lower(COALESCE($7, 'higher_is_better'));
+BEGIN
+    IF normalized_normalizer NOT IN (
+        'identity',
+        'negative_distance',
+        'inverse_distance',
+        'minmax',
+        'zscore',
+        'rank'
+    ) THEN
+        RAISE EXCEPTION 'unsupported ii42 hybrid normalizer: %',
+            $6
+            USING HINT = 'Use identity, negative_distance, inverse_distance, minmax, zscore, or rank.';
+    END IF;
+    IF normalized_direction NOT IN ('higher_is_better', 'lower_is_better') THEN
+        RAISE EXCEPTION 'unsupported ii42 hybrid direction: %',
+            $7
+            USING HINT = 'Use higher_is_better or lower_is_better.';
+    END IF;
+    RETURN ROW(
+        COALESCE(NULLIF($1, ''), 'source'),
+        $2,
+        $3,
+        $4,
+        COALESCE($5, 1.0),
+        normalized_normalizer,
+        normalized_direction
+    )::ii42_result_hybrid_candidate;
+END;
+$$;
+
+CREATE FUNCTION ii42_hybrid_bm25_candidate(
+    source_name text,
+    ctid tid,
+    score real,
+    source_rank int4,
+    weight real DEFAULT 1.0,
+    normalizer text DEFAULT 'identity'
+)
+RETURNS ii42_result_hybrid_candidate
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_hybrid_candidate(
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        COALESCE($6, 'identity'),
+        'higher_is_better'
+    )
+$$;
+
+CREATE FUNCTION ii42_hybrid_vector_candidate(
+    source_name text,
+    ctid tid,
+    distance real,
+    source_rank int4,
+    weight real DEFAULT 1.0,
+    normalizer text DEFAULT 'negative_distance'
+)
+RETURNS ii42_result_hybrid_candidate
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_hybrid_candidate(
+        $1,
+        $2,
+        $3,
+        $4,
+        $5,
+        COALESCE($6, 'negative_distance'),
+        'lower_is_better'
+    )
+$$;
+
+CREATE FUNCTION ii42_hybrid_bm25_candidates(
+    source_name text,
+    index_name regclass,
+    query_text text,
+    weight real DEFAULT 1.0,
+    candidate_k int4 DEFAULT 100,
+    normalizer text DEFAULT 'identity',
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS SETOF ii42_result_hybrid_candidate
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_hybrid_bm25_candidate(
+        $1,
+        h.ctid,
+        h.score,
+        row_number() OVER (ORDER BY h.score DESC, h.ctid::text)::int4,
+        $4,
+        $6
+    )
+    FROM ii42_query_prepared(
+        ii42_prepared_query($2, $3, $7, $8, $9, $10),
+        GREATEST(COALESCE($5, 100), 0),
+        NULL
+    ) AS h
+    ORDER BY h.score DESC, h.ctid::text
+$$;
+
+CREATE FUNCTION ii42_hybrid_fuse_candidates(
+    candidates ii42_result_hybrid_candidate[],
+    k int4 DEFAULT 10,
+    fusion text DEFAULT 'rrf',
+    rrf_k real DEFAULT 60.0,
+    epsilon real DEFAULT 0.000001
+)
+RETURNS SETOF ii42_result_hybrid_hit
+AS 'MODULE_PATHNAME', 'psql_bm25s_hybrid_fuse_candidates'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_sae_block_max_query(
+    payload bytea,
+    query_filter text DEFAULT NULL,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    query_id text,
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    document_id text,
+    score float8,
+    opened_blocks int4,
+    opened_docs int4,
+    scored_docs int4,
+    block_entry_visits int8,
+    block_entry_binary_steps int8,
+    posting_slice_hits int8,
+    decoded_postings int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_block_max_query'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_sae_block_max_query(bytea, text, tid[]) IS
+'Experimental read-only SAE block-max payload traversal for native-index research.';
+
+CREATE FUNCTION ii42_sae_block_max_query_generation(
+    generation bytea,
+    query_dims int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    opened_blocks int4,
+    opened_docs int4,
+    scored_docs int4,
+    block_entry_visits int8,
+    block_entry_binary_steps int8,
+    posting_slice_hits int8,
+    decoded_postings int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_block_max_query_generation'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_sae_block_max_query_generation(
+    bytea,
+    int4[],
+    real[],
+    int4,
+    tid[]
+) IS
+'Experimental compact read-only SAE generation traversal with runtime query dimensions.';
+
+CREATE FUNCTION ii42_sae_candidate_rerank_generation(
+    generation bytea,
+    query_dims int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    active_dims int4 DEFAULT 12,
+    postings_per_dim int4 DEFAULT 32,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_candidate_rerank_generation'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_sae_candidate_rerank_generation(
+    bytea,
+    int4[],
+    real[],
+    int4,
+    int4,
+    int4,
+    tid[]
+) IS
+'Experimental read-only SAE v4 impact-head candidate generation with exact doc-vector rerank.';
+
+CREATE FUNCTION ii42_evidence_atom_query(
+    generation bytea,
+    query_atoms int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_evidence_atom_query'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_evidence_atom_query(
+    bytea,
+    int4[],
+    real[],
+    int4,
+    tid[]
+) IS
+'Experimental read-only EATMH001 evidence-atom payload query with impact-head candidate generation and exact doc-row rerank.';
+
+CREATE FUNCTION ii42_unified_payload_query(
+    payload bytea,
+    query_filter text DEFAULT NULL,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    query_id text,
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_sae_terms int4,
+    bm25_terms int4,
+    sae_candidate_docs int4,
+    bm25_candidate_docs int4,
+    candidate_overlap_docs int4,
+    candidate_docs int4,
+    scored_docs int4,
+    sae_postings int8,
+    bm25_postings int8,
+    bm25_docs_touched int8,
+    rerank_doc_terms int8,
+    rerank_score_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_unified_payload_query'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_unified_payload_query(bytea, text, tid[]) IS
+'Experimental read-only unified BM25+SAE payload query with shared candidate generation and doc-vector rerank.';
+
+CREATE FUNCTION ii42_sae_generation_create_table(
+    schema_name text,
+    table_name text
+)
+RETURNS void
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_generation_create_table'
+LANGUAGE C VOLATILE;
+
+COMMENT ON FUNCTION ii42_sae_generation_create_table(text, text) IS
+'Create the experimental read-only SAE resident generation table contract.';
+
+CREATE FUNCTION ii42_sae_generation_upsert(
+    generation_table regclass,
+    generation_id text,
+    generation bytea,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS void
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_generation_upsert'
+LANGUAGE C VOLATILE;
+
+COMMENT ON FUNCTION ii42_sae_generation_upsert(
+    regclass,
+    text,
+    bytea,
+    jsonb
+) IS
+'Insert or replace an experimental SAE resident generation payload.';
+
+CREATE FUNCTION ii42_sae_generation_delete(
+    generation_table regclass,
+    generation_id text
+)
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_generation_delete'
+LANGUAGE C VOLATILE;
+
+COMMENT ON FUNCTION ii42_sae_generation_delete(regclass, text) IS
+'Delete an experimental SAE resident generation payload by id.';
+
+CREATE FUNCTION ii42_sae_generation_list(
+    generation_table regclass
+)
+RETURNS TABLE(
+    generation_id text,
+    generation_bytes int8,
+    metadata jsonb,
+    created_at timestamptz
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_generation_list'
+LANGUAGE C STABLE;
+
+COMMENT ON FUNCTION ii42_sae_generation_list(regclass) IS
+'List experimental SAE resident generations and metadata.';
+
+CREATE FUNCTION ii42_sae_generation_cache_clear()
+RETURNS void
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_generation_cache_clear'
+LANGUAGE C VOLATILE;
+
+COMMENT ON FUNCTION ii42_sae_generation_cache_clear() IS
+'Clear the backend-local parsed SAE/evidence generation cache.';
+
+CREATE FUNCTION ii42_sae_generation_cache_state()
+RETURNS TABLE(
+    relation_oid oid,
+    generation_id text,
+    payload_kind text,
+    revision text,
+    memory_bytes int8,
+    hits int8,
+    doc_count int4
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_generation_cache_state'
+LANGUAGE C STABLE;
+
+COMMENT ON FUNCTION ii42_sae_generation_cache_state() IS
+'Inspect the backend-local parsed SAE/evidence generation cache.';
+
+CREATE FUNCTION ii42_sae_block_max_query_generation_by_id(
+    generation_table regclass,
+    generation_id text,
+    query_dims int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    opened_blocks int4,
+    opened_docs int4,
+    scored_docs int4,
+    block_entry_visits int8,
+    block_entry_binary_steps int8,
+    posting_slice_hits int8,
+    decoded_postings int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_block_max_query_generation_by_id'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_sae_block_max_query_generation_by_id(
+    regclass,
+    text,
+    int4[],
+    real[],
+    int4,
+    tid[]
+) IS
+'Query an experimental SAE resident generation payload by id.';
+
+CREATE FUNCTION ii42_sae_candidate_rerank_generation_by_id(
+    generation_table regclass,
+    generation_id text,
+    query_dims int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    active_dims int4 DEFAULT 12,
+    postings_per_dim int4 DEFAULT 32,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_candidate_rerank_generation_by_id'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_sae_candidate_rerank_generation_by_id(
+    regclass,
+    text,
+    int4[],
+    real[],
+    int4,
+    int4,
+    int4,
+    tid[]
+) IS
+'Query an experimental SAE v4 candidate-rerank resident payload by id.';
+
+CREATE FUNCTION ii42_evidence_atom_query_by_id(
+    generation_table regclass,
+    generation_id text,
+    query_atoms int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_evidence_atom_query_by_id'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_evidence_atom_query_by_id(
+    regclass,
+    text,
+    int4[],
+    real[],
+    int4,
+    tid[]
+) IS
+'Query an experimental EATMH001 evidence-atom resident payload by id.';
+
+CREATE FUNCTION ii42_unified_payload_query_by_id(
+    generation_table regclass,
+    generation_id text,
+    query_filter text DEFAULT NULL,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    query_id text,
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_sae_terms int4,
+    bm25_terms int4,
+    sae_candidate_docs int4,
+    bm25_candidate_docs int4,
+    candidate_overlap_docs int4,
+    candidate_docs int4,
+    scored_docs int4,
+    sae_postings int8,
+    bm25_postings int8,
+    bm25_docs_touched int8,
+    rerank_doc_terms int8,
+    rerank_score_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_unified_payload_query_by_id'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_unified_payload_query_by_id(
+    regclass,
+    text,
+    text,
+    tid[]
+) IS
+'Query an experimental unified BM25+SAE resident payload by id.';
+
+CREATE FUNCTION ii42_sae_readonly_index_query(
+    generation_table regclass,
+    index_id text,
+    query_dims int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    opened_blocks int4,
+    opened_docs int4,
+    scored_docs int4,
+    block_entry_visits int8,
+    block_entry_binary_steps int8,
+    posting_slice_hits int8,
+    decoded_postings int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_block_max_query_generation_by_id'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_sae_readonly_index_query(
+    regclass,
+    text,
+    int4[],
+    real[],
+    int4,
+    tid[]
+) IS
+'Read-only native-index facade over an experimental SAE resident generation.';
+
+CREATE FUNCTION ii42_sae_readonly_index_candidate_query(
+    generation_table regclass,
+    index_id text,
+    query_dims int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    active_dims int4 DEFAULT 12,
+    postings_per_dim int4 DEFAULT 32,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_sae_candidate_rerank_generation_by_id'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_sae_readonly_index_candidate_query(
+    regclass,
+    text,
+    int4[],
+    real[],
+    int4,
+    int4,
+    int4,
+    tid[]
+) IS
+'Read-only native-index facade over an experimental SAE v4 candidate-rerank generation.';
+
+CREATE FUNCTION ii42_op_match_prepared_query(
+    doc_tokens text[],
+    prepared_query ii42_result_prepared_query
+)
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'psql_bm25s_match_prepared_query_op'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION ii42_op_match_prepared_query(
+    doc_tokens varchar[],
+    prepared_query ii42_result_prepared_query
+)
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'psql_bm25s_match_prepared_query_op'
+LANGUAGE C IMMUTABLE STRICT PARALLEL SAFE;
+
+CREATE FUNCTION ii42_match_prepared_query(
+    doc_tokens text[],
+    prepared_query ii42_result_prepared_query
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_op_match_prepared_query(
+        $1,
+        $2
+    )
+$$;
+
+CREATE FUNCTION ii42_match_prepared_query(
+    doc_tokens varchar[],
+    prepared_query ii42_result_prepared_query
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_op_match_prepared_query(
+        $1,
+        $2
+    )
+$$;
+
+CREATE FUNCTION ii42_match_prepared_query(
+    doc_text text,
+    prepared_query ii42_result_prepared_query
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_match_prepared_query(
+        ii42_tokenize_text(
+            $1,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ),
+        $2
+    )
+$$;
+
+CREATE FUNCTION ii42_match_prepared_query(
+    doc_text varchar,
+    prepared_query ii42_result_prepared_query
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_match_prepared_query(
+        ii42_tokenize_text(
+            $1::text,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ),
+        $2
+    )
+$$;
+
+CREATE FUNCTION ii42_match_query(
+    doc_tokens text[],
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS boolean
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_match_prepared_query(
+        $1,
+        ii42_prepared_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE FUNCTION ii42_match_query(
+    doc_tokens varchar[],
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS boolean
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_match_prepared_query(
+        $1,
+        ii42_prepared_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE FUNCTION ii42_match_query(
+    doc_text text,
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS boolean
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_match_prepared_query(
+        $1,
+        ii42_prepared_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE FUNCTION ii42_match_query(
+    doc_text varchar,
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS boolean
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_match_prepared_query(
+        $1,
+        ii42_prepared_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE FUNCTION ii42_op_match_prepared_query_scalar(
+    doc_text text,
+    prepared_query ii42_result_prepared_query
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_match_prepared_query(
+        ii42_tokenize_text(
+            $1,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ),
+        $2
+    )
+$$;
+
+CREATE FUNCTION ii42_op_match_prepared_query_scalar(
+    doc_text varchar,
+    prepared_query ii42_result_prepared_query
+)
+RETURNS boolean
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_match_prepared_query(
+        ii42_tokenize_text(
+            $1::text,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ),
+        $2
+    )
+$$;
+
+CREATE OPERATOR @@@ (
+    LEFTARG = text[],
+    RIGHTARG = ii42_result_prepared_query,
+    PROCEDURE = ii42_op_match_prepared_query
+);
+
+CREATE OPERATOR @@@ (
+    LEFTARG = varchar[],
+    RIGHTARG = ii42_result_prepared_query,
+    PROCEDURE = ii42_op_match_prepared_query
+);
+
+CREATE OPERATOR @@@ (
+    LEFTARG = text,
+    RIGHTARG = ii42_result_prepared_query,
+    PROCEDURE = ii42_op_match_prepared_query_scalar
+);
+
+CREATE OPERATOR @@@ (
+    LEFTARG = varchar,
+    RIGHTARG = ii42_result_prepared_query,
+    PROCEDURE = ii42_op_match_prepared_query_scalar
+);
+
+ALTER OPERATOR FAMILY ii42_text_array_ops USING ii42
+    ADD OPERATOR 1 @@@ (text[], ii42_result_prepared_query);
+
+ALTER OPERATOR FAMILY ii42_varchar_array_ops USING ii42
+    ADD OPERATOR 1 @@@ (varchar[], ii42_result_prepared_query);
+
+ALTER OPERATOR FAMILY ii42_text_ops USING ii42
+    ADD OPERATOR 1 @@@ (text, ii42_result_prepared_query);
+
+ALTER OPERATOR FAMILY ii42_varchar_ops USING ii42
+    ADD OPERATOR 1 @@@ (varchar, ii42_result_prepared_query);
+
+CREATE FUNCTION ii42_score_prepared_query(
+    doc_tokens text[],
+    prepared_query ii42_result_prepared_query
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    WITH query_tokens AS (
+        SELECT ii42_tokenize_text(
+            ($2).query_text,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ) AS tokens
+    )
+    SELECT CASE
+        WHEN COALESCE(array_ndims($1), 0) <> 1 THEN 0::float8
+        WHEN COALESCE(array_ndims(tokens), 0) <> 1 THEN 0::float8
+        ELSE -ii42_op_score_tokens($1, tokens)
+    END
+    FROM query_tokens
+$$;
+
+CREATE FUNCTION ii42_score_prepared_query(
+    doc_tokens varchar[],
+    prepared_query ii42_result_prepared_query
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    WITH query_tokens AS (
+        SELECT ii42_tokenize_text(
+            ($2).query_text,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ) AS tokens
+    )
+    SELECT CASE
+        WHEN COALESCE(array_ndims($1), 0) <> 1 THEN 0::float8
+        WHEN COALESCE(array_ndims(tokens), 0) <> 1 THEN 0::float8
+        ELSE -ii42_op_score_tokens($1, tokens)
+    END
+    FROM query_tokens
+$$;
+
+CREATE FUNCTION ii42_score_prepared_query(
+    doc_text text,
+    prepared_query ii42_result_prepared_query
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_score_prepared_query(
+        ii42_tokenize_text(
+            $1,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ),
+        $2
+    )
+$$;
+
+CREATE FUNCTION ii42_score_prepared_query(
+    doc_text varchar,
+    prepared_query ii42_result_prepared_query
+)
+RETURNS float8
+LANGUAGE SQL IMMUTABLE STRICT PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_score_prepared_query(
+        ii42_tokenize_text(
+            $1::text,
+            ($2).lowercase,
+            ($2).stopwords,
+            ($2).stem_english,
+            ($2).fold_diacritics
+        ),
+        $2
+    )
+$$;
+
+CREATE FUNCTION ii42_score_query(
+    doc_tokens text[],
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS float8
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_score_prepared_query(
+        $1,
+        ii42_prepared_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE FUNCTION ii42_score_query(
+    doc_tokens varchar[],
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS float8
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_score_prepared_query(
+        $1,
+        ii42_prepared_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE FUNCTION ii42_score_query(
+    doc_text text,
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS float8
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_score_prepared_query(
+        $1,
+        ii42_prepared_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE FUNCTION ii42_score_query(
+    doc_text varchar,
+    index_name regclass,
+    query_text text,
+    lowercase boolean DEFAULT NULL,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT NULL,
+    fold_diacritics boolean DEFAULT NULL
+)
+RETURNS float8
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_score_prepared_query(
+        $1,
+        ii42_prepared_query($2, $3, $4, $5, $6, $7)
+    )
+$$;
+
+CREATE FUNCTION ii42_normalize_tokens(
+    tokens text[],
+    lowercase boolean DEFAULT true,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text[]
+AS 'MODULE_PATHNAME', 'psql_bm25s_normalize_tokens_sql'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_normalize_tokens(
+    tokens varchar[],
+    lowercase boolean DEFAULT true,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text[]
+AS 'MODULE_PATHNAME', 'psql_bm25s_normalize_tokens_sql'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_tokenize_text(
+    input_text text,
+    lowercase boolean DEFAULT true,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text[]
+AS 'MODULE_PATHNAME', 'psql_bm25s_tokenize_text_sql'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_highlight(
+    doc_tokens text[],
+    query_text text,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_highlight_tokens_cfg'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_highlight(
+    doc_tokens varchar[],
+    query_text text,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_highlight_tokens_cfg'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_highlight(
+    doc_text text,
+    query_text text,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_highlight(
+        ii42_tokenize_text($1, $5, $6, $7, $8),
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8
+    )
+$$;
+
+CREATE FUNCTION ii42_highlight(
+    doc_text varchar,
+    query_text text,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_highlight(
+        ii42_tokenize_text($1::text, $5, $6, $7, $8),
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8
+    )
+$$;
+
+
+CREATE FUNCTION ii42_snippet(
+    doc_tokens text[],
+    query_text text,
+    max_tokens int4 DEFAULT 24,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens_cfg'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_snippet(
+    doc_tokens varchar[],
+    query_text text,
+    max_tokens int4 DEFAULT 24,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'psql_bm25s_snippet_tokens_cfg'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_snippet(
+    doc_text text,
+    query_text text,
+    max_tokens int4 DEFAULT 24,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_snippet(
+        ii42_tokenize_text($1, $6, $7, $8, $9),
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8,
+        $9
+    )
+$$;
+
+CREATE FUNCTION ii42_snippet(
+    doc_text varchar,
+    query_text text,
+    max_tokens int4 DEFAULT 24,
+    start_tag text DEFAULT '<b>',
+    end_tag text DEFAULT '</b>',
+    lowercase boolean DEFAULT false,
+    stopwords text[] DEFAULT NULL,
+    stem_english boolean DEFAULT false,
+    fold_diacritics boolean DEFAULT false
+)
+RETURNS text
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_snippet(
+        ii42_tokenize_text($1::text, $6, $7, $8, $9),
+        $2,
+        $3,
+        $4,
+        $5,
+        $6,
+        $7,
+        $8,
+        $9
+    )
+$$;
+
+CREATE FUNCTION ii42_a150_model_manifest(
+    model_path text
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'psql_bm25s_a150_model_manifest'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_a150_model_manifest(text) IS
+'Read and validate an A150 server-local model checkout manifest.json.';
+
+CREATE FUNCTION ii42_a150_model_create_table(
+    schema_name text,
+    table_name text
+)
+RETURNS void
+AS 'MODULE_PATHNAME', 'psql_bm25s_a150_model_create_table'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_a150_model_create_table(text, text) IS
+'Create the A150 model checkout registry table contract.';
+
+CREATE FUNCTION ii42_model_create_table(
+    schema_name text,
+    table_name text
+)
+RETURNS void
+LANGUAGE SQL VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_a150_model_create_table($1, $2)
+$$;
+
+COMMENT ON FUNCTION ii42_model_create_table(text, text) IS
+'Create the ii42 model checkout registry table contract.';
+
+CREATE FUNCTION ii42_a150_model_register(
+    model_table regclass,
+    model_id text,
+    model_path text,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS void
+AS 'MODULE_PATHNAME', 'psql_bm25s_a150_model_register'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_a150_model_register(
+    regclass,
+    text,
+    text,
+    jsonb
+) IS
+'Register or replace an A150 server-local model checkout by manifest.';
+
+CREATE FUNCTION ii42_model_register(
+    model_table regclass,
+    model_id text,
+    model_path text,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS void
+LANGUAGE SQL VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_a150_model_register($1, $2, $3, $4)
+$$;
+
+COMMENT ON FUNCTION ii42_model_register(regclass, text, text, jsonb) IS
+'Register or replace an ii42 server-local model checkout by manifest.';
+
+CREATE FUNCTION ii42_a150_model_list(
+    model_table regclass
+)
+RETURNS TABLE(
+    model_id text,
+    model_path text,
+    manifest jsonb,
+    metadata jsonb,
+    manifest_fingerprint text,
+    created_at timestamptz
+)
+AS 'MODULE_PATHNAME', 'psql_bm25s_a150_model_list'
+LANGUAGE C STABLE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_a150_model_list(regclass) IS
+'List registered A150 model checkouts.';
+
+CREATE FUNCTION ii42_model_manifest(
+    model_path text
+)
+RETURNS jsonb
+LANGUAGE SQL VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_a150_model_manifest($1)
+$$;
+
+COMMENT ON FUNCTION ii42_model_manifest(text) IS
+'Read and validate an ii42 server-local model checkout manifest.json.';
+
+CREATE FUNCTION ii42_model_list(
+    model_table regclass
+)
+RETURNS TABLE(
+    model_id text,
+    model_path text,
+    manifest jsonb,
+    metadata jsonb,
+    manifest_fingerprint text,
+    created_at timestamptz
+)
+LANGUAGE SQL STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM ii42_a150_model_list($1)
+$$;
+
+COMMENT ON FUNCTION ii42_model_list(regclass) IS
+'List registered ii42 model checkouts.';
+
+CREATE FUNCTION ii42_a150_index_options(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    WITH idx AS (
+        SELECT
+            c.oid,
+            c.reloptions,
+            am.amname AS access_method
+        FROM pg_catalog.pg_class c
+        JOIN pg_catalog.pg_am am
+            ON am.oid = c.relam
+        WHERE c.oid = $1
+    ),
+    kv AS (
+        SELECT
+            split_part(opt, '=', 1) AS key,
+            substring(opt FROM position('=' IN opt) + 1) AS value
+        FROM idx
+        CROSS JOIN LATERAL unnest(
+            COALESCE(idx.reloptions, ARRAY[]::text[])
+        ) AS opt
+        WHERE position('=' IN opt) > 0
+    )
+    SELECT jsonb_build_object(
+        'index_name', $1::text,
+        'access_method', (SELECT access_method FROM idx),
+        'a150_model', (
+            SELECT value FROM kv WHERE key = 'a150_model' LIMIT 1
+        ),
+        'a150_model_path', (
+            SELECT value FROM kv WHERE key = 'a150_model_path' LIMIT 1
+        ),
+        'a150_generation_table', (
+            SELECT value FROM kv WHERE key = 'a150_generation_table' LIMIT 1
+        ),
+        'a150_generation_id', (
+            SELECT value FROM kv WHERE key = 'a150_generation_id' LIMIT 1
+        ),
+        'is_a150_configured',
+            EXISTS (
+                SELECT 1
+                FROM kv
+                WHERE key IN (
+                    'a150_model',
+                    'a150_model_path',
+                    'a150_generation_table',
+                    'a150_generation_id'
+                )
+            )
+    )
+$$;
+
+COMMENT ON FUNCTION ii42_a150_index_options(regclass) IS
+'Describe A150 model/generation reloptions attached to a ii42 index.';
+
+CREATE FUNCTION ii42_index_model_options(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_a150_index_options($1)
+$$;
+
+COMMENT ON FUNCTION ii42_index_model_options(regclass) IS
+'Describe model/generation reloptions attached to an ii42 index.';

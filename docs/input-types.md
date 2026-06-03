@@ -1,6 +1,6 @@
 # Supported Input Types
 
-`psql_bm25s` supports five indexed source-column types:
+`ii42` supports five indexed source-column types:
 
 - `int4[]`
 - `text[]`
@@ -29,7 +29,7 @@ different input models:
 | `text` | raw scalar text | easiest onboarding from ordinary PostgreSQL schemas | indexing and some verification paths pay tokenization cost inside the extension |
 | `varchar` | raw scalar text | same as `text` when schema already uses `varchar` | indexing and some verification paths pay tokenization cost inside the extension |
 
-## How `psql_bm25s` Supports Them
+## How `ii42` Supports Them
 
 For `int4[]`, `text[]`, and `varchar[]`, the index receives the caller's
 token stream directly:
@@ -64,13 +64,13 @@ For the index-level scalar text parameters, see
 
 This is the fastest and most stable exact-retrieval path when the
 application can own vocabulary management and token-ID assignment. It is
-the basis of the published `psql_bm25s ids` benchmark line.
+the basis of the published `ii42 ids` benchmark line.
 
 ### `text[]`
 
 This is the main pretokenized text path. It keeps the token stream
 explicit, avoids scalar retokenization, and is the basis of the
-published `psql_bm25s text[]` benchmark line.
+published `ii42 text[]` benchmark line.
 
 Use it when:
 
@@ -108,8 +108,8 @@ The main published PG18 cross-engine benchmark matrix in
 [Performance and Benchmarks](performance/README.md) is currently based
 on the pretokenized input paths:
 
-- `psql_bm25s ids` uses `int4[]`
-- `psql_bm25s text[]` uses `text[]`
+- `ii42 ids` uses `int4[]`
+- `ii42 text[]` uses `text[]`
 
 Scalar `text` and `varchar` are supported for ordinary application
 schemas, but they are not the basis of the current public cross-engine

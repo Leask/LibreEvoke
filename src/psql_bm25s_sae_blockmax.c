@@ -1,6 +1,10 @@
 #include "postgres.h"
 
+#include <errno.h>
+#include <fcntl.h>
 #include <math.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #include "access/htup_details.h"
 #include "catalog/namespace.h"
@@ -12,6 +16,7 @@
 #include "storage/itemptr.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
+#include "utils/jsonb.h"
 #include "utils/lsyscache.h"
 #include "utils/tuplestore.h"
 
@@ -35,8 +40,10 @@
 #define SBMX_CANDIDATE_RESULT_COLS 15
 #define UBMX_RESULT_COLS 18
 #define SBMX_GENERATION_LIST_COLS 4
+#define A150_MODEL_LIST_COLS 6
 #define SAE_GENERATION_CACHE_STATE_COLS 7
 #define SAE_PLAN_REF_NONE UINT32_MAX
+#define A150_MAX_MANIFEST_BYTES (16 * 1024 * 1024)
 /*
  * The workspace path removes full-size per-query zeroing, but epoch marks add
  * branches to the hot candidate loop. Keep small research payloads on the
@@ -3593,6 +3600,160 @@ sae_relation_name(Oid relation_oid)
     return psprintf("%s.%s", quoted_namespace, quoted_relation);
 }
 
+static void
+a150_require_superuser(void)
+{
+    if (!superuser())
+    {
+        ereport(
+            ERROR,
+            (
+                errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
+                errmsg("A150 model checkout access requires superuser"),
+                errhint(
+                    "The model path is a server-local filesystem path. "
+                    "Register models as a superuser, then expose SQL search "
+                    "interfaces to ordinary users.")
+            )
+        );
+    }
+}
+
+static void
+a150_validate_model_path(const char *model_path)
+{
+    if (model_path == NULL || model_path[0] == '\0')
+    {
+        ereport(ERROR, (errmsg("A150 model path must not be empty")));
+    }
+    if (model_path[0] != '/')
+    {
+        ereport(ERROR, (errmsg("A150 model path must be absolute")));
+    }
+    if (strchr(model_path, '\n') != NULL ||
+        strchr(model_path, '\r') != NULL)
+    {
+        ereport(ERROR, (errmsg("A150 model path must not contain newlines")));
+    }
+}
+
+static char *
+a150_manifest_path(const char *model_path)
+{
+    int written;
+    char path[MAXPGPATH];
+
+    a150_validate_model_path(model_path);
+    written = snprintf(path, sizeof(path), "%s/manifest.json", model_path);
+    if (written <= 0 || (size_t) written >= sizeof(path))
+    {
+        ereport(ERROR, (errmsg("A150 manifest path is too long")));
+    }
+    return pstrdup(path);
+}
+
+static char *
+a150_read_manifest_text(const char *model_path, Size *len_out)
+{
+    char *path = a150_manifest_path(model_path);
+    struct stat st;
+    int fd;
+    char *buffer;
+    Size len;
+    Size pos = 0;
+
+    if (stat(path, &st) != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode_for_file_access(),
+                errmsg("could not stat A150 manifest \"%s\": %m", path)
+            )
+        );
+    }
+    if (!S_ISREG(st.st_mode))
+    {
+        ereport(ERROR, (errmsg("A150 manifest must be a regular file")));
+    }
+    if (st.st_size <= 0 || st.st_size > A150_MAX_MANIFEST_BYTES)
+    {
+        ereport(
+            ERROR,
+            (errmsg("A150 manifest size must be between 1 byte and 16 MiB"))
+        );
+    }
+
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode_for_file_access(),
+                errmsg("could not open A150 manifest \"%s\": %m", path)
+            )
+        );
+    }
+
+    len = (Size) st.st_size;
+    buffer = palloc(len + 1);
+    while (pos < len)
+    {
+        ssize_t nread = read(fd, buffer + pos, len - pos);
+
+        if (nread < 0)
+        {
+            int saved_errno = errno;
+
+            close(fd);
+            errno = saved_errno;
+            ereport(
+                ERROR,
+                (
+                    errcode_for_file_access(),
+                    errmsg("could not read A150 manifest \"%s\": %m", path)
+                )
+            );
+        }
+        if (nread == 0)
+        {
+            close(fd);
+            ereport(ERROR, (errmsg("short read from A150 manifest")));
+        }
+        pos += (Size) nread;
+    }
+    close(fd);
+    buffer[len] = '\0';
+    if (len_out != NULL)
+    {
+        *len_out = len;
+    }
+    return buffer;
+}
+
+static Datum
+a150_manifest_jsonb_from_text(const char *manifest_text)
+{
+    return DirectFunctionCall1(jsonb_in, CStringGetDatum(manifest_text));
+}
+
+static char *
+a150_manifest_fingerprint(const char *manifest_text, Size manifest_len)
+{
+    uint64 hash = UINT64CONST(1469598103934665603);
+
+    for (Size i = 0; i < manifest_len; i++)
+    {
+        hash ^= (unsigned char) manifest_text[i];
+        hash *= UINT64CONST(1099511628211);
+    }
+    return psprintf(
+        "fnv1a64:%016llx:%zu",
+        (unsigned long long) hash,
+        (size_t) manifest_len);
+}
+
 static const char *
 sae_generation_payload_kind_name(SaeGenerationPayloadKind payload_kind)
 {
@@ -4223,6 +4384,243 @@ psql_bm25s_sae_generation_list(PG_FUNCTION_ARGS)
         bool isnull = false;
 
         for (int col = 0; col < SBMX_GENERATION_LIST_COLS; col++)
+        {
+            values[col] = SPI_getbinval(
+                SPI_tuptable->vals[i],
+                SPI_tuptable->tupdesc,
+                col + 1,
+                &isnull);
+            nulls[col] = isnull;
+        }
+        tuplestore_putvalues(tupstore, tupdesc, values, nulls);
+    }
+    SPI_finish();
+    return (Datum) 0;
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_a150_model_manifest);
+Datum
+psql_bm25s_a150_model_manifest(PG_FUNCTION_ARGS)
+{
+    char *model_path;
+    char *manifest_text;
+
+    if (PG_ARGISNULL(0))
+    {
+        ereport(ERROR, (errmsg("A150 model path is required")));
+    }
+
+    a150_require_superuser();
+    model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
+    manifest_text = a150_read_manifest_text(model_path, NULL);
+    PG_RETURN_DATUM(a150_manifest_jsonb_from_text(manifest_text));
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_a150_model_create_table);
+Datum
+psql_bm25s_a150_model_create_table(PG_FUNCTION_ARGS)
+{
+    char *schema_name;
+    char *table_name;
+    char *quoted_schema;
+    char *quoted_table;
+    char *query;
+    int spi_result;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    {
+        ereport(ERROR, (errmsg("schema name and table name are required")));
+    }
+
+    schema_name = text_to_cstring(PG_GETARG_TEXT_PP(0));
+    table_name = text_to_cstring(PG_GETARG_TEXT_PP(1));
+    if (schema_name[0] == '\0' || table_name[0] == '\0')
+    {
+        ereport(ERROR, (errmsg("schema name and table name must not be empty")));
+    }
+
+    quoted_schema = sae_quote_identifier(schema_name);
+    quoted_table = sae_quote_identifier(table_name);
+    query = psprintf(
+        "CREATE TABLE IF NOT EXISTS %s.%s ("
+        "model_id text PRIMARY KEY, "
+        "model_path text NOT NULL, "
+        "manifest jsonb NOT NULL, "
+        "metadata jsonb NOT NULL DEFAULT '{}'::jsonb, "
+        "manifest_fingerprint text NOT NULL, "
+        "created_at timestamptz NOT NULL DEFAULT now())",
+        quoted_schema,
+        quoted_table);
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("could not connect to SPI")));
+    }
+    spi_result = SPI_execute(query, false, 0);
+    if (spi_result < 0)
+    {
+        SPI_finish();
+        ereport(ERROR, (errmsg("could not create A150 model table")));
+    }
+    SPI_finish();
+    PG_RETURN_VOID();
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_a150_model_register);
+Datum
+psql_bm25s_a150_model_register(PG_FUNCTION_ARGS)
+{
+    Oid model_relation;
+    text *model_id;
+    char *model_path;
+    char *relation_name;
+    char *query;
+    char *manifest_text;
+    char *fingerprint;
+    Size manifest_len;
+    Datum manifest;
+    Datum metadata = (Datum) 0;
+    Oid argtypes[5] = {TEXTOID, TEXTOID, JSONBOID, JSONBOID, TEXTOID};
+    Datum values[5];
+    char nulls[5] = {' ', ' ', ' ', 'n', ' '};
+    int spi_result;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg(
+                    "model table, model id, and model path are required")
+            )
+        );
+    }
+
+    a150_require_superuser();
+    model_relation = PG_GETARG_OID(0);
+    model_id = PG_GETARG_TEXT_PP(1);
+    model_path = text_to_cstring(PG_GETARG_TEXT_PP(2));
+    if (VARSIZE_ANY_EXHDR(model_id) == 0)
+    {
+        ereport(ERROR, (errmsg("A150 model id must not be empty")));
+    }
+    if (!PG_ARGISNULL(3))
+    {
+        metadata = PG_GETARG_DATUM(3);
+        nulls[3] = ' ';
+    }
+
+    manifest_text = a150_read_manifest_text(model_path, &manifest_len);
+    manifest = a150_manifest_jsonb_from_text(manifest_text);
+    fingerprint = a150_manifest_fingerprint(manifest_text, manifest_len);
+
+    relation_name = sae_relation_name(model_relation);
+    query = psprintf(
+        "INSERT INTO %s("
+        "model_id, model_path, manifest, metadata, manifest_fingerprint"
+        ") VALUES ($1, $2, $3, COALESCE($4, '{}'::jsonb), $5) "
+        "ON CONFLICT (model_id) DO UPDATE SET "
+        "model_path = EXCLUDED.model_path, "
+        "manifest = EXCLUDED.manifest, "
+        "metadata = EXCLUDED.metadata, "
+        "manifest_fingerprint = EXCLUDED.manifest_fingerprint, "
+        "created_at = now()",
+        relation_name);
+    values[0] = PointerGetDatum(model_id);
+    values[1] = CStringGetTextDatum(model_path);
+    values[2] = manifest;
+    values[3] = metadata;
+    values[4] = CStringGetTextDatum(fingerprint);
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("could not connect to SPI")));
+    }
+    spi_result = SPI_execute_with_args(
+        query,
+        5,
+        argtypes,
+        values,
+        nulls,
+        false,
+        0);
+    if (spi_result < 0)
+    {
+        SPI_finish();
+        ereport(ERROR, (errmsg("could not register A150 model")));
+    }
+    SPI_finish();
+    PG_RETURN_VOID();
+}
+
+PG_FUNCTION_INFO_V1(psql_bm25s_a150_model_list);
+Datum
+psql_bm25s_a150_model_list(PG_FUNCTION_ARGS)
+{
+    Oid model_relation;
+    char *relation_name;
+    char *query;
+    int spi_result;
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+
+    if (PG_ARGISNULL(0))
+    {
+        ereport(ERROR, (errmsg("A150 model table is required")));
+    }
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
+    {
+        ereport(ERROR, (errmsg("set-valued function called in context "
+                               "that cannot accept a set")));
+    }
+    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+    MemoryContextSwitchTo(oldcontext);
+
+    model_relation = PG_GETARG_OID(0);
+    relation_name = sae_relation_name(model_relation);
+    query = psprintf(
+        "SELECT model_id, model_path, manifest, metadata, "
+        "manifest_fingerprint, created_at "
+        "FROM %s ORDER BY model_id",
+        relation_name);
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("could not connect to SPI")));
+    }
+    spi_result = SPI_execute(query, true, 0);
+    if (spi_result < 0)
+    {
+        SPI_finish();
+        ereport(ERROR, (errmsg("could not list A150 models")));
+    }
+
+    for (uint64 i = 0; i < SPI_processed; i++)
+    {
+        Datum values[A150_MODEL_LIST_COLS];
+        bool nulls[A150_MODEL_LIST_COLS] = {false};
+        bool isnull = false;
+
+        for (int col = 0; col < A150_MODEL_LIST_COLS; col++)
         {
             values[col] = SPI_getbinval(
                 SPI_tuptable->vals[i],

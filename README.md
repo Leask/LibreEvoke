@@ -1,6 +1,6 @@
-# 🐿️ psql_bm25s
+# 🐿️ ii42
 
-`psql_bm25s` ([Technical Report](docs/technical-report.md)) is a PostgreSQL extension inspired by
+`ii42` ([Technical Report](docs/technical-report.md)) is a PostgreSQL extension inspired by
 [`bm25s`](https://github.com/xhluca/bm25s) and implemented as a
 PostgreSQL-native access method.
 
@@ -20,7 +20,7 @@ database workloads with frequent `INSERT`, `UPDATE`, and `DELETE`.
 
 Current mainline capabilities:
 
-- native `CREATE INDEX USING psql_bm25s`
+- native `CREATE INDEX USING ii42`
 - indexed column types:
   - `text`
   - `varchar`
@@ -32,11 +32,12 @@ Current mainline capabilities:
 - opt-in field-aware multicolumn indexes with query-time field
   weights
 - canonical exact BM25 retrieval APIs:
-  - `psql_bm25s_query_tokens(...)`
-  - `psql_bm25s_query_ids(...)`
+  - `ii42_query_tokens(...)`
+  - `ii42_query_ids(...)`
 - SQL-facing convenience surfaces:
-  - `psql_bm25s_query(...)`
-  - `psql_bm25s_query_prepared(...)`
+  - `ii42_search(...)`
+  - `ii42_query(...)`
+  - `ii42_query_prepared(...)`
   - `tokens @@ 'query text'`
   - `ORDER BY tokens <=> ... ASC LIMIT k`
   - `ORDER BY token_ids <=> ... ASC LIMIT k`
@@ -91,7 +92,7 @@ managed corpora. PostgreSQL adds different requirements:
 - planner-visible SQL access
 - operationally manageable index maintenance under row churn
 
-`psql_bm25s` keeps the BM25 semantics aligned while extending the
+`ii42` keeps the BM25 semantics aligned while extending the
 storage and maintenance layers so the index behaves more like a database
 index and less like a one-shot offline artifact.
 
@@ -111,7 +112,7 @@ Current high-level read:
 
 Current performance matrix, with dataset size and QPS:
 
-| Dataset | Docs | Queries | upstream `bm25s` QPS | `psql_bm25s ids` QPS | `psql_bm25s text[]` QPS | `pg_search` QPS | `vchord_bm25` QPS |
+| Dataset | Docs | Queries | upstream `bm25s` QPS | `ii42 ids` QPS | `ii42 text[]` QPS | `pg_search` QPS | `vchord_bm25` QPS |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `arguana` | 8,674 | 1,406 | 1158.34 | 1402.63 | 1112.01 | 115.94 | 78.77 |
 | `climate-fever` | 5,416,593 | 1,535 | 3.04 | 57.78 | 50.75 | 2.84 | 5.25 |
@@ -135,17 +136,17 @@ Trend view by dataset scale:
 
 Current matrix readout:
 
-- `psql_bm25s ids` is the strongest current PostgreSQL path. It beats
+- `ii42 ids` is the strongest current PostgreSQL path. It beats
   upstream on `12/15` datasets and has the strongest suite median.
-- `psql_bm25s text[]` is also strong. It beats upstream on `11/15`
+- `ii42 text[]` is also strong. It beats upstream on `11/15`
   datasets and now sits nearly level with `ids` on the suite median,
   while still staying well ahead of the other database-engine paths.
 - `vchord_bm25` is materially stronger than `pg_search`, but still
-  trails both `psql_bm25s` paths on the suite median.
+  trails both `ii42` paths on the suite median.
 - `pg_search` remains the weakest engine in the current full-suite
   comparison.
 - The largest workload remains the clearest signal: on `msmarco`,
-  `psql_bm25s ids` reached `96.67` QPS, `psql_bm25s text[]` reached
+  `ii42 ids` reached `96.67` QPS, `ii42 text[]` reached
   `82.13` QPS, `vchord_bm25` reached `18.20` QPS, `pg_search` reached
   `4.44` QPS, and upstream Python `bm25s` reached `1.61` QPS.
 - Mutable-maintenance results are still important, but they are a
@@ -162,30 +163,30 @@ You can get started in three common ways:
 Download the package that matches your PostgreSQL major, OS, and
 architecture from:
 
-- <https://github.com/Intelligent-Internet/psql_bm25s/releases>
+- <https://github.com/Intelligent-Internet/ii42/releases>
 
 Each release `.zip` is built with the PostgreSQL extension files staged
 under their final install paths. A simple install flow is:
 
 ```bash
-curl -L -o psql_bm25s.zip \
-  https://github.com/Intelligent-Internet/psql_bm25s/releases/latest/download/<package>.zip
-unzip psql_bm25s.zip
+curl -L -o ii42.zip \
+  https://github.com/Intelligent-Internet/ii42/releases/latest/download/<package>.zip
+unzip ii42.zip
 sudo rsync -a <package>/ /
 ```
 
 Replace `<package>` with the actual archive directory name from the
-release, for example `psql_bm25s-v0.4.7-linux-x86_64-pg18`.
+release, for example `ii42-v0.1.0-linux-x86_64-pg18`.
 
 After copying the files, restart PostgreSQL if needed, then enable the
 extension in the target database:
 
 ```sql
-CREATE EXTENSION psql_bm25s;
+CREATE EXTENSION ii42;
 ```
 
 If you want a non-`public` extension schema, choose it at creation time with
-`CREATE EXTENSION psql_bm25s WITH SCHEMA ext;`. The extension is not
+`CREATE EXTENSION ii42 WITH SCHEMA ext;`. The extension is not
 relocatable after creation because SQL helper functions capture the extension
 schema for safe wrapper resolution.
 
@@ -193,27 +194,27 @@ schema for safe wrapper resolution.
 
 Prebuilt PostgreSQL 18 images are published to:
 
-- <https://github.com/orgs/Intelligent-Internet/packages?repo_name=psql_bm25s>
+- <https://github.com/orgs/Intelligent-Internet/packages?repo_name=ii42>
 
 Pull either the floating PG18 tag or a versioned release tag:
 
 ```bash
-docker pull ghcr.io/intelligent-internet/psql_bm25s:pg18
+docker pull ghcr.io/intelligent-internet/ii42:pg18
 # or:
-docker pull ghcr.io/intelligent-internet/psql_bm25s:pg18-v0.4.7
+docker pull ghcr.io/intelligent-internet/ii42:pg18-v0.1.0
 ```
 
 Start PostgreSQL with the extension preinstalled:
 
 ```bash
 docker run -d \
-  --name psql-bm25s-pg18 \
+  --name ii42-pg18 \
   -e POSTGRES_PASSWORD=postgres \
   -p 5432:5432 \
-  ghcr.io/intelligent-internet/psql_bm25s:pg18
+  ghcr.io/intelligent-internet/ii42:pg18
 ```
 
-The image init scripts create `psql_bm25s` in `postgres`, `template1`,
+The image init scripts create `ii42` in `postgres`, `template1`,
 and the optional `POSTGRES_DB` database on first boot.
 
 ### 3. Build from source
@@ -226,7 +227,7 @@ example: insert rows, index a `text` column with default options, and
 run a top-k BM25 query.
 
 ```sql
-CREATE EXTENSION psql_bm25s;
+CREATE EXTENSION ii42;
 
 DROP TABLE IF EXISTS docs;
 
@@ -243,10 +244,10 @@ INSERT INTO docs (id, title, body) VALUES
     (4, 'cat guide', 'small cat animal care');
 
 CREATE INDEX docs_bm25_idx
-    ON docs USING psql_bm25s (body);
+    ON docs USING ii42 (body);
 
 SELECT d.id, d.title, h.score
-FROM psql_bm25s_query(
+FROM ii42_search(
     'docs_bm25_idx'::regclass,
     'apple fruit',
     5
@@ -276,8 +277,8 @@ maintenance policy examples, start with:
 
 Use these as the default exact BM25 entry points:
 
-- `psql_bm25s_query_ids(...)`
-- `psql_bm25s_query_tokens(...)`
+- `ii42_query_ids(...)`
+- `ii42_query_tokens(...)`
 
 These are the clearest semantic surface and the main benchmark path.
 
@@ -286,35 +287,36 @@ These are the clearest semantic surface and the main benchmark path.
 The extension exposes three layers of query surface:
 
 1. Canonical exact BM25 APIs
-   - `psql_bm25s_query_ids(...)`
-   - `psql_bm25s_query_tokens(...)`
+   - `ii42_query_ids(...)`
+   - `ii42_query_tokens(...)`
 2. SQL convenience retrieval
-   - `psql_bm25s_query(...)`
-   - `psql_bm25s_query_prepared(...)`
+   - `ii42_search(...)`
+   - `ii42_query(...)`
+   - `ii42_query_prepared(...)`
 3. Planner/operator integration
    - `@@`
    - `<=>`
 
 The canonical exact BM25 contract is defined by rowset retrieval APIs
-that return `psql_bm25s_result_hit` rows. They are the main benchmark path and
+that return `ii42_result_hit` rows. They are the main benchmark path and
 the clearest semantic surface.
 
 Important semantic boundaries:
 
 - `@@` is a document-match predicate, not a ranking API
 - `<=>` aligns with true BM25 ordering only when PostgreSQL executes a
-  real `psql_bm25s` index scan
+  real `ii42` index scan
 - raw-query retrieval is exact for the supported surface, but grouped
   boolean and phrase queries may use bounded heap verification and are
   intentionally slower than simple array-based retrieval
 
 ## Hybrid BM25/Vector Fusion
 
-For RAG-style ranking, `psql_bm25s` can combine BM25 candidates, vector
+For RAG-style ranking, `ii42` can combine BM25 candidates, vector
 candidates, and other ranked SQL candidate sources into one weighted top-k
 inside PostgreSQL. The fusion path is C-backed and keeps vector support
 optional: `pgvector`, VectorChord, or another vector extension can own vector
-retrieval, while `psql_bm25s` owns normalization, weighting, de-duplication,
+retrieval, while `ii42` owns normalization, weighting, de-duplication,
 and final ordering.
 
 Use [Hybrid Vector/BM25 Search](docs/hybrid-search.md) for query examples and
@@ -323,7 +325,7 @@ boundaries, performance guidance, and validation coverage.
 
 ## Mutable-Workload Index Design
 
-`psql_bm25s` extends the original static `bm25s` storage idea with
+`ii42` extends the original static `bm25s` storage idea with
 PostgreSQL-native mutable-index maintenance. The goal is to keep BM25
 semantics stable while making `INSERT`, `UPDATE`, `DELETE`, `VACUUM`,
 restart, crash recovery, and physical replication operationally manageable.

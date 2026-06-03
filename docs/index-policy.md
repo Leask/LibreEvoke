@@ -1,6 +1,6 @@
 # Index Policy
 
-`psql_bm25s` uses one public maintenance switch:
+`ii42` uses one public maintenance switch:
 `consistency`. The option selects the contract between write cost, query
 freshness, and automatic convergence.
 
@@ -56,7 +56,7 @@ rebuild. Use `auto_rebuild_threshold` and `auto_rebuild_delta_bytes` to control
 when background workers should consolidate the durable delta. Short-term stale
 BM25 results are allowed.
 
-The recommended deployment path loads `psql_bm25s` through
+The recommended deployment path loads `ii42` through
 `shared_preload_libraries`. That starts a timer-based generic catch-up
 supervisor which periodically wakes bounded workers. Each worker maintains at
 most one due index, exits, and uses advisory locks to avoid duplicate work on
@@ -82,12 +82,12 @@ when the index has pending stale state. Results are usable, but they are not
 fresh until maintenance runs.
 
 No self-triggered background maintenance runs for this policy. Use
-`psql_bm25s_index_maintain(...)`, `psql_bm25s_index_try_maintain(...)`,
-`psql_bm25s_index_refresh(...)`, or `REINDEX INDEX` on an explicit schedule.
+`ii42_index_maintain(...)`, `ii42_index_try_maintain(...)`,
+`ii42_index_refresh(...)`, or `REINDEX INDEX` on an explicit schedule.
 
 ## Defaults and Valid Parameters
 
-When `consistency` is omitted, `psql_bm25s` uses `realtime`. This matches the
+When `consistency` is omitted, `ii42` uses `realtime`. This matches the
 PostgreSQL default expectation that committed writes should be visible to later
 queries without opting into stale results.
 
@@ -122,9 +122,9 @@ convergence and bound foreground query work by record and byte size. The
 rebuild thresholds are deliberately separate from the query overlay limits so
 large indexes do not rebuild a multi-gigabyte active generation merely because
 a small delta became too expensive to merge inline. Global maintenance scheduling is
-controlled by `psql_bm25s.maintenance_worker_limit` and
-`psql_bm25s.maintenance_timer_interval_ms`; shared-preload startup warmup is
-controlled separately by `psql_bm25s.preload_timer_interval_ms` so maintenance
+controlled by `ii42.maintenance_worker_limit` and
+`ii42.maintenance_timer_interval_ms`; shared-preload startup warmup is
+controlled separately by `ii42.preload_timer_interval_ms` so maintenance
 throttling does not delay resident-cache warmup. Set them in
 `postgresql.conf` and reload or restart PostgreSQL. Set
 `auto_rebuild_threshold = 0` explicitly only when the lowest write-path payload
@@ -136,7 +136,7 @@ Default realtime index:
 
 ```sql
 CREATE INDEX docs_body_bm25_idx
-    ON docs USING psql_bm25s (body)
+    ON docs USING ii42 (body)
     WITH (
         consistency = 'realtime'
     );
@@ -146,7 +146,7 @@ Query-first knowledge-base index:
 
 ```sql
 CREATE INDEX docs_body_bm25_idx
-    ON docs USING psql_bm25s (body)
+    ON docs USING ii42 (body)
     WITH (
         consistency = 'eventual'
     );
@@ -156,7 +156,7 @@ Manual-refresh index:
 
 ```sql
 CREATE INDEX docs_body_bm25_idx
-    ON docs USING psql_bm25s (body)
+    ON docs USING ii42 (body)
     WITH (
         consistency = 'manual'
     );
@@ -180,7 +180,7 @@ refresh tooling, not data that can be overlaid into exact query results.
 
 For text-like indexes, eventual consistency has an important write-path
 optimization: when PostgreSQL reports that an indexed value is unchanged,
-`psql_bm25s` can skip storing a full delta payload and batch lightweight debt
+`ii42` can skip storing a full delta payload and batch lightweight debt
 until commit. This is the path intended for large backfills that update
 non-indexed columns on knowledge-base tables.
 
@@ -218,7 +218,7 @@ Shared-preload parameters:
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `auto_preload` | `0` | Best-effort shared-preload priority. `0` disables proactive background preload only. Positive values mark the index for background preload when `psql_bm25s` is loaded through `shared_preload_libraries` and `psql_bm25s.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee. |
+| `auto_preload` | `0` | Best-effort shared-preload priority. `0` disables proactive background preload only. Positive values mark the index for background preload when `ii42` is loaded through `shared_preload_libraries` and `ii42.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee. |
 
 `auto_preload` is independent of `consistency`: it controls proactive immutable
 generation residency, not write/query freshness. In a shared-preload
@@ -236,10 +236,10 @@ Global maintenance GUCs:
 
 | GUC | Default | Meaning |
 | --- | --- | --- |
-| `psql_bm25s.maintenance_worker_limit` | `1` | Extension-level worker cap, clamped to PostgreSQL `max_worker_processes`. |
-| `psql_bm25s.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval. Each warmup cycle drains all currently due marked indexes in priority order; values below `1000` are clamped to one second. |
-| `psql_bm25s.maintenance_timer_interval_ms` | `60000` | Rebuild/catch-up interval and no-preload touch cooldown; values below `1000` are clamped to one second. |
-| `psql_bm25s.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild memory admission budget. Workers use the standard in-memory builder only when its estimate has substantial headroom and the active payload is small enough for the in-memory path, fall back to compact for smaller medium payloads, then to the spill builder, and skip with `reason=memory_budget` when no estimate fits. |
+| `ii42.maintenance_worker_limit` | `1` | Extension-level worker cap, clamped to PostgreSQL `max_worker_processes`. |
+| `ii42.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval. Each warmup cycle drains all currently due marked indexes in priority order; values below `1000` are clamped to one second. |
+| `ii42.maintenance_timer_interval_ms` | `60000` | Rebuild/catch-up interval and no-preload touch cooldown; values below `1000` are clamped to one second. |
+| `ii42.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild memory admission budget. Workers use the standard in-memory builder only when its estimate has substantial headroom and the active payload is small enough for the in-memory path, fall back to compact for smaller medium payloads, then to the spill builder, and skip with `reason=memory_budget` when no estimate fits. |
 
 These GUCs are global `SIGHUP` settings. Configure them through PostgreSQL
 configuration and reload or restart the server; they are not per-index
@@ -248,22 +248,22 @@ reloptions and are not meant to be adjusted per query session.
 Example service configuration:
 
 ```conf
-shared_preload_libraries = 'psql_bm25s'
-psql_bm25s.shared_generation_cache_size = '64GB'
-psql_bm25s.maintenance_worker_limit = 1
-psql_bm25s.preload_timer_interval_ms = 1000
-psql_bm25s.maintenance_timer_interval_ms = 60000
-psql_bm25s.maintenance_rebuild_memory_budget = '32768MB'
+shared_preload_libraries = 'ii42'
+ii42.shared_generation_cache_size = '64GB'
+ii42.maintenance_worker_limit = 1
+ii42.preload_timer_interval_ms = 1000
+ii42.maintenance_timer_interval_ms = 60000
+ii42.maintenance_rebuild_memory_budget = '32768MB'
 ```
 
 Equivalent SQL configuration for a running cluster:
 
 ```sql
-ALTER SYSTEM SET psql_bm25s.shared_generation_cache_size = '64GB';
-ALTER SYSTEM SET psql_bm25s.maintenance_worker_limit = '1';
-ALTER SYSTEM SET psql_bm25s.preload_timer_interval_ms = '1000';
-ALTER SYSTEM SET psql_bm25s.maintenance_timer_interval_ms = '60000';
-ALTER SYSTEM SET psql_bm25s.maintenance_rebuild_memory_budget = '32768MB';
+ALTER SYSTEM SET ii42.shared_generation_cache_size = '64GB';
+ALTER SYSTEM SET ii42.maintenance_worker_limit = '1';
+ALTER SYSTEM SET ii42.preload_timer_interval_ms = '1000';
+ALTER SYSTEM SET ii42.maintenance_timer_interval_ms = '60000';
+ALTER SYSTEM SET ii42.maintenance_rebuild_memory_budget = '32768MB';
 SELECT pg_reload_conf();
 ```
 
@@ -333,7 +333,7 @@ arrays and the shared-cache preload target as the main memory consumers.
 Inspect current state and the selected automatic builder with:
 
 ```sql
-SELECT psql_bm25s_generation_cache_state('docs_bm25_idx'::regclass);
+SELECT ii42_generation_cache_state('docs_bm25_idx'::regclass);
 ```
 
 For a compact fleet view:
@@ -341,11 +341,11 @@ For a compact fleet view:
 ```sql
 SELECT
     n.nspname || '.' || c.relname AS index_name,
-    psql_bm25s_generation_cache_state(c.oid) AS state
+    ii42_generation_cache_state(c.oid) AS state
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 JOIN pg_am am ON am.oid = c.relam
-WHERE am.amname = 'psql_bm25s'
+WHERE am.amname = 'ii42'
 ORDER BY n.nspname, c.relname;
 ```
 
@@ -374,32 +374,32 @@ semantics.
 
 ## Maintenance APIs
 
-- `psql_bm25s_index_details(regclass)` reports index metadata, consistency
+- `ii42_index_details(regclass)` reports index metadata, consistency
   mode, pending writes, pending deletes, delta records, delta bytes, rebuild
   count, stale state, and active maintenance policy parameters as structured
   columns.
-- `psql_bm25s_index_policy_recommend(regclass, profile text DEFAULT
+- `ii42_index_policy_recommend(regclass, profile text DEFAULT
   'balanced')` returns a structured recommendation for a workload profile. It
   is advisory only and does not mutate the index.
-- `psql_bm25s_index_maintain(regclass)` rebuilds when pending or stale state
+- `ii42_index_maintain(regclass)` rebuilds when pending or stale state
   exists, and otherwise returns a no-op result.
-- `psql_bm25s_index_try_maintain(regclass)` is the non-blocking scheduler
+- `ii42_index_try_maintain(regclass)` is the non-blocking scheduler
   primitive. It returns retryable no-op results when locks are busy or the
   staged payload is invalidated by non-tail-compatible concurrent changes.
-- `psql_bm25s_index_maintain_due(max_indexes integer DEFAULT 1)` scans due
+- `ii42_index_maintain_due(max_indexes integer DEFAULT 1)` scans due
   `eventual` indexes owned by the current role in the current database and
   calls the same non-blocking maintenance primitive. It uses the same stale and
   debt priority as the built-in catch-up worker.
-- `psql_bm25s_index_refresh(regclass)` forces a refresh of the named index.
-- `psql_bm25s_generation_cache_clear()` clears backend-local cache state and
+- `ii42_index_refresh(regclass)` forces a refresh of the named index.
+- `ii42_generation_cache_clear()` clears backend-local cache state and
   best-effort volatile shared-generation descriptors.
-- `psql_bm25s_generation_cache_state(regclass)` reports the observable
+- `ii42_generation_cache_state(regclass)` reports the observable
   generation key, shared-cache eligibility, descriptor validity, and mapped
   shared memory size for one index.
-- `psql_bm25s_generation_cache_preload(regclass)` warms the best available
+- `ii42_generation_cache_preload(regclass)` warms the best available
   generation-cache tier for one index before application traffic arrives.
 
-For query-first eventual indexes, `psql_bm25s_index_try_maintain(...)` uses
+For query-first eventual indexes, `ii42_index_try_maintain(...)` uses
 staged generation maintenance: it builds the replacement payload from a normal
 MVCC heap snapshot, appends the new generation to the index relation, and then
 publishes with a small metapage switch. A crash before publish keeps the old
@@ -439,7 +439,7 @@ attach, publishes into shared memory, or reports a shared-cache error. It does
 not silently load many private backend-local copies for a share-required
 generation.
 
-`REINDEX`, `psql_bm25s_index_refresh(...)`, blocking maintenance, and staged
+`REINDEX`, `ii42_index_refresh(...)`, blocking maintenance, and staged
 eventual maintenance all publish a new observable generation key. Existing
 readers keep using the generation they already attached to; new readers attach
 the latest valid generation or rebuild a local view from the index relation.
@@ -454,11 +454,11 @@ Operational notes:
 - The shared cache is enabled by default for sufficiently large payloads.
 - Small and medium indexes skip descriptor lookup to avoid adding overhead to
   the hot path unless the optional shared-preload arena is active.
-- `psql_bm25s_generation_cache_state(...)` is for diagnostics and tests; it is
+- `ii42_generation_cache_state(...)` is for diagnostics and tests; it is
   not needed in normal query paths.
-- `psql_bm25s_generation_cache_preload(...)` is useful in deployment hooks,
+- `ii42_generation_cache_preload(...)` is useful in deployment hooks,
   rolling restarts, or scheduled warmup jobs for large connection pools.
-- `psql_bm25s_generation_cache_clear()` is an operational cleanup tool. It can
+- `ii42_generation_cache_clear()` is an operational cleanup tool. It can
   remove descriptors, but the next reader can always reconstruct from the
   index relation.
 - The first backend still pays the cost to read and publish the generation.
@@ -484,19 +484,19 @@ Minimal setup:
 For `eventual` indexes, schedule the due-index helper:
 
 ```sql
-SELECT psql_bm25s_index_maintain_due(2);
+SELECT ii42_index_maintain_due(2);
 ```
 
 For `manual` indexes, schedule explicit index maintenance:
 
 ```sql
-SELECT psql_bm25s_index_try_maintain('docs_body_bm25_idx'::regclass);
+SELECT ii42_index_try_maintain('docs_body_bm25_idx'::regclass);
 ```
 
-Use `psql_bm25s_index_maintain(...)` instead of
-`psql_bm25s_index_try_maintain(...)` only when the scheduled job is allowed to
+Use `ii42_index_maintain(...)` instead of
+`ii42_index_try_maintain(...)` only when the scheduled job is allowed to
 wait for the required locks. Manual indexes are not discovered by
-`psql_bm25s_index_maintain_due(...)`; list them explicitly in the scheduled
+`ii42_index_maintain_due(...)`; list them explicitly in the scheduled
 SQL.
 
 ## Operational Guidance
@@ -508,8 +508,8 @@ SQL.
 - Use `manual` for static benchmark paths, one-shot imports, or systems where
   index refresh is controlled by an external job.
 - Monitor maintenance with
-  `psql_bm25s_index_details('index_name'::regclass)`.
-- Prefer `psql_bm25s_index_try_maintain(...)` in unattended jobs because it is
+  `ii42_index_details('index_name'::regclass)`.
+- Prefer `ii42_index_try_maintain(...)` in unattended jobs because it is
   retryable and avoids waiting on busy locks.
 
 Representative benchmark summaries are collected in

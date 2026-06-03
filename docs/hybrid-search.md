@@ -3,7 +3,7 @@
 Hybrid search combines lexical BM25 candidates with semantic vector
 candidates inside PostgreSQL. The implementation is intentionally a late
 fusion layer: each source keeps its own best index access path, and
-`psql_bm25s` only combines already-retrieved candidates.
+`ii42` only combines already-retrieved candidates.
 
 This keeps the core extension independent from `pgvector`, VectorChord, and
 other vector extensions. Vector candidates are supplied as ordinary SQL rows
@@ -25,7 +25,7 @@ simpler and faster.
 
 ## Candidate Model
 
-The fusion layer operates on `psql_bm25s_result_hybrid_candidate` values:
+The fusion layer operates on `ii42_result_hybrid_candidate` values:
 
 - `source_name`: stable source label such as `title`, `body`, or `embedding`
 - `ctid`: row identity for same-table fusion within one statement
@@ -35,7 +35,7 @@ The fusion layer operates on `psql_bm25s_result_hybrid_candidate` values:
 - `normalizer`: score normalization strategy
 - `direction`: whether higher or lower raw values are better
 
-The output is a set of `psql_bm25s_result_hybrid_hit` rows with:
+The output is a set of `ii42_result_hybrid_hit` rows with:
 
 - final fused score
 - source count
@@ -48,7 +48,7 @@ The output is a set of `psql_bm25s_result_hybrid_hit` rows with:
 The debug fields are part of the API because hybrid ranking is only useful
 when the final order can be inspected and tuned.
 
-`psql_bm25s_hybrid_fuse_candidates(...)` uses a C fast path for the actual
+`ii42_hybrid_fuse_candidates(...)` uses a C fast path for the actual
 normalization, de-duplication, grouping, and final ordering. Application
 queries should use that public C-backed function directly.
 
@@ -99,12 +99,12 @@ and BM25 acts as a lexical boost, see
 
 ## BM25 Sources
 
-BM25 candidates can be created directly from a `psql_bm25s` index:
+BM25 candidates can be created directly from a `ii42` index:
 
 ```sql
 WITH bm25_candidates AS (
     SELECT c
-    FROM psql_bm25s_hybrid_bm25_candidates(
+    FROM ii42_hybrid_bm25_candidates(
         'title',
         'docs_title_bm25_idx'::regclass,
         'how to use a computer',
@@ -113,7 +113,7 @@ WITH bm25_candidates AS (
     ) AS c
 )
 SELECT h.*
-FROM psql_bm25s_hybrid_fuse_candidates(
+FROM ii42_hybrid_fuse_candidates(
     ARRAY(SELECT c FROM bm25_candidates),
     20,
     'rrf'
@@ -132,7 +132,7 @@ With VectorChord or pgvector installed, the vector side can look like this:
 
 ```sql
 WITH vector_candidates AS (
-    SELECT psql_bm25s_hybrid_vector_candidate(
+    SELECT ii42_hybrid_vector_candidate(
         'embedding',
         d.ctid,
         (d.embedding <-> '[0.1,0.2,0.3]'::vector)::real,
@@ -147,7 +147,7 @@ WITH vector_candidates AS (
     LIMIT 1000
 )
 SELECT h.*
-FROM psql_bm25s_hybrid_fuse_candidates(
+FROM ii42_hybrid_fuse_candidates(
     ARRAY(SELECT c FROM vector_candidates),
     20,
     'rrf'
@@ -156,7 +156,7 @@ FROM psql_bm25s_hybrid_fuse_candidates(
 
 For RRF, the vector normalizer is not used; only rank and weight matter. For
 score fusion, vector distances should normally use `lower_is_better` through
-`psql_bm25s_hybrid_vector_candidate(...)`, with `minmax`,
+`ii42_hybrid_vector_candidate(...)`, with `minmax`,
 `negative_distance`, or `inverse_distance`.
 
 ## Mixed BM25 And Vector Example
@@ -164,7 +164,7 @@ score fusion, vector distances should normally use `lower_is_better` through
 ```sql
 WITH title_candidates AS (
     SELECT c
-    FROM psql_bm25s_hybrid_bm25_candidates(
+    FROM ii42_hybrid_bm25_candidates(
         'title',
         'docs_title_bm25_idx'::regclass,
         'how to use a computer',
@@ -174,7 +174,7 @@ WITH title_candidates AS (
 ),
 body_candidates AS (
     SELECT c
-    FROM psql_bm25s_hybrid_bm25_candidates(
+    FROM ii42_hybrid_bm25_candidates(
         'body',
         'docs_body_bm25_idx'::regclass,
         'how to use a computer hahhaha',
@@ -183,7 +183,7 @@ body_candidates AS (
     ) AS c
 ),
 vector_candidates AS (
-    SELECT psql_bm25s_hybrid_vector_candidate(
+    SELECT ii42_hybrid_vector_candidate(
         'embedding',
         d.ctid,
         (d.embedding <-> '[0.1,0.2,0.3]'::vector)::real,
@@ -201,7 +201,7 @@ vector_candidates AS (
 ),
 hybrid_hits AS (
     SELECT *
-    FROM psql_bm25s_hybrid_fuse_candidates(
+    FROM ii42_hybrid_fuse_candidates(
         ARRAY(
             SELECT c FROM title_candidates
             UNION ALL
@@ -247,7 +247,7 @@ CREATE EXTENSION IF NOT EXISTS vchord;
 
 EXPLAIN
 WITH vector_candidates AS (
-    SELECT psql_bm25s_hybrid_vector_candidate(
+    SELECT ii42_hybrid_vector_candidate(
         'embedding',
         d.ctid,
         (d.embedding <-> '[0.1,0.2,0.3]'::vector)::real,
@@ -262,7 +262,7 @@ WITH vector_candidates AS (
     LIMIT 1000
 )
 SELECT *
-FROM psql_bm25s_hybrid_fuse_candidates(
+FROM ii42_hybrid_fuse_candidates(
     ARRAY(SELECT c FROM vector_candidates),
     20,
     'rrf'

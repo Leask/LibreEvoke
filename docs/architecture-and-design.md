@@ -1,12 +1,12 @@
 # Architecture and Design
 
-`psql_bm25s` is organized around four layers.
+`ii42` is organized around four layers.
 
 ## 1. BM25 Core
 
 Core file:
 
-- `src/psql_bm25s_core.c`
+- `src/ii42_core.c`
 
 Responsibilities:
 
@@ -22,12 +22,12 @@ This is the layer that stays closest to upstream `bm25s`.
 
 Core file:
 
-- `src/psql_bm25s_storage.c`
+- `src/ii42_storage.c`
 
 Responsibilities:
 
 - stable little-endian serialization
-- stored payload for the internal `psql_bm25s_index` SQL type
+- stored payload for the internal `ii42_index` SQL type
 - stored payload for the PostgreSQL index relation
 
 Current storage extends the earlier single-payload design with exact
@@ -41,11 +41,11 @@ stats required for maintainable mutable workloads:
 
 Core file:
 
-- `src/psql_bm25s_pg.c`
+- `src/ii42_pg.c`
 
 Responsibilities:
 
-- `psql_bm25s_index` I/O
+- `ii42_index` I/O
 - standalone builder and top-k functions
 - SQL-visible helpers around the core storage type
 
@@ -53,11 +53,11 @@ Responsibilities:
 
 Core file:
 
-- `src/psql_bm25s_am.c`
+- `src/ii42_am.c`
 
 Responsibilities:
 
-- `CREATE INDEX USING psql_bm25s`
+- `CREATE INDEX USING ii42`
 - ordered scans through `<=>`
 - predicate scans through `@@`
 - canonical retrieval APIs over stored indexes
@@ -77,7 +77,7 @@ Responsibilities:
 ## Mainline Enhancement Over Original bm25s Storage
 
 Original `bm25s` is optimized for fast retrieval over a static or
-externally managed corpus. `psql_bm25s` adds the database-facing layer:
+externally managed corpus. `ii42` adds the database-facing layer:
 
 - persisted maintenance metadata
 - transaction-aware batching

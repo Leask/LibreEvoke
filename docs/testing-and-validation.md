@@ -22,7 +22,7 @@ make installcheck
 ## What Integration Tests Cover
 
 - extension installation
-- `CREATE INDEX USING psql_bm25s`
+- `CREATE INDEX USING ii42`
 - `text[]`, `varchar[]`, `text`, `varchar`, and `int4[]` indexing
 - canonical BM25 search APIs
 - raw-query retrieval
@@ -78,7 +78,7 @@ synthetic vector-like candidates so the test suite does not require
 - RRF fusion
 - score fusion with `minmax`, `zscore`, `rank`, and `inverse_distance`
 - mixed BM25-like and vector-distance-like candidates
-- BM25 adapter output from `psql_bm25s_query(...)`
+- BM25 adapter output from `ii42_query(...)`
 
 The schema smoke test also calls the hybrid fusion API from a non-`public`
 extension schema, including the `0.2.0` to current-version upgrade path.
@@ -115,8 +115,8 @@ python3 scripts/test_shared_preload_generation_cache.py \
 ```
 
 This script starts a temporary PostgreSQL cluster with
-`shared_preload_libraries = 'psql_bm25s'`, configures
-`psql_bm25s.shared_generation_cache_size`, creates a BM25 index, prewarms it,
+`shared_preload_libraries = 'ii42'`, configures
+`ii42.shared_generation_cache_size`, creates a BM25 index, prewarms it,
 queries it from independent `psql` backends, and verifies that the main
 shared-memory arena has one ready resident generation.
 
@@ -249,7 +249,7 @@ For query-first eventual backfill behavior, use:
 ```bash
 PSQL_BM25S_BENCH_DSN='dbname=postgres user=leask' \
 python3 scripts/benchmark_query_first_eventual_backfill.py \
-    --output /tmp/psql_bm25s_eventual_backfill.json
+    --output /tmp/ii42_eventual_backfill.json
 ```
 
 This benchmark compares eager exact maintenance with query-first eventual
@@ -269,13 +269,13 @@ validation should include all of the following:
 - at least one integration case for:
   - `@@` plus `<=>`
   - `@@@` plus `<=>`
-  - `psql_bm25s_ranked_query(...)`
+  - `ii42_ranked_query(...)`
 - `EXPLAIN (FORMAT JSON)` inspection through:
-  - `psql_bm25s_fast_path_plan(...)`
-  - or `psql_bm25s_fast_path_explain(...)`
+  - `ii42_fast_path_plan(...)`
+  - or `ii42_fast_path_explain(...)`
 
 The goal is not just functional correctness. The goal is to confirm
-that the intended SQL shape still uses a `psql_bm25s` index-aware plan
+that the intended SQL shape still uses a `ii42` index-aware plan
 instead of silently degrading into a broader executor path.
 
 If a new helper only wraps an existing exact surface, the benchmark gate
@@ -296,11 +296,11 @@ The structured field-aware helpers have one focused benchmark slice:
 
 It validates:
 
-- result equivalence against explicit `psql_bm25s_fusion(...)`
+- result equivalence against explicit `ii42_fusion(...)`
 - latency overhead for:
-  - `psql_bm25s_fusion_query_weighted(...)`
-  - `psql_bm25s_fusion_query_fields(...)`
-  - `psql_bm25s_fusion_query(...)`
+  - `ii42_fusion_query_weighted(...)`
+  - `ii42_fusion_query_fields(...)`
+  - `ii42_fusion_query(...)`
 
 Current benchmark summary:
 

@@ -1,6 +1,6 @@
 # Field-Aware Indexes
 
-`psql_bm25s` supports field-aware retrieval in two production shapes:
+`ii42` supports field-aware retrieval in two production shapes:
 
 - separate single-column indexes fused at query time
 - one multicolumn index with `field_aware = true`
@@ -43,7 +43,7 @@ Pretokenized fields:
 
 ```sql
 CREATE INDEX docs_field_bm25_idx
-    ON docs USING psql_bm25s (title_tokens, body_tokens)
+    ON docs USING ii42 (title_tokens, body_tokens)
     WITH (field_aware = true);
 ```
 
@@ -51,7 +51,7 @@ Scalar text fields:
 
 ```sql
 CREATE INDEX docs_text_field_bm25_idx
-    ON docs USING psql_bm25s (title, body)
+    ON docs USING ii42 (title, body)
     WITH (
         field_aware = true,
         text_lowercase = true,
@@ -65,11 +65,11 @@ field identity is not preserved.
 
 ## Query With Field Weights
 
-For token arrays, use `psql_bm25s_field_aware_query_tokens(...)`:
+For token arrays, use `ii42_field_aware_query_tokens(...)`:
 
 ```sql
 SELECT d.id, h.score
-FROM psql_bm25s_field_aware_query_tokens(
+FROM ii42_field_aware_query_tokens(
     'docs_field_bm25_idx'::regclass,
     ARRAY['bird'],
     ARRAY['title_tokens', 'body_tokens'],
@@ -81,12 +81,12 @@ ORDER BY h.score DESC, d.id;
 ```
 
 For scalar `text` or `varchar` fields, use
-`psql_bm25s_field_aware_query(...)` so the query text is tokenized with
+`ii42_field_aware_query(...)` so the query text is tokenized with
 the index text options before field-aware retrieval:
 
 ```sql
 SELECT d.id, h.score
-FROM psql_bm25s_field_aware_query(
+FROM ii42_field_aware_query(
     'docs_text_field_bm25_idx'::regclass,
     'bird migration',
     ARRAY['title', 'body'],
@@ -103,8 +103,8 @@ Pass `NULL` for weights, or omit the argument, to use equal weights.
 
 Generic direct APIs work on field-aware indexes:
 
-- `psql_bm25s_query_tokens(...)`
-- `psql_bm25s_query(...)`
+- `ii42_query_tokens(...)`
+- `ii42_query(...)`
 
 On `field_aware = true` indexes, these APIs search every indexed field with
 equal weight for token queries and simple raw term queries. Use the explicit

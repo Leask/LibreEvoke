@@ -1,6 +1,6 @@
 # Connection Memory and Index Prewarming
 
-This page describes how `psql_bm25s` manages memory across PostgreSQL
+This page describes how `ii42` manages memory across PostgreSQL
 backends, how to size connection pools, and how to actively prewarm large BM25
 indexes.
 
@@ -39,8 +39,8 @@ them for normal deployments.
 
 | Setting | Default | Meaning |
 | --- | --- | --- |
-| `psql_bm25s.workspace_cache_bytes` | `32MB` | Maximum mutable query workspace retained by one backend after a query finishes. Workspaces larger than this are released at the end of the query. |
-| `psql_bm25s.workspace_idle_timeout` | `60s` | How long an idle backend may keep retained mutable workspace. Reclamation is lazy and happens the next time that backend touches a `psql_bm25s` index. |
+| `ii42.workspace_cache_bytes` | `32MB` | Maximum mutable query workspace retained by one backend after a query finishes. Workspaces larger than this are released at the end of the query. |
+| `ii42.workspace_idle_timeout` | `60s` | How long an idle backend may keep retained mutable workspace. Reclamation is lazy and happens the next time that backend touches a `ii42` index. |
 
 `workspace_cache_bytes = 0` releases mutable query workspace after every query.
 `workspace_cache_bytes = -1` keeps workspace without a size cap in the current
@@ -48,13 +48,13 @@ backend. The uncapped mode is mainly useful for controlled benchmark runs or
 small fixed-size connection pools.
 
 `workspace_idle_timeout = 0ms` makes retained workspace expire on the next
-`psql_bm25s` cache entry after it was used. It does not interrupt an active
+`ii42` cache entry after it was used. It does not interrupt an active
 query.
 
 `workspace_idle_timeout = -1` disables idle-time workspace release. If both
 `workspace_cache_bytes` and `workspace_idle_timeout` are set to `-1`, the
 backend keeps mutable workspace until the cached index generation is
-invalidated, the backend exits, or `psql_bm25s_generation_cache_clear()` is
+invalidated, the backend exits, or `ii42_generation_cache_clear()` is
 called.
 
 These settings only affect backend-local scratch buffers such as score arrays,
@@ -74,8 +74,8 @@ For very large connection pools, the optional shared-preload arena can remove
 most fresh-backend mapping overhead:
 
 ```conf
-shared_preload_libraries = 'psql_bm25s'
-psql_bm25s.shared_generation_cache_size = '32GB'
+shared_preload_libraries = 'ii42'
+ii42.shared_generation_cache_size = '32GB'
 ```
 
 The arena must be sized for the resident hot indexes that should stay warm.
@@ -87,11 +87,11 @@ design and failure behavior.
 
 ## Active Prewarming
 
-Use `psql_bm25s_generation_cache_preload(index regclass)` to warm the best
+Use `ii42_generation_cache_preload(index regclass)` to warm the best
 available cache tier for one index:
 
 ```sql
-SELECT public.psql_bm25s_generation_cache_preload(
+SELECT public.ii42_generation_cache_preload(
     'commons.data_pubmed__introduction__bm25_idx'::regclass
 );
 ```
@@ -99,7 +99,7 @@ SELECT public.psql_bm25s_generation_cache_preload(
 The function returns a diagnostic string describing the warmed generation. In
 a shared-preload deployment it can populate the main shared-memory arena before
 application traffic reaches the index. This is an optional deployment hook:
-if a share-capable index is first queried before manual warmup, psql_bm25s
+if a share-capable index is first queried before manual warmup, ii42
 still uses shared publication instead of privately loading one copy per backend.
 Without shared-preload it warms the DSM tier for share-eligible large
 generations.
@@ -107,7 +107,7 @@ generations.
 A simple warmup script can preload selected indexes after deploy or restart:
 
 ```sql
-SELECT public.psql_bm25s_generation_cache_preload(indexrelid)
+SELECT public.ii42_generation_cache_preload(indexrelid)
 FROM pg_index
 WHERE indexrelid::regclass::text IN (
     'commons.data_arxiv__title__bm25_idx',
@@ -148,7 +148,7 @@ Practical guidance:
   first-query scratch allocation cost is acceptable.
 - Raise it only for fixed-size pools where repeat-query latency matters more
   than private memory.
-- Use `psql_bm25s_generation_cache_preload(...)` for hot large indexes after
+- Use `ii42_generation_cache_preload(...)` for hot large indexes after
   deploy, restart, or major index maintenance.
 - Use shared-preload when fresh-backend latency is important and operators can
   change PostgreSQL configuration.
@@ -158,7 +158,7 @@ Practical guidance:
 Inspect the immutable generation cache:
 
 ```sql
-SELECT public.psql_bm25s_generation_cache_state(
+SELECT public.ii42_generation_cache_state(
     'commons.data_pubmed__introduction__bm25_idx'::regclass
 );
 ```
@@ -166,7 +166,7 @@ SELECT public.psql_bm25s_generation_cache_state(
 Clear volatile generation-cache state when testing cold-load behavior:
 
 ```sql
-SELECT public.psql_bm25s_generation_cache_clear();
+SELECT public.ii42_generation_cache_clear();
 ```
 
 This does not change durable index contents. It only clears backend-local

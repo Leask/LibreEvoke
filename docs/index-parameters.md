@@ -1,10 +1,10 @@
 # Index Parameters
 
-`psql_bm25s` exposes index parameters as PostgreSQL reloptions:
+`ii42` exposes index parameters as PostgreSQL reloptions:
 
 ```sql
 CREATE INDEX docs_body_bm25_idx
-    ON docs USING psql_bm25s (body)
+    ON docs USING ii42 (body)
     WITH (
         method = 'lucene',
         idf_method = 'lucene',
@@ -52,9 +52,9 @@ index-time scalar tokenizer path.
 | `text_stem_english` | `false` | Applies English Porter stemming to scalar text tokens. |
 | `text_fold_diacritics` | `false` | Folds Latin diacritics before indexing scalar text. |
 
-Index-bound query helpers such as `psql_bm25s_prepared_query(index_name, ...)`,
-`psql_bm25s_query(index_name, ...)`, and
-`psql_bm25s_query_prepared(...)` inherit omitted scalar text options
+Index-bound query helpers such as `ii42_prepared_query(index_name, ...)`,
+`ii42_query(index_name, ...)`, and
+`ii42_query_prepared(...)` inherit omitted scalar text options
 from the named index. Raw SQL expressions outside a real index scan do not
 silently discover hidden index reloptions; use the index-bound helpers when
 text-processing alignment matters.
@@ -66,7 +66,7 @@ and `varchar` indexes.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `field_aware` | `false` | When `false`, a multicolumn index is a fused-document index. When `true`, each indexed column gets a field-scoped internal token namespace. Generic direct APIs search all fields with equal weight for token and simple raw term queries; `psql_bm25s_field_aware_query_tokens(...)` and `psql_bm25s_field_aware_query(...)` can apply query-time field weights inside one multicolumn index. This is field-aware retrieval, not BM25F and not per-field length normalization. |
+| `field_aware` | `false` | When `false`, a multicolumn index is a fused-document index. When `true`, each indexed column gets a field-scoped internal token namespace. Generic direct APIs search all fields with equal weight for token and simple raw term queries; `ii42_field_aware_query_tokens(...)` and `ii42_field_aware_query(...)` can apply query-time field weights inside one multicolumn index. This is field-aware retrieval, not BM25F and not per-field length normalization. |
 
 See [Multi-Column Fusion Indexes](multicolumn-fusion-indexes.md) and
 [Field-Aware Indexes](field-aware-indexes.md).
@@ -115,19 +115,19 @@ change BM25 scoring or consistency semantics.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `auto_preload` | `0` | Best-effort automatic shared-preload priority. `0` disables background preload only. Positive values mark the index for background preload when `shared_preload_libraries` includes `psql_bm25s` and `psql_bm25s.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee. When the shared-preload arena is configured, share-capable frontend queries require a shared generation: they wait for or create a shared-preload publication and only error if shared publication is not possible, instead of privately cold-loading one copy per backend. |
+| `auto_preload` | `0` | Best-effort automatic shared-preload priority. `0` disables background preload only. Positive values mark the index for background preload when `shared_preload_libraries` includes `ii42` and `ii42.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee. When the shared-preload arena is configured, share-capable frontend queries require a shared generation: they wait for or create a shared-preload publication and only error if shared publication is not possible, instead of privately cold-loading one copy per backend. |
 
 Background maintenance is controlled by global GUCs, not per-index reloptions:
 
 | GUC | Default | Meaning |
 | --- | --- | --- |
-| `psql_bm25s.maintenance_worker_limit` | `1` | Extension-level background maintenance worker cap, clamped to PostgreSQL `max_worker_processes`. Each worker maintains at most one due index. |
-| `psql_bm25s.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval. This is independent from maintenance throttling so startup drains all currently due marked `auto_preload` indexes before rebuild catch-up. Values below `1000` are clamped to one second. |
-| `psql_bm25s.maintenance_timer_interval_ms` | `60000` | Background rebuild/catch-up interval. Without `shared_preload_libraries`, frontend touch wakeups use the same value as their cooldown. Values below `1000` are clamped to one second. |
-| `psql_bm25s.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild admission guard. A worker first admits the standard in-memory builder only when its estimate is comfortably below the budget and the active payload is small enough for the in-memory path, otherwise admits the compact in-memory builder for smaller medium payloads, then the spill builder. If none fit, it skips with `reason=memory_budget` instead of forcing the host into swap. `0` disables the guard. |
+| `ii42.maintenance_worker_limit` | `1` | Extension-level background maintenance worker cap, clamped to PostgreSQL `max_worker_processes`. Each worker maintains at most one due index. |
+| `ii42.preload_timer_interval_ms` | `1000` | Shared-preload warmup interval. This is independent from maintenance throttling so startup drains all currently due marked `auto_preload` indexes before rebuild catch-up. Values below `1000` are clamped to one second. |
+| `ii42.maintenance_timer_interval_ms` | `60000` | Background rebuild/catch-up interval. Without `shared_preload_libraries`, frontend touch wakeups use the same value as their cooldown. Values below `1000` are clamped to one second. |
+| `ii42.maintenance_rebuild_memory_budget` | `32768MB` | Automatic rebuild admission guard. A worker first admits the standard in-memory builder only when its estimate is comfortably below the budget and the active payload is small enough for the in-memory path, otherwise admits the compact in-memory builder for smaller medium payloads, then the spill builder. If none fit, it skips with `reason=memory_budget` instead of forcing the host into swap. `0` disables the guard. |
 
 The shared-preload resident registry is sized automatically from
-`psql_bm25s.shared_generation_cache_size`; it is not a separate preload count
+`ii42.shared_generation_cache_size`; it is not a separate preload count
 limit. The arena size remains the real admission control for large indexes.
 On Linux, the extension also gives the shared-preload arena a best-effort
 `MADV_HUGEPAGE` hint. Set
@@ -141,12 +141,12 @@ reload or restart the server; they are intentionally not per-index knobs.
 Example configuration for the recommended shared-preload deployment:
 
 ```conf
-shared_preload_libraries = 'psql_bm25s'
-psql_bm25s.shared_generation_cache_size = '64GB'
-psql_bm25s.maintenance_worker_limit = 1
-psql_bm25s.preload_timer_interval_ms = 1000
-psql_bm25s.maintenance_timer_interval_ms = 60000
-psql_bm25s.maintenance_rebuild_memory_budget = '32768MB'
+shared_preload_libraries = 'ii42'
+ii42.shared_generation_cache_size = '64GB'
+ii42.maintenance_worker_limit = 1
+ii42.preload_timer_interval_ms = 1000
+ii42.maintenance_timer_interval_ms = 60000
+ii42.maintenance_rebuild_memory_budget = '32768MB'
 ```
 
 Mark hot indexes for proactive startup residency with:
@@ -198,7 +198,7 @@ a `NOTICE` and uses the spill builder because the operator explicitly requested
 a controlled rebuild.
 
 Use the `standard_estimated_bytes`, `compact_estimated_bytes`, and
-`spill_estimated_bytes` fields in a `psql_bm25s_index_try_maintain(...)` result
+`spill_estimated_bytes` fields in a `ii42_index_try_maintain(...)` result
 to size the setting. A budget below all estimates means automatic maintenance
 will not rebuild that index; choose a larger value only if the host has enough
 headroom after shared buffers, the shared generation arena, active query memory,
@@ -207,7 +207,7 @@ and the operating system cache.
 The same fields are also visible through:
 
 ```sql
-SELECT psql_bm25s_generation_cache_state('docs_bm25_idx'::regclass);
+SELECT ii42_generation_cache_state('docs_bm25_idx'::regclass);
 ```
 
 See [Index Policy](index-policy.md) for the operational behavior of these

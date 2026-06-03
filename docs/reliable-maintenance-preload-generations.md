@@ -29,8 +29,8 @@ The target design is an immutable-generation model:
 Phase 1 keeps the current builder logic but adds hard safety checks.
 
 1. Split preload and maintenance timers.
-   - `psql_bm25s.preload_timer_interval_ms` controls warmup cadence.
-   - `psql_bm25s.maintenance_timer_interval_ms` controls rebuild/catch-up.
+   - `ii42.preload_timer_interval_ms` controls warmup cadence.
+   - `ii42.maintenance_timer_interval_ms` controls rebuild/catch-up.
    - The supervisor wakes at the lower of both intervals, but maintenance only
      runs when its own interval is due.
 
@@ -61,7 +61,7 @@ Phase 1 keeps the current builder logic but adds hard safety checks.
 5. Add a rebuild memory admission guard.
    - Estimate peak rebuild memory from the current payload size.
    - If the estimate exceeds
-     `psql_bm25s.maintenance_rebuild_memory_budget`, skip maintenance with a
+     `ii42.maintenance_rebuild_memory_budget`, skip maintenance with a
      clear `memory_budget` reason.
    - This prevents PubMed/arXiv-sized automatic rebuilds from pushing a 128 GB
      host into swap.
@@ -163,7 +163,7 @@ Phase 3 reduces rebuild peak memory, then adds a spill path.
    - This is the path intended for PubMed/arXiv-scale automatic maintenance
      under a 32 GB class rebuild budget. Standard and compact are intentionally
      conservative; PubMed/arXiv-sized indexes should normally show
-     `rebuild_builder=spill` in `psql_bm25s_generation_cache_state(...)`,
+     `rebuild_builder=spill` in `ii42_generation_cache_state(...)`,
      assuming the final CSC arrays and resident shared-cache target fit the
      host.
 
@@ -186,14 +186,14 @@ Local validation:
 Cluster validation:
 
 - deploy the new extension binary to the AWS primary and standby;
-- restart with `shared_preload_libraries = 'psql_bm25s'`;
+- restart with `shared_preload_libraries = 'ii42'`;
 - configure shared generation cache size, preload timer, maintenance timer, and
   rebuild memory budget explicitly;
 - set `auto_preload = 1` on the `commons` BM25 indexes;
 - verify startup drains all due warmup indexes without waiting one minute per
   index;
-- verify stale/corrupt diagnostics through `psql_bm25s_index_details` and
-  `psql_bm25s_generation_cache_state`;
+- verify stale/corrupt diagnostics through `ii42_index_details` and
+  `ii42_generation_cache_state`;
 - verify primary maintenance publish is WAL-replayed on standby;
 - verify standby auto-preloads replayed generations and does not build new
   generations itself.
