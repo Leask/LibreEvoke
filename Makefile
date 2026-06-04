@@ -28,6 +28,9 @@ ICU_LIBS := $(shell \
         echo -licui18n -licuuc -licudata; \
     fi)
 
+DL_LIBS := $(shell \
+    uname -s 2>/dev/null | grep -q '^Linux' && echo -ldl || true)
+
 HOST_CPU_AVX2_STATUS := $(shell \
     if command -v lscpu >/dev/null 2>&1; then \
         lscpu 2>/dev/null | awk '\
@@ -84,6 +87,6 @@ DATA = $(wildcard sql/ii42--*.sql)
 REGRESS = ii42_integration
 
 PG_CPPFLAGS = -I$(CURDIR)/src $(ICU_CPPFLAGS)
-SHLIB_LINK += $(ICU_LIBS)
+SHLIB_LINK += $(ICU_LIBS) $(DL_LIBS)
 
 include $(PGXS)

@@ -143,6 +143,8 @@ Current state:
   state.
 - `ii42_model_runtime_options(...)` and `ii42_model_runtime_status(...)`
   validate model runtime metadata and expose the A170 runtime boundary.
+- `ii42_runtime_loader_status()` probes optional ONNX Runtime library
+  availability without making the extension hard-link to ONNX Runtime.
 
 Remaining:
 
@@ -234,6 +236,8 @@ Tasks:
   - encoder latency;
   - query fanout estimate;
   - selected scoring profile.
+- Current runtime-loader diagnostics expose ONNX Runtime library availability;
+  real model cache diagnostics come after the runtime-enabled loader is linked.
 
 Acceptance:
 
@@ -434,7 +438,8 @@ Next:
 5. Define the first model checkout package format for the current best M130 or
    M160 candidate so engineering can test against a real artifact.
 6. Add runtime cache diagnostics for loaded model id, memory, and cache hits
-   after the ONNX loader is linked.
+   after the ONNX loader is linked. Current builds already expose optional
+   ONNX library discovery through `ii42_runtime_loader_status()`.
 
 ## Open Questions
 

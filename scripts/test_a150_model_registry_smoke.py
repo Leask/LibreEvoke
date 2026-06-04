@@ -461,6 +461,10 @@ def smoke_sql(model_path: Path) -> str:
         ) IS NULL THEN
             RAISE EXCEPTION 'ii42_model_query_text is missing';
         END IF;
+
+        IF to_regprocedure('ii42_runtime_loader_status()') IS NULL THEN
+            RAISE EXCEPTION 'ii42_runtime_loader_status is missing';
+        END IF;
     END;
     $$;
     '''
@@ -522,6 +526,13 @@ def a170_runtime_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'A170 ONNX runtime should be preflight-only in this build: %',
                 status;
+        END IF;
+
+        IF NULLIF(
+            status#>>'{{runtime,loader_status,onnxruntime_probe}}',
+            ''
+        ) IS NULL THEN
+            RAISE EXCEPTION 'A170 loader probe is missing: %', status;
         END IF;
 
         IF position(

@@ -114,6 +114,9 @@ Current implementation status:
   an index.
 - `ii42_model_runtime_status(...)` exposes the same runtime information without
   throwing on failures.
+- `ii42_runtime_loader_status()` probes whether the backend can dynamically
+  load an ONNX Runtime library without making the extension depend on that
+  library at load time.
 - `ii42_model_query_text(...)` is present as the string-first entrypoint.
   Current builds support deterministic `runtime = "mock"` fixtures for parity
   tests and return a clear runtime-enabled-build error for ONNX execution.

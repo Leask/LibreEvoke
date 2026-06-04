@@ -1,6 +1,7 @@
 #include "postgres.h"
 
 #include <ctype.h>
+#include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -4868,6 +4869,59 @@ ii42_sae_generation_list(PG_FUNCTION_ARGS)
     }
     SPI_finish();
     return (Datum) 0;
+}
+
+PG_FUNCTION_INFO_V1(ii42_onnxruntime_probe);
+Datum
+ii42_onnxruntime_probe(PG_FUNCTION_ARGS)
+{
+    const char *env_path = getenv("II42_ONNXRUNTIME_LIBRARY");
+    const char *candidates[] = {
+        "libonnxruntime.so.1",
+        "libonnxruntime.so",
+        "libonnxruntime.1.dylib",
+        "libonnxruntime.dylib",
+        NULL
+    };
+    const char *last_error = NULL;
+
+    if (env_path != NULL && env_path[0] != '\0')
+    {
+        void *handle;
+
+        dlerror();
+        handle = dlopen(env_path, RTLD_LAZY | RTLD_LOCAL);
+        if (handle != NULL)
+        {
+            dlclose(handle);
+            PG_RETURN_TEXT_P(cstring_to_text(psprintf(
+                "available:%s",
+                env_path)));
+        }
+        last_error = dlerror();
+    }
+
+    for (int i = 0; candidates[i] != NULL; i++)
+    {
+        const char *candidate = candidates[i];
+        void *handle;
+
+        dlerror();
+        handle = dlopen(candidate, RTLD_LAZY | RTLD_LOCAL);
+        if (handle != NULL)
+        {
+            dlclose(handle);
+            PG_RETURN_TEXT_P(cstring_to_text(psprintf(
+                "available:%s",
+                candidate)));
+        }
+
+        last_error = dlerror();
+    }
+
+    PG_RETURN_TEXT_P(cstring_to_text(psprintf(
+        "missing:%s",
+        last_error == NULL ? "no candidate library loaded" : last_error)));
 }
 
 PG_FUNCTION_INFO_V1(ii42_a150_model_manifest);

@@ -1853,6 +1853,35 @@ LANGUAGE C STABLE;
 COMMENT ON FUNCTION ii42_sae_generation_cache_state() IS
 'Inspect the backend-local parsed SAE/evidence generation cache.';
 
+CREATE FUNCTION ii42_onnxruntime_probe()
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_onnxruntime_probe'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_onnxruntime_probe() IS
+'Probe whether this backend can dynamically load an ONNX Runtime library.';
+
+CREATE FUNCTION ii42_runtime_loader_status()
+RETURNS jsonb
+LANGUAGE SQL VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+    WITH probe AS (
+        SELECT ii42_onnxruntime_probe() AS result
+    )
+    SELECT jsonb_build_object(
+        'onnxruntime_probe', result,
+        'onnxruntime_available', result LIKE 'available:%',
+        'runtime_execution_linked', false,
+        'runtime_execution_error',
+            'ONNX Runtime query execution is not linked in this ii42 build'
+    )
+    FROM probe
+$$;
+
+COMMENT ON FUNCTION ii42_runtime_loader_status() IS
+'Inspect optional runtime loader availability for model-backed query execution.';
+
 CREATE FUNCTION ii42_sae_block_max_query_generation_by_id(
     generation_table regclass,
     generation_id text,
@@ -3329,6 +3358,12 @@ BEGIN
         'runtime', runtime,
         'runtime_abi', manifest->>'runtime_abi',
         'model_format', manifest->>'model_format',
+        'loader_status',
+            CASE
+                WHEN runtime = 'onnxruntime'
+                    THEN ii42_runtime_loader_status()
+                ELSE NULL
+            END,
         'atom_space', manifest_atom_space,
         'scoring_profile', manifest_scoring_profile,
         'can_execute_in_this_build', runtime_error IS NULL,
