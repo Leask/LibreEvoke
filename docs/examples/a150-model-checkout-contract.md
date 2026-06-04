@@ -79,8 +79,22 @@ WITH (
     model = 'pplx_sae_m150_v1',
     model_path = '/opt/ii42/models/pplx_sae_m150_v1',
     generation_table = 'public.ii42_generations',
-    generation_id = 'pplx_sae_m150_v1_docs'
+    generation_id = 'pplx_sae_m150_v1_docs',
+    atom_space = 'pplx_sae_m150_atom_space_v1',
+    scoring_profile = 'bm25sae_v1'
 );
+```
+
+The index metadata and generation metadata must agree before
+`ii42_model_query_atoms(...)` will query the generation. A generation row should
+therefore include the same product compatibility fields:
+
+```json
+{
+  "model_id": "pplx_sae_m150_v1",
+  "atom_space": "pplx_sae_m150_atom_space_v1",
+  "scoring_profile": "bm25sae_v1"
+}
 ```
 
 Inspect the registered model and index attachment:
@@ -90,6 +104,8 @@ SELECT *
 FROM ii42_model_list('public.ii42_models'::regclass);
 
 SELECT ii42_index_model_options('docs_body_a150_idx'::regclass);
+
+SELECT ii42_model_generation_options('docs_body_a150_idx'::regclass);
 ```
 
 ## A160 Read-Only Query Skeleton
@@ -97,6 +113,10 @@ SELECT ii42_index_model_options('docs_body_a150_idx'::regclass);
 The current A160 skeleton connects index metadata to a precomputed
 evidence-atom generation. It still accepts query atoms directly; the built-in
 `query text -> atoms` runtime is the next milestone.
+
+The helper validates generation compatibility before running the scorer. It
+rejects missing generation rows, model-id mismatches, atom-space mismatches, and
+scoring-profile mismatches.
 
 ```sql
 SELECT *

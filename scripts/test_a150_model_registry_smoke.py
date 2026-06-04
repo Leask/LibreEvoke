@@ -388,7 +388,9 @@ def smoke_sql(model_path: Path) -> str:
         model = 'pplx_sae_m150_a150_smoke',
         model_path = '{escaped_path}',
         generation_table = 'a150.generations',
-        generation_id = 'smoke_generation'
+        generation_id = 'smoke_generation',
+        atom_space = 'a150_smoke',
+        scoring_profile = 'bm25sae_v1'
     );
 
     DO $$
@@ -415,6 +417,20 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'generation configured flag is false: %', opts;
         END IF;
 
+        IF opts->>'atom_space' <> 'a150_smoke' THEN
+            RAISE EXCEPTION 'atom_space option not round-tripped: %', opts;
+        END IF;
+
+        IF opts->>'scoring_profile' <> 'bm25sae_v1' THEN
+            RAISE EXCEPTION 'scoring_profile option not round-tripped: %', opts;
+        END IF;
+
+        IF (
+            opts->>'is_generation_compatibility_configured'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'compatibility configured flag is false: %', opts;
+        END IF;
+
         IF to_regprocedure(
             'ii42_model_query_atoms(regclass,integer[],real[],integer,tid[])'
         ) IS NULL THEN
@@ -425,20 +441,34 @@ def smoke_sql(model_path: Path) -> str:
     '''
 
 
-def a160_generation_sql() -> str:
+def a160_generation_upsert_sql(*, atom_space: str = 'a150_smoke') -> str:
     payload_hex, query_atoms, query_weights, expected_doc_ords = (
+        make_a160_evidence_payload()
+    )
+    return f'''
+    SELECT ii42_sae_generation_upsert(
+        'a150.generations'::regclass,
+        'smoke_generation',
+        decode('{payload_hex}', 'hex'),
+        '{{
+            "purpose": "a160-smoke",
+            "model_id": "pplx_sae_m150_a150_smoke",
+            "atom_space": "{atom_space}",
+            "scoring_profile": "bm25sae_v1"
+        }}'::jsonb
+    );
+    '''
+
+
+def a160_generation_sql() -> str:
+    _payload_hex, query_atoms, query_weights, expected_doc_ords = (
         make_a160_evidence_payload()
     )
     atom_sql = ','.join(str(atom) for atom in query_atoms)
     weight_sql = ','.join(f'{weight:.6f}' for weight in query_weights)
     expected_sql = ','.join(str(doc_ord) for doc_ord in expected_doc_ords)
     return f'''
-    SELECT ii42_sae_generation_upsert(
-        'a150.generations'::regclass,
-        'smoke_generation',
-        decode('{payload_hex}', 'hex'),
-        '{{"purpose": "a160-smoke"}}'::jsonb
-    );
+    {a160_generation_upsert_sql()}
 
     DO $$
     DECLARE
@@ -540,7 +570,24 @@ def main() -> None:
                     10
                 );
                 ''',
-                'expected exactly one SAE generation row',
+                'expected exactly one ii42 generation row',
+            )
+            run_psql(args, args.db, a160_generation_upsert_sql(
+                atom_space='wrong_space',
+            ))
+            run_psql_expect_error(
+                args,
+                args.db,
+                '''
+                SELECT *
+                FROM ii42_model_query_atoms(
+                    'docs_a150_idx'::regclass,
+                    ARRAY[1]::int4[],
+                    ARRAY[1.0]::real[],
+                    10
+                );
+                ''',
+                'ii42 generation atom_space mismatch',
             )
             run_psql(args, args.db, a160_generation_sql())
     finally:

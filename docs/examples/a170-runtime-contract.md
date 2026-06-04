@@ -107,8 +107,9 @@ Current implementation status:
   - `model_format = "onnx"`.
 - Artifact paths are validated as relative checkout-local paths.
 - Artifact SHA-256 checksums are verified during manifest read/register.
-- Generation compatibility checks are still a next-step gate; they are not
-  enforced until generation metadata is promoted into the product contract.
+- Model-backed query helpers validate generation compatibility before scoring.
+  The index and generation metadata must agree on `model_id`, `atom_space`, and
+  `scoring_profile`.
 
 ## SQL Shape
 

@@ -2852,7 +2852,11 @@ AS $$
                  WHERE key = 'generation_id' LIMIT 1),
                 (SELECT value FROM kv
                  WHERE key = 'a150_generation_id' LIMIT 1)
-            ) AS generation_id
+            ) AS generation_id,
+            (SELECT value FROM kv WHERE key = 'atom_space' LIMIT 1)
+                AS atom_space,
+            (SELECT value FROM kv WHERE key = 'scoring_profile' LIMIT 1)
+                AS scoring_profile
     )
     SELECT jsonb_build_object(
         'index_name', $1::text,
@@ -2861,6 +2865,8 @@ AS $$
         'model_path', (SELECT model_path FROM resolved),
         'generation_table', (SELECT generation_table FROM resolved),
         'generation_id', (SELECT generation_id FROM resolved),
+        'atom_space', (SELECT atom_space FROM resolved),
+        'scoring_profile', (SELECT scoring_profile FROM resolved),
         'a150_model', (SELECT model FROM resolved),
         'a150_model_path', (SELECT model_path FROM resolved),
         'a150_generation_table', (SELECT generation_table FROM resolved),
@@ -2870,6 +2876,10 @@ AS $$
         'is_generation_configured',
             (SELECT generation_table IS NOT NULL
                     AND generation_id IS NOT NULL
+             FROM resolved),
+        'is_generation_compatibility_configured',
+            (SELECT atom_space IS NOT NULL
+                    AND scoring_profile IS NOT NULL
              FROM resolved),
         'is_a150_configured',
             EXISTS (
@@ -2883,7 +2893,9 @@ AS $$
                     'a150_model',
                     'a150_model_path',
                     'a150_generation_table',
-                    'a150_generation_id'
+                    'a150_generation_id',
+                    'atom_space',
+                    'scoring_profile'
                 )
             )
     )
@@ -2904,6 +2916,136 @@ $$;
 
 COMMENT ON FUNCTION ii42_index_model_options(regclass) IS
 'Describe model/generation reloptions attached to an ii42 index.';
+
+CREATE FUNCTION ii42_model_generation_options(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    generation_table regclass;
+    generation_id text;
+    generation_metadata jsonb;
+    generation_model text;
+    generation_atom_space text;
+    generation_scoring_profile text;
+    generation_rows int8;
+BEGIN
+    options := ii42_index_model_options(index_name);
+
+    IF options->>'access_method' IS DISTINCT FROM 'ii42' THEN
+        RAISE EXCEPTION
+            'index % must use ii42 access method, got %',
+            index_name,
+            options->>'access_method';
+    END IF;
+    IF NULLIF(options->>'model', '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 model index % is missing model option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'generation_table', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_table option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'generation_id', '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'atom_space', '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 model index % is missing atom_space option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'scoring_profile', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing scoring_profile option',
+            index_name;
+    END IF;
+
+    generation_table := (options->>'generation_table')::regclass;
+    generation_id := options->>'generation_id';
+    EXECUTE format(
+        'SELECT metadata FROM %s WHERE generation_id = $1',
+        generation_table
+    )
+    INTO generation_metadata
+    USING generation_id;
+    GET DIAGNOSTICS generation_rows = ROW_COUNT;
+
+    IF generation_rows <> 1 THEN
+        RAISE EXCEPTION
+            'expected exactly one ii42 generation row for %.%, found %',
+            generation_table,
+            generation_id,
+            generation_rows;
+    END IF;
+
+    generation_model := COALESCE(
+        generation_metadata->>'model',
+        generation_metadata->>'model_id'
+    );
+    generation_atom_space := COALESCE(
+        generation_metadata->>'atom_space',
+        generation_metadata#>>'{index_compatibility,atom_space}'
+    );
+    generation_scoring_profile := COALESCE(
+        generation_metadata->>'scoring_profile',
+        generation_metadata->>'scoring',
+        generation_metadata#>>'{index_compatibility,scoring}'
+    );
+
+    IF NULLIF(generation_model, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 generation %.% is missing model_id metadata',
+            generation_table,
+            generation_id;
+    END IF;
+    IF generation_model <> options->>'model' THEN
+        RAISE EXCEPTION
+            'ii42 generation model_id mismatch: index expects %, generation has %',
+            options->>'model',
+            generation_model;
+    END IF;
+    IF NULLIF(generation_atom_space, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 generation %.% is missing atom_space metadata',
+            generation_table,
+            generation_id;
+    END IF;
+    IF generation_atom_space <> options->>'atom_space' THEN
+        RAISE EXCEPTION
+            'ii42 generation atom_space mismatch: index expects %, generation has %',
+            options->>'atom_space',
+            generation_atom_space;
+    END IF;
+    IF NULLIF(generation_scoring_profile, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 generation %.% is missing scoring_profile metadata',
+            generation_table,
+            generation_id;
+    END IF;
+    IF generation_scoring_profile <> options->>'scoring_profile' THEN
+        RAISE EXCEPTION
+            'ii42 generation scoring_profile mismatch: index expects %, generation has %',
+            options->>'scoring_profile',
+            generation_scoring_profile;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'index', options,
+        'generation_metadata', generation_metadata,
+        'generation_table', generation_table::text,
+        'generation_id', generation_id,
+        'is_compatible', true
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_options(regclass) IS
+'Validate and describe model/generation compatibility for an ii42 model-backed index.';
 
 CREATE FUNCTION ii42_model_query_atoms(
     index_name regclass,
@@ -2932,14 +3074,14 @@ RETURNS TABLE(
 LANGUAGE SQL STABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
-    WITH opts AS (
-        SELECT ii42_index_model_options($1) AS options
+    WITH checked AS (
+        SELECT ii42_model_generation_options($1) AS config
     )
     SELECT q.*
-    FROM opts
+    FROM checked
     CROSS JOIN LATERAL ii42_evidence_atom_query_by_id(
-        (options->>'generation_table')::regclass,
-        options->>'generation_id',
+        (config->>'generation_table')::regclass,
+        config->>'generation_id',
         $2,
         $3,
         $4,

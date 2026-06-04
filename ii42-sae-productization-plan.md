@@ -93,7 +93,7 @@ The exact names can still change. The important shape is:
 | --- | --- | --- |
 | Model quality gate | Open | Promote M160A/M160B only after official full-corpus matrix beats BM25+dense and cost is acceptable |
 | A150 model registry | Partial | Product-facing model/generation reloption aliases are being added while keeping A150 compatibility aliases |
-| Model checkout contract | Partial | Required manifest fields, A170 runtime ABI whitelist, and artifact path/checksum validation exist; generation compatibility checks still need implementation |
+| Model checkout contract | Partial | Required manifest fields, A170 runtime ABI whitelist, artifact path/checksum validation, and model/generation compatibility checks exist |
 | Built-in encoder runtime | Open | Choose ONNX Runtime / TorchScript / GGML-style runtime and implement server-local loading |
 | Document generation build | Open | Convert documents to SAE atoms during index build or generation build, without user-visible dense vectors |
 | Query-time text-to-atoms | Open | A160 accepts runtime atoms; A170 adds the SQL/C path from query string to query atoms |
@@ -127,14 +127,19 @@ Current state:
   - `model_path`
   - `generation_table`
   - `generation_id`
+  - `atom_space`
+  - `scoring_profile`
 - A150 model checkout example exists under `docs/examples/`.
 - A150 registry smoke test exists under `scripts/`.
+- `ii42_model_generation_options(...)` validates model id, atom-space, and
+  scoring-profile compatibility before model-backed generation queries.
 
 Remaining:
 
 - Continue using generic names in product docs while keeping `a150_*`
   compatibility aliases in the extension.
-- Validate atom-space/scoring compatibility against generation metadata.
+- Promote compatibility metadata into generation build/publish helpers, so users
+  do not hand-write metadata JSON.
 - Add manifest compatibility fields:
   - `ii42_schema_version`
   - `model_format`
@@ -400,8 +405,8 @@ Next:
    - direct C `ii42_evidence_atom_query(...)`;
    - resident `ii42_evidence_atom_query_by_id(...)`;
    - product wrapper `ii42_model_query_atoms(...)`.
-3. Finish A170 compatibility validation:
-   - incompatible atom-space/scoring-profile negative smoke test.
+3. Add generation build/publish helpers that write compatibility metadata
+   automatically instead of requiring manual metadata JSON.
 4. Choose A170 runtime direction, with ONNX Runtime as the default candidate.
 5. Define the first model checkout package format for the current best M130 or
    M160 candidate so engineering can test against a real artifact.

@@ -289,6 +289,8 @@ typedef struct ii42_am_options
     int a150_model_path;
     int a150_generation_table;
     int a150_generation_id;
+    int atom_space;
+    int scoring_profile;
 } ii42_am_options;
 
 typedef struct ii42_am_bgworker_args
@@ -1268,6 +1270,16 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         "generation_id",
         RELOPT_TYPE_STRING,
         offsetof(ii42_am_options, a150_generation_id)
+    },
+    {
+        "atom_space",
+        RELOPT_TYPE_STRING,
+        offsetof(ii42_am_options, atom_space)
+    },
+    {
+        "scoring_profile",
+        RELOPT_TYPE_STRING,
+        offsetof(ii42_am_options, scoring_profile)
     }
 };
 
@@ -6668,6 +6680,22 @@ ii42_init_reloptions(void)
         ii42_relopt_kind,
         "generation_id",
         "Resident ii42 generation id used by this index",
+        NULL,
+        NULL,
+        AccessExclusiveLock
+    );
+    add_string_reloption(
+        ii42_relopt_kind,
+        "atom_space",
+        "Expected ii42 SAE atom-space id for the attached generation",
+        NULL,
+        NULL,
+        AccessExclusiveLock
+    );
+    add_string_reloption(
+        ii42_relopt_kind,
+        "scoring_profile",
+        "Expected ii42 BM25+SAE scoring profile id for the generation",
         NULL,
         NULL,
         AccessExclusiveLock
