@@ -157,7 +157,9 @@ SELECT ii42_runtime_loader_status();
 Use `ii42_model_index_status(...)` in deployment checks. It returns
 compatibility state instead of throwing on every mismatch.
 Use `ii42_runtime_loader_status()` to confirm whether the PostgreSQL backend can
-see a usable ONNX Runtime C API and runtime version. Current builds still report
+see a usable ONNX Runtime C API and runtime version. The result includes the raw
+probe string, structured library/version/error fields, and
+`runtime_execution_linked`. Current builds still report
 `runtime_execution_linked = false` until the inference path is linked.
 
 ## 6. Query With Atoms

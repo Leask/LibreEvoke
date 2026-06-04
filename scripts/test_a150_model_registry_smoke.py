@@ -549,6 +549,11 @@ def a170_runtime_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'A170 runtime was not detected: %', status;
         END IF;
 
+        IF status->>'runtime_name' <> 'onnxruntime' THEN
+            RAISE EXCEPTION 'A170 top-level runtime name is wrong: %',
+                status;
+        END IF;
+
         IF (
             status#>>'{{runtime,can_execute_in_this_build}}'
         )::boolean IS DISTINCT FROM false THEN
@@ -562,6 +567,21 @@ def a170_runtime_sql(model_path: Path) -> str:
             ''
         ) IS NULL THEN
             RAISE EXCEPTION 'A170 loader probe is missing: %', status;
+        END IF;
+
+        IF NULLIF(
+            status#>>'{{loader_status,onnxruntime_available}}',
+            ''
+        ) IS NULL THEN
+            RAISE EXCEPTION 'A170 loader availability is missing: %',
+                status;
+        END IF;
+
+        IF (
+            status#>>'{{loader_status,runtime_execution_linked}}'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION 'A170 runtime execution link state is wrong: %',
+                status;
         END IF;
 
         IF position(
@@ -650,6 +670,11 @@ def a160_generation_sql() -> str:
 
         IF runtime_status#>>'{{runtime,runtime}}' <> 'mock' THEN
             RAISE EXCEPTION 'unexpected runtime status: %', runtime_status;
+        END IF;
+
+        IF runtime_status->>'runtime_name' <> 'mock' THEN
+            RAISE EXCEPTION 'unexpected top-level runtime status: %',
+                runtime_status;
         END IF;
 
         SELECT array_agg(doc_ord ORDER BY rank)

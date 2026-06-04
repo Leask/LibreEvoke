@@ -116,7 +116,9 @@ Current implementation status:
   throwing on failures.
 - `ii42_runtime_loader_status()` probes whether the backend can dynamically
   load the ONNX Runtime C API and read the runtime version without making the
-  extension depend on that library at load time.
+  extension depend on that library at load time. The status includes the raw
+  probe string, structured library/version/error fields, and an explicit
+  `runtime_execution_linked` flag.
 - `ii42_model_query_text(...)` is present as the string-first entrypoint.
   Current builds support deterministic `runtime = "mock"` fixtures for parity
   tests and return a clear runtime-enabled-build error for ONNX execution.

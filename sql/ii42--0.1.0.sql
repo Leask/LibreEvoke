@@ -1872,6 +1872,24 @@ AS $$
     SELECT jsonb_build_object(
         'onnxruntime_probe', result,
         'onnxruntime_available', result LIKE 'available:%',
+        'onnxruntime_library',
+            CASE
+                WHEN result LIKE 'available:%:version=%'
+                    THEN substring(result FROM '^available:(.*):version=')
+                ELSE NULL
+            END,
+        'onnxruntime_version',
+            CASE
+                WHEN result LIKE 'available:%:version=%'
+                    THEN substring(result FROM ':version=(.*)$')
+                ELSE NULL
+            END,
+        'onnxruntime_error',
+            CASE
+                WHEN result LIKE 'missing:%'
+                    THEN substring(result FROM '^missing:(.*)$')
+                ELSE NULL
+            END,
         'runtime_execution_linked', false,
         'runtime_execution_error',
             'ONNX Runtime query execution is not linked in this ii42 build'
@@ -3649,6 +3667,8 @@ BEGIN
         'index_name', index_name::text,
         'is_runtime_compatible', runtime_options IS NOT NULL,
         'runtime_error', runtime_error,
+        'runtime_name', runtime_options->>'runtime',
+        'loader_status', runtime_options->'loader_status',
         'runtime', runtime_options
     );
 END;

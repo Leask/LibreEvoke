@@ -144,8 +144,8 @@ Current state:
 - `ii42_model_runtime_options(...)` and `ii42_model_runtime_status(...)`
   validate model runtime metadata and expose the A170 runtime boundary.
 - `ii42_runtime_loader_status()` probes optional ONNX Runtime C API
-  availability and reports the runtime version without making the extension
-  hard-link to ONNX Runtime.
+  availability and reports structured library/version/error fields without
+  making the extension hard-link to ONNX Runtime.
 
 Remaining:
 
@@ -244,8 +244,8 @@ Tasks:
   - query fanout estimate;
   - selected scoring profile.
 - Current runtime-loader diagnostics expose ONNX Runtime C API availability and
-  runtime version; real model cache diagnostics come after the runtime-enabled
-  loader is linked.
+  structured library/version/error fields; real model cache diagnostics come
+  after the runtime-enabled loader is linked.
 
 Acceptance:
 
