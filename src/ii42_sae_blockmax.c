@@ -3754,6 +3754,81 @@ a150_manifest_fingerprint(const char *manifest_text, Size manifest_len)
         (size_t) manifest_len);
 }
 
+static void
+a150_validate_manifest(Datum manifest, text *model_id)
+{
+    Oid argtypes[2] = {JSONBOID, TEXTOID};
+    Datum values[2] = {manifest, (Datum) 0};
+    char nulls[2] = {' ', 'n'};
+    int spi_result;
+    bool isnull = false;
+    Datum valid_datum;
+    bool valid;
+    const char *query =
+        "SELECT COALESCE("
+        "jsonb_typeof($1) = 'object' "
+        "AND jsonb_typeof($1->'schema_version') = 'number' "
+        "AND NULLIF($1->>'model_id', '') IS NOT NULL "
+        "AND ($2 IS NULL OR $1->>'model_id' = $2) "
+        "AND NULLIF($1->>'api_version', '') IS NOT NULL "
+        "AND NULLIF($1->>'encoder_type', '') IS NOT NULL "
+        "AND NULLIF($1->>'runtime', '') IS NOT NULL "
+        "AND jsonb_typeof($1->'latent_dims') = 'number' "
+        "AND jsonb_typeof($1->'index_compatibility') = 'object' "
+        "AND NULLIF("
+        "$1#>>'{index_compatibility,atom_space}', '') IS NOT NULL "
+        "AND NULLIF("
+        "$1#>>'{index_compatibility,scoring}', '') IS NOT NULL, "
+        "false)";
+
+    if (model_id != NULL)
+    {
+        values[1] = PointerGetDatum(model_id);
+        nulls[1] = ' ';
+    }
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("could not connect to SPI")));
+    }
+    spi_result = SPI_execute_with_args(
+        query,
+        2,
+        argtypes,
+        values,
+        nulls,
+        true,
+        1);
+    if (spi_result < 0 || SPI_processed != 1)
+    {
+        SPI_finish();
+        ereport(ERROR, (errmsg("could not validate A150 model manifest")));
+    }
+    valid_datum = SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        1,
+        &isnull);
+    valid = !isnull && DatumGetBool(valid_datum);
+    SPI_finish();
+
+    if (!valid)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid A150 model manifest"),
+                errdetail(
+                    "manifest.json must contain schema_version, model_id, "
+                    "api_version, encoder_type, runtime, latent_dims, and "
+                    "index_compatibility.atom_space/scoring. Registered "
+                    "model_id must match manifest model_id.")
+            )
+        );
+    }
+}
+
 static const char *
 sae_generation_payload_kind_name(SaeGenerationPayloadKind payload_kind)
 {
@@ -4404,6 +4479,7 @@ ii42_a150_model_manifest(PG_FUNCTION_ARGS)
 {
     char *model_path;
     char *manifest_text;
+    Datum manifest;
 
     if (PG_ARGISNULL(0))
     {
@@ -4413,7 +4489,9 @@ ii42_a150_model_manifest(PG_FUNCTION_ARGS)
     a150_require_superuser();
     model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
     manifest_text = a150_read_manifest_text(model_path, NULL);
-    PG_RETURN_DATUM(a150_manifest_jsonb_from_text(manifest_text));
+    manifest = a150_manifest_jsonb_from_text(manifest_text);
+    a150_validate_manifest(manifest, NULL);
+    PG_RETURN_DATUM(manifest);
 }
 
 PG_FUNCTION_INFO_V1(ii42_a150_model_create_table);
@@ -4513,6 +4591,7 @@ ii42_a150_model_register(PG_FUNCTION_ARGS)
 
     manifest_text = a150_read_manifest_text(model_path, &manifest_len);
     manifest = a150_manifest_jsonb_from_text(manifest_text);
+    a150_validate_manifest(manifest, model_id);
     fingerprint = a150_manifest_fingerprint(manifest_text, manifest_len);
 
     relation_name = sae_relation_name(model_relation);

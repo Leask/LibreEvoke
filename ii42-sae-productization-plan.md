@@ -1,0 +1,420 @@
+# II-42 SAE Productization Plan
+
+Date: 2026-06-03
+
+## Purpose
+
+This is the productization tracker for the II-42 BM25+SAE route.
+
+The research goal remains:
+
+```text
+string query -> built-in text-to-atoms encoder -> unified BM25+SAE sparse index
+```
+
+The product value is not another late-fusion layer over dense vectors. The product
+path should remove query-time dense retrieval from the user-facing API while
+keeping dense models available as training and evaluation teachers.
+
+This document is intentionally separate from M130/M150/M160 training plans. Those
+plans decide which model checkpoint is strong enough. This file tracks what the
+PostgreSQL extension, SQL API, model registry, generation storage, tests,
+operations, and release path still need before the SAE route can be shipped.
+
+## Current Decision
+
+Productization may proceed as a model-swappable read-only engineering skeleton,
+but a public dense-removal claim is not approved until the selected BM25+SAE
+checkpoint passes the official full-corpus quality and cost gates.
+
+Current default interpretation:
+
+- `M130 Stage C doc64/query80` is the completed historical product-shaped
+  baseline.
+- `M160A` is the active replacement candidate because it trains on a broader
+  BEIR + Wikipedia + arXiv + PubMed PPLX surface.
+- `A150` is the current API-facing engineering layer. It already supports model
+  checkout metadata and index reloptions, but not runtime text-to-atoms execution
+  inside PostgreSQL.
+- Native read-only SAE/evidence-atom SQL functions exist as research/runtime
+  harnesses, but they are not yet wired into the main string-query product path.
+
+## Non-Goals Before Product Freeze
+
+- Do not expose raw atom arrays as the primary user API.
+- Do not claim dense vector removal until the promoted model passes the gate.
+- Do not require application code to run the encoder for normal product use.
+- Do not freeze mutable SAE index maintenance until read-only generation
+  publishing is stable.
+- Do not merge training-only scripts or transient run reports into the product
+  release surface.
+
+## Product Surface Target
+
+The intended product API should look like ordinary SQL over text:
+
+```sql
+CREATE EXTENSION ii42;
+
+SELECT ii42_model_register(
+    'public.ii42_models'::regclass,
+    'pplx_sae_m160_candidate',
+    '/opt/ii42/models/pplx_sae_m160_candidate',
+    '{"stage": "candidate"}'::jsonb
+);
+
+CREATE INDEX docs_body_idx
+ON docs
+USING ii42 (body)
+WITH (
+    model = 'pplx_sae_m160_candidate',
+    model_path = '/opt/ii42/models/pplx_sae_m160_candidate',
+    generation_table = 'public.ii42_generations',
+    generation_id = 'docs_body_v1',
+    consistency = 'eventual',
+    auto_preload = 1
+);
+
+SELECT *
+FROM ii42_search('docs_body_idx'::regclass, 'neural retrieval for RAG', 20);
+```
+
+The exact names can still change. The important shape is:
+
+- users pass strings;
+- the extension owns encoder loading, tokenization, atom extraction, BM25 scoring,
+  SAE scoring, fusion, and final ordering;
+- model checkout and generation metadata are explicit and inspectable;
+- fallback debug APIs may accept atoms, but they are not the primary route.
+
+## Productization Tracks
+
+| Track | Status | Next Decision |
+| --- | --- | --- |
+| Model quality gate | Open | Promote M160A/M160B only after official full-corpus matrix beats BM25+dense and cost is acceptable |
+| A150 model registry | Partial | Product-facing model/generation reloption aliases are being added while keeping A150 compatibility aliases |
+| Model checkout contract | Partial | Required manifest fields are now validated; checksum, runtime ABI, and compatibility version still need stronger checks |
+| Built-in encoder runtime | Open | Choose ONNX Runtime / TorchScript / GGML-style runtime and implement server-local loading |
+| Document generation build | Open | Convert documents to SAE atoms during index build or generation build, without user-visible dense vectors |
+| Query-time text-to-atoms | Open | A160 accepts runtime atoms; A170 adds the SQL/C path from query string to query atoms |
+| Unified BM25+SAE scoring | Partial | Promote a fixed scoring contract from research harness to product SQL path |
+| Read-only generation storage | Partial | Use existing `ii42_sae_generation_*` / evidence-atom table functions as the starting point |
+| Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
+| Cache and preload | Partial | Extend shared generation cache/preload policy to model and SAE generation payloads |
+| Maintenance model | Open | Define read-only generation publish first; add mutable/delta support only after read-only path is stable |
+| Regression tests | Partial | A150 registry smoke covers registry, manifest failure, metadata round-trip, and A160 path entry; full generation parity tests still missing |
+| Benchmark gate | Open | Produce official full-corpus quality, latency, postings, memory, and payload matrix |
+| Packaging | Open | Bundle model runtime dependencies and document server-local model installation |
+| Documentation | Open | Add user-facing model-backed index docs separate from research reports |
+
+## Milestone Plan
+
+### A150: Registry And Metadata Baseline
+
+Goal: make model checkout metadata explicit and testable.
+
+Current state:
+
+- `ii42_a150_model_create_table(...)` exists.
+- `ii42_a150_model_register(...)` exists.
+- `ii42_a150_model_list(...)` exists.
+- `ii42_a150_index_options(...)` exists.
+- Generic wrappers `ii42_model_create_table(...)`,
+  `ii42_model_register(...)`, `ii42_model_list(...)`, and
+  `ii42_index_model_options(...)` exist.
+- Product-facing reloption aliases are available:
+  - `model`
+  - `model_path`
+  - `generation_table`
+  - `generation_id`
+- A150 model checkout example exists under `docs/examples/`.
+- A150 registry smoke test exists under `scripts/`.
+
+Remaining:
+
+- Continue using generic names in product docs while keeping `a150_*`
+  compatibility aliases in the extension.
+- Add checksum and runtime ABI validation to manifest parsing.
+- Add manifest compatibility fields:
+  - `ii42_schema_version`
+  - `model_format`
+  - `encoder_runtime`
+  - `atom_space_id`
+  - `scoring_profile_id`
+  - `query_active_default`
+  - `doc_active_default`
+  - `max_df_policy`
+- Add negative tests for missing manifest fields and incompatible atom spaces.
+
+Acceptance:
+
+- Fresh install can register a model checkout and attach it to an index.
+- Smoke test proves options round-trip through PostgreSQL.
+- No model execution is required yet.
+
+### A160: Read-Only Model-Backed Query Skeleton
+
+Goal: connect a registered model checkout to the existing read-only
+evidence-atom generation query path.
+
+Scope:
+
+- Keep the generation read-only.
+- Use a precomputed generation table.
+- Accept query atoms directly until the built-in encoder runtime is ready.
+- Preserve model-swappability: changing models means registering a new checkout
+  and building a new generation.
+
+Tasks:
+
+- Add a canonical generation table name and schema contract.
+- Add `ii42_generation_build_from_table(...)` or equivalent generation builder.
+- Add query helper that resolves:
+  - index regclass;
+  - attached model metadata;
+  - generation table and generation id;
+  - query atoms;
+  - top-k.
+- Route through existing evidence-atom / unified payload C query functions.
+- Return `ii42_result_hit` or a product-specific superset with scores and
+  diagnostics.
+
+Acceptance:
+
+- A user can run one SQL call with query atoms and receive ranked rows.
+- Python/C/PostgreSQL parity passes for the same generation and query atoms.
+- The path works without pgvector or VectorChord.
+
+### A170: Built-In Encoder Runtime
+
+Goal: PostgreSQL can turn query text into SAE atoms without application-side
+embedding.
+
+Runtime options to evaluate:
+
+| Runtime | Pros | Risks |
+| --- | --- | --- |
+| ONNX Runtime | Stable C API, production-friendly | Extension packaging and CPU/GPU provider complexity |
+| TorchScript / libtorch | Direct PyTorch export path | Heavy dependency, harder PostgreSQL packaging |
+| GGML-style runtime | Small deployable runtime | More conversion work, model architecture constraints |
+| External helper process | Operationally flexible | Violates the strongest “inside SQL” product goal unless treated as optional |
+
+Initial recommendation:
+
+- Start with ONNX Runtime for the first product skeleton.
+- Keep a manifest field that allows future runtime replacement.
+- Add a hard separation between training artifacts and deployable model checkout.
+
+Tasks:
+
+- Define encoder input normalization, tokenizer files, and max length.
+- Load model once per backend or shared worker with a bounded cache.
+- Convert output to top-k query atoms and weights.
+- Add runtime diagnostics:
+  - model id;
+  - atom count;
+  - encoder latency;
+  - query fanout estimate;
+  - selected scoring profile.
+
+Acceptance:
+
+- Query text reaches the SAE scorer without external dense retrieval.
+- Encoder latency is measurable and cache behavior is explicit.
+- Model failures produce clear SQL errors, not backend crashes.
+
+### A180: Product Scoring Contract
+
+Goal: freeze the BM25+SAE scoring policy for product use.
+
+Current research evidence:
+
+- SAE-only can outperform dense on some staged surfaces.
+- BM25 can improve recall and MAP but can also hurt top-rank ordering if
+  over-weighted.
+- Fixed global BM25/SAE weights are too blunt for all datasets.
+- Fanout is a first-order product constraint, not only an implementation detail.
+
+Tasks:
+
+- Promote one scoring profile format into the model manifest.
+- Support query-level scale parameters from the model or profile.
+- Define exact normalization:
+  - BM25 score normalization;
+  - SAE impact normalization;
+  - rank/admission policy;
+  - max-DF / high-fanout atom policy;
+  - final tie-breaks.
+- Add diagnostics that explain top-k sources:
+  - BM25-only hit;
+  - SAE-only hit;
+  - shared hit;
+  - pruned high-DF atom;
+  - rerank contribution.
+
+Acceptance:
+
+- Same query/generation produces deterministic top-k.
+- Product scoring matches the benchmark scorer bit-for-bit or within documented
+  floating tolerance.
+- No hidden dense score is used at query time.
+
+### A190: Index Build And Generation Publish
+
+Goal: build production generations from table data and publish them safely.
+
+Tasks:
+
+- Decide whether model-backed index build writes SAE generations into:
+  - the index relation;
+  - an auxiliary generation table;
+  - or a hybrid relation-owned sidecar.
+- Add build-time document encoding.
+- Add resumable generation build for large corpora.
+- Add generation publish transaction:
+  - build new generation;
+  - validate;
+  - publish active generation id;
+  - keep old generation until no backend references it.
+- Integrate `auto_preload` with model-backed generation payloads.
+
+Acceptance:
+
+- Rebuild does not block ordinary text BM25 queries longer than necessary.
+- A failed generation build leaves the previous generation active.
+- Shared preload can warm the active generation.
+
+### A200: Mutable Maintenance
+
+Goal: make model-backed indexes operational for real mutable tables.
+
+Do this after read-only generation publish is stable.
+
+Tasks:
+
+- Define consistency behavior for model-backed SAE payloads:
+  - `manual`;
+  - `eventual`;
+  - `realtime` only if practical.
+- Start with generation rebuild debt, not row-level semantic delta.
+- Add maintenance worker integration:
+  - discover stale model-backed indexes;
+  - prioritize hot/stale indexes;
+  - build/publish one generation per worker slot.
+- Add VACUUM/restart/crash recovery tests.
+
+Acceptance:
+
+- Large knowledge-base workloads can run in `eventual` mode without foreground
+  encoder/build stalls.
+- Queries keep using the last valid generation while maintenance catches up.
+
+## Model Promotion Gate
+
+Before public dense-removal positioning, the promoted checkpoint must pass an
+official product gate:
+
+| Gate | Requirement |
+| --- | --- |
+| Quality | BM25+SAE beats BM25+dense on official full-corpus Recall@100, NDCG@10, and MAP@100 |
+| Robustness | No single hard dataset collapse hidden by macro average |
+| Cost | SAE postings, accumulator entries, memory, and p95 latency are within production budget |
+| Reproducibility | Run artifacts, manifest, checkpoint, and scoring profile are reconstructible |
+| Independence | Query-time path does not call dense retrieval or pgvector |
+| Diagnostics | Miss taxonomy and fanout taxonomy are available for failures |
+
+If a checkpoint improves quality but fails cost, it can become a research
+candidate but not the product default.
+
+## Engineering Validation Matrix
+
+Every product milestone should report:
+
+- SQL install smoke:
+  - `CREATE EXTENSION ii42`
+  - model table creation
+  - model registration
+  - index creation with model reloptions
+- Query smoke:
+  - A160: query atoms return rows through the model-backed generation path;
+  - A170+: text query returns rows through the built-in text-to-atoms runtime;
+  - no dense extension required;
+  - explain output identifies model-backed path.
+- Parity:
+  - Python reference scorer
+  - C scorer
+  - PostgreSQL SQL function
+- Reliability:
+  - restart
+  - crash smoke
+  - shared preload warm/cold
+  - generation cache eviction
+- Performance:
+  - encoder latency
+  - postings/query
+  - candidate docs/query
+  - rerank terms/query
+  - p50/p95 query latency
+  - resident memory
+  - payload size
+
+## Documentation Deliverables
+
+Required product docs:
+
+- Model checkout contract.
+- Model-backed index quickstart.
+- Manifest reference.
+- Generation build and publish guide.
+- Query API reference.
+- Scoring profile reference.
+- Operations guide:
+  - preload;
+  - maintenance;
+  - rebuild;
+  - model upgrade;
+  - rollback.
+- Benchmark methodology for BM25, dense, BM25+dense, SAE, and BM25+SAE.
+
+Research reports should stay under `docs/research-reports/` unless they are
+rewritten into product-facing guidance.
+
+## Immediate Next Steps
+
+Current completed slice:
+
+1. A150 generic product names exist for model registry and index metadata.
+2. A150 manifest validation rejects incomplete model checkouts.
+3. A160 `ii42_model_query_atoms(...)` resolves generation metadata from the
+   index and enters the existing read-only evidence-atom query path.
+4. Smoke tests cover registry setup, invalid manifest rejection, reloption
+   round-trip, and A160 path entry.
+
+Next:
+
+1. Keep M160A/M160B training and official gate work separate from product code.
+2. Add a real A160 generation fixture/parity test:
+   - registered model;
+   - precomputed generation table with one small payload;
+   - atoms-query helper returning deterministic top-k rows;
+   - Python/C/PostgreSQL parity for the same generation and query atoms.
+3. Finish A150 compatibility validation:
+   - manifest checksum/runtime ABI validation;
+   - model id mismatch negative smoke test;
+   - incompatible atom-space/scoring-profile negative smoke test.
+4. Choose A170 runtime direction, with ONNX Runtime as the default candidate.
+5. Define the first model checkout package format for the current best M130 or
+   M160 candidate so engineering can test against a real artifact.
+6. Produce a first productization status report after A160 parity passes.
+
+## Open Questions
+
+- Should public reloptions use generic names immediately, or should A150 names
+  stay as internal compatibility aliases?
+- Should the first generation live in an auxiliary table or be embedded into the
+  index relation?
+- Is ONNX Runtime acceptable as a release dependency for the first product
+  skeleton?
+- What is the first production latency target for text query -> top-k?
+- Which model checkpoint should be packaged as the first engineering artifact if
+  M160A is still moving?

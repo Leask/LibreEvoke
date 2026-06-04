@@ -1235,7 +1235,17 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         offsetof(ii42_am_options, a150_model)
     },
     {
+        "model",
+        RELOPT_TYPE_STRING,
+        offsetof(ii42_am_options, a150_model)
+    },
+    {
         "a150_model_path",
+        RELOPT_TYPE_STRING,
+        offsetof(ii42_am_options, a150_model_path)
+    },
+    {
+        "model_path",
         RELOPT_TYPE_STRING,
         offsetof(ii42_am_options, a150_model_path)
     },
@@ -1245,7 +1255,17 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         offsetof(ii42_am_options, a150_generation_table)
     },
     {
+        "generation_table",
+        RELOPT_TYPE_STRING,
+        offsetof(ii42_am_options, a150_generation_table)
+    },
+    {
         "a150_generation_id",
+        RELOPT_TYPE_STRING,
+        offsetof(ii42_am_options, a150_generation_id)
+    },
+    {
+        "generation_id",
         RELOPT_TYPE_STRING,
         offsetof(ii42_am_options, a150_generation_id)
     }
@@ -6598,8 +6618,24 @@ ii42_init_reloptions(void)
     );
     add_string_reloption(
         ii42_relopt_kind,
+        "model",
+        "Registered ii42 model id attached to this index",
+        NULL,
+        NULL,
+        AccessExclusiveLock
+    );
+    add_string_reloption(
+        ii42_relopt_kind,
         "a150_model_path",
         "A150 server-local model checkout path attached to this index",
+        NULL,
+        NULL,
+        AccessExclusiveLock
+    );
+    add_string_reloption(
+        ii42_relopt_kind,
+        "model_path",
+        "Server-local ii42 model checkout path attached to this index",
         NULL,
         NULL,
         AccessExclusiveLock
@@ -6614,8 +6650,24 @@ ii42_init_reloptions(void)
     );
     add_string_reloption(
         ii42_relopt_kind,
+        "generation_table",
+        "Resident ii42 generation table used by this index",
+        NULL,
+        NULL,
+        AccessExclusiveLock
+    );
+    add_string_reloption(
+        ii42_relopt_kind,
         "a150_generation_id",
         "A150 resident generation id used by this index",
+        NULL,
+        NULL,
+        AccessExclusiveLock
+    );
+    add_string_reloption(
+        ii42_relopt_kind,
+        "generation_id",
+        "Resident ii42 generation id used by this index",
         NULL,
         NULL,
         AccessExclusiveLock

@@ -2830,27 +2830,56 @@ AS $$
             COALESCE(idx.reloptions, ARRAY[]::text[])
         ) AS opt
         WHERE position('=' IN opt) > 0
+    ),
+    resolved AS (
+        SELECT
+            COALESCE(
+                (SELECT value FROM kv WHERE key = 'model' LIMIT 1),
+                (SELECT value FROM kv WHERE key = 'a150_model' LIMIT 1)
+            ) AS model,
+            COALESCE(
+                (SELECT value FROM kv WHERE key = 'model_path' LIMIT 1),
+                (SELECT value FROM kv WHERE key = 'a150_model_path' LIMIT 1)
+            ) AS model_path,
+            COALESCE(
+                (SELECT value FROM kv
+                 WHERE key = 'generation_table' LIMIT 1),
+                (SELECT value FROM kv
+                 WHERE key = 'a150_generation_table' LIMIT 1)
+            ) AS generation_table,
+            COALESCE(
+                (SELECT value FROM kv
+                 WHERE key = 'generation_id' LIMIT 1),
+                (SELECT value FROM kv
+                 WHERE key = 'a150_generation_id' LIMIT 1)
+            ) AS generation_id
     )
     SELECT jsonb_build_object(
         'index_name', $1::text,
         'access_method', (SELECT access_method FROM idx),
-        'a150_model', (
-            SELECT value FROM kv WHERE key = 'a150_model' LIMIT 1
-        ),
-        'a150_model_path', (
-            SELECT value FROM kv WHERE key = 'a150_model_path' LIMIT 1
-        ),
-        'a150_generation_table', (
-            SELECT value FROM kv WHERE key = 'a150_generation_table' LIMIT 1
-        ),
-        'a150_generation_id', (
-            SELECT value FROM kv WHERE key = 'a150_generation_id' LIMIT 1
-        ),
+        'model', (SELECT model FROM resolved),
+        'model_path', (SELECT model_path FROM resolved),
+        'generation_table', (SELECT generation_table FROM resolved),
+        'generation_id', (SELECT generation_id FROM resolved),
+        'a150_model', (SELECT model FROM resolved),
+        'a150_model_path', (SELECT model_path FROM resolved),
+        'a150_generation_table', (SELECT generation_table FROM resolved),
+        'a150_generation_id', (SELECT generation_id FROM resolved),
+        'is_model_configured',
+            (SELECT model IS NOT NULL FROM resolved),
+        'is_generation_configured',
+            (SELECT generation_table IS NOT NULL
+                    AND generation_id IS NOT NULL
+             FROM resolved),
         'is_a150_configured',
             EXISTS (
                 SELECT 1
                 FROM kv
                 WHERE key IN (
+                    'model',
+                    'model_path',
+                    'generation_table',
+                    'generation_id',
                     'a150_model',
                     'a150_model_path',
                     'a150_generation_table',
@@ -2875,3 +2904,54 @@ $$;
 
 COMMENT ON FUNCTION ii42_index_model_options(regclass) IS
 'Describe model/generation reloptions attached to an ii42 index.';
+
+CREATE FUNCTION ii42_model_query_atoms(
+    index_name regclass,
+    query_atoms int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    WITH opts AS (
+        SELECT ii42_index_model_options($1) AS options
+    )
+    SELECT q.*
+    FROM opts
+    CROSS JOIN LATERAL ii42_evidence_atom_query_by_id(
+        (options->>'generation_table')::regclass,
+        options->>'generation_id',
+        $2,
+        $3,
+        $4,
+        $5
+    ) AS q
+$$;
+
+COMMENT ON FUNCTION ii42_model_query_atoms(
+    regclass,
+    int4[],
+    real[],
+    int4,
+    tid[]
+) IS
+'A160 read-only model-backed query skeleton. It resolves generation metadata from an ii42 index and queries a precomputed evidence-atom generation. Built-in text-to-atoms execution is added in the next runtime milestone.';

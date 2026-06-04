@@ -137,7 +137,6 @@ def wrapper_smoke_sql(version_sql: str, upgrade_sql: str = '') -> str:
             'ii42_recommend_maintenance_policy',
             'ii42_hits',
             'ii42_query_hits',
-            'ii42_search',
             'ii42_search_field_queries',
             'ii42_search_ids',
             'ii42_search_ids_result',

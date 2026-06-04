@@ -37,12 +37,23 @@ Minimal manifest:
 }
 ```
 
+The first product-facing validation requires:
+
+- `schema_version`
+- `model_id`
+- `api_version`
+- `encoder_type`
+- `runtime`
+- `latent_dims`
+- `index_compatibility.atom_space`
+- `index_compatibility.scoring`
+
 ## SQL Contract
 
 Create a model registry table:
 
 ```sql
-SELECT ii42_a150_model_create_table('public', 'a150_models');
+SELECT ii42_model_create_table('public', 'ii42_models');
 ```
 
 Register a checkout. The path is resolved on the database server, not on the
@@ -50,8 +61,8 @@ client machine. The first A150 implementation requires superuser for this step
 because it reads a server-local manifest file.
 
 ```sql
-SELECT ii42_a150_model_register(
-    'public.a150_models'::regclass,
+SELECT ii42_model_register(
+    'public.ii42_models'::regclass,
     'pplx_sae_m150_v1',
     '/opt/ii42/models/pplx_sae_m150_v1',
     '{"stage": "A150"}'::jsonb
@@ -65,10 +76,10 @@ CREATE INDEX docs_body_a150_idx
 ON docs
 USING ii42 (body)
 WITH (
-    a150_model = 'pplx_sae_m150_v1',
-    a150_model_path = '/opt/ii42/models/pplx_sae_m150_v1',
-    a150_generation_table = 'public.a150_generations',
-    a150_generation_id = 'pplx_sae_m150_v1_docs'
+    model = 'pplx_sae_m150_v1',
+    model_path = '/opt/ii42/models/pplx_sae_m150_v1',
+    generation_table = 'public.ii42_generations',
+    generation_id = 'pplx_sae_m150_v1_docs'
 );
 ```
 
@@ -76,14 +87,30 @@ Inspect the registered model and index attachment:
 
 ```sql
 SELECT *
-FROM ii42_a150_model_list('public.a150_models'::regclass);
+FROM ii42_model_list('public.ii42_models'::regclass);
 
-SELECT ii42_a150_index_options('docs_body_a150_idx'::regclass);
+SELECT ii42_index_model_options('docs_body_a150_idx'::regclass);
+```
+
+## A160 Read-Only Query Skeleton
+
+The current A160 skeleton connects index metadata to a precomputed
+evidence-atom generation. It still accepts query atoms directly; the built-in
+`query text -> atoms` runtime is the next milestone.
+
+```sql
+SELECT *
+FROM ii42_model_query_atoms(
+    'docs_body_a150_idx'::regclass,
+    ARRAY[10, 42, 99]::int4[],
+    ARRAY[1.0, 0.7, 0.4]::real[],
+    20
+);
 ```
 
 ## Current Scope
 
-This first A150 version is a registry and index-metadata layer. It deliberately
-does not execute the encoder inside PostgreSQL yet. Runtime text-to-atoms,
-read-only BM25+SAE search, and model preload will be added on top of this
-generation-aware contract.
+This first productization slice is a registry, index-metadata, and read-only
+generation-query layer. It deliberately does not execute the encoder inside
+PostgreSQL yet. Runtime text-to-atoms, document generation build, and model
+preload will be added on top of this generation-aware contract.
