@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import re
+import struct
 import subprocess
 import sys
 import tempfile
@@ -12,6 +13,8 @@ from pathlib import Path
 
 
 DB_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+EATMH_MAGIC = b'EATMH001'
+EATMH_VERSION = 1
 
 
 def parse_args() -> argparse.Namespace:
@@ -151,6 +154,109 @@ def write_invalid_model_checkout(root: Path) -> Path:
     return model_path
 
 
+def write_mismatched_model_checkout(root: Path) -> Path:
+    model_path = root / 'mismatched_a150_smoke'
+    model_path.mkdir()
+    manifest = {
+        'schema_version': 1,
+        'model_id': 'manifest_model_id',
+        'api_version': 'A150',
+        'encoder_type': 'text_to_sae_atoms',
+        'runtime': 'mock',
+        'latent_dims': 128,
+        'index_compatibility': {
+            'atom_space': 'a150_smoke',
+            'scoring': 'bm25sae_v1',
+        },
+    }
+    (model_path / 'manifest.json').write_text(
+        json.dumps(manifest, sort_keys=True),
+        encoding='utf-8',
+    )
+    return model_path
+
+
+def write_u8(parts: list[bytes], value: int) -> None:
+    parts.append(struct.pack('<B', value))
+
+
+def write_u32(parts: list[bytes], value: int) -> None:
+    parts.append(struct.pack('<I', value))
+
+
+def write_f32(parts: list[bytes], value: float) -> None:
+    parts.append(struct.pack('<f', value))
+
+
+def write_string(parts: list[bytes], value: str) -> None:
+    encoded = value.encode('utf-8')
+    write_u32(parts, len(encoded))
+    parts.append(encoded)
+
+
+def make_a160_evidence_payload() -> tuple[str, list[int], list[float], list[int]]:
+    """Build a minimal EATMH001 payload matching the C reader contract."""
+    doc_ids = ['doc-a', 'doc-b', 'doc-c']
+    atoms = ['latent:gpu', 'token:cuda', 'token:optimization']
+    sources = [1, 0, 0]
+    doc_rows = [
+        [(0, 0.35), (1, 1.00)],
+        [(0, 0.90), (1, 0.20)],
+        [(0, 0.40), (2, 0.95)],
+    ]
+    head_rows = [
+        [(1, 0.90), (2, 0.40), (0, 0.35)],
+        [(0, 1.00), (1, 0.20)],
+        [(2, 0.95)],
+    ]
+
+    doc_starts = [0]
+    doc_atom_ids: list[int] = []
+    doc_impacts: list[float] = []
+    for row in doc_rows:
+        for atom_id, impact in row:
+            doc_atom_ids.append(atom_id)
+            doc_impacts.append(impact)
+        doc_starts.append(len(doc_atom_ids))
+
+    head_starts = [0]
+    head_doc_ords: list[int] = []
+    head_impacts: list[float] = []
+    for row in head_rows:
+        for doc_ord, impact in row:
+            head_doc_ords.append(doc_ord)
+            head_impacts.append(impact)
+        head_starts.append(len(head_doc_ords))
+
+    parts: list[bytes] = [EATMH_MAGIC]
+    write_u32(parts, EATMH_VERSION)
+    write_u32(parts, 3)
+    write_u32(parts, len(doc_ids))
+    write_u32(parts, len(atoms))
+    write_u32(parts, len(doc_atom_ids))
+    write_u32(parts, len(head_doc_ords))
+    for doc_id in doc_ids:
+        write_string(parts, doc_id)
+    for atom, source in zip(atoms, sources):
+        write_u8(parts, source)
+        write_string(parts, atom)
+    for value in doc_starts:
+        write_u32(parts, value)
+    for atom_id, impact in zip(doc_atom_ids, doc_impacts):
+        write_u32(parts, atom_id)
+        write_f32(parts, impact)
+    for value in head_starts:
+        write_u32(parts, value)
+    for doc_ord, impact in zip(head_doc_ords, head_impacts):
+        write_u32(parts, doc_ord)
+        write_f32(parts, impact)
+
+    query_atoms = [0, 1, 2]
+    query_weights = [2.0, 1.0, 0.5]
+    expected_doc_ords = [1, 0, 2]
+    return b''.join(parts).hex(), query_atoms, query_weights, expected_doc_ords
+
+
 def smoke_sql(model_path: Path) -> str:
     escaped_path = str(model_path).replace("'", "''")
     return f'''
@@ -242,6 +348,44 @@ def smoke_sql(model_path: Path) -> str:
     '''
 
 
+def a160_generation_sql() -> str:
+    payload_hex, query_atoms, query_weights, expected_doc_ords = (
+        make_a160_evidence_payload()
+    )
+    atom_sql = ','.join(str(atom) for atom in query_atoms)
+    weight_sql = ','.join(f'{weight:.6f}' for weight in query_weights)
+    expected_sql = ','.join(str(doc_ord) for doc_ord in expected_doc_ords)
+    return f'''
+    SELECT ii42_sae_generation_upsert(
+        'a150.generations'::regclass,
+        'smoke_generation',
+        decode('{payload_hex}', 'hex'),
+        '{{"purpose": "a160-smoke"}}'::jsonb
+    );
+
+    DO $$
+    DECLARE
+        actual int[];
+        expected int[] := ARRAY[{expected_sql}]::int[];
+    BEGIN
+        SELECT array_agg(doc_ord ORDER BY rank)
+        INTO actual
+        FROM ii42_model_query_atoms(
+            'docs_a150_idx'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3
+        );
+
+        IF actual IS DISTINCT FROM expected THEN
+            RAISE EXCEPTION 'A160 query mismatch: expected % actual %',
+                expected, actual;
+        END IF;
+    END;
+    $$;
+    '''
+
+
 def main() -> None:
     args = parse_args()
     reset_db(args)
@@ -250,11 +394,25 @@ def main() -> None:
             root = Path(tmp)
             model_path = write_model_checkout(root)
             invalid_model_path = write_invalid_model_checkout(root)
+            mismatched_model_path = write_mismatched_model_checkout(root)
             run_psql(args, args.db, smoke_sql(model_path))
             run_psql_expect_error(
                 args,
                 args.db,
                 f"SELECT ii42_model_manifest('{invalid_model_path}');",
+                'invalid A150 model manifest',
+            )
+            run_psql_expect_error(
+                args,
+                args.db,
+                f'''
+                SELECT ii42_model_register(
+                    'a150.models'::regclass,
+                    'registry_model_id',
+                    '{mismatched_model_path}',
+                    '{{}}'::jsonb
+                );
+                ''',
                 'invalid A150 model manifest',
             )
             run_psql_expect_error(
@@ -271,6 +429,7 @@ def main() -> None:
                 ''',
                 'expected exactly one SAE generation row',
             )
+            run_psql(args, args.db, a160_generation_sql())
     finally:
         if not args.keep_db:
             drop_db(args)

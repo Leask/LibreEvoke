@@ -102,7 +102,7 @@ The exact names can still change. The important shape is:
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
 | Cache and preload | Partial | Extend shared generation cache/preload policy to model and SAE generation payloads |
 | Maintenance model | Open | Define read-only generation publish first; add mutable/delta support only after read-only path is stable |
-| Regression tests | Partial | A150 registry smoke covers registry, manifest failure, metadata round-trip, and A160 path entry; full generation parity tests still missing |
+| Regression tests | Partial | A150/A160 smoke covers registry, manifest failures, metadata round-trip, missing generation error, and deterministic mini-payload query; full Python/C/PostgreSQL parity suite still missing |
 | Benchmark gate | Open | Produce official full-corpus quality, latency, postings, memory, and payload matrix |
 | Packaging | Open | Bundle model runtime dependencies and document server-local model installation |
 | Documentation | Open | Add user-facing model-backed index docs separate from research reports |
@@ -388,19 +388,19 @@ Current completed slice:
 3. A160 `ii42_model_query_atoms(...)` resolves generation metadata from the
    index and enters the existing read-only evidence-atom query path.
 4. Smoke tests cover registry setup, invalid manifest rejection, reloption
-   round-trip, and A160 path entry.
+   round-trip, missing generation rejection, and deterministic A160 mini-payload
+   query results.
 
 Next:
 
 1. Keep M160A/M160B training and official gate work separate from product code.
-2. Add a real A160 generation fixture/parity test:
-   - registered model;
-   - precomputed generation table with one small payload;
-   - atoms-query helper returning deterministic top-k rows;
-   - Python/C/PostgreSQL parity for the same generation and query atoms.
+2. Promote the A160 mini-payload smoke into a fuller parity suite:
+   - Python reference scorer;
+   - direct C `ii42_evidence_atom_query(...)`;
+   - resident `ii42_evidence_atom_query_by_id(...)`;
+   - product wrapper `ii42_model_query_atoms(...)`.
 3. Finish A150 compatibility validation:
    - manifest checksum/runtime ABI validation;
-   - model id mismatch negative smoke test;
    - incompatible atom-space/scoring-profile negative smoke test.
 4. Choose A170 runtime direction, with ONNX Runtime as the default candidate.
 5. Define the first model checkout package format for the current best M130 or
