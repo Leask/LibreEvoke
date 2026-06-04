@@ -150,7 +150,7 @@ The exact names can still change. The important shape is:
 | Regression tests | Usable | A150/A160 smoke and parity suite cover registry, manifest failures, metadata round-trip, table status, publish helpers, direct/resident/product/text parity, and installcheck |
 | Benchmark gate | Open | Produce official full-corpus quality, latency, postings, memory, and payload matrix |
 | Packaging | Open | Bundle model runtime dependencies and document server-local model installation |
-| Documentation | Partial | Quickstart/runtime/testing docs exist; manifest, generation, query API, scoring, operations, and packaging docs remain |
+| Documentation | Partial | Quickstart, runtime fixture, query API, scoring, and operations docs exist; manifest, generation-build, packaging, and benchmark-methodology docs remain |
 
 ## Milestone Plan
 
@@ -529,6 +529,9 @@ Next engineering work:
    - output atom id/weight encoding;
    - runtime ABI version.
 3. Wire ONNX Runtime execution behind `ii42_model_query_text(...)`:
+   - decide and document ONNX Runtime as a release/development dependency;
+   - add optional compile/link path for the ONNX Runtime C API;
+   - create a tiny executable text-to-atoms ONNX fixture;
    - create/load session;
    - tokenize query text;
    - run model;
@@ -560,8 +563,9 @@ Next engineering work:
 
 Near-term recommended order:
 
-1. `A172` ONNX query execution: run a tiny ONNX model from PostgreSQL and return
-   atoms, even before the final trained model exists.
+1. `A172` ONNX dependency and fixture spike: install/enable ONNX Runtime C API
+   headers, add optional runtime-enabled build flags, and run a tiny ONNX model
+   from PostgreSQL to return atoms before the final trained model exists.
 2. `A190a` generation build plan: design the streaming encoder-backed builder
    around the same runtime abstraction used by query execution.
 3. `A180b` scoring manifest: add learned normalization/scale fields once a
