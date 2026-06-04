@@ -479,6 +479,7 @@ def a160_generation_sql() -> str:
         actual int[];
         expected int[] := ARRAY[{expected_sql}]::int[];
         config jsonb;
+        status jsonb;
     BEGIN
         SELECT ii42_model_generation_options('docs_a150_idx'::regclass)
         INTO config;
@@ -496,6 +497,17 @@ def a160_generation_sql() -> str:
         IF config#>>'{{generation_metadata,scoring_profile}}'
             <> 'bm25sae_v1' THEN
             RAISE EXCEPTION 'generation scoring metadata mismatch: %', config;
+        END IF;
+
+        SELECT ii42_model_index_status('docs_a150_idx'::regclass)
+        INTO status;
+
+        IF (status->>'generation_exists')::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'generation status is missing: %', status;
+        END IF;
+
+        IF (status->>'is_compatible')::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'generation status is incompatible: %', status;
         END IF;
 
         SELECT array_agg(doc_ord ORDER BY rank)

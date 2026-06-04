@@ -117,6 +117,8 @@ FROM ii42_model_list('public.ii42_models'::regclass);
 SELECT ii42_index_model_options('docs_body_a150_idx'::regclass);
 
 SELECT ii42_model_generation_options('docs_body_a150_idx'::regclass);
+
+SELECT ii42_model_index_status('docs_body_a150_idx'::regclass);
 ```
 
 To remove the attached generation:
@@ -134,6 +136,10 @@ evidence-atom generation. It still accepts query atoms directly; the built-in
 The helper validates generation compatibility before running the scorer. It
 rejects missing generation rows, model-id mismatches, atom-space mismatches, and
 scoring-profile mismatches.
+
+Use `ii42_model_index_status(...)` for non-throwing diagnostics during
+deployment. It reports index metadata, generation metadata, compatibility
+status, compatibility errors, and backend-local generation cache state.
 
 ```sql
 SELECT *

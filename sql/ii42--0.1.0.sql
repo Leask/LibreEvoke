@@ -2927,7 +2927,7 @@ AS $$
 DECLARE
     options jsonb;
     generation_table regclass;
-    generation_id text;
+    target_generation_id text;
     generation_metadata jsonb;
     generation_model text;
     generation_atom_space text;
@@ -2966,20 +2966,20 @@ BEGIN
     END IF;
 
     generation_table := (options->>'generation_table')::regclass;
-    generation_id := options->>'generation_id';
+    target_generation_id := options->>'generation_id';
     EXECUTE format(
         'SELECT metadata FROM %s WHERE generation_id = $1',
         generation_table
     )
     INTO generation_metadata
-    USING generation_id;
+    USING target_generation_id;
     GET DIAGNOSTICS generation_rows = ROW_COUNT;
 
     IF generation_rows <> 1 THEN
         RAISE EXCEPTION
             'expected exactly one ii42 generation row for %.%, found %',
             generation_table,
-            generation_id,
+            target_generation_id,
             generation_rows;
     END IF;
 
@@ -3001,7 +3001,7 @@ BEGIN
         RAISE EXCEPTION
             'ii42 generation %.% is missing model_id metadata',
             generation_table,
-            generation_id;
+            target_generation_id;
     END IF;
     IF generation_model <> options->>'model' THEN
         RAISE EXCEPTION
@@ -3013,7 +3013,7 @@ BEGIN
         RAISE EXCEPTION
             'ii42 generation %.% is missing atom_space metadata',
             generation_table,
-            generation_id;
+            target_generation_id;
     END IF;
     IF generation_atom_space <> options->>'atom_space' THEN
         RAISE EXCEPTION
@@ -3025,7 +3025,7 @@ BEGIN
         RAISE EXCEPTION
             'ii42 generation %.% is missing scoring_profile metadata',
             generation_table,
-            generation_id;
+            target_generation_id;
     END IF;
     IF generation_scoring_profile <> options->>'scoring_profile' THEN
         RAISE EXCEPTION
@@ -3038,7 +3038,7 @@ BEGIN
         'index', options,
         'generation_metadata', generation_metadata,
         'generation_table', generation_table::text,
-        'generation_id', generation_id,
+        'generation_id', target_generation_id,
         'is_compatible', true
     );
 END;
@@ -3059,7 +3059,7 @@ AS $$
 DECLARE
     options jsonb;
     generation_table regclass;
-    generation_id text;
+    target_generation_id text;
     publish_metadata jsonb;
 BEGIN
     options := ii42_index_model_options(index_name);
@@ -3094,7 +3094,7 @@ BEGIN
     END IF;
 
     generation_table := (options->>'generation_table')::regclass;
-    generation_id := options->>'generation_id';
+    target_generation_id := options->>'generation_id';
     publish_metadata := COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
         'model_id', options->>'model',
         'atom_space', options->>'atom_space',
@@ -3104,7 +3104,7 @@ BEGIN
 
     PERFORM ii42_sae_generation_upsert(
         generation_table,
-        generation_id,
+        target_generation_id,
         generation,
         publish_metadata
     );
@@ -3148,6 +3148,74 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_generation_delete(regclass) IS
 'Delete the resident generation payload attached to an ii42 model-backed index.';
+
+CREATE FUNCTION ii42_model_index_status(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    generation_table regclass;
+    target_generation_id text;
+    generation_rows int8 := 0;
+    generation_bytes int8;
+    generation_metadata jsonb;
+    compatibility jsonb;
+    compatibility_error text;
+    cache_state jsonb := '[]'::jsonb;
+BEGIN
+    options := ii42_index_model_options(index_name);
+
+    IF NULLIF(options->>'generation_table', '') IS NOT NULL
+       AND NULLIF(options->>'generation_id', '') IS NOT NULL THEN
+        BEGIN
+            generation_table := (options->>'generation_table')::regclass;
+            target_generation_id := options->>'generation_id';
+            EXECUTE format(
+                'SELECT octet_length(generation)::int8, metadata '
+                'FROM %s WHERE generation_id = $1',
+                generation_table
+            )
+            INTO generation_bytes, generation_metadata
+            USING target_generation_id;
+            GET DIAGNOSTICS generation_rows = ROW_COUNT;
+
+            SELECT COALESCE(jsonb_agg(to_jsonb(cache_row)), '[]'::jsonb)
+            INTO cache_state
+            FROM ii42_sae_generation_cache_state() AS cache_row
+            WHERE cache_row.relation_oid = generation_table::oid
+              AND cache_row.generation_id = target_generation_id;
+        EXCEPTION WHEN others THEN
+            compatibility_error := SQLERRM;
+        END;
+    END IF;
+
+    BEGIN
+        compatibility := ii42_model_generation_options(index_name);
+    EXCEPTION WHEN others THEN
+        compatibility_error := COALESCE(compatibility_error, SQLERRM);
+    END;
+
+    RETURN jsonb_build_object(
+        'index_name', index_name::text,
+        'options', options,
+        'generation_table', COALESCE(generation_table::text, NULL),
+        'generation_id', target_generation_id,
+        'generation_exists', generation_rows = 1,
+        'generation_bytes', generation_bytes,
+        'generation_metadata', generation_metadata,
+        'is_compatible', compatibility IS NOT NULL,
+        'compatibility_error', compatibility_error,
+        'cache_state', cache_state
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_index_status(regclass) IS
+'Inspect model-backed ii42 index, generation metadata, compatibility, and cache state.';
 
 CREATE FUNCTION ii42_model_query_atoms(
     index_name regclass,

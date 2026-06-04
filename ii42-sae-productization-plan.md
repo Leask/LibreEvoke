@@ -136,6 +136,9 @@ Current state:
 - `ii42_model_generation_upsert(...)` and
   `ii42_model_generation_delete(...)` publish/delete the generation attached to
   an index using product compatibility metadata.
+- `ii42_model_index_status(...)` provides non-throwing deployment diagnostics
+  for index metadata, generation row state, compatibility errors, and cache
+  state.
 
 Remaining:
 
@@ -357,6 +360,7 @@ Every product milestone should report:
   - crash smoke
   - shared preload warm/cold
   - generation cache eviction
+  - `ii42_model_index_status(...)` before and after publish/query/delete
 - Performance:
   - encoder latency
   - postings/query
