@@ -135,6 +135,22 @@ SELECT ii42_model_generation_upsert(
 );
 ```
 
+The product helper can build and publish in one call while adding the required
+model/index compatibility metadata:
+
+```sql
+SELECT ii42_model_generation_upsert_from_table(
+    'docs_body_ii42_idx'::regclass,
+    'docs_body_atoms'::regclass,
+    'doc_id'::name,
+    'atom_ids'::name,
+    'atom_impacts'::name,
+    128,
+    'atom_sources'::name,
+    '{"source": "table-builder"}'::jsonb
+);
+```
+
 The table-backed builder still assumes the document encoder has already
 produced atom ids and impacts. The later A170/A190 work is to run the document
 encoder during generation build and make that path streaming/resumable for

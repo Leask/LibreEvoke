@@ -3446,6 +3446,57 @@ COMMENT ON FUNCTION ii42_model_generation_upsert_file(
 ) IS
 'Publish a model-backed generation payload from a server-local binary file.';
 
+CREATE FUNCTION ii42_model_generation_upsert_from_table(
+    index_name regclass,
+    source_table regclass,
+    doc_id_column name,
+    atom_ids_column name,
+    atom_impacts_column name,
+    impact_head_size int4 DEFAULT 128,
+    atom_sources_column name DEFAULT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS void
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    generation bytea;
+    publish_metadata jsonb;
+BEGIN
+    generation := ii42_evidence_atom_build_generation_from_table(
+        source_table,
+        doc_id_column,
+        atom_ids_column,
+        atom_impacts_column,
+        impact_head_size,
+        atom_sources_column
+    );
+    publish_metadata := jsonb_build_object(
+        'builder', 'ii42_evidence_atom_build_generation_from_table',
+        'source_table', source_table::text
+    ) || COALESCE(metadata, '{}'::jsonb);
+
+    PERFORM ii42_model_generation_upsert(
+        index_name,
+        generation,
+        publish_metadata
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_upsert_from_table(
+    regclass,
+    regclass,
+    name,
+    name,
+    name,
+    int4,
+    name,
+    jsonb
+) IS
+'Build and publish a model-backed generation from a table of document atom arrays.';
+
 CREATE FUNCTION ii42_model_generation_delete(
     index_name regclass
 )

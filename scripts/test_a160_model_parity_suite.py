@@ -338,7 +338,6 @@ def write_model_checkout(root: Path, fixture: PayloadFixture) -> Path:
 
 
 def setup_sql(model_path: Path, fixture: PayloadFixture, args: argparse.Namespace) -> str:
-    expr = table_builder_expr(impact_head_size=args.docs)
     escaped_path = str(model_path).replace("'", "''")
     values = ',\n        '.join(
         f'({doc_ord + 1}, {quote_sql(f"body {doc_id}")})'
@@ -390,9 +389,14 @@ def setup_sql(model_path: Path, fixture: PayloadFixture, args: argparse.Namespac
         scoring_profile = 'bm25sae_v1'
     );
 
-    SELECT ii42_model_generation_upsert(
+    SELECT ii42_model_generation_upsert_from_table(
         'docs_body_idx'::regclass,
-        {expr},
+        'parity.doc_atoms'::regclass,
+        'doc_id'::name,
+        'atom_ids'::name,
+        'atom_impacts'::name,
+        {args.docs},
+        'atom_sources'::name,
         '{{"purpose": "a160-parity"}}'::jsonb
     );
     '''
