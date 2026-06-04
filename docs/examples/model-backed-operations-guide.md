@@ -1,0 +1,154 @@
+# Model-Backed Operations Guide
+
+This guide covers the current read-only operations path for II-42 BM25+SAE
+model-backed indexes.
+
+Current scope:
+
+- server-local model checkout registration;
+- precomputed document atom table validation;
+- generation publish/delete;
+- deployment readiness checks;
+- cache inspection;
+- model upgrade and rollback by generation publish.
+
+Real ONNX query execution, document-side encoder execution, mutable deltas, and
+automatic model-backed maintenance are not enabled yet.
+
+## Register A Model
+
+```sql
+SELECT ii42_model_create_table('public', 'ii42_models');
+
+SELECT ii42_model_register(
+    'public.ii42_models'::regclass,
+    'pplx_sae_candidate',
+    '/opt/ii42/models/pplx_sae_candidate',
+    '{"stage": "candidate"}'::jsonb
+);
+```
+
+Model registration reads `manifest.json`, validates checkout-local artifacts,
+checks SHA-256 digests, and rejects incompatible runtime metadata.
+
+## Create A Model-Backed Index
+
+```sql
+CREATE INDEX docs_body_ii42_idx
+ON docs
+USING ii42 (body)
+WITH (
+    model = 'pplx_sae_candidate',
+    model_path = '/opt/ii42/models/pplx_sae_candidate',
+    generation_table = 'public.ii42_generations',
+    generation_id = 'docs_body_v1',
+    atom_space = 'pplx_sae_atom_space_v1',
+    scoring_profile = 'bm25sae_v1',
+    consistency = 'eventual',
+    auto_preload = 1
+);
+```
+
+## Validate Before Publish
+
+For a precomputed document atom table:
+
+```sql
+SELECT ii42_evidence_atom_table_status(
+    'docs_body_atoms'::regclass,
+    'doc_id'::name,
+    'atom_ids'::name,
+    'atom_impacts'::name,
+    'atom_sources'::name
+);
+
+SELECT ii42_model_generation_build_plan(
+    'docs_body_ii42_idx'::regclass,
+    'docs_body_atoms'::regclass,
+    'doc_id'::name,
+    'atom_ids'::name,
+    'atom_impacts'::name,
+    128,
+    'atom_sources'::name
+);
+```
+
+Only publish when `can_publish = true`.
+
+## Publish
+
+```sql
+SELECT ii42_model_generation_upsert_from_table(
+    'docs_body_ii42_idx'::regclass,
+    'docs_body_atoms'::regclass,
+    'doc_id'::name,
+    'atom_ids'::name,
+    'atom_impacts'::name,
+    128,
+    'atom_sources'::name,
+    '{"source": "offline-document-encoder"}'::jsonb
+);
+```
+
+For offline binary generation artifacts:
+
+```sql
+SELECT ii42_model_generation_upsert_file(
+    'docs_body_ii42_idx'::regclass,
+    '/opt/ii42/generations/docs_body_v1.eatmh',
+    '{"source": "offline-generation-build"}'::jsonb
+);
+```
+
+## Check Deployment Readiness
+
+```sql
+SELECT ii42_model_deployment_status('docs_body_ii42_idx'::regclass);
+```
+
+Use:
+
+- `atom_query_ready` for direct atom-query or external validation traffic;
+- `text_query_ready` for product string-query traffic;
+- nested `index_status`, `runtime_status`, and `scoring_status` to identify the
+  failed layer.
+
+## Cache And Preload
+
+Inspect model-backed generation cache state through deployment status or:
+
+```sql
+SELECT ii42_model_index_status('docs_body_ii42_idx'::regclass);
+SELECT * FROM ii42_sae_generation_cache_state();
+```
+
+Current generation cache is backend-local for these model-backed payloads. The
+existing shared preload policy for ordinary II-42 indexes remains separate until
+model-backed generation preload is wired into the shared preload path.
+
+## Upgrade And Rollback
+
+Upgrade pattern:
+
+1. Register the new model checkout.
+2. Build a new document atom table or binary generation.
+3. Create or alter an index to point at the new `model`, `model_path`,
+   `atom_space`, `scoring_profile`, and `generation_id`.
+4. Run `ii42_model_generation_build_plan(...)`.
+5. Publish the new generation.
+6. Run `ii42_model_deployment_status(...)`.
+7. Switch application traffic only after readiness checks pass.
+
+Rollback pattern:
+
+1. Keep the previous generation row and model checkout on disk.
+2. Restore index reloptions or recreate the previous model-backed index.
+3. Re-run `ii42_model_deployment_status(...)`.
+4. Delete the failed generation only after traffic is stable:
+
+```sql
+SELECT ii42_model_generation_delete('docs_body_ii42_idx'::regclass);
+```
+
+The read-only generation publish path should keep old working generations
+available until a new generation is explicitly validated.

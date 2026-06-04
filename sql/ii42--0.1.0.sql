@@ -4136,6 +4136,85 @@ COMMENT ON FUNCTION ii42_model_generation_build_plan(
 ) IS
 'Inspect whether a precomputed atom table can be published to an II-42 model-backed index.';
 
+CREATE FUNCTION ii42_model_deployment_status(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    index_status jsonb;
+    runtime_status jsonb;
+    scoring_status jsonb;
+    status_error text;
+    generation_ready boolean := false;
+    scoring_ready boolean := false;
+    runtime_ready boolean := false;
+BEGIN
+    BEGIN
+        index_status := ii42_model_index_status(index_name);
+    EXCEPTION WHEN others THEN
+        status_error := SQLERRM;
+    END;
+
+    BEGIN
+        runtime_status := ii42_model_runtime_status(index_name);
+    EXCEPTION WHEN others THEN
+        status_error := COALESCE(status_error, SQLERRM);
+    END;
+
+    BEGIN
+        scoring_status := ii42_model_scoring_status(index_name);
+    EXCEPTION WHEN others THEN
+        status_error := COALESCE(status_error, SQLERRM);
+    END;
+
+    generation_ready := COALESCE(
+        (index_status->>'generation_exists')::boolean,
+        false
+    ) AND COALESCE(
+        (index_status->>'is_compatible')::boolean,
+        false
+    );
+    scoring_ready := COALESCE(
+        (scoring_status->>'is_supported')::boolean,
+        false
+    ) AND COALESCE(
+        (scoring_status->>'is_manifest_compatible')::boolean,
+        false
+    ) AND COALESCE(
+        (scoring_status->>'is_artifact_compatible')::boolean,
+        false
+    );
+    runtime_ready := COALESCE(
+        (runtime_status->>'is_runtime_compatible')::boolean,
+        false
+    ) AND COALESCE(
+        (runtime_status#>>'{runtime,can_execute_in_this_build}')::boolean,
+        false
+    );
+
+    RETURN jsonb_build_object(
+        'index_name', index_name::text,
+        'generation_ready', generation_ready,
+        'scoring_ready', scoring_ready,
+        'runtime_ready', runtime_ready,
+        'atom_query_ready', generation_ready AND scoring_ready,
+        'text_query_ready', generation_ready AND scoring_ready
+            AND runtime_ready,
+        'dense_runtime_dependency', false,
+        'index_status', index_status,
+        'runtime_status', runtime_status,
+        'scoring_status', scoring_status,
+        'status_error', status_error
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_deployment_status(regclass) IS
+'Summarize model-backed ii42 index readiness for atom and text query paths.';
+
 CREATE FUNCTION ii42_model_runtime_options(
     index_name regclass
 )

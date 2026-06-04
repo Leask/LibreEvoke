@@ -529,6 +529,11 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'ii42_model_artifact_json is missing';
         END IF;
 
+        IF to_regprocedure('ii42_model_deployment_status(regclass)') IS NULL
+        THEN
+            RAISE EXCEPTION 'ii42_model_deployment_status is missing';
+        END IF;
+
         IF to_regprocedure(
             'ii42_evidence_atom_build_generation_from_table'
             || '(regclass,name,name,name,integer,name)'
@@ -716,6 +721,7 @@ def a160_generation_sql() -> str:
         config jsonb;
         status jsonb;
         runtime_status jsonb;
+        deployment_status jsonb;
         built_hex text;
     BEGIN
         SELECT encode({builder_expr}, 'hex')
@@ -771,6 +777,23 @@ def a160_generation_sql() -> str:
         IF runtime_status->>'runtime_name' <> 'mock' THEN
             RAISE EXCEPTION 'unexpected top-level runtime status: %',
                 runtime_status;
+        END IF;
+
+        SELECT ii42_model_deployment_status('docs_a150_idx'::regclass)
+        INTO deployment_status;
+
+        IF (
+            deployment_status->>'atom_query_ready'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'atom query should be deployment-ready: %',
+                deployment_status;
+        END IF;
+
+        IF (
+            deployment_status->>'text_query_ready'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'mock text query should be deployment-ready: %',
+                deployment_status;
         END IF;
 
         SELECT array_agg(doc_ord ORDER BY rank)

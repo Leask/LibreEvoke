@@ -69,6 +69,7 @@ Implemented and verified:
 - ONNX Runtime C API loader/version discovery without hard-linking;
 - A171 runtime ABI and `bm25sae_v1` scoring contract SQL helpers;
 - A180 scoring artifact reader and `bm25sae_v1` artifact compatibility checks;
+- top-level model deployment readiness summary for atom/text query paths;
 - precomputed atom-table generation build planning diagnostics;
 - deterministic mock `ii42_model_query_text(...)` path;
 - Python/C/PostgreSQL parity suite for direct bytea, resident by-id, product
@@ -202,6 +203,8 @@ Current state:
   and scoring status verifies `bm25sae_v1` artifact compatibility.
 - `ii42_model_generation_build_plan(...)` checks index/scoring/runtime/table
   readiness before publish.
+- `ii42_model_deployment_status(...)` summarizes generation, scoring, runtime,
+  atom-query, and text-query readiness for operators.
 
 Remaining:
 
@@ -510,8 +513,12 @@ Current completed slice:
    `ii42_model_artifact_json(...)`, `ii42_model_scoring_status(...)`, and
    `ii42_model_generation_build_plan(...)` expose deployable runtime/scoring
    and publish-readiness status.
-14. `scripts/create_a171_runtime_fixture.py` creates a minimal server-local
+14. `ii42_model_deployment_status(...)` summarizes atom-query and text-query
+   readiness across generation, runtime, and scoring layers.
+15. `scripts/create_a171_runtime_fixture.py` creates a minimal server-local
    checkout fixture that follows the A171 runtime ABI layout.
+16. Product docs now include quickstart, runtime fixture, scoring profile,
+   query API, and operations guide pages for the read-only model-backed path.
 
 Next engineering work:
 
