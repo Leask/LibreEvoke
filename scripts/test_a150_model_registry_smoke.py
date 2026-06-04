@@ -461,20 +461,43 @@ def a160_generation_upsert_sql(*, atom_space: str = 'a150_smoke') -> str:
 
 
 def a160_generation_sql() -> str:
-    _payload_hex, query_atoms, query_weights, expected_doc_ords = (
+    payload_hex, query_atoms, query_weights, expected_doc_ords = (
         make_a160_evidence_payload()
     )
     atom_sql = ','.join(str(atom) for atom in query_atoms)
     weight_sql = ','.join(f'{weight:.6f}' for weight in query_weights)
     expected_sql = ','.join(str(doc_ord) for doc_ord in expected_doc_ords)
     return f'''
-    {a160_generation_upsert_sql()}
+    SELECT ii42_model_generation_upsert(
+        'docs_a150_idx'::regclass,
+        decode('{payload_hex}', 'hex'),
+        '{{"purpose": "a160-smoke"}}'::jsonb
+    );
 
     DO $$
     DECLARE
         actual int[];
         expected int[] := ARRAY[{expected_sql}]::int[];
+        config jsonb;
     BEGIN
+        SELECT ii42_model_generation_options('docs_a150_idx'::regclass)
+        INTO config;
+
+        IF config#>>'{{generation_metadata,model_id}}'
+            <> 'pplx_sae_m150_a150_smoke' THEN
+            RAISE EXCEPTION 'generation model metadata mismatch: %', config;
+        END IF;
+
+        IF config#>>'{{generation_metadata,atom_space}}'
+            <> 'a150_smoke' THEN
+            RAISE EXCEPTION 'generation atom metadata mismatch: %', config;
+        END IF;
+
+        IF config#>>'{{generation_metadata,scoring_profile}}'
+            <> 'bm25sae_v1' THEN
+            RAISE EXCEPTION 'generation scoring metadata mismatch: %', config;
+        END IF;
+
         SELECT array_agg(doc_ord ORDER BY rank)
         INTO actual
         FROM ii42_model_query_atoms(

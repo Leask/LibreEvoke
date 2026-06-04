@@ -98,7 +98,7 @@ The exact names can still change. The important shape is:
 | Document generation build | Open | Convert documents to SAE atoms during index build or generation build, without user-visible dense vectors |
 | Query-time text-to-atoms | Open | A160 accepts runtime atoms; A170 adds the SQL/C path from query string to query atoms |
 | Unified BM25+SAE scoring | Partial | Promote a fixed scoring contract from research harness to product SQL path |
-| Read-only generation storage | Partial | Use existing `ii42_sae_generation_*` / evidence-atom table functions as the starting point |
+| Read-only generation storage | Partial | Product helpers publish/delete model-backed generations while low-level `ii42_sae_generation_*` remains available |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
 | Cache and preload | Partial | Extend shared generation cache/preload policy to model and SAE generation payloads |
 | Maintenance model | Open | Define read-only generation publish first; add mutable/delta support only after read-only path is stable |
@@ -133,13 +133,16 @@ Current state:
 - A150 registry smoke test exists under `scripts/`.
 - `ii42_model_generation_options(...)` validates model id, atom-space, and
   scoring-profile compatibility before model-backed generation queries.
+- `ii42_model_generation_upsert(...)` and
+  `ii42_model_generation_delete(...)` publish/delete the generation attached to
+  an index using product compatibility metadata.
 
 Remaining:
 
 - Continue using generic names in product docs while keeping `a150_*`
   compatibility aliases in the extension.
-- Promote compatibility metadata into generation build/publish helpers, so users
-  do not hand-write metadata JSON.
+- Add a real document-generation builder so users do not pass raw payload
+  `bytea`.
 - Add manifest compatibility fields:
   - `ii42_schema_version`
   - `model_format`
@@ -405,8 +408,8 @@ Next:
    - direct C `ii42_evidence_atom_query(...)`;
    - resident `ii42_evidence_atom_query_by_id(...)`;
    - product wrapper `ii42_model_query_atoms(...)`.
-3. Add generation build/publish helpers that write compatibility metadata
-   automatically instead of requiring manual metadata JSON.
+3. Add a generation builder that can create the payload from an indexed table,
+   not only publish a prebuilt `bytea`.
 4. Choose A170 runtime direction, with ONNX Runtime as the default candidate.
 5. Define the first model checkout package format for the current best M130 or
    M160 candidate so engineering can test against a real artifact.

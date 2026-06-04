@@ -86,8 +86,19 @@ WITH (
 ```
 
 The index metadata and generation metadata must agree before
-`ii42_model_query_atoms(...)` will query the generation. A generation row should
-therefore include the same product compatibility fields:
+`ii42_model_query_atoms(...)` will query the generation. Prefer the
+model-backed publish helper because it copies the compatibility fields from the
+index:
+
+```sql
+SELECT ii42_model_generation_upsert(
+    'docs_body_a150_idx'::regclass,
+    '\x...'::bytea,
+    '{"source": "offline-generation-build"}'::jsonb
+);
+```
+
+The helper stores metadata equivalent to:
 
 ```json
 {
@@ -106,6 +117,12 @@ FROM ii42_model_list('public.ii42_models'::regclass);
 SELECT ii42_index_model_options('docs_body_a150_idx'::regclass);
 
 SELECT ii42_model_generation_options('docs_body_a150_idx'::regclass);
+```
+
+To remove the attached generation:
+
+```sql
+SELECT ii42_model_generation_delete('docs_body_a150_idx'::regclass);
 ```
 
 ## A160 Read-Only Query Skeleton

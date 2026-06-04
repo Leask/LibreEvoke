@@ -3047,6 +3047,108 @@ $$;
 COMMENT ON FUNCTION ii42_model_generation_options(regclass) IS
 'Validate and describe model/generation compatibility for an ii42 model-backed index.';
 
+CREATE FUNCTION ii42_model_generation_upsert(
+    index_name regclass,
+    generation bytea,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS void
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    generation_table regclass;
+    generation_id text;
+    publish_metadata jsonb;
+BEGIN
+    options := ii42_index_model_options(index_name);
+
+    IF options->>'access_method' IS DISTINCT FROM 'ii42' THEN
+        RAISE EXCEPTION
+            'index % must use ii42 access method, got %',
+            index_name,
+            options->>'access_method';
+    END IF;
+    IF NULLIF(options->>'model', '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 model index % is missing model option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'generation_table', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_table option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'generation_id', '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'atom_space', '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 model index % is missing atom_space option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'scoring_profile', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing scoring_profile option',
+            index_name;
+    END IF;
+
+    generation_table := (options->>'generation_table')::regclass;
+    generation_id := options->>'generation_id';
+    publish_metadata := COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+        'model_id', options->>'model',
+        'atom_space', options->>'atom_space',
+        'scoring_profile', options->>'scoring_profile',
+        'index_name', index_name::text
+    );
+
+    PERFORM ii42_sae_generation_upsert(
+        generation_table,
+        generation_id,
+        generation,
+        publish_metadata
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_upsert(
+    regclass,
+    bytea,
+    jsonb
+) IS
+'Publish a model-backed generation payload using compatibility metadata from an ii42 index.';
+
+CREATE FUNCTION ii42_model_generation_delete(
+    index_name regclass
+)
+RETURNS boolean
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'generation_table', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_table option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'generation_id', '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+
+    RETURN ii42_sae_generation_delete(
+        (options->>'generation_table')::regclass,
+        options->>'generation_id'
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_delete(regclass) IS
+'Delete the resident generation payload attached to an ii42 model-backed index.';
+
 CREATE FUNCTION ii42_model_query_atoms(
     index_name regclass,
     query_atoms int4[],
