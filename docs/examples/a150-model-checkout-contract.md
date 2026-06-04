@@ -162,3 +162,6 @@ preload will be added on top of this generation-aware contract.
 
 The next runtime boundary is documented in
 [`a170-runtime-contract.md`](a170-runtime-contract.md).
+
+For an end-to-end SQL flow using the current A150/A160 surface, see
+[`model-backed-index-quickstart.md`](model-backed-index-quickstart.md).
