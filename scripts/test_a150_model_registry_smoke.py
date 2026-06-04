@@ -528,6 +528,36 @@ def a160_generation_sql() -> str:
     '''
 
 
+def a160_generation_delete_sql() -> str:
+    return '''
+    DO $$
+    DECLARE
+        deleted boolean;
+        status jsonb;
+    BEGIN
+        SELECT ii42_model_generation_delete('docs_a150_idx'::regclass)
+        INTO deleted;
+
+        IF deleted IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'expected generation delete to return true';
+        END IF;
+
+        SELECT ii42_model_index_status('docs_a150_idx'::regclass)
+        INTO status;
+
+        IF (status->>'generation_exists')::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION 'generation status should be missing: %', status;
+        END IF;
+
+        IF (status->>'is_compatible')::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION 'deleted generation should be incompatible: %',
+                status;
+        END IF;
+    END;
+    $$;
+    '''
+
+
 def main() -> None:
     args = parse_args()
     reset_db(args)
@@ -666,6 +696,21 @@ def main() -> None:
                 );
                 ''',
                 'k must be positive',
+            )
+            run_psql(args, args.db, a160_generation_delete_sql())
+            run_psql_expect_error(
+                args,
+                args.db,
+                '''
+                SELECT *
+                FROM ii42_model_query_atoms(
+                    'docs_a150_idx'::regclass,
+                    ARRAY[1]::int4[],
+                    ARRAY[1.0]::real[],
+                    10
+                );
+                ''',
+                'expected exactly one ii42 generation row',
             )
     finally:
         if not args.keep_db:
