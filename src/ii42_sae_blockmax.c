@@ -1,5 +1,6 @@
 #include "postgres.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <math.h>
@@ -9,6 +10,8 @@
 #include "access/htup_details.h"
 #include "catalog/namespace.h"
 #include "catalog/pg_type_d.h"
+#include "common/cryptohash.h"
+#include "common/sha2.h"
 #include "executor/spi.h"
 #include "funcapi.h"
 #include "lib/stringinfo.h"
@@ -3754,8 +3757,384 @@ a150_manifest_fingerprint(const char *manifest_text, Size manifest_len)
         (size_t) manifest_len);
 }
 
+static bool
+a150_is_hex_sha256(const char *value)
+{
+    if (value == NULL || strlen(value) != PG_SHA256_DIGEST_STRING_LENGTH - 1)
+    {
+        return false;
+    }
+    for (const char *ptr = value; *ptr != '\0'; ptr++)
+    {
+        if (!isxdigit((unsigned char) *ptr))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 static void
-a150_validate_manifest(Datum manifest, text *model_id)
+a150_validate_artifact_relpath(const char *artifact_key, const char *relpath)
+{
+    const char *segment = relpath;
+
+    if (relpath == NULL || relpath[0] == '\0')
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid A170 model artifact"),
+                errdetail("artifact \"%s\" path must not be empty.",
+                          artifact_key)
+            )
+        );
+    }
+    if (relpath[0] == '/')
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid A170 model artifact"),
+                errdetail("artifact \"%s\" path must be relative.",
+                          artifact_key)
+            )
+        );
+    }
+    if (strchr(relpath, '\n') != NULL || strchr(relpath, '\r') != NULL)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid A170 model artifact"),
+                errdetail("artifact \"%s\" path must not contain newlines.",
+                          artifact_key)
+            )
+        );
+    }
+
+    while (*segment != '\0')
+    {
+        const char *slash = strchr(segment, '/');
+        Size len = slash == NULL
+            ? strlen(segment)
+            : (Size) (slash - segment);
+
+        if (len == 0 ||
+            (len == 1 && segment[0] == '.') ||
+            (len == 2 && segment[0] == '.' && segment[1] == '.'))
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("invalid A170 model artifact"),
+                    errdetail(
+                        "artifact \"%s\" path must stay inside the checkout.",
+                        artifact_key)
+                )
+            );
+        }
+        if (slash == NULL)
+        {
+            break;
+        }
+        segment = slash + 1;
+    }
+}
+
+static char *
+a150_artifact_path(
+    const char *model_path,
+    const char *artifact_key,
+    const char *relpath)
+{
+    int written;
+    char path[MAXPGPATH];
+
+    a150_validate_artifact_relpath(artifact_key, relpath);
+    written = snprintf(path, sizeof(path), "%s/%s", model_path, relpath);
+    if (written <= 0 || (size_t) written >= sizeof(path))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid A170 model artifact"),
+                errdetail("artifact \"%s\" path is too long.", artifact_key)
+            )
+        );
+    }
+    return pstrdup(path);
+}
+
+static char *
+a150_sha256_file(const char *path)
+{
+    pg_cryptohash_ctx *ctx;
+    uint8 digest[PG_SHA256_DIGEST_LENGTH];
+    char *hex;
+    int fd;
+    uint8 buffer[8192];
+    static const char hex_chars[] = "0123456789abcdef";
+
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode_for_file_access(),
+                errmsg("could not open A170 model artifact \"%s\": %m", path)
+            )
+        );
+    }
+
+    ctx = pg_cryptohash_create(PG_SHA256);
+    if (ctx == NULL ||
+        pg_cryptohash_init(ctx) < 0)
+    {
+        if (ctx != NULL)
+        {
+            pg_cryptohash_free(ctx);
+        }
+        close(fd);
+        ereport(ERROR, (errmsg("could not initialize SHA-256 context")));
+    }
+
+    for (;;)
+    {
+        ssize_t nread = read(fd, buffer, sizeof(buffer));
+
+        if (nread < 0)
+        {
+            int saved_errno = errno;
+
+            pg_cryptohash_free(ctx);
+            close(fd);
+            errno = saved_errno;
+            ereport(
+                ERROR,
+                (
+                    errcode_for_file_access(),
+                    errmsg("could not read A170 model artifact \"%s\": %m",
+                           path)
+                )
+            );
+        }
+        if (nread == 0)
+        {
+            break;
+        }
+        if (pg_cryptohash_update(ctx, buffer, (size_t) nread) < 0)
+        {
+            const char *detail = pg_cryptohash_error(ctx);
+
+            pg_cryptohash_free(ctx);
+            close(fd);
+            ereport(
+                ERROR,
+                (
+                    errmsg("could not update SHA-256 context"),
+                    errdetail("%s", detail == NULL ? "unknown error" : detail)
+                )
+            );
+        }
+    }
+    close(fd);
+
+    if (pg_cryptohash_final(ctx, digest, sizeof(digest)) < 0)
+    {
+        const char *detail = pg_cryptohash_error(ctx);
+
+        pg_cryptohash_free(ctx);
+        ereport(
+            ERROR,
+            (
+                errmsg("could not finalize SHA-256 context"),
+                errdetail("%s", detail == NULL ? "unknown error" : detail)
+            )
+        );
+    }
+    pg_cryptohash_free(ctx);
+
+    hex = palloc(PG_SHA256_DIGEST_STRING_LENGTH);
+    for (int i = 0; i < PG_SHA256_DIGEST_LENGTH; i++)
+    {
+        hex[i * 2] = hex_chars[digest[i] >> 4];
+        hex[i * 2 + 1] = hex_chars[digest[i] & 0x0f];
+    }
+    hex[PG_SHA256_DIGEST_STRING_LENGTH - 1] = '\0';
+    return hex;
+}
+
+static void
+a150_validate_artifact_file(
+    const char *model_path,
+    const char *artifact_key,
+    const char *relpath,
+    const char *expected_sha256)
+{
+    char *path;
+    struct stat st;
+    char *actual_sha256;
+
+    if (!a150_is_hex_sha256(expected_sha256))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid A170 model artifact"),
+                errdetail("artifact \"%s\" sha256 must be 64 hex chars.",
+                          artifact_key)
+            )
+        );
+    }
+
+    path = a150_artifact_path(model_path, artifact_key, relpath);
+    if (stat(path, &st) != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode_for_file_access(),
+                errmsg("could not stat A170 model artifact \"%s\": %m", path)
+            )
+        );
+    }
+    if (!S_ISREG(st.st_mode))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid A170 model artifact"),
+                errdetail("artifact \"%s\" must be a regular file.",
+                          artifact_key)
+            )
+        );
+    }
+
+    actual_sha256 = a150_sha256_file(path);
+    if (pg_strcasecmp(actual_sha256, expected_sha256) != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid A170 model artifact"),
+                errdetail(
+                    "artifact \"%s\" sha256 mismatch: expected %s got %s.",
+                    artifact_key,
+                    expected_sha256,
+                    actual_sha256)
+            )
+        );
+    }
+}
+
+static void
+a150_validate_manifest_artifacts(Datum manifest, const char *model_path)
+{
+    Oid argtypes[1] = {JSONBOID};
+    Datum values[1] = {manifest};
+    char nulls[1] = {' '};
+    int spi_result;
+    const char *query =
+        "SELECT key, value->>'path', value->>'sha256' "
+        "FROM jsonb_each(COALESCE($1->'artifacts', '{}'::jsonb)) "
+        "ORDER BY key";
+
+    if (model_path == NULL)
+    {
+        return;
+    }
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("could not connect to SPI")));
+    }
+    spi_result = SPI_execute_with_args(
+        query,
+        1,
+        argtypes,
+        values,
+        nulls,
+        true,
+        0);
+    if (spi_result < 0)
+    {
+        SPI_finish();
+        ereport(ERROR, (errmsg("could not validate A170 model artifacts")));
+    }
+
+    for (uint64 row = 0; row < SPI_processed; row++)
+    {
+        bool isnull = false;
+        Datum key_datum;
+        Datum path_datum;
+        Datum sha_datum;
+        char *artifact_key;
+        char *relpath;
+        char *expected_sha256;
+
+        key_datum = SPI_getbinval(
+            SPI_tuptable->vals[row],
+            SPI_tuptable->tupdesc,
+            1,
+            &isnull);
+        if (isnull)
+        {
+            SPI_finish();
+            ereport(ERROR, (errmsg("A170 artifact key must not be null")));
+        }
+        artifact_key = TextDatumGetCString(key_datum);
+
+        path_datum = SPI_getbinval(
+            SPI_tuptable->vals[row],
+            SPI_tuptable->tupdesc,
+            2,
+            &isnull);
+        if (isnull)
+        {
+            SPI_finish();
+            ereport(
+                ERROR,
+                (
+                    errmsg("invalid A170 model artifact"),
+                    errdetail("artifact \"%s\" path is required.",
+                              artifact_key)
+                )
+            );
+        }
+        relpath = TextDatumGetCString(path_datum);
+
+        sha_datum = SPI_getbinval(
+            SPI_tuptable->vals[row],
+            SPI_tuptable->tupdesc,
+            3,
+            &isnull);
+        if (isnull)
+        {
+            SPI_finish();
+            ereport(
+                ERROR,
+                (
+                    errmsg("invalid A170 model artifact"),
+                    errdetail("artifact \"%s\" sha256 is required.",
+                              artifact_key)
+                )
+            );
+        }
+        expected_sha256 = TextDatumGetCString(sha_datum);
+        a150_validate_artifact_file(
+            model_path,
+            artifact_key,
+            relpath,
+            expected_sha256);
+    }
+    SPI_finish();
+}
+
+static void
+a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
 {
     Oid argtypes[2] = {JSONBOID, TEXTOID};
     Datum values[2] = {manifest, (Datum) 0};
@@ -3775,6 +4154,17 @@ a150_validate_manifest(Datum manifest, text *model_id)
         "AND NULLIF($1->>'runtime', '') IS NOT NULL "
         "AND jsonb_typeof($1->'latent_dims') = 'number' "
         "AND jsonb_typeof($1->'index_compatibility') = 'object' "
+        "AND (NOT ($1 ? 'artifacts') "
+        "OR (jsonb_typeof($1->'artifacts') = 'object' "
+        "AND NOT EXISTS ("
+        "SELECT 1 FROM jsonb_each($1->'artifacts') AS artifact(key, value) "
+        "WHERE jsonb_typeof(value) <> 'object' "
+        "OR NULLIF(value->>'path', '') IS NULL "
+        "OR NULLIF(value->>'sha256', '') IS NULL))) "
+        "AND ($1->>'api_version' <> 'A170' "
+        "OR (NULLIF($1->>'runtime_abi', '') IS NOT NULL "
+        "AND NULLIF($1->>'model_format', '') IS NOT NULL "
+        "AND jsonb_typeof($1->'artifacts') = 'object')) "
         "AND NULLIF("
         "$1#>>'{index_compatibility,atom_space}', '') IS NOT NULL "
         "AND NULLIF("
@@ -3822,11 +4212,14 @@ a150_validate_manifest(Datum manifest, text *model_id)
                 errdetail(
                     "manifest.json must contain schema_version, model_id, "
                     "api_version, encoder_type, runtime, latent_dims, and "
-                    "index_compatibility.atom_space/scoring. Registered "
-                    "model_id must match manifest model_id.")
+                    "index_compatibility.atom_space/scoring. A170 manifests "
+                    "must also contain runtime_abi, model_format, and "
+                    "artifacts. Registered model_id must match manifest "
+                    "model_id.")
             )
         );
     }
+    a150_validate_manifest_artifacts(manifest, model_path);
 }
 
 static const char *
@@ -4490,7 +4883,7 @@ ii42_a150_model_manifest(PG_FUNCTION_ARGS)
     model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
     manifest_text = a150_read_manifest_text(model_path, NULL);
     manifest = a150_manifest_jsonb_from_text(manifest_text);
-    a150_validate_manifest(manifest, NULL);
+    a150_validate_manifest(manifest, NULL, model_path);
     PG_RETURN_DATUM(manifest);
 }
 
@@ -4591,7 +4984,7 @@ ii42_a150_model_register(PG_FUNCTION_ARGS)
 
     manifest_text = a150_read_manifest_text(model_path, &manifest_len);
     manifest = a150_manifest_jsonb_from_text(manifest_text);
-    a150_validate_manifest(manifest, model_id);
+    a150_validate_manifest(manifest, model_id, model_path);
     fingerprint = a150_manifest_fingerprint(manifest_text, manifest_len);
 
     relation_name = sae_relation_name(model_relation);

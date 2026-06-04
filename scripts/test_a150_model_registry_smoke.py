@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import struct
@@ -167,6 +168,76 @@ def write_mismatched_model_checkout(root: Path) -> Path:
         'index_compatibility': {
             'atom_space': 'a150_smoke',
             'scoring': 'bm25sae_v1',
+        },
+    }
+    (model_path / 'manifest.json').write_text(
+        json.dumps(manifest, sort_keys=True),
+        encoding='utf-8',
+    )
+    return model_path
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as handle:
+        for chunk in iter(lambda: handle.read(8192), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def write_a170_model_checkout(
+    root: Path,
+    *,
+    bad_checksum: bool = False,
+    bad_path: str | None = None,
+) -> Path:
+    suffix = 'bad_checksum' if bad_checksum else 'bad_path' if bad_path else 'ok'
+    model_id = f'pplx_sae_a170_smoke_{suffix}'
+    model_path = root / model_id
+    encoder_dir = model_path / 'encoder'
+    calibration_dir = model_path / 'calibration'
+    encoder_dir.mkdir(parents=True)
+    calibration_dir.mkdir()
+    encoder_path = encoder_dir / 'model.onnx'
+    tokenizer_path = encoder_dir / 'tokenizer.json'
+    scoring_path = calibration_dir / 'scoring_profile.json'
+    encoder_path.write_bytes(b'a170 smoke model\n')
+    tokenizer_path.write_text('{"type": "mock-tokenizer"}\n', encoding='utf-8')
+    scoring_path.write_text('{"profile": "bm25sae_v1"}\n', encoding='utf-8')
+
+    encoder_relpath = bad_path or 'encoder/model.onnx'
+    encoder_sha = sha256_file(encoder_path)
+    if bad_checksum:
+        encoder_sha = '0' * 64
+
+    manifest = {
+        'schema_version': 1,
+        'api_version': 'A170',
+        'model_id': model_id,
+        'encoder_type': 'text_to_sae_atoms',
+        'runtime': 'onnxruntime',
+        'runtime_abi': 'ii42_onnx_text_atoms_v1',
+        'model_format': 'onnx',
+        'latent_dims': 128,
+        'query_active_default': 16,
+        'doc_active_default': 32,
+        'index_compatibility': {
+            'atom_space': 'a150_smoke',
+            'scoring': 'bm25sae_v1',
+        },
+        'artifacts': {
+            'encoder': {
+                'path': encoder_relpath,
+                'sha256': encoder_sha,
+            },
+            'tokenizer': {
+                'path': 'encoder/tokenizer.json',
+                'sha256': sha256_file(tokenizer_path),
+            },
+            'scoring_profile': {
+                'path': 'calibration/scoring_profile.json',
+                'sha256': sha256_file(scoring_path),
+            },
         },
     }
     (model_path / 'manifest.json').write_text(
@@ -395,7 +466,21 @@ def main() -> None:
             model_path = write_model_checkout(root)
             invalid_model_path = write_invalid_model_checkout(root)
             mismatched_model_path = write_mismatched_model_checkout(root)
+            a170_model_path = write_a170_model_checkout(root)
+            a170_bad_checksum_path = write_a170_model_checkout(
+                root,
+                bad_checksum=True,
+            )
+            a170_bad_path = write_a170_model_checkout(
+                root,
+                bad_path='../outside.onnx',
+            )
             run_psql(args, args.db, smoke_sql(model_path))
+            run_psql(
+                args,
+                args.db,
+                f"SELECT ii42_model_manifest('{a170_model_path}');",
+            )
             run_psql_expect_error(
                 args,
                 args.db,
@@ -414,6 +499,18 @@ def main() -> None:
                 );
                 ''',
                 'invalid A150 model manifest',
+            )
+            run_psql_expect_error(
+                args,
+                args.db,
+                f"SELECT ii42_model_manifest('{a170_bad_checksum_path}');",
+                'sha256 mismatch',
+            )
+            run_psql_expect_error(
+                args,
+                args.db,
+                f"SELECT ii42_model_manifest('{a170_bad_path}');",
+                'path must stay inside the checkout',
             )
             run_psql_expect_error(
                 args,

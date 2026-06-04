@@ -98,6 +98,14 @@ Required A170 validation:
 - `index_compatibility.atom_space` matches the generation metadata;
 - `index_compatibility.scoring` matches the product scoring profile.
 
+Current implementation status:
+
+- A170 manifests must include `runtime_abi`, `model_format`, and `artifacts`.
+- Artifact paths are validated as relative checkout-local paths.
+- Artifact SHA-256 checksums are verified during manifest read/register.
+- Runtime ABI support and generation compatibility checks are still next-step
+  gates; they are not enforced until the first runtime loader is added.
+
 ## SQL Shape
 
 The product-facing query should be string-first:
