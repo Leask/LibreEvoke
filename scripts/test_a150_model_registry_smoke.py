@@ -486,6 +486,14 @@ def smoke_sql(model_path: Path) -> str:
         IF to_regprocedure('ii42_runtime_loader_status()') IS NULL THEN
             RAISE EXCEPTION 'ii42_runtime_loader_status is missing';
         END IF;
+
+        IF to_regprocedure(
+            'ii42_evidence_atom_build_generation_from_table'
+            || '(regclass,name,name,name,integer,name)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_evidence_atom_build_generation_from_table is missing';
+        END IF;
     END;
     $$;
     '''

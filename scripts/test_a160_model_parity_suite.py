@@ -242,6 +242,41 @@ def builder_expr(fixture: PayloadFixture, impact_head_size: int) -> str:
     ])
 
 
+def table_builder_expr(impact_head_size: int) -> str:
+    return '\n'.join([
+        'ii42_evidence_atom_build_generation_from_table(',
+        "    'parity.doc_atoms'::regclass,",
+        "    'doc_id'::name,",
+        "    'atom_ids'::name,",
+        "    'atom_impacts'::name,",
+        f'    {impact_head_size},',
+        "    'atom_sources'::name",
+        ')',
+    ])
+
+
+def doc_atom_values_sql(fixture: PayloadFixture) -> str:
+    values: list[str] = []
+    for doc_ord, doc_id in enumerate(fixture.doc_ids):
+        start = fixture.doc_starts[doc_ord]
+        end = fixture.doc_starts[doc_ord + 1]
+        atom_ids = fixture.doc_atom_ids[start:end]
+        impacts = fixture.doc_impacts[start:end]
+        sources = [
+            fixture.atom_sources[atom_id]
+            for atom_id in atom_ids
+        ]
+        values.append(
+            '('
+            f'{quote_sql(doc_id)}, '
+            f'{array_sql(atom_ids, "int4")}, '
+            f'{array_sql(impacts, "real")}, '
+            f'{array_sql(sources, "int2")}'
+            ')'
+        )
+    return ',\n        '.join(values)
+
+
 def expected_ranking(
     fixture: PayloadFixture,
     query: QueryFixture,
@@ -303,7 +338,7 @@ def write_model_checkout(root: Path, fixture: PayloadFixture) -> Path:
 
 
 def setup_sql(model_path: Path, fixture: PayloadFixture, args: argparse.Namespace) -> str:
-    expr = builder_expr(fixture, impact_head_size=args.docs)
+    expr = table_builder_expr(impact_head_size=args.docs)
     escaped_path = str(model_path).replace("'", "''")
     values = ',\n        '.join(
         f'({doc_ord + 1}, {quote_sql(f"body {doc_id}")})'
@@ -328,6 +363,20 @@ def setup_sql(model_path: Path, fixture: PayloadFixture, args: argparse.Namespac
     );
     INSERT INTO docs(id, body) VALUES
         {values};
+
+    CREATE TABLE parity.doc_atoms (
+        doc_id text PRIMARY KEY,
+        atom_ids int4[] NOT NULL,
+        atom_impacts real[] NOT NULL,
+        atom_sources int2[] NOT NULL
+    );
+    INSERT INTO parity.doc_atoms(
+        doc_id,
+        atom_ids,
+        atom_impacts,
+        atom_sources
+    ) VALUES
+        {doc_atom_values_sql(fixture)};
 
     CREATE INDEX docs_body_idx
     ON docs
@@ -355,7 +404,7 @@ def query_sql(
     args: argparse.Namespace,
     path: str,
 ) -> str:
-    expr = builder_expr(fixture, impact_head_size=args.docs)
+    expr = table_builder_expr(impact_head_size=args.docs)
     atoms = array_sql(query.atoms, 'int4')
     weights = array_sql(query.weights, 'real')
     if path == 'direct':

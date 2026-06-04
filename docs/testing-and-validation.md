@@ -103,9 +103,9 @@ python3 scripts/test_a160_model_parity_suite.py \
 ```
 
 This script builds a deterministic EATMH001 generation in SQL with
-`ii42_evidence_atom_build_generation(...)` and compares Python reference
-ranking with direct C bytea query, resident by-id query, product atom query,
-and deterministic mock text query paths.
+`ii42_evidence_atom_build_generation_from_table(...)` and compares Python
+reference ranking with direct C bytea query, resident by-id query, product atom
+query, and deterministic mock text query paths.
 
 Shared generation diagnostics are covered by the main integration regression.
 The regression checks that small indexes stay off the shared-cache descriptor

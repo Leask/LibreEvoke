@@ -2027,6 +2027,229 @@ COMMENT ON FUNCTION ii42_evidence_atom_build_generation(
 ) IS
 'Build an EATMH001 evidence-atom generation payload from flat document-vector and impact-head arrays.';
 
+CREATE FUNCTION ii42_evidence_atom_build_generation_from_table(
+    source_table regclass,
+    doc_id_column name,
+    atom_ids_column name,
+    atom_impacts_column name,
+    impact_head_size int4 DEFAULT 128,
+    atom_sources_column name DEFAULT NULL
+)
+RETURNS bytea
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    scan_sql text;
+    row_data record;
+    doc_ids text[] := ARRAY[]::text[];
+    atom_names text[] := ARRAY[]::text[];
+    atom_sources int2[] := ARRAY[]::int2[];
+    atom_source_by_id int2[] := ARRAY[]::int2[];
+    doc_starts int4[] := ARRAY[0]::int4[];
+    doc_atom_ids int4[] := ARRAY[]::int4[];
+    doc_doc_ords int4[] := ARRAY[]::int4[];
+    doc_impacts real[] := ARRAY[]::real[];
+    head_starts int4[] := ARRAY[0]::int4[];
+    head_doc_ords int4[] := ARRAY[]::int4[];
+    head_impacts real[] := ARRAY[]::real[];
+    head_doc_batch int4[];
+    head_impact_batch real[];
+    doc_ord int4 := 0;
+    pair_count int4;
+    atom_id int4;
+    impact real;
+    atom_source int2;
+    existing_source int2;
+    max_atom_id int4 := -1;
+    i int4;
+BEGIN
+    IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
+        RAISE EXCEPTION 'impact_head_size must be positive';
+    END IF;
+
+    IF atom_sources_column IS NULL THEN
+        scan_sql := format(
+            'SELECT %1$I::text AS doc_id, '
+            || '%2$I::int4[] AS atom_ids, '
+            || '%3$I::real[] AS atom_impacts, '
+            || 'NULL::int2[] AS atom_sources '
+            || 'FROM %4$s ORDER BY %1$I::text',
+            doc_id_column,
+            atom_ids_column,
+            atom_impacts_column,
+            source_table
+        );
+    ELSE
+        scan_sql := format(
+            'SELECT %1$I::text AS doc_id, '
+            || '%2$I::int4[] AS atom_ids, '
+            || '%3$I::real[] AS atom_impacts, '
+            || '%4$I::int2[] AS atom_sources '
+            || 'FROM %5$s ORDER BY %1$I::text',
+            doc_id_column,
+            atom_ids_column,
+            atom_impacts_column,
+            atom_sources_column,
+            source_table
+        );
+    END IF;
+
+    FOR row_data IN EXECUTE scan_sql LOOP
+        IF row_data.doc_id IS NULL THEN
+            RAISE EXCEPTION '% must not contain null document ids',
+                doc_id_column;
+        END IF;
+        IF row_data.atom_ids IS NULL OR row_data.atom_impacts IS NULL THEN
+            RAISE EXCEPTION '% and % must not contain null arrays',
+                atom_ids_column,
+                atom_impacts_column;
+        END IF;
+
+        pair_count := cardinality(row_data.atom_ids);
+        IF pair_count IS DISTINCT FROM cardinality(row_data.atom_impacts) THEN
+            RAISE EXCEPTION
+                'atom id and impact array lengths differ for document %',
+                row_data.doc_id;
+        END IF;
+        IF atom_sources_column IS NOT NULL
+           AND pair_count IS DISTINCT FROM cardinality(row_data.atom_sources)
+        THEN
+            RAISE EXCEPTION
+                'atom source array length differs for document %',
+                row_data.doc_id;
+        END IF;
+
+        PERFORM 1
+        FROM unnest(row_data.atom_ids) AS atom_id_value
+        GROUP BY atom_id_value
+        HAVING count(*) > 1
+        LIMIT 1;
+        IF FOUND THEN
+            RAISE EXCEPTION 'duplicate atom ids in document %',
+                row_data.doc_id;
+        END IF;
+
+        doc_ids := array_append(doc_ids, row_data.doc_id);
+        FOR i IN 1..pair_count LOOP
+            atom_id := row_data.atom_ids[i];
+            impact := row_data.atom_impacts[i];
+            atom_source := 0;
+            IF atom_sources_column IS NOT NULL THEN
+                atom_source := row_data.atom_sources[i];
+            END IF;
+
+            IF atom_id IS NULL THEN
+                RAISE EXCEPTION 'null atom id in document %',
+                    row_data.doc_id;
+            END IF;
+            IF impact IS NULL THEN
+                RAISE EXCEPTION 'null impact in document %',
+                    row_data.doc_id;
+            END IF;
+            IF atom_source IS NULL THEN
+                RAISE EXCEPTION 'null atom source in document %',
+                    row_data.doc_id;
+            END IF;
+            IF atom_id < 0 THEN
+                RAISE EXCEPTION 'negative atom id in document %',
+                    row_data.doc_id;
+            END IF;
+            IF atom_source < 0 OR atom_source > 255 THEN
+                RAISE EXCEPTION 'atom source out of range in document %',
+                    row_data.doc_id;
+            END IF;
+
+            IF atom_id > max_atom_id THEN
+                max_atom_id := atom_id;
+            END IF;
+
+            existing_source := atom_source_by_id[atom_id + 1];
+            IF existing_source IS NOT NULL AND existing_source <> atom_source
+            THEN
+                RAISE EXCEPTION 'conflicting sources for atom id %',
+                    atom_id;
+            END IF;
+            atom_source_by_id[atom_id + 1] := atom_source;
+
+            doc_atom_ids := array_append(doc_atom_ids, atom_id);
+            doc_doc_ords := array_append(doc_doc_ords, doc_ord);
+            doc_impacts := array_append(doc_impacts, impact);
+        END LOOP;
+
+        doc_starts := array_append(doc_starts, cardinality(doc_atom_ids));
+        doc_ord := doc_ord + 1;
+    END LOOP;
+
+    IF cardinality(doc_ids) = 0 THEN
+        RAISE EXCEPTION 'source table % produced no documents',
+            source_table;
+    END IF;
+    IF max_atom_id < 0 THEN
+        RAISE EXCEPTION 'source table % produced no atom postings',
+            source_table;
+    END IF;
+
+    FOR i IN 0..max_atom_id LOOP
+        atom_names := array_append(atom_names, format('atom:%s', i));
+        atom_sources := array_append(
+            atom_sources,
+            COALESCE(atom_source_by_id[i + 1], 0)
+        );
+
+        SELECT
+            COALESCE(
+                array_agg(
+                    ranked.doc_ord
+                    ORDER BY ranked.impact DESC, ranked.doc_ord
+                ),
+                ARRAY[]::int4[]),
+            COALESCE(
+                array_agg(
+                    ranked.impact
+                    ORDER BY ranked.impact DESC, ranked.doc_ord
+                ),
+                ARRAY[]::real[])
+        INTO head_doc_batch, head_impact_batch
+        FROM (
+            SELECT p.doc_ord, p.impact
+            FROM unnest(doc_atom_ids, doc_doc_ords, doc_impacts)
+                AS p(atom_id, doc_ord, impact)
+            WHERE p.atom_id = i
+            ORDER BY p.impact DESC, p.doc_ord
+            LIMIT impact_head_size
+        ) ranked;
+
+        head_doc_ords := head_doc_ords || head_doc_batch;
+        head_impacts := head_impacts || head_impact_batch;
+        head_starts := array_append(head_starts, cardinality(head_doc_ords));
+    END LOOP;
+
+    RETURN ii42_evidence_atom_build_generation(
+        impact_head_size,
+        doc_ids,
+        atom_names,
+        atom_sources,
+        doc_starts,
+        doc_atom_ids,
+        doc_impacts,
+        head_starts,
+        head_doc_ords,
+        head_impacts
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_evidence_atom_build_generation_from_table(
+    regclass,
+    name,
+    name,
+    name,
+    int4,
+    name
+) IS
+'Build an EATMH001 evidence-atom generation payload from a table of document atom arrays.';
+
 CREATE FUNCTION ii42_unified_payload_query_by_id(
     generation_table regclass,
     generation_id text,

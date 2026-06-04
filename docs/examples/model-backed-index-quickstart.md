@@ -109,8 +109,36 @@ FROM payload;
 ```
 
 This low-level builder intentionally expects already-computed atom ids and
-impacts. The higher-level table/streaming builder that runs the document encoder
-during generation build is still a later productization step.
+impacts.
+
+For a table of already-encoded documents, use the table-backed builder:
+
+```sql
+CREATE TABLE docs_body_atoms (
+    doc_id text PRIMARY KEY,
+    atom_ids int4[] NOT NULL,
+    atom_impacts real[] NOT NULL,
+    atom_sources int2[] NOT NULL
+);
+
+SELECT ii42_model_generation_upsert(
+    'docs_body_ii42_idx'::regclass,
+    ii42_evidence_atom_build_generation_from_table(
+        'docs_body_atoms'::regclass,
+        'doc_id'::name,
+        'atom_ids'::name,
+        'atom_impacts'::name,
+        128,
+        'atom_sources'::name
+    ),
+    '{"source": "table-builder"}'::jsonb
+);
+```
+
+The table-backed builder still assumes the document encoder has already
+produced atom ids and impacts. The later A170/A190 work is to run the document
+encoder during generation build and make that path streaming/resumable for
+large corpora.
 
 ## 5. Inspect Status
 
