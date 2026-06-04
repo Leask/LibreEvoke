@@ -377,6 +377,62 @@ def setup_sql(model_path: Path, fixture: PayloadFixture, args: argparse.Namespac
     ) VALUES
         {doc_atom_values_sql(fixture)};
 
+    CREATE TABLE parity.bad_doc_atoms (
+        doc_id text PRIMARY KEY,
+        atom_ids int4[],
+        atom_impacts real[],
+        atom_sources int2[]
+    );
+    INSERT INTO parity.bad_doc_atoms VALUES (
+        'bad-doc',
+        ARRAY[1, 2]::int4[],
+        ARRAY[0.5]::real[],
+        ARRAY[0, 0]::int2[]
+    );
+
+    DO $$
+    DECLARE
+        status jsonb;
+        bad_status jsonb;
+    BEGIN
+        SELECT ii42_evidence_atom_table_status(
+            'parity.doc_atoms'::regclass,
+            'doc_id'::name,
+            'atom_ids'::name,
+            'atom_impacts'::name,
+            'atom_sources'::name
+        )
+        INTO status;
+
+        IF (status->>'is_valid')::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'valid atom table rejected: %', status;
+        END IF;
+        IF (status->>'document_count')::int <> {len(fixture.doc_ids)} THEN
+            RAISE EXCEPTION 'wrong document count: %', status;
+        END IF;
+        IF (status->>'posting_count')::int <> {len(fixture.doc_atom_ids)} THEN
+            RAISE EXCEPTION 'wrong posting count: %', status;
+        END IF;
+
+        SELECT ii42_evidence_atom_table_status(
+            'parity.bad_doc_atoms'::regclass,
+            'doc_id'::name,
+            'atom_ids'::name,
+            'atom_impacts'::name,
+            'atom_sources'::name
+        )
+        INTO bad_status;
+
+        IF (bad_status->>'is_valid')::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION 'invalid atom table accepted: %', bad_status;
+        END IF;
+        IF (bad_status->>'length_mismatch_rows')::int <> 1 THEN
+            RAISE EXCEPTION 'bad length mismatch diagnostics: %',
+                bad_status;
+        END IF;
+    END;
+    $$;
+
     CREATE INDEX docs_body_idx
     ON docs
     USING ii42 (body)

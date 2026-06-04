@@ -496,6 +496,13 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         IF to_regprocedure(
+            'ii42_evidence_atom_table_status'
+            || '(regclass,name,name,name,name)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_evidence_atom_table_status is missing';
+        END IF;
+
+        IF to_regprocedure(
             'ii42_model_generation_upsert_from_table'
             || '(regclass,regclass,name,name,name,integer,name,jsonb)'
         ) IS NULL THEN

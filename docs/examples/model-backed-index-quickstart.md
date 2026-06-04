@@ -121,6 +121,14 @@ CREATE TABLE docs_body_atoms (
     atom_sources int2[] NOT NULL
 );
 
+SELECT ii42_evidence_atom_table_status(
+    'docs_body_atoms'::regclass,
+    'doc_id'::name,
+    'atom_ids'::name,
+    'atom_impacts'::name,
+    'atom_sources'::name
+);
+
 SELECT ii42_model_generation_upsert(
     'docs_body_ii42_idx'::regclass,
     ii42_evidence_atom_build_generation_from_table(
@@ -150,6 +158,10 @@ SELECT ii42_model_generation_upsert_from_table(
     '{"source": "table-builder"}'::jsonb
 );
 ```
+
+`ii42_model_generation_upsert_from_table(...)` calls
+`ii42_evidence_atom_table_status(...)` before building. Invalid atom tables fail
+with the same JSON diagnostics that the status function returns.
 
 The table-backed builder still assumes the document encoder has already
 produced atom ids and impacts. The later A170/A190 work is to run the document

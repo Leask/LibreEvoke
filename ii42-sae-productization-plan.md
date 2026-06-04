@@ -138,6 +138,8 @@ Current state:
   an index using product compatibility metadata.
 - `ii42_model_generation_upsert_file(...)` publishes a server-local generation
   artifact without forcing operators to inline raw `bytea`.
+- `ii42_evidence_atom_table_status(...)` provides non-throwing diagnostics for
+  precomputed document atom tables before payload build/publish.
 - `ii42_model_generation_upsert_from_table(...)` builds and publishes a
   generation from a table of precomputed document atom arrays.
 - `ii42_model_index_status(...)` provides non-throwing deployment diagnostics
@@ -437,9 +439,11 @@ Current completed slice:
    flat arrays in SQL for generated-payload smoke/parity checks.
 9. `ii42_evidence_atom_build_generation_from_table(...)` builds EATMH001
    payloads from a table of precomputed document atom arrays.
-10. `ii42_model_generation_upsert_from_table(...)` combines table-backed
+10. `ii42_evidence_atom_table_status(...)` reports document/posting counts and
+   common atom-table validity failures before build/publish.
+11. `ii42_model_generation_upsert_from_table(...)` combines table-backed
    generation build with model-backed compatibility metadata publishing.
-11. `scripts/test_a160_model_parity_suite.py` compares Python reference scoring,
+12. `scripts/test_a160_model_parity_suite.py` compares Python reference scoring,
    direct C query, resident by-id query, product atom wrapper, and mock text
    wrapper over a deterministic table-built payload.
 

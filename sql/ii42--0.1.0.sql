@@ -2268,6 +2268,263 @@ COMMENT ON FUNCTION ii42_evidence_atom_build_generation_from_table(
 ) IS
 'Build an EATMH001 evidence-atom generation payload from a table of document atom arrays.';
 
+CREATE FUNCTION ii42_evidence_atom_table_status(
+    source_table regclass,
+    doc_id_column name,
+    atom_ids_column name,
+    atom_impacts_column name,
+    atom_sources_column name DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    status_sql text;
+    status jsonb;
+BEGIN
+    IF atom_sources_column IS NULL THEN
+        status_sql := format(
+            'WITH rows AS ('
+            || ' SELECT %1$I::text AS doc_id, '
+            || '        %2$I::int4[] AS atom_ids, '
+            || '        %3$I::real[] AS atom_impacts, '
+            || '        NULL::int2[] AS atom_sources '
+            || ' FROM %4$s'
+            || '), checked AS ('
+            || ' SELECT *, cardinality(atom_ids) AS atom_count, '
+            || '        cardinality(atom_impacts) AS impact_count, '
+            || '        0 AS source_count '
+            || ' FROM rows'
+            || '), postings AS ('
+            || ' SELECT c.doc_id, p.ord, p.atom_id, i.impact, '
+            || '        NULL::int2 AS atom_source '
+            || ' FROM checked c '
+            || ' LEFT JOIN LATERAL unnest(c.atom_ids) WITH ORDINALITY '
+            || '      AS p(atom_id, ord) ON true '
+            || ' LEFT JOIN LATERAL unnest(c.atom_impacts) WITH ORDINALITY '
+            || '      AS i(impact, ord) ON i.ord = p.ord'
+            || '), source_conflicts AS ('
+            || ' SELECT 0::int8 AS count'
+            || '), duplicate_docs AS ('
+            || ' SELECT count(*)::int8 AS count FROM ('
+            || '     SELECT doc_id FROM checked WHERE doc_id IS NOT NULL '
+            || '     GROUP BY doc_id HAVING count(*) > 1'
+            || ' ) d'
+            || '), duplicate_atoms AS ('
+            || ' SELECT count(*)::int8 AS count FROM ('
+            || '     SELECT doc_id, atom_id FROM postings '
+            || '     WHERE doc_id IS NOT NULL AND atom_id IS NOT NULL '
+            || '     GROUP BY doc_id, atom_id HAVING count(*) > 1'
+            || ' ) d'
+            || '), summary AS ('
+            || ' SELECT count(*)::int8 AS document_count, '
+            || '        COALESCE(sum(atom_count), 0)::int8 AS posting_count, '
+            || '        count(*) FILTER (WHERE doc_id IS NULL)::int8 '
+            || '            AS null_doc_id_rows, '
+            || '        count(*) FILTER ('
+            || '            WHERE atom_ids IS NULL OR atom_impacts IS NULL'
+            || '        )::int8 AS null_array_rows, '
+            || '        count(*) FILTER ('
+            || '            WHERE atom_count IS DISTINCT FROM impact_count'
+            || '        )::int8 AS length_mismatch_rows, '
+            || '        0::int8 AS source_length_mismatch_rows '
+            || ' FROM checked'
+            || '), posting_summary AS ('
+            || ' SELECT max(atom_id)::int4 AS max_atom_id, '
+            || '        count(*) FILTER (WHERE atom_id IS NULL)::int8 '
+            || '            AS null_atom_postings, '
+            || '        count(*) FILTER (WHERE atom_id < 0)::int8 '
+            || '            AS negative_atom_postings, '
+            || '        count(*) FILTER ('
+            || '            WHERE impact IS NULL OR impact < 0 '
+            || '               OR impact::text IN (''NaN'', ''Infinity'', '
+            || '                   ''-Infinity'')'
+            || '        )::int8 AS bad_impact_postings, '
+            || '        0::int8 AS source_out_of_range_postings '
+            || ' FROM postings'
+            || ') '
+            || 'SELECT jsonb_build_object('
+            || '    ''source_table'', %5$L, '
+            || '    ''document_count'', summary.document_count, '
+            || '    ''posting_count'', summary.posting_count, '
+            || '    ''max_atom_id'', posting_summary.max_atom_id, '
+            || '    ''has_atom_sources'', false, '
+            || '    ''null_doc_id_rows'', summary.null_doc_id_rows, '
+            || '    ''duplicate_doc_id_rows'', duplicate_docs.count, '
+            || '    ''null_array_rows'', summary.null_array_rows, '
+            || '    ''length_mismatch_rows'', '
+            || '        summary.length_mismatch_rows, '
+            || '    ''source_length_mismatch_rows'', '
+            || '        summary.source_length_mismatch_rows, '
+            || '    ''duplicate_atom_document_rows'', duplicate_atoms.count, '
+            || '    ''null_atom_postings'', '
+            || '        posting_summary.null_atom_postings, '
+            || '    ''negative_atom_postings'', '
+            || '        posting_summary.negative_atom_postings, '
+            || '    ''bad_impact_postings'', '
+            || '        posting_summary.bad_impact_postings, '
+            || '    ''source_out_of_range_postings'', '
+            || '        posting_summary.source_out_of_range_postings, '
+            || '    ''conflicting_source_atom_count'', '
+            || '        source_conflicts.count, '
+            || '    ''is_valid'', '
+            || '        summary.document_count > 0 '
+            || '        AND summary.posting_count > 0 '
+            || '        AND summary.null_doc_id_rows = 0 '
+            || '        AND duplicate_docs.count = 0 '
+            || '        AND summary.null_array_rows = 0 '
+            || '        AND summary.length_mismatch_rows = 0 '
+            || '        AND duplicate_atoms.count = 0 '
+            || '        AND posting_summary.null_atom_postings = 0 '
+            || '        AND posting_summary.negative_atom_postings = 0 '
+            || '        AND posting_summary.bad_impact_postings = 0'
+            || ') '
+            || 'FROM summary, posting_summary, duplicate_docs, '
+            || '     duplicate_atoms, source_conflicts',
+            doc_id_column,
+            atom_ids_column,
+            atom_impacts_column,
+            source_table,
+            source_table::text
+        );
+    ELSE
+        status_sql := format(
+            'WITH rows AS ('
+            || ' SELECT %1$I::text AS doc_id, '
+            || '        %2$I::int4[] AS atom_ids, '
+            || '        %3$I::real[] AS atom_impacts, '
+            || '        %4$I::int2[] AS atom_sources '
+            || ' FROM %5$s'
+            || '), checked AS ('
+            || ' SELECT *, cardinality(atom_ids) AS atom_count, '
+            || '        cardinality(atom_impacts) AS impact_count, '
+            || '        cardinality(atom_sources) AS source_count '
+            || ' FROM rows'
+            || '), postings AS ('
+            || ' SELECT c.doc_id, p.ord, p.atom_id, i.impact, '
+            || '        s.atom_source '
+            || ' FROM checked c '
+            || ' LEFT JOIN LATERAL unnest(c.atom_ids) WITH ORDINALITY '
+            || '      AS p(atom_id, ord) ON true '
+            || ' LEFT JOIN LATERAL unnest(c.atom_impacts) WITH ORDINALITY '
+            || '      AS i(impact, ord) ON i.ord = p.ord '
+            || ' LEFT JOIN LATERAL unnest(c.atom_sources) WITH ORDINALITY '
+            || '      AS s(atom_source, ord) ON s.ord = p.ord'
+            || '), source_conflicts AS ('
+            || ' SELECT count(*)::int8 AS count FROM ('
+            || '     SELECT atom_id FROM postings '
+            || '     WHERE atom_id IS NOT NULL AND atom_source IS NOT NULL '
+            || '     GROUP BY atom_id HAVING count(DISTINCT atom_source) > 1'
+            || ' ) d'
+            || '), duplicate_docs AS ('
+            || ' SELECT count(*)::int8 AS count FROM ('
+            || '     SELECT doc_id FROM checked WHERE doc_id IS NOT NULL '
+            || '     GROUP BY doc_id HAVING count(*) > 1'
+            || ' ) d'
+            || '), duplicate_atoms AS ('
+            || ' SELECT count(*)::int8 AS count FROM ('
+            || '     SELECT doc_id, atom_id FROM postings '
+            || '     WHERE doc_id IS NOT NULL AND atom_id IS NOT NULL '
+            || '     GROUP BY doc_id, atom_id HAVING count(*) > 1'
+            || ' ) d'
+            || '), summary AS ('
+            || ' SELECT count(*)::int8 AS document_count, '
+            || '        COALESCE(sum(atom_count), 0)::int8 AS posting_count, '
+            || '        count(*) FILTER (WHERE doc_id IS NULL)::int8 '
+            || '            AS null_doc_id_rows, '
+            || '        count(*) FILTER ('
+            || '            WHERE atom_ids IS NULL OR atom_impacts IS NULL '
+            || '               OR atom_sources IS NULL'
+            || '        )::int8 AS null_array_rows, '
+            || '        count(*) FILTER ('
+            || '            WHERE atom_count IS DISTINCT FROM impact_count'
+            || '        )::int8 AS length_mismatch_rows, '
+            || '        count(*) FILTER ('
+            || '            WHERE atom_count IS DISTINCT FROM source_count'
+            || '        )::int8 AS source_length_mismatch_rows '
+            || ' FROM checked'
+            || '), posting_summary AS ('
+            || ' SELECT max(atom_id)::int4 AS max_atom_id, '
+            || '        count(*) FILTER (WHERE atom_id IS NULL)::int8 '
+            || '            AS null_atom_postings, '
+            || '        count(*) FILTER (WHERE atom_id < 0)::int8 '
+            || '            AS negative_atom_postings, '
+            || '        count(*) FILTER ('
+            || '            WHERE impact IS NULL OR impact < 0 '
+            || '               OR impact::text IN (''NaN'', ''Infinity'', '
+            || '                   ''-Infinity'')'
+            || '        )::int8 AS bad_impact_postings, '
+            || '        count(*) FILTER ('
+            || '            WHERE atom_source IS NULL OR atom_source < 0 '
+            || '               OR atom_source > 255'
+            || '        )::int8 AS source_out_of_range_postings '
+            || ' FROM postings'
+            || ') '
+            || 'SELECT jsonb_build_object('
+            || '    ''source_table'', %6$L, '
+            || '    ''document_count'', summary.document_count, '
+            || '    ''posting_count'', summary.posting_count, '
+            || '    ''max_atom_id'', posting_summary.max_atom_id, '
+            || '    ''has_atom_sources'', true, '
+            || '    ''null_doc_id_rows'', summary.null_doc_id_rows, '
+            || '    ''duplicate_doc_id_rows'', duplicate_docs.count, '
+            || '    ''null_array_rows'', summary.null_array_rows, '
+            || '    ''length_mismatch_rows'', '
+            || '        summary.length_mismatch_rows, '
+            || '    ''source_length_mismatch_rows'', '
+            || '        summary.source_length_mismatch_rows, '
+            || '    ''duplicate_atom_document_rows'', duplicate_atoms.count, '
+            || '    ''null_atom_postings'', '
+            || '        posting_summary.null_atom_postings, '
+            || '    ''negative_atom_postings'', '
+            || '        posting_summary.negative_atom_postings, '
+            || '    ''bad_impact_postings'', '
+            || '        posting_summary.bad_impact_postings, '
+            || '    ''source_out_of_range_postings'', '
+            || '        posting_summary.source_out_of_range_postings, '
+            || '    ''conflicting_source_atom_count'', '
+            || '        source_conflicts.count, '
+            || '    ''is_valid'', '
+            || '        summary.document_count > 0 '
+            || '        AND summary.posting_count > 0 '
+            || '        AND summary.null_doc_id_rows = 0 '
+            || '        AND duplicate_docs.count = 0 '
+            || '        AND summary.null_array_rows = 0 '
+            || '        AND summary.length_mismatch_rows = 0 '
+            || '        AND summary.source_length_mismatch_rows = 0 '
+            || '        AND duplicate_atoms.count = 0 '
+            || '        AND posting_summary.null_atom_postings = 0 '
+            || '        AND posting_summary.negative_atom_postings = 0 '
+            || '        AND posting_summary.bad_impact_postings = 0 '
+            || '        AND posting_summary.source_out_of_range_postings = 0 '
+            || '        AND source_conflicts.count = 0'
+            || ') '
+            || 'FROM summary, posting_summary, duplicate_docs, '
+            || '     duplicate_atoms, source_conflicts',
+            doc_id_column,
+            atom_ids_column,
+            atom_impacts_column,
+            atom_sources_column,
+            source_table,
+            source_table::text
+        );
+    END IF;
+
+    EXECUTE status_sql INTO status;
+    RETURN status;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_evidence_atom_table_status(
+    regclass,
+    name,
+    name,
+    name,
+    name
+) IS
+'Inspect a table of precomputed document atom arrays before building an EATMH001 generation payload.';
+
 CREATE FUNCTION ii42_unified_payload_query_by_id(
     generation_table regclass,
     generation_id text,
@@ -3461,9 +3718,24 @@ LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
+    table_status jsonb;
     generation bytea;
     publish_metadata jsonb;
 BEGIN
+    table_status := ii42_evidence_atom_table_status(
+        source_table,
+        doc_id_column,
+        atom_ids_column,
+        atom_impacts_column,
+        atom_sources_column
+    );
+    IF (
+        table_status->>'is_valid'
+    )::boolean IS DISTINCT FROM true THEN
+        RAISE EXCEPTION 'invalid ii42 document atom table: %',
+            table_status;
+    END IF;
+
     generation := ii42_evidence_atom_build_generation_from_table(
         source_table,
         doc_id_column,
