@@ -430,6 +430,7 @@ def setup_sql(model_path: Path, fixture: PayloadFixture, args: argparse.Namespac
             RAISE EXCEPTION 'bad length mismatch diagnostics: %',
                 bad_status;
         END IF;
+
     END;
     $$;
 
@@ -444,6 +445,28 @@ def setup_sql(model_path: Path, fixture: PayloadFixture, args: argparse.Namespac
         atom_space = 'a160_parity',
         scoring_profile = 'bm25sae_v1'
     );
+
+    DO $$
+    DECLARE
+        build_plan jsonb;
+    BEGIN
+        SELECT ii42_model_generation_build_plan(
+            'docs_body_idx'::regclass,
+            'parity.doc_atoms'::regclass,
+            'doc_id'::name,
+            'atom_ids'::name,
+            'atom_impacts'::name,
+            {args.docs},
+            'atom_sources'::name
+        )
+        INTO build_plan;
+
+        IF (build_plan->>'can_publish')::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'valid atom table cannot publish: %',
+                build_plan;
+        END IF;
+    END;
+    $$;
 
     SELECT ii42_model_generation_upsert_from_table(
         'docs_body_idx'::regclass,

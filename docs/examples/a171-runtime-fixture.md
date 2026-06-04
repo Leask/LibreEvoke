@@ -1,0 +1,91 @@
+# A171 Runtime Fixture
+
+A171 is a deployment-contract fixture for the first ONNX Runtime backed
+`text -> atoms` path. It is not a promoted model and does not prove ONNX
+inference is linked. Its purpose is to make the checkout layout, manifest
+checksum rules, runtime ABI, tokenizer placeholders, atom-space metadata, and
+scoring-profile artifact concrete.
+
+## Create A Fixture
+
+```bash
+python3 scripts/create_a171_runtime_fixture.py \
+    --output /tmp/ii42_a171_runtime_fixture \
+    --model-id ii42_a171_runtime_fixture \
+    --atom-space ii42_a171_fixture_atoms \
+    --scoring-profile bm25sae_v1 \
+    --overwrite
+```
+
+The generated checkout has this shape:
+
+```text
+ii42_a171_runtime_fixture/
+  manifest.json
+  encoder/
+    model.onnx
+    tokenizer.json
+    normalizer.json
+  sae/
+    atom_space.json
+  calibration/
+    scoring_profile.json
+```
+
+If `--onnx-file` is not supplied, `encoder/model.onnx` is only a placeholder.
+The manifest still validates artifact paths and checksums, but
+`ii42_model_query_text(...)` must keep returning the runtime-disabled ONNX
+preflight error until a real runtime-enabled build and model are installed.
+
+## Runtime Contract
+
+Inspect the runtime ABI contract exposed by the extension:
+
+```sql
+SELECT ii42_runtime_contract();
+```
+
+The current runtime contract includes:
+
+- `mock` runtime for deterministic parity fixtures;
+- `onnxruntime` runtime with `runtime_abi = ii42_onnx_text_atoms_v1`;
+- required artifacts: `encoder`, `tokenizer`, `scoring_profile`;
+- query output shape: `atoms int4[]`, `weights real[]`;
+- `runtime_execution_linked = false` for the current build.
+
+## Scoring Contract
+
+Inspect the first product scoring contract:
+
+```sql
+SELECT ii42_scoring_profile_contract('bm25sae_v1');
+```
+
+`bm25sae_v1` defines the supported product shape for BM25+SAE scoring metadata.
+The exact learned weights and normalization constants still come from the
+promoted model/scoring artifact, but the SQL contract fixes the source classes,
+diagnostic names, and the fact that query-time dense retrieval is not a runtime
+input.
+
+## Register The Fixture
+
+```sql
+SELECT ii42_model_manifest('/tmp/ii42_a171_runtime_fixture');
+
+SELECT ii42_model_register(
+    'public.ii42_models'::regclass,
+    'ii42_a171_runtime_fixture',
+    '/tmp/ii42_a171_runtime_fixture',
+    '{"stage": "A171-fixture"}'::jsonb
+);
+```
+
+After attaching the model to an index, use:
+
+```sql
+SELECT ii42_model_runtime_status('docs_body_ii42_idx'::regclass);
+SELECT ii42_model_scoring_status('docs_body_ii42_idx'::regclass);
+```
+
+These calls are intended for deployment checks before attempting to publish a
+generation or run string queries.

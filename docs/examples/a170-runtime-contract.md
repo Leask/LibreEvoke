@@ -101,6 +101,10 @@ Required A170 validation:
 Current implementation status:
 
 - A170 manifests must include `runtime_abi`, `model_format`, and `artifacts`.
+- `ii42_runtime_contract()` exposes the supported runtime ABI list, required
+  artifacts, and query atom output shape.
+- `ii42_scoring_profile_contract('bm25sae_v1')` exposes the first scoring
+  contract shape for product diagnostics.
 - A170 preflight currently accepts only:
   - `runtime = "onnxruntime"`;
   - `runtime_abi = "ii42_onnx_text_atoms_v1"`;
@@ -183,3 +187,6 @@ Current builds satisfy the deterministic mock-fixture, metadata failure, and
 ONNX Runtime C API discovery parts of this contract. The remaining engineering
 work is linking a runtime-enabled ONNX execution path and exposing real runtime
 cache state.
+
+For a concrete checkout fixture that follows this layout, see
+[`a171-runtime-fixture.md`](a171-runtime-fixture.md).

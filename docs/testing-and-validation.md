@@ -93,7 +93,8 @@ python3 scripts/test_a150_model_registry_smoke.py \
 This script verifies A150/A160/A170 product skeleton behavior: model registry
 creation, manifest validation, model reloption round-trip, generation publish
 and delete, runtime status, deterministic mock text queries, and clear ONNX
-runtime preflight errors.
+runtime preflight errors. It also checks the A171 runtime contract and
+`bm25sae_v1` scoring contract helper.
 
 Focused model-backed parity suite:
 
@@ -107,7 +108,8 @@ This script builds a deterministic EATMH001 generation in SQL with
 ranking with direct C bytea query, resident by-id query, product atom query,
 and deterministic mock text query paths. It also verifies
 `ii42_evidence_atom_table_status(...)` accepts a valid atom table and reports a
-length mismatch for an invalid one without building a payload.
+length mismatch for an invalid one without building a payload. The same suite
+checks `ii42_model_generation_build_plan(...)` before publishing.
 
 Shared generation diagnostics are covered by the main integration regression.
 The regression checks that small indexes stay off the shared-cache descriptor

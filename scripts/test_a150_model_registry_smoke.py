@@ -436,6 +436,8 @@ def smoke_sql(model_path: Path) -> str:
     DO $$
     DECLARE
         opts jsonb;
+        runtime_contract jsonb;
+        scoring_contract jsonb;
     BEGIN
         SELECT ii42_index_model_options('docs_a150_idx'::regclass)
         INTO opts;
@@ -487,6 +489,14 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'ii42_runtime_loader_status is missing';
         END IF;
 
+        IF to_regprocedure('ii42_runtime_contract()') IS NULL THEN
+            RAISE EXCEPTION 'ii42_runtime_contract is missing';
+        END IF;
+
+        IF to_regprocedure('ii42_scoring_profile_contract(text)') IS NULL THEN
+            RAISE EXCEPTION 'ii42_scoring_profile_contract is missing';
+        END IF;
+
         IF to_regprocedure(
             'ii42_evidence_atom_build_generation_from_table'
             || '(regclass,name,name,name,integer,name)'
@@ -508,6 +518,35 @@ def smoke_sql(model_path: Path) -> str:
         ) IS NULL THEN
             RAISE EXCEPTION
                 'ii42_model_generation_upsert_from_table is missing';
+        END IF;
+
+        IF to_regprocedure('ii42_model_scoring_status(regclass)') IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_scoring_status is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_generation_build_plan'
+            || '(regclass,regclass,name,name,name,integer,name)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_generation_build_plan is missing';
+        END IF;
+
+        SELECT ii42_runtime_contract()
+        INTO runtime_contract;
+
+        IF runtime_contract->>'api_version' <> 'A171' THEN
+            RAISE EXCEPTION 'unexpected runtime contract: %',
+                runtime_contract;
+        END IF;
+
+        SELECT ii42_scoring_profile_contract('bm25sae_v1')
+        INTO scoring_contract;
+
+        IF (
+            scoring_contract->>'is_supported'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'bm25sae_v1 contract is unsupported: %',
+                scoring_contract;
         END IF;
     END;
     $$;

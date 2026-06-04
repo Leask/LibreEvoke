@@ -159,6 +159,20 @@ SELECT ii42_model_generation_upsert_from_table(
 );
 ```
 
+Before publishing, inspect the planned build:
+
+```sql
+SELECT ii42_model_generation_build_plan(
+    'docs_body_ii42_idx'::regclass,
+    'docs_body_atoms'::regclass,
+    'doc_id'::name,
+    'atom_ids'::name,
+    'atom_impacts'::name,
+    128,
+    'atom_sources'::name
+);
+```
+
 `ii42_model_generation_upsert_from_table(...)` calls
 `ii42_evidence_atom_table_status(...)` before building. Invalid atom tables fail
 with the same JSON diagnostics that the status function returns. Successful
@@ -181,6 +195,12 @@ SELECT ii42_model_generation_options('docs_body_ii42_idx'::regclass);
 SELECT ii42_model_index_status('docs_body_ii42_idx'::regclass);
 
 SELECT ii42_model_runtime_status('docs_body_ii42_idx'::regclass);
+
+SELECT ii42_model_scoring_status('docs_body_ii42_idx'::regclass);
+
+SELECT ii42_runtime_contract();
+
+SELECT ii42_scoring_profile_contract('bm25sae_v1');
 
 SELECT ii42_runtime_loader_status();
 ```

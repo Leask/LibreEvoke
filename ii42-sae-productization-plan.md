@@ -67,6 +67,8 @@ Implemented and verified:
 - generation metadata snapshots that record builder and atom-table status;
 - non-throwing model index/runtime status helpers;
 - ONNX Runtime C API loader/version discovery without hard-linking;
+- A171 runtime ABI and `bm25sae_v1` scoring contract SQL helpers;
+- precomputed atom-table generation build planning diagnostics;
 - deterministic mock `ii42_model_query_text(...)` path;
 - Python/C/PostgreSQL parity suite for direct bytea, resident by-id, product
   atom wrapper, and mock text wrapper query paths.
@@ -138,7 +140,7 @@ The exact names can still change. The important shape is:
 | Built-in encoder runtime | Partial | ONNX Runtime is the selected first runtime; A170 manifest/status/query-text skeleton exists, runtime-enabled execution still needs wiring |
 | Document generation build | Partial | Low-level EATMH builder and precomputed-atom table builder exist; streaming encoder-backed document builder is still pending |
 | Query-time text-to-atoms | Partial | `ii42_model_query_text(...)` exists with deterministic mock fixtures and ONNX preflight errors; real ONNX execution is still pending |
-| Unified BM25+SAE scoring | Partial | Promote a fixed scoring contract from research harness to product SQL path |
+| Unified BM25+SAE scoring | Partial | `bm25sae_v1` contract helper exists; learned weights/normalization still come from promoted model artifact |
 | Read-only generation storage | Usable | Product helpers publish/delete model-backed generations from `bytea`, server-local files, and precomputed atom tables |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
 | Cache and preload | Partial | Extend shared generation cache/preload policy to model and SAE generation payloads |
@@ -192,6 +194,11 @@ Current state:
 - `ii42_runtime_loader_status()` probes optional ONNX Runtime C API
   availability and reports structured library/version/error fields without
   making the extension hard-link to ONNX Runtime.
+- `ii42_runtime_contract()` describes supported runtime ABI contracts.
+- `ii42_scoring_profile_contract(...)` and
+  `ii42_model_scoring_status(...)` expose the product scoring contract boundary.
+- `ii42_model_generation_build_plan(...)` checks index/scoring/runtime/table
+  readiness before publish.
 
 Remaining:
 
@@ -492,6 +499,12 @@ Current completed slice:
 12. `scripts/test_a160_model_parity_suite.py` compares Python reference scoring,
    direct C query, resident by-id query, product atom wrapper, and mock text
    wrapper over a deterministic table-built payload.
+13. `ii42_runtime_contract()`, `ii42_scoring_profile_contract(...)`,
+   `ii42_model_scoring_status(...)`, and
+   `ii42_model_generation_build_plan(...)` expose deployable runtime/scoring
+   and publish-readiness status.
+14. `scripts/create_a171_runtime_fixture.py` creates a minimal server-local
+   checkout fixture that follows the A171 runtime ABI layout.
 
 Next engineering work:
 
@@ -534,13 +547,11 @@ Next engineering work:
 
 Near-term recommended order:
 
-1. `A171` runtime ABI fixture: define one minimal ONNX checkout contract and a
-   deterministic fake/tokenizer fixture that mirrors the final file layout.
-2. `A172` ONNX query execution: run a tiny ONNX model from PostgreSQL and return
+1. `A172` ONNX query execution: run a tiny ONNX model from PostgreSQL and return
    atoms, even before the final trained model exists.
-3. `A190a` generation build plan: design the streaming encoder-backed builder
+2. `A190a` generation build plan: design the streaming encoder-backed builder
    around the same runtime abstraction used by query execution.
-4. `A180a` scoring manifest: freeze a first `bm25sae_v1` manifest shape and
+3. `A180a` scoring manifest: freeze a first `bm25sae_v1` manifest shape and
    diagnostics schema, then keep it model-swappable.
 
 ## Open Questions

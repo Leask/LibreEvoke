@@ -1900,6 +1900,91 @@ $$;
 COMMENT ON FUNCTION ii42_runtime_loader_status() IS
 'Inspect optional runtime loader availability for model-backed query execution.';
 
+CREATE FUNCTION ii42_runtime_contract()
+RETURNS jsonb
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT jsonb_build_object(
+        'api_version', 'A171',
+        'runtime_execution_linked', false,
+        'supported_runtimes', jsonb_build_array(
+            jsonb_build_object(
+                'runtime', 'mock',
+                'runtime_abi', 'ii42_mock_text_atoms_v1',
+                'model_format', 'json_fixture',
+                'execution_linked', true,
+                'purpose', 'deterministic parity fixtures'
+            ),
+            jsonb_build_object(
+                'runtime', 'onnxruntime',
+                'runtime_abi', 'ii42_onnx_text_atoms_v1',
+                'model_format', 'onnx',
+                'execution_linked', false,
+                'required_artifacts', jsonb_build_array(
+                    'encoder',
+                    'tokenizer',
+                    'scoring_profile'
+                ),
+                'query_output', jsonb_build_object(
+                    'atoms', 'int4[]',
+                    'weights', 'real[]',
+                    'requirements', jsonb_build_array(
+                        'non-empty',
+                        'same length',
+                        'finite non-negative weights'
+                    )
+                )
+            )
+        ),
+        'supported_scoring_profiles', jsonb_build_array('bm25sae_v1')
+    )
+$$;
+
+COMMENT ON FUNCTION ii42_runtime_contract() IS
+'Describe supported II-42 model runtime ABI contracts for deployable checkouts.';
+
+CREATE FUNCTION ii42_scoring_profile_contract(
+    scoring_profile text DEFAULT 'bm25sae_v1'
+)
+RETURNS jsonb
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+AS $$
+    SELECT CASE
+        WHEN scoring_profile = 'bm25sae_v1' THEN jsonb_build_object(
+            'profile', scoring_profile,
+            'is_supported', true,
+            'score_inputs', jsonb_build_array('bm25', 'sae'),
+            'bm25', jsonb_build_object(
+                'source', 'ii42 BM25 score',
+                'normalization', 'profile-defined',
+                'role', 'lexical evidence and exact-term coverage'
+            ),
+            'sae', jsonb_build_object(
+                'source', 'evidence atom sparse score',
+                'normalization', 'profile-defined',
+                'role', 'semantic expansion without query-time dense search'
+            ),
+            'tie_break', jsonb_build_array('score desc', 'doc id asc'),
+            'dense_runtime_dependency', false,
+            'diagnostics', jsonb_build_array(
+                'candidate_docs',
+                'candidate_postings',
+                'rerank_doc_terms',
+                'rerank_score_terms',
+                'source contribution'
+            )
+        )
+        ELSE jsonb_build_object(
+            'profile', scoring_profile,
+            'is_supported', false,
+            'error', 'unsupported ii42 scoring profile'
+        )
+    END
+$$;
+
+COMMENT ON FUNCTION ii42_scoring_profile_contract(text) IS
+'Describe the product scoring contract for a model-backed II-42 index.';
+
 CREATE FUNCTION ii42_sae_block_max_query_generation_by_id(
     generation_table regclass,
     generation_id text,
@@ -3868,6 +3953,143 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_index_status(regclass) IS
 'Inspect model-backed ii42 index, generation metadata, compatibility, and cache state.';
+
+CREATE FUNCTION ii42_model_scoring_status(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    manifest jsonb;
+    manifest_scoring_profile text;
+    scoring_profile text;
+    contract jsonb;
+    status_error text;
+BEGIN
+    BEGIN
+        options := ii42_index_model_options(index_name);
+        scoring_profile := options->>'scoring_profile';
+        contract := ii42_scoring_profile_contract(scoring_profile);
+
+        IF NULLIF(options->>'model_path', '') IS NOT NULL THEN
+            manifest := ii42_model_manifest(options->>'model_path');
+            manifest_scoring_profile := COALESCE(
+                manifest#>>'{index_compatibility,scoring}',
+                manifest#>>'{index_compatibility,scoring_profile}'
+            );
+        END IF;
+    EXCEPTION WHEN others THEN
+        status_error := SQLERRM;
+    END;
+
+    RETURN jsonb_build_object(
+        'index_name', index_name::text,
+        'options', options,
+        'scoring_profile', scoring_profile,
+        'manifest_scoring_profile', manifest_scoring_profile,
+        'contract', contract,
+        'is_supported',
+            COALESCE((contract->>'is_supported')::boolean, false),
+        'is_manifest_compatible',
+            manifest_scoring_profile IS NULL
+            OR manifest_scoring_profile = scoring_profile,
+        'status_error', status_error
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_scoring_status(regclass) IS
+'Inspect scoring-profile compatibility for an II-42 model-backed index.';
+
+CREATE FUNCTION ii42_model_generation_build_plan(
+    index_name regclass,
+    source_table regclass,
+    doc_id_column name,
+    atom_ids_column name,
+    atom_impacts_column name,
+    impact_head_size int4 DEFAULT 128,
+    atom_sources_column name DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    index_status jsonb;
+    runtime_status jsonb;
+    scoring_status jsonb;
+    table_status jsonb;
+    status_error text;
+BEGIN
+    BEGIN
+        index_status := ii42_model_index_status(index_name);
+    EXCEPTION WHEN others THEN
+        status_error := SQLERRM;
+    END;
+
+    BEGIN
+        runtime_status := ii42_model_runtime_status(index_name);
+    EXCEPTION WHEN others THEN
+        status_error := COALESCE(status_error, SQLERRM);
+    END;
+
+    BEGIN
+        scoring_status := ii42_model_scoring_status(index_name);
+    EXCEPTION WHEN others THEN
+        status_error := COALESCE(status_error, SQLERRM);
+    END;
+
+    BEGIN
+        table_status := ii42_evidence_atom_table_status(
+            source_table,
+            doc_id_column,
+            atom_ids_column,
+            atom_impacts_column,
+            atom_sources_column
+        );
+    EXCEPTION WHEN others THEN
+        status_error := COALESCE(status_error, SQLERRM);
+    END;
+
+    RETURN jsonb_build_object(
+        'index_name', index_name::text,
+        'source_table', source_table::text,
+        'build_mode', 'precomputed_atom_table',
+        'impact_head_size', impact_head_size,
+        'index_status', index_status,
+        'runtime_status', runtime_status,
+        'scoring_status', scoring_status,
+        'atom_table_status', table_status,
+        'can_publish',
+            COALESCE((table_status->>'is_valid')::boolean, false)
+            AND COALESCE(
+                (scoring_status->>'is_supported')::boolean,
+                false
+            )
+            AND COALESCE(
+                (scoring_status->>'is_manifest_compatible')::boolean,
+                false
+            ),
+        'requires_document_encoder', false,
+        'requires_query_runtime', false,
+        'status_error', status_error
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_build_plan(
+    regclass,
+    regclass,
+    name,
+    name,
+    name,
+    int4,
+    name
+) IS
+'Inspect whether a precomputed atom table can be published to an II-42 model-backed index.';
 
 CREATE FUNCTION ii42_model_runtime_options(
     index_name regclass

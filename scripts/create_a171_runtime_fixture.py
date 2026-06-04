@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import shutil
+from pathlib import Path
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Create a minimal A171 ONNX runtime checkout fixture.',
+    )
+    parser.add_argument('--output', required=True, type=Path)
+    parser.add_argument('--model-id', default='ii42_a171_runtime_fixture')
+    parser.add_argument('--atom-space', default='ii42_a171_fixture_atoms')
+    parser.add_argument('--scoring-profile', default='bm25sae_v1')
+    parser.add_argument('--onnx-file', type=Path)
+    parser.add_argument('--overwrite', action='store_true')
+    return parser.parse_args()
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def write_json(path: Path, payload: dict) -> None:
+    path.write_text(
+        json.dumps(payload, indent=2, sort_keys=True) + '\n',
+        encoding='utf-8',
+    )
+
+
+def prepare_output(path: Path, overwrite: bool) -> None:
+    if path.exists():
+        if not overwrite:
+            raise FileExistsError(
+                f'{path} already exists; pass --overwrite to replace it',
+            )
+        if path.is_dir():
+            shutil.rmtree(path)
+        else:
+            path.unlink()
+    path.mkdir(parents=True)
+
+
+def main() -> None:
+    args = parse_args()
+    prepare_output(args.output, args.overwrite)
+
+    encoder_dir = args.output / 'encoder'
+    sae_dir = args.output / 'sae'
+    calibration_dir = args.output / 'calibration'
+    encoder_dir.mkdir()
+    sae_dir.mkdir()
+    calibration_dir.mkdir()
+
+    onnx_path = encoder_dir / 'model.onnx'
+    tokenizer_path = encoder_dir / 'tokenizer.json'
+    normalizer_path = encoder_dir / 'normalizer.json'
+    atom_space_path = sae_dir / 'atom_space.json'
+    scoring_path = calibration_dir / 'scoring_profile.json'
+
+    if args.onnx_file is not None:
+        shutil.copyfile(args.onnx_file, onnx_path)
+    else:
+        onnx_path.write_bytes(
+            b'ii42 A171 placeholder; replace with a real ONNX model\n',
+        )
+
+    write_json(
+        tokenizer_path,
+        {
+            'type': 'ii42_fixture_tokenizer',
+            'normalization': 'utf8-lowercase-whitespace',
+            'note': 'fixture only; replace before runtime execution',
+        },
+    )
+    write_json(
+        normalizer_path,
+        {
+            'type': 'ii42_fixture_normalizer',
+            'lowercase': True,
+            'strip': True,
+        },
+    )
+    write_json(
+        atom_space_path,
+        {
+            'atom_space': args.atom_space,
+            'source_types': {
+                '0': 'bm25_token',
+                '1': 'sae_latent',
+            },
+        },
+    )
+    write_json(
+        scoring_path,
+        {
+            'profile': args.scoring_profile,
+            'version': 1,
+            'dense_runtime_dependency': False,
+            'score_inputs': ['bm25', 'sae'],
+        },
+    )
+
+    manifest = {
+        'schema_version': 1,
+        'api_version': 'A170',
+        'model_id': args.model_id,
+        'encoder_type': 'text_to_sae_atoms',
+        'runtime': 'onnxruntime',
+        'runtime_abi': 'ii42_onnx_text_atoms_v1',
+        'model_format': 'onnx',
+        'latent_dims': 128,
+        'query_active_default': 16,
+        'doc_active_default': 32,
+        'index_compatibility': {
+            'atom_space': args.atom_space,
+            'scoring': args.scoring_profile,
+        },
+        'artifacts': {
+            'encoder': {
+                'path': 'encoder/model.onnx',
+                'sha256': sha256_file(onnx_path),
+            },
+            'tokenizer': {
+                'path': 'encoder/tokenizer.json',
+                'sha256': sha256_file(tokenizer_path),
+            },
+            'normalizer': {
+                'path': 'encoder/normalizer.json',
+                'sha256': sha256_file(normalizer_path),
+            },
+            'atom_space': {
+                'path': 'sae/atom_space.json',
+                'sha256': sha256_file(atom_space_path),
+            },
+            'scoring_profile': {
+                'path': 'calibration/scoring_profile.json',
+                'sha256': sha256_file(scoring_path),
+            },
+        },
+    }
+    write_json(args.output / 'manifest.json', manifest)
+
+    print(json.dumps({
+        'model_id': args.model_id,
+        'path': str(args.output),
+        'manifest': str(args.output / 'manifest.json'),
+        'runtime_execution_ready': args.onnx_file is not None,
+    }, indent=2, sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()
