@@ -455,6 +455,32 @@ def setup_sql(model_path: Path, fixture: PayloadFixture, args: argparse.Namespac
         'atom_sources'::name,
         '{{"purpose": "a160-parity"}}'::jsonb
     );
+
+    DO $$
+    DECLARE
+        index_status jsonb;
+    BEGIN
+        SELECT ii42_model_index_status('docs_body_idx'::regclass)
+        INTO index_status;
+
+        IF index_status#>>'{{generation_metadata,builder}}'
+           <> 'ii42_evidence_atom_build_generation_from_table' THEN
+            RAISE EXCEPTION 'missing builder metadata: %', index_status;
+        END IF;
+        IF (
+            index_status#>>'{{generation_metadata,atom_table_status,is_valid}}'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'missing atom table status metadata: %',
+                index_status;
+        END IF;
+        IF (
+            index_status#>>'{{generation_metadata,atom_table_status,posting_count}}'
+        )::int <> {len(fixture.doc_atom_ids)} THEN
+            RAISE EXCEPTION 'wrong atom table status metadata: %',
+                index_status;
+        END IF;
+    END;
+    $$;
     '''
 
 

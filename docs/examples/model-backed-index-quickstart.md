@@ -161,7 +161,10 @@ SELECT ii42_model_generation_upsert_from_table(
 
 `ii42_model_generation_upsert_from_table(...)` calls
 `ii42_evidence_atom_table_status(...)` before building. Invalid atom tables fail
-with the same JSON diagnostics that the status function returns.
+with the same JSON diagnostics that the status function returns. Successful
+publishes store the status snapshot in generation metadata under
+`atom_table_status`, which makes later `ii42_model_index_status(...)` output
+useful for deployment audits.
 
 The table-backed builder still assumes the document encoder has already
 produced atom ids and impacts. The later A170/A190 work is to run the document

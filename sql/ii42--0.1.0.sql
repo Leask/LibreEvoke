@@ -3744,10 +3744,11 @@ BEGIN
         impact_head_size,
         atom_sources_column
     );
-    publish_metadata := jsonb_build_object(
+    publish_metadata := COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
         'builder', 'ii42_evidence_atom_build_generation_from_table',
-        'source_table', source_table::text
-    ) || COALESCE(metadata, '{}'::jsonb);
+        'source_table', source_table::text,
+        'atom_table_status', table_status
+    );
 
     PERFORM ii42_model_generation_upsert(
         index_name,

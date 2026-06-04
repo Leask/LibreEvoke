@@ -141,7 +141,8 @@ Current state:
 - `ii42_evidence_atom_table_status(...)` provides non-throwing diagnostics for
   precomputed document atom tables before payload build/publish.
 - `ii42_model_generation_upsert_from_table(...)` builds and publishes a
-  generation from a table of precomputed document atom arrays.
+  generation from a table of precomputed document atom arrays and records the
+  atom-table status snapshot in generation metadata.
 - `ii42_model_index_status(...)` provides non-throwing deployment diagnostics
   for index metadata, generation row state, compatibility errors, and cache
   state.
