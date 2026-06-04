@@ -625,6 +625,48 @@ def main() -> None:
                 'ii42 generation atom_space mismatch',
             )
             run_psql(args, args.db, a160_generation_sql())
+            run_psql_expect_error(
+                args,
+                args.db,
+                '''
+                SELECT *
+                FROM ii42_model_query_atoms(
+                    'docs_a150_idx'::regclass,
+                    ARRAY[1, 2]::int4[],
+                    ARRAY[1.0]::real[],
+                    10
+                );
+                ''',
+                'atom/weight length mismatch',
+            )
+            run_psql_expect_error(
+                args,
+                args.db,
+                '''
+                SELECT *
+                FROM ii42_model_query_atoms(
+                    'docs_a150_idx'::regclass,
+                    ARRAY[]::int4[],
+                    ARRAY[]::real[],
+                    10
+                );
+                ''',
+                'must contain at least one atom',
+            )
+            run_psql_expect_error(
+                args,
+                args.db,
+                '''
+                SELECT *
+                FROM ii42_model_query_atoms(
+                    'docs_a150_idx'::regclass,
+                    ARRAY[1]::int4[],
+                    ARRAY[1.0]::real[],
+                    0
+                );
+                ''',
+                'k must be positive',
+            )
     finally:
         if not args.keep_db:
             drop_db(args)

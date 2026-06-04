@@ -3241,22 +3241,67 @@ RETURNS TABLE(
     rerank_doc_terms int8,
     memory_bytes int8
 )
-LANGUAGE SQL STABLE PARALLEL SAFE
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
-    WITH checked AS (
-        SELECT ii42_model_generation_options($1) AS config
-    )
-    SELECT q.*
-    FROM checked
-    CROSS JOIN LATERAL ii42_evidence_atom_query_by_id(
+DECLARE
+    config jsonb;
+BEGIN
+    IF k IS NULL OR k <= 0 THEN
+        RAISE EXCEPTION 'ii42 model query k must be positive';
+    END IF;
+    IF query_atoms IS NULL OR query_weights IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model query atoms and weights must not be null';
+    END IF;
+    IF cardinality(query_atoms) = 0 THEN
+        RAISE EXCEPTION 'ii42 model query must contain at least one atom';
+    END IF;
+    IF cardinality(query_atoms) <> cardinality(query_weights) THEN
+        RAISE EXCEPTION
+            'ii42 model query atom/weight length mismatch: % atoms, % weights',
+            cardinality(query_atoms),
+            cardinality(query_weights);
+    END IF;
+    IF EXISTS (SELECT 1 FROM unnest(query_atoms) AS atom WHERE atom IS NULL) THEN
+        RAISE EXCEPTION 'ii42 model query atoms must not contain nulls';
+    END IF;
+    IF EXISTS (
+        SELECT 1
+        FROM unnest(query_weights) AS weight
+        WHERE weight IS NULL
+    ) THEN
+        RAISE EXCEPTION 'ii42 model query weights must not contain nulls';
+    END IF;
+
+    config := ii42_model_generation_options(index_name);
+
+    RETURN QUERY
+    SELECT
+        q.rank,
+        q.ctid,
+        q.doc_ord,
+        q.score,
+        q.selected_terms,
+        q.candidate_docs,
+        q.scored_docs,
+        q.generator_entry_visits,
+        q.generator_decoded_postings,
+        q.candidate_postings,
+        q.rerank_binary_steps,
+        q.rerank_slice_hits,
+        q.rerank_score_terms,
+        q.rerank_doc_terms,
+        q.memory_bytes
+    FROM ii42_evidence_atom_query_by_id(
         (config->>'generation_table')::regclass,
         config->>'generation_id',
-        $2,
-        $3,
-        $4,
-        $5
-    ) AS q
+        query_atoms,
+        query_weights,
+        k,
+        doc_tids
+    ) AS q;
+END;
 $$;
 
 COMMENT ON FUNCTION ii42_model_query_atoms(

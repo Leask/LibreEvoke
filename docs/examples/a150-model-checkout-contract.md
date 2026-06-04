@@ -136,6 +136,8 @@ evidence-atom generation. It still accepts query atoms directly; the built-in
 The helper validates generation compatibility before running the scorer. It
 rejects missing generation rows, model-id mismatches, atom-space mismatches, and
 scoring-profile mismatches.
+It also rejects empty atom queries, atom/weight length mismatches, null atom or
+weight elements, and non-positive `k`.
 
 Use `ii42_model_index_status(...)` for non-throwing diagnostics during
 deployment. It reports index metadata, generation metadata, compatibility
