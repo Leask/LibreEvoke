@@ -1,10 +1,10 @@
-# 🐿️ ii42
+# 🐿️ II-42
 
-`ii42` ([Technical Report](docs/technical-report.md)) is a PostgreSQL extension inspired by
+`II-42` ([Technical Report](docs/technical-report.md)) is a PostgreSQL extension inspired by
 [`bm25s`](https://github.com/xhluca/bm25s) and implemented as a
 PostgreSQL-native access method.
 
-<img width="1500" height="600" alt="commons-banner-github" src="doc/banner.png" />
+<img width="360" height="360" alt="II-42 logo" src="docs/logo.png" />
 
 The project keeps the upstream BM25 core aligned where it matters most:
 
