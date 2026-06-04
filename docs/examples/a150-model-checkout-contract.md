@@ -114,3 +114,6 @@ This first productization slice is a registry, index-metadata, and read-only
 generation-query layer. It deliberately does not execute the encoder inside
 PostgreSQL yet. Runtime text-to-atoms, document generation build, and model
 preload will be added on top of this generation-aware contract.
+
+The next runtime boundary is documented in
+[`a170-runtime-contract.md`](a170-runtime-contract.md).

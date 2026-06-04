@@ -1,0 +1,155 @@
+# A170 Runtime Contract
+
+A170 is the first productization milestone where II-42 owns query-time
+`text -> sparse atoms` execution inside the PostgreSQL extension.
+
+The goal is not to add another dense retrieval dependency. Dense models remain
+training and evaluation teachers; the product query path should accept a string,
+run the configured sparse-atom encoder, and query the model-backed BM25+SAE
+generation.
+
+## Runtime Scope
+
+A170 adds query-time model execution only. It does not yet add mutable SAE
+generation maintenance or public API freeze.
+
+Included:
+
+- server-local model checkout loading;
+- tokenizer and text normalization from the checkout;
+- query text encoding into atom ids and atom weights;
+- bounded model/runtime cache;
+- deterministic routing into `ii42_model_query_atoms(...)`;
+- runtime diagnostics for latency and selected atom count.
+
+Excluded:
+
+- document generation build;
+- model training;
+- dense vector search;
+- mutable delta overlay;
+- GPU provider requirements.
+
+## Checkout Layout
+
+The deployable checkout should separate training artifacts from runtime
+artifacts:
+
+```text
+model-id/
+  manifest.json
+  encoder/
+    model.onnx
+    tokenizer.json
+    normalizer.json
+  sae/
+    atom_space.json
+  calibration/
+    scoring_profile.json
+```
+
+The exact filenames can evolve, but the manifest must make the runtime ABI and
+artifact checks explicit enough for PostgreSQL to reject incompatible checkouts
+before query execution.
+
+## Manifest Fields
+
+A170 should extend the A150 manifest with runtime and compatibility metadata:
+
+```json
+{
+  "schema_version": 1,
+  "api_version": "A170",
+  "model_id": "pplx_sae_m160_candidate",
+  "encoder_type": "text_to_sae_atoms",
+  "runtime": "onnxruntime",
+  "runtime_abi": "ii42_onnx_text_atoms_v1",
+  "model_format": "onnx",
+  "latent_dims": 16384,
+  "query_active_default": 96,
+  "doc_active_default": 128,
+  "index_compatibility": {
+    "atom_space": "pplx_sae_m160_atom_space_v1",
+    "scoring": "bm25sae_v1"
+  },
+  "artifacts": {
+    "encoder": {
+      "path": "encoder/model.onnx",
+      "sha256": "<sha256>"
+    },
+    "tokenizer": {
+      "path": "encoder/tokenizer.json",
+      "sha256": "<sha256>"
+    },
+    "scoring_profile": {
+      "path": "calibration/scoring_profile.json",
+      "sha256": "<sha256>"
+    }
+  }
+}
+```
+
+Required A170 validation:
+
+- `runtime` is supported by the installed extension build;
+- `runtime_abi` matches the extension runtime ABI;
+- referenced artifact paths are relative and stay inside the checkout;
+- checksums match the files on disk;
+- `index_compatibility.atom_space` matches the generation metadata;
+- `index_compatibility.scoring` matches the product scoring profile.
+
+## SQL Shape
+
+The product-facing query should be string-first:
+
+```sql
+SELECT *
+FROM ii42_model_query_text(
+    'docs_body_a150_idx'::regclass,
+    'neural retrieval for RAG memory',
+    20
+);
+```
+
+The implementation can internally route through:
+
+```text
+index metadata -> model checkout -> runtime cache -> query atoms
+    -> ii42_model_query_atoms(...) -> ranked rows
+```
+
+`ii42_model_query_atoms(...)` remains a debug and parity helper. It should not
+be the primary product API once A170 exists.
+
+## Runtime Cache
+
+The runtime cache must be bounded and inspectable:
+
+- one parsed model entry per `(model_id, manifest_fingerprint)`;
+- deterministic invalidation when the model registry row changes;
+- configurable max resident models;
+- per-backend fallback if shared runtime cache is not ready;
+- SQL diagnostics for loaded model id, memory bytes, and cache hits.
+
+## Error Rules
+
+Runtime failures must produce SQL errors, not backend crashes:
+
+- missing artifact: `ERROR`;
+- checksum mismatch: `ERROR`;
+- unsupported runtime ABI: `ERROR`;
+- tokenizer/model output mismatch: `ERROR`;
+- empty atom output: `ERROR` with diagnostics;
+- excessive fanout estimate: product policy decision, not a silent failure.
+
+## Acceptance
+
+A170 is accepted when:
+
+- `ii42_model_query_text(...)` returns deterministic top-k results for a small
+  fixture generation;
+- `ii42_model_query_text(...)` and `ii42_model_query_atoms(...)` agree when the
+  same atoms are supplied manually;
+- runtime cache state is inspectable;
+- query execution uses no pgvector, VectorChord, or external dense retrieval;
+- failure cases are covered by smoke tests.

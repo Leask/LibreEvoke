@@ -363,6 +363,7 @@ Every product milestone should report:
 Required product docs:
 
 - Model checkout contract.
+- A170 runtime contract.
 - Model-backed index quickstart.
 - Manifest reference.
 - Generation build and publish guide.
@@ -405,7 +406,8 @@ Next:
 4. Choose A170 runtime direction, with ONNX Runtime as the default candidate.
 5. Define the first model checkout package format for the current best M130 or
    M160 candidate so engineering can test against a real artifact.
-6. Produce a first productization status report after A160 parity passes.
+6. Implement the first A170 runtime loader behind
+   `ii42_model_query_text(...)` after the deployable model artifact is fixed.
 
 ## Open Questions
 
