@@ -83,6 +83,30 @@ synthetic vector-like candidates so the test suite does not require
 The schema smoke test also calls the hybrid fusion API from a non-`public`
 extension schema, including the `0.2.0` to current-version upgrade path.
 
+Focused model-backed index smoke:
+
+```bash
+python3 scripts/test_a150_model_registry_smoke.py \
+    --psql /opt/homebrew/opt/postgresql@18/bin/psql
+```
+
+This script verifies A150/A160/A170 product skeleton behavior: model registry
+creation, manifest validation, model reloption round-trip, generation publish
+and delete, runtime status, deterministic mock text queries, and clear ONNX
+runtime preflight errors.
+
+Focused model-backed parity suite:
+
+```bash
+python3 scripts/test_a160_model_parity_suite.py \
+    --psql /opt/homebrew/opt/postgresql@18/bin/psql
+```
+
+This script builds a deterministic EATMH001 generation in SQL with
+`ii42_evidence_atom_build_generation(...)` and compares Python reference
+ranking with direct C bytea query, resident by-id query, product atom query,
+and deterministic mock text query paths.
+
 Shared generation diagnostics are covered by the main integration regression.
 The regression checks that small indexes stay off the shared-cache descriptor
 path, that `cache_epoch` advances after explicit refresh, and that

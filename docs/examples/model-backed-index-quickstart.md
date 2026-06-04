@@ -82,6 +82,36 @@ SELECT ii42_model_generation_upsert_file(
 Low-level `ii42_sae_generation_upsert(...)` remains available for debugging,
 but it requires callers to provide correct metadata manually.
 
+For small deterministic payloads and builder parity checks, PostgreSQL can build
+an EATMH001 generation from flat document-vector and impact-head arrays:
+
+```sql
+WITH payload AS (
+    SELECT ii42_evidence_atom_build_generation(
+        32,
+        ARRAY['doc-1', 'doc-2']::text[],
+        ARRAY['token:rag', 'latent:memory']::text[],
+        ARRAY[0, 1]::int2[],
+        ARRAY[0, 2, 3]::int4[],
+        ARRAY[0, 1, 1]::int4[],
+        ARRAY[1.0, 0.4, 0.9]::real[],
+        ARRAY[0, 1, 3]::int4[],
+        ARRAY[0, 1, 0]::int4[],
+        ARRAY[1.0, 0.9, 0.4]::real[]
+    ) AS generation
+)
+SELECT ii42_model_generation_upsert(
+    'docs_body_ii42_idx'::regclass,
+    generation,
+    '{"source": "sql-builder"}'::jsonb
+)
+FROM payload;
+```
+
+This low-level builder intentionally expects already-computed atom ids and
+impacts. The higher-level table/streaming builder that runs the document encoder
+during generation build is still a later productization step.
+
 ## 5. Inspect Status
 
 ```sql
@@ -99,7 +129,7 @@ SELECT ii42_runtime_loader_status();
 Use `ii42_model_index_status(...)` in deployment checks. It returns
 compatibility state instead of throwing on every mismatch.
 Use `ii42_runtime_loader_status()` to confirm whether the PostgreSQL backend can
-see an ONNX Runtime library. Current builds still report
+see a usable ONNX Runtime C API and runtime version. Current builds still report
 `runtime_execution_linked = false` until the inference path is linked.
 
 ## 6. Query With Atoms

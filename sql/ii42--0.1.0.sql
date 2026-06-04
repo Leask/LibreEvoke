@@ -1859,7 +1859,7 @@ AS 'MODULE_PATHNAME', 'ii42_onnxruntime_probe'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 COMMENT ON FUNCTION ii42_onnxruntime_probe() IS
-'Probe whether this backend can dynamically load an ONNX Runtime library.';
+'Probe whether this backend can dynamically load the ONNX Runtime C API.';
 
 CREATE FUNCTION ii42_runtime_loader_status()
 RETURNS jsonb
@@ -1996,6 +1996,36 @@ COMMENT ON FUNCTION ii42_evidence_atom_query_by_id(
     tid[]
 ) IS
 'Query an experimental EATMH001 evidence-atom resident payload by id.';
+
+CREATE FUNCTION ii42_evidence_atom_build_generation(
+    impact_head_size int4,
+    doc_ids text[],
+    atom_names text[],
+    atom_sources int2[],
+    doc_starts int4[],
+    doc_atom_ids int4[],
+    doc_impacts real[],
+    head_starts int4[],
+    head_doc_ords int4[],
+    head_impacts real[]
+)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'ii42_evidence_atom_build_generation'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_evidence_atom_build_generation(
+    int4,
+    text[],
+    text[],
+    int2[],
+    int4[],
+    int4[],
+    real[],
+    int4[],
+    int4[],
+    real[]
+) IS
+'Build an EATMH001 evidence-atom generation payload from flat document-vector and impact-head arrays.';
 
 CREATE FUNCTION ii42_unified_payload_query_by_id(
     generation_table regclass,

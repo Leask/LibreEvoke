@@ -344,6 +344,27 @@ def make_a160_evidence_payload() -> tuple[str, list[int], list[float], list[int]
     return b''.join(parts).hex(), query_atoms, query_weights, expected_doc_ords
 
 
+def a160_builder_expr() -> str:
+    return '''
+        ii42_evidence_atom_build_generation(
+            3,
+            ARRAY['doc-a', 'doc-b', 'doc-c']::text[],
+            ARRAY[
+                'latent:gpu',
+                'token:cuda',
+                'token:optimization'
+            ]::text[],
+            ARRAY[1, 0, 0]::int2[],
+            ARRAY[0, 2, 4, 6]::int4[],
+            ARRAY[0, 1, 0, 1, 0, 2]::int4[],
+            ARRAY[0.35, 1.00, 0.90, 0.20, 0.40, 0.95]::real[],
+            ARRAY[0, 3, 5, 6]::int4[],
+            ARRAY[1, 2, 0, 0, 1, 2]::int4[],
+            ARRAY[0.90, 0.40, 0.35, 1.00, 0.20, 0.95]::real[]
+        )
+    '''
+
+
 def write_a160_generation_file(root: Path) -> Path:
     payload_hex, query_atoms, query_weights, expected_doc_ords = (
         make_a160_evidence_payload()
@@ -550,13 +571,14 @@ def a160_generation_sql() -> str:
     payload_hex, query_atoms, query_weights, expected_doc_ords = (
         make_a160_evidence_payload()
     )
+    builder_expr = a160_builder_expr()
     atom_sql = ','.join(str(atom) for atom in query_atoms)
     weight_sql = ','.join(f'{weight:.6f}' for weight in query_weights)
     expected_sql = ','.join(str(doc_ord) for doc_ord in expected_doc_ords)
     return f'''
     SELECT ii42_model_generation_upsert(
         'docs_a150_idx'::regclass,
-        decode('{payload_hex}', 'hex'),
+        {builder_expr},
         '{{"purpose": "a160-smoke"}}'::jsonb
     );
 
@@ -570,7 +592,15 @@ def a160_generation_sql() -> str:
         config jsonb;
         status jsonb;
         runtime_status jsonb;
+        built_hex text;
     BEGIN
+        SELECT encode({builder_expr}, 'hex')
+        INTO built_hex;
+
+        IF built_hex <> '{payload_hex}' THEN
+            RAISE EXCEPTION 'SQL EATMH builder mismatch';
+        END IF;
+
         SELECT ii42_model_generation_options('docs_a150_idx'::regclass)
         INTO config;
 

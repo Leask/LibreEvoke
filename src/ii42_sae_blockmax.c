@@ -140,6 +140,16 @@ typedef struct SaeExpectedRow
     float4 score;
 } SaeExpectedRow;
 
+typedef const char *(*Ii42OrtGetVersionStringFn)(void);
+
+typedef struct Ii42OrtApiBase
+{
+    const void *(*GetApi)(uint32 api_version);
+    Ii42OrtGetVersionStringFn GetVersionString;
+} Ii42OrtApiBase;
+
+typedef const Ii42OrtApiBase *(*Ii42OrtGetApiBaseFn)(void);
+
 typedef struct SaeQueryRow
 {
     char *query_id;
@@ -503,6 +513,46 @@ sae_read_f32(SaeCursor *cursor)
 
     memcpy(&value, &bits, sizeof(value));
     return value;
+}
+
+static void
+sae_write_u8(StringInfo buf, uint8 value)
+{
+    appendBinaryStringInfo(buf, (const char *) &value, sizeof(value));
+}
+
+static void
+sae_write_u32(StringInfo buf, uint32 value)
+{
+    uint8 bytes[4];
+
+    bytes[0] = (uint8) (value & 0xffu);
+    bytes[1] = (uint8) ((value >> 8) & 0xffu);
+    bytes[2] = (uint8) ((value >> 16) & 0xffu);
+    bytes[3] = (uint8) ((value >> 24) & 0xffu);
+    appendBinaryStringInfo(buf, (const char *) bytes, sizeof(bytes));
+}
+
+static void
+sae_write_f32(StringInfo buf, float4 value)
+{
+    uint32 bits;
+
+    memcpy(&bits, &value, sizeof(bits));
+    sae_write_u32(buf, bits);
+}
+
+static void
+sae_write_text(StringInfo buf, text *value)
+{
+    Size len = (Size) VARSIZE_ANY_EXHDR(value);
+
+    if (len > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("evidence atom string is too large")));
+    }
+    sae_write_u32(buf, (uint32) len);
+    appendBinaryStringInfo(buf, VARDATA_ANY(value), len);
 }
 
 static char *
@@ -4871,6 +4921,366 @@ ii42_sae_generation_list(PG_FUNCTION_ARGS)
     return (Datum) 0;
 }
 
+static void
+sae_deconstruct_pg_array(
+    ArrayType *array,
+    Oid element_type,
+    Datum **datums_out,
+    bool **nulls_out,
+    int *count_out)
+{
+    int16 typlen;
+    bool typbyval;
+    char typalign;
+
+    if (ARR_NDIM(array) > 1)
+    {
+        ereport(ERROR, (errmsg("evidence atom builder arrays must be 1-D")));
+    }
+    get_typlenbyvalalign(element_type, &typlen, &typbyval, &typalign);
+    deconstruct_array(
+        array,
+        element_type,
+        typlen,
+        typbyval,
+        typalign,
+        datums_out,
+        nulls_out,
+        count_out);
+}
+
+static int32
+sae_builder_int4(Datum *datums, bool *nulls, int index, const char *name)
+{
+    if (nulls != NULL && nulls[index])
+    {
+        ereport(ERROR, (errmsg("%s must not contain nulls", name)));
+    }
+    return DatumGetInt32(datums[index]);
+}
+
+static float4
+sae_builder_float4(Datum *datums, bool *nulls, int index, const char *name)
+{
+    float4 value;
+
+    if (nulls != NULL && nulls[index])
+    {
+        ereport(ERROR, (errmsg("%s must not contain nulls", name)));
+    }
+    value = DatumGetFloat4(datums[index]);
+    if (!isfinite((double) value) || value < 0.0f)
+    {
+        ereport(
+            ERROR,
+            (errmsg("%s must contain finite non-negative values", name))
+        );
+    }
+    return value;
+}
+
+static uint32
+sae_builder_start(
+    Datum *datums,
+    bool *nulls,
+    int index,
+    uint32 previous,
+    uint32 max_value,
+    const char *name)
+{
+    int32 value = sae_builder_int4(datums, nulls, index, name);
+
+    if (value < 0 || (uint32) value < previous || (uint32) value > max_value)
+    {
+        ereport(ERROR, (errmsg("%s is not monotonic or is out of bounds", name)));
+    }
+    return (uint32) value;
+}
+
+static bytea *
+sae_stringinfo_to_bytea(StringInfo buf)
+{
+    bytea *result;
+
+    if ((Size) buf->len > MaxAllocSize - VARHDRSZ)
+    {
+        ereport(ERROR, (errmsg("evidence atom generation is too large")));
+    }
+    result = (bytea *) palloc(VARHDRSZ + (Size) buf->len);
+    SET_VARSIZE(result, VARHDRSZ + (Size) buf->len);
+    memcpy(VARDATA(result), buf->data, (Size) buf->len);
+    return result;
+}
+
+PG_FUNCTION_INFO_V1(ii42_evidence_atom_build_generation);
+Datum
+ii42_evidence_atom_build_generation(PG_FUNCTION_ARGS)
+{
+    int32 impact_head_size;
+    ArrayType *doc_ids_array;
+    ArrayType *atom_names_array;
+    ArrayType *atom_sources_array;
+    ArrayType *doc_starts_array;
+    ArrayType *doc_atom_ids_array;
+    ArrayType *doc_impacts_array;
+    ArrayType *head_starts_array;
+    ArrayType *head_doc_ords_array;
+    ArrayType *head_impacts_array;
+    Datum *doc_id_datums;
+    Datum *atom_name_datums;
+    Datum *atom_source_datums;
+    Datum *doc_start_datums;
+    Datum *doc_atom_id_datums;
+    Datum *doc_impact_datums;
+    Datum *head_start_datums;
+    Datum *head_doc_ord_datums;
+    Datum *head_impact_datums;
+    bool *doc_id_nulls;
+    bool *atom_name_nulls;
+    bool *atom_source_nulls;
+    bool *doc_start_nulls;
+    bool *doc_atom_id_nulls;
+    bool *doc_impact_nulls;
+    bool *head_start_nulls;
+    bool *head_doc_ord_nulls;
+    bool *head_impact_nulls;
+    int doc_count;
+    int atom_count;
+    int atom_source_count;
+    int doc_start_count;
+    int doc_pair_count;
+    int doc_impact_count;
+    int head_start_count;
+    int head_pair_count;
+    int head_impact_count;
+    uint32 previous_start = 0;
+    StringInfoData buf;
+    bytea *result;
+
+    for (int i = 0; i < 10; i++)
+    {
+        if (PG_ARGISNULL(i))
+        {
+            ereport(ERROR, (errmsg("evidence atom builder arguments are required")));
+        }
+    }
+
+    impact_head_size = PG_GETARG_INT32(0);
+    if (impact_head_size <= 0)
+    {
+        ereport(ERROR, (errmsg("impact_head_size must be positive")));
+    }
+
+    doc_ids_array = PG_GETARG_ARRAYTYPE_P(1);
+    atom_names_array = PG_GETARG_ARRAYTYPE_P(2);
+    atom_sources_array = PG_GETARG_ARRAYTYPE_P(3);
+    doc_starts_array = PG_GETARG_ARRAYTYPE_P(4);
+    doc_atom_ids_array = PG_GETARG_ARRAYTYPE_P(5);
+    doc_impacts_array = PG_GETARG_ARRAYTYPE_P(6);
+    head_starts_array = PG_GETARG_ARRAYTYPE_P(7);
+    head_doc_ords_array = PG_GETARG_ARRAYTYPE_P(8);
+    head_impacts_array = PG_GETARG_ARRAYTYPE_P(9);
+
+    sae_deconstruct_pg_array(
+        doc_ids_array,
+        TEXTOID,
+        &doc_id_datums,
+        &doc_id_nulls,
+        &doc_count);
+    sae_deconstruct_pg_array(
+        atom_names_array,
+        TEXTOID,
+        &atom_name_datums,
+        &atom_name_nulls,
+        &atom_count);
+    sae_deconstruct_pg_array(
+        atom_sources_array,
+        INT2OID,
+        &atom_source_datums,
+        &atom_source_nulls,
+        &atom_source_count);
+    sae_deconstruct_pg_array(
+        doc_starts_array,
+        INT4OID,
+        &doc_start_datums,
+        &doc_start_nulls,
+        &doc_start_count);
+    sae_deconstruct_pg_array(
+        doc_atom_ids_array,
+        INT4OID,
+        &doc_atom_id_datums,
+        &doc_atom_id_nulls,
+        &doc_pair_count);
+    sae_deconstruct_pg_array(
+        doc_impacts_array,
+        FLOAT4OID,
+        &doc_impact_datums,
+        &doc_impact_nulls,
+        &doc_impact_count);
+    sae_deconstruct_pg_array(
+        head_starts_array,
+        INT4OID,
+        &head_start_datums,
+        &head_start_nulls,
+        &head_start_count);
+    sae_deconstruct_pg_array(
+        head_doc_ords_array,
+        INT4OID,
+        &head_doc_ord_datums,
+        &head_doc_ord_nulls,
+        &head_pair_count);
+    sae_deconstruct_pg_array(
+        head_impacts_array,
+        FLOAT4OID,
+        &head_impact_datums,
+        &head_impact_nulls,
+        &head_impact_count);
+
+    if (doc_count <= 0 || atom_count <= 0)
+    {
+        ereport(ERROR, (errmsg("doc_ids and atom_names must not be empty")));
+    }
+    if (atom_source_count != atom_count)
+    {
+        ereport(ERROR, (errmsg("atom_names and atom_sources length mismatch")));
+    }
+    if (doc_start_count != doc_count + 1)
+    {
+        ereport(ERROR, (errmsg("doc_starts length must be doc_count + 1")));
+    }
+    if (doc_pair_count != doc_impact_count)
+    {
+        ereport(ERROR, (errmsg("doc_atom_ids and doc_impacts length mismatch")));
+    }
+    if (head_start_count != atom_count + 1)
+    {
+        ereport(ERROR, (errmsg("head_starts length must be atom_count + 1")));
+    }
+    if (head_pair_count != head_impact_count)
+    {
+        ereport(ERROR, (errmsg("head_doc_ords and head_impacts length mismatch")));
+    }
+
+    initStringInfo(&buf);
+    appendBinaryStringInfo(&buf, EATM_EVIDENCE_MAGIC, SBMX_MAGIC_LEN);
+    sae_write_u32(&buf, EATM_EVIDENCE_VERSION);
+    sae_write_u32(&buf, (uint32) impact_head_size);
+    sae_write_u32(&buf, (uint32) doc_count);
+    sae_write_u32(&buf, (uint32) atom_count);
+    sae_write_u32(&buf, (uint32) doc_pair_count);
+    sae_write_u32(&buf, (uint32) head_pair_count);
+
+    for (int i = 0; i < doc_count; i++)
+    {
+        if (doc_id_nulls != NULL && doc_id_nulls[i])
+        {
+            ereport(ERROR, (errmsg("doc_ids must not contain nulls")));
+        }
+        sae_write_text(&buf, DatumGetTextPP(doc_id_datums[i]));
+    }
+
+    for (int i = 0; i < atom_count; i++)
+    {
+        int16 source;
+
+        if (atom_name_nulls != NULL && atom_name_nulls[i])
+        {
+            ereport(ERROR, (errmsg("atom_names must not contain nulls")));
+        }
+        if (atom_source_nulls != NULL && atom_source_nulls[i])
+        {
+            ereport(ERROR, (errmsg("atom_sources must not contain nulls")));
+        }
+        source = DatumGetInt16(atom_source_datums[i]);
+        if (source < 0 || source > 255)
+        {
+            ereport(ERROR, (errmsg("atom_sources must fit in uint8")));
+        }
+        sae_write_u8(&buf, (uint8) source);
+        sae_write_text(&buf, DatumGetTextPP(atom_name_datums[i]));
+    }
+
+    previous_start = 0;
+    for (int i = 0; i < doc_start_count; i++)
+    {
+        previous_start = sae_builder_start(
+            doc_start_datums,
+            doc_start_nulls,
+            i,
+            previous_start,
+            (uint32) doc_pair_count,
+            "doc_starts");
+        sae_write_u32(&buf, previous_start);
+    }
+    if (previous_start != (uint32) doc_pair_count)
+    {
+        ereport(ERROR, (errmsg("doc_starts must end at doc pair count")));
+    }
+
+    for (int i = 0; i < doc_pair_count; i++)
+    {
+        int32 atom_id = sae_builder_int4(
+            doc_atom_id_datums,
+            doc_atom_id_nulls,
+            i,
+            "doc_atom_ids");
+        float4 impact = sae_builder_float4(
+            doc_impact_datums,
+            doc_impact_nulls,
+            i,
+            "doc_impacts");
+
+        if (atom_id < 0 || atom_id >= atom_count)
+        {
+            ereport(ERROR, (errmsg("doc_atom_ids value out of range")));
+        }
+        sae_write_u32(&buf, (uint32) atom_id);
+        sae_write_f32(&buf, impact);
+    }
+
+    previous_start = 0;
+    for (int i = 0; i < head_start_count; i++)
+    {
+        previous_start = sae_builder_start(
+            head_start_datums,
+            head_start_nulls,
+            i,
+            previous_start,
+            (uint32) head_pair_count,
+            "head_starts");
+        sae_write_u32(&buf, previous_start);
+    }
+    if (previous_start != (uint32) head_pair_count)
+    {
+        ereport(ERROR, (errmsg("head_starts must end at head pair count")));
+    }
+
+    for (int i = 0; i < head_pair_count; i++)
+    {
+        int32 doc_ord = sae_builder_int4(
+            head_doc_ord_datums,
+            head_doc_ord_nulls,
+            i,
+            "head_doc_ords");
+        float4 impact = sae_builder_float4(
+            head_impact_datums,
+            head_impact_nulls,
+            i,
+            "head_impacts");
+
+        if (doc_ord < 0 || doc_ord >= doc_count)
+        {
+            ereport(ERROR, (errmsg("head_doc_ords value out of range")));
+        }
+        sae_write_u32(&buf, (uint32) doc_ord);
+        sae_write_f32(&buf, impact);
+    }
+
+    result = sae_stringinfo_to_bytea(&buf);
+    pfree(buf.data);
+    PG_RETURN_BYTEA_P(result);
+}
+
 PG_FUNCTION_INFO_V1(ii42_onnxruntime_probe);
 Datum
 ii42_onnxruntime_probe(PG_FUNCTION_ARGS)
@@ -4888,15 +5298,40 @@ ii42_onnxruntime_probe(PG_FUNCTION_ARGS)
     if (env_path != NULL && env_path[0] != '\0')
     {
         void *handle;
+        Ii42OrtGetApiBaseFn get_api_base;
+        const Ii42OrtApiBase *api_base;
+        const char *version;
 
         dlerror();
         handle = dlopen(env_path, RTLD_LAZY | RTLD_LOCAL);
         if (handle != NULL)
         {
+            get_api_base = (Ii42OrtGetApiBaseFn) dlsym(
+                handle,
+                "OrtGetApiBase");
+            if (get_api_base == NULL)
+            {
+                last_error = dlerror();
+                dlclose(handle);
+                PG_RETURN_TEXT_P(cstring_to_text(psprintf(
+                    "missing:%s:OrtGetApiBase:%s",
+                    env_path,
+                    last_error == NULL ? "symbol not found" : last_error)));
+            }
+            api_base = get_api_base();
+            if (api_base == NULL || api_base->GetVersionString == NULL)
+            {
+                dlclose(handle);
+                PG_RETURN_TEXT_P(cstring_to_text(psprintf(
+                    "missing:%s:OrtApiBase incomplete",
+                    env_path)));
+            }
+            version = api_base->GetVersionString();
             dlclose(handle);
             PG_RETURN_TEXT_P(cstring_to_text(psprintf(
-                "available:%s",
-                env_path)));
+                "available:%s:version=%s",
+                env_path,
+                version == NULL ? "unknown" : version)));
         }
         last_error = dlerror();
     }
@@ -4905,15 +5340,36 @@ ii42_onnxruntime_probe(PG_FUNCTION_ARGS)
     {
         const char *candidate = candidates[i];
         void *handle;
+        Ii42OrtGetApiBaseFn get_api_base;
+        const Ii42OrtApiBase *api_base;
+        const char *version;
 
         dlerror();
         handle = dlopen(candidate, RTLD_LAZY | RTLD_LOCAL);
         if (handle != NULL)
         {
+            get_api_base = (Ii42OrtGetApiBaseFn) dlsym(
+                handle,
+                "OrtGetApiBase");
+            if (get_api_base == NULL)
+            {
+                last_error = dlerror();
+                dlclose(handle);
+                continue;
+            }
+            api_base = get_api_base();
+            if (api_base == NULL || api_base->GetVersionString == NULL)
+            {
+                last_error = "OrtApiBase incomplete";
+                dlclose(handle);
+                continue;
+            }
+            version = api_base->GetVersionString();
             dlclose(handle);
             PG_RETURN_TEXT_P(cstring_to_text(psprintf(
-                "available:%s",
-                candidate)));
+                "available:%s:version=%s",
+                candidate,
+                version == NULL ? "unknown" : version)));
         }
 
         last_error = dlerror();
