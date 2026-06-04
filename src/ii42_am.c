@@ -84,7 +84,7 @@
 #define II42_AM_FLAG_STALE UINT16_C(0x0001)
 #define II42_AM_FLAG_CORRUPT UINT16_C(0x0002)
 #define II42_AM_FLAG_REBUILD_REQUIRED UINT16_C(0x0004)
-#define II42_AM_STORAGE_APPEND_ONLY 1
+#define II42_AM_STORAGE_SEGMENTED 2
 #define II42_AM_DEFAULT_EVENTUAL_REBUILD_THRESHOLD 50000
 #define II42_AM_DEFAULT_WORKSPACE_CACHE_BYTES (32 * 1024 * 1024)
 #define II42_AM_DEFAULT_WORKSPACE_IDLE_TIMEOUT_MS 60000
@@ -349,6 +349,7 @@ typedef struct ii42_am_meta_page
     BlockNumber active_start_blkno;
     uint32 active_data_pages;
     BlockNumber delta_start_blkno;
+    uint32 delta_data_pages;
 } ii42_am_meta_page;
 
 typedef struct ii42_am_data_page
@@ -421,6 +422,17 @@ typedef struct ii42_am_delta_tail
     uint32 pending_writes;
     uint32 pending_deletes;
 } ii42_am_delta_tail;
+
+typedef struct ii42_am_staged_generation
+{
+    bool valid;
+    bool reused_retired_segment;
+    BlockNumber start_blkno;
+    uint32 data_pages;
+    uint64 rebuild_count;
+    uint32 generation;
+    uint16 cache_epoch;
+} ii42_am_staged_generation;
 
 typedef struct ii42_search_state
 {
@@ -715,6 +727,12 @@ static char *ii42_am_shared_preload_arena_base(void);
 static void ii42_am_shared_preload_advise_hugepage(void);
 static uint32 ii42_am_shared_preload_entry_capacity(void);
 static void ii42_am_shared_preload_release_ref(int slot);
+static Size ii42_am_delta_page_max_payload(void);
+static Size ii42_am_delta_record_bytes(uint32 value_bytes_len);
+static BlockNumber ii42_am_delta_end_blkno(
+    const ii42_am_meta_page *meta,
+    BlockNumber nblocks
+);
 static void ii42_am_prewarm_delta_pages(
     Relation indexRelation,
     const ii42_am_meta_page *meta
@@ -893,7 +911,12 @@ static void ii42_am_payload_health(
     const ii42_am_meta_page *meta,
     ii42_am_payload_health_state *health_out
 );
-static bool ii42_am_meta_uses_append_only(
+static bool ii42_am_wait_for_shared_preload(
+    ii42_am_cache_entry *entry,
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+);
+static bool ii42_am_meta_uses_segmented_storage(
     const ii42_am_meta_page *meta
 );
 static void ii42_am_write_generation_pages(
@@ -1075,6 +1098,7 @@ static bool ii42_am_foreground_maintenance_enabled(
 static void ii42_am_lock_maintenance(Relation indexRelation);
 static void ii42_am_unlock_maintenance(Relation indexRelation);
 static void ii42_am_cache_reset_all(void);
+static void ii42_am_cleanup_reserved_preload_slot(void);
 static void ii42_am_cache_shmem_exit(int code, Datum arg);
 
 PGDLLEXPORT void ii42_maintenance_worker_main(Datum main_arg);
@@ -1097,6 +1121,7 @@ static bool ii42_am_maintenance_worker_counted_active = false;
 static bool ii42_am_maintenance_worker_exit_registered = false;
 static bool ii42_am_cache_exit_registered = false;
 static bool ii42_am_preload_publisher_active = false;
+static int ii42_am_reserved_preload_slot = -1;
 static ii42_am_background_worker_phase
     ii42_am_current_worker_phase =
         II42_AM_WORKER_PHASE_IDLE;
@@ -1740,6 +1765,7 @@ ii42_am_cache_shmem_exit(int code, Datum arg)
     (void) code;
     (void) arg;
 
+    ii42_am_cleanup_reserved_preload_slot();
     ii42_am_cache_reset_all();
 }
 
@@ -2301,11 +2327,15 @@ ii42_am_generation_identity_matches(
      * payload and can change on every write. Including them here invalidates
      * shared-preload/DSM cache entries during normal ingest and forces query
      * backends to rebuild multi-GB generations.
+     *
+     * Storage version is part of the identity because a resident payload must
+     * never be reused across on-disk generation layout changes.
      */
     return cached->magic == current->magic &&
         cached->version == current->version &&
         cached->page_kind == current->page_kind &&
         cached->cache_epoch == current->cache_epoch &&
+        cached->storage_version == current->storage_version &&
         cached->source_type == current->source_type &&
         cached->num_docs == current->num_docs &&
         cached->tid_bytes_len == current->tid_bytes_len &&
@@ -4126,7 +4156,8 @@ ii42_am_shared_preload_reserve_entry(
     Size mapped_size,
     Size *offset_out,
     int *slot_out,
-    bool *reserved_new_out
+    bool *reserved_new_out,
+    bool *existing_loading_out
 )
 {
     Size offset;
@@ -4139,6 +4170,10 @@ ii42_am_shared_preload_reserve_entry(
     {
         return false;
     }
+    if (existing_loading_out != NULL)
+    {
+        *existing_loading_out = false;
+    }
 
     SpinLockAcquire(&ii42_shared_preload->mutex);
     ii42_am_shared_preload_retire_obsolete_locked(
@@ -4150,14 +4185,27 @@ ii42_am_shared_preload_reserve_entry(
         ii42_am_shared_preload_entry *shared_entry;
 
         shared_entry = &ii42_shared_preload->entries[i];
-        if (ii42_am_shared_preload_entry_matches(
+        if (ii42_am_shared_preload_entry_same_generation(
                 shared_entry,
                 indexRelation,
                 meta))
         {
-            *offset_out = shared_entry->offset;
             *slot_out = (int) i;
             *reserved_new_out = false;
+            if (shared_entry->ready)
+            {
+                *offset_out = shared_entry->offset;
+            }
+            else if (existing_loading_out != NULL)
+            {
+                /*
+                 * Another backend is already publishing this exact generation.
+                 * Do not reserve a duplicate arena slot; callers either wait for
+                 * the loading slot to become ready or report that they did not
+                 * publish a new resident entry.
+                 */
+                *existing_loading_out = true;
+            }
             SpinLockRelease(&ii42_shared_preload->mutex);
             return true;
         }
@@ -4248,6 +4296,20 @@ ii42_am_shared_preload_entry_publish(int slot, bool ready)
     SpinLockRelease(&ii42_shared_preload->mutex);
 }
 
+static void
+ii42_am_cleanup_reserved_preload_slot(void)
+{
+    int slot = ii42_am_reserved_preload_slot;
+
+    if (slot < 0)
+    {
+        return;
+    }
+    ii42_am_reserved_preload_slot = -1;
+    ii42_am_shared_preload_entry_publish(slot, false);
+    ii42_am_shared_preload_release_ref(slot);
+}
+
 static bool
 ii42_am_generation_build_preload_from_payload(
     ii42_am_cache_entry *entry,
@@ -4261,6 +4323,9 @@ ii42_am_generation_build_preload_from_payload(
     Size offset = 0;
     int slot = -1;
     bool reserved_new = false;
+    bool existing_loading = false;
+    bool reservation_done = false;
+    bool success = false;
     void *block;
     char *arena_base;
 
@@ -4284,9 +4349,14 @@ ii42_am_generation_build_preload_from_payload(
             (Size) header.total_size,
             &offset,
             &slot,
-            &reserved_new))
+            &reserved_new,
+            &existing_loading))
     {
         return false;
+    }
+    if (reserved_new)
+    {
+        ii42_am_reserved_preload_slot = slot;
     }
 
     if (ii42_am_generation_attach_preload(
@@ -4296,50 +4366,94 @@ ii42_am_generation_build_preload_from_payload(
     {
         return true;
     }
+    if (existing_loading)
+    {
+        return ii42_am_wait_for_shared_preload(
+            entry,
+            indexRelation,
+            &payload->meta
+        );
+    }
     if (!reserved_new)
     {
         return false;
     }
 
-    arena_base = ii42_am_shared_preload_arena_base();
-    if (arena_base == NULL)
+    PG_TRY();
     {
-        ii42_am_shared_preload_entry_publish(slot, false);
-        ii42_am_shared_preload_release_ref(slot);
-        return false;
-    }
-    block = arena_base + offset;
-    memset(block, 0, header.total_size);
-    block_header = (ii42_am_generation_block_header *) block;
-    *block_header = header;
-    ii42_am_generation_fill_block_from_payload(
-        block,
-        &header,
-        flags,
-        payload
-    );
+        arena_base = ii42_am_shared_preload_arena_base();
+        if (arena_base == NULL)
+        {
+            ii42_am_shared_preload_entry_publish(slot, false);
+            ii42_am_shared_preload_release_ref(slot);
+            ii42_am_reserved_preload_slot = -1;
+            reservation_done = true;
+        }
+        else
+        {
+            block = arena_base + offset;
+            memset(block, 0, header.total_size);
+            block_header = (ii42_am_generation_block_header *) block;
+            *block_header = header;
+            ii42_am_generation_fill_block_from_payload(
+                block,
+                &header,
+                flags,
+                payload
+            );
 
-    entry->mcxt = AllocSetContextCreate(
-        ii42_am_cache.mcxt,
-        "ii42 cache entry",
-        ALLOCSET_START_SMALL_SIZES
-    );
-    entry->generation.block = block;
-    entry->generation.locator = indexRelation->rd_locator;
-    entry->generation.meta = payload->meta;
-    entry->generation.delta_overlay_materialized = false;
-    entry->generation.shared_preload_attached = true;
-    entry->generation.shared_preload_slot = slot;
-    ii42_am_generation_attach_index(&entry->generation, entry->mcxt);
-    if (!ii42_am_generation_validate_postings(&entry->generation))
-    {
-        ii42_am_shared_preload_entry_publish(slot, false);
-        ii42_am_cache_entry_reset(entry);
-        return false;
+            entry->mcxt = AllocSetContextCreate(
+                ii42_am_cache.mcxt,
+                "ii42 cache entry",
+                ALLOCSET_START_SMALL_SIZES
+            );
+            entry->generation.block = block;
+            entry->generation.locator = indexRelation->rd_locator;
+            entry->generation.meta = payload->meta;
+            entry->generation.delta_overlay_materialized = false;
+            entry->generation.shared_preload_attached = true;
+            entry->generation.shared_preload_slot = slot;
+            ii42_am_generation_attach_index(
+                &entry->generation,
+                entry->mcxt
+            );
+            if (!ii42_am_generation_validate_postings(&entry->generation))
+            {
+                ii42_am_shared_preload_entry_publish(slot, false);
+                ii42_am_cache_entry_reset(entry);
+                ii42_am_reserved_preload_slot = -1;
+                reservation_done = true;
+            }
+            else
+            {
+                ii42_am_cache_build_sorted_vocab(entry);
+                ii42_am_shared_preload_entry_publish(slot, true);
+                ii42_am_reserved_preload_slot = -1;
+                reservation_done = true;
+                success = true;
+            }
+        }
     }
-    ii42_am_cache_build_sorted_vocab(entry);
-    ii42_am_shared_preload_entry_publish(slot, true);
-    return true;
+    PG_CATCH();
+    {
+        if (!reservation_done)
+        {
+            ii42_am_shared_preload_entry_publish(slot, false);
+            ii42_am_reserved_preload_slot = -1;
+            if (entry->generation.shared_preload_attached &&
+                entry->generation.shared_preload_slot == slot)
+            {
+                ii42_am_cache_entry_reset(entry);
+            }
+            else
+            {
+                ii42_am_shared_preload_release_ref(slot);
+            }
+        }
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    return success;
 }
 
 static bool
@@ -4358,6 +4472,9 @@ ii42_am_generation_build_preload_from_index(
     Size offset = 0;
     int slot = -1;
     bool reserved_new = false;
+    bool existing_loading = false;
+    bool reservation_done = false;
+    bool success = false;
     void *block;
     char *arena_base;
 
@@ -4387,7 +4504,16 @@ ii42_am_generation_build_preload_from_index(
             (Size) header.total_size,
             &offset,
             &slot,
-            &reserved_new))
+            &reserved_new,
+            &existing_loading))
+    {
+        return false;
+    }
+    if (reserved_new)
+    {
+        ii42_am_reserved_preload_slot = slot;
+    }
+    if (existing_loading)
     {
         return false;
     }
@@ -4396,43 +4522,70 @@ ii42_am_generation_build_preload_from_index(
         return true;
     }
 
-    arena_base = ii42_am_shared_preload_arena_base();
-    if (arena_base == NULL)
+    PG_TRY();
     {
-        ii42_am_shared_preload_entry_publish(slot, false);
-        ii42_am_shared_preload_release_ref(slot);
-        return false;
+        arena_base = ii42_am_shared_preload_arena_base();
+        if (arena_base == NULL)
+        {
+            ii42_am_shared_preload_entry_publish(slot, false);
+            ii42_am_shared_preload_release_ref(slot);
+            ii42_am_reserved_preload_slot = -1;
+            reservation_done = true;
+        }
+        else
+        {
+            block = arena_base + offset;
+            memset(block, 0, header.total_size);
+            block_header = (ii42_am_generation_block_header *) block;
+            *block_header = header;
+            ii42_am_generation_fill_block_from_index(
+                block,
+                &header,
+                flags,
+                index,
+                doc_tids
+            );
+
+            memset(&generation, 0, sizeof(generation));
+            generation.block = block;
+            generation.locator = indexRelation->rd_locator;
+            generation.meta = *meta;
+            generation.shared_preload_attached = true;
+            generation.shared_preload_slot = slot;
+            ii42_am_generation_attach_index(
+                &generation,
+                CurrentMemoryContext
+            );
+            if (!ii42_am_generation_validate_postings(&generation))
+            {
+                ii42_am_shared_preload_entry_publish(slot, false);
+                ii42_am_shared_preload_release_ref(slot);
+                ii42_am_reserved_preload_slot = -1;
+                reservation_done = true;
+            }
+            else
+            {
+                ii42_am_shared_preload_entry_publish(slot, true);
+                ii42_am_shared_preload_release_ref(slot);
+                ii42_am_reserved_preload_slot = -1;
+                reservation_done = true;
+                success = true;
+            }
+        }
     }
-
-    block = arena_base + offset;
-    memset(block, 0, header.total_size);
-    block_header = (ii42_am_generation_block_header *) block;
-    *block_header = header;
-    ii42_am_generation_fill_block_from_index(
-        block,
-        &header,
-        flags,
-        index,
-        doc_tids
-    );
-
-    memset(&generation, 0, sizeof(generation));
-    generation.block = block;
-    generation.locator = indexRelation->rd_locator;
-    generation.meta = *meta;
-    generation.shared_preload_attached = true;
-    generation.shared_preload_slot = slot;
-    ii42_am_generation_attach_index(&generation, CurrentMemoryContext);
-    if (!ii42_am_generation_validate_postings(&generation))
+    PG_CATCH();
     {
-        ii42_am_shared_preload_entry_publish(slot, false);
-        ii42_am_shared_preload_release_ref(slot);
-        return false;
+        if (!reservation_done)
+        {
+            ii42_am_shared_preload_entry_publish(slot, false);
+            ii42_am_shared_preload_release_ref(slot);
+            ii42_am_reserved_preload_slot = -1;
+        }
+        PG_RE_THROW();
     }
+    PG_END_TRY();
 
-    ii42_am_shared_preload_entry_publish(slot, true);
-    ii42_am_shared_preload_release_ref(slot);
-    return true;
+    return success;
 }
 
 static bool
@@ -4560,9 +4713,20 @@ ii42_am_cache_get_entry(
 }
 
 static ii42_am_cache_entry *
-ii42_am_cache_find_resident_entry(Oid index_oid, Oid source_type)
+ii42_am_cache_find_resident_entry(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    Oid source_type
+)
 {
     size_t i;
+
+    if (indexRelation == NULL ||
+        meta == NULL ||
+        meta->storage_version != II42_AM_STORAGE_SEGMENTED)
+    {
+        return NULL;
+    }
 
     ii42_am_cache_init();
     for (i = 0; i < ii42_am_cache.len; i++)
@@ -4570,10 +4734,17 @@ ii42_am_cache_find_resident_entry(Oid index_oid, Oid source_type)
         ii42_am_cache_entry *entry;
 
         entry = &ii42_am_cache.entries[i];
-        if (entry->index_oid == index_oid &&
+        if (entry->index_oid == RelationGetRelid(indexRelation) &&
             entry->mcxt != NULL &&
             entry->generation.block != NULL &&
-            entry->generation.meta.source_type == source_type)
+            RelFileLocatorEquals(
+                entry->generation.locator,
+                indexRelation->rd_locator
+            ) &&
+            entry->generation.meta.source_type == source_type &&
+            ii42_am_generation_identity_matches(
+                &entry->generation.meta,
+                meta))
         {
             return entry;
         }
@@ -5225,6 +5396,62 @@ ii42_am_delta_tail_append(
     record->value_bytes_len = value_bytes_len;
     record->value_bytes = palloc(value_bytes_len);
     memcpy(record->value_bytes, value_bytes, value_bytes_len);
+}
+
+static uint32
+ii42_am_delta_tail_pages_required(
+    const ii42_am_delta_tail *tail
+)
+{
+    Size page_used = 0;
+    Size max_payload = ii42_am_delta_page_max_payload();
+    uint32 pages = 0;
+    size_t i;
+
+    if (tail == NULL || tail->len == 0)
+    {
+        return 0;
+    }
+    for (i = 0; i < tail->len; i++)
+    {
+        Size record_bytes =
+            ii42_am_delta_record_bytes(tail->records[i].value_bytes_len);
+
+        if (record_bytes > max_payload)
+        {
+            ereport(ERROR, (errmsg("ii42 delta tail record is too large")));
+        }
+        if (page_used == 0 || page_used + record_bytes > max_payload)
+        {
+            pages++;
+            page_used = 0;
+        }
+        page_used += record_bytes;
+    }
+    return pages;
+}
+
+static uint64
+ii42_am_delta_tail_value_bytes(
+    const ii42_am_delta_tail *tail
+)
+{
+    uint64 bytes = 0;
+    size_t i;
+
+    if (tail == NULL)
+    {
+        return 0;
+    }
+    for (i = 0; i < tail->len; i++)
+    {
+        if (UINT64_MAX - bytes < (uint64) tail->records[i].value_bytes_len)
+        {
+            return UINT64_MAX;
+        }
+        bytes += (uint64) tail->records[i].value_bytes_len;
+    }
+    return bytes;
 }
 
 static uint32
@@ -6040,7 +6267,7 @@ ii42_am_schedule_background_maintenance(Relation indexRelation)
 }
 
 static bool
-ii42_am_wait_for_auto_preload(
+ii42_am_wait_for_shared_preload(
     ii42_am_cache_entry *entry,
     Relation indexRelation,
     const ii42_am_meta_page *meta
@@ -6050,9 +6277,7 @@ ii42_am_wait_for_auto_preload(
 
     if (entry == NULL ||
         meta == NULL ||
-        ii42_am_preload_publisher_active ||
-        !ii42_am_shared_preload_cache_available() ||
-        ii42_am_auto_preload_priority(indexRelation) <= 0)
+        !ii42_am_shared_preload_cache_available())
     {
         return false;
     }
@@ -6079,6 +6304,11 @@ ii42_am_wait_for_auto_preload(
         );
         if (!resident && !loading)
         {
+            if (ii42_am_preload_publisher_active ||
+                ii42_am_auto_preload_priority(indexRelation) <= 0)
+            {
+                return false;
+            }
             if (!ii42_am_shared_preload_should_load(
                     indexRelation,
                     meta))
@@ -6132,7 +6362,7 @@ ii42_am_query_overlay_within_budget(
         return true;
     }
     if (meta->delta_record_count > 0 &&
-        !ii42_am_meta_uses_append_only(meta))
+        !ii42_am_meta_uses_segmented_storage(meta))
     {
         return false;
     }
@@ -8147,13 +8377,115 @@ ii42_am_build_callback(
     build_state->index_tuples += 1.0;
 }
 
+static Size
+ii42_am_generation_page_header_size(void)
+{
+    return MAXALIGN(sizeof(ii42_am_generation_data_page));
+}
+
+static Size
+ii42_am_generation_page_max_payload(void)
+{
+    return BLCKSZ - SizeOfPageHeaderData -
+        ii42_am_generation_page_header_size();
+}
+
+static uint32
+ii42_am_generation_data_pages_required(
+    size_t tid_bytes_len,
+    size_t index_bytes_len
+)
+{
+    size_t total_len;
+    Size max_payload = ii42_am_generation_page_max_payload();
+
+    if (!ii42_am_checked_add_size(
+            tid_bytes_len,
+            index_bytes_len,
+            &total_len))
+    {
+        ereport(ERROR, (errmsg("ii42 generation payload is too large")));
+    }
+    if (total_len == 0)
+    {
+        return 0;
+    }
+    if (max_payload == 0)
+    {
+        ereport(ERROR, (errmsg("ii42 generation page has no payload")));
+    }
+    if ((uint64) total_len > (uint64) UINT32_MAX * (uint64) max_payload)
+    {
+        ereport(ERROR, (errmsg("ii42 generation has too many pages")));
+    }
+    return (uint32) (((uint64) total_len + (uint64) max_payload - 1) /
+                     (uint64) max_payload);
+}
+
+static Size
+ii42_am_delta_page_header_size(void)
+{
+    return MAXALIGN(sizeof(ii42_am_data_page));
+}
+
+static Size
+ii42_am_delta_record_header_size(void)
+{
+    return MAXALIGN(sizeof(ii42_am_delta_record_header));
+}
+
+static Size
+ii42_am_delta_page_max_payload(void)
+{
+    return BLCKSZ - SizeOfPageHeaderData -
+        ii42_am_delta_page_header_size();
+}
+
+static Size
+ii42_am_delta_record_bytes(uint32 value_bytes_len)
+{
+    Size record_header_size = ii42_am_delta_record_header_size();
+
+    return record_header_size + MAXALIGN((Size) value_bytes_len);
+}
+
 static void
-ii42_am_write_new_page(Relation indexRelation, const void *contents, Size len)
+ii42_am_write_page_at(
+    Relation indexRelation,
+    BlockNumber blkno,
+    const void *contents,
+    Size len
+)
 {
     Buffer buffer;
+    BlockNumber nblocks;
     Page page;
 
-    buffer = ReadBufferExtended(indexRelation, MAIN_FORKNUM, P_NEW, RBM_NORMAL, NULL);
+    nblocks = RelationGetNumberOfBlocks(indexRelation);
+    if (blkno < nblocks)
+    {
+        buffer = ReadBufferExtended(
+            indexRelation,
+            MAIN_FORKNUM,
+            blkno,
+            RBM_NORMAL,
+            NULL
+        );
+    }
+    else if (blkno == nblocks)
+    {
+        buffer = ReadBufferExtended(
+            indexRelation,
+            MAIN_FORKNUM,
+            P_NEW,
+            RBM_NORMAL,
+            NULL
+        );
+    }
+    else
+    {
+        ereport(ERROR, (errmsg("ii42 segment write skipped a block")));
+    }
     LockBuffer(buffer, BUFFER_LOCK_EXCLUSIVE);
     page = BufferGetPage(buffer);
     PageInit(page, BLCKSZ, 0);
@@ -8172,6 +8504,17 @@ ii42_am_write_new_page(Relation indexRelation, const void *contents, Size len)
         PageSetLSN(page, recptr);
     }
     UnlockReleaseBuffer(buffer);
+}
+
+static void
+ii42_am_write_new_page(Relation indexRelation, const void *contents, Size len)
+{
+    ii42_am_write_page_at(
+        indexRelation,
+        RelationGetNumberOfBlocks(indexRelation),
+        contents,
+        len
+    );
 }
 
 static void
@@ -8194,12 +8537,96 @@ ii42_am_unlock_maintenance(Relation indexRelation)
 static bool
 ii42_am_delta_record_value_fits(uint32 value_bytes_len)
 {
-    const Size header_size = MAXALIGN(sizeof(ii42_am_data_page));
-    const Size record_header_size =
-        MAXALIGN(sizeof(ii42_am_delta_record_header));
-    const Size max_bytes = BLCKSZ - SizeOfPageHeaderData - header_size;
+    const Size max_bytes = ii42_am_delta_page_max_payload();
 
-    return record_header_size + MAXALIGN((Size) value_bytes_len) <= max_bytes;
+    return ii42_am_delta_record_bytes(value_bytes_len) <= max_bytes;
+}
+
+static void
+ii42_am_copy_delta_segment_to_tail(
+    Relation indexRelation,
+    BlockNumber old_start,
+    uint32 delta_data_pages,
+    BlockNumber *new_start_out,
+    BlockNumber *new_end_out
+)
+{
+    const Size header_size = ii42_am_delta_page_header_size();
+    const Size max_payload = ii42_am_delta_page_max_payload();
+    char page_contents[BLCKSZ - SizeOfPageHeaderData];
+    BlockNumber nblocks;
+    BlockNumber new_start;
+    uint64 old_end;
+    uint32 page_index;
+
+    nblocks = RelationGetNumberOfBlocks(indexRelation);
+    if (delta_data_pages == 0)
+    {
+        *new_start_out = nblocks;
+        *new_end_out = nblocks;
+        return;
+    }
+
+    old_end = (uint64) old_start + (uint64) delta_data_pages;
+    if (old_start == InvalidBlockNumber ||
+        old_start >= nblocks ||
+        old_end > (uint64) nblocks)
+    {
+        ereport(ERROR, (errmsg("ii42 delta segment is out of bounds")));
+    }
+    if (old_end == (uint64) nblocks)
+    {
+        *new_start_out = old_start;
+        *new_end_out = (BlockNumber) old_end;
+        return;
+    }
+
+    /*
+     * The delta segment can live in a reclaimed front gap after online
+     * maintenance carries a concurrent tail forward. That is safe until it
+     * needs to grow. Before appending a new delta page, move the current delta
+     * pages to the physical relation tail so growth never overwrites retired
+     * active-generation pages that may still be visible to older scans.
+     */
+    new_start = nblocks;
+    for (page_index = 0; page_index < delta_data_pages; page_index++)
+    {
+        Buffer buffer;
+        Page page;
+        ii42_am_data_page *page_header;
+        Size page_len;
+
+        buffer = ReadBufferExtended(
+            indexRelation,
+            MAIN_FORKNUM,
+            old_start + (BlockNumber) page_index,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(buffer, BUFFER_LOCK_SHARE);
+        page = BufferGetPage(buffer);
+        page_header = (ii42_am_data_page *) PageGetContents(page);
+        if (page_header->magic != II42_AM_MAGIC ||
+            page_header->version != II42_AM_VERSION ||
+            page_header->page_kind != II42_AM_PAGE_DELTA ||
+            page_header->used_bytes > max_payload)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("invalid ii42 delta page")));
+        }
+        page_len = header_size + (Size) page_header->used_bytes;
+        memcpy(page_contents, PageGetContents(page), page_len);
+        UnlockReleaseBuffer(buffer);
+
+        ii42_am_write_page_at(
+            indexRelation,
+            new_start + (BlockNumber) page_index,
+            page_contents,
+            page_len
+        );
+    }
+    *new_start_out = new_start;
+    *new_end_out = new_start + (BlockNumber) delta_data_pages;
 }
 
 static void
@@ -8213,11 +8640,11 @@ ii42_am_note_delta_record(
     Buffer meta_buffer;
     Page meta_page_raw;
     ii42_am_meta_page *meta;
-    BlockNumber blkno;
-    const Size header_size = MAXALIGN(sizeof(ii42_am_data_page));
-    const Size record_header_size =
-        MAXALIGN(sizeof(ii42_am_delta_record_header));
-    const Size required_bytes = record_header_size + MAXALIGN(value_bytes_len);
+    BlockNumber nblocks;
+    BlockNumber delta_blkno;
+    const Size header_size = ii42_am_delta_page_header_size();
+    const Size record_header_size = ii42_am_delta_record_header_size();
+    const Size required_bytes = ii42_am_delta_record_bytes(value_bytes_len);
     char page_contents[BLCKSZ - SizeOfPageHeaderData];
     ii42_am_data_page page_header;
     bool appended = false;
@@ -8245,26 +8672,49 @@ ii42_am_note_delta_record(
         meta->page_kind != II42_AM_PAGE_META)
     {
         UnlockReleaseBuffer(meta_buffer);
+        ii42_am_unlock_maintenance(indexRelation);
         ereport(ERROR, (errmsg("invalid ii42 index metapage")));
     }
 
     if (!ii42_am_delta_record_value_fits(value_bytes_len))
     {
         UnlockReleaseBuffer(meta_buffer);
+        ii42_am_unlock_maintenance(indexRelation);
         ereport(ERROR, (errmsg("delta record too large for ii42 page")));
     }
+    if (!ii42_am_meta_uses_segmented_storage(meta))
+    {
+        UnlockReleaseBuffer(meta_buffer);
+        ii42_am_unlock_maintenance(indexRelation);
+        ereport(
+            ERROR,
+            (
+                errmsg("unsupported ii42 index storage layout"),
+                errhint("Rebuild the index to use segmented generations.")
+            )
+        );
+    }
 
-    for (blkno = RelationGetNumberOfBlocks(indexRelation); blkno > 1; blkno--)
+    nblocks = RelationGetNumberOfBlocks(indexRelation);
+    if (meta->delta_data_pages > 0)
     {
         Buffer buffer;
         Page page;
         ii42_am_data_page *existing;
         char *page_data;
 
+        delta_blkno = meta->delta_start_blkno +
+            (BlockNumber) meta->delta_data_pages - 1;
+        if (delta_blkno >= nblocks)
+        {
+            UnlockReleaseBuffer(meta_buffer);
+            ii42_am_unlock_maintenance(indexRelation);
+            ereport(ERROR, (errmsg("ii42 delta segment is out of bounds")));
+        }
         buffer = ReadBufferExtended(
             indexRelation,
             MAIN_FORKNUM,
-            blkno - 1,
+            delta_blkno,
             RBM_NORMAL,
             NULL
         );
@@ -8273,19 +8723,14 @@ ii42_am_note_delta_record(
         existing = (ii42_am_data_page *) PageGetContents(page);
 
         if (existing->magic != II42_AM_MAGIC ||
-            existing->version != II42_AM_VERSION)
+            existing->version != II42_AM_VERSION ||
+            existing->page_kind != II42_AM_PAGE_DELTA)
         {
             UnlockReleaseBuffer(buffer);
             UnlockReleaseBuffer(meta_buffer);
-            ereport(ERROR, (errmsg("invalid ii42 index page")));
+            ii42_am_unlock_maintenance(indexRelation);
+            ereport(ERROR, (errmsg("invalid ii42 delta page")));
         }
-
-        if (existing->page_kind != II42_AM_PAGE_DELTA)
-        {
-            UnlockReleaseBuffer(buffer);
-            break;
-        }
-
         if ((Size) existing->used_bytes + required_bytes <=
             BLCKSZ - SizeOfPageHeaderData - header_size)
         {
@@ -8321,10 +8766,11 @@ ii42_am_note_delta_record(
             }
             UnlockReleaseBuffer(buffer);
             appended = true;
-            break;
         }
-
-        UnlockReleaseBuffer(buffer);
+        else
+        {
+            UnlockReleaseBuffer(buffer);
+        }
     }
 
     if (!appended)
@@ -8362,11 +8808,73 @@ ii42_am_note_delta_record(
                 MAXALIGN(value_bytes_len) - value_bytes_len
             );
         }
-        ii42_am_write_new_page(
+        delta_blkno = meta->delta_start_blkno +
+            (BlockNumber) meta->delta_data_pages;
+        if (delta_blkno < RelationGetNumberOfBlocks(indexRelation))
+        {
+            BlockNumber old_delta_start = meta->delta_start_blkno;
+            uint32 old_delta_pages = meta->delta_data_pages;
+            BlockNumber new_delta_start;
+            BlockNumber new_delta_end;
+
+            /*
+             * Copying a large carried delta tail may take noticeable IO. Keep
+             * the relation-level maintenance lock for writer serialization,
+             * but release the metapage buffer lock while copying so foreground
+             * scans can keep reading the old metapage and old delta pages.
+             * The final metapage pointer switch below is short and atomic.
+             */
+            UnlockReleaseBuffer(meta_buffer);
+            PG_TRY();
+            {
+                ii42_am_copy_delta_segment_to_tail(
+                    indexRelation,
+                    old_delta_start,
+                    old_delta_pages,
+                    &new_delta_start,
+                    &new_delta_end
+                );
+            }
+            PG_CATCH();
+            {
+                ii42_am_unlock_maintenance(indexRelation);
+                PG_RE_THROW();
+            }
+            PG_END_TRY();
+
+            meta_buffer = ReadBufferExtended(
+                indexRelation,
+                MAIN_FORKNUM,
+                0,
+                RBM_NORMAL,
+                NULL
+            );
+            LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+            meta_page_raw = BufferGetPage(meta_buffer);
+            meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
+            if (meta->magic != II42_AM_MAGIC ||
+                meta->version != II42_AM_VERSION ||
+                meta->page_kind != II42_AM_PAGE_META ||
+                meta->delta_start_blkno != old_delta_start ||
+                meta->delta_data_pages != old_delta_pages)
+            {
+                UnlockReleaseBuffer(meta_buffer);
+                ii42_am_unlock_maintenance(indexRelation);
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 delta metapage changed during copy"))
+                );
+            }
+            meta->delta_start_blkno = new_delta_start;
+            delta_blkno = new_delta_end;
+        }
+        ii42_am_write_page_at(
             indexRelation,
+            delta_blkno,
             page_contents,
             header_size + required_bytes
         );
+        meta->delta_data_pages++;
     }
 
     meta->delta_record_count = ii42_am_saturating_add_u32(
@@ -8489,11 +8997,12 @@ ii42_am_write_relation(
     meta_page->pending_write_tuples = 0;
     meta_page->pending_delete_tuples = 0;
     meta_page->rebuild_count = rebuild_count;
-    meta_page->storage_version = II42_AM_STORAGE_APPEND_ONLY;
+    meta_page->storage_version = II42_AM_STORAGE_SEGMENTED;
     meta_page->active_generation = generation;
     meta_page->active_start_blkno = start_blkno;
     meta_page->active_data_pages = data_pages;
     meta_page->delta_start_blkno = delta_start_blkno;
+    meta_page->delta_data_pages = 0;
 
     MarkBufferDirty(meta_buffer);
     if (RelationNeedsWAL(indexRelation))
@@ -8508,13 +9017,14 @@ ii42_am_write_relation(
 }
 
 static void
-ii42_am_write_generation_pages(
+ii42_am_write_generation_pages_at(
     Relation indexRelation,
     const ItemPointerData *doc_tids,
     size_t num_docs,
     const uint8_t *index_bytes,
     size_t index_bytes_len,
     uint32 generation,
+    BlockNumber target_start_blkno,
     BlockNumber *start_blkno_out,
     uint32 *data_pages_out
 )
@@ -8523,11 +9033,10 @@ ii42_am_write_generation_pages(
     size_t tid_bytes_offset = 0;
     size_t index_bytes_offset = 0;
     uint32 ordinal = 0;
-    const Size header_size =
-        MAXALIGN(sizeof(ii42_am_generation_data_page));
-    const Size max_payload = BLCKSZ - SizeOfPageHeaderData - header_size;
+    const Size header_size = ii42_am_generation_page_header_size();
+    const Size max_payload = ii42_am_generation_page_max_payload();
 
-    *start_blkno_out = RelationGetNumberOfBlocks(indexRelation);
+    *start_blkno_out = target_start_blkno;
     *data_pages_out = 0;
     while (tid_bytes_offset < tid_bytes_len ||
            index_bytes_offset < index_bytes_len)
@@ -8575,13 +9084,39 @@ ii42_am_write_generation_pages(
 
         page_header.used_bytes = (uint32) chunk_len;
         memcpy(page_contents, &page_header, sizeof(page_header));
-        ii42_am_write_new_page(
+        ii42_am_write_page_at(
             indexRelation,
+            target_start_blkno + (BlockNumber) *data_pages_out,
             page_contents,
             header_size + chunk_len
         );
         (*data_pages_out)++;
     }
+}
+
+static void
+ii42_am_write_generation_pages(
+    Relation indexRelation,
+    const ItemPointerData *doc_tids,
+    size_t num_docs,
+    const uint8_t *index_bytes,
+    size_t index_bytes_len,
+    uint32 generation,
+    BlockNumber *start_blkno_out,
+    uint32 *data_pages_out
+)
+{
+    ii42_am_write_generation_pages_at(
+        indexRelation,
+        doc_tids,
+        num_docs,
+        index_bytes,
+        index_bytes_len,
+        generation,
+        RelationGetNumberOfBlocks(indexRelation),
+        start_blkno_out,
+        data_pages_out
+    );
 }
 
 typedef struct ii42_am_generation_stream_writer
@@ -8599,13 +9134,14 @@ static void
 ii42_am_generation_stream_init(
     ii42_am_generation_stream_writer *writer,
     Relation indexRelation,
-    uint32 generation
+    uint32 generation,
+    BlockNumber target_start_blkno
 )
 {
     memset(writer, 0, sizeof(*writer));
     writer->indexRelation = indexRelation;
     writer->generation = generation;
-    writer->start_blkno = RelationGetNumberOfBlocks(indexRelation);
+    writer->start_blkno = target_start_blkno;
 }
 
 static void
@@ -8614,8 +9150,7 @@ ii42_am_generation_stream_flush(
 )
 {
     ii42_am_generation_data_page page_header;
-    const Size header_size =
-        MAXALIGN(sizeof(ii42_am_generation_data_page));
+    const Size header_size = ii42_am_generation_page_header_size();
 
     if (writer->chunk_len == 0)
     {
@@ -8631,8 +9166,9 @@ ii42_am_generation_stream_flush(
     page_header.ordinal = writer->ordinal++;
 
     memcpy(writer->page_contents, &page_header, sizeof(page_header));
-    ii42_am_write_new_page(
+    ii42_am_write_page_at(
         writer->indexRelation,
+        writer->start_blkno + (BlockNumber) writer->data_pages,
         writer->page_contents,
         header_size + writer->chunk_len
     );
@@ -8649,9 +9185,8 @@ ii42_am_generation_stream_write(
 )
 {
     ii42_am_generation_stream_writer *writer = ctx;
-    const Size header_size =
-        MAXALIGN(sizeof(ii42_am_generation_data_page));
-    const Size max_payload = BLCKSZ - SizeOfPageHeaderData - header_size;
+    const Size header_size = ii42_am_generation_page_header_size();
+    const Size max_payload = ii42_am_generation_page_max_payload();
     size_t offset = 0;
 
     while (offset < len)
@@ -8715,7 +9250,8 @@ ii42_am_write_relation_from_index(
     ii42_am_generation_stream_init(
         &writer,
         indexRelation,
-        generation
+        generation,
+        RelationGetNumberOfBlocks(indexRelation)
     );
     if (tid_bytes_len > 0)
     {
@@ -8775,11 +9311,12 @@ ii42_am_write_relation_from_index(
     meta_page->pending_write_tuples = 0;
     meta_page->pending_delete_tuples = 0;
     meta_page->rebuild_count = rebuild_count;
-    meta_page->storage_version = II42_AM_STORAGE_APPEND_ONLY;
+    meta_page->storage_version = II42_AM_STORAGE_SEGMENTED;
     meta_page->active_generation = generation;
     meta_page->active_start_blkno = writer.start_blkno;
     meta_page->active_data_pages = writer.data_pages;
     meta_page->delta_start_blkno = delta_start_blkno;
+    meta_page->delta_data_pages = 0;
 
     MarkBufferDirty(meta_buffer);
     if (RelationNeedsWAL(indexRelation))
@@ -8794,7 +9331,79 @@ ii42_am_write_relation_from_index(
 }
 
 static void
-ii42_am_publish_append_only_generation(
+ii42_am_publish_segmented_meta(
+    Relation indexRelation,
+    Oid source_type,
+    size_t num_docs,
+    size_t index_bytes_len,
+    uint16 cache_epoch,
+    uint16 flags,
+    uint32 delta_records,
+    uint64 delta_bytes,
+    uint32 pending_writes,
+    uint32 pending_deletes,
+    uint64 rebuild_count,
+    uint32 generation,
+    BlockNumber active_start_blkno,
+    uint32 active_data_pages,
+    BlockNumber delta_start_blkno,
+    uint32 delta_data_pages
+)
+{
+    Buffer meta_buffer;
+    Page meta_page_raw;
+    ii42_am_meta_page *meta;
+    size_t tid_bytes_len = sizeof(ItemPointerData) * num_docs;
+
+    meta_buffer = ReadBufferExtended(
+        indexRelation,
+        MAIN_FORKNUM,
+        0,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+    meta_page_raw = BufferGetPage(meta_buffer);
+    meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
+    if (meta->magic != II42_AM_MAGIC ||
+        meta->version != II42_AM_VERSION ||
+        meta->page_kind != II42_AM_PAGE_META)
+    {
+        UnlockReleaseBuffer(meta_buffer);
+        ereport(ERROR, (errmsg("invalid ii42 index metapage")));
+    }
+
+    meta->flags = flags;
+    meta->cache_epoch = cache_epoch;
+    meta->source_type = source_type;
+    meta->num_docs = (uint32) num_docs;
+    meta->tid_bytes_len = tid_bytes_len;
+    meta->index_bytes_len = index_bytes_len;
+    meta->delta_record_count = delta_records;
+    meta->delta_bytes_len = delta_bytes;
+    meta->pending_write_tuples = pending_writes;
+    meta->pending_delete_tuples = pending_deletes;
+    meta->rebuild_count = rebuild_count;
+    meta->storage_version = II42_AM_STORAGE_SEGMENTED;
+    meta->active_generation = generation;
+    meta->active_start_blkno = active_start_blkno;
+    meta->active_data_pages = active_data_pages;
+    meta->delta_start_blkno = delta_start_blkno;
+    meta->delta_data_pages = delta_data_pages;
+
+    MarkBufferDirty(meta_buffer);
+    if (RelationNeedsWAL(indexRelation))
+    {
+        XLogRecPtr recptr;
+
+        recptr = log_newpage_buffer(meta_buffer, false);
+        PageSetLSN(meta_page_raw, recptr);
+    }
+    UnlockReleaseBuffer(meta_buffer);
+}
+
+static void
+ii42_am_publish_tail_generation(
     Relation indexRelation,
     Oid source_type,
     const ItemPointerData *doc_tids,
@@ -8824,7 +9433,7 @@ ii42_am_publish_append_only_generation(
         : (uint32) rebuild_count;
 
     /*
-     * Caller holds ShareUpdateExclusiveLock. Keep publish itself to append-only
+     * Caller holds ShareUpdateExclusiveLock. Keep fallback publish to append
      * page writes plus a small metapage switch; do not take AccessExclusiveLock
      * or truncate the relation on the online path.
      */
@@ -8869,11 +9478,12 @@ ii42_am_publish_append_only_generation(
     meta->pending_write_tuples = pending_writes;
     meta->pending_delete_tuples = pending_deletes;
     meta->rebuild_count = rebuild_count;
-    meta->storage_version = II42_AM_STORAGE_APPEND_ONLY;
+    meta->storage_version = II42_AM_STORAGE_SEGMENTED;
     meta->active_generation = generation;
     meta->active_start_blkno = start_blkno;
     meta->active_data_pages = data_pages;
     meta->delta_start_blkno = delta_start_blkno;
+    meta->delta_data_pages = 0;
 
     MarkBufferDirty(meta_buffer);
     if (RelationNeedsWAL(indexRelation))
@@ -8887,7 +9497,7 @@ ii42_am_publish_append_only_generation(
 }
 
 static void
-ii42_am_publish_append_only_generation_from_index(
+ii42_am_publish_tail_generation_from_index(
     Relation indexRelation,
     Oid source_type,
     const ItemPointerData *doc_tids,
@@ -8916,7 +9526,12 @@ ii42_am_publish_append_only_generation_from_index(
         ? UINT32_MAX
         : (uint32) rebuild_count;
 
-    ii42_am_generation_stream_init(&writer, indexRelation, generation);
+    ii42_am_generation_stream_init(
+        &writer,
+        indexRelation,
+        generation,
+        RelationGetNumberOfBlocks(indexRelation)
+    );
     if (tid_bytes_len > 0)
     {
         status = ii42_am_generation_stream_write(
@@ -8972,11 +9587,12 @@ ii42_am_publish_append_only_generation_from_index(
     meta->pending_write_tuples = pending_writes;
     meta->pending_delete_tuples = pending_deletes;
     meta->rebuild_count = rebuild_count;
-    meta->storage_version = II42_AM_STORAGE_APPEND_ONLY;
+    meta->storage_version = II42_AM_STORAGE_SEGMENTED;
     meta->active_generation = generation;
     meta->active_start_blkno = writer.start_blkno;
     meta->active_data_pages = writer.data_pages;
     meta->delta_start_blkno = delta_start_blkno;
+    meta->delta_data_pages = 0;
 
     MarkBufferDirty(meta_buffer);
     if (RelationNeedsWAL(indexRelation))
@@ -9104,7 +9720,8 @@ ii42_am_meta_equal_for_online_swap(
         start->active_generation == current->active_generation &&
         start->active_start_blkno == current->active_start_blkno &&
         start->active_data_pages == current->active_data_pages &&
-        start->delta_start_blkno == current->delta_start_blkno;
+        start->delta_start_blkno == current->delta_start_blkno &&
+        start->delta_data_pages == current->delta_data_pages;
 }
 
 static bool
@@ -9114,15 +9731,15 @@ ii42_am_meta_has_compatible_delta_tail(
 )
 {
     /*
-     * Concurrent tail carry is only valid for append-only generations. Any
+     * Concurrent tail carry is only valid for segmented generations. Any
      * unsupported on-disk layout must be rebuilt from the heap and published as
-     * a clean append-only generation instead of trying to inspect old pages.
+     * a clean segmented generation instead of trying to inspect old pages.
      */
     return start->magic == current->magic &&
         start->version == current->version &&
         start->page_kind == current->page_kind &&
-        ii42_am_meta_uses_append_only(start) &&
-        ii42_am_meta_uses_append_only(current) &&
+        ii42_am_meta_uses_segmented_storage(start) &&
+        ii42_am_meta_uses_segmented_storage(current) &&
         start->flags == current->flags &&
         start->cache_epoch == current->cache_epoch &&
         start->source_type == current->source_type &&
@@ -9135,6 +9752,7 @@ ii42_am_meta_has_compatible_delta_tail(
         start->active_start_blkno == current->active_start_blkno &&
         start->active_data_pages == current->active_data_pages &&
         start->delta_start_blkno == current->delta_start_blkno &&
+        current->delta_data_pages >= start->delta_data_pages &&
         current->delta_record_count >= start->delta_record_count &&
         current->delta_bytes_len >= start->delta_bytes_len &&
         current->pending_write_tuples >= start->pending_write_tuples &&
@@ -9269,13 +9887,13 @@ ii42_am_read_active_generation_bytes(
     {
         return;
     }
-    if (!ii42_am_meta_uses_append_only(meta))
+    if (!ii42_am_meta_uses_segmented_storage(meta))
     {
         ereport(
             ERROR,
             (
                 errmsg("unsupported ii42 index storage layout"),
-                errhint("Rebuild the index to use append-only generations.")
+                errhint("Rebuild the index to use segmented generations.")
             )
         );
     }
@@ -9449,7 +10067,9 @@ ii42_am_collect_delta_tail(
     nblocks = ii42_am_relation_nblocks(indexRelation);
     PG_TRY();
     {
-        for (blkno = delta_start_blkno; blkno < nblocks; blkno++)
+        for (blkno = delta_start_blkno;
+             blkno < ii42_am_delta_end_blkno(current_meta, nblocks);
+             blkno++)
         {
             Buffer buffer;
             Page page;
@@ -9707,6 +10327,371 @@ ii42_am_append_delta_tail(
     }
 }
 
+static uint32
+ii42_am_write_delta_tail_pages_at(
+    Relation indexRelation,
+    const ii42_am_delta_tail *tail,
+    BlockNumber target_start_blkno
+)
+{
+    const Size header_size = ii42_am_delta_page_header_size();
+    const Size record_header_size = ii42_am_delta_record_header_size();
+    const Size max_payload = ii42_am_delta_page_max_payload();
+    char page_contents[BLCKSZ - SizeOfPageHeaderData];
+    ii42_am_data_page page_header;
+    Size page_used = 0;
+    uint32 pages = 0;
+    size_t i;
+
+    if (tail == NULL || tail->len == 0)
+    {
+        return 0;
+    }
+
+    memset(page_contents, 0, sizeof(page_contents));
+    memset(&page_header, 0, sizeof(page_header));
+    page_header.magic = II42_AM_MAGIC;
+    page_header.version = II42_AM_VERSION;
+    page_header.page_kind = II42_AM_PAGE_DELTA;
+
+    for (i = 0; i < tail->len; i++)
+    {
+        ii42_am_delta_tail_record *tail_record = &tail->records[i];
+        Size record_bytes =
+            ii42_am_delta_record_bytes(tail_record->value_bytes_len);
+        ii42_am_delta_record_header record_header;
+        Size offset;
+
+        if (record_bytes > max_payload)
+        {
+            ereport(ERROR, (errmsg("ii42 delta tail record is too large")));
+        }
+        if (page_used > 0 && page_used + record_bytes > max_payload)
+        {
+            page_header.used_bytes = (uint32) page_used;
+            memcpy(page_contents, &page_header, sizeof(page_header));
+            ii42_am_write_page_at(
+                indexRelation,
+                target_start_blkno + (BlockNumber) pages,
+                page_contents,
+                header_size + page_used
+            );
+            pages++;
+            page_used = 0;
+            memset(page_contents, 0, sizeof(page_contents));
+            page_header.used_bytes = 0;
+            memcpy(page_contents, &page_header, sizeof(page_header));
+        }
+
+        offset = header_size + page_used;
+        record_header.heap_tid = tail_record->heap_tid;
+        record_header.value_bytes_len = tail_record->value_bytes_len;
+        memcpy(page_contents + offset, &record_header, sizeof(record_header));
+        if (record_header_size > sizeof(record_header))
+        {
+            memset(
+                page_contents + offset + sizeof(record_header),
+                0,
+                record_header_size - sizeof(record_header)
+            );
+        }
+        memcpy(
+            page_contents + offset + record_header_size,
+            tail_record->value_bytes,
+            tail_record->value_bytes_len
+        );
+        if (MAXALIGN(tail_record->value_bytes_len) >
+            tail_record->value_bytes_len)
+        {
+            memset(
+                page_contents + offset + record_header_size +
+                    tail_record->value_bytes_len,
+                0,
+                MAXALIGN(tail_record->value_bytes_len) -
+                    tail_record->value_bytes_len
+            );
+        }
+        page_used += record_bytes;
+    }
+
+    if (page_used > 0)
+    {
+        page_header.used_bytes = (uint32) page_used;
+        memcpy(page_contents, &page_header, sizeof(page_header));
+        ii42_am_write_page_at(
+            indexRelation,
+            target_start_blkno + (BlockNumber) pages,
+            page_contents,
+            header_size + page_used
+        );
+        pages++;
+    }
+    return pages;
+}
+
+static bool
+ii42_am_try_truncate_retired_tail(
+    Relation indexRelation,
+    ii42_am_meta_page *meta_inout
+)
+{
+    BlockNumber nblocks;
+    BlockNumber active_end;
+    BlockNumber delta_end;
+    BlockNumber keep_blocks;
+    bool move_empty_delta_start = false;
+
+    if (meta_inout == NULL || meta_inout->active_start_blkno != 1)
+    {
+        return false;
+    }
+
+    nblocks = ii42_am_relation_nblocks(indexRelation);
+    active_end = meta_inout->active_start_blkno +
+        (BlockNumber) meta_inout->active_data_pages;
+    if (meta_inout->delta_data_pages == 0)
+    {
+        /*
+         * Empty delta segments own no pages. If publish had to place
+         * delta_start past the retired tail to protect pre-publish readers,
+         * an AccessExclusive fence lets us move that marker back to active_end
+         * and reclaim the old active tail in one WAL-safe step.
+         */
+        delta_end = active_end;
+        move_empty_delta_start = meta_inout->delta_start_blkno != active_end;
+    }
+    else
+    {
+        delta_end = ii42_am_delta_end_blkno(meta_inout, nblocks);
+    }
+    keep_blocks = Max(active_end, delta_end);
+    keep_blocks = Max(keep_blocks, (BlockNumber) 1);
+    if (keep_blocks >= nblocks && !move_empty_delta_start)
+    {
+        return false;
+    }
+
+    /*
+     * Truncation is opportunistic. It must never wait behind foreground scans;
+     * a later maintenance cycle can reclaim the retired tail when the lock is
+     * cheap. The maintenance lock held by the caller keeps delta writers from
+     * appending beyond keep_blocks while this check runs.
+     */
+    if (!ConditionalLockRelation(indexRelation, AccessExclusiveLock))
+    {
+        return false;
+    }
+    if (move_empty_delta_start)
+    {
+        Buffer meta_buffer;
+        Page meta_page_raw;
+        ii42_am_meta_page *meta;
+
+        meta_buffer = ReadBufferExtended(
+            indexRelation,
+            MAIN_FORKNUM,
+            0,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+        meta_page_raw = BufferGetPage(meta_buffer);
+        meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
+        if (meta->magic != II42_AM_MAGIC ||
+            meta->version != II42_AM_VERSION ||
+            meta->page_kind != II42_AM_PAGE_META ||
+            meta->cache_epoch != meta_inout->cache_epoch ||
+            meta->storage_version != meta_inout->storage_version ||
+            meta->active_generation != meta_inout->active_generation ||
+            meta->active_start_blkno != meta_inout->active_start_blkno ||
+            meta->active_data_pages != meta_inout->active_data_pages ||
+            meta->delta_start_blkno != meta_inout->delta_start_blkno ||
+            meta->delta_data_pages != 0)
+        {
+            UnlockReleaseBuffer(meta_buffer);
+            UnlockRelation(indexRelation, AccessExclusiveLock);
+            return false;
+        }
+        meta->delta_start_blkno = active_end;
+        *meta_inout = *meta;
+        MarkBufferDirty(meta_buffer);
+        if (RelationNeedsWAL(indexRelation))
+        {
+            XLogRecPtr recptr;
+
+            recptr = log_newpage_buffer(meta_buffer, false);
+            PageSetLSN(meta_page_raw, recptr);
+        }
+        UnlockReleaseBuffer(meta_buffer);
+    }
+    if (keep_blocks < nblocks)
+    {
+        RelationTruncate(indexRelation, keep_blocks);
+    }
+    UnlockRelation(indexRelation, AccessExclusiveLock);
+    return true;
+}
+
+static bool
+ii42_am_try_front_retired_segment(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    uint32 required_pages,
+    BlockNumber *target_start_out
+)
+{
+    BlockNumber reusable_pages;
+
+    if (meta == NULL || target_start_out == NULL || required_pages == 0)
+    {
+        return false;
+    }
+    if (meta->active_start_blkno <= 1)
+    {
+        return false;
+    }
+    reusable_pages = meta->active_start_blkno - 1;
+    if (reusable_pages < (BlockNumber) required_pages)
+    {
+        return false;
+    }
+
+    /*
+     * Retired relation pages may still be visible to a scan that began before
+     * the last publish. A non-blocking AccessExclusive fence proves no such
+     * reader is active before we reuse the page range. If the fence is busy,
+     * maintenance falls back to tail staging and tries again later.
+     */
+    if (!ConditionalLockRelation(indexRelation, AccessExclusiveLock))
+    {
+        return false;
+    }
+    UnlockRelation(indexRelation, AccessExclusiveLock);
+    *target_start_out = 1;
+    return true;
+}
+
+static void
+ii42_am_stage_generation_from_bytes(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    const ItemPointerData *doc_tids,
+    size_t num_docs,
+    const uint8_t *index_bytes,
+    size_t index_bytes_len,
+    ii42_am_staged_generation *staged_out
+)
+{
+    size_t tid_bytes_len = sizeof(*doc_tids) * num_docs;
+    uint32 required_pages;
+    BlockNumber target_start;
+
+    memset(staged_out, 0, sizeof(*staged_out));
+    required_pages = ii42_am_generation_data_pages_required(
+        tid_bytes_len,
+        index_bytes_len
+    );
+    staged_out->rebuild_count = ii42_am_next_rebuild_count(indexRelation);
+    staged_out->generation = staged_out->rebuild_count > UINT32_MAX
+        ? UINT32_MAX
+        : (uint32) staged_out->rebuild_count;
+    staged_out->cache_epoch = ii42_am_next_cache_epoch(indexRelation);
+    if (!ii42_am_try_front_retired_segment(
+            indexRelation,
+            meta,
+            required_pages,
+            &target_start))
+    {
+        return;
+    }
+    staged_out->reused_retired_segment = true;
+
+    ii42_am_write_generation_pages_at(
+        indexRelation,
+        doc_tids,
+        num_docs,
+        index_bytes,
+        index_bytes_len,
+        staged_out->generation,
+        target_start,
+        &staged_out->start_blkno,
+        &staged_out->data_pages
+    );
+    staged_out->valid = true;
+}
+
+static void
+ii42_am_stage_generation_from_index(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    const ItemPointerData *doc_tids,
+    size_t num_docs,
+    const ii42_index *index,
+    size_t *index_bytes_len,
+    ii42_am_staged_generation *staged_out
+)
+{
+    size_t tid_bytes_len = sizeof(*doc_tids) * num_docs;
+    uint32 required_pages;
+    BlockNumber target_start;
+    ii42_am_generation_stream_writer writer;
+    ii42_status status;
+
+    memset(staged_out, 0, sizeof(*staged_out));
+    required_pages = ii42_am_generation_data_pages_required(
+        tid_bytes_len,
+        *index_bytes_len
+    );
+    staged_out->rebuild_count = ii42_am_next_rebuild_count(indexRelation);
+    staged_out->generation = staged_out->rebuild_count > UINT32_MAX
+        ? UINT32_MAX
+        : (uint32) staged_out->rebuild_count;
+    staged_out->cache_epoch = ii42_am_next_cache_epoch(indexRelation);
+    if (!ii42_am_try_front_retired_segment(
+            indexRelation,
+            meta,
+            required_pages,
+            &target_start))
+    {
+        return;
+    }
+    staged_out->reused_retired_segment = true;
+
+    ii42_am_generation_stream_init(
+        &writer,
+        indexRelation,
+        staged_out->generation,
+        target_start
+    );
+    if (tid_bytes_len > 0)
+    {
+        status = ii42_am_generation_stream_write(
+            &writer,
+            (const uint8_t *) doc_tids,
+            tid_bytes_len
+        );
+        if (status != II42_OK)
+        {
+            ereport(ERROR, (errmsg("failed to stream bm25 tids")));
+        }
+    }
+    status = ii42_serialize_index_stream(
+        index,
+        ii42_am_generation_stream_write,
+        &writer,
+        index_bytes_len
+    );
+    if (status != II42_OK)
+    {
+        ereport(ERROR, (errmsg("failed to stream bm25 index: %s",
+                               ii42_strerror(status))));
+    }
+    ii42_am_generation_stream_flush(&writer);
+    staged_out->start_blkno = writer.start_blkno;
+    staged_out->data_pages = writer.data_pages;
+    staged_out->valid = true;
+}
+
 static text *
 ii42_am_online_maintain_relation(
     Relation indexRelation,
@@ -9718,6 +10703,7 @@ ii42_am_online_maintain_relation(
     ii42_am_payload_health_state start_health;
     ii42_am_replacement replacement;
     ii42_am_delta_tail tail;
+    ii42_am_staged_generation staged;
     Relation heapRelation = NULL;
     Oid heap_oid;
     bool pushed_snapshot = false;
@@ -9728,6 +10714,7 @@ ii42_am_online_maintain_relation(
     bool tail_carried = false;
     bool publish_tail_as_stale = false;
     bool shared_preload_published = false;
+    bool retired_tail_truncated = false;
     uint32 tail_pending_writes = 0;
     uint32 tail_pending_deletes = 0;
     ii42_am_rebuild_builder builder =
@@ -9737,6 +10724,7 @@ ii42_am_online_maintain_relation(
 
     memset(&replacement, 0, sizeof(replacement));
     memset(&tail, 0, sizeof(tail));
+    memset(&staged, 0, sizeof(staged));
     /*
      * Writers mark transactions that may have uncommitted delta records with a
      * RowExclusive relation lock. Take a short ShareLock before reading
@@ -9852,6 +10840,38 @@ ii42_am_online_maintain_relation(
     table_close(heapRelation, AccessShareLock);
     heapRelation = NULL;
 
+    /*
+     * The caller holds the per-index advisory maintenance lock across this
+     * whole function. That lock serializes maintenance writers before front
+     * segment staging can reuse retired pages, while still letting ordinary
+     * RowExclusive delta writers move until the publish/tail-carry section
+     * takes ShareUpdateExclusiveLock below.
+     */
+    if (replacement.index_valid)
+    {
+        ii42_am_stage_generation_from_index(
+            indexRelation,
+            &start_meta,
+            replacement.doc_tids,
+            replacement.num_docs,
+            &replacement.index,
+            &replacement.index_bytes_len,
+            &staged
+        );
+    }
+    else
+    {
+        ii42_am_stage_generation_from_bytes(
+            indexRelation,
+            &start_meta,
+            replacement.doc_tids,
+            replacement.num_docs,
+            replacement.index_bytes,
+            replacement.index_bytes_len,
+            &staged
+        );
+    }
+
     if (!ConditionalLockRelation(indexRelation, ShareUpdateExclusiveLock))
     {
         ii42_am_replacement_free(&replacement);
@@ -9867,7 +10887,7 @@ ii42_am_online_maintain_relation(
         /*
          * Relation ShareUpdateExclusiveLock does not block concurrent writers.
          * Delta writers serialize through this advisory maintenance lock, so
-         * the append-only generation publish and tail carry-forward must use
+         * generation publish and tail carry-forward must use
          * the same lock to avoid appending deltas against an obsolete metapage.
          */
         ii42_am_lock_maintenance(indexRelation);
@@ -9948,6 +10968,7 @@ ii42_am_online_maintain_relation(
             uint16 publish_flags = 0;
             uint32 pending_writes = 0;
             uint32 pending_deletes = 0;
+            bool used_staged_generation = false;
 
             if (!meta_unchanged && !tail_carried)
             {
@@ -9958,10 +10979,81 @@ ii42_am_online_maintain_relation(
                 pending_writes = tail_pending_writes;
                 pending_deletes = tail_pending_deletes;
             }
-            cache_epoch = ii42_am_next_cache_epoch(indexRelation);
-            if (replacement.index_valid)
+            if (staged.valid)
             {
-                ii42_am_publish_append_only_generation_from_index(
+                uint32 delta_pages = 0;
+                uint32 delta_records = 0;
+                uint64 delta_bytes = 0;
+                BlockNumber front_delta_start =
+                    staged.start_blkno + (BlockNumber) staged.data_pages;
+                BlockNumber delta_start_blkno = front_delta_start;
+                bool front_delta_safe =
+                    front_delta_start < current_meta.active_start_blkno;
+
+                if (tail_carried && tail.len > 0)
+                {
+                    uint32 tail_pages =
+                        ii42_am_delta_tail_pages_required(&tail);
+                    BlockNumber tail_end = front_delta_start +
+                        (BlockNumber) tail_pages;
+
+                    front_delta_safe =
+                        tail_end <= current_meta.active_start_blkno;
+                    if (front_delta_safe)
+                    {
+                        delta_pages = ii42_am_write_delta_tail_pages_at(
+                            indexRelation,
+                            &tail,
+                            front_delta_start
+                        );
+                        delta_start_blkno = front_delta_start;
+                    }
+                    else
+                    {
+                        delta_start_blkno =
+                            RelationGetNumberOfBlocks(indexRelation);
+                        delta_pages = ii42_am_write_delta_tail_pages_at(
+                            indexRelation,
+                            &tail,
+                            delta_start_blkno
+                        );
+                    }
+                    delta_records = (uint32) tail.len;
+                    delta_bytes = ii42_am_delta_tail_value_bytes(&tail);
+                }
+                else if (!front_delta_safe)
+                {
+                    delta_start_blkno = RelationGetNumberOfBlocks(indexRelation);
+                }
+                if (tail_carried)
+                {
+                    pending_writes = tail.pending_writes;
+                    pending_deletes = tail.pending_deletes;
+                }
+                ii42_am_publish_segmented_meta(
+                    indexRelation,
+                    replacement.source_type,
+                    replacement.num_docs,
+                    replacement.index_bytes_len,
+                    staged.cache_epoch,
+                    publish_flags,
+                    delta_records,
+                    delta_bytes,
+                    pending_writes,
+                    pending_deletes,
+                    staged.rebuild_count,
+                    staged.generation,
+                    staged.start_blkno,
+                    staged.data_pages,
+                    delta_start_blkno,
+                    delta_pages
+                );
+                used_staged_generation = true;
+            }
+            cache_epoch = ii42_am_next_cache_epoch(indexRelation);
+            if (!used_staged_generation && replacement.index_valid)
+            {
+                ii42_am_publish_tail_generation_from_index(
                     indexRelation,
                     replacement.source_type,
                     replacement.doc_tids,
@@ -9974,9 +11066,9 @@ ii42_am_online_maintain_relation(
                     pending_deletes
                 );
             }
-            else
+            else if (!used_staged_generation)
             {
-                ii42_am_publish_append_only_generation(
+                ii42_am_publish_tail_generation(
                     indexRelation,
                     replacement.source_type,
                     replacement.doc_tids,
@@ -9990,13 +11082,18 @@ ii42_am_online_maintain_relation(
                 );
             }
             ii42_am_unschedule_refresh(RelationGetRelid(indexRelation));
-            if (tail_carried)
+            if (tail_carried && !used_staged_generation)
             {
                 ii42_am_append_delta_tail(indexRelation, &tail);
             }
             ii42_am_read_meta(indexRelation, &current_meta);
             pending_writes = current_meta.pending_write_tuples;
             pending_deletes = current_meta.pending_delete_tuples;
+            retired_tail_truncated =
+                ii42_am_try_truncate_retired_tail(
+                    indexRelation,
+                    &current_meta
+                );
             ii42_am_unlock_maintenance(indexRelation);
             maintenance_locked = false;
             ii42_am_shared_preload_retire_obsolete(
@@ -10025,6 +11122,7 @@ ii42_am_online_maintain_relation(
                 "reason=rebuilt, mode=online, builder=%s, docs=%zu, "
                 "stale=%s, pending_writes=%u, pending_deletes=%u, "
                 "tail_carried=%s, tail_records=%zu, "
+                "segment_reused=%s, retired_tail_truncated=%s, "
                 "shared_preload_published=%s)",
                 builder == II42_AM_REBUILD_BUILDER_COMPACT
                     ? "compact"
@@ -10039,6 +11137,8 @@ ii42_am_online_maintain_relation(
                 pending_deletes,
                 tail_carried ? "true" : "false",
                 tail.len,
+                used_staged_generation ? "true" : "false",
+                retired_tail_truncated ? "true" : "false",
                 shared_preload_published ? "true" : "false"
             ));
         }
@@ -10319,13 +11419,13 @@ ii42_am_load_delta_state(
     {
         ii42_am_read_meta(indexRelation, &meta);
     }
-    if (!ii42_am_meta_uses_append_only(&meta))
+    if (!ii42_am_meta_uses_segmented_storage(&meta))
     {
         ereport(
             ERROR,
             (
                 errmsg("unsupported ii42 index storage layout"),
-                errhint("Rebuild the index to use append-only generations.")
+                errhint("Rebuild the index to use segmented generations.")
             )
         );
     }
@@ -10368,7 +11468,9 @@ ii42_am_load_delta_state(
             )
         );
     }
-    for (blkno = delta_start_blkno; blkno < nblocks; blkno++)
+    for (blkno = delta_start_blkno;
+         blkno < ii42_am_delta_end_blkno(&meta, nblocks);
+         blkno++)
     {
         Buffer buffer;
         Page page;
@@ -10672,7 +11774,7 @@ ii42_am_can_use_delta_overlay(const ii42_am_meta_page *meta)
     pending_total = (uint64) meta->pending_write_tuples +
         (uint64) meta->pending_delete_tuples;
     return pending_total > 0 &&
-        ii42_am_meta_uses_append_only(meta) &&
+        ii42_am_meta_uses_segmented_storage(meta) &&
         meta->delta_record_count > 0 &&
         (uint64) meta->delta_record_count <= pending_total &&
         (meta->flags & II42_AM_FLAG_STALE) == 0;
@@ -11317,13 +12419,38 @@ ii42_am_xact_callback(XactEvent event, void *arg)
 }
 
 static bool
-ii42_am_meta_uses_append_only(
+ii42_am_meta_uses_segmented_storage(
     const ii42_am_meta_page *meta
 )
 {
     return meta != NULL &&
-        meta->storage_version == II42_AM_STORAGE_APPEND_ONLY &&
+        meta->storage_version == II42_AM_STORAGE_SEGMENTED &&
         meta->active_start_blkno > 0;
+}
+
+static BlockNumber
+ii42_am_delta_end_blkno(
+    const ii42_am_meta_page *meta,
+    BlockNumber nblocks
+)
+{
+    uint64 end_blkno;
+
+    if (meta == NULL)
+    {
+        return nblocks;
+    }
+    if (meta->storage_version != II42_AM_STORAGE_SEGMENTED)
+    {
+        return nblocks;
+    }
+    end_blkno = (uint64) meta->delta_start_blkno +
+        (uint64) meta->delta_data_pages;
+    if (end_blkno > (uint64) nblocks)
+    {
+        return nblocks;
+    }
+    return (BlockNumber) end_blkno;
 }
 
 static void
@@ -11338,7 +12465,7 @@ ii42_am_normalize_meta_storage(
     {
         return;
     }
-    if (meta->storage_version != II42_AM_STORAGE_APPEND_ONLY)
+    if (meta->storage_version != II42_AM_STORAGE_SEGMENTED)
     {
         meta->flags |= II42_AM_FLAG_REBUILD_REQUIRED;
         return;
@@ -11348,7 +12475,10 @@ ii42_am_normalize_meta_storage(
     if (meta->active_start_blkno == 0 ||
         end_blkno > (uint64) nblocks ||
         meta->delta_start_blkno == 0 ||
-        meta->delta_start_blkno > nblocks)
+        (uint64) meta->delta_start_blkno < end_blkno ||
+        meta->delta_start_blkno > nblocks ||
+        (uint64) meta->delta_start_blkno +
+            (uint64) meta->delta_data_pages > (uint64) nblocks)
     {
         meta->flags |= II42_AM_FLAG_CORRUPT |
             II42_AM_FLAG_REBUILD_REQUIRED;
@@ -11456,7 +12586,7 @@ ii42_am_prewarm_delta_pages(
     {
         return;
     }
-    if (!ii42_am_meta_uses_append_only(meta))
+    if (!ii42_am_meta_uses_segmented_storage(meta))
     {
         return;
     }
@@ -11478,7 +12608,9 @@ ii42_am_prewarm_delta_pages(
      * background so the first foreground query after restart or ingest does not
      * pay random DataFileRead latency.
      */
-    for (blkno = meta->delta_start_blkno; blkno < nblocks; blkno++)
+    for (blkno = meta->delta_start_blkno;
+         blkno < ii42_am_delta_end_blkno(meta, nblocks);
+         blkno++)
     {
         Buffer buffer;
 
@@ -11504,7 +12636,6 @@ ii42_am_payload_health(
     uint64 expected_bytes;
     uint64 capacity_bytes = 0;
     BlockNumber nblocks;
-    Size header_size;
     Size max_payload;
 
     memset(health_out, 0, sizeof(*health_out));
@@ -11533,7 +12664,7 @@ ii42_am_payload_health(
     health_out->expected_bytes = expected_bytes;
     nblocks = ii42_am_relation_nblocks(indexRelation);
 
-    if (!ii42_am_meta_uses_append_only(meta))
+    if (!ii42_am_meta_uses_segmented_storage(meta))
     {
         health_out->corrupt = true;
         health_out->rebuild_required = true;
@@ -11546,10 +12677,12 @@ ii42_am_payload_health(
         uint64 end_blkno = (uint64) meta->active_start_blkno +
             (uint64) meta->active_data_pages;
 
-        header_size = MAXALIGN(sizeof(ii42_am_generation_data_page));
-        max_payload = BLCKSZ - SizeOfPageHeaderData - header_size;
+        max_payload = ii42_am_generation_page_max_payload();
         if (end_blkno > (uint64) nblocks ||
-            meta->delta_start_blkno > nblocks)
+            (uint64) meta->delta_start_blkno < end_blkno ||
+            meta->delta_start_blkno > nblocks ||
+            (uint64) meta->delta_start_blkno +
+                (uint64) meta->delta_data_pages > (uint64) nblocks)
         {
             health_out->corrupt = true;
             health_out->rebuild_required = true;
@@ -11782,7 +12915,7 @@ ii42_am_choose_explicit_build_builder(
 
     /*
      * REINDEX may still expose the old metapage at build entry. Prefer that
-     * exact active-payload estimate because it captures append-only bloat:
+     * exact active-payload estimate because it ignores retired-page bloat:
      * a physically huge relation can still have a much smaller live
      * generation, and choosing spill from live bytes avoids a standard
      * rebuild that would spike memory.
@@ -11907,7 +13040,7 @@ ii42_am_load_payload(
         );
     }
 
-    if (!ii42_am_meta_uses_append_only(&payload_out->meta))
+    if (!ii42_am_meta_uses_segmented_storage(&payload_out->meta))
     {
         ereport(
             ERROR,
@@ -11917,7 +13050,7 @@ ii42_am_load_payload(
                     "storage_version=%u",
                     payload_out->meta.storage_version
                 ),
-                errhint("Rebuild the index to use append-only generations.")
+                errhint("Rebuild the index to use segmented generations.")
             )
         );
     }
@@ -12072,6 +13205,7 @@ ii42_am_set_meta_flags(
         meta->page_kind != II42_AM_PAGE_META)
     {
         UnlockReleaseBuffer(buffer);
+        ii42_am_unlock_maintenance(indexRelation);
         ereport(ERROR, (errmsg("invalid ii42 index metapage")));
     }
 
@@ -12116,6 +13250,7 @@ ii42_am_note_maintenance_activity(
         meta->page_kind != II42_AM_PAGE_META)
     {
         UnlockReleaseBuffer(buffer);
+        ii42_am_unlock_maintenance(indexRelation);
         ereport(ERROR, (errmsg("invalid ii42 index metapage")));
     }
 
@@ -12232,7 +13367,8 @@ ii42_am_get_cached_index(
     if (health.corrupt)
     {
         entry = ii42_am_cache_find_resident_entry(
-            RelationGetRelid(indexRelation),
+            indexRelation,
+            &meta,
             expected_source_type
         );
         if (entry != NULL)
@@ -12387,7 +13523,7 @@ ii42_am_get_cached_index(
                 /* attached below */
             }
             else if (shared_preload_available &&
-                     ii42_am_wait_for_auto_preload(
+                     ii42_am_wait_for_shared_preload(
                          entry,
                          indexRelation,
                          &meta))
@@ -24329,6 +25465,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "active_start_blkno=%u, "
         "active_data_pages=%u, "
         "delta_start_blkno=%u, "
+        "delta_data_pages=%u, "
         "relation_blocks=%u, "
         "payload_health=%s, "
         "payload_health_reason=%s, "
@@ -24375,6 +25512,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         meta.active_start_blkno,
         meta.active_data_pages,
         meta.delta_start_blkno,
+        meta.delta_data_pages,
         ii42_am_relation_nblocks(indexRelation),
         health.status,
         health.reason,
@@ -24859,8 +25997,9 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
     /*
      * Online maintenance releases heavyweight relation locks while building
      * the replacement index so normal queries and RowExclusive writes keep
-     * moving. This per-index advisory lock only deduplicates ii42
-     * maintenance workers, preventing parallel rebuilds of the same index.
+     * moving. This per-index advisory lock deduplicates ii42 maintenance
+     * workers before they can build, stage retired front pages, or publish a
+     * replacement generation for the same index.
      */
     if (!ii42_am_try_maintenance_lock(index_oid))
     {

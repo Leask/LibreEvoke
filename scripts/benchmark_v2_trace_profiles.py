@@ -323,7 +323,7 @@ def run_profile_once(
     with psycopg.connect('dbname=postgres', autocommit=True) as conn:
         with conn.cursor() as cur:
             cur.execute(f'DROP DATABASE IF EXISTS {cfg.db_name}')
-            cur.execute(f'CREATE DATABASE {cfg.db_name}')
+            cur.execute(f'CREATE DATABASE {cfg.db_name} TEMPLATE template0')
 
     output: dict[str, object] = {
         'config': asdict(cfg),

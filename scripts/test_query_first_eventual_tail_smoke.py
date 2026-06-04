@@ -121,7 +121,7 @@ def setup_schema(args: argparse.Namespace) -> None:
             ON {SCHEMA}.docs USING ii42 (tokens)
             WITH (
                 consistency = 'eventual',
-                auto_rebuild_threshold = 1000000
+                auto_rebuild_threshold = 1
             );
 
         INSERT INTO {SCHEMA}.docs (id, tokens) VALUES

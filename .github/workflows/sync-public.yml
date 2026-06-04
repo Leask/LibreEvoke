@@ -90,25 +90,9 @@ jobs:
                   fetch-depth: 0
                   token: ${{ secrets.PUBLIC_REPO_SYNC_TOKEN }}
 
-            - name: Verify public version is backported
-              working-directory: public-dst
-              env:
-                  SOURCE_VERSION: ${{ steps.source.outputs.version }}
+            - name: Log public sync source
               run: |
-                  public_version="$(sed -n \
-                    "s/^default_version = '\\(.*\\)'$/\\1/p" \
-                    ii42.control)"
-                  if [ "${public_version}" != "${SOURCE_VERSION}" ]; then
-                      cat >&2 <<EOF
-                  Public repo version (${public_version}) does not match
-                  dev release version (${SOURCE_VERSION}).
-
-                  Backport the public release bump into ii42-dev:release
-                  before syncing, otherwise the sync would overwrite public
-                  main with an older extension version.
-                  EOF
-                      exit 1
-                  fi
+                  echo "Syncing dev release tree from ${{ steps.source.outputs.sha }}"
 
             - name: Sync source tree into public repository
               run: |

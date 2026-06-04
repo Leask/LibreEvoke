@@ -401,16 +401,18 @@ semantics.
 
 For query-first eventual indexes, `ii42_index_try_maintain(...)` uses
 staged generation maintenance: it builds the replacement payload from a normal
-MVCC heap snapshot, appends the new generation to the index relation, and then
-publishes with a small metapage switch. A crash before publish keeps the old
-generation active; a crash after publish sees a complete new generation. If
-uncommitted writer deltas already exist, maintenance skips and retries later so
-the build snapshot cannot accidentally clear invisible delta records. If
-concurrent writes arrive during the build, online maintenance carries the
-append-only delta tail forward when it can map the records safely. The new base
-then remains non-stale and queries use the normal bounded overlay. If tail
-mapping is not safe, the published base is marked stale and a later full pass
-repairs it.
+MVCC heap snapshot, stages the new generation in PostgreSQL-managed relation
+pages, and then publishes with a small metapage switch. A crash before publish
+keeps the old generation active; a crash after publish sees a complete new
+generation. Maintenance first tries to reuse retired front pages behind a
+non-blocking `AccessExclusiveLock` fence; if readers are active, it appends the
+staged generation instead of waiting. If uncommitted writer deltas already
+exist, maintenance skips and retries later so the build snapshot cannot
+accidentally clear invisible delta records. If concurrent writes arrive during
+the build, online maintenance carries the segmented delta tail forward when it
+can map the records safely. The new base then remains non-stale and queries use
+the normal bounded overlay. If tail mapping is not safe, the published base is
+marked stale and a later full pass repairs it.
 
 ## Shared Generation Cache
 
