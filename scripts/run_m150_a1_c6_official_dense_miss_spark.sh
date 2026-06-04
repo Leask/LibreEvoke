@@ -73,6 +73,8 @@ STAGE_C_TRAIN_EXTRA_ARGS="${STAGE_C_TRAIN_EXTRA_ARGS:-\
 --selection-hit-weight 1.3 \
 --selection-mrr-weight 0.8 \
 --selection-scale-drift-weight 0.05}"
+STAGE_C_CLEARML_PROJECT="${STAGE_C_CLEARML_PROJECT:-ii42_sae/M150}"
+STAGE_C_CLEARML_TASK_NAME="${STAGE_C_CLEARML_TASK_NAME:-$STAGE_C_RUN}"
 
 ssh "$SPARK_HOST" bash -s <<REMOTE
 set -euo pipefail
@@ -120,6 +122,8 @@ tmux new-session -d -s "$SESSION" "docker run --rm \\
     -e STAGE_C_ROW_WEIGHT_SCORE_LOW='$STAGE_C_ROW_WEIGHT_SCORE_LOW' \\
     -e STAGE_C_ROW_WEIGHT_NOT_RETRIEVED='$STAGE_C_ROW_WEIGHT_NOT_RETRIEVED' \\
     -e STAGE_C_TRAIN_EXTRA_ARGS='$STAGE_C_TRAIN_EXTRA_ARGS' \\
+    -e STAGE_C_CLEARML_PROJECT='$STAGE_C_CLEARML_PROJECT' \\
+    -e STAGE_C_CLEARML_TASK_NAME='$STAGE_C_CLEARML_TASK_NAME' \\
     -v $CONTAINER_HOME:/container-home \\
     -v $REPO_DIR:/workspace \\
     -v $DIFFSAE_DIR:/diffsae-codex \\
@@ -225,8 +229,8 @@ python3 scripts/research_sae_m130_bm25sae_stage_b_train.py \\
     --batch-size \"\\\$STAGE_C_BATCH_SIZE\" \\
     --eval-every 250 \\
     --device cuda \\
-    --clearml-project ii42_sae/M150 \\
-    --clearml-task-name \"\\\$STAGE_C_RUN\" \\
+    --clearml-project \"\\\$STAGE_C_CLEARML_PROJECT\" \\
+    --clearml-task-name \"\\\$STAGE_C_CLEARML_TASK_NAME\" \\
     \\\$STAGE_C_TRAIN_EXTRA_ARGS
 
 read STAGE_C_SAE_WEIGHT STAGE_C_BM25_WEIGHT < <(
