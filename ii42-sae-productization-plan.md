@@ -1,6 +1,6 @@
 # II-42 SAE Productization Plan
 
-Date: 2026-06-03
+Date: 2026-06-04
 
 ## Purpose
 
@@ -33,11 +33,52 @@ Current default interpretation:
   baseline.
 - `M160A` is the active replacement candidate because it trains on a broader
   BEIR + Wikipedia + arXiv + PubMed PPLX surface.
-- `A150` is the current API-facing engineering layer. It already supports model
-  checkout metadata and index reloptions, but not runtime text-to-atoms execution
-  inside PostgreSQL.
+- `A150/A160/A170` is the current API-facing engineering layer. It supports
+  model checkout metadata, model-backed index reloptions, read-only generation
+  publishing from bytea/files/precomputed atom tables, deterministic query
+  parity, runtime manifest validation, and ONNX Runtime C API discovery. It
+  does not yet execute real text-to-atoms ONNX inference inside PostgreSQL.
 - Native read-only SAE/evidence-atom SQL functions exist as research/runtime
-  harnesses, but they are not yet wired into the main string-query product path.
+  harnesses. The model-backed product helpers can now route through them when
+  query atoms are supplied directly or by deterministic mock runtime fixtures.
+
+## Current Engineering Snapshot
+
+The model-independent read-only path is now usable for precomputed atom tables:
+
+```text
+model checkout + ii42 index reloptions
+    -> precomputed document atom table
+    -> atom-table validation status
+    -> EATMH generation build
+    -> model-backed generation publish
+    -> resident evidence-atom query
+    -> product atom/text wrapper parity
+```
+
+Implemented and verified:
+
+- model registry and manifest validation;
+- product-facing index reloptions with A150 compatibility aliases;
+- model/generation compatibility checks;
+- generation publish/delete from bytea, server-local file, and precomputed atom
+  table;
+- atom-table validation diagnostics before build/publish;
+- generation metadata snapshots that record builder and atom-table status;
+- non-throwing model index/runtime status helpers;
+- ONNX Runtime C API loader/version discovery without hard-linking;
+- deterministic mock `ii42_model_query_text(...)` path;
+- Python/C/PostgreSQL parity suite for direct bytea, resident by-id, product
+  atom wrapper, and mock text wrapper query paths.
+
+Not implemented yet:
+
+- real tokenizer/normalizer/model execution for `runtime = "onnxruntime"`;
+- document-side encoder execution during generation build;
+- streaming/resumable generation build for large corpora;
+- mutable model-backed maintenance;
+- public string-first query API freeze;
+- official model promotion and product benchmark gate.
 
 ## Non-Goals Before Product Freeze
 
@@ -92,20 +133,20 @@ The exact names can still change. The important shape is:
 | Track | Status | Next Decision |
 | --- | --- | --- |
 | Model quality gate | Open | Promote M160A/M160B only after official full-corpus matrix beats BM25+dense and cost is acceptable |
-| A150 model registry | Partial | Product-facing model/generation reloption aliases are being added while keeping A150 compatibility aliases |
+| A150 model registry | Usable | Keep compatibility aliases but document generic product names as canonical |
 | Model checkout contract | Partial | Required manifest fields, A170 runtime ABI whitelist, artifact path/checksum validation, and model/generation compatibility checks exist |
 | Built-in encoder runtime | Partial | ONNX Runtime is the selected first runtime; A170 manifest/status/query-text skeleton exists, runtime-enabled execution still needs wiring |
 | Document generation build | Partial | Low-level EATMH builder and precomputed-atom table builder exist; streaming encoder-backed document builder is still pending |
 | Query-time text-to-atoms | Partial | `ii42_model_query_text(...)` exists with deterministic mock fixtures and ONNX preflight errors; real ONNX execution is still pending |
 | Unified BM25+SAE scoring | Partial | Promote a fixed scoring contract from research harness to product SQL path |
-| Read-only generation storage | Partial | Product helpers publish/delete model-backed generations from `bytea` or server-local files while low-level `ii42_sae_generation_*` remains available |
+| Read-only generation storage | Usable | Product helpers publish/delete model-backed generations from `bytea`, server-local files, and precomputed atom tables |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
 | Cache and preload | Partial | Extend shared generation cache/preload policy to model and SAE generation payloads |
 | Maintenance model | Open | Define read-only generation publish first; add mutable/delta support only after read-only path is stable |
-| Regression tests | Partial | A150/A160 smoke covers registry, manifest failures, metadata round-trip, missing generation error, direct/resident/product/text parity, file publish, SQL generation build, and deterministic Python/C/PostgreSQL parity |
+| Regression tests | Usable | A150/A160 smoke and parity suite cover registry, manifest failures, metadata round-trip, table status, publish helpers, direct/resident/product/text parity, and installcheck |
 | Benchmark gate | Open | Produce official full-corpus quality, latency, postings, memory, and payload matrix |
 | Packaging | Open | Bundle model runtime dependencies and document server-local model installation |
-| Documentation | Open | Add user-facing model-backed index docs separate from research reports |
+| Documentation | Partial | Quickstart/runtime/testing docs exist; manifest, generation, query API, scoring, operations, and packaging docs remain |
 
 ## Milestone Plan
 
@@ -154,8 +195,6 @@ Current state:
 
 Remaining:
 
-- Continue using generic names in product docs while keeping `a150_*`
-  compatibility aliases in the extension.
 - Promote the current table-backed
   `ii42_evidence_atom_build_generation_from_table(...)` helper into a
   streaming encoder-backed document-generation builder.
@@ -175,6 +214,9 @@ Acceptance:
 - Fresh install can register a model checkout and attach it to an index.
 - Smoke test proves options round-trip through PostgreSQL.
 - No model execution is required yet.
+
+Current verdict: accepted for the read-only skeleton. Further work should build
+on the generic product names and keep A150 names as compatibility aliases.
 
 ### A160: Read-Only Model-Backed Query Skeleton
 
@@ -215,6 +257,9 @@ Acceptance:
 - A user can run one SQL call with query atoms and receive ranked rows.
 - Python/C/PostgreSQL parity passes for the same generation and query atoms.
 - The path works without pgvector or VectorChord.
+
+Current verdict: accepted for precomputed atom tables. The remaining A160/A190
+gap is streaming document encoding/build, not the resident query path.
 
 ### A170: Built-In Encoder Runtime
 
@@ -448,22 +493,58 @@ Current completed slice:
    direct C query, resident by-id query, product atom wrapper, and mock text
    wrapper over a deterministic table-built payload.
 
-Next:
+Next engineering work:
 
 1. Keep M160A/M160B training and official gate work separate from product code.
-2. Add a streaming generation builder that can encode indexed rows, not only
-   consume already-computed document atom arrays.
-3. Wire ONNX Runtime execution behind `ii42_model_query_text(...)`.
-4. Define the first model checkout package format for the current best M130 or
-   M160 candidate so engineering can test against a real artifact.
-5. Add runtime cache diagnostics for loaded model id, memory, and cache hits
-   after the ONNX loader is linked. Current builds already expose optional
-   ONNX C API discovery through `ii42_runtime_loader_status()`.
+2. Define the deployable model checkout format for ONNX inference:
+   - tokenizer/normalizer files;
+   - ONNX input/output tensor names;
+   - output atom id/weight encoding;
+   - runtime ABI version;
+   - scoring profile artifact.
+3. Wire ONNX Runtime execution behind `ii42_model_query_text(...)`:
+   - create/load session;
+   - tokenize query text;
+   - run model;
+   - convert output to query atoms/weights;
+   - route through `ii42_model_query_atoms(...)`;
+   - expose latency, atom count, and fanout diagnostics.
+4. Add runtime cache diagnostics for loaded model id, memory, cache hits, and
+   load failures. Current builds already expose ONNX C API discovery through
+   `ii42_runtime_loader_status()`.
+5. Add a streaming encoder-backed generation builder that can encode indexed
+   rows, not only consume already-computed document atom arrays:
+   - deterministic row ordering;
+   - resumable/chunked build;
+   - publish transaction with previous generation preserved on failure;
+   - optional status/progress table for long builds.
+6. Promote one scoring contract into the manifest and SQL diagnostics:
+   - BM25/SAE normalization;
+   - query-level scale;
+   - high-fanout atom policy;
+   - source contribution diagnostics.
+7. Package a real engineering model artifact once the training line nominates a
+   candidate. Until then, keep using mock runtime and precomputed atom tables
+   for PostgreSQL integration tests.
+8. Run the official product gate after model nomination:
+   - BM25, BM25+dense, BM25+SAE full-corpus quality matrix;
+   - latency/postings/candidate/memory matrix;
+   - hard-dataset collapse report;
+   - reproducible manifest/checkpoint/build artifact.
+
+Near-term recommended order:
+
+1. `A171` runtime ABI fixture: define one minimal ONNX checkout contract and a
+   deterministic fake/tokenizer fixture that mirrors the final file layout.
+2. `A172` ONNX query execution: run a tiny ONNX model from PostgreSQL and return
+   atoms, even before the final trained model exists.
+3. `A190a` generation build plan: design the streaming encoder-backed builder
+   around the same runtime abstraction used by query execution.
+4. `A180a` scoring manifest: freeze a first `bm25sae_v1` manifest shape and
+   diagnostics schema, then keep it model-swappable.
 
 ## Open Questions
 
-- Should public reloptions use generic names immediately, or should A150 names
-  stay as internal compatibility aliases?
 - Should the first generation live in an auxiliary table or be embedded into the
   index relation?
 - Is ONNX Runtime acceptable as a release dependency for the first product
@@ -471,3 +552,5 @@ Next:
 - What is the first production latency target for text query -> top-k?
 - Which model checkpoint should be packaged as the first engineering artifact if
   M160A is still moving?
+- How much of the document-side generation build should be allowed to run inside
+  PostgreSQL workers versus a controlled external/offline build tool?
