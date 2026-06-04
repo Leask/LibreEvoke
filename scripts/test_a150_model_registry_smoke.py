@@ -119,7 +119,10 @@ def write_model_checkout(root: Path) -> Path:
     model_path = root / 'pplx_sae_m150_a150_smoke'
     (model_path / 'encoder').mkdir(parents=True)
     (model_path / 'sae').mkdir()
-    (model_path / 'calibration').mkdir()
+    calibration_dir = model_path / 'calibration'
+    calibration_dir.mkdir()
+    scoring_path = calibration_dir / 'scoring_profile.json'
+    scoring_sha = write_scoring_profile(scoring_path)
     manifest = {
         'schema_version': 1,
         'model_id': 'pplx_sae_m150_a150_smoke',
@@ -141,6 +144,12 @@ def write_model_checkout(root: Path) -> Path:
             'default': {
                 'atoms': [0, 1, 2],
                 'weights': [2.0, 1.0, 0.5],
+            },
+        },
+        'artifacts': {
+            'scoring_profile': {
+                'path': 'calibration/scoring_profile.json',
+                'sha256': scoring_sha,
             },
         },
     }
@@ -195,6 +204,24 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def write_scoring_profile(path: Path) -> str:
+    payload = {
+        'profile': 'bm25sae_v1',
+        'version': 1,
+        'score_inputs': ['bm25', 'sae'],
+        'dense_runtime_dependency': False,
+        'normalization': {
+            'bm25': 'profile-defined',
+            'sae': 'profile-defined',
+        },
+    }
+    path.write_text(
+        json.dumps(payload, sort_keys=True) + '\n',
+        encoding='utf-8',
+    )
+    return sha256_file(path)
+
+
 def write_a170_model_checkout(
     root: Path,
     *,
@@ -219,7 +246,7 @@ def write_a170_model_checkout(
     scoring_path = calibration_dir / 'scoring_profile.json'
     encoder_path.write_bytes(b'a170 smoke model\n')
     tokenizer_path.write_text('{"type": "mock-tokenizer"}\n', encoding='utf-8')
-    scoring_path.write_text('{"profile": "bm25sae_v1"}\n', encoding='utf-8')
+    scoring_sha = write_scoring_profile(scoring_path)
 
     encoder_relpath = bad_path or 'encoder/model.onnx'
     encoder_sha = sha256_file(encoder_path)
@@ -252,7 +279,7 @@ def write_a170_model_checkout(
             },
             'scoring_profile': {
                 'path': 'calibration/scoring_profile.json',
-                'sha256': sha256_file(scoring_path),
+                'sha256': scoring_sha,
             },
         },
     }
@@ -438,6 +465,7 @@ def smoke_sql(model_path: Path) -> str:
         opts jsonb;
         runtime_contract jsonb;
         scoring_contract jsonb;
+        scoring_status jsonb;
     BEGIN
         SELECT ii42_index_model_options('docs_a150_idx'::regclass)
         INTO opts;
@@ -497,6 +525,10 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'ii42_scoring_profile_contract is missing';
         END IF;
 
+        IF to_regprocedure('ii42_model_artifact_json(text,text)') IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_artifact_json is missing';
+        END IF;
+
         IF to_regprocedure(
             'ii42_evidence_atom_build_generation_from_table'
             || '(regclass,name,name,name,integer,name)'
@@ -547,6 +579,16 @@ def smoke_sql(model_path: Path) -> str:
         )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'bm25sae_v1 contract is unsupported: %',
                 scoring_contract;
+        END IF;
+
+        SELECT ii42_model_scoring_status('docs_a150_idx'::regclass)
+        INTO scoring_status;
+
+        IF (
+            scoring_status->>'is_artifact_compatible'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'scoring artifact is incompatible: %',
+                scoring_status;
         END IF;
     END;
     $$;

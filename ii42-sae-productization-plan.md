@@ -68,6 +68,7 @@ Implemented and verified:
 - non-throwing model index/runtime status helpers;
 - ONNX Runtime C API loader/version discovery without hard-linking;
 - A171 runtime ABI and `bm25sae_v1` scoring contract SQL helpers;
+- A180 scoring artifact reader and `bm25sae_v1` artifact compatibility checks;
 - precomputed atom-table generation build planning diagnostics;
 - deterministic mock `ii42_model_query_text(...)` path;
 - Python/C/PostgreSQL parity suite for direct bytea, resident by-id, product
@@ -140,7 +141,7 @@ The exact names can still change. The important shape is:
 | Built-in encoder runtime | Partial | ONNX Runtime is the selected first runtime; A170 manifest/status/query-text skeleton exists, runtime-enabled execution still needs wiring |
 | Document generation build | Partial | Low-level EATMH builder and precomputed-atom table builder exist; streaming encoder-backed document builder is still pending |
 | Query-time text-to-atoms | Partial | `ii42_model_query_text(...)` exists with deterministic mock fixtures and ONNX preflight errors; real ONNX execution is still pending |
-| Unified BM25+SAE scoring | Partial | `bm25sae_v1` contract helper exists; learned weights/normalization still come from promoted model artifact |
+| Unified BM25+SAE scoring | Partial | `bm25sae_v1` contract and scoring artifact checks exist; learned weights/normalization still come from promoted model artifact |
 | Read-only generation storage | Usable | Product helpers publish/delete model-backed generations from `bytea`, server-local files, and precomputed atom tables |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
 | Cache and preload | Partial | Extend shared generation cache/preload policy to model and SAE generation payloads |
@@ -197,6 +198,8 @@ Current state:
 - `ii42_runtime_contract()` describes supported runtime ABI contracts.
 - `ii42_scoring_profile_contract(...)` and
   `ii42_model_scoring_status(...)` expose the product scoring contract boundary.
+- `ii42_model_artifact_json(...)` reads declared server-local JSON artifacts,
+  and scoring status verifies `bm25sae_v1` artifact compatibility.
 - `ii42_model_generation_build_plan(...)` checks index/scoring/runtime/table
   readiness before publish.
 
@@ -325,6 +328,9 @@ Current research evidence:
 Tasks:
 
 - Promote one scoring profile format into the model manifest.
+  Current status: `bm25sae_v1` artifact shape is validated by
+  `ii42_model_scoring_status(...)`, but learned constants still come from the
+  eventual promoted model artifact.
 - Support query-level scale parameters from the model or profile.
 - Define exact normalization:
   - BM25 score normalization;
@@ -452,6 +458,7 @@ Required product docs:
 
 - Model checkout contract.
 - A170 runtime contract.
+- A180 scoring profile reference.
 - Model-backed index quickstart.
 - Manifest reference.
 - Generation build and publish guide.
@@ -500,7 +507,7 @@ Current completed slice:
    direct C query, resident by-id query, product atom wrapper, and mock text
    wrapper over a deterministic table-built payload.
 13. `ii42_runtime_contract()`, `ii42_scoring_profile_contract(...)`,
-   `ii42_model_scoring_status(...)`, and
+   `ii42_model_artifact_json(...)`, `ii42_model_scoring_status(...)`, and
    `ii42_model_generation_build_plan(...)` expose deployable runtime/scoring
    and publish-readiness status.
 14. `scripts/create_a171_runtime_fixture.py` creates a minimal server-local
@@ -509,12 +516,11 @@ Current completed slice:
 Next engineering work:
 
 1. Keep M160A/M160B training and official gate work separate from product code.
-2. Define the deployable model checkout format for ONNX inference:
+2. Complete the deployable model checkout format for ONNX inference:
    - tokenizer/normalizer files;
    - ONNX input/output tensor names;
    - output atom id/weight encoding;
-   - runtime ABI version;
-   - scoring profile artifact.
+   - runtime ABI version.
 3. Wire ONNX Runtime execution behind `ii42_model_query_text(...)`:
    - create/load session;
    - tokenize query text;
@@ -531,8 +537,8 @@ Next engineering work:
    - resumable/chunked build;
    - publish transaction with previous generation preserved on failure;
    - optional status/progress table for long builds.
-6. Promote one scoring contract into the manifest and SQL diagnostics:
-   - BM25/SAE normalization;
+6. Extend the scoring artifact once the model line nominates a checkpoint:
+   - learned BM25/SAE normalization constants;
    - query-level scale;
    - high-fanout atom policy;
    - source contribution diagnostics.
@@ -551,8 +557,8 @@ Near-term recommended order:
    atoms, even before the final trained model exists.
 2. `A190a` generation build plan: design the streaming encoder-backed builder
    around the same runtime abstraction used by query execution.
-3. `A180a` scoring manifest: freeze a first `bm25sae_v1` manifest shape and
-   diagnostics schema, then keep it model-swappable.
+3. `A180b` scoring manifest: add learned normalization/scale fields once a
+   model is nominated, then keep it model-swappable.
 
 ## Open Questions
 

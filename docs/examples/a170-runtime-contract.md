@@ -105,6 +105,8 @@ Current implementation status:
   artifacts, and query atom output shape.
 - `ii42_scoring_profile_contract('bm25sae_v1')` exposes the first scoring
   contract shape for product diagnostics.
+- `ii42_model_artifact_json(model_path, 'scoring_profile')` reads and validates
+  the declared server-local scoring artifact before publish-readiness checks.
 - A170 preflight currently accepts only:
   - `runtime = "onnxruntime"`;
   - `runtime_abi = "ii42_onnx_text_atoms_v1"`;
@@ -190,3 +192,6 @@ cache state.
 
 For a concrete checkout fixture that follows this layout, see
 [`a171-runtime-fixture.md`](a171-runtime-fixture.md).
+
+The scoring profile artifact contract is documented in
+[`a180-scoring-profile-reference.md`](a180-scoring-profile-reference.md).

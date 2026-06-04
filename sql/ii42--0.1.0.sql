@@ -1953,6 +1953,15 @@ AS $$
         WHEN scoring_profile = 'bm25sae_v1' THEN jsonb_build_object(
             'profile', scoring_profile,
             'is_supported', true,
+            'artifact_schema', jsonb_build_object(
+                'required_fields', jsonb_build_array(
+                    'profile',
+                    'version',
+                    'score_inputs',
+                    'dense_runtime_dependency'
+                ),
+                'score_inputs', jsonb_build_array('bm25', 'sae')
+            ),
             'score_inputs', jsonb_build_array('bm25', 'sae'),
             'bm25', jsonb_build_object(
                 'source', 'ii42 BM25 score',
@@ -3425,6 +3434,17 @@ $$;
 COMMENT ON FUNCTION ii42_model_manifest(text) IS
 'Read and validate an ii42 server-local model checkout manifest.json.';
 
+CREATE FUNCTION ii42_model_artifact_json(
+    model_path text,
+    artifact_key text
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_model_artifact_json'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_model_artifact_json(text, text) IS
+'Read and validate a JSON artifact declared in an ii42 model checkout manifest.';
+
 CREATE FUNCTION ii42_model_list(
     model_table regclass
 )
@@ -3965,6 +3985,8 @@ DECLARE
     options jsonb;
     manifest jsonb;
     manifest_scoring_profile text;
+    scoring_artifact jsonb;
+    scoring_artifact_error text;
     scoring_profile text;
     contract jsonb;
     status_error text;
@@ -3980,6 +4002,15 @@ BEGIN
                 manifest#>>'{index_compatibility,scoring}',
                 manifest#>>'{index_compatibility,scoring_profile}'
             );
+
+            BEGIN
+                scoring_artifact := ii42_model_artifact_json(
+                    options->>'model_path',
+                    'scoring_profile'
+                );
+            EXCEPTION WHEN others THEN
+                scoring_artifact_error := SQLERRM;
+            END;
         END IF;
     EXCEPTION WHEN others THEN
         status_error := SQLERRM;
@@ -3990,12 +4021,22 @@ BEGIN
         'options', options,
         'scoring_profile', scoring_profile,
         'manifest_scoring_profile', manifest_scoring_profile,
+        'scoring_artifact', scoring_artifact,
+        'scoring_artifact_error', scoring_artifact_error,
         'contract', contract,
         'is_supported',
             COALESCE((contract->>'is_supported')::boolean, false),
         'is_manifest_compatible',
             manifest_scoring_profile IS NULL
             OR manifest_scoring_profile = scoring_profile,
+        'is_artifact_compatible',
+            scoring_artifact IS NOT NULL
+            AND scoring_artifact->>'profile' = scoring_profile
+            AND jsonb_typeof(scoring_artifact->'version') = 'number'
+            AND jsonb_typeof(scoring_artifact->'score_inputs') = 'array'
+            AND scoring_artifact->'score_inputs' ? 'bm25'
+            AND scoring_artifact->'score_inputs' ? 'sae'
+            AND scoring_artifact->>'dense_runtime_dependency' = 'false',
         'status_error', status_error
     );
 END;
@@ -4071,6 +4112,10 @@ BEGIN
             )
             AND COALESCE(
                 (scoring_status->>'is_manifest_compatible')::boolean,
+                false
+            )
+            AND COALESCE(
+                (scoring_status->>'is_artifact_compatible')::boolean,
                 false
             ),
         'requires_document_encoder', false,

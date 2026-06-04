@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import re
 import struct
@@ -75,6 +76,32 @@ def array_sql(values: list[object], cast: str) -> str:
         else:
             rendered.append(str(value))
     return f'ARRAY[{", ".join(rendered)}]::{cast}[]'
+
+
+def sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open('rb') as handle:
+        for chunk in iter(lambda: handle.read(8192), b''):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def write_scoring_profile(path: Path) -> str:
+    payload = {
+        'profile': 'bm25sae_v1',
+        'version': 1,
+        'score_inputs': ['bm25', 'sae'],
+        'dense_runtime_dependency': False,
+        'normalization': {
+            'bm25': 'profile-defined',
+            'sae': 'profile-defined',
+        },
+    }
+    path.write_text(
+        json.dumps(payload, sort_keys=True) + '\n',
+        encoding='utf-8',
+    )
+    return sha256_file(path)
 
 
 def psql_cmd(args: argparse.Namespace, dbname: str) -> list[str]:
@@ -308,6 +335,10 @@ def expected_ranking(
 def write_model_checkout(root: Path, fixture: PayloadFixture) -> Path:
     model_path = root / 'a160_parity_model'
     model_path.mkdir()
+    calibration_dir = model_path / 'calibration'
+    calibration_dir.mkdir()
+    scoring_path = calibration_dir / 'scoring_profile.json'
+    scoring_sha = write_scoring_profile(scoring_path)
     runtime_queries = {
         query.query_id: {
             'atoms': query.atoms,
@@ -329,6 +360,12 @@ def write_model_checkout(root: Path, fixture: PayloadFixture) -> Path:
             'scoring': 'bm25sae_v1',
         },
         'runtime_test_queries': runtime_queries,
+        'artifacts': {
+            'scoring_profile': {
+                'path': 'calibration/scoring_profile.json',
+                'sha256': scoring_sha,
+            },
+        },
     }
     (model_path / 'manifest.json').write_text(
         json.dumps(manifest, sort_keys=True),

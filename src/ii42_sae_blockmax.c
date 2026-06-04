@@ -3706,6 +3706,11 @@ a150_manifest_path(const char *model_path)
     return pstrdup(path);
 }
 
+static char *a150_artifact_path(
+    const char *model_path,
+    const char *artifact_key,
+    const char *relpath);
+
 static char *
 a150_read_manifest_text(const char *model_path, Size *len_out)
 {
@@ -3774,6 +3779,108 @@ a150_read_manifest_text(const char *model_path, Size *len_out)
         {
             close(fd);
             ereport(ERROR, (errmsg("short read from A150 manifest")));
+        }
+        pos += (Size) nread;
+    }
+    close(fd);
+    buffer[len] = '\0';
+    if (len_out != NULL)
+    {
+        *len_out = len;
+    }
+    return buffer;
+}
+
+static char *
+a150_read_artifact_text(
+    const char *model_path,
+    const char *artifact_key,
+    const char *relpath,
+    Size *len_out)
+{
+    char *path = a150_artifact_path(model_path, artifact_key, relpath);
+    struct stat st;
+    int fd;
+    char *buffer;
+    Size len;
+    Size pos = 0;
+
+    if (stat(path, &st) != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode_for_file_access(),
+                errmsg("could not stat A170 model artifact \"%s\": %m", path)
+            )
+        );
+    }
+    if (!S_ISREG(st.st_mode))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid A170 model artifact"),
+                errdetail("artifact \"%s\" must be a regular file.",
+                          artifact_key)
+            )
+        );
+    }
+    if (st.st_size <= 0 || st.st_size > A150_MAX_MANIFEST_BYTES)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid A170 model artifact"),
+                errdetail(
+                    "artifact \"%s\" size must be between 1 byte and 16 MiB.",
+                    artifact_key)
+            )
+        );
+    }
+
+    fd = open(path, O_RDONLY);
+    if (fd < 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errcode_for_file_access(),
+                errmsg("could not open A170 model artifact \"%s\": %m", path)
+            )
+        );
+    }
+
+    len = (Size) st.st_size;
+    buffer = palloc(len + 1);
+    while (pos < len)
+    {
+        ssize_t nread = read(fd, buffer + pos, len - pos);
+
+        if (nread < 0)
+        {
+            int saved_errno = errno;
+
+            close(fd);
+            errno = saved_errno;
+            ereport(
+                ERROR,
+                (
+                    errcode_for_file_access(),
+                    errmsg("could not read A170 model artifact \"%s\": %m",
+                           path)
+                )
+            );
+        }
+        if (nread == 0)
+        {
+            close(fd);
+            ereport(
+                ERROR,
+                (
+                    errmsg("short read from A170 model artifact \"%s\"", path)
+                )
+            );
         }
         pos += (Size) nread;
     }
@@ -4184,6 +4291,65 @@ a150_validate_manifest_artifacts(Datum manifest, const char *model_path)
     SPI_finish();
 }
 
+static char *
+a150_manifest_artifact_relpath(Datum manifest, const char *artifact_key)
+{
+    Oid argtypes[2] = {JSONBOID, TEXTOID};
+    Datum values[2] = {
+        manifest,
+        CStringGetTextDatum(artifact_key)
+    };
+    char nulls[2] = {' ', ' '};
+    MemoryContext caller_context = CurrentMemoryContext;
+    int spi_result;
+    bool isnull = false;
+    Datum path_datum;
+    char *relpath;
+    const char *query =
+        "SELECT $1#>>ARRAY['artifacts', $2, 'path']";
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("could not connect to SPI")));
+    }
+    spi_result = SPI_execute_with_args(
+        query,
+        2,
+        argtypes,
+        values,
+        nulls,
+        true,
+        1);
+    if (spi_result < 0 || SPI_processed != 1)
+    {
+        SPI_finish();
+        ereport(ERROR, (errmsg("could not inspect A170 model artifact")));
+    }
+    path_datum = SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        1,
+        &isnull);
+    if (isnull)
+    {
+        SPI_finish();
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid A170 model artifact"),
+                errdetail("artifact \"%s\" is not declared.", artifact_key)
+            )
+        );
+    }
+
+    relpath = MemoryContextStrdup(
+        caller_context,
+        TextDatumGetCString(path_datum));
+    SPI_finish();
+    return relpath;
+}
+
 static void
 a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
 {
@@ -4218,7 +4384,10 @@ a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
         "AND $1->>'runtime' = 'onnxruntime' "
         "AND $1->>'runtime_abi' = 'ii42_onnx_text_atoms_v1' "
         "AND $1->>'model_format' = 'onnx' "
-        "AND jsonb_typeof($1->'artifacts') = 'object')) "
+        "AND jsonb_typeof($1->'artifacts') = 'object' "
+        "AND jsonb_typeof($1#>'{artifacts,encoder}') = 'object' "
+        "AND jsonb_typeof($1#>'{artifacts,tokenizer}') = 'object' "
+        "AND jsonb_typeof($1#>'{artifacts,scoring_profile}') = 'object')) "
         "AND NULLIF("
         "$1#>>'{index_compatibility,atom_space}', '') IS NOT NULL "
         "AND NULLIF("
@@ -4269,8 +4438,9 @@ a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
                     "index_compatibility.atom_space/scoring. A170 manifests "
                     "must use runtime=onnxruntime, "
                     "runtime_abi=ii42_onnx_text_atoms_v1, "
-                    "model_format=onnx, and provide artifacts. Registered "
-                    "model_id must match manifest model_id.")
+                    "model_format=onnx, and provide encoder, tokenizer, "
+                    "and scoring_profile artifacts. Registered model_id "
+                    "must match manifest model_id.")
             )
         );
     }
@@ -5399,6 +5569,44 @@ ii42_a150_model_manifest(PG_FUNCTION_ARGS)
     manifest = a150_manifest_jsonb_from_text(manifest_text);
     a150_validate_manifest(manifest, NULL, model_path);
     PG_RETURN_DATUM(manifest);
+}
+
+PG_FUNCTION_INFO_V1(ii42_model_artifact_json);
+Datum
+ii42_model_artifact_json(PG_FUNCTION_ARGS)
+{
+    char *model_path;
+    char *artifact_key;
+    char *manifest_text;
+    Datum manifest;
+    char *artifact_relpath;
+    char *artifact_text;
+    Datum artifact_json;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    {
+        ereport(ERROR, (errmsg("model path and artifact key are required")));
+    }
+
+    a150_require_superuser();
+    model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
+    artifact_key = text_to_cstring(PG_GETARG_TEXT_PP(1));
+    if (artifact_key[0] == '\0')
+    {
+        ereport(ERROR, (errmsg("artifact key must not be empty")));
+    }
+
+    manifest_text = a150_read_manifest_text(model_path, NULL);
+    manifest = a150_manifest_jsonb_from_text(manifest_text);
+    a150_validate_manifest(manifest, NULL, model_path);
+    artifact_relpath = a150_manifest_artifact_relpath(manifest, artifact_key);
+    artifact_text = a150_read_artifact_text(
+        model_path,
+        artifact_key,
+        artifact_relpath,
+        NULL);
+    artifact_json = a150_manifest_jsonb_from_text(artifact_text);
+    PG_RETURN_DATUM(artifact_json);
 }
 
 PG_FUNCTION_INFO_V1(ii42_a150_model_create_table);

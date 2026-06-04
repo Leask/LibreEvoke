@@ -85,7 +85,14 @@ After attaching the model to an index, use:
 ```sql
 SELECT ii42_model_runtime_status('docs_body_ii42_idx'::regclass);
 SELECT ii42_model_scoring_status('docs_body_ii42_idx'::regclass);
+SELECT ii42_model_artifact_json(
+    '/tmp/ii42_a171_runtime_fixture',
+    'scoring_profile'
+);
 ```
 
 These calls are intended for deployment checks before attempting to publish a
 generation or run string queries.
+
+The scoring artifact shape is documented in
+[`a180-scoring-profile-reference.md`](a180-scoring-profile-reference.md).

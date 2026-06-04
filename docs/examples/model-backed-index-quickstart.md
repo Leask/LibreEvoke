@@ -198,6 +198,11 @@ SELECT ii42_model_runtime_status('docs_body_ii42_idx'::regclass);
 
 SELECT ii42_model_scoring_status('docs_body_ii42_idx'::regclass);
 
+SELECT ii42_model_artifact_json(
+    '/opt/ii42/models/pplx_sae_candidate',
+    'scoring_profile'
+);
+
 SELECT ii42_runtime_contract();
 
 SELECT ii42_scoring_profile_contract('bm25sae_v1');
@@ -205,8 +210,11 @@ SELECT ii42_scoring_profile_contract('bm25sae_v1');
 SELECT ii42_runtime_loader_status();
 ```
 
-Use `ii42_model_index_status(...)` in deployment checks. It returns
-compatibility state instead of throwing on every mismatch.
+Use `ii42_model_index_status(...)` and `ii42_model_scoring_status(...)` in
+deployment checks. They return compatibility state instead of throwing on every
+mismatch. `ii42_model_generation_build_plan(...)` is the preferred publish
+readiness check for table-backed generations because it combines index,
+runtime, scoring, and atom-table diagnostics.
 Use `ii42_runtime_loader_status()` to confirm whether the PostgreSQL backend can
 see a usable ONNX Runtime C API and runtime version. The result includes the raw
 probe string, structured library/version/error fields, and
