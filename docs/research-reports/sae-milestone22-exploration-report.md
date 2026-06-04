@@ -13,10 +13,10 @@ The useful result from the first pass was that the evaluation gates became concr
 ```bash
 python3 scripts/test_research_sae_unified_payload_pg.py \
     --temp-postgres \
-    --library ./psql_bm25s.dylib
+    --library ./ii42.dylib
 python3 scripts/test_research_sae_evidence_atom_pg_generation.py \
     --temp-postgres \
-    --library ./psql_bm25s.dylib
+    --library ./ii42.dylib
 PYTHONPATH=scripts python3 scripts/research_sae_m22_exploration.py
 ```
 

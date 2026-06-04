@@ -206,7 +206,7 @@ The M27 closure harness is now implemented and executed:
 scripts/research_sae_m27_exploration_closure.py
 sae-m27-exploration-closure-report.md
 results/sae/m27/exploration-closure/m27_exploration_closure.json
-/Volumes/Betty/Tmp/psql_bm25s_sae_reports/m27-exploration-closure
+/Volumes/Betty/Tmp/ii42_sae_reports/m27-exploration-closure
 ```
 
 The runner scans existing full15 text-student matrices, runs the SoftSAE

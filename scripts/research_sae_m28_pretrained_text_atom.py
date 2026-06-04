@@ -40,15 +40,15 @@ from research_sae_unified_sparse_eval import (
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_DATA_ROOT = (
-    Path('/Volumes/Betty/Tmp') / 'psql_bm25s_sae_beir15_shared'
+    Path('/Volumes/Betty/Tmp') / 'ii42_sae_beir15_shared'
 )
 DEFAULT_CACHE_ROOT = (
-    Path('/Volumes/Betty/Tmp/psql_bm25s_sae_reports')
+    Path('/Volumes/Betty/Tmp/ii42_sae_reports')
     / 'm28-pretrained-text-atom-cache'
 )
 DEFAULT_OUTPUT_DIR = REPO_ROOT / 'results/sae/m28/pretrained-text-atom'
 DEFAULT_STABLE_ROOT = (
-    Path('/Volumes/Betty/Tmp/psql_bm25s_sae_reports')
+    Path('/Volumes/Betty/Tmp/ii42_sae_reports')
     / 'm28-pretrained-text-atom'
 )
 DEFAULT_DATASETS = [

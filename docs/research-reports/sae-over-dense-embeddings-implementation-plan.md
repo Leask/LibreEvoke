@@ -400,7 +400,7 @@ If the gates pass, build a new generic weighted sparse index family.
 ### First Native API
 
 ```sql
-psql_bm25s_sparse_query(
+ii42_sparse_query(
     index_name regclass,
     dimensions integer[],
     weights real[],
@@ -411,7 +411,7 @@ psql_bm25s_sparse_query(
 ### Hybrid Helper
 
 ```sql
-psql_bm25s_hybrid_sparse_candidates(
+ii42_hybrid_sparse_candidates(
     source_name text,
     index_name regclass,
     dimensions integer[],
@@ -428,7 +428,7 @@ psql_bm25s_hybrid_sparse_candidates(
 - Non-negative weights only.
 - Impact-sorted lists later.
 - WAND/block-max pruning later.
-- Eventual maintenance compatible with current psql_bm25s worker design.
+- Eventual maintenance compatible with current ii42 worker design.
 
 ## Immediate Next Work
 
@@ -504,7 +504,7 @@ Synthetic smoke:
 
 ```bash
 python3 scripts/research_sae_smoke.py \
-  --output-dir /tmp/psql_bm25s_sae_smoke \
+  --output-dir /tmp/ii42_sae_smoke \
   --documents 180 \
   --queries 18 \
   --embedding-dim 48 \
@@ -519,39 +519,39 @@ Manual pipeline:
 ```bash
 python3 scripts/research_sae_export_embeddings.py \
   --source synthetic \
-  --output-dir /tmp/psql_bm25s_sae_pipeline/data \
+  --output-dir /tmp/ii42_sae_pipeline/data \
   --documents 180 \
   --queries 18 \
   --embedding-dim 48 \
   --clusters 6
 
 python3 scripts/research_sae_train.py \
-  --input /tmp/psql_bm25s_sae_pipeline/data/documents.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_pipeline/model \
+  --input /tmp/ii42_sae_pipeline/data/documents.jsonl \
+  --output-dir /tmp/ii42_sae_pipeline/model \
   --latent-dims 128 \
   --active-dims 12 \
   --epochs 8
 
 python3 scripts/research_sae_encode.py \
-  --input /tmp/psql_bm25s_sae_pipeline/data/documents.jsonl \
-  --model-dir /tmp/psql_bm25s_sae_pipeline/model \
-  --output /tmp/psql_bm25s_sae_pipeline/run/doc_latents.jsonl \
-  --stats-output /tmp/psql_bm25s_sae_pipeline/run/latent_stats.json \
-  --density-output /tmp/psql_bm25s_sae_pipeline/run/doc_density.json
+  --input /tmp/ii42_sae_pipeline/data/documents.jsonl \
+  --model-dir /tmp/ii42_sae_pipeline/model \
+  --output /tmp/ii42_sae_pipeline/run/doc_latents.jsonl \
+  --stats-output /tmp/ii42_sae_pipeline/run/latent_stats.json \
+  --density-output /tmp/ii42_sae_pipeline/run/doc_density.json
 
 python3 scripts/research_sae_encode.py \
-  --input /tmp/psql_bm25s_sae_pipeline/data/queries.jsonl \
-  --model-dir /tmp/psql_bm25s_sae_pipeline/model \
-  --output /tmp/psql_bm25s_sae_pipeline/run/query_latents.jsonl \
-  --density-output /tmp/psql_bm25s_sae_pipeline/run/query_density.json
+  --input /tmp/ii42_sae_pipeline/data/queries.jsonl \
+  --model-dir /tmp/ii42_sae_pipeline/model \
+  --output /tmp/ii42_sae_pipeline/run/query_latents.jsonl \
+  --density-output /tmp/ii42_sae_pipeline/run/query_density.json
 
 python3 scripts/research_sae_retrieve.py \
-  --documents /tmp/psql_bm25s_sae_pipeline/data/documents.jsonl \
-  --queries /tmp/psql_bm25s_sae_pipeline/data/queries.jsonl \
-  --doc-latents /tmp/psql_bm25s_sae_pipeline/run/doc_latents.jsonl \
-  --query-latents /tmp/psql_bm25s_sae_pipeline/run/query_latents.jsonl \
-  --qrels /tmp/psql_bm25s_sae_pipeline/data/qrels.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_pipeline/report \
+  --documents /tmp/ii42_sae_pipeline/data/documents.jsonl \
+  --queries /tmp/ii42_sae_pipeline/data/queries.jsonl \
+  --doc-latents /tmp/ii42_sae_pipeline/run/doc_latents.jsonl \
+  --query-latents /tmp/ii42_sae_pipeline/run/query_latents.jsonl \
+  --qrels /tmp/ii42_sae_pipeline/data/qrels.jsonl \
+  --output-dir /tmp/ii42_sae_pipeline/report \
   --top-k 100
 ```
 
@@ -568,16 +568,16 @@ python3 scripts/research_sae_export_embeddings.py \
   --dequantize-vector \
   --where "vector IS NOT NULL" \
   --limit 500 \
-  --output-dir /tmp/psql_bm25s_sae_arxiv_real/data
+  --output-dir /tmp/ii42_sae_arxiv_real/data
 ```
 
 Then create self-retrieval queries:
 
 ```bash
 python3 scripts/research_sae_make_doc_queries.py \
-  --documents /tmp/psql_bm25s_sae_arxiv_real/data/documents.jsonl \
-  --output /tmp/psql_bm25s_sae_arxiv_real/data/queries.jsonl \
-  --qrels-output /tmp/psql_bm25s_sae_arxiv_real/data/qrels.jsonl \
+  --documents /tmp/ii42_sae_arxiv_real/data/documents.jsonl \
+  --output /tmp/ii42_sae_arxiv_real/data/queries.jsonl \
+  --qrels-output /tmp/ii42_sae_arxiv_real/data/qrels.jsonl \
   --count 50
 ```
 
@@ -588,10 +588,10 @@ python3 scripts/research_sae_sql_sidecar.py \
   --dsn "dbname=postgres" \
   --schema sae_research_smoke \
   --run-id arxiv-smoke \
-  --doc-latents /tmp/psql_bm25s_sae_arxiv_real/run/doc_latents.jsonl \
-  --query-latents /tmp/psql_bm25s_sae_arxiv_real/run/query_latents.jsonl \
-  --qrels /tmp/psql_bm25s_sae_arxiv_real/data/qrels.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_arxiv_real/sql_report \
+  --doc-latents /tmp/ii42_sae_arxiv_real/run/doc_latents.jsonl \
+  --query-latents /tmp/ii42_sae_arxiv_real/run/query_latents.jsonl \
+  --qrels /tmp/ii42_sae_arxiv_real/data/qrels.jsonl \
+  --output-dir /tmp/ii42_sae_arxiv_real/sql_report \
   --top-k 100 \
   --reset
 ```

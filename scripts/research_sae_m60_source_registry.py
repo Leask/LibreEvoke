@@ -16,14 +16,14 @@ from research_sae_common import ensure_dir, write_json
 
 TMP_ROOT = Path('/Volumes/Betty/Tmp')
 DEFAULT_OUTPUT_DIR = Path('results/sae/m60/source-registry')
-DEFAULT_ARTIFACT_ROOT = TMP_ROOT / 'psql_bm25s_sae_m60_artifacts'
+DEFAULT_ARTIFACT_ROOT = TMP_ROOT / 'ii42_sae_m60_artifacts'
 DEFAULT_TRAIN_SOURCE = (
     'm39_broad_plus_nfc='
-    '/Volumes/Betty/Tmp/psql_bm25s_sae_m39_train_merged/'
+    '/Volumes/Betty/Tmp/ii42_sae_m39_train_merged/'
     'm39-broad-plus-nfcorpus-expanded'
 )
 DEFAULT_EVAL_SOURCE = (
-    'beir15_current=/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared'
+    'beir15_current=/Volumes/Betty/Tmp/ii42_sae_beir15_shared'
 )
 PLANNED_SOURCES = [
     {

@@ -9,7 +9,7 @@ This report records Phase 2.6 of the native sparse-impact index exploration.
 Phase 2.6 moves from synthetic data to prepared real benchmark artifacts under:
 
 ```text
-/tmp/psql_bm25s_sae_quality_matrix
+/tmp/ii42_sae_quality_matrix
 ```
 
 The goals were:

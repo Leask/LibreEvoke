@@ -269,7 +269,7 @@ epochs: 3
 query_repeat: 2
 topk_iters: 24
 device: cuda
-clearml_project: psql_bm25s_sae/M150
+clearml_project: ii42_sae/M150
 ```
 
 Coverage auxiliary defaults supported by the runner:
@@ -290,16 +290,16 @@ of truth. It does not include coverage/candidate metrics.
 Local source files:
 
 ```text
-/Users/leask/Documents/II/psql_bm25s_sae/scripts/run_m150_broad_stage_a_spark.sh
-/Users/leask/Documents/II/psql_bm25s_sae/scripts/research_sae_m130_bm25sae_stage_a_pretrain.py
-/Users/leask/Documents/II/psql_bm25s_sae/sae-m150-broad-stage-a-from-scratch-plan.md
-/Users/leask/Documents/II/psql_bm25s_sae/sae-m150-execution-control-plan.md
+/Users/leask/Documents/II/ii42_sae/scripts/run_m150_broad_stage_a_spark.sh
+/Users/leask/Documents/II/ii42_sae/scripts/research_sae_m130_bm25sae_stage_a_pretrain.py
+/Users/leask/Documents/II/ii42_sae/sae-m150-broad-stage-a-from-scratch-plan.md
+/Users/leask/Documents/II/ii42_sae/sae-m150-execution-control-plan.md
 ```
 
 Spark copy of the runner:
 
 ```text
-/home/huoju/leask/psql_bm25s_sae/scripts/run_m150_broad_stage_a_spark.sh
+/home/huoju/leask/ii42_sae/scripts/run_m150_broad_stage_a_spark.sh
 ```
 
 The Spark path is a working copy used for execution, not a confirmed Git
@@ -317,7 +317,7 @@ ssh huoju@100.123.2.95
 Run the same Stage A job:
 
 ```bash
-cd /home/huoju/leask/psql_bm25s_sae
+cd /home/huoju/leask/ii42_sae
 bash scripts/run_m150_broad_stage_a_spark.sh
 ```
 
@@ -325,7 +325,7 @@ For a colleague experiment, do not overwrite the existing run. Use a new run
 name and output directory:
 
 ```bash
-cd /home/huoju/leask/psql_bm25s_sae
+cd /home/huoju/leask/ii42_sae
 RUN_NAME=bm25sae-m150-colleague-stagea-v1 \
 OUTPUT_DIR=/home/huoju/leask/runs/bm25sae-m150-colleague-stagea-v1 \
 bash scripts/run_m150_broad_stage_a_spark.sh
@@ -345,7 +345,7 @@ The runner expects:
 and logs tasks under:
 
 ```text
-psql_bm25s_sae/M150
+ii42_sae/M150
 ```
 
 Current ClearML endpoints should be taken from `clearml_env.sh`; do not hardcode

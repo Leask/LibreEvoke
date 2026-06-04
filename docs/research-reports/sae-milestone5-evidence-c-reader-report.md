@@ -159,8 +159,8 @@ surface:
 
 ```text
 sae-milestone6-pg-evidence-atom-report.md
-psql_bm25s_evidence_atom_query
-psql_bm25s_evidence_atom_query_by_id
+ii42_evidence_atom_query
+ii42_evidence_atom_query_by_id
 ```
 
 The next step is not another scorer change. It is parsed payload residency and

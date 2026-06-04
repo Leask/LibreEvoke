@@ -41,7 +41,7 @@ M32.1 teacher materialization:
 
 | Field | Value |
 | --- | --- |
-| Output root | `/Volumes/Betty/Tmp/psql_bm25s_sae_m32_teacher` |
+| Output root | `/Volumes/Betty/Tmp/ii42_sae_m32_teacher` |
 | Train artifact | `m32-train-20k-q300` |
 | Teacher run | `shared_sae_8192_64` |
 | Materialized train size | 2.4 GB |
@@ -94,13 +94,13 @@ Two train-root/eval-root runs were completed:
 Both runs trained on:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_m32_teacher/m32-train-20k-q300
+/Volumes/Betty/Tmp/ii42_sae_m32_teacher/m32-train-20k-q300
 ```
 
 Both runs evaluated on the previous full15 regression surface:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared
+/Volumes/Betty/Tmp/ii42_sae_beir15_shared
 ```
 
 ## Full15 Aggregate Quality

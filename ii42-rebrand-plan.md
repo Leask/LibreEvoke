@@ -276,6 +276,13 @@ should present string query as the default path.
 - Raw benchmark and historical documents can become misleading if mechanically
   rewritten. Product-facing summaries should be updated; raw evidence should
   either stay unchanged or be regenerated.
+- Some historical reports and runnable snippets still contain absolute repo,
+  artifact, or container paths. During the broad text rename these may point at
+  `ii42_sae`-style paths even when the local checkout directory is still
+  `psql_bm25s_sae`. This is not a broken Markdown link, but copied commands can
+  fail if the target host has not created the matching directory. Defer this to
+  a dedicated documentation-command cleanup pass and prefer `$REPO_DIR`,
+  `$ARTIFACT_ROOT`, or relative paths instead of hard-coded checkout names.
 - The current worktree has unrelated training/research changes. The rebrand
   should happen on a clean branch after current work is committed or explicitly
   parked.

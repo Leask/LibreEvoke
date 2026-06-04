@@ -5,7 +5,7 @@ set -euo pipefail
 STAGE_A_RUN="${STAGE_A_RUN:-bm25sae-pplx16384k96-stagea-v2}"
 STAGE_B_RUN="${STAGE_B_RUN:-bm25sae-pplx16384k96-stageb-v2}"
 SESSION_NAME="${SESSION_NAME:-bm25sae_after_stage_a}"
-REPO_ROOT="${REPO_ROOT:-/home/huoju/leask/psql_bm25s_sae}"
+REPO_ROOT="${REPO_ROOT:-/home/huoju/leask/ii42_sae}"
 DIFFSAE_ROOT="${DIFFSAE_ROOT:-/home/huoju/leask/diffsae-codex}"
 RUNS_ROOT="${RUNS_ROOT:-/home/huoju/leask/runs}"
 LOG_ROOT="${LOG_ROOT:-/home/huoju/leask/logs}"
@@ -114,7 +114,7 @@ docker run --rm \
             --batch-size 24 \
             --eval-every 250 \
             --device cuda \
-            --clearml-project psql_bm25s_sae/M130 \
+            --clearml-project ii42_sae/M130 \
             --clearml-task-name $STAGE_B_RUN
 
         read SAE_WEIGHT BM25_WEIGHT < <(python3 - <<'PY'

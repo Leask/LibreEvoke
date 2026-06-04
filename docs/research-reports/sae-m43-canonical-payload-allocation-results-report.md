@@ -80,8 +80,8 @@ After the split, M43 reproduces M42 exactly.
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_m31_joint_final_ranking_train.py \
   --checkpoint results/sae/m40/lexical-df-gate-train-eval-current/m31_joint_final_ranking_student.pt \
-  --train-data-root /Volumes/Betty/Tmp/psql_bm25s_sae_m39_train_merged/m39-broad-plus-nfcorpus-expanded \
-  --eval-data-root /Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared \
+  --train-data-root /Volumes/Betty/Tmp/ii42_sae_m39_train_merged/m39-broad-plus-nfcorpus-expanded \
+  --eval-data-root /Volumes/Betty/Tmp/ii42_sae_beir15_shared \
   --train-datasets dbpedia-entity fever fiqa hotpotqa msmarco nfcorpus quora scifact m39-trec-covid-broad-neighborhood \
   --output-dir results/sae/m43/m40-export-active48-fp0p5-thr0p15-eval-current \
   --device mps \

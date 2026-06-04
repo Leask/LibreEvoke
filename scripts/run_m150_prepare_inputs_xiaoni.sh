@@ -3,9 +3,9 @@
 set -euo pipefail
 
 XIAONI_HOST=${XIAONI_HOST:-xiaoni-mbp.local}
-REMOTE_REPO=${REMOTE_REPO:-/Users/leask/Documents/II/psql_bm25s_sae}
+REMOTE_REPO=${REMOTE_REPO:-/Users/leask/Documents/II/ii42_sae}
 REMOTE_TMP=${REMOTE_TMP:-/Users/leask/Tmp}
-BEIR_ROOT=${BEIR_ROOT:-$REMOTE_TMP/psql_bm25s_sae_data/beir_official}
+BEIR_ROOT=${BEIR_ROOT:-$REMOTE_TMP/ii42_sae_data/beir_official}
 OUTPUT_ROOT=${OUTPUT_ROOT:-$REMOTE_TMP/m150-beir-prepared-xiaoni}
 LOG_ROOT=${LOG_ROOT:-$REMOTE_TMP/m150-logs}
 SESSION=${SESSION:-m150_prepare_inputs_xiaoni}

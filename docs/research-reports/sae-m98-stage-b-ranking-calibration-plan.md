@@ -20,7 +20,7 @@ on a larger train/validation/holdout candidate surface, while keeping runtime de
 Primary surface:
 
 ```text
-/home/huoju/leask/data/psql_bm25s_sae_m81/large-stage-a-v0-stable
+/home/huoju/leask/data/ii42_sae_m81/large-stage-a-v0-stable
 ```
 
 Current size:

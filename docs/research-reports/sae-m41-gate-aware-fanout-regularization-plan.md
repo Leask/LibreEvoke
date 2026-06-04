@@ -70,13 +70,13 @@ sae_postings
 All M41 runs use the M40/M39 training surface:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_m39_train_merged/m39-broad-plus-nfcorpus-expanded
+/Volumes/Betty/Tmp/ii42_sae_m39_train_merged/m39-broad-plus-nfcorpus-expanded
 ```
 
 Evaluation remains the full15 artifact:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared
+/Volumes/Betty/Tmp/ii42_sae_beir15_shared
 ```
 
 The tested fanout-loss weights are:

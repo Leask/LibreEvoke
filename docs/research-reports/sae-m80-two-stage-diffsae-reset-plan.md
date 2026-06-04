@@ -213,7 +213,7 @@ Implementation status:
 - `scripts/research_sae_m80_neutral_corpus.py` now builds the M80-A0 neutral
   candidate-set corpus.
 - The first default artifact is
-  `/Volumes/Betty/Tmp/psql_bm25s_sae_m80/neutral-stage-a-v0`.
+  `/Volumes/Betty/Tmp/ii42_sae_m80/neutral-stage-a-v0`.
 - V0 contains 28,351 documents, 540 queries, and 440 candidate rows.
 - The detailed artifact report is `sae-m80-a0-neutral-corpus-report.md`.
 

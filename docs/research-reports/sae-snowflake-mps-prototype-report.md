@@ -50,9 +50,9 @@ posting_count = documents * active_dims = 400 * 32 = 12800
 
 ```bash
 python3 scripts/research_sae_sweep.py \
-  --documents /tmp/psql_bm25s_sae_scifact/data/documents.jsonl \
-  --queries /tmp/psql_bm25s_sae_scifact/data/queries.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_scifact_mps_8192 \
+  --documents /tmp/ii42_sae_scifact/data/documents.jsonl \
+  --queries /tmp/ii42_sae_scifact/data/queries.jsonl \
+  --output-dir /tmp/ii42_sae_scifact_mps_8192 \
   --latent-dims 8192 \
   --active-dims 32 \
   --score-modes normalized_idf_dot \

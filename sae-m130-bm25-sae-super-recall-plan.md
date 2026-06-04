@@ -133,7 +133,7 @@ File Server: http://100.116.110.26:8081
 Tracking rules:
 
 - every long training run must create a ClearML task under project
-  `psql_bm25s_sae/M130`;
+  `ii42_sae/M130`;
 - every task name must start with `bm25sae-`;
 - local `events.jsonl` remains mandatory even when ClearML is healthy;
 - do not pass ClearML secrets on command lines in future runner scripts.

@@ -434,7 +434,7 @@ source-blind evidence-atom family already has the product-shaped runtime query
 contract:
 
 ```text
-psql_bm25s_evidence_atom_query_by_id(
+ii42_evidence_atom_query_by_id(
     generation_table,
     generation_id,
     query_atoms[],

@@ -50,7 +50,7 @@ without retraining:
 PYTHONPATH=scripts python3 scripts/research_sae_text_atom_eval_checkpoint.py \
     --checkpoint \
         results/sae/text-atoms/m22-token-lse-tokenchar-h256-budget-five/text_atom_student.pt \
-    --data-root /Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared \
+    --data-root /Volumes/Betty/Tmp/ii42_sae_beir15_shared \
     --teacher-run shared_sae_8192_64 \
     --output-dir \
         results/sae/text-atoms/m22-token-lse-tokenchar-h256-budget-five-eval-script \
@@ -134,7 +134,7 @@ Command:
 PYTHONPATH=scripts python3 scripts/research_sae_text_atom_eval_checkpoint.py \
     --checkpoint \
         results/sae/text-atoms/m22-token-lse-tokenchar-h256-budget-five/text_atom_student.pt \
-    --data-root /Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared \
+    --data-root /Volumes/Betty/Tmp/ii42_sae_beir15_shared \
     --teacher-run shared_sae_8192_64 \
     --output-dir \
         results/sae/text-atoms/m22-token-lse-tokenchar-h256-budget-five-asym-eval \
@@ -647,7 +647,7 @@ fusion weights.
 The shared rebuildable BEIR working root has also moved from `/tmp` to:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared
+/Volumes/Betty/Tmp/ii42_sae_beir15_shared
 ```
 
 ### Focused Semantic Coverage Follow-Up

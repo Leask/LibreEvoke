@@ -37,11 +37,11 @@ from research_sae_unified_sparse_eval import (
 
 
 DEFAULT_CORPUS_DIR = Path(
-    '/home/huoju/leask/data/psql_bm25s_sae_m81/large-stage-a-v0-stable',
+    '/home/huoju/leask/data/ii42_sae_m81/large-stage-a-v0-stable',
 )
 DEFAULT_OUTPUT_DIR = Path('/home/huoju/leask/runs/m97-stage-a-validation-v0')
 DEFAULT_DENSE_ROOT = Path(
-    '/home/huoju/leask/data/psql_bm25s_sae_m81/dense-cache-v0-stable-sharded',
+    '/home/huoju/leask/data/ii42_sae_m81/dense-cache-v0-stable-sharded',
 )
 DEFAULT_PROFILES = [
     'm90_k1024=/home/huoju/leask/runs/'

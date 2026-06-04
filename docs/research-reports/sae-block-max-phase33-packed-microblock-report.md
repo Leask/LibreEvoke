@@ -44,7 +44,7 @@ The estimate intentionally remains conservative:
 
 ```bash
 python3 scripts/research_sae_packed_microblock_estimator.py \
-  --work-dir /tmp/psql_bm25s_sae_quality_matrix \
+  --work-dir /tmp/ii42_sae_quality_matrix \
   --output-dir /tmp/sae_phase33_packed_microblock \
   --datasets scifact scidocs nfcorpus arguana fiqa \
   --top-k 100 \

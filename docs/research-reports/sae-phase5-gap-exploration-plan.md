@@ -496,8 +496,8 @@ The first item from the previous plan is complete:
 
 ```text
 sae-milestone6-pg-evidence-atom-report.md
-psql_bm25s_evidence_atom_query
-psql_bm25s_evidence_atom_query_by_id
+ii42_evidence_atom_query
+ii42_evidence_atom_query_by_id
 scripts/test_research_sae_evidence_atom_pg_generation.py
 ```
 
@@ -509,8 +509,8 @@ The decoded-payload bottleneck is now also complete:
 
 ```text
 sae-milestone7-pg-generation-cache-report.md
-psql_bm25s_sae_generation_cache_clear
-psql_bm25s_sae_generation_cache_state
+ii42_sae_generation_cache_clear
+ii42_sae_generation_cache_state
 scripts/research_sae_milestone7_pg_cache_benchmark.py
 ```
 

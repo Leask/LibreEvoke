@@ -69,14 +69,14 @@ PYTHONPATH=scripts python3 scripts/research_sae_m39_broad_query_generator.py \
 Artifact root:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_m39_broad_query_generator/m39-broad-neighborhood-q200
+/Volumes/Betty/Tmp/ii42_sae_m39_broad_query_generator/m39-broad-neighborhood-q200
 ```
 
 ## Validation Command
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_m36_synthetic_query_validation.py \
-  --synthetic-root m39=/Volumes/Betty/Tmp/psql_bm25s_sae_m39_broad_query_generator/m39-broad-neighborhood-q200 \
+  --synthetic-root m39=/Volumes/Betty/Tmp/ii42_sae_m39_broad_query_generator/m39-broad-neighborhood-q200 \
   --output-dir results/sae/m39/broad-query-validation
 ```
 
@@ -88,15 +88,15 @@ selection, not train on unsafe synthetic data.
 M39 is merged with the M36 expanded real-query training root:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_m39_train_merged/m39-broad-plus-nfcorpus-expanded
+/Volumes/Betty/Tmp/ii42_sae_m39_train_merged/m39-broad-plus-nfcorpus-expanded
 ```
 
 Training command:
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_m31_joint_final_ranking_train.py \
-  --train-data-root /Volumes/Betty/Tmp/psql_bm25s_sae_m39_train_merged/m39-broad-plus-nfcorpus-expanded \
-  --eval-data-root /Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared \
+  --train-data-root /Volumes/Betty/Tmp/ii42_sae_m39_train_merged/m39-broad-plus-nfcorpus-expanded \
+  --eval-data-root /Volumes/Betty/Tmp/ii42_sae_beir15_shared \
   --train-datasets dbpedia-entity fever fiqa hotpotqa msmarco nfcorpus quora scifact m39-trec-covid-broad-neighborhood \
   --output-dir results/sae/m39/broad-query-distill-train-eval-current \
   --device mps \

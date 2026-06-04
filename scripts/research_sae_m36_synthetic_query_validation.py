@@ -39,13 +39,13 @@ DEFAULT_SYNTHETIC_ROOTS = [
     (
         'm35_q100',
         Path('/Volumes/Betty/Tmp')
-        / 'psql_bm25s_sae_m35_teacher_neighborhood'
+        / 'ii42_sae_m35_teacher_neighborhood'
         / 'm35-neighborhood-q100',
     ),
     (
         'm35b_diverse_q100',
         Path('/Volumes/Betty/Tmp')
-        / 'psql_bm25s_sae_m35_teacher_neighborhood_v2'
+        / 'ii42_sae_m35_teacher_neighborhood_v2'
         / 'm35-neighborhood-diverse-q100',
     ),
 ]

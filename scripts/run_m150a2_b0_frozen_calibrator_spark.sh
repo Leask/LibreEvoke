@@ -4,7 +4,7 @@ set -euo pipefail
 
 RUN_NAME="${RUN_NAME:-bm25sae-m150a2-b0-frozen-calibrator-v1}"
 SESSION_NAME="${SESSION_NAME:-bm25sae_m150a2_b0_frozen_calibrator}"
-REPO_ROOT="${REPO_ROOT:-/home/huoju/leask/psql_bm25s_sae}"
+REPO_ROOT="${REPO_ROOT:-/home/huoju/leask/ii42_sae}"
 DIFFSAE_ROOT="${DIFFSAE_ROOT:-/home/huoju/leask/diffsae-codex}"
 RUNS_ROOT="${RUNS_ROOT:-/home/huoju/leask/runs}"
 LOG_ROOT="${LOG_ROOT:-/home/huoju/leask/logs}"
@@ -116,7 +116,7 @@ docker run --rm \
             --lr 1.0e-2 \
             --eval-every 100 \
             --device cuda \
-            --clearml-project psql_bm25s_sae/M150 \
+            --clearml-project ii42_sae/M150 \
             --clearml-task-name '$RUN_NAME'
         python3 scripts/research_sae_m110_full_corpus_index_eval.py \
             --corpus-root '$EVAL_CORPUS_ROOT' \

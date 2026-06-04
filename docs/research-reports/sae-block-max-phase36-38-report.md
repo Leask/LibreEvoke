@@ -51,8 +51,8 @@ Commands run:
 python3 -m py_compile scripts/research_sae_block_max_sim.py scripts/test_research_sae_packed_microblock_pg_generation.py scripts/research_sae_block_max_export_packed_microblock.py scripts/research_sae_packed_microblock_benchmark.py
 make -B PG_CONFIG=/opt/homebrew/Cellar/postgresql@18/18.3/bin/pg_config PG_SYSROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
 python3 scripts/test_research_sae_packed_microblock_reader.py
-python3 scripts/test_research_sae_packed_microblock_pg_generation.py --temp-postgres --library ./psql_bm25s.dylib
-python3 scripts/test_research_sae_block_max_pg_generation.py --temp-postgres --library ./psql_bm25s.dylib
+python3 scripts/test_research_sae_packed_microblock_pg_generation.py --temp-postgres --library ./ii42.dylib
+python3 scripts/test_research_sae_block_max_pg_generation.py --temp-postgres --library ./ii42.dylib
 python3 scripts/research_sae_packed_microblock_benchmark.py --output-dir results/sae/phase36/resident-entry-compression
 ```
 
@@ -82,7 +82,7 @@ same latent dimensions instead of contributing unrelated per-dimension maxima.
 Simulation command:
 
 ```bash
-python3 scripts/research_sae_block_max_sim.py --work-dir /tmp/psql_bm25s_sae_quality_matrix --output-dir results/sae/phase38/overlap-layout --block-sizes 2,4,8 --layouts sae_tree,sae_overlap_greedy,sae_signature,simhash --top-k 100
+python3 scripts/research_sae_block_max_sim.py --work-dir /tmp/ii42_sae_quality_matrix --output-dir results/sae/phase38/overlap-layout --block-sizes 2,4,8 --layouts sae_tree,sae_overlap_greedy,sae_signature,simhash --top-k 100
 ```
 
 Packed C-reader command:

@@ -65,9 +65,9 @@ Command shape:
 
 ```bash
 python3 scripts/research_sae_retrieval_train.py \
-  --documents /tmp/psql_bm25s_sae_quality_matrix/scidocs/documents.jsonl \
-  --queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/queries.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_split \
+  --documents /tmp/ii42_sae_quality_matrix/scidocs/documents.jsonl \
+  --queries /tmp/ii42_sae_quality_matrix/scidocs/queries.jsonl \
+  --output-dir /tmp/ii42_sae_retrieval_train_scidocs_768_a64_split \
   --latent-dims 8192 \
   --active-dims 64 \
   --epochs 20 \
@@ -106,9 +106,9 @@ Command shape:
 
 ```bash
 python3 scripts/research_sae_retrieval_train.py \
-  --documents /tmp/psql_bm25s_sae_quality_matrix/scidocs/documents.jsonl \
-  --queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/queries.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_teacher5 \
+  --documents /tmp/ii42_sae_quality_matrix/scidocs/documents.jsonl \
+  --queries /tmp/ii42_sae_quality_matrix/scidocs/queries.jsonl \
+  --output-dir /tmp/ii42_sae_retrieval_train_scidocs_768_a64_teacher5 \
   --latent-dims 8192 \
   --active-dims 64 \
   --teacher-doc-neighbors 5 \
@@ -154,9 +154,9 @@ Command shape:
 
 ```bash
 python3 scripts/research_sae_retrieval_train.py \
-  --documents /tmp/psql_bm25s_sae_quality_matrix/scidocs/documents.jsonl \
-  --queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/queries.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_teacher5_softlb20 \
+  --documents /tmp/ii42_sae_quality_matrix/scidocs/documents.jsonl \
+  --queries /tmp/ii42_sae_quality_matrix/scidocs/queries.jsonl \
+  --output-dir /tmp/ii42_sae_retrieval_train_scidocs_768_a64_teacher5_softlb20 \
   --latent-dims 8192 \
   --active-dims 64 \
   --teacher-doc-neighbors 5 \
@@ -194,8 +194,8 @@ Using the soft load-balanced dense-teacher latents:
 
 ```bash
 python3 scripts/research_sae_dense_replacement_eval.py \
-  --work-dir /tmp/psql_bm25s_sae_retrieval_matrix_scidocs_a64_softlb20 \
-  --output-dir /tmp/psql_bm25s_sae_dense_replacement_scidocs_retrieval_softlb20 \
+  --work-dir /tmp/ii42_sae_retrieval_matrix_scidocs_a64_softlb20 \
+  --output-dir /tmp/ii42_sae_dense_replacement_scidocs_retrieval_softlb20 \
   --datasets scidocs \
   --latent-dims 8192 \
   --active-dims 64 \
@@ -250,9 +250,9 @@ Command shape:
 
 ```bash
 python3 scripts/research_sae_retrieval_train.py \
-  --documents /tmp/psql_bm25s_sae_quality_matrix/scidocs/documents.jsonl \
-  --queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/queries.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_teacher5_dfcost10_mask999 \
+  --documents /tmp/ii42_sae_quality_matrix/scidocs/documents.jsonl \
+  --queries /tmp/ii42_sae_quality_matrix/scidocs/queries.jsonl \
+  --output-dir /tmp/ii42_sae_retrieval_train_scidocs_768_a64_teacher5_dfcost10_mask999 \
   --latent-dims 8192 \
   --active-dims 64 \
   --teacher-doc-neighbors 5 \
@@ -314,9 +314,9 @@ Command shape:
 
 ```bash
 python3 scripts/research_sae_retrieval_train.py \
-  --documents /tmp/psql_bm25s_sae_quality_matrix/scidocs/documents.jsonl \
-  --queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/queries.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_teacher5_dfcost10_fanout10_mask999 \
+  --documents /tmp/ii42_sae_quality_matrix/scidocs/documents.jsonl \
+  --queries /tmp/ii42_sae_quality_matrix/scidocs/queries.jsonl \
+  --output-dir /tmp/ii42_sae_retrieval_train_scidocs_768_a64_teacher5_dfcost10_fanout10_mask999 \
   --latent-dims 8192 \
   --active-dims 64 \
   --teacher-doc-neighbors 5 \
@@ -392,9 +392,9 @@ Command shape:
 
 ```bash
 python3 scripts/research_sae_retrieval_train.py \
-  --documents /tmp/psql_bm25s_sae_quality_matrix/scidocs/documents.jsonl \
-  --queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/queries.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_q32_sepq_listwise05_dfcost10_mask999 \
+  --documents /tmp/ii42_sae_quality_matrix/scidocs/documents.jsonl \
+  --queries /tmp/ii42_sae_quality_matrix/scidocs/queries.jsonl \
+  --output-dir /tmp/ii42_sae_retrieval_train_scidocs_768_a64_q32_sepq_listwise05_dfcost10_mask999 \
   --latent-dims 8192 \
   --active-dims 64 \
   --query-active-dims 32 \
@@ -483,8 +483,8 @@ Command shape for pseudo-query generation:
 
 ```bash
 python3 scripts/research_sae_make_pseudo_queries.py \
-  --documents /tmp/psql_bm25s_sae_quality_matrix/scidocs/documents.jsonl \
-  --output /tmp/psql_bm25s_sae_quality_matrix/scidocs/pseudo_queries.jsonl \
+  --documents /tmp/ii42_sae_quality_matrix/scidocs/documents.jsonl \
+  --output /tmp/ii42_sae_quality_matrix/scidocs/pseudo_queries.jsonl \
   --embedding-dim 768 \
   --batch-size 32
 ```
@@ -554,15 +554,15 @@ Representative command:
 
 ```bash
 python3 scripts/research_sae_retrieval_train.py \
-  --documents /tmp/psql_bm25s_sae_quality_matrix/scidocs/documents.jsonl \
-  --queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/queries.jsonl \
-  --pseudo-queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/pseudo_queries.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_q32_freezedoc_neighborhood_pseudofrac0p10_fanout0p1_e5_dfcost10_mask999 \
+  --documents /tmp/ii42_sae_quality_matrix/scidocs/documents.jsonl \
+  --queries /tmp/ii42_sae_quality_matrix/scidocs/queries.jsonl \
+  --pseudo-queries /tmp/ii42_sae_quality_matrix/scidocs/pseudo_queries.jsonl \
+  --output-dir /tmp/ii42_sae_retrieval_train_scidocs_768_a64_q32_freezedoc_neighborhood_pseudofrac0p10_fanout0p1_e5_dfcost10_mask999 \
   --latent-dims 8192 \
   --active-dims 64 \
   --query-active-dims 32 \
   --separate-query-encoder \
-  --init-model-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_teacher5_dfcost10_mask999/model \
+  --init-model-dir /tmp/ii42_sae_retrieval_train_scidocs_768_a64_teacher5_dfcost10_mask999/model \
   --freeze-document-model \
   --freeze-selection-state \
   --skip-pseudo-pairs \
@@ -644,15 +644,15 @@ Representative command:
 
 ```bash
 python3 scripts/research_sae_retrieval_train.py \
-  --documents /tmp/psql_bm25s_sae_quality_matrix/scidocs/documents.jsonl \
-  --queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/queries.jsonl \
-  --pseudo-queries /tmp/psql_bm25s_sae_quality_matrix/scidocs/pseudo_queries.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_q32_freezedoc_neighborhood_pseudofrac0p10_qsel0p10_e5_dfcost10_mask999 \
+  --documents /tmp/ii42_sae_quality_matrix/scidocs/documents.jsonl \
+  --queries /tmp/ii42_sae_quality_matrix/scidocs/queries.jsonl \
+  --pseudo-queries /tmp/ii42_sae_quality_matrix/scidocs/pseudo_queries.jsonl \
+  --output-dir /tmp/ii42_sae_retrieval_train_scidocs_768_a64_q32_freezedoc_neighborhood_pseudofrac0p10_qsel0p10_e5_dfcost10_mask999 \
   --latent-dims 8192 \
   --active-dims 64 \
   --query-active-dims 32 \
   --separate-query-encoder \
-  --init-model-dir /tmp/psql_bm25s_sae_retrieval_train_scidocs_768_a64_teacher5_dfcost10_mask999/model \
+  --init-model-dir /tmp/ii42_sae_retrieval_train_scidocs_768_a64_teacher5_dfcost10_mask999/model \
   --freeze-document-model \
   --freeze-selection-state \
   --skip-pseudo-pairs \

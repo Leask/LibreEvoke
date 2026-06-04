@@ -41,7 +41,7 @@ Command:
 
 ```bash
 python3 scripts/research_sae_wand_sim.py \
-  --work-dir /tmp/psql_bm25s_sae_quality_matrix \
+  --work-dir /tmp/ii42_sae_quality_matrix \
   --output-dir /tmp/sae_phase32_wand_all_exact \
   --datasets scifact scidocs nfcorpus arguana fiqa \
   --top-k 100 \
@@ -76,7 +76,7 @@ Command:
 
 ```bash
 python3 scripts/research_sae_impact_ordered_sim.py \
-  --work-dir /tmp/psql_bm25s_sae_quality_matrix \
+  --work-dir /tmp/ii42_sae_quality_matrix \
   --output-dir /tmp/sae_phase32_impact_all \
   --datasets scifact scidocs nfcorpus arguana fiqa \
   --top-k 100 \

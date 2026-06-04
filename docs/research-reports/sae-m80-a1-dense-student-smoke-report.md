@@ -26,7 +26,7 @@ output format.
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_m80_dense_student_smoke.py \
-  --corpus-dir /Volumes/Betty/Tmp/psql_bm25s_sae_m80/neutral-stage-a-v0 \
+  --corpus-dir /Volumes/Betty/Tmp/ii42_sae_m80/neutral-stage-a-v0 \
   --output-dir results/sae/m80/dense-student-smoke \
   --epochs 1 \
   --max-train-rows 160 \

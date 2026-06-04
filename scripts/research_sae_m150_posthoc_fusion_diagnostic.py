@@ -42,6 +42,13 @@ def parse_args() -> argparse.Namespace:
             'BM25 can only re-rank docs already present in the SAE top-k.'
         ),
     )
+    parser.add_argument(
+        '--fusion-modes',
+        nargs='+',
+        choices=['additive', 'residual', 'excess'],
+        default=['additive', 'residual', 'excess'],
+        help='BM25 contribution geometry to sweep for BM25+SAE fusion.',
+    )
     parser.add_argument('--top-k', type=int, default=100)
     return parser.parse_args()
 
@@ -87,6 +94,7 @@ def score_fusion(
     *,
     bm25_weight: float,
     bm25_candidate_limit: int,
+    mode: str,
     top_k: int,
 ) -> list[tuple[str, float]]:
     sae_scores = normalized(sae)
@@ -94,11 +102,19 @@ def score_fusion(
     candidates = set(sae_scores)
     if bm25_candidate_limit > 0:
         candidates.update(bm25_scores)
-    scores = {
-        doc_id: sae_scores.get(doc_id, 0.0)
-        + bm25_weight * bm25_scores.get(doc_id, 0.0)
-        for doc_id in candidates
-    }
+    scores = {}
+    for doc_id in candidates:
+        sae_score = sae_scores.get(doc_id, 0.0)
+        bm25_score = bm25_scores.get(doc_id, 0.0)
+        if mode == 'additive':
+            bm25_part = bm25_score
+        elif mode == 'residual':
+            bm25_part = bm25_score * max(0.0, 1.0 - sae_score)
+        elif mode == 'excess':
+            bm25_part = max(0.0, bm25_score - sae_score)
+        else:
+            raise ValueError(f'unsupported fusion mode: {mode}')
+        scores[doc_id] = sae_score + bm25_weight * bm25_part
     ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
     return ranked[:top_k]
 
@@ -167,8 +183,13 @@ def format_float(value: float | None) -> str:
     return f'{value:.4f}'
 
 
-def source_label(*, bm25_weight: float, bm25_candidate_limit: int) -> str:
-    return f'w{bm25_weight:g}_bm25top{bm25_candidate_limit}'
+def source_label(
+    *,
+    mode: str,
+    bm25_weight: float,
+    bm25_candidate_limit: int,
+) -> str:
+    return f'{mode}_w{bm25_weight:g}_bm25top{bm25_candidate_limit}'
 
 
 def build_markdown(payload: dict[str, Any]) -> str:
@@ -251,26 +272,29 @@ def main() -> int:
                 relevant,
             )
             append_metric(groups, source, dataset, metrics)
-        for bm25_weight in args.bm25_weights:
-            for limit in args.bm25_candidate_limits:
-                source = source_label(
-                    bm25_weight=bm25_weight,
-                    bm25_candidate_limit=limit,
-                )
-                if source not in sweep_sources:
-                    sweep_sources.append(source)
-                ranking = score_fusion(
-                    row.get('sae') or [],
-                    row.get('bm25') or [],
-                    bm25_weight=bm25_weight,
-                    bm25_candidate_limit=limit,
-                    top_k=args.top_k,
-                )
-                metrics = ranking_metrics(
-                    [doc_id for doc_id, _score in ranking],
-                    relevant,
-                )
-                append_metric(groups, source, dataset, metrics)
+        for mode in args.fusion_modes:
+            for bm25_weight in args.bm25_weights:
+                for limit in args.bm25_candidate_limits:
+                    source = source_label(
+                        mode=mode,
+                        bm25_weight=bm25_weight,
+                        bm25_candidate_limit=limit,
+                    )
+                    if source not in sweep_sources:
+                        sweep_sources.append(source)
+                    ranking = score_fusion(
+                        row.get('sae') or [],
+                        row.get('bm25') or [],
+                        bm25_weight=bm25_weight,
+                        bm25_candidate_limit=limit,
+                        mode=mode,
+                        top_k=args.top_k,
+                    )
+                    metrics = ranking_metrics(
+                        [doc_id for doc_id, _score in ranking],
+                        relevant,
+                    )
+                    append_metric(groups, source, dataset, metrics)
     source_order.extend(sweep_sources)
     summary = {
         dataset: {
@@ -303,6 +327,7 @@ def main() -> int:
         'config': {
             'bm25_candidate_limits': args.bm25_candidate_limits,
             'bm25_weights': args.bm25_weights,
+            'fusion_modes': args.fusion_modes,
             'rankings': str(args.rankings),
             'top_k': args.top_k,
         },

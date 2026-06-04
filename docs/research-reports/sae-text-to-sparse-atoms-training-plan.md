@@ -559,8 +559,8 @@ Unified PostgreSQL read-only payload follow-up:
 
 | Surface | Status | Coverage |
 | --- | --- | --- |
-| `psql_bm25s_unified_payload_query` | implemented | direct `bytea` query parity |
-| `psql_bm25s_unified_payload_query_by_id` | implemented | resident-table by-id parity |
+| `ii42_unified_payload_query` | implemented | direct `bytea` query parity |
+| `ii42_unified_payload_query_by_id` | implemented | resident-table by-id parity |
 | `query_filter` | implemented | single-query smoke |
 | `doc_tids` | implemented | non-null TID mapping smoke |
 | UBMX parsed cache | deferred | larger-payload decode benchmark first |

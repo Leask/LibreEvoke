@@ -5,7 +5,7 @@ set -euo pipefail
 STAGE_A_RUN="${STAGE_A_RUN:-bm25sae-m150-pplx16384k96-stagea-v1}"
 STAGE_B_RUN="${STAGE_B_RUN:-bm25sae-m150-pplx16384k96-stageb-from-best-v1}"
 SESSION_NAME="${SESSION_NAME:-bm25sae_m150_stageb_from_best}"
-REPO_ROOT="${REPO_ROOT:-/home/huoju/leask/psql_bm25s_sae}"
+REPO_ROOT="${REPO_ROOT:-/home/huoju/leask/ii42_sae}"
 DIFFSAE_ROOT="${DIFFSAE_ROOT:-/home/huoju/leask/diffsae-codex}"
 RUNS_ROOT="${RUNS_ROOT:-/home/huoju/leask/runs}"
 LOG_ROOT="${LOG_ROOT:-/home/huoju/leask/logs}"
@@ -165,7 +165,7 @@ docker run --rm \
             --batch-size 24 \
             --eval-every 250 \
             --device cuda \
-            --clearml-project psql_bm25s_sae/M150 \
+            --clearml-project ii42_sae/M150 \
             --clearml-task-name '$STAGE_B_RUN' \
             $STAGE_B_TRAIN_EXTRA_ARGS
 

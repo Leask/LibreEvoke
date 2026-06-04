@@ -34,7 +34,7 @@ The data was prepared with:
 python3 scripts/research_sae_prepare_beir.py \
   --dataset scidocs \
   --cache-dir /tmp/beir \
-  --output-dir /tmp/psql_bm25s_sae_scidocs_2k/data \
+  --output-dir /tmp/ii42_sae_scidocs_2k/data \
   --max-docs 2000 \
   --max-queries 100 \
   --batch-size 16 \
@@ -45,9 +45,9 @@ python3 scripts/research_sae_prepare_beir.py \
 
 ```bash
 python3 scripts/research_sae_sweep.py \
-  --documents /tmp/psql_bm25s_sae_scidocs_2k/data/documents.jsonl \
-  --queries /tmp/psql_bm25s_sae_scidocs_2k/data/queries.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_scidocs_2k/sweep_8192_active32 \
+  --documents /tmp/ii42_sae_scidocs_2k/data/documents.jsonl \
+  --queries /tmp/ii42_sae_scidocs_2k/data/queries.jsonl \
+  --output-dir /tmp/ii42_sae_scidocs_2k/sweep_8192_active32 \
   --latent-dims 8192 \
   --active-dims 32 \
   --score-modes normalized_idf_dot \

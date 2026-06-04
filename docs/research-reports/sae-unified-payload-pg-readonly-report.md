@@ -35,14 +35,14 @@ Two experimental read-only functions are now exposed:
 
 ```sql
 SELECT *
-FROM psql_bm25s_unified_payload_query(
+FROM ii42_unified_payload_query(
     payload => $1,
     query_filter => NULL,
     doc_tids => NULL
 );
 
 SELECT *
-FROM psql_bm25s_unified_payload_query_by_id(
+FROM ii42_unified_payload_query_by_id(
     generation_table => 'schema.unified_generations'::regclass,
     generation_id => 'smoke',
     query_filter => NULL,

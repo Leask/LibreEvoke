@@ -23,7 +23,7 @@ the Spark pipeline is stable, small shardable jobs can be copied to xiaoni.
 First stable target:
 
 ```text
-/home/huoju/leask/data/psql_bm25s_sae_m81/large-stage-a-v0
+/home/huoju/leask/data/ii42_sae_m81/large-stage-a-v0
 ```
 
 Inputs:
@@ -61,7 +61,7 @@ After M81-A0 builds, materialize dense vectors from the current M80-A1
 checkpoint into a persistent cache:
 
 ```text
-/home/huoju/leask/data/psql_bm25s_sae_m81/dense-cache-v0
+/home/huoju/leask/data/ii42_sae_m81/dense-cache-v0
 ```
 
 The cache should contain ids, source metadata, and float32 vectors for documents
@@ -93,7 +93,7 @@ that currently has the full M52/M39/M60 data stack.
 Before training, split the completed M81 surface into deterministic shards:
 
 ```text
-/home/huoju/leask/data/psql_bm25s_sae_m81/preprocess-shards-v0-stable
+/home/huoju/leask/data/ii42_sae_m81/preprocess-shards-v0-stable
 ```
 
 New entrypoint:

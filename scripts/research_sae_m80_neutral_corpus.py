@@ -27,19 +27,19 @@ from research_sae_common import (
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TMP_ROOT = Path('/Volumes/Betty/Tmp')
-DEFAULT_OUTPUT_DIR = TMP_ROOT / 'psql_bm25s_sae_m80' / 'neutral-stage-a-smoke'
-DEFAULT_BEIR_ROOT = TMP_ROOT / 'psql_bm25s_sae_beir15_shared'
+DEFAULT_OUTPUT_DIR = TMP_ROOT / 'ii42_sae_m80' / 'neutral-stage-a-smoke'
+DEFAULT_BEIR_ROOT = TMP_ROOT / 'ii42_sae_beir15_shared'
 DEFAULT_M52_ROOT = (
     TMP_ROOT
-    / 'psql_bm25s_sae_m52_stage_a_smoke_test2'
+    / 'ii42_sae_m52_stage_a_smoke_test2'
     / 'm52-stage-a-format-smoke'
 )
 DEFAULT_M39_ROOT = (
     TMP_ROOT
-    / 'psql_bm25s_sae_m39_train_merged'
+    / 'ii42_sae_m39_train_merged'
     / 'm39-broad-plus-nfcorpus-expanded'
 )
-DEFAULT_REAL_ROOT = TMP_ROOT / 'psql_bm25s_sae_real_m20_pilot'
+DEFAULT_REAL_ROOT = TMP_ROOT / 'ii42_sae_real_m20_pilot'
 DEFAULT_BEIR_DATASETS = [
     'arguana',
     'fiqa',

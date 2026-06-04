@@ -29,7 +29,7 @@ closer to the missing supervision than prior M35/M38 routes.
 Artifact:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_m39_broad_query_generator/m39-broad-neighborhood-q200
+/Volumes/Betty/Tmp/ii42_sae_m39_broad_query_generator/m39-broad-neighborhood-q200
 ```
 
 Generated dataset:
@@ -70,7 +70,7 @@ mismatch and/or low diversity.
 Training root:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_m39_train_merged/m39-broad-plus-nfcorpus-expanded
+/Volumes/Betty/Tmp/ii42_sae_m39_train_merged/m39-broad-plus-nfcorpus-expanded
 ```
 
 Training data:

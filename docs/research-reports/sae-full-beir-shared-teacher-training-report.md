@@ -88,7 +88,7 @@ attention buffers during embedding export.
 ## Shared Teacher Artifact
 
 ```text
-/tmp/psql_bm25s_sae_beir15_shared/shared_sae_8192_64/
+/tmp/ii42_sae_beir15_shared/shared_sae_8192_64/
 ```
 
 Artifact summary:

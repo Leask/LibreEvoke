@@ -108,5 +108,5 @@ M14-M17 is the existing source-blind evidence-atom frontier. It covers retrieval
 
 ## Artifacts
 
-- Stable report root: `/Volumes/Betty/Tmp/psql_bm25s_sae_reports/next-training-frontier`
+- Stable report root: `/Volumes/Betty/Tmp/ii42_sae_reports/next-training-frontier`
 - Tracked report: `sae-next-training-frontier-report.md`

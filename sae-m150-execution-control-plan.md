@@ -56,7 +56,7 @@ climate-fever on xiaoni: 262,474 / 5,416,593 documents
 HomeAI GPU1 is allowed for M150 only when free. GPU0 must remain untouched.
 `dbpedia-entity` has completed on HomeAI and Spark.
 HomeAI GPU1 is currently assigned to `msmarco`. HomeAI does not have the
-private `leask/psql-bm25s-sae:pytorch26.03` image, so GPU materialization
+private `leask/ii42-sae:pytorch26.03` image, so GPU materialization
 jobs there use `nvcr.io/nvidia/pytorch:26.03-py3` and install the embedding
 Python dependencies in the container before running the shard.
 
@@ -147,7 +147,7 @@ stealing HomeAI GPU0.
    dense baselines, Stage A training rows, and representative gates.
 7. No silent infrastructure fallback. If embedding/training fails, fix the
    blocker and resume the same plan.
-8. Long training must log to ClearML under project `psql_bm25s_sae/M150`.
+8. Long training must log to ClearML under project `ii42_sae/M150`.
 
 ## Materialization Contract
 
@@ -235,7 +235,7 @@ The runner must use:
 --n-features 16384
 --feature-k 96
 --query-repeat >= 2
---clearml-project psql_bm25s_sae/M150
+--clearml-project ii42_sae/M150
 ```
 
 Objective update after the first M150/M130 same-surface comparison:

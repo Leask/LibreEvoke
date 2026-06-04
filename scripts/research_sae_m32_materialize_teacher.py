@@ -30,9 +30,9 @@ from research_sae_m29_query_ranking_train import DEFAULT_DATASETS
 from research_sae_text_atom_train import DEFAULT_DATA_ROOT
 
 
-DEFAULT_SPLIT_ROOT = Path('/Volumes/Betty/Tmp') / 'psql_bm25s_sae_m32_splits'
+DEFAULT_SPLIT_ROOT = Path('/Volumes/Betty/Tmp') / 'ii42_sae_m32_splits'
 DEFAULT_OUTPUT_ROOT = (
-    Path('/Volumes/Betty/Tmp') / 'psql_bm25s_sae_m32_teacher'
+    Path('/Volumes/Betty/Tmp') / 'ii42_sae_m32_teacher'
 )
 
 

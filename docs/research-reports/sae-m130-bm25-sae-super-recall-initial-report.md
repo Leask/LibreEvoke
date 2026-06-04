@@ -242,7 +242,7 @@ marked as a legacy ablation.
 The first full-data source build completed on `spark`:
 
 ```text
-/home/huoju/leask/data/psql_bm25s_sae_m130/all-data-source-v0
+/home/huoju/leask/data/ii42_sae_m130/all-data-source-v0
 ```
 
 Source size:
@@ -256,7 +256,7 @@ Source size:
 After filtering held-out M97/M130 eval query IDs, the train input is:
 
 ```text
-/home/huoju/leask/data/psql_bm25s_sae_m130/all-data-train-input-v0
+/home/huoju/leask/data/ii42_sae_m130/all-data-train-input-v0
 ```
 
 Filtered training surface:
@@ -276,7 +276,7 @@ the corpus.
 The input has been sharded for distributed PPLX materialization:
 
 ```text
-/home/huoju/leask/data/psql_bm25s_sae_m130/all-data-train-shards-v0
+/home/huoju/leask/data/ii42_sae_m130/all-data-train-shards-v0
 ```
 
 Current shard execution:

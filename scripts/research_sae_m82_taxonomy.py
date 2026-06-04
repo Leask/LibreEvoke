@@ -32,7 +32,7 @@ from research_sae_m80_trainable_dense_student import (
 
 DEFAULT_CORPUS_DIR = (
     Path('/Volumes/Betty/Tmp')
-    / 'psql_bm25s_sae_m81'
+    / 'ii42_sae_m81'
     / 'large-stage-a-v0'
 )
 DEFAULT_OUTPUT_DIR = Path('results/sae/m82/taxonomy')

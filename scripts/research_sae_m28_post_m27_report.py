@@ -11,7 +11,7 @@ from research_sae_common import ensure_dir, write_json
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-REPORT_ROOT = Path('/Volumes/Betty/Tmp/psql_bm25s_sae_reports')
+REPORT_ROOT = Path('/Volumes/Betty/Tmp/ii42_sae_reports')
 DEFAULT_M21 = REPORT_ROOT / (
     'm21-runtime-evidence-full15/m21_runtime_evidence_atom_parity.json'
 )

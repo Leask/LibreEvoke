@@ -1,6 +1,6 @@
 # Competitive Analysis
 
-This page summarizes what `psql_bm25s` learned from nearby projects and
+This page summarizes what `ii42` learned from nearby projects and
 what it explicitly treats as not suitable for this project.
 
 ## pg_bm25s
@@ -18,7 +18,7 @@ Not suitable for this project:
 
 Outcome:
 
-- `psql_bm25s` absorbed the worthwhile PostgreSQL integration ideas
+- `ii42` absorbed the worthwhile PostgreSQL integration ideas
   while keeping the retrieval core on the native C path
 
 Detailed notes are archived in
@@ -83,7 +83,7 @@ Outcome:
   - `rowset` remains the canonical exact BM25 contract
   - `@@` remains a document-match predicate, not a scoring API
   - `<=>` remains an ordered-retrieval surface only when PostgreSQL uses a
-    real `psql_bm25s` index path
+    real `ii42` index path
   - SQL wrappers, prepared/index-bound query values, filtered ranked
     helpers, score-carrying result APIs, field-aware query helpers, and
     the field-aware multicolumn engine were added as explicit
@@ -92,12 +92,12 @@ Outcome:
     deliberately not added
 - the full local `main` vs branch closeout stayed positive on the full
   15-dataset BEIR list:
-  - `psql_bm25s_ids`: median `+18.60%`
-  - `psql_bm25s_text`: median `+24.52%`
+  - `ii42_ids`: median `+18.60%`
+  - `ii42_text`: median `+24.52%`
 - the follow-up cloud PG18 rerun used to refresh the published matrix
   also stayed positive overall:
-  - `psql_bm25s_ids`: median `+37.93%` vs the documented baseline
-  - `psql_bm25s_text`: median `+16.12%` vs the documented baseline
+  - `ii42_ids`: median `+37.93%` vs the documented baseline
+  - `ii42_text`: median `+16.12%` vs the documented baseline
 - it did not justify replacing the PostgreSQL-native, `bm25s`-aligned
   core architecture
 

@@ -29,7 +29,7 @@ Command:
 PATH=/opt/homebrew/opt/postgresql@18/bin:/opt/homebrew/opt/libpq/bin:$PATH \
 python3 scripts/research_sae_large_scale_entry_profile.py \
   --temp-postgres \
-  --library ./psql_bm25s.dylib \
+  --library ./ii42.dylib \
   --datasets scifact scidocs nfcorpus arguana fiqa \
   --scale-factors 1,2,4 \
   --output-dir results/sae/phase44/entry-visitation
@@ -149,17 +149,17 @@ make
 PATH=/opt/homebrew/opt/postgresql@18/bin:/opt/homebrew/opt/libpq/bin:$PATH \
 python3 scripts/test_research_sae_resident_generation_pg.py \
   --temp-postgres \
-  --library ./psql_bm25s.dylib
+  --library ./ii42.dylib
 
 PATH=/opt/homebrew/opt/postgresql@18/bin:/opt/homebrew/opt/libpq/bin:$PATH \
 python3 scripts/test_research_sae_packed_microblock_pg_generation.py \
   --temp-postgres \
-  --library ./psql_bm25s.dylib
+  --library ./ii42.dylib
 
 PATH=/opt/homebrew/opt/postgresql@18/bin:/opt/homebrew/opt/libpq/bin:$PATH \
 python3 scripts/research_sae_large_scale_entry_profile.py \
   --temp-postgres \
-  --library ./psql_bm25s.dylib \
+  --library ./ii42.dylib \
   --datasets scifact scidocs nfcorpus arguana fiqa \
   --scale-factors 1,2,4 \
   --output-dir results/sae/phase44/entry-visitation

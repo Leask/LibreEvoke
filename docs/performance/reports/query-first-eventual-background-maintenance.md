@@ -48,7 +48,7 @@ than an index corruption or convergence failure.
 Command shape:
 
 ```bash
-PSQL_BM25S_BENCH_DSN='dbname=postgres user=leask' \
+II42_BENCH_DSN='dbname=postgres user=leask' \
 python3 scripts/benchmark_query_first_eventual_backfill.py \
     --doc-count 100000 \
     --update-count 20000 \
@@ -67,7 +67,7 @@ Final measured run:
 The query-first eventual run finished with:
 
 ```text
-psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0,
+ii42_maintenance_state(rebuilds=2, pending_writes=0,
 pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)
 ```
 
@@ -80,18 +80,18 @@ still converged automatically.
 
 The clean benchmark used `trec-covid` with:
 
-- `psql_bm25s_ids`
-- `psql_bm25s_text`
+- `ii42_ids`
+- `ii42_text`
 - `consistency = 'manual'`
 
 The first three current runs, before the final write-path batching patch,
 averaged within normal noise against the accepted
-`/tmp/psql_bm25s_eventual_bench/online_v2_trec` baseline:
+`/tmp/ii42_eventual_bench/online_v2_trec` baseline:
 
 | Path | Build delta | Avg latency delta | QPS delta |
 | --- | ---: | ---: | ---: |
-| `psql_bm25s_ids` | +0.97% | -1.30% | +1.57% |
-| `psql_bm25s_text` | -2.22% | -2.86% | +2.82% |
+| `ii42_ids` | +0.97% | -1.30% | +1.57% |
+| `ii42_text` | -2.22% | -2.86% | +2.82% |
 
 A fourth run after the final patch showed p95 outliers while Syncthing and
 other desktop processes were active. The final patch only changes the

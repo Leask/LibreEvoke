@@ -47,7 +47,7 @@ from research_sae_unified_sparse_eval import (
 
 DEFAULT_OUTPUT_ROOT = (
     Path('/Volumes/Betty/Tmp')
-    / 'psql_bm25s_sae_m39_broad_query_generator'
+    / 'ii42_sae_m39_broad_query_generator'
 )
 DEFAULT_DATASETS = ['trec-covid']
 STOPWORDS = {

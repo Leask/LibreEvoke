@@ -665,7 +665,7 @@ def run_physical_probe(bundle: DatasetBundle) -> dict[str, Any]:
 
 
 def dependency_probe() -> dict[str, Any]:
-    cache_root = Path('/Volumes/Betty/Tmp/psql_bm25s_dataset_cache')
+    cache_root = Path('/Volumes/Betty/Tmp/ii42_dataset_cache')
     bge_artifacts = sorted(
         str(path)
         for path in cache_root.glob('bm25v_standard*/beir-*-bge-m3')
@@ -689,8 +689,8 @@ def dependency_probe() -> dict[str, Any]:
 def real_workload_probe() -> dict[str, Any]:
     roots = [
         Path('/Users/leask/Documents/II/commons-dev'),
-        Path('/Users/leask/Documents/II/psql_bm25s'),
-        Path('/Users/leask/Documents/II/psql_bm25s_sae'),
+        Path('/Users/leask/Documents/II/ii42'),
+        Path('/Users/leask/Documents/II/ii42_sae'),
     ]
     patterns = [
         '*arxiv*qrel*',

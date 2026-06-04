@@ -48,7 +48,7 @@ from research_sae_unified_sparse_eval import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT_DIR = REPO_ROOT / 'results/sae/m29/prefix-diagnostic'
 DEFAULT_CACHE_ROOT = (
-    Path('/Volumes/Betty/Tmp/psql_bm25s_sae_reports')
+    Path('/Volumes/Betty/Tmp/ii42_sae_reports')
     / 'm29-prefix-diagnostic-cache'
 )
 DEFAULT_STUDENT_RUN = (

@@ -43,7 +43,7 @@ from test_research_sae_evidence_atom_pg_generation import register_functions
 
 
 DEFAULT_DATA_ROOT = (
-    Path('/Volumes/Betty/Tmp') / 'psql_bm25s_sae_beir15_shared'
+    Path('/Volumes/Betty/Tmp') / 'ii42_sae_beir15_shared'
 )
 DEFAULT_DATASETS = [
     'arguana',

@@ -61,8 +61,9 @@ The refreshed `2026-04-02` PG18 matrix files are now the preferred
 reference when the question is "what is the current cross-engine
 benchmark status?".
 
-That refresh only replaced the two ii42 columns, recorded under their
-pre-rebrand `psql_bm25s` raw-result filenames:
+That refresh only replaced the two ii42 columns. The raw archive keeps its
+original pre-rebrand result filenames so the historical archive remains
+byte-for-byte traceable.
 
 - `30` new raw cells from the `2026-04-02` Google Cloud rerun supply
   `ii42 ids` and `ii42 text[]`
@@ -117,9 +118,8 @@ behind the current rollups.
   `2026-03-31` full matrix as the current project-wide authority.
 - `pg18-beir-psql-only-tantivy-2026-04-02/`
   Raw archive for the follow-up Google Cloud rerun that refreshed only
-  the ii42 ids and text[] columns, using their pre-rebrand raw filenames:
-  - `results/<dataset>/psql_bm25s_ids.json`
-  - `results/<dataset>/psql_bm25s_text.json`
+  the ii42 ids and text[] columns. The per-dataset result files keep
+  their original pre-rebrand filenames inside this raw archive.
   - `manifest.json`
   - `launch.json`
   - `summary.json`

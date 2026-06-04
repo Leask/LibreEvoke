@@ -3,7 +3,7 @@
 set -euo pipefail
 
 REPO_ROOT=${REPO_ROOT:-$(cd "$(dirname "$0")/.." && pwd)}
-BEIR_ROOT=${BEIR_ROOT:-/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official}
+BEIR_ROOT=${BEIR_ROOT:-/Volumes/Betty/Tmp/ii42_dataset_cache/beir_official}
 OUTPUT_ROOT=${OUTPUT_ROOT:-/Volumes/Betty/Tmp/m150-beir-prepared-local}
 LOG_ROOT=${LOG_ROOT:-$REPO_ROOT/results/sae/m150}
 SESSION=${SESSION:-m150_prepare_inputs_local}

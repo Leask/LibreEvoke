@@ -42,7 +42,7 @@ Prepare BEIR SciFact data:
 python3 scripts/research_sae_prepare_beir.py \
   --dataset scifact \
   --cache-dir /tmp/beir \
-  --output-dir /tmp/psql_bm25s_sae_scifact/data \
+  --output-dir /tmp/ii42_sae_scifact/data \
   --max-docs 400 \
   --max-queries 40 \
   --batch-size 16 \
@@ -53,9 +53,9 @@ Run the SAE sweep:
 
 ```bash
 python3 scripts/research_sae_sweep.py \
-  --documents /tmp/psql_bm25s_sae_scifact/data/documents.jsonl \
-  --queries /tmp/psql_bm25s_sae_scifact/data/queries.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_scifact/sweep \
+  --documents /tmp/ii42_sae_scifact/data/documents.jsonl \
+  --queries /tmp/ii42_sae_scifact/data/queries.jsonl \
+  --output-dir /tmp/ii42_sae_scifact/sweep \
   --latent-dims 128,256 \
   --active-dims 8,16 \
   --score-modes idf_dot,normalized_idf_dot \
@@ -72,10 +72,10 @@ python3 scripts/research_sae_sql_sidecar.py \
   --dsn 'host=/tmp port=55432 dbname=postgres' \
   --schema sae_research_scifact \
   --run-id scifact-latent256-active16 \
-  --doc-latents /tmp/psql_bm25s_sae_scifact/sweep/latent256_active16/doc_latents.jsonl \
-  --query-latents /tmp/psql_bm25s_sae_scifact/sweep/latent256_active16/query_latents.jsonl \
-  --qrels /tmp/psql_bm25s_sae_scifact/data/qrels.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_scifact/sql_sidecar \
+  --doc-latents /tmp/ii42_sae_scifact/sweep/latent256_active16/doc_latents.jsonl \
+  --query-latents /tmp/ii42_sae_scifact/sweep/latent256_active16/query_latents.jsonl \
+  --qrels /tmp/ii42_sae_scifact/data/qrels.jsonl \
+  --output-dir /tmp/ii42_sae_scifact/sql_sidecar \
   --top-k 100 \
   --reset
 ```

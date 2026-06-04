@@ -14,7 +14,7 @@ This report executes the M27 closure harness. It is still model-side research; i
 
 - scanned full15 student rows: `290`
 - best source: `bm25_student_atoms`
-- best path: `/Users/leask/Documents/II/psql_bm25s_sae/results/sae/text-atoms/full15-shared-dense-budget16-w0p04-token-char/text_atom_training_matrix.json`
+- best path: `/Users/leask/Documents/II/ii42_sae/results/sae/text-atoms/full15-shared-dense-budget16-w0p04-token-char/text_atom_training_matrix.json`
 - decision: `open-final-push-failed`
 
 ## SoftSAE Learned Selector Closure
@@ -48,5 +48,5 @@ The exit decision is intentionally conservative. A query-time dense dependency c
 
 ## Artifacts
 
-- JSON: `/Users/leask/Documents/II/psql_bm25s_sae/results/sae/m27/exploration-closure/m27_exploration_closure.json`
-- Stable root: `/Volumes/Betty/Tmp/psql_bm25s_sae_reports/m27-exploration-closure`
+- JSON: `/Users/leask/Documents/II/ii42_sae/results/sae/m27/exploration-closure/m27_exploration_closure.json`
+- Stable root: `/Volumes/Betty/Tmp/ii42_sae_reports/m27-exploration-closure`

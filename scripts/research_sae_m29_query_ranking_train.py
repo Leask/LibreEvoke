@@ -54,7 +54,7 @@ DEFAULT_CHECKPOINT = (
 )
 DEFAULT_OUTPUT_DIR = REPO_ROOT / 'results/sae/m29/query-ranking-arm-a'
 DEFAULT_PREFIX_CACHE = (
-    Path('/Volumes/Betty/Tmp/psql_bm25s_sae_reports')
+    Path('/Volumes/Betty/Tmp/ii42_sae_reports')
     / 'm29-prefix-diagnostic-cache'
 )
 METRIC_KEYS = ['recall@100', 'mrr@20', 'ndcg@10', 'map@100']

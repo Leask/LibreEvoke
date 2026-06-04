@@ -46,7 +46,7 @@ Invalidation:
 
 ```text
 same backend upsert/delete:
-  psql_bm25s_sae_generation_upsert/delete invalidates matching cache entries
+  ii42_sae_generation_upsert/delete invalidates matching cache entries
 
 other backend upsert/delete:
   by-id query compares cached revision with current row xmin
@@ -61,10 +61,10 @@ locking while proving that per-query bytea decode is no longer required.
 Two helper functions were added:
 
 ```sql
-SELECT psql_bm25s_sae_generation_cache_clear();
+SELECT ii42_sae_generation_cache_clear();
 
 SELECT *
-FROM psql_bm25s_sae_generation_cache_state();
+FROM ii42_sae_generation_cache_state();
 ```
 
 `cache_state` returns:

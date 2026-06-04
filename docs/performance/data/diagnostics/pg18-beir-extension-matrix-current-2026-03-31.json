@@ -3,8 +3,8 @@
   "official_source": "https://github.com/xhluca/bm25-benchmarks (BM25S single-threaded table)",
   "paths": [
     "upstream_bm25s",
-    "psql_bm25s_ids",
-    "psql_bm25s_text",
+    "ii42_ids",
+    "ii42_text",
     "pg_search",
     "vchord_bm25"
   ],
@@ -27,7 +27,7 @@
           "total_ms": 1213.8089290000025
         }
       },
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 8921088,
         "build_ms": 108.90885099999537,
         "query": {
@@ -38,7 +38,7 @@
           "qps": 1141.1726931166752
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 9158656,
         "build_ms": 175.47519400000056,
         "query": {
@@ -91,7 +91,7 @@
           "total_ms": 504791.86428
         }
       },
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 2854166528,
         "build_ms": 54940.95370300011,
         "query": {
@@ -102,7 +102,7 @@
           "qps": 39.66050581392786
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 2893324288,
         "build_ms": 94879.88546500128,
         "query": {
@@ -155,7 +155,7 @@
           "total_ms": 117830.47523099997
         }
       },
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 339632128,
         "build_ms": 5869.118943999979,
         "query": {
@@ -166,7 +166,7 @@
           "qps": 321.2739347219966
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 351059968,
         "build_ms": 10134.97195400123,
         "query": {
@@ -219,7 +219,7 @@
           "total_ms": 134762.150701
         }
       },
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 1612824576,
         "build_ms": 28447.65812100002,
         "query": {
@@ -230,7 +230,7 @@
           "qps": 88.6603724596351
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 1648541696,
         "build_ms": 46473.55482199782,
         "query": {
@@ -283,7 +283,7 @@
           "total_ms": 39110323.926136
         }
       },
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 2854125568,
         "build_ms": 54558.313539999974,
         "query": {
@@ -294,7 +294,7 @@
           "qps": 67.93621382017785
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 2893283328,
         "build_ms": 95004.10119099979,
         "query": {
@@ -347,7 +347,7 @@
           "total_ms": 8202.201704999992
         }
       },
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 45047808,
         "build_ms": 691.7001770000013,
         "query": {
@@ -358,7 +358,7 @@
           "qps": 984.2589131694633
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 45744128,
         "build_ms": 1052.0045709999977,
         "query": {
@@ -411,7 +411,7 @@
           "total_ms": 23516751.488284998
         }
       },
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 1672863744,
         "build_ms": 31402.497352000013,
         "query": {
@@ -422,7 +422,7 @@
           "qps": 56.60833951867355
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 1705336832,
         "build_ms": 49490.62850300106,
         "query": {
@@ -475,7 +475,7 @@
           "total_ms": 317044668.205229
         }
       },
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 3204751360,
         "build_ms": 57120.96780399997,
         "query": {
@@ -486,7 +486,7 @@
           "qps": 59.72826737517373
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 3222036480,
         "build_ms": 93096.14285400312,
         "query": {
@@ -539,7 +539,7 @@
           "total_ms": 1025.8780460000025
         }
       },
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 4825088,
         "build_ms": 85.20691900000088,
         "query": {
@@ -550,7 +550,7 @@
           "qps": 3382.962730829332
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 5029888,
         "build_ms": 122.1720409999989,
         "query": {
@@ -603,7 +603,7 @@
           "total_ms": 327288.5750480001
         }
       },
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 1439391744,
         "build_ms": 25100.792813,
         "query": {
@@ -614,7 +614,7 @@
           "qps": 115.9589798410117
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 1449902080,
         "build_ms": 40360.513665000326,
         "query": {
@@ -667,7 +667,7 @@
           "total_ms": 165643.778727
         }
       },
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 54829056,
         "build_ms": 801.5769600000056,
         "query": {
@@ -678,7 +678,7 @@
           "qps": 448.2480684639546
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 55517184,
         "build_ms": 1073.8985049974872,
         "query": {
@@ -731,7 +731,7 @@
           "total_ms": 831.1946309999953
         }
       },
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 26017792,
         "build_ms": 409.43429100001083,
         "query": {
@@ -742,7 +742,7 @@
           "qps": 1373.3194782247967
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 26664960,
         "build_ms": 757.6907469992875,
         "query": {
@@ -795,7 +795,7 @@
           "total_ms": 374.0486270000005
         }
       },
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 6381568,
         "build_ms": 105.90617200000452,
         "query": {
@@ -806,7 +806,7 @@
           "qps": 2203.3249612093314
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 6660096,
         "build_ms": 156.15455600000416,
         "query": {
@@ -859,7 +859,7 @@
           "total_ms": 237.52533500000084
         }
       },
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 159334400,
         "build_ms": 2781.2258629999887,
         "query": {
@@ -870,7 +870,7 @@
           "qps": 160.7353206290867
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 161382400,
         "build_ms": 4382.881347000022,
         "query": {
@@ -923,7 +923,7 @@
           "total_ms": 203.85836600000573
         }
       },
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 507535360,
         "build_ms": 10025.629382000005,
         "query": {
@@ -934,7 +934,7 @@
           "qps": 75.82078025540744
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 512172032,
         "build_ms": 16121.968806000012,
         "query": {

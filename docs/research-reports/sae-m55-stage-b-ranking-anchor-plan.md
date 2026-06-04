@@ -22,7 +22,7 @@ that M54 recovered.
 Use `M54 e2-clean` as the default starting checkpoint:
 
 ```text
-checkpoint = /Volumes/Betty/Tmp/psql_bm25s_sae_m54/checkpoints/m54-e2-clean-text_atom_student.pt
+checkpoint = /Volumes/Betty/Tmp/ii42_sae_m54/checkpoints/m54-e2-clean-text_atom_student.pt
 doc_active = 128
 query_active = 96
 teacher = shared_sae_8192_64

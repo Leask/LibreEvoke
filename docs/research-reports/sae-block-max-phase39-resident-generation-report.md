@@ -33,7 +33,7 @@ CREATE TABLE sae_generations (
 The new C entrypoint is:
 
 ```sql
-psql_bm25s_sae_block_max_query_generation_by_id(
+ii42_sae_block_max_query_generation_by_id(
     generation_table regclass,
     generation_id text,
     query_dims int4[],
@@ -44,7 +44,7 @@ psql_bm25s_sae_block_max_query_generation_by_id(
 ```
 
 It returns the same result contract as
-`psql_bm25s_sae_block_max_query_generation(...)`:
+`ii42_sae_block_max_query_generation(...)`:
 
 ```text
 rank
@@ -101,11 +101,11 @@ Commands run:
 ```bash
 python3 -m py_compile scripts/test_research_sae_resident_generation_pg.py scripts/research_sae_resident_generation_benchmark.py scripts/test_research_sae_block_max_pg_generation.py scripts/test_research_sae_packed_microblock_pg_generation.py scripts/research_sae_block_max_sim.py
 make -B PG_CONFIG=/opt/homebrew/Cellar/postgresql@18/18.3/bin/pg_config PG_SYSROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
-python3 scripts/test_research_sae_resident_generation_pg.py --temp-postgres --library ./psql_bm25s.dylib
+python3 scripts/test_research_sae_resident_generation_pg.py --temp-postgres --library ./ii42.dylib
 python3 scripts/test_research_sae_packed_microblock_reader.py
-python3 scripts/test_research_sae_block_max_pg_generation.py --temp-postgres --library ./psql_bm25s.dylib
-python3 scripts/test_research_sae_packed_microblock_pg_generation.py --temp-postgres --library ./psql_bm25s.dylib
-python3 scripts/research_sae_resident_generation_benchmark.py --temp-postgres --library ./psql_bm25s.dylib --output-dir results/sae/phase39/resident-generation
+python3 scripts/test_research_sae_block_max_pg_generation.py --temp-postgres --library ./ii42.dylib
+python3 scripts/test_research_sae_packed_microblock_pg_generation.py --temp-postgres --library ./ii42.dylib
+python3 scripts/research_sae_resident_generation_benchmark.py --temp-postgres --library ./ii42.dylib --output-dir results/sae/phase39/resident-generation
 ```
 
 Results:

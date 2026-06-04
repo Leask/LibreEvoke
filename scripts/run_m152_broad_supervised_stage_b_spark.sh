@@ -8,7 +8,7 @@ set -euo pipefail
 
 SPARK_HOST="${SPARK_HOST:-huoju@100.123.2.95}"
 REMOTE_ROOT="${REMOTE_ROOT:-/home/huoju/leask}"
-REPO_DIR="${REPO_DIR:-$REMOTE_ROOT/psql_bm25s_sae}"
+REPO_DIR="${REPO_DIR:-$REMOTE_ROOT/ii42_sae}"
 DIFFSAE_DIR="${DIFFSAE_DIR:-$REMOTE_ROOT/diffsae-codex}"
 RUNS_ROOT="${RUNS_ROOT:-$REMOTE_ROOT/runs}"
 DATA_ROOT="${DATA_ROOT:-$REMOTE_ROOT/data}"
@@ -21,6 +21,8 @@ RUN_NAME="${RUN_NAME:-bm25sae-m152-broad-supervised-stageb-b0-lite-v1}"
 SESSION="${SESSION:-bm25sae_m152_broad_supervised_stageb_b0_lite_v1}"
 CONTAINER="${CONTAINER:-$SESSION}"
 LOG="${LOG:-$LOG_ROOT/$SESSION.log}"
+CLEARML_PROJECT="${CLEARML_PROJECT:-ii42_sae/M152}"
+CLEARML_TASK_NAME="${CLEARML_TASK_NAME:-$RUN_NAME}"
 
 BEIR_ROOT="${BEIR_ROOT:-$DATA_ROOT/beir_official}"
 MATERIALIZED_ROOT="${MATERIALIZED_ROOT:-$RUNS_ROOT/m150-beir-full-pplx}"
@@ -206,8 +208,8 @@ python3 scripts/research_sae_m130_bm25sae_stage_b_train.py \\
     --lr \"'$LR'\" \\
     --eval-every 250 \\
     --device cuda \\
-    --clearml-project psql_bm25s_sae/M152 \\
-    --clearml-task-name \"'$RUN_NAME'\" \\
+    --clearml-project \"'$CLEARML_PROJECT'\" \\
+    --clearml-task-name \"'$CLEARML_TASK_NAME'\" \\
     --fusion-normalize-sae \\
     --weighted-row-sampling \\
     --initial-sae-scale 1.0 \\

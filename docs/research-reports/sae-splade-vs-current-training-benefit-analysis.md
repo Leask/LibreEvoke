@@ -6,7 +6,7 @@ Date: 2026-05-15
 
 This note compares the direction from
 [From Tokens to Concepts: Leveraging SAE for SPLADE](https://arxiv.org/abs/2604.21511)
-with the current psql_bm25s SAE training line. The goal is not to decide
+with the current ii42 SAE training line. The goal is not to decide
 whether ordinary SPLADE should be added to SQL. That was already tested as an
 offline baseline and did not beat the current BM25+SAE path. The question here
 is narrower and more useful:

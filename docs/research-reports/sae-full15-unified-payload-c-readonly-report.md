@@ -104,8 +104,8 @@ The engineering direction is now clearer:
 The first PostgreSQL integration now exists as:
 
 ```text
-psql_bm25s_unified_payload_query(bytea, query_filter, tid[])
-psql_bm25s_unified_payload_query_by_id(regclass, generation_id, query_filter, tid[])
+ii42_unified_payload_query(bytea, query_filter, tid[])
+ii42_unified_payload_query_by_id(regclass, generation_id, query_filter, tid[])
 ```
 
 It keeps the same unified candidate-union and source-aware rerank path as the

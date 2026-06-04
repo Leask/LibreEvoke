@@ -15,9 +15,9 @@ from research_sae_common import ensure_dir, write_json
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DATA_ROOT = Path('/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared')
+DEFAULT_DATA_ROOT = Path('/Volumes/Betty/Tmp/ii42_sae_beir15_shared')
 DEFAULT_CHECKPOINT = (
-    Path('/Volumes/Betty/Tmp/psql_bm25s_sae_m54/checkpoints')
+    Path('/Volumes/Betty/Tmp/ii42_sae_m54/checkpoints')
     / 'm54-e2-clean-text_atom_student.pt'
 )
 DEFAULT_OUTPUT_DIR = REPO_ROOT / 'results/sae/m55/stage-b-anchor-smoke'

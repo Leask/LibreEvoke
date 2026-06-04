@@ -14,7 +14,7 @@ The new `SBMXM001` format stores:
 - float32 impact stream, one impact per posting;
 - optional query/expected rows only for standalone parity harnesses.
 
-The PostgreSQL generation function now also accepts `SBMXM001`; query dimensions and weights still arrive at runtime through the existing `psql_bm25s_sae_block_max_query_generation(...)` SQL path.
+The PostgreSQL generation function now also accepts `SBMXM001`; query dimensions and weights still arrive at runtime through the existing `ii42_sae_block_max_query_generation(...)` SQL path.
 
 ## Implementation
 
@@ -31,7 +31,7 @@ scripts/research_sae_packed_microblock_benchmark.py
 Updated file:
 
 ```text
-src/psql_bm25s_sae_blockmax.c
+src/ii42_sae_blockmax.c
 ```
 
 The standalone reader decodes the compact entry stream into an in-memory block-entry table so that the query traversal remains comparable to the current C path. This is intentional for this phase: the goal is to validate the compact generation bytes and SQL runtime contract before optimizing resident-memory layout.
@@ -46,7 +46,7 @@ Commands run:
 python3 -m py_compile scripts/research_sae_block_max_export_packed_microblock.py scripts/research_sae_packed_microblock_benchmark.py scripts/test_research_sae_packed_microblock_reader.py scripts/test_research_sae_packed_microblock_pg_generation.py
 python3 scripts/test_research_sae_packed_microblock_reader.py
 make PG_CONFIG=/opt/homebrew/Cellar/postgresql@18/18.3/bin/pg_config PG_SYSROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
-python3 scripts/test_research_sae_packed_microblock_pg_generation.py --temp-postgres --library ./psql_bm25s.dylib
+python3 scripts/test_research_sae_packed_microblock_pg_generation.py --temp-postgres --library ./ii42.dylib
 python3 scripts/research_sae_packed_microblock_benchmark.py --output-dir results/sae/phase34/current
 ```
 
@@ -54,7 +54,7 @@ The default `make` command could not find `pg_config` in `PATH`, and Homebrew Po
 
 ## Real-Artifact Results
 
-The benchmark used `/tmp/psql_bm25s_sae_quality_matrix`, run `sae_8192_64`, `top_k=100`, `micro_block_size=2`, `layout=sae_tree`, and `score_mode=normalized_idf_dot`.
+The benchmark used `/tmp/ii42_sae_quality_matrix`, run `sae_8192_64`, `top_k=100`, `micro_block_size=2`, `layout=sae_tree`, and `score_mode=normalized_idf_dot`.
 
 | Dataset | Docs | Queries | Exact | Generation bytes/posting | Payload bytes/posting | C seconds | Opened docs | Scored docs |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |

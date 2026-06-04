@@ -5,7 +5,7 @@ Date: 2026-03-23
 ## Scope
 
 This benchmark compares the maintenance variants of the same
-`psql_bm25s` build on the same local PostgreSQL instance:
+`ii42` build on the same local PostgreSQL instance:
 
 - default realtime maintenance: `consistency = 'realtime'`
 - manual refresh mode: `consistency = 'manual'`
@@ -20,7 +20,7 @@ The benchmark setup was:
 - 100 deleted documents
 - 200 measured queries
 - `top_k = 20`
-- `int4[]` / `psql_bm25s_query_ids(...)`
+- `int4[]` / `ii42_query_ids(...)`
 
 Raw output is stored in
 `auto-maintenance-2026-03-23.json`.
@@ -118,9 +118,9 @@ avoid first-read rebuilds, while keeping the canonical query path exact.
 
 Behavioral difference:
 
-- manual mode query after insert: `psql_bm25s index is stale`
-- manual mode query after update: `psql_bm25s index is stale`
-- manual mode query after delete + vacuum: `psql_bm25s index is stale`
+- manual mode query after insert: `ii42 index is stale`
+- manual mode query after update: `ii42 index is stale`
+- manual mode query after delete + vacuum: `ii42 index is stale`
 - automatic mode query after insert: succeeds immediately
 - automatic mode query after update: succeeds immediately
 - automatic mode query after delete + vacuum: succeeds immediately

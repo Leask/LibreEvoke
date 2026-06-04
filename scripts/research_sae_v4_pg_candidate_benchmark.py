@@ -35,7 +35,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--data-root',
         type=Path,
-        default=Path('/Volumes/Betty/Tmp/psql_bm25s_sae_quality_matrix'),
+        default=Path('/Volumes/Betty/Tmp/ii42_sae_quality_matrix'),
     )
     parser.add_argument('--datasets', nargs='+', default=DEFAULT_DATASETS)
     parser.add_argument('--run-name', default='sae_8192_64')

@@ -14,18 +14,18 @@ from research_sae_common import ensure_dir, write_json
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT_DIR = REPO_ROOT / 'results/sae/m52/data-manifest'
 DEFAULT_BEIR_SHARED_ROOT = (
-    Path('/Volumes/Betty/Tmp') / 'psql_bm25s_sae_beir15_shared'
+    Path('/Volumes/Betty/Tmp') / 'ii42_sae_beir15_shared'
 )
 DEFAULT_BEIR_OFFICIAL_ROOT = (
-    Path('/Volumes/Betty/Tmp') / 'psql_bm25s_dataset_cache' / 'beir_official'
+    Path('/Volumes/Betty/Tmp') / 'ii42_dataset_cache' / 'beir_official'
 )
 DEFAULT_M39_TRAIN_ROOT = (
     Path('/Volumes/Betty/Tmp')
-    / 'psql_bm25s_sae_m39_train_merged'
+    / 'ii42_sae_m39_train_merged'
     / 'm39-broad-plus-nfcorpus-expanded'
 )
 DEFAULT_REAL_CORPUS_ROOT = (
-    Path('/Volumes/Betty/Tmp') / 'psql_bm25s_sae_real_m20_pilot'
+    Path('/Volumes/Betty/Tmp') / 'ii42_sae_real_m20_pilot'
 )
 
 FULL15_DATASETS = [

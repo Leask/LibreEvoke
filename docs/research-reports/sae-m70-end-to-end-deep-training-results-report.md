@@ -123,7 +123,7 @@ NVIDIA PyTorch container:
 ```text
 host = huoju@100.123.2.95
 tmux = m70_e2e_m39
-image = leask/psql-bm25s-sae:pytorch26.03-aim
+image = leask/ii42-sae:pytorch26.03-aim
 output = /home/huoju/leask/runs/m70-e2e-m39-broad-fromzero-e8
 log = /home/huoju/leask/logs/m70-e2e-m39-broad-fromzero-e8.log
 ```
@@ -257,7 +257,7 @@ The best local soft-teacher setting was scaled on Spark:
 ```text
 host = huoju@100.123.2.95
 tmux = m70_soft_w010_e18
-image = leask/psql-bm25s-sae:pytorch26.03-aim
+image = leask/ii42-sae:pytorch26.03-aim
 output = /home/huoju/leask/runs/m70-e2e-m39-soft-teacher-w010-e18
 log = /home/huoju/leask/logs/m70-e2e-m39-soft-teacher-w010-e18.log
 ```

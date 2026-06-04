@@ -4,11 +4,11 @@ set -euo pipefail
 
 SPARK_HOST=${SPARK_HOST:-huoju@100.123.2.95}
 REMOTE_ROOT=${REMOTE_ROOT:-/home/huoju/leask}
-REPO_DIR=${REPO_DIR:-$REMOTE_ROOT/psql_bm25s_sae}
+REPO_DIR=${REPO_DIR:-$REMOTE_ROOT/ii42_sae}
 DIFFSAE_DIR=${DIFFSAE_DIR:-$REMOTE_ROOT/diffsae-codex}
 RUNS_ROOT=${RUNS_ROOT:-$REMOTE_ROOT/runs}
 DATA_ROOT=${DATA_ROOT:-$REMOTE_ROOT/data}
-IMAGE=${IMAGE:-leask/psql-bm25s-sae:pytorch26.03}
+IMAGE=${IMAGE:-leask/ii42-sae:pytorch26.03}
 
 RUN_NAME=${RUN_NAME:-bm25sae-m150-a1-c7-official-gate-v1}
 SESSION=${SESSION:-m150_c7_official_gate}

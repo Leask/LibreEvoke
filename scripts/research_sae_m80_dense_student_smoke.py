@@ -21,7 +21,7 @@ from research_sae_common import ensure_dir, read_jsonl, tokenize, write_json
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CORPUS_DIR = (
     Path('/Volumes/Betty/Tmp')
-    / 'psql_bm25s_sae_m80'
+    / 'ii42_sae_m80'
     / 'neutral-stage-a-v0'
 )
 DEFAULT_OUTPUT_DIR = REPO_ROOT / 'results/sae/m80/dense-student-smoke'

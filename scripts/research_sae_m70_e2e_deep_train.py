@@ -25,7 +25,7 @@ from research_sae_common import ensure_dir, parse_vector, read_jsonl, tokenize, 
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DATA_ROOT = Path('/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared')
+DEFAULT_DATA_ROOT = Path('/Volumes/Betty/Tmp/ii42_sae_beir15_shared')
 DEFAULT_OUTPUT_DIR = REPO_ROOT / 'results/sae/m70/e2e-deep-smoke'
 DEFAULT_DATASETS = ['scifact', 'nfcorpus']
 

@@ -32,7 +32,7 @@ from research_sae_common import (
 from research_sae_export_embeddings import embed_texts
 
 
-DEFAULT_OUTPUT_ROOT = Path('/Volumes/Betty/Tmp') / 'psql_bm25s_sae_beir15_shared'
+DEFAULT_OUTPUT_ROOT = Path('/Volumes/Betty/Tmp') / 'ii42_sae_beir15_shared'
 
 
 def parse_args() -> argparse.Namespace:

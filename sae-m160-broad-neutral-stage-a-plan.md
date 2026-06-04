@@ -201,7 +201,7 @@ n_features: 16384
 feature_k: 96
 checkpoint source: none
 device: spark cuda
-clearml_project: psql_bm25s_sae/M160
+clearml_project: ii42_sae/M160
 ```
 
 Optional capacity ablation after the primary run:
@@ -344,7 +344,7 @@ Create these tools before launching M160A training:
    - builds source-weighted manifest files;
    - refuses to produce a manifest if Wikipedia/arXiv/PubMed are missing.
 2. `run_m160a_broad_neutral_stage_a_spark.sh`
-   - launches from scratch under ClearML `psql_bm25s_sae/M160`;
+   - launches from scratch under ClearML `ii42_sae/M160`;
    - writes output to
      `/home/huoju/leask/runs/bm25sae-m160a-pplx16384k96-stagea-v1`.
 3. `research_sae_m160_stage_a_gate.py`

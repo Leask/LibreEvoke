@@ -14,7 +14,7 @@ EATMH002 compact doc-row payload
 The canonical runtime SQL contract is:
 
 ```text
-psql_bm25s_evidence_atom_query_by_id(
+ii42_evidence_atom_query_by_id(
     generation_table,
     generation_id,
     query_atoms[],
@@ -42,7 +42,7 @@ the existing query atom builder, and compares:
 ```text
 Python EvidencePayload.query
 standalone C evidence payload reader
-PostgreSQL psql_bm25s_evidence_atom_query_by_id
+PostgreSQL ii42_evidence_atom_query_by_id
 ```
 
 The report includes:
@@ -59,7 +59,7 @@ The report includes:
 The runner defaults to the local full15 root:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared
+/Volumes/Betty/Tmp/ii42_sae_beir15_shared
 ```
 
 It can also be run against smaller dataset subsets for smoke checks.
@@ -73,7 +73,7 @@ PYTHONPATH=scripts python3 \
   scripts/research_sae_m21_runtime_evidence_atom_parity.py \
   --datasets scifact \
   --max-queries 2 \
-  --output-dir /Volumes/Betty/Tmp/psql_bm25s_sae_reports/m21-runtime-evidence-smoke \
+  --output-dir /Volumes/Betty/Tmp/ii42_sae_reports/m21-runtime-evidence-smoke \
   --temp-postgres
 ```
 
@@ -96,7 +96,7 @@ The existing PostgreSQL regression smoke also passed:
 PYTHONPATH=scripts python3 \
   scripts/test_research_sae_evidence_atom_pg_generation.py \
   --temp-postgres \
-  --library ./psql_bm25s.dylib
+  --library ./ii42.dylib
 ```
 
 Result:
@@ -112,7 +112,7 @@ Command:
 ```bash
 PYTHONPATH=scripts python3 \
   scripts/research_sae_m21_runtime_evidence_atom_parity.py \
-  --output-dir /Volumes/Betty/Tmp/psql_bm25s_sae_reports/m21-runtime-evidence-full15 \
+  --output-dir /Volumes/Betty/Tmp/ii42_sae_reports/m21-runtime-evidence-full15 \
   --temp-postgres
 ```
 
@@ -200,7 +200,7 @@ PYTHONPATH=scripts python3 \
   scripts/research_sae_m26_dynamic_budget_sim.py \
   --datasets scifact \
   --max-queries 2 \
-  --output-dir /Volumes/Betty/Tmp/psql_bm25s_sae_reports/m26-dynamic-budget-smoke
+  --output-dir /Volumes/Betty/Tmp/ii42_sae_reports/m26-dynamic-budget-smoke
 ```
 
 Result:
@@ -217,7 +217,7 @@ Full15 command:
 ```bash
 PYTHONPATH=scripts python3 \
   scripts/research_sae_m26_dynamic_budget_sim.py \
-  --output-dir /Volumes/Betty/Tmp/psql_bm25s_sae_reports/m26-dynamic-budget-full15
+  --output-dir /Volumes/Betty/Tmp/ii42_sae_reports/m26-dynamic-budget-full15
 ```
 
 Full15 decision:
@@ -241,5 +241,5 @@ current M27 closure plan:
 PYTHONPATH=scripts python3 \
   scripts/research_sae_m26_dynamic_budget_sim.py \
   --fixed-sweep \
-  --output-dir /Volumes/Betty/Tmp/psql_bm25s_sae_reports/m26-dynamic-budget-full15-sweep
+  --output-dir /Volumes/Betty/Tmp/ii42_sae_reports/m26-dynamic-budget-full15-sweep
 ```

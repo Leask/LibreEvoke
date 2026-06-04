@@ -42,9 +42,9 @@ documents and qrels.
 ```bash
 python3 scripts/benchmark_sae_quality_matrix.py \
   --datasets scifact scidocs nfcorpus arguana fiqa \
-  --datasets-dir /Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official \
-  --work-dir /tmp/psql_bm25s_sae_quality_matrix \
-  --output /tmp/psql_bm25s_sae_quality_matrix/sae_quality_matrix.json \
+  --datasets-dir /Volumes/Betty/Tmp/ii42_dataset_cache/beir_official \
+  --work-dir /tmp/ii42_sae_quality_matrix \
+  --output /tmp/ii42_sae_quality_matrix/sae_quality_matrix.json \
   --embedding-dim 768 \
   --latent-dims 8192 \
   --active-dims 64 \
@@ -58,9 +58,9 @@ python3 scripts/benchmark_sae_quality_matrix.py \
 The script writes:
 
 ```text
-/tmp/psql_bm25s_sae_quality_matrix/sae_quality_matrix.json
-/tmp/psql_bm25s_sae_quality_matrix/sae_quality_matrix.md
-/tmp/psql_bm25s_sae_quality_matrix/sae_weight_sweep_summary.json
+/tmp/ii42_sae_quality_matrix/sae_quality_matrix.json
+/tmp/ii42_sae_quality_matrix/sae_quality_matrix.md
+/tmp/ii42_sae_quality_matrix/sae_weight_sweep_summary.json
 ```
 
 ## Fixed-Weight Result

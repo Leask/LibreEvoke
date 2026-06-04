@@ -14,7 +14,7 @@ results/sae/text-atoms/full15-shared-dense-budget16-w0p04-token-char/
 Temporary evaluator data root:
 
 ```text
-/tmp/psql_bm25s_sae_full15_budget16_w0p04_physical/
+/tmp/ii42_sae_full15_budget16_w0p04_physical/
 ```
 
 Evaluator output:

@@ -23,9 +23,9 @@ The resident table contract is now created and managed through experimental C
 helpers:
 
 ```sql
-SELECT psql_bm25s_sae_generation_create_table('schema_name', 'sae_generations');
+SELECT ii42_sae_generation_create_table('schema_name', 'sae_generations');
 
-SELECT psql_bm25s_sae_generation_upsert(
+SELECT ii42_sae_generation_upsert(
     'schema_name.sae_generations'::regclass,
     'generation-or-index-id',
     generation_bytes,
@@ -33,11 +33,11 @@ SELECT psql_bm25s_sae_generation_upsert(
 );
 
 SELECT *
-FROM psql_bm25s_sae_generation_list(
+FROM ii42_sae_generation_list(
     'schema_name.sae_generations'::regclass
 );
 
-SELECT psql_bm25s_sae_generation_delete(
+SELECT ii42_sae_generation_delete(
     'schema_name.sae_generations'::regclass,
     'generation-or-index-id'
 );
@@ -62,7 +62,7 @@ Phase 4.2 adds a semantic facade over the by-id resident generation query:
 
 ```sql
 SELECT *
-FROM psql_bm25s_sae_readonly_index_query(
+FROM ii42_sae_readonly_index_query(
     'schema_name.sae_generations'::regclass,
     'index-id',
     ARRAY[1, 2, 3]::int4[],
@@ -73,7 +73,7 @@ FROM psql_bm25s_sae_readonly_index_query(
 ```
 
 It currently calls the same C traversal as
-`psql_bm25s_sae_block_max_query_generation_by_id(...)`. The difference is the
+`ii42_sae_block_max_query_generation_by_id(...)`. The difference is the
 API intent: callers pass an `index_id`, not a raw payload, and PostgreSQL
 returns TID, score, rank, and traversal diagnostics. That is the minimum shape
 needed before a future access method can hide the resident generation table.
@@ -171,7 +171,7 @@ generation format: SBMXM001
 layout: sae_overlap_greedy
 micro_block_size: 1
 score_mode: normalized_idf_dot
-query API: psql_bm25s_sae_readonly_index_query(...)
+query API: ii42_sae_readonly_index_query(...)
 ```
 
 The previous upper-bound selectivity bottleneck is resolved for the read-only
@@ -214,11 +214,11 @@ Commands run:
 ```bash
 python3 -m py_compile scripts/test_research_sae_resident_generation_pg.py scripts/research_sae_resident_generation_benchmark.py scripts/research_sae_bound_selectivity_sweep.py scripts/test_research_sae_block_max_pg_generation.py
 make -B PG_CONFIG=/opt/homebrew/Cellar/postgresql@18/18.3/bin/pg_config PG_SYSROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
-python3 scripts/test_research_sae_resident_generation_pg.py --temp-postgres --library ./psql_bm25s.dylib
-python3 scripts/test_research_sae_block_max_pg_generation.py --temp-postgres --library ./psql_bm25s.dylib
-python3 scripts/test_research_sae_packed_microblock_pg_generation.py --temp-postgres --library ./psql_bm25s.dylib
+python3 scripts/test_research_sae_resident_generation_pg.py --temp-postgres --library ./ii42.dylib
+python3 scripts/test_research_sae_block_max_pg_generation.py --temp-postgres --library ./ii42.dylib
+python3 scripts/test_research_sae_packed_microblock_pg_generation.py --temp-postgres --library ./ii42.dylib
 python3 scripts/test_research_sae_packed_microblock_reader.py
-python3 scripts/research_sae_bound_selectivity_sweep.py --temp-postgres --library ./psql_bm25s.dylib --datasets scifact scidocs nfcorpus arguana fiqa --layouts sae_overlap_greedy,sae_signature --micro-block-sizes 2,4 --output-dir results/sae/phase40/bound-selectivity
-python3 scripts/research_sae_bound_selectivity_sweep.py --temp-postgres --library ./psql_bm25s.dylib --datasets scifact scidocs nfcorpus arguana fiqa --layouts sae_overlap_greedy --micro-block-sizes 1,2 --output-dir results/sae/phase43/doc-bound-selectivity
-python3 scripts/research_sae_resident_generation_benchmark.py --temp-postgres --library ./psql_bm25s.dylib --datasets scifact scidocs nfcorpus arguana fiqa --output-dir results/sae/phase43/doc-bound-resident-generation
+python3 scripts/research_sae_bound_selectivity_sweep.py --temp-postgres --library ./ii42.dylib --datasets scifact scidocs nfcorpus arguana fiqa --layouts sae_overlap_greedy,sae_signature --micro-block-sizes 2,4 --output-dir results/sae/phase40/bound-selectivity
+python3 scripts/research_sae_bound_selectivity_sweep.py --temp-postgres --library ./ii42.dylib --datasets scifact scidocs nfcorpus arguana fiqa --layouts sae_overlap_greedy --micro-block-sizes 1,2 --output-dir results/sae/phase43/doc-bound-selectivity
+python3 scripts/research_sae_resident_generation_benchmark.py --temp-postgres --library ./ii42.dylib --datasets scifact scidocs nfcorpus arguana fiqa --output-dir results/sae/phase43/doc-bound-resident-generation
 ```

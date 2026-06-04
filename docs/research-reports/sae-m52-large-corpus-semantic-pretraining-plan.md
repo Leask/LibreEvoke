@@ -9,7 +9,7 @@ training command:
 
 1. `xiaoni-mbp.local` has the BEIR15 shared artifacts, BEIR official data, and
    a fresh arXiv/PubMed commons sample staged under
-   `/Users/leask/Tmp/psql_bm25s_sae_data`.
+   `/Users/leask/Tmp/ii42_sae_data`.
 2. The first M52A shard validated the end-to-end teacher materialization and
    student training path, but arXiv/PubMed coverage was too small in the pilot
    dump. It produced `47,992` docs and `11,998` queries.
@@ -73,7 +73,7 @@ watcher PID `48227` has started the same plain Stage-A pretrain configuration
 used for M52D against:
 
 ```text
-/Users/leask/Tmp/psql_bm25s_sae_m52/teacher/m52e-balanced-no-wiki-750k
+/Users/leask/Tmp/ii42_sae_m52/teacher/m52e-balanced-no-wiki-750k
 ```
 
 The current M52E xiaoni pretrain was launched before Aim was added and should
@@ -158,9 +158,9 @@ The concrete builder is:
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_m52_corpus_builder.py \
-  --output-root /Users/leask/Tmp/psql_bm25s_sae_m52/stage_a \
-  --beir-official-root /Users/leask/Tmp/psql_bm25s_sae_data/beir_official \
-  --real-corpus-root /Users/leask/Tmp/psql_bm25s_sae_data/real_m20_pilot \
+  --output-root /Users/leask/Tmp/ii42_sae_m52/stage_a \
+  --beir-official-root /Users/leask/Tmp/ii42_sae_data/beir_official \
+  --real-corpus-root /Users/leask/Tmp/ii42_sae_data/real_m20_pilot \
   --target-units 100000 \
   --allow-hf-wikipedia
 ```
@@ -261,7 +261,7 @@ mark reports as cross-validation, not held-out product quality.
 The current canonical M40 checkpoint trained on this merged root:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_m39_train_merged/m39-broad-plus-nfcorpus-expanded
+/Volumes/Betty/Tmp/ii42_sae_m39_train_merged/m39-broad-plus-nfcorpus-expanded
 ```
 
 Current data scope:
@@ -338,8 +338,8 @@ Flora's `/Volumes/Betty/Tmp` mounted.
 Execution layout on `xiaoni`:
 
 ```text
-/Users/leask/Tmp/psql_bm25s_sae_data
-/Users/leask/Tmp/psql_bm25s_sae_m52
+/Users/leask/Tmp/ii42_sae_data
+/Users/leask/Tmp/ii42_sae_m52
 ```
 
 First steps:
@@ -355,9 +355,9 @@ First steps:
 Current `xiaoni` staging roots:
 
 ```text
-/Users/leask/Tmp/psql_bm25s_sae_data/beir15_shared
-/Users/leask/Tmp/psql_bm25s_sae_data/beir_official
-/Users/leask/Tmp/psql_bm25s_sae_data/real_m20_pilot
+/Users/leask/Tmp/ii42_sae_data/beir15_shared
+/Users/leask/Tmp/ii42_sae_data/beir_official
+/Users/leask/Tmp/ii42_sae_data/real_m20_pilot
 ```
 
 ## Spark/GB10 Monitored Training Plan
@@ -368,7 +368,7 @@ inside `/home/huoju/leask`.
 Current Spark layout:
 
 ```text
-/home/huoju/leask/psql_bm25s_sae
+/home/huoju/leask/ii42_sae
 /home/huoju/leask/aim
 /home/huoju/leask/logs
 ```
@@ -376,8 +376,8 @@ Current Spark layout:
 Current container images:
 
 ```text
-leask/psql-bm25s-sae:pytorch26.03
-leask/psql-bm25s-sae:pytorch26.03-aim
+leask/ii42-sae:pytorch26.03
+leask/ii42-sae:pytorch26.03-aim
 ```
 
 The base image uses NVIDIA's `nvcr.io/nvidia/pytorch:26.03-py3` image, because

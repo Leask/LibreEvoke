@@ -4,7 +4,7 @@ Date: 2026-05-06
 
 ## Purpose
 
-This plan explores whether psql_bm25s should support a new sparse retrieval
+This plan explores whether ii42 should support a new sparse retrieval
 family based on Sparse Autoencoders (SAEs) over existing dense embeddings.
 The first research phase intentionally leans toward SAE and latent-concept
 retrieval because that path can reuse the current dense embedding pipeline
@@ -18,7 +18,7 @@ SPLADE, or BGE-M3 model.
 
 Existing text embedding models already encode useful semantic structure. If a
 small SAE can project those dense vectors into a sparse latent concept space,
-then psql_bm25s may be able to add a third retrieval signal:
+then ii42 may be able to add a third retrieval signal:
 
 ```text
 text
@@ -47,7 +47,7 @@ This could provide a candidate source that is:
 4. What active-dimension budget is practical for document and query vectors?
 5. Does IDF or BM25-like saturation improve latent concept retrieval?
 6. Can the representation be maintained incrementally inside PostgreSQL?
-7. Is a native psql_bm25s sparse-latent index justified, or should this remain
+7. Is a native ii42 sparse-latent index justified, or should this remain
    a sidecar experimental feature?
 
 ## Reference Scope
@@ -205,12 +205,12 @@ Candidate implementation path:
 4. Add block max metadata for safe pruning.
 5. Evaluate learned-sparse-specific approximations inspired by Seismic/SINDI.
 6. Integrate eventual maintenance and shared preload patterns from the current
-   psql_bm25s design.
+   ii42 design.
 
 Native SQL surface sketch:
 
 ```sql
-psql_bm25s_sparse_latent_query(
+ii42_sparse_latent_query(
     index_name regclass,
     dimensions integer[],
     weights real[],
@@ -221,7 +221,7 @@ psql_bm25s_sparse_latent_query(
 Potential hybrid helper:
 
 ```sql
-psql_bm25s_hybrid_sparse_latent_candidates(
+ii42_hybrid_sparse_latent_candidates(
     source_name text,
     index_name regclass,
     dimensions integer[],

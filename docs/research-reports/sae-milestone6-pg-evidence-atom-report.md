@@ -24,7 +24,7 @@ Direct bytea query:
 
 ```sql
 SELECT *
-FROM psql_bm25s_evidence_atom_query(
+FROM ii42_evidence_atom_query(
     generation := $1::bytea,
     query_atoms := $2::int4[],
     query_weights := $3::real[],
@@ -37,7 +37,7 @@ Generation-table query:
 
 ```sql
 SELECT *
-FROM psql_bm25s_evidence_atom_query_by_id(
+FROM ii42_evidence_atom_query_by_id(
     generation_table := 'sae_generations'::regclass,
     generation_id := 'evidence-smoke',
     query_atoms := $1::int4[],
@@ -51,8 +51,8 @@ The generation-table form intentionally reuses the existing experimental SAE
 generation table helpers:
 
 ```text
-psql_bm25s_sae_generation_create_table
-psql_bm25s_sae_generation_upsert
+ii42_sae_generation_create_table
+ii42_sae_generation_upsert
 ```
 
 That keeps the read-only resident storage contract shared while the payload

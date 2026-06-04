@@ -1,7 +1,7 @@
 {
   "config": {
     "cycle_count": 6,
-    "db_name": "psql_bm25s_v2_churn_bench",
+    "db_name": "ii42_v2_churn_bench",
     "delete_per_cycle": 50,
     "doc_count": 5000,
     "doc_len": 24,
@@ -22,8 +22,8 @@
         {
           "commit_ms": 0.0,
           "cycle": 0,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
           "query": {
             "avg_ms": 0.10410412272904068,
             "p50_ms": 0.07491701398976147,
@@ -36,8 +36,8 @@
         {
           "commit_ms": 15.171875013038516,
           "cycle": 1,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=3, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=3, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
           "query": {
             "avg_ms": 0.058287507854402065,
             "p50_ms": 0.046687491703778505,
@@ -50,8 +50,8 @@
         {
           "commit_ms": 13.880332990083843,
           "cycle": 2,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=5, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=5, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
           "query": {
             "avg_ms": 0.136574178468436,
             "p50_ms": 0.10785399354062974,
@@ -64,8 +64,8 @@
         {
           "commit_ms": 13.55733402306214,
           "cycle": 3,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=7, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=7, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
           "query": {
             "avg_ms": 0.07968505786266178,
             "p50_ms": 0.06889598444104195,
@@ -78,8 +78,8 @@
         {
           "commit_ms": 14.635792002081871,
           "cycle": 4,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=9, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=9, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
           "query": {
             "avg_ms": 0.05086129123810679,
             "p50_ms": 0.03966700751334429,
@@ -92,8 +92,8 @@
         {
           "commit_ms": 13.357541989535093,
           "cycle": 5,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=11, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=11, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
           "query": {
             "avg_ms": 0.05385161435697228,
             "p50_ms": 0.041229475755244493,
@@ -106,8 +106,8 @@
         {
           "commit_ms": 14.657207997515798,
           "cycle": 6,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=13, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=13, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
           "query": {
             "avg_ms": 0.056205379660241306,
             "p50_ms": 0.04541649832390249,
@@ -122,7 +122,7 @@
         "avg_commit_ms": 12.18001200218818,
         "avg_vacuum_ms": 23.436898864539607,
         "final_rebuild_count": 13,
-        "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+        "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=0, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
         "max_qps": 19661.317588625636,
         "max_rebuild_increment": 2,
         "median_qps": 17156.334810160814,
@@ -138,8 +138,8 @@
         {
           "commit_ms": 0.0,
           "cycle": 0,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
           "query": {
             "avg_ms": 0.07575585215818137,
             "p50_ms": 0.057770987041294575,
@@ -152,8 +152,8 @@
         {
           "commit_ms": 3.048083046451211,
           "cycle": 1,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=1, pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400, stale=false)",
           "query": {
             "avg_ms": 0.1361229276517406,
             "p50_ms": 0.09408351616002619,
@@ -166,8 +166,8 @@
         {
           "commit_ms": 2.9813749715685844,
           "cycle": 2,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=200, pending_deletes=200, delta_records=400, delta_bytes=24800, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=1, pending_writes=200, pending_deletes=200, delta_records=400, delta_bytes=24800, stale=false)",
           "query": {
             "avg_ms": 0.12982036510948092,
             "p50_ms": 0.044396030716598034,
@@ -180,8 +180,8 @@
         {
           "commit_ms": 2.774957974907011,
           "cycle": 3,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=300, pending_deletes=300, delta_records=600, delta_bytes=37200, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=1, pending_writes=300, pending_deletes=300, delta_records=600, delta_bytes=37200, stale=false)",
           "query": {
             "avg_ms": 0.11499875225126743,
             "p50_ms": 0.07608349551446736,
@@ -194,8 +194,8 @@
         {
           "commit_ms": 3.3463750150986016,
           "cycle": 4,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=400, pending_deletes=400, delta_records=800, delta_bytes=49600, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=1, pending_writes=400, pending_deletes=400, delta_records=800, delta_bytes=49600, stale=false)",
           "query": {
             "avg_ms": 0.12435742828529328,
             "p50_ms": 0.08658302249386907,
@@ -208,8 +208,8 @@
         {
           "commit_ms": 2.7192499837838113,
           "cycle": 5,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
           "query": {
             "avg_ms": 0.1044258166803047,
             "p50_ms": 0.08006300777196884,
@@ -222,8 +222,8 @@
         {
           "commit_ms": 3.4518750035203993,
           "cycle": 6,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=2, pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=2, pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400, stale=false)",
           "query": {
             "avg_ms": 0.12879743357189,
             "p50_ms": 0.07114547770470381,
@@ -238,7 +238,7 @@
         "avg_commit_ms": 2.617416570761374,
         "avg_vacuum_ms": 7.888178573921323,
         "final_rebuild_count": 2,
-        "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
+        "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=0, auto_rebuild_churn_ratio=0)",
         "max_qps": 13200.300326791366,
         "max_rebuild_increment": 1,
         "median_qps": 8041.337086079495,
@@ -254,8 +254,8 @@
         {
           "commit_ms": 0.0,
           "cycle": 0,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=1, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
           "query": {
             "avg_ms": 0.03841663186904043,
             "p50_ms": 0.031833507819101214,
@@ -268,8 +268,8 @@
         {
           "commit_ms": 3.323541022837162,
           "cycle": 1,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=1, pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=1, pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400, stale=false)",
           "query": {
             "avg_ms": 0.07518831931520253,
             "p50_ms": 0.0439790019299835,
@@ -282,8 +282,8 @@
         {
           "commit_ms": 17.051166971214116,
           "cycle": 2,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=2, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
           "query": {
             "avg_ms": 0.04530588106717914,
             "p50_ms": 0.033854012144729495,
@@ -296,8 +296,8 @@
         {
           "commit_ms": 4.075292032212019,
           "cycle": 3,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=2, pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=2, pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400, stale=false)",
           "query": {
             "avg_ms": 0.12652365257963538,
             "p50_ms": 0.08774999878369272,
@@ -310,8 +310,8 @@
         {
           "commit_ms": 14.482250029686838,
           "cycle": 4,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=3, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=3, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
           "query": {
             "avg_ms": 0.039974109968170524,
             "p50_ms": 0.032416515750810504,
@@ -324,8 +324,8 @@
         {
           "commit_ms": 6.042417022399604,
           "cycle": 5,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=3, pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=3, pending_writes=100, pending_deletes=100, delta_records=200, delta_bytes=12400, stale=false)",
           "query": {
             "avg_ms": 0.14753083931282163,
             "p50_ms": 0.09683301323093474,
@@ -338,8 +338,8 @@
         {
           "commit_ms": 14.43804200971499,
           "cycle": 6,
-          "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
-          "maintenance_state": "psql_bm25s_maintenance_state(rebuilds=4, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
+          "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
+          "maintenance_state": "ii42_maintenance_state(rebuilds=4, pending_writes=0, pending_deletes=0, delta_records=0, delta_bytes=0, stale=false)",
           "query": {
             "avg_ms": 0.052604080410674214,
             "p50_ms": 0.042270985431969166,
@@ -354,7 +354,7 @@
         "avg_commit_ms": 8.487529869723533,
         "avg_vacuum_ms": 4.920321566584919,
         "final_rebuild_count": 4,
-        "maintenance_policy": "psql_bm25s_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
+        "maintenance_policy": "ii42_maintenance_policy(auto_maintain=true, auto_rebuild_threshold=1000, auto_rebuild_delta_bytes=50000, auto_rebuild_churn_ratio=0.05)",
         "max_qps": 26030.392341757837,
         "max_rebuild_increment": 1,
         "median_qps": 19009.9321610246,

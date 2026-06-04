@@ -36,13 +36,13 @@ the M20 real-corpus efficiency path.
 Stable artifact root:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_real_m20_pilot
+/Volumes/Betty/Tmp/ii42_sae_real_m20_pilot
 ```
 
 Report output:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_reports/m20-real-corpus-pilot
+/Volumes/Betty/Tmp/ii42_sae_reports/m20-real-corpus-pilot
 ```
 
 Datasets:
@@ -83,7 +83,7 @@ PYTHONPATH=scripts python3 scripts/research_sae_export_embeddings.py \
   --dequantize-vector \
   --where "vector IS NOT NULL AND (title IS NOT NULL OR abstract IS NOT NULL) ORDER BY publish_date DESC" \
   --limit 5000 \
-  --output-dir /Volumes/Betty/Tmp/psql_bm25s_sae_real_m20_pilot/arxiv
+  --output-dir /Volumes/Betty/Tmp/ii42_sae_real_m20_pilot/arxiv
 ```
 
 Equivalent exports were run for:
@@ -97,9 +97,9 @@ Trained and encoded a 256-dimensional pilot SAE:
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_sweep.py \
-  --documents /Volumes/Betty/Tmp/psql_bm25s_sae_real_m20_pilot/training_combined/documents.jsonl \
-  --queries /Volumes/Betty/Tmp/psql_bm25s_sae_real_m20_pilot/training_combined/queries.jsonl \
-  --output-dir /Volumes/Betty/Tmp/psql_bm25s_sae_real_m20_pilot/shared_sae_4096_64_train \
+  --documents /Volumes/Betty/Tmp/ii42_sae_real_m20_pilot/training_combined/documents.jsonl \
+  --queries /Volumes/Betty/Tmp/ii42_sae_real_m20_pilot/training_combined/queries.jsonl \
+  --output-dir /Volumes/Betty/Tmp/ii42_sae_real_m20_pilot/shared_sae_4096_64_train \
   --latent-dims 4096 \
   --active-dims 64 \
   --score-modes normalized_idf_dot \
@@ -113,10 +113,10 @@ Ran M20 efficiency:
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_m20_efficiency_matrix.py \
-  --data-root /Volumes/Betty/Tmp/psql_bm25s_sae_real_m20_pilot \
+  --data-root /Volumes/Betty/Tmp/ii42_sae_real_m20_pilot \
   --datasets arxiv pubmed policy_ca_chunks \
   --run-name shared_sae_4096_64 \
-  --output-dir /Volumes/Betty/Tmp/psql_bm25s_sae_reports/m20-real-corpus-pilot \
+  --output-dir /Volumes/Betty/Tmp/ii42_sae_reports/m20-real-corpus-pilot \
   --head-sizes 16 \
   --doc-row-budgets 128 \
   --strategies scan \

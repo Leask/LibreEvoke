@@ -11,7 +11,7 @@ gate.
 This build creates clean official-BEIR train/test split artifacts under:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_m32_splits
+/Volumes/Betty/Tmp/ii42_sae_m32_splits
 ```
 
 The build writes text-only `documents.jsonl`, `queries.jsonl`,
@@ -23,9 +23,9 @@ materialization and training results are tracked in the M32 training report.
 
 | Field | Value |
 | --- | --- |
-| Official root | `/Volumes/Betty/Tmp/psql_bm25s_dataset_cache/beir_official` |
-| Current regression root | `/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared` |
-| Output root | `/Volumes/Betty/Tmp/psql_bm25s_sae_m32_splits` |
+| Official root | `/Volumes/Betty/Tmp/ii42_dataset_cache/beir_official` |
+| Current regression root | `/Volumes/Betty/Tmp/ii42_sae_beir15_shared` |
+| Output root | `/Volumes/Betty/Tmp/ii42_sae_m32_splits` |
 | Max docs per artifact/dataset | 20,000 |
 | Max train queries per dataset | 300 |
 | Max official-test queries per dataset | 300 |
@@ -94,7 +94,7 @@ Smoke:
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_m32_build_split_artifacts.py \
-  --output-root /Volumes/Betty/Tmp/psql_bm25s_sae_m32_splits_smoke \
+  --output-root /Volumes/Betty/Tmp/ii42_sae_m32_splits_smoke \
   --datasets fiqa scifact trec-covid \
   --max-docs 500 \
   --max-train-queries 20 \
@@ -105,7 +105,7 @@ Full split:
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_m32_build_split_artifacts.py \
-  --output-root /Volumes/Betty/Tmp/psql_bm25s_sae_m32_splits \
+  --output-root /Volumes/Betty/Tmp/ii42_sae_m32_splits \
   --max-docs 20000 \
   --max-train-queries 300 \
   --max-test-queries 300

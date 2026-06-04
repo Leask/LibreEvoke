@@ -132,24 +132,24 @@ make -B \
 PATH=/opt/homebrew/opt/postgresql@18/bin:/opt/homebrew/opt/libpq/bin:$PATH \
 python3 scripts/test_research_sae_resident_generation_pg.py \
   --temp-postgres \
-  --library ./psql_bm25s.dylib
+  --library ./ii42.dylib
 
 PATH=/opt/homebrew/opt/postgresql@18/bin:/opt/homebrew/opt/libpq/bin:$PATH \
 python3 scripts/test_research_sae_resident_generation_pg.py \
   --temp-postgres \
-  --library ./psql_bm25s.dylib \
+  --library ./ii42.dylib \
   --doc-super-block-size 64
 
 PATH=/opt/homebrew/opt/postgresql@18/bin:/opt/homebrew/opt/libpq/bin:$PATH \
 python3 scripts/test_research_sae_packed_microblock_pg_generation.py \
   --temp-postgres \
-  --library ./psql_bm25s.dylib
+  --library ./ii42.dylib
 
 for size in 4 8 16 32 64; do
   PATH=/opt/homebrew/opt/postgresql@18/bin:/opt/homebrew/opt/libpq/bin:$PATH \
   python3 scripts/research_sae_resident_generation_benchmark.py \
     --temp-postgres \
-    --library ./psql_bm25s.dylib \
+    --library ./ii42.dylib \
     --datasets scifact scidocs nfcorpus arguana fiqa \
     --doc-super-block-size "$size" \
     --output-dir "results/sae/phase45/superblock-size-${size}"
@@ -158,7 +158,7 @@ done
 PATH=/opt/homebrew/opt/postgresql@18/bin:/opt/homebrew/opt/libpq/bin:$PATH \
 python3 scripts/research_sae_resident_generation_benchmark.py \
   --temp-postgres \
-  --library ./psql_bm25s.dylib \
+  --library ./ii42.dylib \
   --datasets scifact scidocs nfcorpus arguana fiqa \
   --output-dir results/sae/phase45/docbound-default-resident-generation
 ```

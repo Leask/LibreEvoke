@@ -160,7 +160,7 @@ metapage -> active generation
 generation -> headers, dictionaries, doc table, block metadata, postings
 ```
 
-This matches the current `psql_bm25s` generation and preload model, keeps
+This matches the current `ii42` generation and preload model, keeps
 readers simple, and lets background maintenance publish a new resident
 generation atomically.
 

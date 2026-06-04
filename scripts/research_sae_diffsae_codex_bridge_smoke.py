@@ -35,7 +35,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             'Run a minimal diffsae-codex-style differentiable sparse '
-            'retrieval training smoke on psql_bm25s_sae materialized '
+            'retrieval training smoke on ii42_sae materialized '
             'candidate rows.'
         ),
     )

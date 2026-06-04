@@ -4,7 +4,7 @@
 
 This sweep exhausts the current focused semantic-coverage direction. It tests whether the previously useful `student_encoder_loss` focus signal can be converted into a promotable checkpoint with full15 ranking quality and native active8 physical-cost evidence.
 
-All runs use the BEIR-only rebuilt `shared_sae_8192_64` teacher under `/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared`. This keeps the comparison apples-to-apples with the previous focus6 report.
+All runs use the BEIR-only rebuilt `shared_sae_8192_64` teacher under `/Volumes/Betty/Tmp/ii42_sae_beir15_shared`. This keeps the comparison apples-to-apples with the previous focus6 report.
 
 Listwise candidate-budget training is materially more expensive than the other objectives, but training cost is not a promotion criterion. It remains in the sweep because a slower offline trainer is acceptable if it produces a better query-time index.
 
@@ -82,5 +82,5 @@ Candidate promotion requires no NDCG/MAP regression, no material active8 candida
 
 ## Raw Artifacts
 
-- Stable copied report root: `/Volumes/Betty/Tmp/psql_bm25s_sae_reports/m22-focused-objective-sweep`
+- Stable copied report root: `/Volumes/Betty/Tmp/ii42_sae_reports/m22-focused-objective-sweep`
 - Tracked report: `sae-milestone22-focused-objective-sweep-report.md`

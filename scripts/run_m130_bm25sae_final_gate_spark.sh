@@ -4,7 +4,7 @@ set -euo pipefail
 
 SPARK_HOST=${SPARK_HOST:-huoju@100.123.2.95}
 REMOTE_ROOT=${REMOTE_ROOT:-/home/huoju/leask}
-REPO_DIR=${REPO_DIR:-$REMOTE_ROOT/psql_bm25s_sae}
+REPO_DIR=${REPO_DIR:-$REMOTE_ROOT/ii42_sae}
 DIFFSAE_DIR=${DIFFSAE_DIR:-$REMOTE_ROOT/diffsae-codex}
 RUNS_ROOT=${RUNS_ROOT:-$REMOTE_ROOT/runs}
 IMAGE=${IMAGE:-nvcr.io/nvidia/pytorch:26.03-py3}

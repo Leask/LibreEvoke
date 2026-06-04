@@ -582,7 +582,7 @@ A focused expanded surface was built on Spark to check whether the V0 result was
 too candidate-set specific:
 
 ```text
-/home/huoju/leask/data/psql_bm25s_sae_m80/neutral-stage-a-v1-focused-expanded
+/home/huoju/leask/data/ii42_sae_m80/neutral-stage-a-v1-focused-expanded
 ```
 
 Manifest:

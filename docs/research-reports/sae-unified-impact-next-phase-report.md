@@ -62,8 +62,8 @@ Cached command:
 
 ```bash
 python3 scripts/research_sae_dense_replacement_eval.py \
-  --work-dir /tmp/psql_bm25s_sae_quality_matrix \
-  --output-dir /tmp/psql_bm25s_sae_dense_replacement \
+  --work-dir /tmp/ii42_sae_quality_matrix \
+  --output-dir /tmp/ii42_sae_dense_replacement \
   --datasets scifact scidocs nfcorpus arguana fiqa \
   --latent-dims 8192 \
   --active-dims 64 \
@@ -121,7 +121,7 @@ I tested query-side SAE sparsity while keeping document active dims at `64`.
 Command output:
 
 ```text
-/tmp/psql_bm25s_sae_dense_replacement_q16/dense_replacement_eval.md
+/tmp/ii42_sae_dense_replacement_q16/dense_replacement_eval.md
 ```
 
 Result:
@@ -141,7 +141,7 @@ Query sparsity reduces work, but quality loss appears on SciDocs and FiQA.
 Command output:
 
 ```text
-/tmp/psql_bm25s_sae_dense_replacement_q32/dense_replacement_eval.md
+/tmp/ii42_sae_dense_replacement_q32/dense_replacement_eval.md
 ```
 
 Result:
@@ -186,8 +186,8 @@ Command:
 
 ```bash
 python3 scripts/research_sae_impact_bound_sim.py \
-  --work-dir /tmp/psql_bm25s_sae_quality_matrix \
-  --output-dir /tmp/psql_bm25s_sae_impact_bound \
+  --work-dir /tmp/ii42_sae_quality_matrix \
+  --output-dir /tmp/ii42_sae_impact_bound \
   --datasets scifact scidocs nfcorpus arguana fiqa \
   --latent-dims 8192 \
   --active-dims 64 \

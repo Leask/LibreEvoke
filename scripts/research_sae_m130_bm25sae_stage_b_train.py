@@ -90,6 +90,16 @@ def parse_args() -> argparse.Namespace:
             'the training geometry matches evaluation.'
         ),
     )
+    parser.add_argument(
+        '--fusion-bm25-mode',
+        choices=['additive', 'residual', 'excess'],
+        default='additive',
+        help=(
+            'How BM25 contributes to the final BM25+SAE score. residual and '
+            'excess keep SAE as the primary ordering signal and use BM25 as a '
+            'bounded lexical boost instead of an equal additive source.'
+        ),
+    )
     parser.add_argument('--seed', type=int, default=1301)
     parser.add_argument('--device', default='cuda')
     parser.add_argument('--eval-every', type=int, default=250)
@@ -171,12 +181,24 @@ def final_bm25_sae_scores(
     sae_scale: torch.Tensor,
     bm25_scale: torch.Tensor,
     normalize_sae: bool = False,
+    bm25_mode: str = 'additive',
 ) -> torch.Tensor:
     sae = row_minmax(sae_scores) if normalize_sae else sae_scores
-    return (
-        F.softplus(sae_scale) * sae
-        + F.softplus(bm25_scale) * row_minmax(bm25_scores)
-    )
+    sae_gate = row_minmax(sae_scores)
+    bm25 = row_minmax(bm25_scores)
+    if bm25_mode == 'additive':
+        bm25_part = bm25
+    elif bm25_mode == 'residual':
+        # BM25 should fill lexical gaps, not overwrite confident SAE ranking.
+        # This keeps high-SAE candidates stable while still allowing BM25-only
+        # candidates to enter when SAE has weak evidence.
+        bm25_part = bm25 * (1.0 - sae_gate).clamp_min(0.0)
+    elif bm25_mode == 'excess':
+        # Only reward the part of BM25 evidence that exceeds SAE confidence.
+        bm25_part = (bm25 - sae_gate).clamp_min(0.0)
+    else:
+        raise ValueError(f'unsupported BM25 fusion mode: {bm25_mode}')
+    return F.softplus(sae_scale) * sae + F.softplus(bm25_scale) * bm25_part
 
 
 def build_retriever(
@@ -212,6 +234,7 @@ def evaluate_model(
     sae_scale: torch.Tensor,
     bm25_scale: torch.Tensor,
     normalize_sae: bool,
+    bm25_mode: str,
 ) -> dict[str, dict[str, float]]:
     retriever.eval()
     sae_chunks: list[torch.Tensor] = []
@@ -232,6 +255,7 @@ def evaluate_model(
                 sae_scale=sae_scale,
                 bm25_scale=bm25_scale,
                 normalize_sae=normalize_sae,
+                bm25_mode=bm25_mode,
             )
             sae_chunks.append(out.scores.detach().cpu())
             final_chunks.append(final.detach().cpu())
@@ -252,6 +276,7 @@ def evaluate_all_groups(
     sae_scale: torch.Tensor,
     bm25_scale: torch.Tensor,
     normalize_sae: bool,
+    bm25_mode: str,
 ) -> dict[str, Any]:
     output: dict[str, Any] = {}
     for group, rows in group_indices(bank).items():
@@ -265,6 +290,7 @@ def evaluate_all_groups(
                 sae_scale=sae_scale,
                 bm25_scale=bm25_scale,
                 normalize_sae=normalize_sae,
+                bm25_mode=bm25_mode,
             ),
             **evaluate_baselines(bank, rows),
             'rows': int(rows.numel()),
@@ -349,6 +375,7 @@ def checkpoint_payload(
     config.update(
         {
             'd_model': 1024,
+            'fusion_bm25_mode': str(args.fusion_bm25_mode),
             'fusion_normalize_sae': bool(args.fusion_normalize_sae),
             'model_family': 'bm25sae',
             'score_fusion_bm25_weight': float(F.softplus(bm25_scale).detach().cpu()),
@@ -417,8 +444,13 @@ def resolve_device(name: str) -> torch.device:
 
 def main() -> int:
     args = parse_args()
-    if not str(args.run_name).startswith('bm25sae-'):
-        raise ValueError('M130 mainline run names must start with bm25sae-')
+    if not (
+        str(args.run_name).startswith('bm25sae-')
+        or str(args.run_name).startswith('ii42-')
+    ):
+        raise ValueError(
+            'M130 mainline run names must start with bm25sae- or ii42-',
+        )
     random.seed(args.seed)
     torch.manual_seed(args.seed)
     if torch.cuda.is_available():
@@ -500,6 +532,7 @@ def main() -> int:
                     sae_scale=sae_scale,
                     bm25_scale=bm25_scale,
                     normalize_sae=args.fusion_normalize_sae,
+                    bm25_mode=args.fusion_bm25_mode,
                 )
                 bm25_norm = row_minmax(bm25_scores)
                 positive_bm25 = (bm25_norm * labels).amax(dim=-1).clamp(0.0, 1.0)
@@ -588,6 +621,7 @@ def main() -> int:
                     sae_scale=sae_scale,
                     bm25_scale=bm25_scale,
                     normalize_sae=args.fusion_normalize_sae,
+                    bm25_mode=args.fusion_bm25_mode,
                 )
                 train_groups = evaluate_all_groups(
                     retriever,
@@ -597,6 +631,7 @@ def main() -> int:
                     sae_scale=sae_scale,
                     bm25_scale=bm25_scale,
                     normalize_sae=args.fusion_normalize_sae,
+                    bm25_mode=args.fusion_bm25_mode,
                 )
                 metric = selection_metric(
                     eval_groups,
@@ -627,6 +662,7 @@ def main() -> int:
                     'mode': mode,
                     'scale_bm25': float(F.softplus(bm25_scale).detach().cpu()),
                     'scale_sae': float(F.softplus(sae_scale).detach().cpu()),
+                    'selection_metric': float(metric),
                     'step': step,
                     'tau': tau,
                     'eval': eval_groups,

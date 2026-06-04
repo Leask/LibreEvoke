@@ -136,15 +136,15 @@ Commands:
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_m32_build_split_artifacts.py \
-  --output-root /Volumes/Betty/Tmp/psql_bm25s_sae_m36_splits \
+  --output-root /Volumes/Betty/Tmp/ii42_sae_m36_splits \
   --datasets nfcorpus \
   --max-train-queries 3000 \
   --max-docs 20000 \
   --skip-test-artifacts
 
 PYTHONPATH=scripts python3 scripts/research_sae_m32_materialize_teacher.py \
-  --split-root /Volumes/Betty/Tmp/psql_bm25s_sae_m36_splits \
-  --output-root /Volumes/Betty/Tmp/psql_bm25s_sae_m36_teacher \
+  --split-root /Volumes/Betty/Tmp/ii42_sae_m36_splits \
+  --output-root /Volumes/Betty/Tmp/ii42_sae_m36_teacher \
   --artifacts m32-train-20k-q300 \
   --datasets nfcorpus \
   --device mps
@@ -153,7 +153,7 @@ PYTHONPATH=scripts python3 scripts/research_sae_m32_materialize_teacher.py \
 Training root:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_m36_train_merged/m36-real-nfcorpus-expanded
+/Volumes/Betty/Tmp/ii42_sae_m36_train_merged/m36-real-nfcorpus-expanded
 ```
 
 Training output:

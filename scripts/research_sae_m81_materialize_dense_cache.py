@@ -18,7 +18,7 @@ from research_sae_m80_sparse_preservation import choose_device, load_dense_stude
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_CORPUS_DIR = (
     Path('/Volumes/Betty/Tmp')
-    / 'psql_bm25s_sae_m81'
+    / 'ii42_sae_m81'
     / 'large-stage-a-v0'
 )
 DEFAULT_OUTPUT_DIR = REPO_ROOT / 'results/sae/m81/dense-cache-v0'

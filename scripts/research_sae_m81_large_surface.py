@@ -17,21 +17,21 @@ from research_sae_m80_neutral_corpus import (
 
 
 TMP_ROOT = Path('/Volumes/Betty/Tmp')
-DEFAULT_OUTPUT_DIR = TMP_ROOT / 'psql_bm25s_sae_m81' / 'large-stage-a-v0'
-DEFAULT_BEIR_ROOT = TMP_ROOT / 'psql_bm25s_sae_beir15_shared'
+DEFAULT_OUTPUT_DIR = TMP_ROOT / 'ii42_sae_m81' / 'large-stage-a-v0'
+DEFAULT_BEIR_ROOT = TMP_ROOT / 'ii42_sae_beir15_shared'
 DEFAULT_M39_ROOT = (
     TMP_ROOT
-    / 'psql_bm25s_sae_m60_sources'
+    / 'ii42_sae_m60_sources'
     / 'm39-broad-plus-nfcorpus-expanded'
 )
 DEFAULT_M60_ROOT = (
     TMP_ROOT
-    / 'psql_bm25s_sae_m60_splits'
+    / 'ii42_sae_m60_splits'
     / 'm32-train-20k-q300'
 )
 DEFAULT_M52_ROOT = (
     TMP_ROOT
-    / 'psql_bm25s_sae_m52'
+    / 'ii42_sae_m52'
     / 'stage_a'
     / 'm52f-balanced-wiki-1m'
     / 'm52-stage-a-balanced'

@@ -18,7 +18,7 @@ run_name: bm25sae-m160a-pplx16384k96-stagea-v1
 host: spark / huoju@100.123.2.95
 output: /home/huoju/leask/runs/bm25sae-m160a-pplx16384k96-stagea-v1
 manifest: /home/huoju/leask/runs/m160a-broad-neutral-manifest
-clearml_project: psql_bm25s_sae/M160
+clearml_project: ii42_sae/M160
 ```
 
 Final training state:

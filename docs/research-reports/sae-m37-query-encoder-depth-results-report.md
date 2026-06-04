@@ -42,8 +42,8 @@ Smoke run:
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_m31_joint_final_ranking_train.py \
-  --train-data-root /Volumes/Betty/Tmp/psql_bm25s_sae_m32_teacher/m32-train-20k-q300 \
-  --eval-data-root /Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared \
+  --train-data-root /Volumes/Betty/Tmp/ii42_sae_m32_teacher/m32-train-20k-q300 \
+  --eval-data-root /Volumes/Betty/Tmp/ii42_sae_beir15_shared \
   --train-datasets scifact \
   --datasets scifact \
   --output-dir results/sae/m37/smoke-transformer \
@@ -62,8 +62,8 @@ Primary run:
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_m31_joint_final_ranking_train.py \
-  --train-data-root /Volumes/Betty/Tmp/psql_bm25s_sae_m32_teacher/m32-train-20k-q300 \
-  --eval-data-root /Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared \
+  --train-data-root /Volumes/Betty/Tmp/ii42_sae_m32_teacher/m32-train-20k-q300 \
+  --eval-data-root /Volumes/Betty/Tmp/ii42_sae_beir15_shared \
   --train-datasets dbpedia-entity fever fiqa hotpotqa msmarco nfcorpus quora scifact \
   --output-dir results/sae/m37/transformer-token-lse-m32-train20k-eval-current \
   --device mps \

@@ -25,7 +25,7 @@ method latency.
 ## Configuration
 
 ```text
-data_root = /tmp/psql_bm25s_sae_quality_matrix
+data_root = /tmp/ii42_sae_quality_matrix
 datasets = scifact, scidocs, nfcorpus, arguana, fiqa
 run_name = sae_8192_64
 top_k = 100

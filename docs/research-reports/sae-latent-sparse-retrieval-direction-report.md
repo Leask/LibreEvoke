@@ -44,7 +44,7 @@ vector ANN.
 ## SQL-Friendly Semantics
 
 Sparse latent candidates can be represented as SQL-visible ids and scores. That
-fits the existing psql_bm25s hybrid fusion model.
+fits the existing ii42 hybrid fusion model.
 
 ## Explainability
 
@@ -132,7 +132,7 @@ Optional future fields:
 The query API should accept sparse query dimensions directly:
 
 ```sql
-psql_bm25s_sparse_query(
+ii42_sparse_query(
     index_name regclass,
     dimensions integer[],
     weights real[],
@@ -143,7 +143,7 @@ psql_bm25s_sparse_query(
 Hybrid integration should be a candidate helper:
 
 ```sql
-psql_bm25s_hybrid_sparse_candidates(
+ii42_hybrid_sparse_candidates(
     source_name text,
     index_name regclass,
     dimensions integer[],
@@ -210,9 +210,9 @@ Add acceleration only after exact behavior is validated:
 - WAND/BMW-style safe pruning;
 - Seismic/SINDI-inspired approximate sparse MIPS if exact top-k is too slow.
 
-## Relationship to Existing psql_bm25s Work
+## Relationship to Existing ii42 Work
 
-This direction fits current psql_bm25s principles:
+This direction fits current ii42 principles:
 
 - PostgreSQL-native retrieval primitive;
 - SQL-visible candidates and scores;
@@ -359,7 +359,7 @@ BM25 lexical candidates
   -> optional AI reranker
 ```
 
-This aligns with psql_bm25s as a PostgreSQL-native retrieval and fusion
+This aligns with ii42 as a PostgreSQL-native retrieval and fusion
 extension. The first implementation step should be an offline SAE retrieval
 harness, not C index work.
 

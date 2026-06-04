@@ -34,12 +34,12 @@ from research_sae_text_atom_train import DEFAULT_DATA_ROOT
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_TRAIN_ROOT = (
     Path('/Volumes/Betty/Tmp')
-    / 'psql_bm25s_sae_m32_teacher'
+    / 'ii42_sae_m32_teacher'
     / 'm32-train-20k-q300'
 )
 DEFAULT_TEST_ROOT = (
     Path('/Volumes/Betty/Tmp')
-    / 'psql_bm25s_sae_m32_splits'
+    / 'ii42_sae_m32_splits'
     / 'm32-test-official'
 )
 DEFAULT_OUTPUT_DIR = REPO_ROOT / 'results/sae/m36/query-distribution-audit'

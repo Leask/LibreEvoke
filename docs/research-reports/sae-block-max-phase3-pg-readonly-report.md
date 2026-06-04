@@ -24,7 +24,7 @@ are resolved.
 
 ```sql
 SELECT *
-FROM psql_bm25s_sae_block_max_query(
+FROM ii42_sae_block_max_query(
     payload => $1::bytea,
     query_filter => NULL,
     doc_tids => NULL
@@ -59,7 +59,7 @@ WITH doc_tids AS (
 )
 SELECT *
 FROM doc_tids,
-     psql_bm25s_sae_block_max_query(
+     ii42_sae_block_max_query(
          $1::bytea,
          'query-alpha',
          doc_tids.tids
@@ -74,7 +74,7 @@ portable bytea artifact while SQL can still receive heap TIDs.
 New files:
 
 ```text
-src/psql_bm25s_sae_blockmax.c
+src/ii42_sae_blockmax.c
 scripts/test_research_sae_block_max_pg_readonly.py
 ```
 
@@ -82,8 +82,8 @@ Updated files:
 
 ```text
 Makefile
-sql/psql_bm25s--0.4.7.sql
-sql/psql_bm25s--0.4.6--0.4.7.sql
+sql/ii42--0.4.7.sql
+sql/ii42--0.4.6--0.4.7.sql
 ```
 
 The C function:

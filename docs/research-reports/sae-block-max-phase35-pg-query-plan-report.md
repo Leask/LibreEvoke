@@ -44,8 +44,8 @@ Commands run:
 python3 -m py_compile scripts/test_research_sae_packed_microblock_pg_generation.py
 python3 scripts/test_research_sae_packed_microblock_reader.py
 make -B PG_CONFIG=/opt/homebrew/Cellar/postgresql@18/18.3/bin/pg_config PG_SYSROOT=/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk
-python3 scripts/test_research_sae_packed_microblock_pg_generation.py --temp-postgres --library ./psql_bm25s.dylib
-python3 scripts/test_research_sae_block_max_pg_generation.py --temp-postgres --library ./psql_bm25s.dylib
+python3 scripts/test_research_sae_packed_microblock_pg_generation.py --temp-postgres --library ./ii42.dylib
+python3 scripts/test_research_sae_block_max_pg_generation.py --temp-postgres --library ./ii42.dylib
 python3 scripts/research_sae_packed_microblock_benchmark.py --output-dir results/sae/phase34/current
 ```
 

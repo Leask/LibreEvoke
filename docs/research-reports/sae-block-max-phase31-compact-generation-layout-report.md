@@ -72,16 +72,16 @@ scripts/test_research_sae_block_max_pg_generation.py
 Updated files:
 
 ```text
-src/psql_bm25s_sae_blockmax.c
-sql/psql_bm25s--0.4.7.sql
-sql/psql_bm25s--0.4.6--0.4.7.sql
+src/ii42_sae_blockmax.c
+sql/ii42--0.4.7.sql
+sql/ii42--0.4.6--0.4.7.sql
 scripts/research_sae_block_max_sim.py
 ```
 
 New SQL function:
 
 ```sql
-psql_bm25s_sae_block_max_query_generation(
+ii42_sae_block_max_query_generation(
     generation bytea,
     query_dims int4[],
     query_weights real[],
@@ -138,7 +138,7 @@ Command:
 
 ```bash
 python3 scripts/research_sae_block_max_sim.py \
-  --work-dir /tmp/psql_bm25s_sae_quality_matrix \
+  --work-dir /tmp/ii42_sae_quality_matrix \
   --output-dir /tmp/sae_phase3_layout_diag \
   --datasets scifact scidocs nfcorpus arguana fiqa \
   --top-k 100 \
@@ -168,7 +168,7 @@ Command:
 
 ```bash
 python3 scripts/research_sae_block_max_sim.py \
-  --work-dir /tmp/psql_bm25s_sae_quality_matrix \
+  --work-dir /tmp/ii42_sae_quality_matrix \
   --output-dir /tmp/sae_phase3_layout_diag_small_blocks \
   --datasets scifact scidocs nfcorpus arguana fiqa \
   --top-k 100 \

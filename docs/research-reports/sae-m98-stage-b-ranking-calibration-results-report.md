@@ -13,7 +13,7 @@ This is still not product readiness. The model is a scoring calibrator over the 
 ## Inputs
 
 - Run root: `/home/huoju/leask/runs/m98-stage-b-ranking-calibration-v0`
-- Candidate surface: `/home/huoju/leask/data/psql_bm25s_sae_m81/large-stage-a-v0-stable`
+- Candidate surface: `/home/huoju/leask/data/ii42_sae_m81/large-stage-a-v0-stable`
 - Checkpoint: `/home/huoju/leask/runs/m96-k512-checkpoint-interp-v0/checkpoints/interp_alpha_0.35.pt`
 - Rows: `4806`
 - Candidate documents: `77089`

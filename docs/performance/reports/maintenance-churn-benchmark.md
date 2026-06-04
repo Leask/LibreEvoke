@@ -5,7 +5,7 @@ Date: 2026-03-24
 ## Scope
 
 This benchmark measures sustained mixed write churn on the same local
-PostgreSQL instance and the same `psql_bm25s` build.
+PostgreSQL instance and the same `ii42` build.
 
 Workload:
 
@@ -17,7 +17,7 @@ Workload:
   - 50 deletes
   - one `VACUUM`
 - 100 measured BM25 queries after each cycle
-- `int4[]` / `psql_bm25s_query_ids(...)`
+- `int4[]` / `ii42_query_ids(...)`
 
 Compared maintenance modes:
 
@@ -32,7 +32,7 @@ Compared maintenance modes:
 
 Raw data is stored in the corresponding diagnostics JSON.
 The benchmark now records the effective index maintenance policy through
-`psql_bm25s_index_details(regclass)` for each tested mode.
+`ii42_index_details(regclass)` for each tested mode.
 
 ## Summary
 

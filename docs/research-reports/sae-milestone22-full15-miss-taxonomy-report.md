@@ -14,7 +14,7 @@ The run also moves reusable BEIR working data away from `/tmp`. The stable local
 scratch root is now:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared
+/Volumes/Betty/Tmp/ii42_sae_beir15_shared
 ```
 
 This directory stores rebuildable documents, queries, qrels, embeddings, and
@@ -25,7 +25,7 @@ under repo `results/`.
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_text_atom_miss_taxonomy.py \
-    --data-root /Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared \
+    --data-root /Volumes/Betty/Tmp/ii42_sae_beir15_shared \
     --eval-dir \
         results/sae/text-atoms/m22-token-lse-tokenchar-h256-asym96-budget8-full15-doc80-88-96-eval \
     --active-run doc-88-query-96 \

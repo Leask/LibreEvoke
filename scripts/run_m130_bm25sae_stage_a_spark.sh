@@ -4,7 +4,7 @@ set -euo pipefail
 
 RUN_NAME="${RUN_NAME:-bm25sae-pplx16384k96-stagea-v2}"
 SESSION_NAME="${SESSION_NAME:-bm25sae_stagea_pplx16384k96}"
-REPO_ROOT="${REPO_ROOT:-/home/huoju/leask/psql_bm25s_sae}"
+REPO_ROOT="${REPO_ROOT:-/home/huoju/leask/ii42_sae}"
 DIFFSAE_ROOT="${DIFFSAE_ROOT:-/home/huoju/leask/diffsae-codex}"
 RUNS_ROOT="${RUNS_ROOT:-/home/huoju/leask/runs}"
 LOG_ROOT="${LOG_ROOT:-/home/huoju/leask/logs}"
@@ -66,6 +66,6 @@ docker run --rm \
             --save-every 500 \
             --topk-iters 24 \
             --device cuda \
-            --clearml-project psql_bm25s_sae/M130 \
+            --clearml-project ii42_sae/M130 \
             --clearml-task-name $RUN_NAME
     " 2>&1 | tee "$LOG_PATH"

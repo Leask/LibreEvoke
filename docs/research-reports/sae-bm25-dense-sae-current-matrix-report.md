@@ -17,7 +17,7 @@ ANN benchmark.
 
 ```text
 base_matrix = results/sae/phase416/bm25-vs-sae-current/bm25_vs_sae_matrix.json
-data_root = /tmp/psql_bm25s_sae_quality_matrix
+data_root = /tmp/ii42_sae_quality_matrix
 datasets = scifact, scidocs, nfcorpus, arguana, fiqa
 top_k = 100
 repeat = 5

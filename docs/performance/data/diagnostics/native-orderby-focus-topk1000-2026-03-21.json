@@ -2,7 +2,7 @@
   "datasets": {
     "arguana": {
       "dataset": "arguana",
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 5947392,
         "build_ms": 86.17300001787953,
         "orderby_query": {
@@ -31,7 +31,7 @@
           "qps": 887.567383317016
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 6184960,
         "build_ms": 92.97733299899846,
         "orderby_query": {
@@ -78,7 +78,7 @@
     },
     "scifact": {
       "dataset": "scifact",
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 4259840,
         "build_ms": 75.96079198992811,
         "orderby_query": {
@@ -107,7 +107,7 @@
           "qps": 3104.142781141759
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 4538368,
         "build_ms": 87.20983300008811,
         "orderby_query": {

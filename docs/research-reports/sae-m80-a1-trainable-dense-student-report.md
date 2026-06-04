@@ -77,7 +77,7 @@ Command:
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_m80_trainable_dense_student.py \
-  --corpus-dir /Volumes/Betty/Tmp/psql_bm25s_sae_m80/neutral-stage-a-smoke-small \
+  --corpus-dir /Volumes/Betty/Tmp/ii42_sae_m80/neutral-stage-a-smoke-small \
   --output-dir results/sae/m80/trainable-dense-student-minilm-smoke \
   --model-id sentence-transformers/all-MiniLM-L6-v2 \
   --no-trust-remote-code \
@@ -109,7 +109,7 @@ Command:
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_m80_trainable_dense_student.py \
-  --corpus-dir /Volumes/Betty/Tmp/psql_bm25s_sae_m80/neutral-stage-a-smoke-small \
+  --corpus-dir /Volumes/Betty/Tmp/ii42_sae_m80/neutral-stage-a-smoke-small \
   --output-dir results/sae/m80/trainable-dense-student-snowflake-load-smoke \
   --model-id Snowflake/snowflake-arctic-embed-m-v2.0 \
   --encoder-train-mode frozen \
@@ -143,8 +143,8 @@ The first Spark runs used:
 
 ```text
 host = huoju@100.123.2.95
-container = leask/psql-bm25s-sae:pytorch26.03-aim
-corpus = /home/huoju/leask/data/psql_bm25s_sae_m80/neutral-stage-a-v0
+container = leask/ii42-sae:pytorch26.03-aim
+corpus = /home/huoju/leask/data/ii42_sae_m80/neutral-stage-a-v0
 train_rows = 367
 eval_rows = 73
 ```
@@ -292,7 +292,7 @@ model = Snowflake/snowflake-arctic-embed-m-v2.0
 train_mode = last_n
 projection = truncate
 output_dim = 768
-corpus = /Volumes/Betty/Tmp/psql_bm25s_sae_m80/neutral-stage-a-v0
+corpus = /Volumes/Betty/Tmp/ii42_sae_m80/neutral-stage-a-v0
 rows = all available M80-A0 candidate rows first
 selection = BEIR current-surface NDCG@10
 checkpoint = saved-best epoch 2 profile

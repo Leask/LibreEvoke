@@ -62,7 +62,7 @@ results/sae/text-atoms/{run}/summary.md
 The first run uses the existing sampled BEIR matrix artifacts:
 
 ```text
-data_root = /tmp/psql_bm25s_sae_quality_matrix
+data_root = /tmp/ii42_sae_quality_matrix
 datasets = scifact, scidocs, nfcorpus, arguana, fiqa
 teacher = sae_8192_64
 ```

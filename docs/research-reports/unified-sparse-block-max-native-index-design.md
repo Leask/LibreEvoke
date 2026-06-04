@@ -128,7 +128,7 @@ flags
 ## Generation Layout
 
 The native payload should be an immutable generation, consistent with the
-existing `psql_bm25s` generation model.
+existing `ii42` generation model.
 
 Conceptual sections:
 
@@ -452,7 +452,7 @@ This design should not disturb the current exact BM25 engine first.
 
 Recommended implementation shape:
 
-1. Keep existing `psql_bm25s_query(...)` and field-aware BM25 functions on the
+1. Keep existing `ii42_query(...)` and field-aware BM25 functions on the
    current mature payload.
 2. Add a new sparse-impact payload family and query function.
 3. Prove BM25-only parity before routing canonical BM25 queries through the
@@ -464,7 +464,7 @@ Possible SQL shape:
 
 ```sql
 SELECT *
-FROM psql_bm25s_sparse_impact_query(
+FROM ii42_sparse_impact_query(
     index_name => 'docs_sparse_impact_idx'::regclass,
     sources => ARRAY['bm25', 'sae']::text[],
     dimensions => ARRAY[42, 4310]::int4[],
@@ -478,7 +478,7 @@ Convenience wrapper:
 
 ```sql
 SELECT *
-FROM psql_bm25s_unified_sparse_query(
+FROM ii42_unified_sparse_query(
     'docs_sparse_impact_idx'::regclass,
     bm25_query => 'cuda graph neural network optimization',
     sae_dimensions => ARRAY[4310, 917, 22]::int4[],
@@ -616,7 +616,7 @@ while keeping mutable maintenance and delta overlay out of scope.
 The first Phase 3 cut is implemented as a read-only PostgreSQL payload function:
 
 ```text
-src/psql_bm25s_sae_blockmax.c
+src/ii42_sae_blockmax.c
 scripts/test_research_sae_block_max_pg_readonly.py
 sae-block-max-phase3-pg-readonly-report.md
 ```
@@ -658,7 +658,7 @@ sae-block-max-phase31-compact-generation-layout-report.md
 
 The `SBMXG001` generation removes embedded query rows, expected rows, and debug
 document strings. Query dimensions and weights are passed at runtime through
-`psql_bm25s_sae_block_max_query_generation(...)`.
+`ii42_sae_block_max_query_generation(...)`.
 
 The layout diagnostics also show that the next bottleneck is block granularity:
 
@@ -742,7 +742,7 @@ impact stream: float32 impact per posting
 
 On the five prepared benchmark slices it remains exact (`500/500` queries)
 and stores the generation at about `8.0-8.15 bytes/posting`. The same
-`psql_bm25s_sae_block_max_query_generation(...)` function now accepts both the
+`ii42_sae_block_max_query_generation(...)` function now accepts both the
 older `SBMXG001` compact generation and the new `SBMXM001` packed generation,
 so query dimensions and weights still arrive at runtime.
 
@@ -812,7 +812,7 @@ generation once and queries it by id:
 
 ```text
 sae_generations(generation_id text primary key, generation bytea, metadata jsonb)
-psql_bm25s_sae_block_max_query_generation_by_id(regclass, text, dims, weights)
+ii42_sae_block_max_query_generation_by_id(regclass, text, dims, weights)
 ```
 
 The packed resident decode also moves closer to the on-disk `SBMXM001` shape:
@@ -851,11 +851,11 @@ sae-block-max-phase39-resident-generation-report.md
 Phase 4 deliberately stays read-only. It turns the Phase 3.9 resident
 generation prototype into a small index-shaped API surface:
 
-- `psql_bm25s_sae_generation_create_table(schema, table)`;
-- `psql_bm25s_sae_generation_upsert(regclass, generation_id, bytea, metadata)`;
-- `psql_bm25s_sae_generation_list(regclass)`;
-- `psql_bm25s_sae_generation_delete(regclass, generation_id)`;
-- `psql_bm25s_sae_readonly_index_query(regclass, index_id, dims, weights)`.
+- `ii42_sae_generation_create_table(schema, table)`;
+- `ii42_sae_generation_upsert(regclass, generation_id, bytea, metadata)`;
+- `ii42_sae_generation_list(regclass)`;
+- `ii42_sae_generation_delete(regclass, generation_id)`;
+- `ii42_sae_readonly_index_query(regclass, index_id, dims, weights)`.
 
 The facade still uses the same exact C traversal as the by-id generation
 query, but the caller no longer treats the payload as a per-query value. The
@@ -1173,9 +1173,9 @@ including row-wise document vectors and dimension-local impact heads. The
 candidate-rerank API is exposed as:
 
 ```text
-psql_bm25s_sae_candidate_rerank_generation(...)
-psql_bm25s_sae_candidate_rerank_generation_by_id(...)
-psql_bm25s_sae_readonly_index_candidate_query(...)
+ii42_sae_candidate_rerank_generation(...)
+ii42_sae_candidate_rerank_generation_by_id(...)
+ii42_sae_readonly_index_candidate_query(...)
 ```
 
 The selected defaults are encoded in SQL:
@@ -1205,7 +1205,7 @@ cost, while impact heads are a small hot candidate directory.
 Implementation and diagnostics:
 
 ```text
-src/psql_bm25s_sae_blockmax.c
+src/ii42_sae_blockmax.c
 scripts/research_sae_v4_pg_candidate_benchmark.py
 scripts/test_research_sae_packed_microblock_pg_generation.py
 sae-block-max-phase412-416-pg-v4-candidate-report.md

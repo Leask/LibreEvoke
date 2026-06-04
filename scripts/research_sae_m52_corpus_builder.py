@@ -18,11 +18,11 @@ from research_sae_common import ensure_dir, write_json, write_jsonl
 
 
 STABLE_TMP_ROOT = Path('/Volumes/Betty/Tmp')
-DEFAULT_OUTPUT_ROOT = STABLE_TMP_ROOT / 'psql_bm25s_sae_m52_stage_a'
+DEFAULT_OUTPUT_ROOT = STABLE_TMP_ROOT / 'ii42_sae_m52_stage_a'
 DEFAULT_BEIR_OFFICIAL_ROOT = (
-    STABLE_TMP_ROOT / 'psql_bm25s_dataset_cache' / 'beir_official'
+    STABLE_TMP_ROOT / 'ii42_dataset_cache' / 'beir_official'
 )
-DEFAULT_REAL_CORPUS_ROOT = STABLE_TMP_ROOT / 'psql_bm25s_sae_real_m20_pilot'
+DEFAULT_REAL_CORPUS_ROOT = STABLE_TMP_ROOT / 'ii42_sae_real_m20_pilot'
 DEFAULT_DATASET_NAME = 'm52-stage-a-smoke-balanced'
 DEFAULT_SOURCES = (
     'wikipedia',

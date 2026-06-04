@@ -38,10 +38,10 @@ TRAIN_DATASETS = [
 ]
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DATA_ROOT = Path('/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared')
+DATA_ROOT = Path('/Volumes/Betty/Tmp/ii42_sae_beir15_shared')
 OUTPUT_ROOT = REPO_ROOT / 'results/sae/text-atoms'
 STABLE_REPORT_ROOT = (
-    Path('/Volumes/Betty/Tmp/psql_bm25s_sae_reports')
+    Path('/Volumes/Betty/Tmp/ii42_sae_reports')
     / 'm22-focused-objective-sweep'
 )
 

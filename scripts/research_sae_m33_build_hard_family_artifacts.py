@@ -14,10 +14,10 @@ from research_sae_common import ensure_dir, write_json, write_jsonl
 
 
 DEFAULT_OFFICIAL_ROOT = (
-    Path('/Volumes/Betty/Tmp') / 'psql_bm25s_dataset_cache' / 'beir_official'
+    Path('/Volumes/Betty/Tmp') / 'ii42_dataset_cache' / 'beir_official'
 )
 DEFAULT_OUTPUT_ROOT = (
-    Path('/Volumes/Betty/Tmp') / 'psql_bm25s_sae_m33_hard_family_splits'
+    Path('/Volumes/Betty/Tmp') / 'ii42_sae_m33_hard_family_splits'
 )
 WORD_RE = re.compile(r'[A-Za-z0-9]+')
 SENTENCE_RE = re.compile(r'(?<=[.!?])\s+')

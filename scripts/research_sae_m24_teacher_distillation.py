@@ -39,11 +39,11 @@ TRAIN_DATASETS = [
 ]
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DATA_ROOT = Path('/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared')
+DATA_ROOT = Path('/Volumes/Betty/Tmp/ii42_sae_beir15_shared')
 TEXT_ROOT = REPO_ROOT / 'results/sae/text-atoms'
 RESULT_ROOT = REPO_ROOT / 'results/sae/m24-16384-distillation'
 STABLE_REPORT_ROOT = (
-    Path('/Volumes/Betty/Tmp/psql_bm25s_sae_reports')
+    Path('/Volumes/Betty/Tmp/ii42_sae_reports')
     / 'm24-16384-distillation'
 )
 REPORT_PATH = REPO_ROOT / 'sae-milestone24-16384-distillation-report.md'

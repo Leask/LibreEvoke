@@ -736,8 +736,8 @@ compression are now the primary implementation tasks.
 The `EATMH001` evidence-atom payload is now exposed through PostgreSQL:
 
 ```text
-psql_bm25s_evidence_atom_query
-psql_bm25s_evidence_atom_query_by_id
+ii42_evidence_atom_query
+ii42_evidence_atom_query_by_id
 scripts/test_research_sae_evidence_atom_pg_generation.py
 sae-milestone6-pg-evidence-atom-report.md
 ```
@@ -768,8 +768,8 @@ The per-query decode bottleneck has been removed for by-id generation reads:
 ```text
 sae-milestone7-pg-generation-cache-report.md
 scripts/research_sae_milestone7_pg_cache_benchmark.py
-psql_bm25s_sae_generation_cache_clear
-psql_bm25s_sae_generation_cache_state
+ii42_sae_generation_cache_clear
+ii42_sae_generation_cache_state
 ```
 
 The cache is backend-local and keyed by:

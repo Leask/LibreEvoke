@@ -172,7 +172,7 @@ make PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config \
 
 PYTHONPATH=scripts python3 scripts/test_research_sae_evidence_atom_pg_generation.py \
   --temp-postgres \
-  --library ./psql_bm25s.dylib
+  --library ./ii42.dylib
 ```
 
 Result:

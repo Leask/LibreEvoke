@@ -65,7 +65,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
             'Train a DiffSAE-style aligned sparse retriever on the cleaned '
-            'psql_bm25s_sae candidate surfaces.'
+            'ii42_sae candidate surfaces.'
         ),
     )
     parser.add_argument('--train-root', type=Path, default=DEFAULT_TRAIN_ROOT)

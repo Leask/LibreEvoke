@@ -42,7 +42,7 @@ from research_sae_unified_sparse_eval import (
 
 DEFAULT_OUTPUT_ROOT = (
     Path('/Volumes/Betty/Tmp')
-    / 'psql_bm25s_sae_m35_teacher_neighborhood'
+    / 'ii42_sae_m35_teacher_neighborhood'
 )
 DEFAULT_DATASETS = [
     'trec-covid',

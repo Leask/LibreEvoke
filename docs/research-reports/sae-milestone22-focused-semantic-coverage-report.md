@@ -21,7 +21,7 @@ root. The final reports/checkpoints were safe, but the reusable teacher latents
 had to be rebuilt under:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared
+/Volumes/Betty/Tmp/ii42_sae_beir15_shared
 ```
 
 No local copy of the old 10k commons unlabeled dump was found, so this rebuild

@@ -39,17 +39,17 @@ from research_sae_m26_dynamic_budget_sim import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_OUTPUT_DIR = REPO_ROOT / 'results/sae/m27/exploration-closure'
 DEFAULT_STABLE_ROOT = (
-    Path('/Volumes/Betty/Tmp/psql_bm25s_sae_reports')
+    Path('/Volumes/Betty/Tmp/ii42_sae_reports')
     / 'm27-exploration-closure'
 )
 DEFAULT_REPORT_PATH = REPO_ROOT / 'sae-m27-exploration-closure-report.md'
 TEXT_ATOM_ROOT = REPO_ROOT / 'results/sae/text-atoms'
 M24_SUMMARY = (
-    Path('/Volumes/Betty/Tmp/psql_bm25s_sae_reports')
+    Path('/Volumes/Betty/Tmp/ii42_sae_reports')
     / 'm24-16384-distillation/summary.json'
 )
 M26_SUMMARY = (
-    Path('/Volumes/Betty/Tmp/psql_bm25s_sae_reports')
+    Path('/Volumes/Betty/Tmp/ii42_sae_reports')
     / 'm26-dynamic-budget-full15/m26_dynamic_budget_sim.json'
 )
 M22_SUMMARY = (

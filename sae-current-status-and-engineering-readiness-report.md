@@ -46,6 +46,7 @@ The repository root is intentionally small. Active entrypoints are:
 | `sae-m152-broad-supervised-stage-b-plan.md` | Paused/stopped canary before M160A reset |
 | `sae-m160-broad-neutral-stage-a-plan.md` | Active M160A broad neutral Stage-A plan |
 | `sae-m160a-stage-a-results-report.md` | M160A Stage-A milestone plus direct Stage-B continuity pass |
+| `sae-m160-stageb-reset-plan.md` | Active M160-specific official-distribution Stage-B reset plan |
 
 Historical M27-M129 reports, the M130 initial wiring note, and the M140 quick
 probe have been archived under `docs/research-reports/`.
@@ -343,14 +344,13 @@ Not allowed yet:
 
 ## Next Work
 
-1. Run the official representative full-corpus gate for the M160B checkpoint:
-   `fiqa`, `scidocs`, `cqadupstack`, `trec-covid`, and `msmarco`.
-2. Compare M160B against BM25, dense, BM25+dense, M130, and the strongest M150
-   official rows with the same corpus/query/metric contract.
-3. If M160B transfers, run a cost sweep around `doc64/query80` to reduce
-   postings: lower query/doc active budgets and conservative DF caps.
-4. If M160B collapses on any official dataset, inspect miss taxonomy before
-   more training. The next training change should target that failure surface,
-   not another generic Stage-C continuation.
-5. Do not freeze SQL/API, start mutable native-index work, or claim
+1. Run `scripts/run_m160_stageb_reset_spark.sh` as the M160-specific B0 reset.
+2. Compare B0 against M160B direct Stage B on the continuity surface.
+3. Re-run short official canaries for `fiqa` and `scidocs`; do not launch a
+   long `trec-covid/msmarco` gate until those canaries improve.
+4. If B0 improves official transfer, scale the official non-test row surface
+   before attempting Stage C or cost compression.
+5. If B0 does not improve official transfer, inspect row category balance and
+   miss taxonomy before any loss-weight sweep.
+6. Do not freeze SQL/API, start mutable native-index work, or claim
    dense-removal until the official representative gate and cost gate pass.

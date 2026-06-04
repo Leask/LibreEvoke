@@ -32,7 +32,7 @@ DEFAULT_OUTPUT_DIR = (
     Path('results') / 'sae' / 'm26' / 'dynamic-budget-sim'
 )
 DEFAULT_DATA_ROOT = (
-    Path('/Volumes/Betty/Tmp') / 'psql_bm25s_sae_beir15_shared'
+    Path('/Volumes/Betty/Tmp') / 'ii42_sae_beir15_shared'
 )
 DEFAULT_DATASETS = [
     'arguana',

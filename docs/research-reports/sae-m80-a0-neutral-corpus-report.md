@@ -30,7 +30,7 @@ Script:
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_m80_neutral_corpus.py \
-  --output-dir /Volumes/Betty/Tmp/psql_bm25s_sae_m80/neutral-stage-a-v0
+  --output-dir /Volumes/Betty/Tmp/ii42_sae_m80/neutral-stage-a-v0
 ```
 
 Outputs:
@@ -44,7 +44,7 @@ Outputs:
 The output directory is outside the repo because it is a data artifact:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_m80/neutral-stage-a-v0
+/Volumes/Betty/Tmp/ii42_sae_m80/neutral-stage-a-v0
 ```
 
 ## V0 Counts

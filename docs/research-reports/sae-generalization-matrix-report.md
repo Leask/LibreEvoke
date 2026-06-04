@@ -23,8 +23,8 @@ scripts/research_sae_generalization_matrix.py
 Temporary full artifacts:
 
 ```text
-/tmp/psql_bm25s_sae_generalization_matrix/generalization_matrix.json
-/tmp/psql_bm25s_sae_generalization_matrix/generalization_matrix.md
+/tmp/ii42_sae_generalization_matrix/generalization_matrix.json
+/tmp/ii42_sae_generalization_matrix/generalization_matrix.md
 ```
 
 ## Aggregate By Variant

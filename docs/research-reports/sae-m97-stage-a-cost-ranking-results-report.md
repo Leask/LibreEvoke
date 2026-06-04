@@ -11,7 +11,7 @@ This is not product readiness. The run also exposes the next engineering bottlen
 ## Inputs
 
 - Run root: `/home/huoju/leask/runs/m97-stage-a-validation-v2`
-- Candidate surface: `/home/huoju/leask/data/psql_bm25s_sae_m81/large-stage-a-v0-stable`
+- Candidate surface: `/home/huoju/leask/data/ii42_sae_m81/large-stage-a-v0-stable`
 - Split: `eval`
 - Rows: `886`
 - Documents: `30059`

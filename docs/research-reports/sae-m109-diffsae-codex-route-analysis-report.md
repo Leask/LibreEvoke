@@ -142,7 +142,7 @@ length, then trains the `diffsae-codex` SAE/retriever directly on those rows.
 Spark command used:
 
 ```bash
-ssh huoju@100.123.2.95 'rm -rf /home/huoju/leask/runs/diffsae-codex-bridge-smoke-small && cd /home/huoju/leask/psql_bm25s_sae && docker run --rm --gpus all --ipc=host --user "$(id -u):$(id -g)" -v /home/huoju/leask/psql_bm25s_sae:/workspace/psql_bm25s_sae -v /home/huoju/leask/diffsae-codex:/workspace/diffsae-codex -v /home/huoju/leask/runs:/home/huoju/leask/runs -e PYTHONPATH=/workspace/psql_bm25s_sae/scripts:/workspace/diffsae-codex/src -w /workspace/psql_bm25s_sae leask/psql-bm25s-sae:pytorch26.03-aim python3 scripts/research_sae_diffsae_codex_bridge_smoke.py --output-dir /home/huoju/leask/runs/diffsae-codex-bridge-smoke-small --max-rows 256 --n-features 2048 --feature-k 64 --steps 120 --st-after 96 --batch-size 16 --device cuda'
+ssh huoju@100.123.2.95 'rm -rf /home/huoju/leask/runs/diffsae-codex-bridge-smoke-small && cd /home/huoju/leask/ii42_sae && docker run --rm --gpus all --ipc=host --user "$(id -u):$(id -g)" -v /home/huoju/leask/ii42_sae:/workspace/ii42_sae -v /home/huoju/leask/diffsae-codex:/workspace/diffsae-codex -v /home/huoju/leask/runs:/home/huoju/leask/runs -e PYTHONPATH=/workspace/ii42_sae/scripts:/workspace/diffsae-codex/src -w /workspace/ii42_sae leask/ii42-sae:pytorch26.03-aim python3 scripts/research_sae_diffsae_codex_bridge_smoke.py --output-dir /home/huoju/leask/runs/diffsae-codex-bridge-smoke-small --max-rows 256 --n-features 2048 --feature-k 64 --steps 120 --st-after 96 --batch-size 16 --device cuda'
 ```
 
 Result:

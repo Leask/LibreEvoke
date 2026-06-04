@@ -28,7 +28,7 @@ M60A frozen and the teacher.
 
 ## Data Gate
 
-The initial Spark cache was incomplete: `psql_bm25s_sae_beir15_shared` only
+The initial Spark cache was incomplete: `ii42_sae_beir15_shared` only
 contained `nfcorpus` and `scifact`. M60 now treats source-registry counts as a
 hard pre-run gate.
 

@@ -64,7 +64,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--output-dir', type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument('--datasets', nargs='+', default=DEFAULT_DATASETS)
-    parser.add_argument('--bm25-source', default='psql_bm25s_ids')
+    parser.add_argument('--bm25-source', default='ii42_ids')
     parser.add_argument('--dense-json', type=Path)
     parser.add_argument('--sae-json', type=Path)
     return parser.parse_args()
@@ -176,7 +176,7 @@ def render_markdown(payload: dict[str, Any], output_path: Path) -> None:
         'Current status:',
         '',
         '- `bm25s` is filled from the official full-corpus PostgreSQL 18 ',
-        '  quality matrix, source `psql_bm25s_ids`.',
+        '  quality matrix, source `ii42_ids`.',
         '- `bm25s+dense` and `bm25s+sae` require full official dense/SAE ',
         '  artifacts. They are intentionally marked `pending` here rather ',
         '  than copied from the smaller BEIR15 shared sample surface.',

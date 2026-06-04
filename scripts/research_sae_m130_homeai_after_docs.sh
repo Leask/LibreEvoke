@@ -10,7 +10,7 @@ DOC_EMBEDDINGS="$EMBED_DIR/documents.pplx.jsonl"
 QUERY_EMBEDDINGS="$EMBED_DIR/queries.pplx.jsonl"
 INPUT_DIR="$HOME_ROOT/runs/m130-pplx-input"
 CORPUS_ROOT="$HOME_ROOT/runs/m130-pplx-corpus"
-REPO_ROOT="$HOME_ROOT/psql_bm25s_sae"
+REPO_ROOT="$HOME_ROOT/ii42_sae"
 LOG_PATH="$EMBED_DIR/pipeline.log"
 
 timestamp() {
@@ -61,8 +61,8 @@ set -euo pipefail
 mkdir -p /home/huoju/leask/runs/m130-pplx-dense-baseline
 docker run --rm --gpus all --ipc=host \
     -v /home/huoju/leask:/home/huoju/leask \
-    -w /home/huoju/leask/psql_bm25s_sae \
-    leask/psql-bm25s-sae:pytorch26.03 \
+    -w /home/huoju/leask/ii42_sae \
+    leask/ii42-sae:pytorch26.03 \
     bash -lc 'set -euo pipefail; PYTHONPATH=scripts python3 scripts/research_sae_m110_full_corpus_index_eval.py --corpus-root /home/huoju/leask/runs/m130-pplx-corpus --output-dir /home/huoju/leask/runs/m130-pplx-dense-baseline --skip-sae --write-rankings 2>&1 | tee /home/huoju/leask/runs/m130-pplx-dense-baseline/run.log'
 SCRIPT
 chmod +x /tmp/m130_pplx_dense_eval.sh

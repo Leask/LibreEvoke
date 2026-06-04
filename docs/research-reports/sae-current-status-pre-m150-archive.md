@@ -192,7 +192,7 @@ Allowed now:
   the main engineering reference because it already has adaptive TopK SAE,
   candidate-set training, BEIR general preparation, and Python/C++ sparse-index
   execution parity. M80-A0 is implemented: the neutral candidate-set corpus builder
-  produced `/Volumes/Betty/Tmp/psql_bm25s_sae_m80/neutral-stage-a-v0` with
+  produced `/Volumes/Betty/Tmp/ii42_sae_m80/neutral-stage-a-v0` with
   28,351 documents, 540 queries, and 440 candidate rows. M80-A1 smoke is also
   implemented with a lightweight token dual encoder over candidate rows. That
   smoke validates the loss/data path but is not a promotable dense student.
@@ -439,7 +439,7 @@ Allowed now:
   Spark is the primary data/training host because it has M52, M39, M60, and
   BEIR15 data. Flora and xiaoni are useful for source control and light
   validation, but they currently lack the full data stack. The first M81 target
-  is `/home/huoju/leask/data/psql_bm25s_sae_m81/large-stage-a-v0`, with
+  is `/home/huoju/leask/data/ii42_sae_m81/large-stage-a-v0`, with
   200k M52 representation docs, 50k M52 queries, full cached BEIR/M39
   supervised rows, capped M60 rows (`20k` docs / `300` queries for the first
   stable run), and candidate depth 128. Full M60 is intentionally deferred
@@ -1478,8 +1478,8 @@ The `EATMH001/EATMH002` evidence-atom payload family is the runtime-query
 evaluation harness:
 
 ```text
-psql_bm25s_evidence_atom_query
-psql_bm25s_evidence_atom_query_by_id
+ii42_evidence_atom_query
+ii42_evidence_atom_query_by_id
 ```
 
 This is the product-shaped read-only SQL contract because callers pass runtime
@@ -1491,8 +1491,8 @@ student-path candidate atoms, but it is not a product API freeze.
 
 ```text
 sae-unified-payload-pg-readonly-report.md
-psql_bm25s_unified_payload_query
-psql_bm25s_unified_payload_query_by_id
+ii42_unified_payload_query
+ii42_unified_payload_query_by_id
 ```
 
 This remains valuable as a source-aware embedded-query research/control path,

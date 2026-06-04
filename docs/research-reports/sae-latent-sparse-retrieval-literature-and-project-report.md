@@ -25,7 +25,7 @@ and add enough complementary recall to justify native index work.
 
 ### BM25 Sparse
 
-The current psql_bm25s index stores lexical sparse evidence. It is excellent
+The current ii42 index stores lexical sparse evidence. It is excellent
 for exact terms, entities, titles, and explainable lexical matches. It is weak
 when query and document vocabulary diverge.
 
@@ -69,7 +69,7 @@ Why it matters:
 - It suggests a path where dense retrieval can be made more interpretable and
   controllable without discarding the dense model.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - The index should not need to know text tokens.
 - It should accept integer latent ids and weights.
@@ -101,7 +101,7 @@ Why it matters:
 - It suggests that concept-level sparse scoring can be evaluated with standard
   retrieval benchmarks.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - We should evaluate concept idf, concept frequency, and concept norm.
 - The scoring function may need BM25-like saturation even if the dimensions are
@@ -131,7 +131,7 @@ Why it matters:
 - It provides the conceptual foundation for SAE feature interpretability.
 - It motivates why latent sparse dimensions might be meaningful.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - SAE dimensions may be useful for debugging and explaining retrieval.
 - The index can preserve feature ids and scores for downstream explanation.
@@ -156,7 +156,7 @@ Why it matters:
 - Good starting point for understanding SAE training mechanics.
 - Useful for feature analysis and experiment reproducibility.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - Useful as a research tool, not a production dependency for the extension.
 - We can borrow training and evaluation patterns.
@@ -179,7 +179,7 @@ Why it matters:
 - Helps avoid judging SAE quality only by reconstruction loss.
 - Encourages feature-level and downstream evaluation.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - We should define retrieval-specific SAE benchmarks instead of relying only on
   generic SAE metrics.
@@ -198,7 +198,7 @@ Why it matters:
 - Another practical SAE training reference.
 - Useful for comparing TopK, JumpReLU, and related sparse activation designs.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - TopK SAE is especially attractive because it gives a hard active-dimension
   bound, which is valuable for indexing.
@@ -215,7 +215,7 @@ Why it matters:
 
 - It shows what feature-level observability could look like.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - A later product could expose "latent features responsible for this match".
 - This should not block the first retrieval prototype.
@@ -236,7 +236,7 @@ Why it matters:
 - SPLADE is the strongest baseline for learned sparse retrieval.
 - It is closer to production retrieval than SAE latent sparse.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - The same weighted sparse index could support SPLADE outputs.
 - SPLADE can validate whether our sparse index design is general enough.
@@ -264,7 +264,7 @@ Why it matters:
 - It is highly relevant to multilingual policy and AI-search use cases.
 - It can produce both dense and sparse signals from one model family.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - Strong baseline for multilingual learned sparse retrieval.
 - If the project later changes embedding models, BGE-M3 can be a candidate
@@ -289,7 +289,7 @@ Why it matters:
 
 - Practical path for running SPLADE-like baselines quickly.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - Useful for the baseline phase.
 - Not the preferred first integration path if we want to reuse current dense
@@ -308,7 +308,7 @@ Why it matters:
 - Shows how mature search systems expose sparse model inference and sparse
   retrieval.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - Useful reference for SQL/API design and operational expectations.
 - Confirms that neural sparse retrieval is production-relevant.
@@ -331,7 +331,7 @@ Why it matters:
 - Shows a simple model-agnostic sparse vector abstraction:
   indices plus values.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - The external API should probably accept sparse vectors as dimension/value
   arrays.
@@ -350,7 +350,7 @@ Why it matters:
 - Good reference for PostgreSQL type design.
 - Useful for interop and maybe early SQL prototypes.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - We may not need a custom sparse type at first.
 - But top-k retrieval over sparse vectors still needs an inverted index, not
@@ -373,7 +373,7 @@ Why it matters:
   indexes.
 - Seismic studies indexing specifically for learned sparse representations.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - We should start exact, but Seismic is an important reference for the
   approximate/pruned version.
@@ -397,7 +397,7 @@ Why it matters:
 - SAE latent retrieval is likely a sparse MIPS problem.
 - SINDI is relevant if exact inverted-list scoring is too slow.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - Useful second-stage algorithm reference after exact correctness is proven.
 
@@ -415,12 +415,12 @@ Why it matters:
 - The top-k retrieval problem over weighted sparse features will need similar
   pruning concepts.
 
-Implications for psql_bm25s:
+Implications for ii42:
 
 - WAND/BMW-style safe pruning should be studied before inventing a custom
   pruning model.
 
-## Design Implications for psql_bm25s
+## Design Implications for ii42
 
 ## Model Boundary
 
@@ -486,10 +486,10 @@ The sparse latent candidate source should look like another hybrid source:
 BM25 candidates
 vector candidates
 sparse latent candidates
--> psql_bm25s_hybrid_fuse_candidates(...)
+-> ii42_hybrid_fuse_candidates(...)
 ```
 
-This matches the current direction of psql_bm25s: SQL-visible candidate scores
+This matches the current direction of ii42: SQL-visible candidate scores
 and database-side fusion.
 
 ## Main Open Problems

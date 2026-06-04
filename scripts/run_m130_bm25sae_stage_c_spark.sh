@@ -4,7 +4,7 @@ set -euo pipefail
 
 SPARK_HOST=${SPARK_HOST:-huoju@100.123.2.95}
 REMOTE_ROOT=${REMOTE_ROOT:-/home/huoju/leask}
-REPO_DIR=${REPO_DIR:-$REMOTE_ROOT/psql_bm25s_sae}
+REPO_DIR=${REPO_DIR:-$REMOTE_ROOT/ii42_sae}
 DIFFSAE_DIR=${DIFFSAE_DIR:-$REMOTE_ROOT/diffsae-codex}
 RUNS_ROOT=${RUNS_ROOT:-$REMOTE_ROOT/runs}
 IMAGE=${IMAGE:-nvcr.io/nvidia/pytorch:26.03-py3}
@@ -121,7 +121,7 @@ python3 scripts/research_sae_m130_bm25sae_stage_b_train.py \\
     --loss-complement 0.5 \\
     --eval-every 250 \\
     --device cuda \\
-    --clearml-project psql_bm25s_sae/M130 \\
+    --clearml-project ii42_sae/M130 \\
     --clearml-task-name bm25sae-pplx16384k96-stagec-v1
 
 read STAGE_C_SAE_WEIGHT STAGE_C_BM25_WEIGHT < <(python3 scripts/research_sae_checkpoint_scales.py \"\\\$STAGE_C_DIR/bm25sae_stageb_best.pt\")

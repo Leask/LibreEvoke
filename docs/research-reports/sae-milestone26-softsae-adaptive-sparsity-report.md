@@ -284,7 +284,7 @@ Command:
 ```bash
 PYTHONPATH=scripts python3 \
   scripts/research_sae_m26_dynamic_budget_sim.py \
-  --output-dir /Volumes/Betty/Tmp/psql_bm25s_sae_reports/m26-dynamic-budget-full15
+  --output-dir /Volumes/Betty/Tmp/ii42_sae_reports/m26-dynamic-budget-full15
 ```
 
 Result:

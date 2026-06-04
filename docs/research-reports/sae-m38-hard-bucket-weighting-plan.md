@@ -93,8 +93,8 @@ OR
 
 ```bash
 PYTHONPATH=scripts python3 scripts/research_sae_m31_joint_final_ranking_train.py \
-  --train-data-root /Volumes/Betty/Tmp/psql_bm25s_sae_m36_train_merged/m36-real-nfcorpus-expanded \
-  --eval-data-root /Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared \
+  --train-data-root /Volumes/Betty/Tmp/ii42_sae_m36_train_merged/m36-real-nfcorpus-expanded \
+  --eval-data-root /Volumes/Betty/Tmp/ii42_sae_beir15_shared \
   --train-datasets dbpedia-entity fever fiqa hotpotqa msmarco nfcorpus quora scifact \
   --output-dir results/sae/m38/hard-bucket-weighted-nfcorpus-expanded \
   --device mps \

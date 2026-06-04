@@ -47,6 +47,22 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--doc-batch-size', type=int, default=2048)
     parser.add_argument('--query-batch-size', type=int, default=64)
     parser.add_argument(
+        '--sparse-search-batch-size',
+        type=int,
+        default=256,
+        help='Query batch size for C++/production sparse index search.',
+    )
+    parser.add_argument(
+        '--sparse-index-backend',
+        choices=['auto', 'python', 'production'],
+        default='auto',
+        help=(
+            'Sparse search backend. auto prefers the production C++ batch '
+            'backend when diffsae-codex exposes it, then falls back to the '
+            'portable Python backend.'
+        ),
+    )
+    parser.add_argument(
         '--doc-active-k',
         type=int,
         default=0,
@@ -75,6 +91,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--score-fusion-sae-weight', type=float, default=1.0)
     parser.add_argument('--score-fusion-bm25-weight', type=float, default=1.0)
     parser.add_argument('--score-fusion-dense-weight', type=float, default=1.0)
+    parser.add_argument(
+        '--bm25-sae-fusion-mode',
+        choices=['additive', 'residual', 'excess', 'checkpoint'],
+        default='checkpoint',
+        help=(
+            'BM25+SAE score-fusion geometry. checkpoint reuses '
+            'fusion_bm25_mode from the SAE checkpoint config when present.'
+        ),
+    )
     parser.add_argument('--write-rankings', action='store_true')
     parser.add_argument(
         '--bm25-cache',
@@ -101,6 +126,99 @@ def parse_args() -> argparse.Namespace:
 
 def log_progress(message: str) -> None:
     print(f'[m110_eval] {message}', flush=True)
+
+
+def build_sparse_index(
+    *,
+    backend: str,
+    vectors: Sequence[Any],
+    scoring: Any,
+    doc_ids: Sequence[str],
+) -> tuple[Any, str]:
+    from diffsae.index import SparseInvertedIndex
+
+    if backend in {'auto', 'production'}:
+        try:
+            from diffsae.index import ProductionSparseInvertedIndex
+
+            return (
+                ProductionSparseInvertedIndex.from_sparse_vectors(
+                    vectors,
+                    scoring=scoring,
+                    doc_ids=doc_ids,
+                ),
+                'production',
+            )
+        except Exception as exc:  # noqa: BLE001
+            if backend == 'production':
+                raise
+            log_progress(f'production sparse backend unavailable: {exc}')
+
+    return (
+        SparseInvertedIndex.from_sparse_vectors(
+            vectors,
+            scoring=scoring,
+            doc_ids=doc_ids,
+        ),
+        'python',
+    )
+
+
+def search_sparse_index(
+    *,
+    sparse_index: Any,
+    backend_name: str,
+    query_vectors: Sequence[Any],
+    top_k: int,
+    batch_size: int,
+) -> tuple[list[list[tuple[str, float]]], list[dict[str, float]]]:
+    rankings: list[list[tuple[str, float]]] = []
+    stats: list[dict[str, float]] = []
+
+    if backend_name == 'production' and hasattr(
+        sparse_index,
+        'search_many_with_stats',
+    ):
+        for start in range(0, len(query_vectors), batch_size):
+            end = min(start + batch_size, len(query_vectors))
+            log_progress(f'sparse queries={end}/{len(query_vectors)}')
+            rows, row_stats = sparse_index.search_many_with_stats(
+                query_vectors[start:end],
+                top_k=top_k,
+            )
+            for result, stat in zip(rows, row_stats):
+                rankings.append(
+                    [
+                        (str(row.doc_id), float(row.score))
+                        for row in result
+                    ],
+                )
+                stats.append(
+                    {
+                        'postings_touched': float(stat.postings_touched),
+                        'accumulator_entries': float(stat.accumulator_entries),
+                        'elapsed_sec': float(stat.elapsed_sec),
+                    },
+                )
+        return rankings, stats
+
+    for index, vector in enumerate(query_vectors, start=1):
+        if index % 100 == 0:
+            log_progress(f'sparse queries={index}/{len(query_vectors)}')
+        result = sparse_index.search_with_stats(vector, top_k=top_k)
+        rankings.append(
+            [(str(row.doc_id), float(row.score)) for row in result.results],
+        )
+        stats.append(
+            {
+                'postings_touched': float(result.stats.postings_touched),
+                'accumulator_entries': float(
+                    result.stats.accumulator_entries,
+                ),
+                'elapsed_sec': float(result.stats.elapsed_sec),
+            },
+        )
+    return rankings, stats
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
@@ -303,6 +421,15 @@ def load_fusion_calibrator(checkpoint: Path) -> dict[str, Any] | None:
     }
 
 
+def load_checkpoint_fusion_mode(checkpoint: Path) -> str:
+    payload = torch.load(checkpoint, map_location='cpu', weights_only=False)
+    config = payload.get('config') or {}
+    mode = str(config.get('fusion_bm25_mode') or 'additive')
+    if mode not in {'additive', 'residual', 'excess'}:
+        raise ValueError(f'unsupported checkpoint fusion mode: {mode}')
+    return mode
+
+
 def ranking_metrics(
     ranked_doc_ids: Sequence[str],
     relevant: set[str],
@@ -485,6 +612,44 @@ def minmax_score_fusion(
         scores[doc_id] += weight_a * score
     for doc_id, score in b.items():
         scores[doc_id] += weight_b * score
+    return heapq.nlargest(top_k, scores.items(), key=lambda item: item[1])
+
+
+def minmax_bm25_sae_fusion(
+    scored_sae: Sequence[tuple[str, float]],
+    scored_bm25: Sequence[tuple[str, float]],
+    *,
+    weight_sae: float,
+    weight_bm25: float,
+    mode: str,
+    top_k: int,
+) -> list[tuple[str, float]]:
+    def normalized(values: Sequence[tuple[str, float]]) -> dict[str, float]:
+        if not values:
+            return {}
+        raw = [score for _doc_id, score in values]
+        lo = min(raw)
+        hi = max(raw)
+        if abs(hi - lo) < 1.0e-8:
+            return {doc_id: 1.0 for doc_id, _score in values}
+        return {doc_id: (score - lo) / (hi - lo) for doc_id, score in values}
+
+    sae = normalized(scored_sae)
+    bm25 = normalized(scored_bm25)
+    candidates = set(sae) | set(bm25)
+    scores: dict[str, float] = {}
+    for doc_id in candidates:
+        sae_score = sae.get(doc_id, 0.0)
+        bm25_score = bm25.get(doc_id, 0.0)
+        if mode == 'additive':
+            bm25_part = bm25_score
+        elif mode == 'residual':
+            bm25_part = bm25_score * max(0.0, 1.0 - sae_score)
+        elif mode == 'excess':
+            bm25_part = max(0.0, bm25_score - sae_score)
+        else:
+            raise ValueError(f'unsupported BM25+SAE fusion mode: {mode}')
+        scores[doc_id] = weight_sae * sae_score + weight_bm25 * bm25_part
     return heapq.nlargest(top_k, scores.items(), key=lambda item: item[1])
 
 
@@ -680,13 +845,17 @@ def main() -> int:
     sae_rankings: list[list[tuple[str, float]]] = []
     sae_stats: list[dict[str, float]] = []
     fusion_calibrator: dict[str, Any] | None = None
+    bm25_sae_fusion_mode = args.bm25_sae_fusion_mode
     if not args.skip_sae:
         from diffsae import SparseDotConfig
-        from diffsae.index import SparseInvertedIndex, encode_sparse_vectors
+        from diffsae.index import encode_sparse_vectors
 
         log_progress(f'loading SAE checkpoint {args.checkpoint}')
         retriever = load_retriever(args.checkpoint, device=device)
         fusion_calibrator = load_fusion_calibrator(args.checkpoint)
+        if bm25_sae_fusion_mode == 'checkpoint':
+            bm25_sae_fusion_mode = load_checkpoint_fusion_mode(args.checkpoint)
+        log_progress(f'using BM25+SAE fusion mode: {bm25_sae_fusion_mode}')
         scoring = SparseDotConfig(normalize=True, score_scale=20.0)
 
         log_progress('encoding document sparse vectors')
@@ -717,10 +886,14 @@ def main() -> int:
                 if count <= max_df
             }
         log_progress('building sparse inverted index')
-        sparse_index = SparseInvertedIndex.from_sparse_vectors(
-            doc_vectors,
+        sparse_index, sparse_backend_name = build_sparse_index(
+            backend=args.sparse_index_backend,
+            vectors=doc_vectors,
             scoring=scoring,
             doc_ids=doc_ids,
+        )
+        log_progress(
+            f'using sparse index backend: {sparse_backend_name}',
         )
         log_progress('encoding query sparse vectors')
         query_vectors = encode_sparse_vectors(
@@ -748,20 +921,13 @@ def main() -> int:
                 allowed=allowed_query_atoms,
             )
         log_progress('searching sparse index')
-        for index, vector in enumerate(query_vectors, start=1):
-            if index % 100 == 0:
-                log_progress(f'sparse queries={index}/{len(query_vectors)}')
-            result = sparse_index.search_with_stats(vector, top_k=args.top_k)
-            sae_rankings.append(
-                [(str(row.doc_id), float(row.score)) for row in result.results],
-            )
-            sae_stats.append(
-                {
-                    'postings_touched': float(result.stats.postings_touched),
-                    'accumulator_entries': float(result.stats.accumulator_entries),
-                    'elapsed_sec': float(result.stats.elapsed_sec),
-                },
-            )
+        sae_rankings, sae_stats = search_sparse_index(
+            sparse_index=sparse_index,
+            backend_name=sparse_backend_name,
+            query_vectors=query_vectors,
+            top_k=args.top_k,
+            batch_size=args.sparse_search_batch_size,
+        )
 
     log_progress('running dense search')
     dense_rankings = dense_search(
@@ -840,11 +1006,12 @@ def main() -> int:
             for bm25_ranking, sae_ranking in zip(bm25_rankings, sae_rankings)
         ]
         fusion_score = [
-            minmax_score_fusion(
+            minmax_bm25_sae_fusion(
                 sae_ranking,
                 bm25_ranking,
-                weight_a=args.score_fusion_sae_weight,
-                weight_b=args.score_fusion_bm25_weight,
+                weight_sae=args.score_fusion_sae_weight,
+                weight_bm25=args.score_fusion_bm25_weight,
+                mode=bm25_sae_fusion_mode,
                 top_k=args.top_k,
             )
             for bm25_ranking, sae_ranking in zip(bm25_rankings, sae_rankings)

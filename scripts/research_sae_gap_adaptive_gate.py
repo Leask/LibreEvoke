@@ -30,7 +30,7 @@ from research_sae_unified_sparse_eval import (
 )
 
 
-DEFAULT_DATA_ROOT = Path('/Volumes/Betty/Tmp') / 'psql_bm25s_sae_beir15_shared'
+DEFAULT_DATA_ROOT = Path('/Volumes/Betty/Tmp') / 'ii42_sae_beir15_shared'
 DEFAULT_RUN_DIR = (
     Path('results')
     / 'sae'

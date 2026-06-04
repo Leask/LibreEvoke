@@ -317,7 +317,7 @@ The current `UBMXM001` SQL functions use embedded query rows. Product-shaped
 read-only SQL needs runtime query atoms:
 
 ```sql
-psql_bm25s_unified_payload_query_atoms(
+ii42_unified_payload_query_atoms(
     generation bytea,
     query_atoms int4[],
     query_weights real[],

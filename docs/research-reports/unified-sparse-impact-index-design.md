@@ -84,7 +84,7 @@ bm25        token id / term id       cuda
 field_bm25  field + token id         title:cuda
 sae         latent id                8192:4310
 entity      entity id                entity:nvidia
-memory      memory facet id          project:psql_bm25s
+memory      memory facet id          project:ii42
 ```
 
 The first prototype only implements:
@@ -239,7 +239,7 @@ Initial SQL-facing function:
 
 ```sql
 SELECT *
-FROM psql_bm25s_unified_sparse_query(
+FROM ii42_unified_sparse_query(
     'commons.data_arxiv__unified_sparse_idx'::regclass,
     bm25_query => 'CUDA graph neural network optimization',
     sae_dimensions => ARRAY[4310, 917, 22]::int4[],
@@ -287,11 +287,11 @@ Run command:
 
 ```bash
 python3 scripts/research_sae_unified_sparse_eval.py \
-  --documents /tmp/psql_bm25s_sae_scifact/data/documents.jsonl \
-  --queries /tmp/psql_bm25s_sae_scifact/data/queries.jsonl \
-  --doc-latents /tmp/psql_bm25s_sae_scifact_mps_8192/latent8192_active32/doc_latents.jsonl \
-  --query-latents /tmp/psql_bm25s_sae_scifact_mps_8192/latent8192_active32/query_latents.jsonl \
-  --output-dir /tmp/psql_bm25s_sae_scifact_mps_8192/unified_sparse \
+  --documents /tmp/ii42_sae_scifact/data/documents.jsonl \
+  --queries /tmp/ii42_sae_scifact/data/queries.jsonl \
+  --doc-latents /tmp/ii42_sae_scifact_mps_8192/latent8192_active32/doc_latents.jsonl \
+  --query-latents /tmp/ii42_sae_scifact_mps_8192/latent8192_active32/query_latents.jsonl \
+  --output-dir /tmp/ii42_sae_scifact_mps_8192/unified_sparse \
   --score-mode normalized_idf_dot \
   --final-k 100 \
   --bm25-weight 1.0 \

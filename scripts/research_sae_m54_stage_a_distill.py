@@ -15,7 +15,7 @@ from research_sae_common import ensure_dir, write_json
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DATA_ROOT = Path('/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared')
+DEFAULT_DATA_ROOT = Path('/Volumes/Betty/Tmp/ii42_sae_beir15_shared')
 DEFAULT_CHECKPOINT = (
     REPO_ROOT
     / 'results/sae/text-atoms'

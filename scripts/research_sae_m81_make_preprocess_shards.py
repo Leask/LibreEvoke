@@ -14,12 +14,12 @@ from research_sae_common import ensure_dir, write_json
 
 DEFAULT_CORPUS_DIR = (
     Path('/Volumes/Betty/Tmp')
-    / 'psql_bm25s_sae_m81'
+    / 'ii42_sae_m81'
     / 'large-stage-a-v0'
 )
 DEFAULT_OUTPUT_DIR = (
     Path('/Volumes/Betty/Tmp')
-    / 'psql_bm25s_sae_m81'
+    / 'ii42_sae_m81'
     / 'preprocess-shards-v0'
 )
 

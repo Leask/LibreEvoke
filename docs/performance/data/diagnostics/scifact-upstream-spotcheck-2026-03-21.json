@@ -9,7 +9,7 @@
     "scifact": {
       "dataset": "scifact",
       "official_qps": 1317.12,
-      "psql_bm25s_ids": {
+      "ii42_ids": {
         "build_bytes": 4259840,
         "build_ms": 193.52499998058192,
         "query": {
@@ -20,7 +20,7 @@
           "qps": 1606.3158281084939
         }
       },
-      "psql_bm25s_text": {
+      "ii42_text": {
         "build_bytes": 4538368,
         "build_ms": 1905.026499996893,
         "query": {

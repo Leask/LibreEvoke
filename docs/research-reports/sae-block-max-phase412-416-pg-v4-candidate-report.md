@@ -32,9 +32,9 @@ v4 = v3 + dimension-local impact-head directory
 New C/SQL functions:
 
 ```text
-psql_bm25s_sae_candidate_rerank_generation(...)
-psql_bm25s_sae_candidate_rerank_generation_by_id(...)
-psql_bm25s_sae_readonly_index_candidate_query(...)
+ii42_sae_candidate_rerank_generation(...)
+ii42_sae_candidate_rerank_generation_by_id(...)
+ii42_sae_readonly_index_candidate_query(...)
 ```
 
 The query path is:
@@ -48,7 +48,7 @@ query dims
   -> return rank, ctid, doc_ord, score, diagnostics
 ```
 
-The old exact `psql_bm25s_sae_block_max_query_generation(...)` path is unchanged.
+The old exact `ii42_sae_block_max_query_generation(...)` path is unchanged.
 It can still query v1/v2 packed generations, and can now also read v3/v4
 payloads while ignoring the candidate-specific sections.
 
@@ -57,13 +57,13 @@ payloads while ignoring the candidate-specific sections.
 The read-only surface is now enough for the next prototype:
 
 - Create resident generation table:
-  `psql_bm25s_sae_generation_create_table(schema_name, table_name)`
+  `ii42_sae_generation_create_table(schema_name, table_name)`
 - Upsert/list/delete generation payloads:
-  `psql_bm25s_sae_generation_upsert`, `..._list`, `..._delete`
+  `ii42_sae_generation_upsert`, `..._list`, `..._delete`
 - Exact read-only traversal:
-  `psql_bm25s_sae_readonly_index_query`
+  `ii42_sae_readonly_index_query`
 - Selected Phase 4 candidate traversal:
-  `psql_bm25s_sae_readonly_index_candidate_query`
+  `ii42_sae_readonly_index_candidate_query`
 
 The candidate function defaults encode the selected policy:
 

@@ -16,10 +16,10 @@ from research_sae_text_atom_train import DEFAULT_DATA_ROOT
 
 
 DEFAULT_OFFICIAL_ROOT = (
-    Path('/Volumes/Betty/Tmp') / 'psql_bm25s_dataset_cache' / 'beir_official'
+    Path('/Volumes/Betty/Tmp') / 'ii42_dataset_cache' / 'beir_official'
 )
 DEFAULT_OUTPUT_ROOT = (
-    Path('/Volumes/Betty/Tmp') / 'psql_bm25s_sae_m32_splits'
+    Path('/Volumes/Betty/Tmp') / 'ii42_sae_m32_splits'
 )
 TRAIN_SPLITS = ('train', 'dev')
 TEST_SPLITS = ('test',)

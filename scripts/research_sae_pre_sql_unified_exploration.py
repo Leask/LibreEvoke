@@ -88,7 +88,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--sae-weight', type=float, default=2.0)
     parser.add_argument('--seed', type=int, default=37)
     parser.add_argument('--bge-root', type=Path, default=Path(
-        '/Volumes/Betty/Tmp/psql_bm25s_dataset_cache'
+        '/Volumes/Betty/Tmp/ii42_dataset_cache'
     ))
     parser.add_argument(
         '--real-workload-root',

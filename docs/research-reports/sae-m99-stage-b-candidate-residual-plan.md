@@ -48,7 +48,7 @@ distribution features.
 
 M99 reuses the M98 full M81 candidate score cache:
 
-- Candidate surface: `/home/huoju/leask/data/psql_bm25s_sae_m81/large-stage-a-v0-stable`
+- Candidate surface: `/home/huoju/leask/data/ii42_sae_m81/large-stage-a-v0-stable`
 - Score cache: `/home/huoju/leask/runs/m98-stage-b-ranking-calibration-v0/m98_candidate_scores.pt`
 - Rows: `4806`
 - Train rows: `3920`

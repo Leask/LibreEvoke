@@ -57,8 +57,8 @@ artifacts:
 Artifacts:
 
 ```text
-/Volumes/Betty/Tmp/psql_bm25s_sae_m35_teacher_neighborhood/m35-neighborhood-q100
-/Volumes/Betty/Tmp/psql_bm25s_sae_m35_teacher_neighborhood_v2/m35-neighborhood-diverse-q100
+/Volumes/Betty/Tmp/ii42_sae_m35_teacher_neighborhood/m35-neighborhood-q100
+/Volumes/Betty/Tmp/ii42_sae_m35_teacher_neighborhood_v2/m35-neighborhood-diverse-q100
 ```
 
 Training outputs:

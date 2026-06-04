@@ -36,6 +36,6 @@ The planned MPS path was attempted first, but the 16384 output head stalled in M
 
 ## Artifacts
 
-- Stable report root: `/Volumes/Betty/Tmp/psql_bm25s_sae_reports/m24-16384-distillation`
+- Stable report root: `/Volumes/Betty/Tmp/ii42_sae_reports/m24-16384-distillation`
 - Tracked report: `sae-milestone24-16384-distillation-report.md`
-- Data root: `/Volumes/Betty/Tmp/psql_bm25s_sae_beir15_shared`
+- Data root: `/Volumes/Betty/Tmp/ii42_sae_beir15_shared`

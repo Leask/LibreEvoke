@@ -8,7 +8,7 @@ set -euo pipefail
 
 SPARK_HOST="${SPARK_HOST:-huoju@100.123.2.95}"
 REMOTE_ROOT="${REMOTE_ROOT:-/home/huoju/leask}"
-REPO_DIR="${REPO_DIR:-$REMOTE_ROOT/psql_bm25s_sae}"
+REPO_DIR="${REPO_DIR:-$REMOTE_ROOT/ii42_sae}"
 DIFFSAE_DIR="${DIFFSAE_DIR:-$REMOTE_ROOT/diffsae-codex}"
 RUNS_ROOT="${RUNS_ROOT:-$REMOTE_ROOT/runs}"
 DATA_ROOT="${DATA_ROOT:-$REMOTE_ROOT/data}"
@@ -225,7 +225,7 @@ python3 scripts/research_sae_m130_bm25sae_stage_b_train.py \\
     --batch-size \"\\\$STAGE_C_BATCH_SIZE\" \\
     --eval-every 250 \\
     --device cuda \\
-    --clearml-project psql_bm25s_sae/M150 \\
+    --clearml-project ii42_sae/M150 \\
     --clearml-task-name \"\\\$STAGE_C_RUN\" \\
     \\\$STAGE_C_TRAIN_EXTRA_ARGS
 

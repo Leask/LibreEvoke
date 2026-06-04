@@ -13,7 +13,7 @@ ENABLE_SPARK_CONTINUATION=${ENABLE_SPARK_CONTINUATION:-0}
 SPARK_ROOT=${SPARK_ROOT:-/home/huoju/leask/runs/m150-beir-full-pplx}
 HOMEAI_ROOT=${HOMEAI_ROOT:-/home/huoju/leask/runs/m150-beir-full-pplx-homeai}
 ASA_ROOT=${ASA_ROOT:-/home/leask/dev/runs/m150-beir-full-pplx-asa}
-ASA_REPO_DIR=${ASA_REPO_DIR:-/home/leask/dev/psql_bm25s_sae}
+ASA_REPO_DIR=${ASA_REPO_DIR:-/home/leask/dev/ii42_sae}
 ASA_REMOTE_ROOT=${ASA_REMOTE_ROOT:-/home/leask/dev}
 LOCAL_EMBED_ROOT=${LOCAL_EMBED_ROOT:-/Volumes/Betty/Tmp/m150-beir-embedded-local}
 LOCAL_PREPARED_ROOT=${LOCAL_PREPARED_ROOT:-/Volumes/Betty/Tmp/m150-beir-prepared-local}
@@ -190,11 +190,11 @@ start_xiaoni_webis() {
     fi
     log "start xiaoni MPS embedding for $dataset"
     scp "$REPO_ROOT/scripts/run_m150_embed_inputs_local_mps.sh" \
-        "$XIAONI_HOST:/Users/leask/Documents/II/psql_bm25s_sae/scripts/run_m150_embed_inputs_local_mps.sh" \
+        "$XIAONI_HOST:/Users/leask/Documents/II/ii42_sae/scripts/run_m150_embed_inputs_local_mps.sh" \
         >>"$LOG_PATH" 2>&1
     ssh "$XIAONI_HOST" \
-        "chmod +x /Users/leask/Documents/II/psql_bm25s_sae/scripts/run_m150_embed_inputs_local_mps.sh && \
-cd /Users/leask/Documents/II/psql_bm25s_sae && \
+        "chmod +x /Users/leask/Documents/II/ii42_sae/scripts/run_m150_embed_inputs_local_mps.sh && \
+cd /Users/leask/Documents/II/ii42_sae && \
 DATASET='$dataset' \
 VENV=/Users/leask/Tmp/m150-embed-venv \
 INPUT_ROOT='$XIAONI_INPUT_ROOT' \
