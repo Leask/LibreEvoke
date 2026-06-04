@@ -2,17 +2,23 @@
 
 日期：2026-06-04
 
-本报告记录 M160A 当前三组 checkpoint 的 fixed-profile full eval 和
-PAE-style geometry probe 结果，并解释为什么 `simple_c6` 可能比复杂 C6
-loss 更有效。
+本报告记录 M160A SAE 检索线的 simple-loss C6、复杂 C6、broad Stage-B、
+Stage-A 系列 checkpoint 的 fixed-profile full eval 和后续 geometry probe
+结果。重点问题是：
+
+```text
+simple-loss 为什么可能比复杂 loss 更有效？
+这种有效性是来自真实 sparse score geometry 改善，还是来自偶然的 top100 排序变化？
+```
 
 相关产物：
 
 ```text
 full_eval_root=/home/huoju/leask/runs/ii42-m160a-fixed-profile-full-corpus-eval-matrix-v1
-probe_root=/home/huoju/leask/runs/ii42-m160a-pae-geometry-probes-v1
-probe_script=scripts/research_sae_m160_pae_geometry_probe.py
-plan_doc=ii42-m160a-pae-geometry-probe-plan.md
+pae_probe_root=/home/huoju/leask/runs/ii42-m160a-pae-geometry-probes-v1
+followup_probe_root=/home/huoju/leask/runs/ii42-m160a-followup-geometry-probes-v1
+pae_probe_script=scripts/research_sae_m160_pae_geometry_probe.py
+followup_probe_script=scripts/research_sae_m160_followup_geometry_probe.py
 ```
 
 PAE 参考论文：
@@ -23,13 +29,7 @@ https://arxiv.org/html/2605.07915
 
 ## 1. 测试目标
 
-这次测试不是为了证明某个 checkpoint 在所有场景下绝对最好，而是为了回答一个更具体的问题：
-
-```text
-在相同 full-corpus 检索 profile 下，simple-loss C6 和复杂 C6 分别怎样改变 SAE sparse score geometry？
-```
-
-因此所有 checkpoint 使用同一套配置：
+这次测试固定同一个 full-corpus 检索 profile：
 
 ```text
 corpus_root=/home/huoju/leask/runs/m130-pplx-all-data-eval-corpus
@@ -41,12 +41,13 @@ score_fusion_bm25_weight=0.45
 top_k=100
 ```
 
-这个固定 profile 很重要。旧 full eval 里有不同的 `active_k`、DF 阈值和
-fusion 权重，不能直接比较。
+这样可以避免把 checkpoint 几何差异和部署参数差异混在一起。旧 full eval
+里有不同的 active-k、DF 阈值或 fusion 权重，不作为本次横向比较依据。
 
 ## 2. Simple-Loss 的简化逻辑
 
-`simple_c6` 使用和复杂 C6 相同的 C6 official dense-miss candidate rows，但从干净的 broad Stage-B checkpoint 启动：
+`simple_c6` 使用复杂 C6 相同的 C6 official dense-miss candidate rows，但
+从干净 broad Stage-B checkpoint 启动：
 
 ```text
 init_checkpoint=/home/huoju/leask/runs/bm25sae-m160a-latest-stageb-direct-v1/bm25sae_stageb_best.pt
@@ -63,21 +64,16 @@ loss_complement=0.75
 loss_scale_regularization=0.01
 ```
 
-这些项大致对应：
+这些项分别试图兼顾 candidate coverage、qrel 排序、teacher/dense score
+分布保持、BM25 complement 和 scale 稳定。
 
-- `recall`：让正例进入候选集合；
-- `multi_ce`：让 qrel 正例在同一 query 的候选里排到更高；
-- `teacher_kl`：维持与 teacher/dense score 分布的相似性；
-- `complement`：强调 BM25 不足处的补充能力；
-- `scale_regularization`：约束 SAE/BM25 score scale 不要漂移太大。
-
-`simple_c6` 则把目标收缩为：
+simple-loss 则把目标收缩为：
 
 ```text
 L = multi-positive CE(BM25+SAE fused scores, qrels)
 ```
 
-实际参数：
+实际训练参数：
 
 ```text
 loss_recall=0.0
@@ -95,341 +91,319 @@ initial_bm25_scale=0.45
 freeze_fusion_scales=true
 ```
 
-这相当于一次有意的 probe：
+因此 simple run 是一次很干净的 loss probe：
 
 ```text
-只问一个问题：如果不保护 dense geometry、不训练全局 scale、不加补充项，
-仅用 qrel multi-positive CE 更新 SAE 表征，geometry 会往哪里走？
+不保护 dense geometry；
+不学习全局 fusion scale；
+不加 reconstruction/complement/recall 辅助项；
+只看 qrel multi-positive CE 会怎样改写 SAE score geometry。
 ```
 
 ## 3. Simple 可能更有效的原因
 
-### 3.1 目标更直接
+### 3.1 目标直接对齐最终排序
 
-当前服务形态最终关心的是：
+当前 serving 形态是：
 
 ```text
 BM25 候选 + SAE sparse 候选 -> fixed score fusion -> top-k ranking
 ```
 
-`multi_ce` 直接优化同一 query 内 qrel 正例相对负例的位置。它不要求 SAE 继续像 dense embedding，也不要求重建原 embedding。对于 C6 dense-miss 场景，这种目标更贴近“把 dense 能找到但 SAE/BM25 没排好的正例推上去”。
+`multi_ce` 直接优化同一 query 内 qrel 正例相对负例的位置，不要求 SAE
+继续复制 dense embedding 的排序，也不要求重建原 embedding。对 C6
+dense-miss surface 来说，这个目标更贴近真实问题：把 dense 能找到、但
+BM25+SAE 没排好的正例推上去。
 
-复杂 C6 中的 `teacher_kl` 和 reconstruction 类目标可能会保留原 dense score geometry。但如果 dense geometry 本身并不是 qrel ranking 的最优几何，过强的保留会限制 SAE 往更适合检索 qrel 的方向移动。
+### 3.2 避免 teacher geometry 牵制
 
-### 3.2 固定 fusion scale 消除了一个混杂因素
+如果 dense embedding 的 geometry 只表达语义相似性，而 qrel relevance
+需要更强的检索判别性，那么过强的 `teacher_kl` / reconstruction 会保护
+一个不完全适合搜索的 geometry。simple-loss 允许 sparse geometry 更自由地
+向 qrel ranking 移动。
 
-simple-loss 冻结 `SAE=1.0, BM25=0.45`，因此训练不能靠全局调 scale 来改善指标，只能改变 sparse representation 本身。
+### 3.3 固定 scale 排除了 calibrator 混杂
 
-这让 simple run 的收益更容易解释：
-
-```text
-如果指标提升，主要来自 atoms/score geometry 的变化，而不是第二个 calibrator。
-```
-
-### 3.3 C6 数据本身是 hard surface
-
-C6 official dense-miss 数据不是普通随机样本，而是针对 dense 能 recall、SAE/BM25 不能很好处理的困难面。因此 simple-loss 的梯度集中在真正需要修正的区域：
-
-```text
-正例已经在 dense neighborhood 中有信号，
-但 SAE sparse geometry 没把它转成可检索或可排序的 atom overlap。
-```
-
-在这种数据上，额外的 teacher/regularization 项可能会稀释主要梯度。
+simple-loss 冻结 `SAE=1.0, BM25=0.45`。如果指标提升，主要来自 atoms
+和 sparse score geometry 的变化，而不是学到了另一个全局 score calibrator。
 
 ### 3.4 风险
 
-simple-loss 更有效并不意味着复杂 loss 永远没价值。风险包括：
+simple-loss 的风险也很明确：
 
 - 可能过拟合 C6 candidate rows；
-- 可能降低与 dense embedding 的整体排序一致性；
-- 可能改善 top100 ranking，但深层 SAE@1000 coverage 没变；
-- 可能依赖少量高效 atoms，需要 atom-level utility probe 确认。
+- 可能只改善 top100 排序，deep coverage 没变；
+- 可能依赖高 DF atoms，导致 serving fanout 变差；
+- 可能牺牲 query 局部连续性；
+- 可能只是 dense-ordering preservation 下降后的偶然 qrel 增益。
 
-本次 full-corpus eval 和 PAE-style probe 的意义，是检查这些风险是否已经在全库评估中显现。
+后续 probe 正是为了检查这些风险。
 
-## 4. PAE 理论与本项目的指标映射
+## 4. PAE 理论与检索指标映射
 
-PAE 的核心观点是：autoencoder 的 latent space 不能只看 reconstruction fidelity，还要看 latent manifold 是否适合下游模型学习。PAE 论文把 diffusion-friendly latent manifold 拆成三个主要性质：
+PAE 论文的核心观点是：autoencoder 的 latent space 不能只看
+reconstruction fidelity，还要看 latent manifold 是否适合下游模型学习。
+PAE 把 diffusion-friendly latent manifold 拆成：
 
 ```text
 SSC: Spatial Structure Coherence
 LPC: Local Perceptual Continuity
 GSQ: Global Semantic Quality
+eRank: latent capacity utilization
 ```
 
-并把 `eRank` 作为 latent capacity utilization 的补充诊断。
-
-本项目没有 diffusion denoiser，SAE 的下游是 sparse inverted index retrieval。因此不能照搬图像领域指标，而要映射成检索版 geometry 指标。
+本项目没有 diffusion denoiser，下游是 sparse inverted index retrieval，
+所以指标需要转译。
 
 ### 4.1 GSQ-R：全局语义邻域质量
 
-PAE 中 GSQ 关心“语义相近样本是否在 latent manifold 中组织得更紧凑”。在检索里，对应的是：
+检索版 GSQ-R 关心：
 
 ```text
-SAE/BM25+SAE top-k 里是否包含 qrel 正例？
-dense 能命中的正例是否仍被 SAE/BM25+SAE 保留？
+SAE/BM25+SAE top-k 是否包含 qrel 正例？
+dense 能命中的正例是否被 sparse/fused ranking 保留？
 first positive 是否更靠前？
 ```
 
-本次使用的 GSQ-R 指标：
+对应指标：
 
-- BM25+SAE `R@100`；
-- BM25+SAE query hit rate；
+- BM25+SAE R@100；
+- SAE-only R@100 / R@1000；
 - dense-hit / BM25+SAE-miss rate；
 - dense positives preserved；
 - first positive rank bucket。
 
-这是当前最重要的 probe，因为它直接对应检索质量。
-
 ### 4.2 SSC-R：atom 结构与判别性
 
-PAE 中 SSC 关心 latent token 的结构一致性和实例区分能力。映射到 SAE 检索，就是：
+检索版 SSC-R 关心：
 
 ```text
-query 和正例 document 共享的 atoms 是否有判别性？
-这些 atoms 是否也大量出现在 hard negatives 上？
+query 和正例 document 共享的 atoms 是否贡献更高？
+这些 atoms 是否也大量给 false positives 加分？
 ```
 
-理想的 SSC-R 是：
+对应指标：
 
-- 正例共享 atoms contribution 高；
-- false positive 共享 atoms contribution 低；
-- 高 DF atoms 不主导 score；
-- atom win/loss utility 清晰。
-
-本次 rankings-artifact probe 没有重算 atom-level contribution，因此 SSC-R 只通过 fanout 和 ranking 侧面观察。后续如果需要更强证据，应补 atom utility probe。
+- positive shared atom contribution；
+- negative shared atom contribution；
+- positive-negative contribution margin；
+- top positive atoms 与 top negative atoms 的重叠；
+- 高 DF atoms / fanout。
 
 ### 4.3 LPC-R：局部连续性
 
-PAE 中 LPC 关心 latent manifold 的局部平滑：邻近 latent 点的 decoded output 不应突然跳变。检索里对应的是：
+检索版 LPC-R 关心相近 query 的 active atoms 和 ranking 是否稳定：
 
-```text
-相近 query 或同意图 paraphrase 的 active atoms、top-k ranking、scores 是否稳定？
-```
+- dense-neighbor query active atom Jaccard；
+- weighted sparse cosine；
+- SAE top100 Jaccard；
+- first positive rank drift。
 
-但 LPC-R 在本项目中不是第一优先级。搜索允许边界是尖锐的，只要 intent 变化真实存在。因此 LPC-R 更适合作为 brittleness probe，而不是主优化目标。
+它在本项目中是 brittleness probe，不是主优化目标。搜索允许边界尖锐，
+但同意图 query 不应完全跳变。
 
 ### 4.4 eRank-R / P2：容量利用与 fanout
 
-PAE 中 eRank 用于辅助判断 latent 维度是否被有效利用。SAE 检索里不要求 16384 atoms 均匀使用，因为 serving 只取 top-k atoms。真正需要关心的是：
+本项目不要求 16384 atoms 均匀使用，因为 serving 只暴露 top-k atoms。
+真正关心的是：
 
-```text
-是否有 collapse？
-是否少数高 DF atoms 占据大量 postings？
-是否 fanout 变大导致成本上升？
-```
-
-本次 P2 只使用 full evaluator 已有的 serving-side proxy：
-
-- SAE postings touched；
+- dead atom ratio；
+- atom DF entropy / Gini；
+- top 1% atoms postings share；
+- postings touched；
 - accumulator entries。
 
-这不是完整 eRank-R。完整版本还需要 atom DF entropy、Gini、dead atom ratio、top-1% postings share。
+## 5. Fixed-Profile Full Eval
 
-## 5. Full Eval 结果
-
-| checkpoint | BM25+SAE R@100 | MRR@20 | NDCG@10 | MAP@100 | SAE-only R@100 |
+| checkpoint | BM25+SAE R@100 | MRR@20 | MAP@100 | SAE R@100 | SAE postings |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `broad_stageb` | 0.3114 | 0.2784 | 0.2066 | 0.1412 | 0.2943 |
-| `complex_c6` | 0.3354 | 0.2980 | 0.2249 | 0.1504 | 0.3279 |
-| `simple_c6` | 0.3334 | 0.3342 | 0.2416 | 0.1599 | 0.3378 |
+| `stagea_v1_best` | 0.2950 | 0.2538 | 0.1286 | 0.2724 | 1005972 |
+| `stagea_v1_latest` | 0.3067 | 0.2594 | 0.1311 | 0.2887 | 1852833 |
+| `stagea_cont_e3_best` | 0.3069 | 0.2742 | 0.1381 | 0.2896 | 1953375 |
+| `stagea_cont_e3_latest` | 0.3066 | 0.2744 | 0.1356 | 0.2911 | 1963263 |
+| `broad_stageb` | 0.3114 | 0.2784 | 0.1412 | 0.2943 | 2241565 |
+| `complex_c6` | 0.3354 | 0.2980 | 0.1504 | 0.3279 | 2318261 |
+| `simple_c6` | 0.3334 | 0.3342 | 0.1599 | 0.3378 | 2093146 |
 
-基础结论：
+结论：
 
-- `complex_c6` 的 BM25+SAE `R@100` 最高，但只比 `simple_c6` 高 `0.0019`。
-- `simple_c6` 的排序质量显著最好：MRR@20、NDCG@10、MAP@100 全部最高。
-- `simple_c6` 的 SAE-only `R@100` 也最高，说明提升不是只来自 BM25 fusion，而是 SAE sparse geometry 本身变强。
+- Stage-A v1 best 是低 fanout、低检索质量的早期 sparse geometry。
+- Stage-A v1 latest 提升了 coverage，但 postings 从约 `1.01M` 升到
+  `1.85M`，代价明显。
+- Stage-A continuation E3 已经接近 broad Stage-B 的 MRR，但 R@100 和
+  SAE-only R@100 仍低。
+- broad Stage-B 继续改善 top100 ranking，是从 Stage-A 到 retrieval
+  alignment 的关键步骤。
+- complex C6 的 R@100 最高，但只比 simple C6 高 `0.0019`。
+- simple C6 的 MRR@20、MAP@100、SAE-only R@100 都最高。
 
-这说明 simple-loss 的主要收益不是“多找了一点 candidate”，而是“把相关文档排到了更靠前的位置”。
+## 6. Deep SAE@1000 Coverage
 
-## 6. GSQ-R Probe 结果
-
-| checkpoint | query hit rate | dense-hit / BM25+SAE-miss | dense positives preserved |
+| checkpoint | SAE R@100 | SAE R@1000 | query hit@1000 |
 | --- | ---: | ---: | ---: |
-| `broad_stageb` | 0.6986 | 0.0406 | 0.7443 |
-| `complex_c6` | 0.7517 | 0.0237 | 0.7637 |
-| `simple_c6` | 0.7517 | 0.0214 | 0.7779 |
+| `stagea_v1_best` | 0.2724 | 0.3911 | 0.7585 |
+| `stagea_v1_latest` | 0.2887 | 0.4154 | 0.7743 |
+| `stagea_cont_e3_best` | 0.2896 | 0.4294 | 0.7844 |
+| `stagea_cont_e3_latest` | 0.2911 | 0.4321 | 0.7912 |
+| `broad_stageb` | 0.2943 | 0.4387 | 0.8002 |
+| `complex_c6` | 0.3279 | 0.4903 | 0.8679 |
+| `simple_c6` | 0.3378 | 0.4960 | 0.8725 |
+
+这个结果很关键：simple C6 不只是 top100 排序更好，它的 SAE@1000
+deep coverage ceiling 也最高。complex C6 没有在 deep coverage 上反超
+simple C6。
 
 解释：
 
-- C6 训练确实改善了全局语义邻域质量。两个 C6 checkpoint 的 query hit rate 都从 `0.6986` 提升到 `0.7517`。
-- `simple_c6` 的 dense-hit/BM25+SAE-miss rate 最低，说明 dense 能找到但 BM25+SAE 漏掉的查询更少。
-- `simple_c6` 保留 dense-hit 正例的比例最高，说明它没有简单背离 dense 的 useful positives，而是更好地把这些 positive 放进了 sparse/fused top100。
+```text
+Stage-A -> broad Stage-B：主要改善 retrieval alignment 和 top100 压缩；
+broad Stage-B -> C6：显著提高 deep coverage 和 top100 ranking；
+complex C6 -> simple C6：simple 同时保留更高 SAE@1000 ceiling 和更好 top20 排序。
+```
 
-first positive rank bucket 更能解释排序差异：
+## 7. Atom-Level Utility Probe
 
-| checkpoint | rank 1-10 | rank 11-20 | rank 21-50 | rank 51-100 | miss |
+这里看 BM25+SAE top100 中，query-doc shared atoms 对正例和负例的贡献。
+
+| checkpoint | pos contrib | neg contrib | margin | top50 pos/neg overlap | positive query hit |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `broad_stageb` | 427 | 58 | 72 | 62 | 267 |
-| `complex_c6` | 477 | 62 | 80 | 47 | 220 |
-| `simple_c6` | 508 | 54 | 71 | 33 | 220 |
+| `stagea_v1_best` | 0.3515 | 0.2358 | 0.1156 | 16 | 0.6637 |
+| `stagea_v1_latest` | 0.3553 | 0.2502 | 0.1052 | 22 | 0.6738 |
+| `stagea_cont_e3_best` | 0.3688 | 0.2503 | 0.1186 | 20 | 0.6896 |
+| `stagea_cont_e3_latest` | 0.3683 | 0.2498 | 0.1184 | 20 | 0.6874 |
+| `broad_stageb` | 0.3534 | 0.2315 | 0.1219 | 16 | 0.6986 |
+| `complex_c6` | 0.3496 | 0.2304 | 0.1192 | 20 | 0.7517 |
+| `simple_c6` | 0.3492 | 0.2238 | 0.1253 | 23 | 0.7517 |
 
-`simple_c6` 和 `complex_c6` 的 miss 数相同，都是 `220`。差别在于 `simple_c6` 把更多 query 的 first positive 推进了 top10：
+simple C6 的正例贡献不是最高，但负例贡献最低，因此正负 margin 最高。
+这提示 simple-loss 的收益可能不是“更猛烈地推高正例 atom score”，而是：
 
 ```text
-simple_c6 top10 first-hit = 508
-complex_c6 top10 first-hit = 477
+更好地压低 BM25+SAE top100 中 false positives 的 shared-atom contribution。
 ```
 
-这正是 `simple_c6` MRR@20 明显更高的主要原因。
+这和 full eval 中 MRR/MAP 提升一致：它更会排序，而不只是扩大候选覆盖。
 
-## 7. Dense Geometry Preservation 结果
+## 8. Local Continuity Probe
 
-| checkpoint | Dense/BM25+SAE Jaccard | Spearman union | Pairwise inversion |
+| checkpoint | active atom Jaccard | sparse cosine | SAE top100 Jaccard |
 | --- | ---: | ---: | ---: |
-| `broad_stageb` | 0.3428 | 0.2933 | 0.2965 |
-| `complex_c6` | 0.3358 | 0.2754 | 0.3014 |
-| `simple_c6` | 0.3268 | 0.2571 | 0.3026 |
+| `stagea_v1_best` | 0.1321 | 0.2794 | 0.0713 |
+| `stagea_v1_latest` | 0.1182 | 0.3023 | 0.0689 |
+| `stagea_cont_e3_best` | 0.1271 | 0.3385 | 0.0705 |
+| `stagea_cont_e3_latest` | 0.1278 | 0.3383 | 0.0705 |
+| `broad_stageb` | 0.1482 | 0.3447 | 0.0619 |
+| `complex_c6` | 0.1510 | 0.3608 | 0.0597 |
+| `simple_c6` | 0.1475 | 0.3521 | 0.0669 |
 
-这个结果表明：
+simple C6 没有表现出明显局部连续性崩坏：
 
-- `broad_stageb` 最接近 dense ordering；
-- `simple_c6` 最不像 dense ordering；
-- C6 训练都会改变 dense geometry，其中 simple 改得更多。
+- active atom Jaccard 与 broad/complex 接近；
+- sparse cosine 高于 broad，低于 complex；
+- SAE top100 Jaccard 高于 complex。
 
-这不是负面结论。当前 full eval 显示 `simple_c6` 的 qrel ranking 最好，因此更合理的解释是：
+因此当前没有证据表明 simple-loss 带来了严重 brittleness。
 
-```text
-simple-loss 没有努力复制 dense，而是把 sparse score geometry 推向了更适合 qrel relevance 的方向。
-```
+## 9. Utilization / Fanout Probe
 
-这也支持我们之前的假设：embedding dense geometry 只优化相似性，不一定等价于搜索中的准确性。SAE 如果只是蒸馏 dense，理论上上限可能受 dense 限制；但如果利用 qrel/hard negative supervision 改写 score geometry，就可能在排序质量上超过 dense。
+| checkpoint | top1% postings share | doc DF Gini | dead doc atom ratio |
+| --- | ---: | ---: | ---: |
+| `stagea_v1_best` | 0.0922 | 0.4164 | 0.1194 |
+| `stagea_v1_latest` | 0.1644 | 0.6861 | 0.1178 |
+| `stagea_cont_e3_best` | 0.1355 | 0.6915 | 0.0964 |
+| `stagea_cont_e3_latest` | 0.1374 | 0.6901 | 0.0906 |
+| `broad_stageb` | 0.1582 | 0.7478 | 0.0897 |
+| `complex_c6` | 0.1536 | 0.7532 | 0.0902 |
+| `simple_c6` | 0.1461 | 0.7231 | 0.0905 |
 
-## 8. P2 Fanout / Serving Shape
+simple C6 的 serving shape 很健康：
 
-| checkpoint | SAE postings touched | accumulator entries |
-| --- | ---: | ---: |
-| `broad_stageb` | 2,241,565 | 817,419 |
-| `complex_c6` | 2,318,261 | 826,250 |
-| `simple_c6` | 2,093,146 | 797,101 |
+- top1% postings share 低于 broad 和 complex；
+- doc DF Gini 低于 broad 和 complex；
+- postings touched 也低于 broad 和 complex。
 
-这是 simple-loss 的一个重要正信号：
+所以 simple C6 没有通过少数高频 atoms 刷指标。相反，它在提升质量的同时让
+doc atom 分布略微更均衡。
 
-```text
-simple_c6 质量最好，同时 sparse fanout 最低。
-```
+## 10. Checkpoint 解释
 
-如果 simple-loss 的收益来自泛化很差的高 DF atoms，通常会看到 postings touched 或 accumulator entries 上升。但这次相反：`simple_c6` 的 fanout 比 broad 和 complex 都低。
+### stagea_v1_best
 
-因此一个合理猜测是：
+低 fanout、低 concentration，但检索质量和 deep coverage 都低。它更像一个
+还未 retrieval-aligned 的 sparse autoencoder 几何。
 
-```text
-simple-loss 不是通过激活更多泛化 atoms 获得收益，
-而是让 top-k active atoms 更集中、更有效地区分 qrel positives。
-```
+### stagea_v1_latest
 
-这个猜测仍需要 atom-level utility probe 验证。
+相对 best 提升了 R@100 和 SAE@1000，但 top1% postings share 明显上升。
+这像是 Stage-A 后段通过更高频 atoms 扩大覆盖，质量收益有限。
 
-## 9. Checkpoint-by-Checkpoint 分析
+### stagea_cont_e3_best/latest
 
-### 9.1 broad_stageb
+deep coverage 已接近 broad Stage-B，但 top100 recall 和 SAE-only R@100 仍低。
+说明 continuation Stage-A 已经有较多潜在覆盖，Stage-B 的主要作用是把这些
+覆盖压缩进更可用的 top100 排序。
 
-特性：
+best 和 latest 很接近，continuation 后段没有明显继续提升。
 
-- 最接近 dense geometry；
-- dense/BM25+SAE Jaccard 和 Spearman 最高；
-- pairwise inversion 最低；
-- 但 GSQ-R 和 full eval 指标最低。
+### broad_stageb
 
-猜测：
+比 Stage-A 更 retrieval-aligned，full eval 指标提升，但仍偏 dense-like。
+它是稳定 initializer，但不是当前最好的 serving checkpoint。
 
-```text
-broad_stageb 仍然主要是一个干净、通用、dense-like 的 sparse projection。
-它保留了 embedding 的相似性结构，但没有针对 C6 dense-miss/hard qrel 面做足够排序修正。
-```
+### complex_c6
 
-它适合作为稳定 initializer 和对照，不适合作为当前最终主线 checkpoint。
+R@100 最高，但 MRR/MAP 不高，fanout 最大，doc DF Gini 最高。它可能更偏
+coverage/recalibration，但排序 geometry 不如 simple。
 
-### 9.2 complex_c6
+### simple_c6
 
-特性：
+simple C6 是当前最优主线：
 
-- BM25+SAE `R@100` 最高；
-- query hit rate 和 simple 相同；
-- miss 数和 simple 相同；
-- 但 top10 first-hit 明显少于 simple；
-- fanout 最高；
-- dense geometry preservation 介于 broad 和 simple 之间。
-
-猜测：
-
-```text
-complex loss 的 recall/complement/teacher 项确实扩大了 coverage，
-但也让 ranking geometry 更保守或更分散。
-```
-
-它可能在 tail recall 上略有优势，但没有把更多正例推到 top10。复杂目标中的 teacher-preservation 和 complement 项可能在保护 dense-like geometry、补 BM25 短板、优化 qrel CE 之间产生冲突。
-
-另一个可能性是：complex loss 让更多 atoms 或更高 fanout 参与检索，带来一点 R@100，但这些新增候选的排序质量不够高。
-
-### 9.3 simple_c6
-
-特性：
-
-- MRR@20、NDCG@10、MAP@100 最高；
+- SAE@1000 ceiling 最高；
 - SAE-only R@100 最高；
-- dense-hit/BM25+SAE-miss 最低；
-- dense positives preserved 最高；
-- top10 first-hit 最多；
-- fanout 最低；
-- 与 dense ordering 最不一致。
+- BM25+SAE MRR@20 和 MAP@100 最高；
+- dense-hit miss 最低；
+- atom utility margin 最高；
+- postings/fanout 低于 broad 和 complex；
+- continuity 没有明显劣化。
 
-猜测：
+## 11. 当前结论
 
-```text
-simple_c6 学到的是更 retrieval-specific 的 sparse score geometry。
-它没有把 dense 排序当作必须保留的目标，而是直接利用 C6 qrel supervision
-重排了 atoms/score，使正例更早出现。
-```
-
-这解释了为什么它的 dense-rank preservation 指标较低，但 full eval 排序质量更高。
-
-## 10. 当前结论
-
-当前证据支持把 `simple_c6` 作为 M160A 的主 checkpoint：
+当前证据支持把 `simple_c6` 作为 M160A 主 checkpoint：
 
 ```text
 /home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-simple-loss-v1/bm25sae_stageb_best.pt
 ```
 
-理由：
-
-- full-corpus 排序指标最好；
-- SAE-only 本身也最好；
-- dense-hit miss 最低；
-- top10 first positive 最多；
-- sparse fanout 最低；
-- 没有看到 simple-loss 用更差 serving shape 换质量的迹象。
-
-`complex_c6` 应保留为 recall-control checkpoint：
+`complex_c6` 保留为 recall-control checkpoint：
 
 ```text
 /home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-official-dense-miss-v1/bm25sae_stageb_best.pt
 ```
 
-它的价值是验证复杂 loss 是否在更大评估集、更深候选池或不同 fusion profile 下仍能带来 recall 优势。
+最重要的新结论是：
 
-## 11. 后续建议
+```text
+simple C6 的优势不是 top100 偶然排序。
+它同时提高 SAE@1000 deep coverage、降低 false-positive atom contribution、
+降低 fanout/concentration，并保持可接受的局部连续性。
+```
 
-优先级最高的后续 probe：
+这更像是一次有效的 retrieval-specific geometry rewrite，而不是简单蒸馏
+dense embedding。
 
-1. Atom-level utility probe
+## 12. 后续工作
 
-   验证 `simple_c6` 的收益是否来自更有判别性的 shared atoms，而不是少数偶然高分 atoms。
+目前四项建议已经完成第一轮：
 
-2. Deep SAE@1000 coverage
+1. Atom-level utility probe：已完成。
+2. Deep SAE@1000 coverage：已完成。
+3. Stage-A checkpoint 加入矩阵：已完成，同步并评估 best/latest。
+4. Query local continuity：已完成，作为 brittleness probe。
 
-   检查 `complex_c6` 的 R@100 微弱优势是否代表更大的 deep recall ceiling。
+后续可以继续做的不是更多 probe，而是训练策略验证：
 
-3. Stage-A checkpoint 加入矩阵
-
-   同步 remote Stage-A best/latest 后，看从 Stage-A 到 broad Stage-B 到 C6 的 geometry 演化。
-
-4. Query local continuity
-
-   只作为 brittleness probe。当前搜索任务不要求像 diffusion latent 那样平滑，但同意图 query 的 active atoms 不应完全跳变。
-
-## 12. 一句话总结
-
-`simple_c6` 的结果更像是一次有效的 geometry rewrite：它牺牲了一部分 dense-ordering preservation，但换来了更好的 qrel ranking、更低的 dense-hit miss 和更低的 sparse fanout。对于当前 BM25+SAE sparse retrieval 目标，这比复杂 loss 的轻微 recall 优势更有价值。
+- 以 simple-loss 为主线做更大/更多样的 hard surface；
+- 尝试在 simple-loss 上只加很轻的 fanout/DF regularization，而不是恢复完整复杂 loss；
+- 保存 interval checkpoints，观察 simple-loss geometry rewrite 的时间轨迹；
+- 用 atom utility 结果构造更直接的 hard-negative weighting。

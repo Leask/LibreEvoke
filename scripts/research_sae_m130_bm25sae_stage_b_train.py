@@ -78,6 +78,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--distill-temperature', type=float, default=1.0)
     parser.add_argument('--initial-sae-scale', type=float, default=1.0)
     parser.add_argument('--initial-bm25-scale', type=float, default=1.0)
+    parser.add_argument(
+        '--freeze-fusion-scales',
+        action='store_true',
+        help=(
+            'Keep the global SAE/BM25 fusion scales fixed at their initial '
+            'values. This is useful for loss-ablation runs where learned '
+            'fusion calibration would otherwise obscure the representation '
+            'training signal.'
+        ),
+    )
     parser.add_argument('--target-sae-scale', type=float, default=1.0)
     parser.add_argument('--target-bm25-scale', type=float, default=1.0)
     parser.add_argument(
@@ -476,11 +486,16 @@ def main() -> int:
     retriever = build_retriever(args=args, device=device)
     sae_scale = torch.nn.Parameter(scale_init(args.initial_sae_scale).to(device))
     bm25_scale = torch.nn.Parameter(scale_init(args.initial_bm25_scale).to(device))
-    optimizer = torch.optim.AdamW(
-        [
-            {'params': retriever.parameters()},
+    optimizer_groups: list[dict[str, Any]] = [{'params': retriever.parameters()}]
+    if args.freeze_fusion_scales:
+        sae_scale.requires_grad_(False)
+        bm25_scale.requires_grad_(False)
+    else:
+        optimizer_groups.append(
             {'params': [sae_scale, bm25_scale], 'weight_decay': 0.0},
-        ],
+        )
+    optimizer = torch.optim.AdamW(
+        optimizer_groups,
         lr=args.lr,
         weight_decay=1.0e-4,
     )
