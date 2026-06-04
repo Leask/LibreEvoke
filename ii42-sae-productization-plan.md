@@ -94,15 +94,15 @@ The exact names can still change. The important shape is:
 | Model quality gate | Open | Promote M160A/M160B only after official full-corpus matrix beats BM25+dense and cost is acceptable |
 | A150 model registry | Partial | Product-facing model/generation reloption aliases are being added while keeping A150 compatibility aliases |
 | Model checkout contract | Partial | Required manifest fields, A170 runtime ABI whitelist, artifact path/checksum validation, and model/generation compatibility checks exist |
-| Built-in encoder runtime | Open | Choose ONNX Runtime / TorchScript / GGML-style runtime and implement server-local loading |
+| Built-in encoder runtime | Partial | ONNX Runtime is the selected first runtime; A170 manifest/status/query-text skeleton exists, runtime-enabled execution still needs wiring |
 | Document generation build | Open | Convert documents to SAE atoms during index build or generation build, without user-visible dense vectors |
-| Query-time text-to-atoms | Open | A160 accepts runtime atoms; A170 adds the SQL/C path from query string to query atoms |
+| Query-time text-to-atoms | Partial | `ii42_model_query_text(...)` exists with deterministic mock fixtures and ONNX preflight errors; real ONNX execution is still pending |
 | Unified BM25+SAE scoring | Partial | Promote a fixed scoring contract from research harness to product SQL path |
-| Read-only generation storage | Partial | Product helpers publish/delete model-backed generations while low-level `ii42_sae_generation_*` remains available |
+| Read-only generation storage | Partial | Product helpers publish/delete model-backed generations from `bytea` or server-local files while low-level `ii42_sae_generation_*` remains available |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
 | Cache and preload | Partial | Extend shared generation cache/preload policy to model and SAE generation payloads |
 | Maintenance model | Open | Define read-only generation publish first; add mutable/delta support only after read-only path is stable |
-| Regression tests | Partial | A150/A160 smoke covers registry, manifest failures, metadata round-trip, missing generation error, and deterministic mini-payload query; full Python/C/PostgreSQL parity suite still missing |
+| Regression tests | Partial | A150/A160 smoke covers registry, manifest failures, metadata round-trip, missing generation error, direct/resident/product/text parity, and file publish; large Python/C/PostgreSQL parity suite still missing |
 | Benchmark gate | Open | Produce official full-corpus quality, latency, postings, memory, and payload matrix |
 | Packaging | Open | Bundle model runtime dependencies and document server-local model installation |
 | Documentation | Open | Add user-facing model-backed index docs separate from research reports |
@@ -136,9 +136,13 @@ Current state:
 - `ii42_model_generation_upsert(...)` and
   `ii42_model_generation_delete(...)` publish/delete the generation attached to
   an index using product compatibility metadata.
+- `ii42_model_generation_upsert_file(...)` publishes a server-local generation
+  artifact without forcing operators to inline raw `bytea`.
 - `ii42_model_index_status(...)` provides non-throwing deployment diagnostics
   for index metadata, generation row state, compatibility errors, and cache
   state.
+- `ii42_model_runtime_options(...)` and `ii42_model_runtime_status(...)`
+  validate model runtime metadata and expose the A170 runtime boundary.
 
 Remaining:
 
@@ -180,6 +184,8 @@ Tasks:
 
 - Add a canonical generation table name and schema contract.
 - Add `ii42_generation_build_from_table(...)` or equivalent generation builder.
+- Use `ii42_model_generation_upsert_file(...)` for the current offline-builder
+  deployment path until the in-database builder is ready.
 - Add query helper that resolves:
   - index regclass;
   - attached model metadata;
@@ -219,6 +225,7 @@ Initial recommendation:
 Tasks:
 
 - Define encoder input normalization, tokenizer files, and max length.
+- Keep `ii42_model_query_text(...)` as the stable public SQL entrypoint.
 - Load model once per backend or shared worker with a bounded cache.
 - Convert output to top-k query atoms and weights.
 - Add runtime diagnostics:
@@ -400,25 +407,34 @@ Current completed slice:
 2. A150 manifest validation rejects incomplete model checkouts.
 3. A160 `ii42_model_query_atoms(...)` resolves generation metadata from the
    index and enters the existing read-only evidence-atom query path.
-4. Smoke tests cover registry setup, invalid manifest rejection, reloption
-   round-trip, missing generation rejection, and deterministic A160 mini-payload
-   query results.
+4. `ii42_model_generation_upsert(...)`,
+   `ii42_model_generation_upsert_file(...)`, and
+   `ii42_model_generation_delete(...)` cover the deployment lifecycle for
+   prebuilt generations.
+5. `ii42_model_runtime_options(...)` and
+   `ii42_model_runtime_status(...)` expose the runtime contract.
+6. `ii42_model_query_text(...)` is present as the A170 string-first entrypoint.
+   Current builds support deterministic mock fixtures and fail ONNX execution
+   with a clear runtime-enabled-build error.
+7. Smoke tests cover registry setup, invalid manifest rejection, reloption
+   round-trip, missing generation rejection, direct bytea query, resident by-id
+   query, product atom wrapper, mock text wrapper, and file publish.
 
 Next:
 
 1. Keep M160A/M160B training and official gate work separate from product code.
-2. Promote the A160 mini-payload smoke into a fuller parity suite:
+2. Promote the A160 mini-payload smoke into a larger full-corpus parity suite:
    - Python reference scorer;
    - direct C `ii42_evidence_atom_query(...)`;
    - resident `ii42_evidence_atom_query_by_id(...)`;
    - product wrapper `ii42_model_query_atoms(...)`.
 3. Add a generation builder that can create the payload from an indexed table,
    not only publish a prebuilt `bytea`.
-4. Choose A170 runtime direction, with ONNX Runtime as the default candidate.
+4. Wire ONNX Runtime execution behind `ii42_model_query_text(...)`.
 5. Define the first model checkout package format for the current best M130 or
    M160 candidate so engineering can test against a real artifact.
-6. Implement the first A170 runtime loader behind
-   `ii42_model_query_text(...)` after the deployable model artifact is fixed.
+6. Add runtime cache diagnostics for loaded model id, memory, and cache hits
+   after the ONNX loader is linked.
 
 ## Open Questions
 

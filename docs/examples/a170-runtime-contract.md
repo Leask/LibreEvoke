@@ -110,6 +110,13 @@ Current implementation status:
 - Model-backed query helpers validate generation compatibility before scoring.
   The index and generation metadata must agree on `model_id`, `atom_space`, and
   `scoring_profile`.
+- `ii42_model_runtime_options(...)` validates the runtime manifest attached to
+  an index.
+- `ii42_model_runtime_status(...)` exposes the same runtime information without
+  throwing on failures.
+- `ii42_model_query_text(...)` is present as the string-first entrypoint.
+  Current builds support deterministic `runtime = "mock"` fixtures for parity
+  tests and return a clear runtime-enabled-build error for ONNX execution.
 
 ## SQL Shape
 
@@ -166,3 +173,7 @@ A170 is accepted when:
 - runtime cache state is inspectable;
 - query execution uses no pgvector, VectorChord, or external dense retrieval;
 - failure cases are covered by smoke tests.
+
+Current builds satisfy the deterministic mock-fixture and metadata failure
+parts of this contract. The remaining engineering work is linking a
+runtime-enabled ONNX execution path and exposing real runtime cache state.

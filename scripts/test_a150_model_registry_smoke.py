@@ -133,6 +133,16 @@ def write_model_checkout(root: Path) -> Path:
             'atom_space': 'a150_smoke',
             'scoring': 'bm25sae_v1',
         },
+        'runtime_test_queries': {
+            'semantic sparse atoms': {
+                'atoms': [0, 1, 2],
+                'weights': [2.0, 1.0, 0.5],
+            },
+            'default': {
+                'atoms': [0, 1, 2],
+                'weights': [2.0, 1.0, 0.5],
+            },
+        },
     }
     (model_path / 'manifest.json').write_text(
         json.dumps(manifest, sort_keys=True),
@@ -334,6 +344,15 @@ def make_a160_evidence_payload() -> tuple[str, list[int], list[float], list[int]
     return b''.join(parts).hex(), query_atoms, query_weights, expected_doc_ords
 
 
+def write_a160_generation_file(root: Path) -> Path:
+    payload_hex, query_atoms, query_weights, expected_doc_ords = (
+        make_a160_evidence_payload()
+    )
+    path = root / 'a160_generation.bin'
+    path.write_bytes(bytes.fromhex(payload_hex))
+    return path
+
+
 def smoke_sql(model_path: Path) -> str:
     escaped_path = str(model_path).replace("'", "''")
     return f'''
@@ -436,6 +455,12 @@ def smoke_sql(model_path: Path) -> str:
         ) IS NULL THEN
             RAISE EXCEPTION 'ii42_model_query_atoms is missing';
         END IF;
+
+        IF to_regprocedure(
+            'ii42_model_query_text(regclass,text,integer,tid[])'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_query_text is missing';
+        END IF;
     END;
     $$;
     '''
@@ -460,6 +485,56 @@ def a160_generation_upsert_sql(*, atom_space: str = 'a150_smoke') -> str:
     '''
 
 
+def a170_runtime_sql(model_path: Path) -> str:
+    escaped_path = str(model_path).replace("'", "''")
+    return f'''
+    CREATE INDEX docs_a170_idx
+    ON docs
+    USING ii42 (body)
+    WITH (
+        model = 'pplx_sae_a170_smoke_ok',
+        model_path = '{escaped_path}',
+        generation_table = 'a150.generations',
+        generation_id = 'smoke_generation',
+        atom_space = 'a150_smoke',
+        scoring_profile = 'bm25sae_v1'
+    );
+
+    DO $$
+    DECLARE
+        status jsonb;
+    BEGIN
+        SELECT ii42_model_runtime_status('docs_a170_idx'::regclass)
+        INTO status;
+
+        IF (status->>'is_runtime_compatible')::boolean IS DISTINCT FROM true
+        THEN
+            RAISE EXCEPTION 'A170 runtime status is incompatible: %', status;
+        END IF;
+
+        IF status#>>'{{runtime,runtime}}' <> 'onnxruntime' THEN
+            RAISE EXCEPTION 'A170 runtime was not detected: %', status;
+        END IF;
+
+        IF (
+            status#>>'{{runtime,can_execute_in_this_build}}'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A170 ONNX runtime should be preflight-only in this build: %',
+                status;
+        END IF;
+
+        IF position(
+            'ONNX Runtime execution is not linked'
+            IN COALESCE(status#>>'{{runtime,runtime_error}}', '')
+        ) = 0 THEN
+            RAISE EXCEPTION 'A170 runtime error is not explicit: %', status;
+        END IF;
+    END;
+    $$;
+    '''
+
+
 def a160_generation_sql() -> str:
     payload_hex, query_atoms, query_weights, expected_doc_ords = (
         make_a160_evidence_payload()
@@ -476,10 +551,14 @@ def a160_generation_sql() -> str:
 
     DO $$
     DECLARE
+        direct_actual int[];
+        by_id_actual int[];
+        text_actual int[];
         actual int[];
         expected int[] := ARRAY[{expected_sql}]::int[];
         config jsonb;
         status jsonb;
+        runtime_status jsonb;
     BEGIN
         SELECT ii42_model_generation_options('docs_a150_idx'::regclass)
         INTO config;
@@ -510,6 +589,49 @@ def a160_generation_sql() -> str:
             RAISE EXCEPTION 'generation status is incompatible: %', status;
         END IF;
 
+        SELECT ii42_model_runtime_status('docs_a150_idx'::regclass)
+        INTO runtime_status;
+
+        IF (
+            runtime_status->>'is_runtime_compatible'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'runtime status is incompatible: %',
+                runtime_status;
+        END IF;
+
+        IF runtime_status#>>'{{runtime,runtime}}' <> 'mock' THEN
+            RAISE EXCEPTION 'unexpected runtime status: %', runtime_status;
+        END IF;
+
+        SELECT array_agg(doc_ord ORDER BY rank)
+        INTO direct_actual
+        FROM ii42_evidence_atom_query(
+            decode('{payload_hex}', 'hex'),
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3
+        );
+
+        IF direct_actual IS DISTINCT FROM expected THEN
+            RAISE EXCEPTION 'direct A160 query mismatch: expected % actual %',
+                expected, direct_actual;
+        END IF;
+
+        SELECT array_agg(doc_ord ORDER BY rank)
+        INTO by_id_actual
+        FROM ii42_evidence_atom_query_by_id(
+            'a150.generations'::regclass,
+            'smoke_generation',
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3
+        );
+
+        IF by_id_actual IS DISTINCT FROM expected THEN
+            RAISE EXCEPTION 'by-id A160 query mismatch: expected % actual %',
+                expected, by_id_actual;
+        END IF;
+
         SELECT array_agg(doc_ord ORDER BY rank)
         INTO actual
         FROM ii42_model_query_atoms(
@@ -522,6 +644,19 @@ def a160_generation_sql() -> str:
         IF actual IS DISTINCT FROM expected THEN
             RAISE EXCEPTION 'A160 query mismatch: expected % actual %',
                 expected, actual;
+        END IF;
+
+        SELECT array_agg(doc_ord ORDER BY rank)
+        INTO text_actual
+        FROM ii42_model_query_text(
+            'docs_a150_idx'::regclass,
+            'semantic sparse atoms',
+            3
+        );
+
+        IF text_actual IS DISTINCT FROM expected THEN
+            RAISE EXCEPTION 'A170 mock text query mismatch: expected % actual %',
+                expected, text_actual;
         END IF;
     END;
     $$;
@@ -558,6 +693,53 @@ def a160_generation_delete_sql() -> str:
     '''
 
 
+def a160_generation_file_sql(generation_path: Path) -> str:
+    escaped_path = str(generation_path).replace("'", "''")
+    payload_hex, query_atoms, query_weights, expected_doc_ords = (
+        make_a160_evidence_payload()
+    )
+    atom_sql = ','.join(str(atom) for atom in query_atoms)
+    weight_sql = ','.join(f'{weight:.6f}' for weight in query_weights)
+    expected_sql = ','.join(str(doc_ord) for doc_ord in expected_doc_ords)
+    return f'''
+    SELECT ii42_model_generation_upsert_file(
+        'docs_a150_idx'::regclass,
+        '{escaped_path}',
+        '{{"purpose": "a160-file-smoke"}}'::jsonb
+    );
+
+    DO $$
+    DECLARE
+        actual int[];
+        expected int[] := ARRAY[{expected_sql}]::int[];
+        status jsonb;
+    BEGIN
+        SELECT ii42_model_index_status('docs_a150_idx'::regclass)
+        INTO status;
+
+        IF status#>>'{{generation_metadata,purpose}}'
+            <> 'a160-file-smoke' THEN
+            RAISE EXCEPTION 'file generation metadata mismatch: %', status;
+        END IF;
+
+        SELECT array_agg(doc_ord ORDER BY rank)
+        INTO actual
+        FROM ii42_model_query_atoms(
+            'docs_a150_idx'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3
+        );
+
+        IF actual IS DISTINCT FROM expected THEN
+            RAISE EXCEPTION 'file A160 query mismatch: expected % actual %',
+                expected, actual;
+        END IF;
+    END;
+    $$;
+    '''
+
+
 def main() -> None:
     args = parse_args()
     reset_db(args)
@@ -580,11 +762,26 @@ def main() -> None:
                 root,
                 runtime_abi='unknown_runtime_abi',
             )
+            a160_generation_path = write_a160_generation_file(root)
             run_psql(args, args.db, smoke_sql(model_path))
             run_psql(
                 args,
                 args.db,
                 f"SELECT ii42_model_manifest('{a170_model_path}');",
+            )
+            run_psql(args, args.db, a170_runtime_sql(a170_model_path))
+            run_psql_expect_error(
+                args,
+                args.db,
+                '''
+                SELECT *
+                FROM ii42_model_query_text(
+                    'docs_a170_idx'::regclass,
+                    'semantic sparse atoms',
+                    3
+                );
+                ''',
+                'A170 ONNX Runtime execution is not linked',
             )
             run_psql_expect_error(
                 args,
@@ -697,6 +894,10 @@ def main() -> None:
                 ''',
                 'k must be positive',
             )
+            run_psql(args, args.db, a160_generation_delete_sql())
+            run_psql(args, args.db, a160_generation_file_sql(
+                a160_generation_path,
+            ))
             run_psql(args, args.db, a160_generation_delete_sql())
             run_psql_expect_error(
                 args,

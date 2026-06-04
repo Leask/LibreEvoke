@@ -7,8 +7,11 @@ Current scope:
 
 - A150 model registry and checkout validation;
 - A160 model-backed resident generation query;
-- query atoms are supplied directly;
-- A170 will add built-in `query text -> atoms` execution.
+- query atoms are supplied directly for production parity checks;
+- A170 string-query skeleton validates runtime metadata and routes deterministic
+  mock fixtures through the same generation path;
+- ONNX Runtime manifests are accepted by the contract, but ONNX execution
+  requires a runtime-enabled build.
 
 ## 1. Create Registry Tables
 
@@ -66,6 +69,16 @@ SELECT ii42_model_generation_upsert(
 );
 ```
 
+For deployment, publish a server-local generation artifact directly:
+
+```sql
+SELECT ii42_model_generation_upsert_file(
+    'docs_body_ii42_idx'::regclass,
+    '/opt/ii42/generations/docs_body_v1.eatmh',
+    '{"source": "offline-generation-build"}'::jsonb
+);
+```
+
 Low-level `ii42_sae_generation_upsert(...)` remains available for debugging,
 but it requires callers to provide correct metadata manually.
 
@@ -77,6 +90,8 @@ SELECT ii42_index_model_options('docs_body_ii42_idx'::regclass);
 SELECT ii42_model_generation_options('docs_body_ii42_idx'::regclass);
 
 SELECT ii42_model_index_status('docs_body_ii42_idx'::regclass);
+
+SELECT ii42_model_runtime_status('docs_body_ii42_idx'::regclass);
 ```
 
 Use `ii42_model_index_status(...)` in deployment checks. It returns
@@ -103,7 +118,25 @@ The wrapper validates:
 - generation row exists;
 - generation `model_id`, `atom_space`, and `scoring_profile` match the index.
 
-## 7. Delete The Attached Generation
+## 7. Query With Text
+
+The product entrypoint is already reserved:
+
+```sql
+SELECT *
+FROM ii42_model_query_text(
+    'docs_body_ii42_idx'::regclass,
+    'neural retrieval for RAG memory',
+    20
+);
+```
+
+Current builds support deterministic `runtime = "mock"` fixtures for parity
+tests and validate `runtime = "onnxruntime"` A170 manifests. ONNX execution is
+connected through this same function once the runtime-enabled build and model
+artifact are installed.
+
+## 8. Delete The Attached Generation
 
 ```sql
 SELECT ii42_model_generation_delete('docs_body_ii42_idx'::regclass);
@@ -111,6 +144,5 @@ SELECT ii42_model_generation_delete('docs_body_ii42_idx'::regclass);
 
 ## Next Milestone
 
-A170 adds `ii42_model_query_text(...)`, where PostgreSQL loads the configured
-runtime checkout and turns query strings into atoms before calling the same
-model-backed generation query path.
+A170 runtime-enabled builds load the configured runtime checkout and turn query
+strings into atoms before calling the same model-backed generation query path.

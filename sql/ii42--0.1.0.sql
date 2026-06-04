@@ -3118,6 +3118,34 @@ COMMENT ON FUNCTION ii42_model_generation_upsert(
 ) IS
 'Publish a model-backed generation payload using compatibility metadata from an ii42 index.';
 
+CREATE FUNCTION ii42_model_generation_upsert_file(
+    index_name regclass,
+    generation_path text,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS void
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    generation bytea;
+BEGIN
+    IF NULLIF(generation_path, '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 generation file path must not be empty';
+    END IF;
+
+    generation := pg_catalog.pg_read_binary_file(generation_path);
+    PERFORM ii42_model_generation_upsert(index_name, generation, metadata);
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_upsert_file(
+    regclass,
+    text,
+    jsonb
+) IS
+'Publish a model-backed generation payload from a server-local binary file.';
+
 CREATE FUNCTION ii42_model_generation_delete(
     index_name regclass
 )
@@ -3217,6 +3245,130 @@ $$;
 COMMENT ON FUNCTION ii42_model_index_status(regclass) IS
 'Inspect model-backed ii42 index, generation metadata, compatibility, and cache state.';
 
+CREATE FUNCTION ii42_model_runtime_options(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    manifest jsonb;
+    manifest_atom_space text;
+    manifest_scoring_profile text;
+    runtime text;
+    runtime_error text;
+BEGIN
+    options := ii42_index_model_options(index_name);
+
+    IF options->>'access_method' IS DISTINCT FROM 'ii42' THEN
+        RAISE EXCEPTION
+            'index % must use ii42 access method, got %',
+            index_name,
+            options->>'access_method';
+    END IF;
+    IF NULLIF(options->>'model', '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 model index % is missing model option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'model_path', '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 model index % is missing model_path option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'atom_space', '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 model index % is missing atom_space option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'scoring_profile', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing scoring_profile option',
+            index_name;
+    END IF;
+
+    manifest := ii42_model_manifest(options->>'model_path');
+    IF manifest->>'model_id' <> options->>'model' THEN
+        RAISE EXCEPTION
+            'ii42 model manifest mismatch: index expects %, manifest has %',
+            options->>'model',
+            manifest->>'model_id';
+    END IF;
+
+    manifest_atom_space := manifest#>>'{index_compatibility,atom_space}';
+    manifest_scoring_profile := COALESCE(
+        manifest#>>'{index_compatibility,scoring}',
+        manifest#>>'{index_compatibility,scoring_profile}'
+    );
+
+    IF manifest_atom_space <> options->>'atom_space' THEN
+        RAISE EXCEPTION
+            'ii42 model manifest atom_space mismatch: index expects %, manifest has %',
+            options->>'atom_space',
+            manifest_atom_space;
+    END IF;
+    IF manifest_scoring_profile <> options->>'scoring_profile' THEN
+        RAISE EXCEPTION
+            'ii42 model manifest scoring_profile mismatch: index expects %, manifest has %',
+            options->>'scoring_profile',
+            manifest_scoring_profile;
+    END IF;
+
+    runtime := manifest->>'runtime';
+    runtime_error := CASE
+        WHEN runtime = 'mock' THEN NULL
+        WHEN runtime = 'onnxruntime' THEN
+            'ONNX Runtime execution is not linked in this ii42 build'
+        ELSE format('unsupported ii42 model runtime: %s', runtime)
+    END;
+
+    RETURN jsonb_build_object(
+        'index', options,
+        'manifest', manifest,
+        'model_id', manifest->>'model_id',
+        'model_path', options->>'model_path',
+        'runtime', runtime,
+        'runtime_abi', manifest->>'runtime_abi',
+        'model_format', manifest->>'model_format',
+        'atom_space', manifest_atom_space,
+        'scoring_profile', manifest_scoring_profile,
+        'can_execute_in_this_build', runtime_error IS NULL,
+        'runtime_error', runtime_error
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_runtime_options(regclass) IS
+'Validate and describe the runtime manifest attached to an ii42 model-backed index.';
+
+CREATE FUNCTION ii42_model_runtime_status(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    runtime_options jsonb;
+    runtime_error text;
+BEGIN
+    BEGIN
+        runtime_options := ii42_model_runtime_options(index_name);
+    EXCEPTION WHEN others THEN
+        runtime_error := SQLERRM;
+    END;
+
+    RETURN jsonb_build_object(
+        'index_name', index_name::text,
+        'is_runtime_compatible', runtime_options IS NOT NULL,
+        'runtime_error', runtime_error,
+        'runtime', runtime_options
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_runtime_status(regclass) IS
+'Inspect model runtime compatibility without throwing on failures.';
+
 CREATE FUNCTION ii42_model_query_atoms(
     index_name regclass,
     query_atoms int4[],
@@ -3312,3 +3464,105 @@ COMMENT ON FUNCTION ii42_model_query_atoms(
     tid[]
 ) IS
 'A160 read-only model-backed query skeleton. It resolves generation metadata from an ii42 index and queries a precomputed evidence-atom generation. Built-in text-to-atoms execution is added in the next runtime milestone.';
+
+CREATE FUNCTION ii42_model_query_text(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    runtime_config jsonb;
+    manifest jsonb;
+    runtime text;
+    query_spec jsonb;
+    query_atoms int4[];
+    query_weights real[];
+BEGIN
+    IF k IS NULL OR k <= 0 THEN
+        RAISE EXCEPTION 'ii42 model query k must be positive';
+    END IF;
+    IF NULLIF(query_text, '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 model query text must not be empty';
+    END IF;
+
+    runtime_config := ii42_model_runtime_options(index_name);
+    manifest := runtime_config->'manifest';
+    runtime := runtime_config->>'runtime';
+
+    IF runtime = 'mock' THEN
+        query_spec := COALESCE(
+            manifest->'runtime_test_queries'->query_text,
+            manifest->'runtime_test_queries'->'default'
+        );
+        IF query_spec IS NULL THEN
+            RAISE EXCEPTION
+                'ii42 mock runtime has no atom fixture for query text: %',
+                query_text;
+        END IF;
+        IF jsonb_typeof(query_spec->'atoms') <> 'array' THEN
+            RAISE EXCEPTION 'ii42 mock runtime query atoms must be an array';
+        END IF;
+        IF jsonb_typeof(query_spec->'weights') <> 'array' THEN
+            RAISE EXCEPTION 'ii42 mock runtime query weights must be an array';
+        END IF;
+
+        SELECT array_agg(value::int4 ORDER BY ordinality)
+        INTO query_atoms
+        FROM jsonb_array_elements_text(query_spec->'atoms')
+            WITH ORDINALITY AS atom(value, ordinality);
+
+        SELECT array_agg(value::real ORDER BY ordinality)
+        INTO query_weights
+        FROM jsonb_array_elements_text(query_spec->'weights')
+            WITH ORDINALITY AS weight(value, ordinality);
+    ELSIF runtime = 'onnxruntime' THEN
+        RAISE EXCEPTION
+            'A170 ONNX Runtime execution is not linked in this ii42 build'
+            USING DETAIL =
+                'The model checkout and runtime ABI are validated. Install '
+                'an ii42 build with ONNX Runtime support, or use '
+                'ii42_model_query_atoms(...) for A160 parity tests.';
+    ELSE
+        RAISE EXCEPTION 'unsupported ii42 model runtime: %', runtime;
+    END IF;
+
+    RETURN QUERY
+    SELECT *
+    FROM ii42_model_query_atoms(
+        index_name,
+        query_atoms,
+        query_weights,
+        k,
+        doc_tids
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_query_text(
+    regclass,
+    text,
+    int4,
+    tid[]
+) IS
+'A170 string-first model-backed query entrypoint. Current builds validate runtime metadata and support deterministic mock fixtures; ONNX Runtime execution is wired through this contract when the runtime-enabled build is available.';
