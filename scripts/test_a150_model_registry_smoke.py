@@ -190,8 +190,14 @@ def write_a170_model_checkout(
     *,
     bad_checksum: bool = False,
     bad_path: str | None = None,
+    runtime_abi: str = 'ii42_onnx_text_atoms_v1',
 ) -> Path:
-    suffix = 'bad_checksum' if bad_checksum else 'bad_path' if bad_path else 'ok'
+    if runtime_abi != 'ii42_onnx_text_atoms_v1':
+        suffix = 'bad_runtime_abi'
+    else:
+        suffix = 'bad_checksum' if bad_checksum else (
+            'bad_path' if bad_path else 'ok'
+        )
     model_id = f'pplx_sae_a170_smoke_{suffix}'
     model_path = root / model_id
     encoder_dir = model_path / 'encoder'
@@ -216,7 +222,7 @@ def write_a170_model_checkout(
         'model_id': model_id,
         'encoder_type': 'text_to_sae_atoms',
         'runtime': 'onnxruntime',
-        'runtime_abi': 'ii42_onnx_text_atoms_v1',
+        'runtime_abi': runtime_abi,
         'model_format': 'onnx',
         'latent_dims': 128,
         'query_active_default': 16,
@@ -475,6 +481,10 @@ def main() -> None:
                 root,
                 bad_path='../outside.onnx',
             )
+            a170_bad_runtime_abi_path = write_a170_model_checkout(
+                root,
+                runtime_abi='unknown_runtime_abi',
+            )
             run_psql(args, args.db, smoke_sql(model_path))
             run_psql(
                 args,
@@ -511,6 +521,12 @@ def main() -> None:
                 args.db,
                 f"SELECT ii42_model_manifest('{a170_bad_path}');",
                 'path must stay inside the checkout',
+            )
+            run_psql_expect_error(
+                args,
+                args.db,
+                f"SELECT ii42_model_manifest('{a170_bad_runtime_abi_path}');",
+                'invalid A150 model manifest',
             )
             run_psql_expect_error(
                 args,

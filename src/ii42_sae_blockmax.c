@@ -4164,6 +4164,9 @@ a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
         "AND ($1->>'api_version' <> 'A170' "
         "OR (NULLIF($1->>'runtime_abi', '') IS NOT NULL "
         "AND NULLIF($1->>'model_format', '') IS NOT NULL "
+        "AND $1->>'runtime' = 'onnxruntime' "
+        "AND $1->>'runtime_abi' = 'ii42_onnx_text_atoms_v1' "
+        "AND $1->>'model_format' = 'onnx' "
         "AND jsonb_typeof($1->'artifacts') = 'object')) "
         "AND NULLIF("
         "$1#>>'{index_compatibility,atom_space}', '') IS NOT NULL "
@@ -4213,9 +4216,10 @@ a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
                     "manifest.json must contain schema_version, model_id, "
                     "api_version, encoder_type, runtime, latent_dims, and "
                     "index_compatibility.atom_space/scoring. A170 manifests "
-                    "must also contain runtime_abi, model_format, and "
-                    "artifacts. Registered model_id must match manifest "
-                    "model_id.")
+                    "must use runtime=onnxruntime, "
+                    "runtime_abi=ii42_onnx_text_atoms_v1, "
+                    "model_format=onnx, and provide artifacts. Registered "
+                    "model_id must match manifest model_id.")
             )
         );
     }

@@ -101,10 +101,14 @@ Required A170 validation:
 Current implementation status:
 
 - A170 manifests must include `runtime_abi`, `model_format`, and `artifacts`.
+- A170 preflight currently accepts only:
+  - `runtime = "onnxruntime"`;
+  - `runtime_abi = "ii42_onnx_text_atoms_v1"`;
+  - `model_format = "onnx"`.
 - Artifact paths are validated as relative checkout-local paths.
 - Artifact SHA-256 checksums are verified during manifest read/register.
-- Runtime ABI support and generation compatibility checks are still next-step
-  gates; they are not enforced until the first runtime loader is added.
+- Generation compatibility checks are still a next-step gate; they are not
+  enforced until generation metadata is promoted into the product contract.
 
 ## SQL Shape
 
