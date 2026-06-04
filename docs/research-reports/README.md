@@ -95,6 +95,7 @@ active root-level plan.
 - `sae-bm25-vs-sae-current-matrix-report.md`
 - `sae-bm25-dense-sae-current-matrix-report.md`
 - `sae-next-training-frontier-report.md`
+- `ii42-m160a-simple-loss-pae-probe-report.zh.md`
 
 ### Text-To-Atoms And Concept Vocabulary
 
