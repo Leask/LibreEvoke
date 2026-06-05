@@ -237,3 +237,13 @@ preflight and row building on Spark through:
 ```bash
 scripts/run_ii42_m170_m160rigor_m150c6_spark.sh
 ```
+
+Launch note, 2026-06-05:
+
+- local M170 control files are committed;
+- Spark and homeai SSH checks timed out, so the training run was not started;
+- `asa` is reachable and has an idle RTX 3090, but it currently has only a
+  partial `fever` materialized root and is not a valid M170 training host yet;
+- do not run M170 on `asa` until the complete BEIR official cache, PPLX
+  materialized root, M160A checkpoint, repo checkout, and `diffsae-codex` path
+  all pass the same preflight contract.
