@@ -5,7 +5,8 @@ set -euo pipefail
 # Run M160A simple C6 Batch 2 ablations from the broad Stage-B initializer.
 #
 # Controls:
-#   ONLY=b2-recall020   run only matching key or run name substring
+#   ONLY=b2-recall020   run only exact matching key or full run name
+#   ONLY_SUBSTRING=1    opt in to legacy substring matching for ONLY
 #   DRY_RUN=1           print the planned command and metadata, do not run
 #   METADATA_ONLY=1     write metadata for matching runs, then stop
 #   SKIP_FULL_EVAL=1    passed through to the underlying training script
@@ -34,6 +35,7 @@ STAGE_C_CANDIDATE_K="${STAGE_C_CANDIDATE_K:-160}"
 STAGE_C_EVAL_EVERY="${STAGE_C_EVAL_EVERY:-1000}"
 
 ONLY="${ONLY:-}"
+ONLY_SUBSTRING="${ONLY_SUBSTRING:-0}"
 DRY_RUN="${DRY_RUN:-0}"
 METADATA_ONLY="${METADATA_ONLY:-0}"
 SKIP_FULL_EVAL="${SKIP_FULL_EVAL:-0}"
@@ -85,7 +87,11 @@ matches_only() {
     if [[ -z "$ONLY" ]]; then
         return 0
     fi
-    [[ "$key" == *"$ONLY"* || "$run_name" == *"$ONLY"* ]]
+    if [[ "$ONLY_SUBSTRING" == "1" ]]; then
+        [[ "$key" == *"$ONLY"* || "$run_name" == *"$ONLY"* ]]
+        return
+    fi
+    [[ "$key" == "$ONLY" || "$run_name" == "$ONLY" ]]
 }
 
 write_metadata() {

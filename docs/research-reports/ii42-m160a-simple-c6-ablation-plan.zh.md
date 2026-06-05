@@ -1634,3 +1634,101 @@ b2-recon001         0.778197        0.014673        0.299107  0.339759  0.500545
   `b2-finalhard005` / `b2-saehard010` 为主。
 - 暂不继续 `b2-recon005`，除非后续目标改为专门研究 dense-like sparse
   表面，而不是当前的 fused ranking 与 atom stability。
+
+### 2026-06-05: B2 unfreeze scale 验证项结果
+
+`b2-unfreeze-scale` 已完成 9000 steps 训练、fixed-profile full-corpus eval、
+PAE rankings probe refresh 和 follow-up geometry probe。训练 best checkpoint
+选在 step 7000：
+
+```text
+run_key=b2-unfreeze-scale
+freeze_fusion_scales=false
+loss_scale_regularization=0.0
+target_sae_scale=1.0
+target_bm25_scale=0.45
+best_step=7000
+candidate_row_best_metric=1.933285
+candidate_row_best_bm25_sae_mrr@20=0.844646
+candidate_row_best_sae_mrr@20=0.830233
+best_scale_sae=1.237300
+best_scale_bm25=0.388617
+checkpoint_output=/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-simple-ablate-b2-unfreeze-scale-v1
+fixed_eval_output=/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-unfreeze-scale
+geometry_root=/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1
+```
+
+完成产物：
+
+```text
+/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-simple-ablate-b2-unfreeze-scale-v1/bm25sae_stageb_best.pt
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-unfreeze-scale/m110_full_corpus_index_eval.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-unfreeze-scale/m110_full_corpus_rankings.jsonl
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-unfreeze-scale/bm25sae_miss_taxonomy.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/pae_rankings_top100_batch2/geometry_matrix.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/followup/b2-unfreeze-scale/m160_followup_geometry_probe.json
+```
+
+加入 `b2-unfreeze-scale` 后的 full-corpus 关键指标：
+
+```text
+checkpoint           bm25+sae_mrr@20  bm25+sae_map@100  bm25+sae_ndcg@10  bm25+sae_recall@100  sae_mrr@20  sae_map@100  sae_recall@100  sae_postings_touched
+b2-recall020         0.335317         0.162296          0.243443          0.342193             0.323431    0.161897     0.342714        2064638.2
+b2-finalhard005      0.332505         0.158601          0.238710          0.338263             0.326864    0.162254     0.338679        2040560.1
+b2-saehard010        0.331550         0.158713          0.240531          0.337451             0.326867    0.162243     0.338120        1979196.4
+b2-recon001          0.320773         0.154403          0.235556          0.338591             0.320670    0.161774     0.339759        2275104.0
+b2-unfreeze-scale    0.329599         0.162048          0.241115          0.334884             0.320389    0.162238     0.338636        2070151.9
+```
+
+`b2-unfreeze-scale` 的 fixed eval 使用 checkpoint scale：
+
+```text
+score_fusion_sae_weight=1.237300
+score_fusion_bm25_weight=0.388617
+bm25_postings_touched=1829152.0
+sae_accumulator_entries=793155.2
+sae_postings_touched=2070151.9
+```
+
+PAE rankings probe 和 follow-up probe 的关键指标：
+
+```text
+checkpoint           dense_preserve  dense_hit_miss  pair_inv  sae_r100  sae_r1000  query_hit100  query_hit1000  rank_drift  atom_jacc  top1_df_share  doc_df_gini
+b2-recall020         0.779646        0.018059        0.302005  0.342714  0.497294   0.760722      0.874718       77.867      0.146913   0.144841       0.721157
+b2-finalhard005      0.772688        0.018059        0.302310  0.338679  0.498528   0.765237      0.880361       76.229      0.145680   0.144663       0.720102
+b2-saehard010        0.766889        0.016930        0.303239  0.338120  0.491661   0.753950      0.869074       70.570      0.146718   0.142976       0.717600
+b2-recon001          0.778197        0.014673        0.299107  0.339759  0.500545   0.764108      0.870203       80.049      0.150064   0.149870       0.744036
+b2-unfreeze-scale    0.784865        0.016930        0.297339  0.338636  0.500143   0.766366      0.878104       83.137      0.146791   0.145645       0.723060
+```
+
+`b2-unfreeze-scale` 的读法：
+
+- unfreeze scale 明确学成了 fusion calibrator：best scale 从初始
+  SAE/BM25 `1.0/0.45` 漂到 `1.237300/0.388617`，candidate fused
+  `MRR@20=0.844646` 明显高于 step 1 的 `0.836709`，但 candidate
+  SAE-only `MRR@20=0.830233` 只是小幅高于 step 1 的 `0.827581`。
+- full-corpus 不支持把它作为主线 checkpoint：BM25+SAE `MRR@20=0.329599`
+  低于 `b2-recall020`、`b2-finalhard005`、`b2-saehard010`；`R@100=0.334884`
+  也是这组对照里最低。
+- 它没有同步改善 SAE-only top-rank：SAE `MRR@20=0.320389` 低于
+  `b2-recall020`、`b2-finalhard005`、`b2-saehard010`，只在
+  `MAP@100=0.162238` 和 `R@1000=0.500143` 上接近 recon 类的 dense-like
+  深层覆盖。
+- PAE 表面指标确实变好：dense preservation `0.784865` 高于
+  `b2-recall020`，pair inversion `0.297339` 也是当前几项最低；但这没有
+  转化为 full-corpus fused MRR/R@100。
+- fanout 和 atom stability 没有同步改善：SAE postings `2070151.9` 高于
+  `b2-recall020` 的 `2064638.2` 和 `b2-saehard010` 的 `1979196.4`；
+  top1% postings share `0.145645`、doc DF gini `0.723060` 也不优于
+  `b2-saehard010` / `b2-finalhard005`。first-positive rank drift
+  `83.137` 是这些对照里最差，说明 local ranking continuity 退化。
+
+更新后的 Batch 2 gating 决策：
+
+- `b2-unfreeze-scale` 不应作为主线 checkpoint。它验证了 unfreeze scale 可以
+  提高 candidate fused 表面和 PAE dense/fused 一致性，但收益主要来自融合权重
+  重新标定，而不是 SAE-only、fanout 或 atom stability 的同步改善。
+- 主线 checkpoint 仍应选择 `b2-recall020`；低成本对照仍以
+  `b2-finalhard005` / `b2-saehard010` 为主。
+- 暂不继续 `b2-unfreeze-scale-reg001`。除非后续目标改为单独研究 fusion
+  calibration，否则当前证据不足以支持给 scale unfreeze 再加 regularization。
