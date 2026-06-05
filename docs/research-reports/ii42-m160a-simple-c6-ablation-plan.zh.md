@@ -1394,3 +1394,79 @@ b2-finalhard005             0.772688        0.018059        0.302310  0.338679  
   最终 BM25+SAE 质量，它不优先。
 - 未完成的下一项仍是 `b2-complement010`；需要完整训练、fixed eval、PAE 和
   follow-up 后才能判断 complement 方向是否有更好的质量/成本折中。
+
+### 2026-06-05: B2 complement 低权重确认项结果
+
+`b2-complement010` 已完成 9000 steps 训练、fixed-profile full-corpus eval、
+PAE rankings probe 和 follow-up geometry probe。训练 best checkpoint 选在
+step 9000：
+
+```text
+run_key=b2-complement010
+loss_complement=0.10
+best_step=9000
+candidate_row_best_metric=1.925477
+candidate_row_best_loss=1.922409
+candidate_row_best_loss_complement=1.450736
+candidate_row_best_bm25_sae_mrr@20=0.839549
+candidate_row_best_sae_mrr@20=0.829559
+checkpoint_output=/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-simple-ablate-b2-complement010-v1
+fixed_eval_output=/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-complement010
+```
+
+完成产物：
+
+```text
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-complement010/m110_full_corpus_index_eval.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-complement010/m110_full_corpus_rankings.jsonl
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-complement010/bm25sae_miss_taxonomy.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/pae_rankings_top100_batch2/geometry_matrix.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/followup/b2-complement010/m160_followup_geometry_probe.json
+```
+
+加入 `b2-complement010` 后的 full-corpus 关键指标：
+
+```text
+checkpoint          bm25+sae_mrr@20  bm25+sae_map@100  bm25+sae_ndcg@10  bm25+sae_recall@100  sae_mrr@20  sae_recall@100  sae_postings_touched
+b2-recall020        0.335317         0.162296          0.243443          0.342193             0.323431    0.342714        2064638.2
+b2-finalhard005     0.332505         0.158601          0.238710          0.338263             0.326864    0.338679        2040560.1
+b2-complement010    0.319060         0.157385          0.234281          0.336832             0.322781    0.337688        2000758.7
+```
+
+PAE rankings probe 和 follow-up probe 的关键指标：
+
+```text
+checkpoint          dense_preserve  dense_hit_miss  pair_inv  sae_r100  sae_r1000  query_hit100  query_hit1000  rank_drift  atom_jacc  top1_df_share  doc_df_gini
+b2-recall020        0.779646        0.018059        0.302005  0.342714  0.497294   0.760722      0.874718       77.867      0.146913   0.144841       0.721157
+b2-finalhard005     0.772688        0.018059        0.302310  0.338679  0.498528   0.765237      0.880361       76.229      0.145680   0.144663       0.720102
+b2-complement010    0.766889        0.015801        0.305450  0.337688  0.486425   0.762980      0.866817       64.071      0.155096   0.143863       0.719674
+```
+
+`b2-complement010` 的读法：
+
+- 它是目前成本最低的已完成 Batch 2 checkpoint：SAE postings touched
+  约 2000758.7，低于 `b2-finalhard005` 的 2040560.1，也低于
+  `b2-recall020` 的 2064638.2。
+- 但质量损失很大：BM25+SAE `MRR@20=0.319060`，明显低于
+  `b2-recall020` 的 `0.335317` 和 `b2-finalhard005` 的 `0.332505`；
+  `MAP@100`、`NDCG@10`、`R@100` 也都低于 `b2-recall020`。
+- PAE 显示 complement loss 确实减少了一类 dense-hit miss：
+  `dense_hit_miss=0.015801`，优于 `b2-recall020` / `b2-finalhard005` 的
+  `0.018059`。但它同时破坏 dense/fused 排序面：dense preservation
+  `0.766889` 最低，pair inversion `0.305450` 最高。
+- follow-up probe 的分布指标更平滑：doc DF gini `0.719674`、top1% postings
+  share `0.143863` 都是三者最低，rank drift `64.071` 也最低；但
+  SAE `R@1000=0.486425` 和 `query_hit@1000=0.866817` 明显低于
+  `b2-recall020` / `b2-finalhard005`。
+- 因此 `b2-complement010` 不是主线候选。它适合作为“低 fanout / 平滑分布但
+  排序质量坍缩”的负对照，说明 complement loss 单独使用会过度牺牲
+  top100 ranking。
+
+更新后的 Batch 2 判断：
+
+- 主线 checkpoint 仍应选择 `b2-recall020`。它在 BM25+SAE `MRR@20`、
+  `MAP@100`、`NDCG@10`、`R@100` 上仍是当前最强。
+- `b2-finalhard005` 是更合理的低成本对照：fanout 低于 `b2-recall020`，且
+  quality drop 远小于 `b2-complement010`。
+- `b2-complement010` 不建议继续放大权重；若继续探索 complement，只应与
+  recall 或 teacher KL 组合，并把 BM25+SAE fused quality 作为硬门槛。
