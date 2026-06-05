@@ -122,6 +122,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--seed', type=int, default=1301)
     parser.add_argument('--device', default='cuda')
     parser.add_argument('--eval-every', type=int, default=250)
+    parser.add_argument(
+        '--save-checkpoint-steps',
+        default='',
+        help=(
+            'Comma-separated eval steps at which to save additional opt-in '
+            'checkpoints, e.g. 3000,6000,9000. Empty by default.'
+        ),
+    )
     parser.add_argument('--max-train-rows', type=int, default=0)
     parser.add_argument('--max-eval-rows', type=int, default=0)
     parser.add_argument(
@@ -420,6 +428,28 @@ def math_log_expm1(value: float) -> float:
     return torch.log(torch.expm1(torch.tensor(value))).item()
 
 
+def parse_checkpoint_steps(raw: str) -> set[int]:
+    steps: set[int] = set()
+    if not raw:
+        return steps
+    for chunk in raw.split(','):
+        value = chunk.strip()
+        if not value:
+            continue
+        try:
+            step = int(value)
+        except ValueError as exc:
+            raise ValueError(
+                f'--save-checkpoint-steps must contain integers: {raw!r}',
+            ) from exc
+        if step <= 0:
+            raise ValueError(
+                f'--save-checkpoint-steps must be positive: {raw!r}',
+            )
+        steps.add(step)
+    return steps
+
+
 def scale_regularization(
     *,
     sae_scale: torch.Tensor,
@@ -516,6 +546,8 @@ def main() -> int:
     best_metric = -1.0
     best_event: dict[str, Any] | None = None
     best_path = args.output_dir / 'bm25sae_stageb_best.pt'
+    checkpoint_steps = parse_checkpoint_steps(args.save_checkpoint_steps)
+    saved_step_checkpoints: dict[str, str] = {}
     events_path = args.output_dir / 'events.jsonl'
     tracking_run = make_aim_run(
         args=args,
@@ -704,6 +736,21 @@ def main() -> int:
                     step=step,
                     context={'stage': 'stage_b'},
                 )
+                if step in checkpoint_steps:
+                    step_path = args.output_dir / f'bm25sae_stageb_step{step}.pt'
+                    torch.save(
+                        checkpoint_payload(
+                            args=args,
+                            retriever=retriever,
+                            event=event,
+                            sae_scale=sae_scale,
+                            bm25_scale=bm25_scale,
+                            train=train,
+                            eval_bank=eval_bank,
+                        ),
+                        step_path,
+                    )
+                    saved_step_checkpoints[str(step)] = str(step_path)
                 if metric > best_metric:
                     best_metric = float(metric)
                     best_event = event
@@ -728,6 +775,7 @@ def main() -> int:
         'best_path': str(best_path),
         'elapsed_seconds': time.perf_counter() - started,
         'run_name': args.run_name,
+        'saved_step_checkpoints': saved_step_checkpoints,
     }
     write_json(args.output_dir / 'bm25sae_stageb_summary.json', summary)
     print(json.dumps(summary, indent=2, sort_keys=True))
