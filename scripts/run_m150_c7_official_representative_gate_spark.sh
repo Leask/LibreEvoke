@@ -32,6 +32,7 @@ QUERY_ACTIVE_K=${QUERY_ACTIVE_K:-96}
 MAX_DF_RATIO=${MAX_DF_RATIO:-0.12}
 MAX_EVAL_QUERIES=${MAX_EVAL_QUERIES:-0}
 QUERY_SAMPLE_SEED=${QUERY_SAMPLE_SEED:-1507}
+BM25_SAE_FIXED_POLICIES=${BM25_SAE_FIXED_POLICIES:-"fixed_balanced_residual_w0.5_bm25top100:residual:0.5:100,fixed_recall_excess_w0.3_bm25top100:excess:0.3:100,fixed_r20_residual_w0.75_bm25top50:residual:0.75:50"}
 
 ssh "$SPARK_HOST" \
     REMOTE_ROOT="$REMOTE_ROOT" \
@@ -59,6 +60,7 @@ ssh "$SPARK_HOST" \
     MAX_DF_RATIO="$MAX_DF_RATIO" \
     MAX_EVAL_QUERIES="$MAX_EVAL_QUERIES" \
     QUERY_SAMPLE_SEED="$QUERY_SAMPLE_SEED" \
+    BM25_SAE_FIXED_POLICIES="$BM25_SAE_FIXED_POLICIES" \
     bash -s <<'REMOTE'
 set -euo pipefail
 
@@ -141,6 +143,11 @@ python3 scripts/research_sae_m130_st_embed_jsonl.py \
 read SAE_WEIGHT BM25_WEIGHT < <(
     python3 scripts/research_sae_checkpoint_scales.py '$CHECKPOINT'
 )
+fixed_policy_args=()
+IFS=, read -r -a FIXED_POLICY_VALUES <<< "$BM25_SAE_FIXED_POLICIES"
+for policy in "\${FIXED_POLICY_VALUES[@]}"; do
+    fixed_policy_args+=(--bm25-sae-fixed-policy "\$policy")
+done
 python3 scripts/research_sae_m110_full_corpus_index_eval.py \
     --corpus-root '$WORK_ROOT' \
     --checkpoint '$CHECKPOINT' \
@@ -154,7 +161,8 @@ python3 scripts/research_sae_m110_full_corpus_index_eval.py \
     --max-df-ratio '$MAX_DF_RATIO' \
     --query-batch-size '$EVAL_QUERY_BATCH_SIZE' \
     --doc-batch-size '$EVAL_DOC_BATCH_SIZE' \
-    --device cuda
+    --device cuda \
+    "\${fixed_policy_args[@]}"
 "
     echo "== $(date -Is) done $DATASET =="
 done
@@ -176,6 +184,7 @@ EVAL_QUERY_BATCH_SIZE='$EVAL_QUERY_BATCH_SIZE' \
 DOC_ACTIVE_K='$DOC_ACTIVE_K' QUERY_ACTIVE_K='$QUERY_ACTIVE_K' \
 MAX_DF_RATIO='$MAX_DF_RATIO' MAX_EVAL_QUERIES='$MAX_EVAL_QUERIES' \
 QUERY_SAMPLE_SEED='$QUERY_SAMPLE_SEED' \
+BM25_SAE_FIXED_POLICIES='$BM25_SAE_FIXED_POLICIES' \
 bash '$RUN_SCRIPT' 2>&1 | tee '$LOG'"
 
 echo "started $SESSION; log=$LOG; run=$RUNS_ROOT/$RUN_NAME"

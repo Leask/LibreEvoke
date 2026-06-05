@@ -212,6 +212,7 @@ def build_query_term_index(
 def stream_rankings(
     *,
     documents_path: Path,
+    bm25_documents_path: Path | None = None,
     query_embeddings: torch.Tensor,
     query_texts: Sequence[str],
     dense_top_k: int,
@@ -223,10 +224,11 @@ def stream_rankings(
     bm25_b: float,
     bm25_max_df_ratio: float,
 ) -> tuple[list[list[tuple[str, float]]], list[list[tuple[str, float]]], dict[str, Any]]:
+    bm25_source_path = bm25_documents_path or documents_path
     _per_query_terms, term_to_queries = build_query_term_index(query_texts)
     all_query_terms = set(term_to_queries)
     doc_count, avgdl, df = collect_bm25_stats(
-        documents_path=documents_path,
+        documents_path=bm25_source_path,
         query_terms=all_query_terms,
     )
     max_df = max(1, int(doc_count * bm25_max_df_ratio))
@@ -248,6 +250,7 @@ def stream_rankings(
     doc_ids: list[str] = []
     vectors: list[torch.Tensor] = []
     docs_seen = 0
+    bm25_docs_seen = 0
 
     def flush_dense() -> None:
         nonlocal doc_ids, vectors
@@ -265,28 +268,35 @@ def stream_rankings(
         doc_ids = []
         vectors = []
 
-    for row in read_jsonl(documents_path):
+    def score_bm25_row(row: dict[str, Any]) -> None:
         row_id = str(row['id'])
         tokens = tokenize(str(row.get('text') or ''))
         doc_len = len(tokens)
         counts = Counter(term for term in tokens if term in term_to_queries)
-        if counts:
-            query_scores: dict[int, float] = defaultdict(float)
-            for term, tf in counts.items():
-                denom = tf + bm25_k1 * (
-                    1.0 - bm25_b + bm25_b * doc_len / max(1.0e-8, avgdl)
+        if not counts:
+            return
+        query_scores: dict[int, float] = defaultdict(float)
+        for term, tf in counts.items():
+            denom = tf + bm25_k1 * (
+                1.0 - bm25_b + bm25_b * doc_len / max(1.0e-8, avgdl)
+            )
+            term_score = idf[term] * (tf * (bm25_k1 + 1.0)) / denom
+            for query_index, query_tf in term_to_queries[term]:
+                query_scores[query_index] += term_score * query_tf
+        for query_index, score in query_scores.items():
+            if score > 0.0:
+                update_heap(
+                    bm25_heaps[query_index],
+                    score=score,
+                    doc_id=row_id,
+                    top_k=bm25_top_k,
                 )
-                term_score = idf[term] * (tf * (bm25_k1 + 1.0)) / denom
-                for query_index, query_tf in term_to_queries[term]:
-                    query_scores[query_index] += term_score * query_tf
-            for query_index, score in query_scores.items():
-                if score > 0.0:
-                    update_heap(
-                        bm25_heaps[query_index],
-                        score=score,
-                        doc_id=row_id,
-                        top_k=bm25_top_k,
-                    )
+
+    for row in read_jsonl(documents_path):
+        row_id = str(row['id'])
+        if bm25_source_path == documents_path:
+            score_bm25_row(row)
+            bm25_docs_seen += 1
         embedding = row.get('embedding')
         if embedding:
             doc_ids.append(row_id)
@@ -297,14 +307,26 @@ def stream_rankings(
         if docs_seen % 500000 == 0:
             print(f'[m160_b8] ranking docs={docs_seen}', flush=True)
     flush_dense()
+    if bm25_source_path != documents_path:
+        for row in read_jsonl(bm25_source_path):
+            score_bm25_row(row)
+            bm25_docs_seen += 1
+            if bm25_docs_seen % 500000 == 0:
+                print(
+                    f'[m160_b8] bm25 ranking docs={bm25_docs_seen}',
+                    flush=True,
+                )
 
     diagnostics = {
         'bm25_avgdl': avgdl,
         'bm25_doc_count': doc_count,
+        'bm25_documents_path': str(bm25_source_path),
+        'bm25_docs_seen': bm25_docs_seen,
         'bm25_filtered_query_terms': len(filtered_terms),
         'bm25_indexed_query_terms': len(idf),
         'bm25_max_df': max_df,
         'bm25_max_df_ratio': bm25_max_df_ratio,
+        'dense_documents_path': str(documents_path),
         'docs_seen': docs_seen,
     }
     dense_rankings = [
@@ -500,6 +522,9 @@ def main() -> int:
     device = torch.device(args.device if torch.cuda.is_available() else 'cpu')
     dataset_root = args.materialized_root / args.dataset
     documents_path = dataset_root / 'documents.jsonl'
+    bm25_documents_path = dataset_root / 'documents.input.jsonl'
+    if not bm25_documents_path.exists():
+        bm25_documents_path = documents_path
     queries_path = dataset_root / 'queries.jsonl'
     if not documents_path.exists():
         raise FileNotFoundError(documents_path)
@@ -527,6 +552,7 @@ def main() -> int:
     )
     dense_rankings, bm25_rankings, diagnostics = stream_rankings(
         documents_path=documents_path,
+        bm25_documents_path=bm25_documents_path,
         query_embeddings=query_embeddings,
         query_texts=query_texts,
         dense_top_k=args.dense_top_k,

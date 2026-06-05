@@ -58,6 +58,15 @@ def parse_args() -> argparse.Namespace:
             'the raw BEIR id.'
         ),
     )
+    parser.add_argument(
+        '--qrel-query-id-prefix',
+        default='',
+        help=(
+            'Optional prefix applied to qrel and output query ids. This is '
+            'needed when reusing materialized query files whose ids wrap the '
+            'raw BEIR query id.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -81,6 +90,7 @@ def read_qrels(
     path: Path,
     *,
     doc_id_prefix: str = '',
+    query_id_prefix: str = '',
 ) -> dict[str, dict[str, float]]:
     qrels: dict[str, dict[str, float]] = {}
     with path.open(encoding='utf-8') as handle:
@@ -92,6 +102,8 @@ def read_qrels(
             if len(parts) < 3:
                 continue
             query_id, doc_id, score_text = parts[:3]
+            if query_id_prefix:
+                query_id = f'{query_id_prefix}{query_id}'
             if doc_id_prefix:
                 doc_id = f'{doc_id_prefix}{doc_id}'
             score = float(score_text)
@@ -125,13 +137,20 @@ def write_queries(
     src: Path,
     dst: Path,
     qrels: dict[str, dict[str, float]],
+    *,
+    query_id_prefix: str = '',
 ) -> tuple[int, int]:
     total = 0
     evaluable = 0
     with dst.open('w', encoding='utf-8') as output:
         for row in read_jsonl(src):
             total += 1
-            query_id = str(row['_id'])
+            raw_query_id = str(row['_id'])
+            query_id = (
+                f'{query_id_prefix}{raw_query_id}'
+                if query_id_prefix
+                else raw_query_id
+            )
             if query_id not in qrels:
                 continue
             output.write(
@@ -205,6 +224,7 @@ def main() -> int:
     qrels = read_qrels(
         qrels_path,
         doc_id_prefix=args.qrel_doc_id_prefix,
+        query_id_prefix=args.qrel_query_id_prefix,
     )
     excluded_query_ids = load_excluded_query_ids(
         args.exclude_query_ids_json,
@@ -224,6 +244,7 @@ def main() -> int:
         queries_path,
         args.output_root / 'queries.input.jsonl',
         qrels,
+        query_id_prefix=args.qrel_query_id_prefix,
     )
     (args.output_root / 'quality_qrels.json').write_text(
         json.dumps(qrels, indent=2, sort_keys=True) + '\n',
@@ -238,6 +259,7 @@ def main() -> int:
         'output_root': str(args.output_root),
         'qrels': sum(len(row) for row in qrels.values()),
         'qrel_doc_id_prefix': args.qrel_doc_id_prefix,
+        'qrel_query_id_prefix': args.qrel_query_id_prefix,
         'qrels_queries': len(qrels),
         'requested_max_eval_queries': args.max_eval_queries,
         'query_sample_seed': args.query_sample_seed,

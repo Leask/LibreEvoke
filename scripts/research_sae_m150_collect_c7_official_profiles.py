@@ -28,6 +28,9 @@ DEFAULT_PROFILES = (
     Profile('ndcg_boost', 0.1, 100),
     Profile('recall_boost', 0.2, 20),
     Profile('recall20_boost', 0.35, 10),
+    Profile('fixed_balanced_residual_w0.5_bm25top100', 0.5, 100, 'residual'),
+    Profile('fixed_recall_excess_w0.3_bm25top100', 0.3, 100, 'excess'),
+    Profile('fixed_r20_residual_w0.75_bm25top50', 0.75, 50, 'residual'),
 )
 DEFAULT_SOURCES = (
     'bm25',
@@ -39,6 +42,9 @@ DEFAULT_SOURCES = (
     'ndcg_boost',
     'recall_boost',
     'recall20_boost',
+    'fixed_balanced_residual_w0.5_bm25top100',
+    'fixed_recall_excess_w0.3_bm25top100',
+    'fixed_r20_residual_w0.75_bm25top50',
 )
 
 

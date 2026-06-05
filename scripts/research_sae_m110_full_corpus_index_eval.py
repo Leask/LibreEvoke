@@ -100,6 +100,16 @@ def parse_args() -> argparse.Namespace:
             'fusion_bm25_mode from the SAE checkpoint config when present.'
         ),
     )
+    parser.add_argument(
+        '--bm25-sae-fixed-policy',
+        action='append',
+        default=[],
+        help=(
+            'Named BM25+SAE policy to emit in addition to the checkpoint '
+            'fusion. Format: name:mode:bm25_weight:bm25_candidate_limit. '
+            'Supported modes: additive, residual, excess.'
+        ),
+    )
     parser.add_argument('--write-rankings', action='store_true')
     parser.add_argument(
         '--bm25-cache',
@@ -126,6 +136,25 @@ def parse_args() -> argparse.Namespace:
 
 def log_progress(message: str) -> None:
     print(f'[m110_eval] {message}', flush=True)
+
+
+def parse_fixed_policy(value: str) -> tuple[str, str, float, int]:
+    parts = value.split(':')
+    if len(parts) != 4:
+        raise ValueError(
+            'fixed policy must use '
+            'name:mode:bm25_weight:bm25_candidate_limit',
+        )
+    name, mode, weight_text, limit_text = parts
+    if not name:
+        raise ValueError(f'fixed policy has empty name: {value}')
+    if mode not in {'additive', 'residual', 'excess'}:
+        raise ValueError(f'unsupported fixed policy mode: {mode}')
+    weight = float(weight_text)
+    limit = int(limit_text)
+    if limit < 0:
+        raise ValueError(f'negative fixed policy BM25 limit: {value}')
+    return name, mode, weight, limit
 
 
 def build_sparse_index(
@@ -384,15 +413,24 @@ def load_retriever(checkpoint: Path, *, device: torch.device) -> Any:
         # Infer it from the SAE encoder so PPLX 1024-d checkpoints do not
         # silently fall back to the legacy Snowflake 768-d shape.
         d_model = model_state['query_sae.encoder.weight'].shape[1]
-    sae = AdaptiveTopKSAE(
-        d_model=int(d_model),
-        n_features=int(config['n_features']),
-        fixed_k=int(config['feature_k']),
-        dynamic_k=False,
-        k_max=max(int(config['feature_k']) + 1, int(config['n_features'])),
+    def make_sae() -> AdaptiveTopKSAE:
+        return AdaptiveTopKSAE(
+            d_model=int(d_model),
+            n_features=int(config['n_features']),
+            fixed_k=int(config['feature_k']),
+            dynamic_k=False,
+            k_max=max(int(config['feature_k']) + 1, int(config['n_features'])),
+        )
+
+    has_separate_doc_sae = any(
+        str(key).startswith('doc_sae.')
+        for key in model_state
     )
+    sae = make_sae()
+    doc_sae = make_sae() if has_separate_doc_sae else None
     retriever = DifferentiableSparseRetriever(
         query_sae=sae,
+        doc_sae=doc_sae,
         retrieval_k=int(config.get('retrieval_k') or 10),
         scoring=SparseDotConfig(normalize=True, score_scale=20.0),
     )
@@ -623,6 +661,7 @@ def minmax_bm25_sae_fusion(
     weight_bm25: float,
     mode: str,
     top_k: int,
+    bm25_candidate_limit: int | None = None,
 ) -> list[tuple[str, float]]:
     def normalized(values: Sequence[tuple[str, float]]) -> dict[str, float]:
         if not values:
@@ -635,7 +674,12 @@ def minmax_bm25_sae_fusion(
         return {doc_id: (score - lo) / (hi - lo) for doc_id, score in values}
 
     sae = normalized(scored_sae)
-    bm25 = normalized(scored_bm25)
+    bm25_values = (
+        scored_bm25
+        if bm25_candidate_limit is None
+        else scored_bm25[:bm25_candidate_limit]
+    )
+    bm25 = normalized(bm25_values)
     candidates = set(sae) | set(bm25)
     scores: dict[str, float] = {}
     for doc_id in candidates:
@@ -817,6 +861,10 @@ def main() -> int:
     args = parse_args()
     started = time.perf_counter()
     device = torch.device(args.device if torch.cuda.is_available() else 'cpu')
+    fixed_policies = [
+        parse_fixed_policy(value)
+        for value in args.bm25_sae_fixed_policy
+    ]
     args.output_dir.mkdir(parents=True, exist_ok=True)
 
     log_progress(f'loading qrels from {args.corpus_root}')
@@ -860,7 +908,7 @@ def main() -> int:
 
         log_progress('encoding document sparse vectors')
         doc_vectors = encode_sparse_vectors(
-            retriever.query_sae,
+            retriever.doc_sae,
             doc_embeddings,
             scoring=scoring,
             mode='hard',
@@ -997,6 +1045,7 @@ def main() -> int:
     }
     if sae_rankings:
         calibrated_score = [[] for _row in bm25_rankings]
+        fixed_policy_rankings: dict[str, list[list[tuple[str, float]]]] = {}
         fusion_rrf = [
             rrf_fusion(
                 [bm25_ranking, sae_ranking],
@@ -1016,6 +1065,23 @@ def main() -> int:
             )
             for bm25_ranking, sae_ranking in zip(bm25_rankings, sae_rankings)
         ]
+        for name, mode, weight, limit in fixed_policies:
+            key = f'bm25_sae_policy_{name}'
+            fixed_policy_rankings[key] = [
+                minmax_bm25_sae_fusion(
+                    sae_ranking,
+                    bm25_ranking,
+                    weight_sae=1.0,
+                    weight_bm25=weight,
+                    mode=mode,
+                    top_k=args.top_k,
+                    bm25_candidate_limit=limit,
+                )
+                for bm25_ranking, sae_ranking in zip(
+                    bm25_rankings,
+                    sae_rankings,
+                )
+            ]
         if fusion_calibrator is not None:
             calibrated_score = [
                 calibrated_score_fusion(
@@ -1039,6 +1105,8 @@ def main() -> int:
                 'sae': evaluate_rankings(sae_rankings, relevant),
             },
         )
+        for key, rankings in fixed_policy_rankings.items():
+            metrics[key] = evaluate_rankings(rankings, relevant)
         if fusion_calibrator is not None:
             metrics['bm25_sae_calibrated_score_fusion'] = evaluate_rankings(
                 calibrated_score,
@@ -1048,6 +1116,7 @@ def main() -> int:
         fusion_rrf = [[] for _row in bm25_rankings]
         fusion_score = [[] for _row in bm25_rankings]
         calibrated_score = [[] for _row in bm25_rankings]
+        fixed_policy_rankings = {}
     diagnostics = {
         'bm25': bm25_diagnostics or average_metrics(bm25_stats),
     }
@@ -1086,6 +1155,8 @@ def main() -> int:
                     'bm25_sae_score_fusion': fusion_score[index],
                     'bm25_sae_calibrated_score_fusion': calibrated_score[index],
                 }
+                for key, rankings in fixed_policy_rankings.items():
+                    row[key] = rankings[index]
                 handle.write(json.dumps(row, sort_keys=True) + '\n')
         log_progress('rankings written')
     print(json.dumps(payload, indent=2, sort_keys=True))

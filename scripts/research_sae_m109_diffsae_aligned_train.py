@@ -49,6 +49,12 @@ class CandidateBank:
     labels: torch.Tensor
     dense_scores: torch.Tensor
     bm25_scores: torch.Tensor
+    sae_source_scores: torch.Tensor
+    bm25_sae_scores: torch.Tensor
+    bm25_ranks: torch.Tensor
+    dense_ranks: torch.Tensor
+    sae_ranks: torch.Tensor
+    bm25_sae_ranks: torch.Tensor
     positive_index: torch.Tensor
     splits: list[str]
     source_families: list[str]
@@ -157,6 +163,12 @@ def load_candidate_bank(
     labels: list[list[float]] = []
     dense_scores: list[list[float]] = []
     bm25_scores: list[list[float]] = []
+    sae_source_scores: list[list[float]] = []
+    bm25_sae_scores: list[list[float]] = []
+    bm25_ranks: list[list[int]] = []
+    dense_ranks: list[list[int]] = []
+    sae_ranks: list[list[int]] = []
+    bm25_sae_ranks: list[list[int]] = []
     positive_indices: list[int] = []
     splits: list[str] = []
     source_families: list[str] = []
@@ -191,6 +203,23 @@ def load_candidate_bank(
         if len(dense) < candidate_k or len(bm25) < candidate_k:
             dropped['score_length_mismatch'] += 1
             continue
+        sae_source = row.get('sae_source_scores') or [0.0] * candidate_k
+        bm25_sae = row.get('bm25_sae_scores') or [0.0] * candidate_k
+        rank_defaults = [0] * candidate_k
+        bm25_rank = row.get('bm25_ranks') or rank_defaults
+        dense_rank = row.get('dense_ranks') or rank_defaults
+        sae_rank = row.get('sae_ranks') or rank_defaults
+        bm25_sae_rank = row.get('bm25_sae_ranks') or rank_defaults
+        if (
+            len(sae_source) < candidate_k
+            or len(bm25_sae) < candidate_k
+            or len(bm25_rank) < candidate_k
+            or len(dense_rank) < candidate_k
+            or len(sae_rank) < candidate_k
+            or len(bm25_sae_rank) < candidate_k
+        ):
+            dropped['score_length_mismatch'] += 1
+            continue
         query_id = str(row['query_id'])
         query_embedding = query_by_id.get(query_id)
         if query_embedding is None:
@@ -210,6 +239,16 @@ def load_candidate_bank(
         labels.append(row_labels[:candidate_k])
         dense_scores.append([float(value) for value in dense[:candidate_k]])
         bm25_scores.append([float(value) for value in bm25[:candidate_k]])
+        sae_source_scores.append([
+            float(value) for value in sae_source[:candidate_k]
+        ])
+        bm25_sae_scores.append([float(value) for value in bm25_sae[:candidate_k]])
+        bm25_ranks.append([int(value) for value in bm25_rank[:candidate_k]])
+        dense_ranks.append([int(value) for value in dense_rank[:candidate_k]])
+        sae_ranks.append([int(value) for value in sae_rank[:candidate_k]])
+        bm25_sae_ranks.append([
+            int(value) for value in bm25_sae_rank[:candidate_k]
+        ])
         positive_indices.append(int(positive))
         if int(positive) == 0:
             positive_at_zero += 1
@@ -230,6 +269,12 @@ def load_candidate_bank(
         labels=torch.tensor(labels, dtype=torch.float32),
         dense_scores=torch.tensor(dense_scores, dtype=torch.float32),
         bm25_scores=torch.tensor(bm25_scores, dtype=torch.float32),
+        sae_source_scores=torch.tensor(sae_source_scores, dtype=torch.float32),
+        bm25_sae_scores=torch.tensor(bm25_sae_scores, dtype=torch.float32),
+        bm25_ranks=torch.tensor(bm25_ranks, dtype=torch.long),
+        dense_ranks=torch.tensor(dense_ranks, dtype=torch.long),
+        sae_ranks=torch.tensor(sae_ranks, dtype=torch.long),
+        bm25_sae_ranks=torch.tensor(bm25_sae_ranks, dtype=torch.long),
         positive_index=torch.tensor(positive_indices, dtype=torch.long),
         splits=splits,
         source_families=source_families,

@@ -70,6 +70,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--loss-complement', type=float, default=0.35)
     parser.add_argument('--loss-final-hard-pairwise', type=float, default=0.0)
     parser.add_argument('--loss-sae-hard-pairwise', type=float, default=0.0)
+    parser.add_argument('--loss-row-weighted-admission', type=float, default=0.0)
+    parser.add_argument('--loss-bm25-false-positive', type=float, default=0.0)
+    parser.add_argument('--loss-sae-lost-preservation', type=float, default=0.0)
     parser.add_argument('--loss-reconstruction', type=float, default=0.02)
     parser.add_argument('--loss-k-budget', type=float, default=0.001)
     parser.add_argument('--loss-scale-regularization', type=float, default=0.0)
@@ -118,6 +121,23 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--selection-hit-weight', type=float, default=1.0)
     parser.add_argument('--selection-mrr-weight', type=float, default=1.0)
     parser.add_argument('--selection-scale-drift-weight', type=float, default=0.0)
+    parser.add_argument(
+        '--separate-query-doc-sae',
+        action='store_true',
+        help=(
+            'Clone the checkpoint SAE into independent query/doc modules. '
+            'This is used by late Stage-C calibration runs that should adjust '
+            'query behavior without changing document index geometry.'
+        ),
+    )
+    parser.add_argument(
+        '--freeze-doc-sae',
+        action='store_true',
+        help=(
+            'Freeze the document SAE parameters. Requires a separate doc SAE '
+            'module, so --separate-query-doc-sae is enabled implicitly.'
+        ),
+    )
     add_aim_args(parser)
     return parser.parse_args()
 
@@ -174,6 +194,50 @@ def hard_negative_pairwise_loss(
     ).mean()
 
 
+def masked_hard_negative_pairwise_loss(
+    scores: torch.Tensor,
+    relevant: torch.Tensor,
+    negative_mask: torch.Tensor,
+    *,
+    top_negatives: int,
+) -> torch.Tensor:
+    relevant = relevant.to(dtype=torch.bool, device=scores.device)
+    negative_mask = negative_mask.to(dtype=torch.bool, device=scores.device)
+    negative_mask = negative_mask & ~relevant
+    valid = relevant.any(dim=-1) & negative_mask.any(dim=-1)
+    if not bool(valid.any()):
+        return scores.sum() * 0.0
+
+    valid_scores = scores[valid]
+    valid_relevant = relevant[valid]
+    valid_negative_mask = negative_mask[valid]
+    positive_scores = valid_scores.masked_fill(~valid_relevant, -1.0e9)
+    negative_scores = valid_scores.masked_fill(~valid_negative_mask, -1.0e9)
+    positive_anchor = torch.logsumexp(positive_scores, dim=-1)
+    k = min(max(1, int(top_negatives)), valid_scores.size(-1))
+    hard_negative_scores = negative_scores.topk(k=k, dim=-1).values
+    return F.softplus(
+        hard_negative_scores - positive_anchor.unsqueeze(-1),
+    ).mean()
+
+
+def safe_positive_weighted_multi_ce(
+    scores: torch.Tensor,
+    relevant: torch.Tensor,
+    row_weight: torch.Tensor,
+    *,
+    temperature: float,
+) -> torch.Tensor:
+    if scores.numel() == 0:
+        return scores.sum() * 0.0
+    return positive_weighted_multi_ce(
+        scores,
+        relevant,
+        row_weight,
+        temperature=temperature,
+    )
+
+
 def final_bm25_sae_scores(
     sae_scores: torch.Tensor,
     bm25_scores: torch.Tensor,
@@ -206,6 +270,15 @@ def build_retriever(
     args: argparse.Namespace,
     device: torch.device,
 ) -> DifferentiableSparseRetriever:
+    def make_sae() -> AdaptiveTopKSAE:
+        return AdaptiveTopKSAE(
+            d_model=1024,
+            n_features=args.n_features,
+            fixed_k=args.feature_k,
+            dynamic_k=False,
+            k_max=max(args.feature_k + 1, args.n_features),
+        )
+
     sae = AdaptiveTopKSAE(
         d_model=1024,
         n_features=args.n_features,
@@ -220,6 +293,22 @@ def build_retriever(
     )
     payload = torch.load(args.init_checkpoint, map_location='cpu', weights_only=False)
     retriever.load_state_dict(payload['model'])
+    if args.separate_query_doc_sae or args.freeze_doc_sae:
+        query_sae = make_sae()
+        doc_sae = make_sae()
+        source_state = retriever.query_sae.state_dict()
+        query_sae.load_state_dict(source_state)
+        doc_sae.load_state_dict(source_state)
+        retriever = DifferentiableSparseRetriever(
+            query_sae=query_sae,
+            doc_sae=doc_sae,
+            retrieval_k=int(args.retrieval_k),
+            scoring=SparseDotConfig(normalize=True, score_scale=20.0),
+        )
+    if args.freeze_doc_sae:
+        # Keep document sparse codes stable so the continuation only learns
+        # query-side admission/ranking behavior and fusion scale.
+        retriever.doc_sae.requires_grad_(False)
     retriever.to(device)
     return retriever
 
@@ -476,9 +565,12 @@ def main() -> int:
     retriever = build_retriever(args=args, device=device)
     sae_scale = torch.nn.Parameter(scale_init(args.initial_sae_scale).to(device))
     bm25_scale = torch.nn.Parameter(scale_init(args.initial_bm25_scale).to(device))
+    trainable_retriever_params = [
+        param for param in retriever.parameters() if param.requires_grad
+    ]
     optimizer = torch.optim.AdamW(
         [
-            {'params': retriever.parameters()},
+            {'params': trainable_retriever_params},
             {'params': [sae_scale, bm25_scale], 'weight_decay': 0.0},
         ],
         lr=args.lr,
@@ -518,6 +610,10 @@ def main() -> int:
                 positive = train.positive_index[positions].to(device)
                 dense_scores = train.dense_scores[positions].to(device)
                 bm25_scores = train.bm25_scores[positions].to(device)
+                row_weight = train.row_weights[positions].to(device)
+                bm25_ranks = train.bm25_ranks[positions].to(device)
+                sae_ranks = train.sae_ranks[positions].to(device)
+                bm25_sae_ranks = train.bm25_sae_ranks[positions].to(device)
                 out = retriever(
                     query_emb=query,
                     doc_embs=docs,
@@ -558,10 +654,33 @@ def main() -> int:
                     labels,
                     temperature=args.ce_temperature,
                 )
+                loss_row_weighted_admission = positive_weighted_multi_ce(
+                    final_scores,
+                    labels,
+                    row_weight,
+                    temperature=args.ce_temperature,
+                )
                 loss_teacher = score_kl_distillation_loss(
                     final_scores,
                     dense_scores,
                     temperature=args.distill_temperature,
+                )
+                bm25_false_positive_mask = (bm25_ranks > 0) & (labels <= 0.0)
+                loss_bm25_false_positive = masked_hard_negative_pairwise_loss(
+                    final_scores,
+                    labels,
+                    bm25_false_positive_mask,
+                    top_negatives=args.hard_pairwise_top_negatives,
+                )
+                sae_lost_rows = (
+                    ((sae_ranks > 0) & (bm25_sae_ranks <= 0) & (labels > 0.0))
+                    .any(dim=-1)
+                )
+                loss_sae_lost = safe_positive_weighted_multi_ce(
+                    final_scores[sae_lost_rows],
+                    labels[sae_lost_rows],
+                    row_weight[sae_lost_rows],
+                    temperature=args.ce_temperature,
                 )
                 loss_final_hard = hard_negative_pairwise_loss(
                     final_scores,
@@ -593,8 +712,12 @@ def main() -> int:
                     args.loss_recall * loss_recall
                     + args.loss_single_ce * loss_single
                     + args.loss_multi_ce * loss_multi
+                    + args.loss_row_weighted_admission
+                    * loss_row_weighted_admission
                     + args.loss_teacher_kl * loss_teacher
                     + args.loss_complement * loss_complement
+                    + args.loss_bm25_false_positive * loss_bm25_false_positive
+                    + args.loss_sae_lost_preservation * loss_sae_lost
                     + args.loss_final_hard_pairwise * loss_final_hard
                     + args.loss_sae_hard_pairwise * loss_sae_hard
                     + args.loss_reconstruction * loss_reconstruction
@@ -653,7 +776,16 @@ def main() -> int:
                     'loss_multi_ce': float(loss_multi.detach().cpu()),
                     'loss_recall': float(loss_recall.detach().cpu()),
                     'loss_reconstruction': float(loss_reconstruction.detach().cpu()),
+                    'loss_bm25_false_positive': float(
+                        loss_bm25_false_positive.detach().cpu(),
+                    ),
+                    'loss_row_weighted_admission': float(
+                        loss_row_weighted_admission.detach().cpu(),
+                    ),
                     'loss_scale_regularization': float(loss_scale.detach().cpu()),
+                    'loss_sae_lost_preservation': float(
+                        loss_sae_lost.detach().cpu(),
+                    ),
                     'loss_sae_hard_pairwise': float(
                         loss_sae_hard.detach().cpu(),
                     ),

@@ -9,7 +9,7 @@ set -euo pipefail
 
 SPARK_HOST="${SPARK_HOST:-huoju@100.123.2.95}"
 REMOTE_ROOT="${REMOTE_ROOT:-/home/huoju/leask}"
-REPO_DIR="${REPO_DIR:-$REMOTE_ROOT/ii42_sae}"
+REPO_DIR="${REPO_DIR:-$REMOTE_ROOT/psql_bm25s_sae}"
 DIFFSAE_DIR="${DIFFSAE_DIR:-$REMOTE_ROOT/diffsae-codex}"
 RUNS_ROOT="${RUNS_ROOT:-$REMOTE_ROOT/runs}"
 DATA_ROOT="${DATA_ROOT:-$REMOTE_ROOT/data}"
@@ -30,6 +30,12 @@ STAGE_A_CKPT="${STAGE_A_CKPT:-$RUNS_ROOT/$STAGE_A_RUN/bm25sae_stagea_latest.pt}"
 
 BASE_TRAIN_ROOTS="${BASE_TRAIN_ROOTS:-$RUNS_ROOT/bm25sae-m160-stageb-reset-b6-currentdeep-v1-candidate-rows}"
 BASE_EVAL_ROOTS="${BASE_EVAL_ROOTS:-$RUNS_ROOT/bm25sae-m160-stageb-reset-b6-currentdeep-v1-eval-candidate-rows}"
+if [ "$BASE_TRAIN_ROOTS" = "none" ]; then
+    BASE_TRAIN_ROOTS=""
+fi
+if [ "$BASE_EVAL_ROOTS" = "none" ]; then
+    BASE_EVAL_ROOTS=""
+fi
 SURFACE_ROOT="${SURFACE_ROOT:-$RUNS_ROOT/$RUN_NAME-surfaces}"
 TRAIN_ROWS="${TRAIN_ROWS:-$RUNS_ROOT/$RUN_NAME-candidate-rows}"
 EVAL_ROWS="${EVAL_ROWS:-$RUNS_ROOT/$RUN_NAME-eval-candidate-rows}"
@@ -44,16 +50,26 @@ CONTINUITY_BM25_CACHE="${CONTINUITY_BM25_CACHE:-$CONTINUITY_EVAL_CORPUS/bm25_ind
 FULL_EVAL_DIR="${FULL_EVAL_DIR:-$RUNS_ROOT/$RUN_NAME-full-corpus-eval}"
 REUSE_EXISTING_ROWS="${REUSE_EXISTING_ROWS:-0}"
 
-# Format: dataset:qrel_split:max_queries. Training specs must not use test.
+# Format: dataset:qrel_split:max_queries[:query_pool_size].
+# Training specs must not use test.
 # Documents remain full-corpus; max_queries samples the supervised qrel rows.
 if [ -z "${STREAM_TRAIN_SPECS:-}" ]; then
     STREAM_TRAIN_SPECS="msmarco:train:1000,hotpotqa:train:1000"
     STREAM_TRAIN_SPECS+=",fever:train:1000,dbpedia-entity:dev:1000"
 fi
 STREAM_EVAL_SPECS="${STREAM_EVAL_SPECS:-msmarco:dev:300,hotpotqa:dev:300,fever:dev:300}"
-STREAM_ROW_BUILDER="${STREAM_ROW_BUILDER:-scripts/research_sae_build_streaming_dense_qrels_rows.py}"
-REQUIRE_BM25_SCORES="${REQUIRE_BM25_SCORES:-0}"
+# M160 continuation must keep BM25 visible in the row surface. The older
+# dense-only stream leaves bm25_scores at zero, which is useful as a control
+# but invalid for the current BM25-admission training target.
+STREAM_ROW_BUILDER="${STREAM_ROW_BUILDER:-scripts/research_sae_build_streaming_bm25_dense_sae_qrels_rows.py}"
+REQUIRE_BM25_SCORES="${REQUIRE_BM25_SCORES:-1}"
+REQUIRE_SAE_SOURCE="${REQUIRE_SAE_SOURCE:-1}"
 STREAM_BUILDER_DEVICE="${STREAM_BUILDER_DEVICE:-cuda}"
+QUERY_SELECTION_MODE="${QUERY_SELECTION_MODE:-sorted}"
+QUERY_POOL_SIZE="${QUERY_POOL_SIZE:-0}"
+SAE_TOP_K="${SAE_TOP_K:-500}"
+SAE_DOC_ACTIVE_K="${SAE_DOC_ACTIVE_K:-64}"
+SAE_QUERY_ACTIVE_K="${SAE_QUERY_ACTIVE_K:-80}"
 
 STEPS="${STEPS:-5500}"
 BATCH_SIZE="${BATCH_SIZE:-8}"
@@ -81,6 +97,9 @@ LOSS_TEACHER_KL="${LOSS_TEACHER_KL:-0.25}"
 LOSS_COMPLEMENT="${LOSS_COMPLEMENT:-0.85}"
 LOSS_FINAL_HARD_PAIRWISE="${LOSS_FINAL_HARD_PAIRWISE:-0.85}"
 LOSS_SAE_HARD_PAIRWISE="${LOSS_SAE_HARD_PAIRWISE:-0.85}"
+LOSS_ROW_WEIGHTED_ADMISSION="${LOSS_ROW_WEIGHTED_ADMISSION:-1.0}"
+LOSS_BM25_FALSE_POSITIVE="${LOSS_BM25_FALSE_POSITIVE:-0.5}"
+LOSS_SAE_LOST_PRESERVATION="${LOSS_SAE_LOST_PRESERVATION:-0.8}"
 LOSS_RECONSTRUCTION="${LOSS_RECONSTRUCTION:-0.02}"
 LOSS_K_BUDGET="${LOSS_K_BUDGET:-0.0}"
 LOSS_SCALE_REGULARIZATION="${LOSS_SCALE_REGULARIZATION:-0.03}"
@@ -89,6 +108,8 @@ SELECTION_HIT_K="${SELECTION_HIT_K:-20}"
 SELECTION_HIT_WEIGHT="${SELECTION_HIT_WEIGHT:-1.1}"
 SELECTION_MRR_WEIGHT="${SELECTION_MRR_WEIGHT:-1.2}"
 SELECTION_SCALE_DRIFT_WEIGHT="${SELECTION_SCALE_DRIFT_WEIGHT:-0.03}"
+SEPARATE_QUERY_DOC_SAE="${SEPARATE_QUERY_DOC_SAE:-0}"
+FREEZE_DOC_SAE="${FREEZE_DOC_SAE:-0}"
 CLEARML_PROJECT="${CLEARML_PROJECT:-ii42_sae/M160}"
 CLEARML_TASK_NAME="${CLEARML_TASK_NAME:-$RUN_NAME}"
 BUILDER_TEACHER_DENSE_WEIGHT="${BUILDER_TEACHER_DENSE_WEIGHT:-1.0}"
@@ -97,8 +118,11 @@ BUILDER_TEACHER_BM25_RANK_WEIGHT="${BUILDER_TEACHER_BM25_RANK_WEIGHT:-0.0}"
 BUILDER_ROW_WEIGHT_BM25_HIT="${BUILDER_ROW_WEIGHT_BM25_HIT:-1.25}"
 BUILDER_ROW_WEIGHT_DENSE_HIT="${BUILDER_ROW_WEIGHT_DENSE_HIT:-3.0}"
 BUILDER_ROW_WEIGHT_BM25_FALSE_POSITIVE="${BUILDER_ROW_WEIGHT_BM25_FALSE_POSITIVE:-5.0}"
+BUILDER_ROW_WEIGHT_RANK_REGRESSION="${BUILDER_ROW_WEIGHT_RANK_REGRESSION:-4.0}"
 BUILDER_ROW_WEIGHT_SCORE_LOW="${BUILDER_ROW_WEIGHT_SCORE_LOW:-2.5}"
 BUILDER_ROW_WEIGHT_NOT_RETRIEVED="${BUILDER_ROW_WEIGHT_NOT_RETRIEVED:-3.0}"
+BUILDER_RANK_REGRESSION_ANCHOR_TOP_K="${BUILDER_RANK_REGRESSION_ANCHOR_TOP_K:-50}"
+BUILDER_RANK_REGRESSION_MARGIN="${BUILDER_RANK_REGRESSION_MARGIN:-12}"
 
 ssh "$SPARK_HOST" \
     REMOTE_ROOT="$REMOTE_ROOT" \
@@ -133,7 +157,13 @@ ssh "$SPARK_HOST" \
     STREAM_EVAL_SPECS="$STREAM_EVAL_SPECS" \
     STREAM_ROW_BUILDER="$STREAM_ROW_BUILDER" \
     REQUIRE_BM25_SCORES="$REQUIRE_BM25_SCORES" \
+    REQUIRE_SAE_SOURCE="$REQUIRE_SAE_SOURCE" \
     STREAM_BUILDER_DEVICE="$STREAM_BUILDER_DEVICE" \
+    QUERY_SELECTION_MODE="$QUERY_SELECTION_MODE" \
+    QUERY_POOL_SIZE="$QUERY_POOL_SIZE" \
+    SAE_TOP_K="$SAE_TOP_K" \
+    SAE_DOC_ACTIVE_K="$SAE_DOC_ACTIVE_K" \
+    SAE_QUERY_ACTIVE_K="$SAE_QUERY_ACTIVE_K" \
     STEPS="$STEPS" \
     BATCH_SIZE="$BATCH_SIZE" \
     LR="$LR" \
@@ -160,6 +190,9 @@ ssh "$SPARK_HOST" \
     LOSS_COMPLEMENT="$LOSS_COMPLEMENT" \
     LOSS_FINAL_HARD_PAIRWISE="$LOSS_FINAL_HARD_PAIRWISE" \
     LOSS_SAE_HARD_PAIRWISE="$LOSS_SAE_HARD_PAIRWISE" \
+    LOSS_ROW_WEIGHTED_ADMISSION="$LOSS_ROW_WEIGHTED_ADMISSION" \
+    LOSS_BM25_FALSE_POSITIVE="$LOSS_BM25_FALSE_POSITIVE" \
+    LOSS_SAE_LOST_PRESERVATION="$LOSS_SAE_LOST_PRESERVATION" \
     LOSS_RECONSTRUCTION="$LOSS_RECONSTRUCTION" \
     LOSS_K_BUDGET="$LOSS_K_BUDGET" \
     LOSS_SCALE_REGULARIZATION="$LOSS_SCALE_REGULARIZATION" \
@@ -168,6 +201,8 @@ ssh "$SPARK_HOST" \
     SELECTION_HIT_WEIGHT="$SELECTION_HIT_WEIGHT" \
     SELECTION_MRR_WEIGHT="$SELECTION_MRR_WEIGHT" \
     SELECTION_SCALE_DRIFT_WEIGHT="$SELECTION_SCALE_DRIFT_WEIGHT" \
+    SEPARATE_QUERY_DOC_SAE="$SEPARATE_QUERY_DOC_SAE" \
+    FREEZE_DOC_SAE="$FREEZE_DOC_SAE" \
     CLEARML_PROJECT="$CLEARML_PROJECT" \
     CLEARML_TASK_NAME="$CLEARML_TASK_NAME" \
     BUILDER_TEACHER_DENSE_WEIGHT="$BUILDER_TEACHER_DENSE_WEIGHT" \
@@ -176,8 +211,11 @@ ssh "$SPARK_HOST" \
     BUILDER_ROW_WEIGHT_BM25_HIT="$BUILDER_ROW_WEIGHT_BM25_HIT" \
     BUILDER_ROW_WEIGHT_DENSE_HIT="$BUILDER_ROW_WEIGHT_DENSE_HIT" \
     BUILDER_ROW_WEIGHT_BM25_FALSE_POSITIVE="$BUILDER_ROW_WEIGHT_BM25_FALSE_POSITIVE" \
+    BUILDER_ROW_WEIGHT_RANK_REGRESSION="$BUILDER_ROW_WEIGHT_RANK_REGRESSION" \
     BUILDER_ROW_WEIGHT_SCORE_LOW="$BUILDER_ROW_WEIGHT_SCORE_LOW" \
     BUILDER_ROW_WEIGHT_NOT_RETRIEVED="$BUILDER_ROW_WEIGHT_NOT_RETRIEVED" \
+    BUILDER_RANK_REGRESSION_ANCHOR_TOP_K="$BUILDER_RANK_REGRESSION_ANCHOR_TOP_K" \
+    BUILDER_RANK_REGRESSION_MARGIN="$BUILDER_RANK_REGRESSION_MARGIN" \
     bash -s <<'REMOTE'
 set -euo pipefail
 
@@ -243,6 +281,13 @@ preflight_candidate_args=()
 for ((i = 0; i < ${#preflight_base_roots[@]}; i += 2)); do
     preflight_candidate_args+=(--candidate-root "${preflight_base_roots[i + 1]}")
 done
+preflight_strict_args=()
+if [ "$REQUIRE_BM25_SCORES" = "1" ]; then
+    preflight_strict_args+=(--require-bm25-scores)
+fi
+if [ "$REQUIRE_SAE_SOURCE" = "1" ]; then
+    preflight_strict_args+=(--require-sae-source)
+fi
 python3 scripts/research_sae_stageb_preflight.py \
     --checkpoint "$STAGE_A_CKPT" \
     --materialized-root "$MATERIALIZED_ROOT" \
@@ -253,6 +298,7 @@ python3 scripts/research_sae_stageb_preflight.py \
     --stream-train-specs "$STREAM_TRAIN_SPECS" \
     --stream-eval-specs "$STREAM_EVAL_SPECS" \
     "${preflight_candidate_args[@]}" \
+    "${preflight_strict_args[@]}" \
     --output "$PREFLIGHT_ROOT/pre_build.json"
 
 build_stream_rows() {
@@ -265,8 +311,12 @@ build_stream_rows() {
     fi
     IFS="," read -ra items <<< "$specs"
     for item in "${items[@]}"; do
-        IFS=":" read -r dataset qrel_split max_queries <<< "$item"
-        local safe="${dataset}_${qrel_split}_max${max_queries}"
+        IFS=":" read -r dataset qrel_split max_queries spec_pool <<< "$item"
+        local query_pool="$QUERY_POOL_SIZE"
+        if [ -n "${spec_pool:-}" ]; then
+            query_pool="$spec_pool"
+        fi
+        local safe="${dataset}_${qrel_split}_max${max_queries}_pool${query_pool}"
         local out="$SURFACE_ROOT/$split_name/$safe"
         if [ -f "$out/candidate_rows.jsonl" ]; then
             echo "[m160-stageb] reusing $split_name stream rows: $safe"
@@ -292,6 +342,8 @@ build_stream_rows() {
                 --device "$STREAM_BUILDER_DEVICE"
                 --split "$split_name"
                 --source-family "$RUN_NAME:$dataset:$qrel_split"
+                --query-selection-mode "$QUERY_SELECTION_MODE"
+                --query-pool-size "$query_pool"
             )
             if [[ "$STREAM_ROW_BUILDER" == *bm25_dense* ]]; then
                 builder_args+=(
@@ -307,9 +359,27 @@ build_stream_rows() {
                     --row-weight-dense-hit "$BUILDER_ROW_WEIGHT_DENSE_HIT"
                     --row-weight-bm25-false-positive
                     "$BUILDER_ROW_WEIGHT_BM25_FALSE_POSITIVE"
+                    --row-weight-rank-regression
+                    "$BUILDER_ROW_WEIGHT_RANK_REGRESSION"
                     --row-weight-score-low "$BUILDER_ROW_WEIGHT_SCORE_LOW"
                     --row-weight-not-retrieved
                     "$BUILDER_ROW_WEIGHT_NOT_RETRIEVED"
+                    --rank-regression-anchor-top-k
+                    "$BUILDER_RANK_REGRESSION_ANCHOR_TOP_K"
+                    --rank-regression-margin "$BUILDER_RANK_REGRESSION_MARGIN"
+                )
+            fi
+            if [[ "$STREAM_ROW_BUILDER" == *bm25_dense_sae* ]]; then
+                builder_args+=(
+                    --sae-checkpoint "$STAGE_A_CKPT"
+                    --sae-top-k "$SAE_TOP_K"
+                    --sae-doc-active-k "$SAE_DOC_ACTIVE_K"
+                    --sae-query-active-k "$SAE_QUERY_ACTIVE_K"
+                    --expected-dim 1024
+                    --expected-features 16384
+                    --row-weight-sae-lost "$BUILDER_ROW_WEIGHT_DENSE_HIT"
+                    --row-weight-bm25-lost "$BUILDER_ROW_WEIGHT_SCORE_LOW"
+                    --row-weight-dense-gap "$BUILDER_ROW_WEIGHT_DENSE_HIT"
                 )
             fi
             python3 "${builder_args[@]}"
@@ -358,6 +428,9 @@ post_preflight_args=(
 if [ "$REQUIRE_BM25_SCORES" = "1" ]; then
     post_preflight_args+=(--require-bm25-scores)
 fi
+if [ "$REQUIRE_SAE_SOURCE" = "1" ]; then
+    post_preflight_args+=(--require-sae-source)
+fi
 python3 "${post_preflight_args[@]}"
 
 python3 scripts/research_sae_m130_bm25sae_stage_b_train.py \
@@ -390,6 +463,9 @@ python3 scripts/research_sae_m130_bm25sae_stage_b_train.py \
     --loss-complement "$LOSS_COMPLEMENT" \
     --loss-final-hard-pairwise "$LOSS_FINAL_HARD_PAIRWISE" \
     --loss-sae-hard-pairwise "$LOSS_SAE_HARD_PAIRWISE" \
+    --loss-row-weighted-admission "$LOSS_ROW_WEIGHTED_ADMISSION" \
+    --loss-bm25-false-positive "$LOSS_BM25_FALSE_POSITIVE" \
+    --loss-sae-lost-preservation "$LOSS_SAE_LOST_PRESERVATION" \
     --loss-reconstruction "$LOSS_RECONSTRUCTION" \
     --loss-k-budget "$LOSS_K_BUDGET" \
     --loss-scale-regularization "$LOSS_SCALE_REGULARIZATION" \
@@ -399,7 +475,11 @@ python3 scripts/research_sae_m130_bm25sae_stage_b_train.py \
     --selection-hit-k "$SELECTION_HIT_K" \
     --selection-hit-weight "$SELECTION_HIT_WEIGHT" \
     --selection-mrr-weight "$SELECTION_MRR_WEIGHT" \
-    --selection-scale-drift-weight "$SELECTION_SCALE_DRIFT_WEIGHT"
+    --selection-scale-drift-weight "$SELECTION_SCALE_DRIFT_WEIGHT" \
+    $(if [ "$SEPARATE_QUERY_DOC_SAE" = "1" ]; then \
+        printf '%s' '--separate-query-doc-sae'; fi) \
+    $(if [ "$FREEZE_DOC_SAE" = "1" ]; then \
+        printf '%s' '--freeze-doc-sae'; fi)
 
 read SAE_WEIGHT BM25_WEIGHT < <(
     python3 scripts/research_sae_checkpoint_scales.py \
@@ -460,7 +540,13 @@ docker run --rm \\
     -e STREAM_EVAL_SPECS="$STREAM_EVAL_SPECS" \\
     -e STREAM_ROW_BUILDER="$STREAM_ROW_BUILDER" \\
     -e REQUIRE_BM25_SCORES="$REQUIRE_BM25_SCORES" \\
+    -e REQUIRE_SAE_SOURCE="$REQUIRE_SAE_SOURCE" \\
     -e STREAM_BUILDER_DEVICE="$STREAM_BUILDER_DEVICE" \\
+    -e QUERY_SELECTION_MODE="$QUERY_SELECTION_MODE" \\
+    -e QUERY_POOL_SIZE="$QUERY_POOL_SIZE" \\
+    -e SAE_TOP_K="$SAE_TOP_K" \\
+    -e SAE_DOC_ACTIVE_K="$SAE_DOC_ACTIVE_K" \\
+    -e SAE_QUERY_ACTIVE_K="$SAE_QUERY_ACTIVE_K" \\
     -e STEPS="$STEPS" \\
     -e BATCH_SIZE="$BATCH_SIZE" \\
     -e LR="$LR" \\
@@ -487,6 +573,9 @@ docker run --rm \\
     -e LOSS_COMPLEMENT="$LOSS_COMPLEMENT" \\
     -e LOSS_FINAL_HARD_PAIRWISE="$LOSS_FINAL_HARD_PAIRWISE" \\
     -e LOSS_SAE_HARD_PAIRWISE="$LOSS_SAE_HARD_PAIRWISE" \\
+    -e LOSS_ROW_WEIGHTED_ADMISSION="$LOSS_ROW_WEIGHTED_ADMISSION" \\
+    -e LOSS_BM25_FALSE_POSITIVE="$LOSS_BM25_FALSE_POSITIVE" \\
+    -e LOSS_SAE_LOST_PRESERVATION="$LOSS_SAE_LOST_PRESERVATION" \\
     -e LOSS_RECONSTRUCTION="$LOSS_RECONSTRUCTION" \\
     -e LOSS_K_BUDGET="$LOSS_K_BUDGET" \\
     -e LOSS_SCALE_REGULARIZATION="$LOSS_SCALE_REGULARIZATION" \\
@@ -495,6 +584,8 @@ docker run --rm \\
     -e SELECTION_HIT_WEIGHT="$SELECTION_HIT_WEIGHT" \\
     -e SELECTION_MRR_WEIGHT="$SELECTION_MRR_WEIGHT" \\
     -e SELECTION_SCALE_DRIFT_WEIGHT="$SELECTION_SCALE_DRIFT_WEIGHT" \\
+    -e SEPARATE_QUERY_DOC_SAE="$SEPARATE_QUERY_DOC_SAE" \\
+    -e FREEZE_DOC_SAE="$FREEZE_DOC_SAE" \\
     -e CLEARML_PROJECT="$CLEARML_PROJECT" \\
     -e CLEARML_TASK_NAME="$CLEARML_TASK_NAME" \\
     -e BUILDER_TEACHER_DENSE_WEIGHT="$BUILDER_TEACHER_DENSE_WEIGHT" \\
@@ -503,8 +594,11 @@ docker run --rm \\
     -e BUILDER_ROW_WEIGHT_BM25_HIT="$BUILDER_ROW_WEIGHT_BM25_HIT" \\
     -e BUILDER_ROW_WEIGHT_DENSE_HIT="$BUILDER_ROW_WEIGHT_DENSE_HIT" \\
     -e BUILDER_ROW_WEIGHT_BM25_FALSE_POSITIVE="$BUILDER_ROW_WEIGHT_BM25_FALSE_POSITIVE" \\
+    -e BUILDER_ROW_WEIGHT_RANK_REGRESSION="$BUILDER_ROW_WEIGHT_RANK_REGRESSION" \\
     -e BUILDER_ROW_WEIGHT_SCORE_LOW="$BUILDER_ROW_WEIGHT_SCORE_LOW" \\
     -e BUILDER_ROW_WEIGHT_NOT_RETRIEVED="$BUILDER_ROW_WEIGHT_NOT_RETRIEVED" \\
+    -e BUILDER_RANK_REGRESSION_ANCHOR_TOP_K="$BUILDER_RANK_REGRESSION_ANCHOR_TOP_K" \\
+    -e BUILDER_RANK_REGRESSION_MARGIN="$BUILDER_RANK_REGRESSION_MARGIN" \\
     -v "$CONTAINER_HOME:/container-home" \\
     -v "$CLEARML_ENV:/clearml_env.sh:ro" \\
     -v "$REPO_DIR:/workspace" \\

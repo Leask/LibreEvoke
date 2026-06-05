@@ -39,6 +39,16 @@ def parse_args() -> argparse.Namespace:
             'silently entering BM25-aware Stage-B training.'
         ),
     )
+    parser.add_argument(
+        '--require-sae-source',
+        action='store_true',
+        help=(
+            'Fail candidate-root validation when rows do not include nonzero '
+            'SAE source scores and BM25+SAE source ranks. M160 continuation '
+            'uses this to prevent BM25+dense-only rows from silently entering '
+            'SAE admission/ranking training.'
+        ),
+    )
     parser.add_argument('--output', type=Path, default=None)
     parser.add_argument('--embedding-sample-rows', type=int, default=8)
     parser.add_argument('--candidate-sample-rows', type=int, default=128)
@@ -58,22 +68,30 @@ def read_jsonl(path: Path) -> Iterable[dict[str, Any]]:
                 yield json.loads(line)
 
 
-def parse_spec_list(value: str) -> list[tuple[str, list[str], int]]:
+def parse_spec_list(value: str) -> list[tuple[str, list[str], int, int]]:
     if not value:
         return []
-    output: list[tuple[str, list[str], int]] = []
+    output: list[tuple[str, list[str], int, int]] = []
     for raw_item in value.split(','):
         item = raw_item.strip()
         if not item:
             continue
         parts = item.split(':')
-        if len(parts) != 3:
+        if len(parts) not in {3, 4}:
             raise ValueError(f'invalid spec item: {item}')
-        dataset, split_text, max_queries_text = parts
+        dataset, split_text, max_queries_text = parts[:3]
+        query_pool_text = parts[3] if len(parts) == 4 else '0'
         splits = [split for split in split_text.split('+') if split]
         if not dataset or not splits:
             raise ValueError(f'invalid spec item: {item}')
-        output.append((dataset, splits, int(max_queries_text)))
+        output.append(
+            (
+                dataset,
+                splits,
+                int(max_queries_text),
+                int(query_pool_text),
+            ),
+        )
     return output
 
 
@@ -142,7 +160,7 @@ def validate_dataset_specs(
     *,
     beir_root: Path,
     materialized_root: Path,
-    specs: Sequence[tuple[str, list[str], int]],
+    specs: Sequence[tuple[str, list[str], int, int]],
     role: str,
     require_bm25_cache: bool,
     allow_train_test: bool,
@@ -151,7 +169,7 @@ def validate_dataset_specs(
     errors: list[str],
 ) -> list[dict[str, Any]]:
     reports: list[dict[str, Any]] = []
-    for dataset, splits, max_queries in specs:
+    for dataset, splits, max_queries, query_pool_size in specs:
         dataset_root = materialized_root / dataset
         docs_path = dataset_root / 'documents.jsonl'
         queries_path = dataset_root / 'queries.jsonl'
@@ -159,6 +177,7 @@ def validate_dataset_specs(
         report = {
             'dataset': dataset,
             'max_queries': max_queries,
+            'query_pool_size': query_pool_size,
             'qrel_splits': list(splits),
             'require_bm25_cache': require_bm25_cache,
             'role': role,
@@ -238,6 +257,7 @@ def validate_candidate_root(
     candidate_k: int,
     sample_rows: int,
     require_bm25_scores: bool,
+    require_sae_source: bool,
     errors: list[str],
 ) -> dict[str, Any]:
     rows_path = root / 'candidate_rows.jsonl'
@@ -260,6 +280,8 @@ def validate_candidate_root(
     labels = 0
     bm25_nonzero = 0
     dense_nonzero = 0
+    sae_nonzero = 0
+    bm25_sae_ranked = 0
     for row in read_jsonl(rows_path):
         total += 1
         labels += sum(1 for value in row.get('labels', ()) if float(value) > 0)
@@ -267,6 +289,8 @@ def validate_candidate_root(
         docs = [str(doc_id) for doc_id in row.get('candidate_doc_ids', ())]
         dense = row.get('dense_scores') or []
         bm25 = row.get('bm25_scores') or []
+        sae = row.get('sae_source_scores') or []
+        bm25_sae_ranks = row.get('bm25_sae_ranks') or []
         row_labels = row.get('labels') or []
         category = str(row.get('row_category') or 'unknown')
         family = str(row.get('source_family') or 'unknown')
@@ -276,11 +300,21 @@ def validate_candidate_root(
             fail(errors, f'{root} short candidate row: {query_id}')
         if len(dense) < candidate_k or len(bm25) < candidate_k:
             fail(errors, f'{root} score length mismatch: {query_id}')
+        if require_sae_source and len(sae) < candidate_k:
+            fail(errors, f'{root} SAE score length mismatch: {query_id}')
+        if require_sae_source and len(bm25_sae_ranks) < candidate_k:
+            fail(errors, f'{root} BM25+SAE rank length mismatch: {query_id}')
         bm25_nonzero += sum(
             1 for value in bm25[:candidate_k] if abs(float(value)) > 0.0
         )
         dense_nonzero += sum(
             1 for value in dense[:candidate_k] if abs(float(value)) > 0.0
+        )
+        sae_nonzero += sum(
+            1 for value in sae[:candidate_k] if abs(float(value)) > 0.0
+        )
+        bm25_sae_ranked += sum(
+            1 for value in bm25_sae_ranks[:candidate_k] if int(value) > 0
         )
         if len(row_labels) < candidate_k:
             fail(errors, f'{root} label length mismatch: {query_id}')
@@ -300,7 +334,9 @@ def validate_candidate_root(
         {
             'label_count': labels,
             'bm25_nonzero_scores': bm25_nonzero,
+            'bm25_sae_ranked_candidates': bm25_sae_ranked,
             'dense_nonzero_scores': dense_nonzero,
+            'sae_nonzero_scores': sae_nonzero,
             'sampled_rows': sampled,
             'sampled_row_categories': dict(categories.most_common(20)),
             'sampled_source_families': dict(families.most_common(20)),
@@ -312,6 +348,10 @@ def validate_candidate_root(
         return report
     if require_bm25_scores and bm25_nonzero == 0:
         fail(errors, f'candidate root has no nonzero BM25 scores: {root}')
+    if require_sae_source and sae_nonzero == 0:
+        fail(errors, f'candidate root has no nonzero SAE source scores: {root}')
+    if require_sae_source and bm25_sae_ranked == 0:
+        fail(errors, f'candidate root has no BM25+SAE source ranks: {root}')
     if wanted_queries:
         load_embeddings_for_ids(
             root / 'queries.jsonl',
@@ -411,6 +451,7 @@ def main() -> int:
             candidate_k=args.candidate_k,
             sample_rows=args.candidate_sample_rows,
             require_bm25_scores=args.require_bm25_scores,
+            require_sae_source=args.require_sae_source,
             errors=errors,
         )
         for root in args.candidate_root

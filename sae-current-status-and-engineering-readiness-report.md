@@ -1,6 +1,6 @@
 # SAE Current Status And Engineering Readiness Report
 
-Date: 2026-06-02
+Date: 2026-06-05
 
 ## Executive Decision
 
@@ -12,12 +12,11 @@ The project has two active SAE/BM25+SAE tracks:
 2. M150 is the latest completed BM25-aware training route. It produced several
    useful Stage-B/Stage-C Pareto points but did not become a single-profile
    replacement for M130 on official broader distributions.
-3. M160A is the active replacement candidate. It corrects the M150 execution
-   gap by actually training on a broad BEIR + Wikipedia/arXiv/PubMed PPLX
-   manifest. The Stage-A continuation plus a direct BM25-aware Stage-B canary
-   now beats dense and BM25+dense on the M130 continuity full-corpus surface.
-   The next blocker is official BEIR representative validation and sparse
-   fanout reduction.
+3. M160A/C6/B12 is the current ii42 milestone checkpoint. It starts from the
+   correct broad M160 Stage-A line, uses a full-corpus BM25/dense/SAE/qrels row
+   surface, and beats dense on `Recall@100`, `MRR@20`, and `MAP@100`. The
+   remaining blocker is `NDCG@10`/top-rank scoring, not broad representation
+   coverage.
 
 No SQL/API/native-index productization is approved yet. Engineering work is
 allowed only if it prepares reproducible evaluation, artifact management,
@@ -46,7 +45,11 @@ The repository root is intentionally small. Active entrypoints are:
 | `sae-m152-broad-supervised-stage-b-plan.md` | Paused/stopped canary before M160A reset |
 | `sae-m160-broad-neutral-stage-a-plan.md` | Active M160A broad neutral Stage-A plan |
 | `sae-m160a-stage-a-results-report.md` | M160A Stage-A milestone plus direct Stage-B continuity pass |
-| `sae-m160-stageb-reset-plan.md` | Active M160-specific official-distribution Stage-B reset plan |
+| `sae-m160-stageb-reset-plan.md` | M160-specific official-distribution Stage-B reset plan |
+| `ii42-m160a-admission-fusion-diagnostic-report.md` | Latest official partial admission/fusion diagnostic |
+| `ii42-m160a-stage-c-admission-ranker-report.md` | Stage-C admission ranker result and next decision |
+| `ii42-m160-bm25-dense-sae-fullsurface-continuation-report.md` | Current B12 milestone and post-hoc scoring-profile diagnostic |
+| `ii42-m160-b12-named-scoring-profile-report.md` | B12 named profile matrix, failed adaptive/profile searches, and product tradeoff decision |
 
 Historical M27-M129 reports, the M130 initial wiring note, and the M140 quick
 probe have been archived under `docs/research-reports/`.
@@ -277,10 +280,10 @@ Operational constraints:
 
 ## M160A/M160B Status
 
-M160A is the active replacement candidate. It fixes the M150 data-execution
-gap by training Stage A on a broad BEIR + Wikipedia/arXiv/PubMed PPLX manifest
-instead of only the older BEIR-centered surface. M160B is the direct
-BM25-aware Stage-B canary trained from the M160A continuation checkpoint.
+M160A fixed the earlier M150 Stage-A execution gap: the Stage-A run did use the
+broad BEIR + Wikipedia/arXiv/PubMed PPLX manifest. That part is now considered
+the correct Stage-A direction. The later Stage-B/Stage-C work is not closed as
+a promoted model.
 
 Stage-A latest continuity full-corpus gate:
 
@@ -291,7 +294,7 @@ Stage-A latest continuity full-corpus gate:
 | M160A Stage-A SAE | 0.2866 | 0.2670 | 0.1970 | 0.1342 |
 | M160A Stage-A BM25+SAE | 0.3020 | 0.2739 | 0.2002 | 0.1343 |
 
-Direct Stage-B continuity full-corpus gate:
+Best direct M160 Stage-B continuity gate:
 
 | Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
 | --- | ---: | ---: | ---: | ---: |
@@ -300,57 +303,145 @@ Direct Stage-B continuity full-corpus gate:
 | M160B SAE | 0.3369 | 0.3542 | 0.2487 | 0.1553 |
 | M160B BM25+SAE score fusion | 0.3421 | 0.3581 | 0.2528 | 0.1557 |
 
-M160B is the first M160 result that beats dense and BM25+dense on all tracked
-continuity-surface metrics. The result is not yet a product promotion because
-the same checkpoint still needs official representative BEIR validation and
-the sparse fanout is high.
+That continuity result was useful but not sufficient. A later C6/B12
+continuation rebuilt rows from a full-corpus source surface with BM25, dense,
+SAE, BM25+SAE ranks, qrels, and explicit rank-regression examples. B12 is now
+the current M160 milestone:
 
-Physical diagnostics:
+```text
+ii42-m160a-c6-b12-rankreg-admission-v1
+```
 
-| Profile | SAE postings/query | Accumulator entries/query | Sparse elapsed/query |
-| --- | ---: | ---: | ---: |
-| M160A Stage-A latest | 1,872,487 | 771,015 | 1.093 s |
-| M160B direct Stage-B | 2,574,658 | 847,743 | 1.420 s |
+Artifact roots:
+
+```text
+/home/huoju/leask/runs/ii42-m160a-c6-b12-rankreg-admission-v1
+/home/huoju/leask/runs/ii42-m160a-c6-b12-rankreg-admission-v1-full-corpus-eval
+```
+
+B12 full-corpus result:
+
+| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `bm25` | 0.2439 | 0.2211 | 0.1542 | 0.0965 |
+| `dense` | 0.3132 | 0.2992 | 0.2251 | 0.1504 |
+| `sae` | 0.3274 | 0.2975 | 0.2221 | 0.1539 |
+| `bm25_dense_score_fusion` | 0.3185 | 0.2970 | 0.2256 | 0.1499 |
+| `bm25_sae_score_fusion` | 0.3344 | 0.3017 | 0.2225 | 0.1526 |
+
+Compared with dense, B12 BM25+SAE is better on `Recall@100`, `MRR@20`, and
+`MAP@100`, but still slightly lower on `NDCG@10`.
+
+The earlier official 9-dataset BEIR partial from M160A+C6 fixed-policy
+artifacts remains useful as a diagnostic, but it is no longer the current
+best checkpoint:
+
+| Source | Recall@20 | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `bm25` | 0.4518 | 0.5625 | 0.4894 | 0.4195 | 0.2849 |
+| `dense` | 0.5520 | 0.6726 | 0.5999 | 0.5357 | 0.3748 |
+| `bm25_dense_score_fusion` | 0.5562 | 0.6734 | 0.6010 | 0.5342 | 0.3716 |
+| `sae` | 0.5220 | 0.6436 | 0.5483 | 0.4791 | 0.3382 |
+| `bm25_sae_score_fusion` | 0.5393 | 0.6574 | 0.5764 | 0.5055 | 0.3573 |
+
+Admission/fusion diagnostics show useful candidate headroom:
+
+| Signal | Value |
+| --- | ---: |
+| BM25+SAE oracle pool Recall@100 | 0.6912 |
+| Current BM25+SAE Recall@100 | 0.6574 |
+| BM25+dense Recall@100 | 0.6734 |
+
+The Stage-C-only admission ranker probe is closed as negative. Full-row LODO
+training over `4,749,578` feature rows produced only a tiny NDCG gain:
+
+| Source | Recall@20 | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `bm25_sae_score_fusion` | 0.5393 | 0.6574 | 0.5764 | 0.5055 | 0.3573 |
+| `m160_admission_residual` | 0.5389 | 0.6574 | 0.5766 | 0.5063 | 0.3572 |
+| `bm25_dense_score_fusion` | 0.5562 | 0.6734 | 0.6010 | 0.5342 | 0.3716 |
 
 Current M160 decision:
 
-- Active candidate: `bm25sae-m160a-latest-stageb-direct-v1`.
-- Checkpoint:
-  `/home/huoju/leask/runs/bm25sae-m160a-latest-stageb-direct-v1/bm25sae_stageb_best.pt`.
-- Next required gate: official BEIR representative full-corpus validation.
-- Next required optimization: reduce postings/fanout without losing the new
-  ranking gain.
+- M160A Stage-A remains useful and correctly executed.
+- M160 B8/direct Stage-B is not promoted.
+- B12 is promoted as the current ii42 milestone checkpoint.
+- The biggest remaining actionable taxonomy bucket is
+  `candidate_hit_score_low`; this points to top-rank scoring/admission rather
+  than another broad Stage-A representation run.
+- A B12 post-hoc fusion sweep found that `residual_w0.5_bm25top100` reaches
+  `0.2278` `NDCG@10` and `0.1586` `MAP@100`, beating dense on both. It loses
+  `MRR@20` versus the checkpoint fusion, so the next step is named scoring
+  profiles, not generic adaptive gates.
+- The useful immediate profiles are:
+  `bm25_sae_score_fusion` for MRR-oriented ranking and
+  `residual_w0.5_bm25top100` for NDCG/MAP-oriented ranking.
+- A constrained runtime-safe profile selector was tested and failed under
+  leave-one-dataset-out validation. The selector oracle has headroom, but the
+  current query/ranking distribution features cannot capture it reliably.
+- A focused residual balanced-profile sweep also failed under strict
+  per-dataset collapse checks. The best macro candidate improved NDCG/MAP, but
+  it caused a `trec-covid` MRR drop around `-0.087`. Do not force one balanced
+  default from this sweep.
+- A doc-level adaptive scorer was tested as a stronger runtime-safe adaptive
+  route. It still did not beat the two fixed profiles under LODO, so adaptive
+  scoring is not promoted from the current evidence.
+- A final SAE-protected residual sweep also failed. It improved macro
+  `NDCG@10` and `MAP@100`, but the same `trec-covid` and `scifact` top-rank
+  collapse remained. This closes the current fixed-formula geometry route.
+- Further admission/ranking training is justified only if the product cannot
+  accept explicit `ii42_mrr` and `ii42_ndcg_map` profiles. That training should
+  solve balance inside the loss, not by post-hoc profile search.
 
 ## Engineering Readiness
 
-Allowed while M160 representative validation runs:
+Allowed while M160 admission/ranking work continues:
 
 - Build a manifest-based Stage A input layer that consumes per-dataset shards
   rather than a single legacy `documents.jsonl`/`queries.jsonl`.
 - Add row-count and embedding-policy validation for every shard before
   training.
 - Add reproducible artifact manifests for local/Spark/HomeAI/Asa roots.
-- Prepare evaluation harnesses for representative official BEIR datasets:
-  `trec-covid`, `fiqa`, `scidocs`, one of `nq`/`hotpotqa`, and `msmarco`.
-- Keep M130 and BM25+dense as the baselines that M160B must justify replacing.
+- Formalize B12 named scoring profiles in evaluation/reporting:
+  MRR-oriented checkpoint fusion and NDCG/MAP-oriented
+  `residual_w0.5_bm25top100`. Do not promote the current selector or the
+  balanced/protected residual sweeps as a single default. Use the
+  checkpoint-emitted profile as the safest default if one default must be
+  chosen.
+- Prepare streaming/sharded evaluation and row-building for large official
+  BEIR datasets when the next gate requires it: `nq`, `dbpedia-entity`,
+  `hotpotqa`, `fever`, `climate-fever`, and `msmarco`.
+- Keep M130 and BM25+dense as the baselines that any M160 continuation must
+  justify replacing.
 
 Not allowed yet:
 
 - No product SQL/API freeze.
 - No mutable native SAE index work.
 - No dense-removal claim.
-- No further Stage B/Stage C training without a specific full-corpus failure
-  target, an acceptance gate, and a physical-cost gate.
+- No more low-cost runtime profile/scorer search on the current feature set.
+  Further Stage B/Stage C work must use an explicit balance-preserving
+  admission/ranking loss.
 
 ## Next Work
 
-1. Run `scripts/run_m160_stageb_reset_spark.sh` as the M160-specific B0 reset.
-2. Compare B0 against M160B direct Stage B on the continuity surface.
-3. Re-run short official canaries for `fiqa` and `scidocs`; do not launch a
-   long `trec-covid/msmarco` gate until those canaries improve.
-4. If B0 improves official transfer, scale the official non-test row surface
-   before attempting Stage C or cost compression.
-5. If B0 does not improve official transfer, inspect row category balance and
-   miss taxonomy before any loss-weight sweep.
-6. Do not freeze SQL/API, start mutable native-index work, or claim
-   dense-removal until the official representative gate and cost gate pass.
+1. Add the B12 NDCG/MAP profile
+   `residual_w0.5_bm25top100` as a named evaluation profile beside the
+   checkpoint MRR profile.
+2. Re-run/report the official per-dataset matrix with both named B12 profiles
+   and compare against dense and BM25+dense.
+3. Do not continue selector/adaptive-scorer/protected-residual work with the
+   current runtime-safe feature set. Only if fixed named profiles leave an
+   unacceptable product tradeoff, train a supervised admission/ranking
+   objective using:
+   - BM25-only qrel positives.
+   - SAE positives dropped by fusion.
+   - high-BM25 non-qrel false positives.
+   - dense-only positives outside `SAE top100 ∪ BM25 top100`.
+   The loss must explicitly penalize per-dataset top-rank collapse and protect
+   SAE first-hit stability while allowing BM25 residual admission.
+4. Keep the streaming/sharded evaluator work available for larger official
+   gates, but do not block the narrow B12 scoring-profile decision on new
+   representation work.
+5. Do not freeze SQL/API, start mutable native-index work, or claim
+   dense-removal until the official full-corpus gate and cost gate pass.
