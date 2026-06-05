@@ -1318,3 +1318,79 @@ b2-recall050-teacherkl005   0.781096        0.016930        0.301763  0.344263  
 - 下一步若继续跑第二批，应优先低权重 hard/complement 确认项：
   `b2-finalhard005`、`b2-complement010`。只有它们能超过 `b2-recall020` 的
   fused MRR/MAP 或以更低 fanout 接近同等质量，才值得继续更高权重 sweep。
+
+### 2026-06-05: B2 final-hard 低权重确认项结果
+
+`b2-finalhard005` 已完成 9000 steps 训练、fixed-profile full-corpus eval、
+PAE rankings probe 和 follow-up geometry probe。训练 best checkpoint 选在
+step 8000：
+
+```text
+run_key=b2-finalhard005
+loss_final_hard_pairwise=0.05
+best_step=8000
+candidate_row_best_metric=1.926005
+candidate_row_best_bm25_sae_mrr@20=0.840501
+candidate_row_best_sae_mrr@20=0.829347
+candidate_row_final_step=9000
+candidate_row_final_metric=1.925067
+candidate_row_final_bm25_sae_mrr@20=0.840202
+candidate_row_final_sae_mrr@20=0.829901
+checkpoint_output=/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-simple-ablate-b2-finalhard005-v1
+fixed_eval_output=/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-finalhard005
+```
+
+完成产物：
+
+```text
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-finalhard005/m110_full_corpus_index_eval.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-finalhard005/m110_full_corpus_rankings.jsonl
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-finalhard005/bm25sae_miss_taxonomy.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/pae_rankings_top100_batch2/geometry_matrix.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/followup/b2-finalhard005/m160_followup_geometry_probe.json
+```
+
+加入 `b2-finalhard005` 后的 full-corpus 关键指标：
+
+```text
+checkpoint                  bm25+sae_mrr@20  bm25+sae_map@100  bm25+sae_ndcg@10  bm25+sae_recall@100  sae_mrr@20  sae_map@100  sae_recall@100  sae_postings_touched
+simple_c6                   0.334185         0.159863          0.241635          0.333443             0.330938    0.161333     0.337832        2093146.4
+b2-recall020                0.335317         0.162296          0.243443          0.342193             0.323431    0.161897     0.342714        2064638.2
+b2-recall050-teacherkl005   0.333833         0.159086          0.240818          0.341591             0.329845    0.165256     0.344263        2084866.1
+b2-finalhard005             0.332505         0.158601          0.238710          0.338263             0.326864    0.162254     0.338679        2040560.1
+```
+
+PAE rankings probe 和 follow-up probe 的关键指标：
+
+```text
+checkpoint                  dense_preserve  dense_hit_miss  pair_inv  sae_r100  sae_r1000  query_hit100  query_hit1000  rank_drift  atom_jacc  top1_df_share  doc_df_gini
+b2-recall020                0.779646        0.018059        0.302005  0.342714  0.497294   0.760722      0.874718       77.867      0.146913   0.144841       0.721157
+b2-recall050-teacherkl005   0.781096        0.016930        0.301763  0.344263  0.498786   0.766366      0.873589       70.337      0.144492   0.144952       0.721476
+b2-finalhard005             0.772688        0.018059        0.302310  0.338679  0.498528   0.765237      0.880361       76.229      0.145680   0.144663       0.720102
+```
+
+`b2-finalhard005` 的读法：
+
+- 它确实降低了 full-corpus sparse fanout：SAE postings touched 为 2040560.1，
+  低于 `b2-recall020` 的 2064638.2，也低于 `simple_c6` 的 2093146.4。
+- 但主 ranking 指标没有超过 `b2-recall020`：BM25+SAE `MRR@20=0.332505`
+  vs 0.335317，`MAP@100=0.158601` vs 0.162296，`NDCG@10=0.238710`
+  vs 0.243443，`R@100=0.338263` vs 0.342193。
+- PAE rankings probe 不支持它改善 dense/fused 几何：dense preservation
+  `0.772688` 低于 `b2-recall020` 的 `0.779646`，pair inversion `0.302310`
+  也略差。
+- follow-up probe 有一个正面信号：`query_hit@1000=0.880361` 高于
+  `b2-recall020` 的 `0.874718`，且 doc DF gini `0.720102`、top1% postings
+  share `0.144663` 都略低，说明低剂量 final-hard 有一定深层覆盖和分布
+  平滑效果。
+- 这些收益没有转化到 top100 fused ranking；它更像是低 fanout / 深覆盖
+  分析 checkpoint，而不是主线替代。
+
+更新后的 Batch 2 判断：
+
+- 主线 checkpoint 仍应选择 `b2-recall020`。`b2-finalhard005` 的成本更低，
+  但 fused MRR/MAP/NDCG/R@100 均明显低于 `b2-recall020`。
+- 若目标是低 fanout 近似，可以保留 `b2-finalhard005` 作为成本对照；若目标是
+  最终 BM25+SAE 质量，它不优先。
+- 未完成的下一项仍是 `b2-complement010`；需要完整训练、fixed eval、PAE 和
+  follow-up 后才能判断 complement 方向是否有更好的质量/成本折中。
