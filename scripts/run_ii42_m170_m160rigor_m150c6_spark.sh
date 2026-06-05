@@ -2,19 +2,19 @@
 
 set -euo pipefail
 
-# ii42 M170 v1.
+# ii42 M170B v1.
 #
-# M170 combines the clean M160A/PPLX representation path with the successful
-# M150 C6 training target. It starts from M160A Stage A, rebuilds strict
-# full-corpus BM25/dense/SAE/qrels rows, and refuses legacy dimensions or
-# train/test leakage through the shared Stage-B preflight.
+# M170B runs after M170A. It combines the clean M170A broad Stage-A checkpoint
+# with the successful M150 C6 training target. It rebuilds strict full-corpus
+# BM25/dense/SAE/qrels rows and refuses legacy dimensions or train/test
+# leakage through the shared Stage-B preflight.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
 SPARK_HOST="${SPARK_HOST:-huoju@100.123.2.95}"
 REMOTE_ROOT="${REMOTE_ROOT:-/home/huoju/leask}"
 RUNS_ROOT="${RUNS_ROOT:-$REMOTE_ROOT/runs}"
-STAGE_A_RUN="${STAGE_A_RUN:-bm25sae-m160a-pplx16384k96-stagea-cont-e3-v1}"
+STAGE_A_RUN="${STAGE_A_RUN:-ii42-m170a-broad-m150loss-v1}"
 SSH_CONNECT_TIMEOUT="${SSH_CONNECT_TIMEOUT:-10}"
 SSH_OPTS=(-o "ConnectTimeout=$SSH_CONNECT_TIMEOUT" -o BatchMode=yes)
 
@@ -29,8 +29,8 @@ if [ -z "${STAGE_A_CKPT:-}" ]; then
     fi
 fi
 
-export RUN_NAME="${RUN_NAME:-ii42-m170-m160rigor-m150c6-v1}"
-export SESSION="${SESSION:-ii42_m170_m160rigor_m150c6_v1}"
+export RUN_NAME="${RUN_NAME:-ii42-m170b-m150c6-v1}"
+export SESSION="${SESSION:-ii42_m170b_m150c6_v1}"
 export CONTAINER="${CONTAINER:-$SESSION}"
 export LOG="${LOG:-$REMOTE_ROOT/logs/$SESSION.log}"
 

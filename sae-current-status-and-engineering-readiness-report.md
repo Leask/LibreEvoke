@@ -17,9 +17,10 @@ The project has two active SAE/BM25+SAE tracks:
    surface, and beats dense on `Recall@100`, `MRR@20`, and `MAP@100`. The
    remaining blocker is `NDCG@10`/top-rank scoring, not broad representation
    coverage.
-4. M170 is the active reset. It preserves M160A's strict PPLX/1024-dimensional
-   data discipline and rebuilds the M150 C6 dense-miss/score-low/BM25+dense
-   correction target from the M160A Stage-A checkpoint.
+4. M170 is the active reset. M170A first reruns broad Stage A with the M160
+   BEIR + Wikipedia/arXiv/PubMed PPLX/1024-dimensional data contract and M150
+   coverage loss; M170B/C then applies the M150 dense-miss/score-low/BM25+dense
+   correction target.
 
 No SQL/API/native-index productization is approved yet. Engineering work is
 allowed only if it prepares reproducible evaluation, artifact management,

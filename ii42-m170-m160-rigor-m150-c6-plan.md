@@ -1,4 +1,4 @@
-# ii42 M170 M160-Rigor / M150-C6 Plan
+# ii42 M170: M160 Data Rigor + M150 Training Route
 
 Date: 2026-06-05
 
@@ -6,24 +6,26 @@ Date: 2026-06-05
 
 M170 is a clean reset after the M160/M150 review.
 
-The working hypothesis is now explicit:
+The corrected principle is:
 
-- M160A has the cleaner broad PPLX Stage-A representation and data discipline.
-- M150 C6 had the better training target: dense-miss, score-low, and
-  BM25+dense admission/ranking repair.
-- M170 must combine both, without inheriting the loose M150 data surface or the
-  later M160 B/C scoring-only drift.
+- use M160's strict data and dimensional contract;
+- use M150's staged training route and loss ideas;
+- do not skip the broad Stage-A representation pass.
 
-The first run is:
+The earlier Stage-B-only M170 attempt was stopped. It used the M160A checkpoint
+and BEIR supervised rows, but it did not rerun the broad corpus stage with
+Wikipedia/arXiv/PubMed. That is not the intended M170 route.
+
+Correct first run:
 
 ```text
-ii42-m170-m160rigor-m150c6-v1
+ii42-m170a-broad-m150loss-v1
 ```
 
-Runner:
+Correct first runner:
 
 ```bash
-scripts/run_ii42_m170_m160rigor_m150c6_spark.sh
+scripts/run_ii42_m170a_broad_m150loss_spark.sh
 ```
 
 ## Non-Negotiable Contract
@@ -35,56 +37,95 @@ Hard requirements:
 - model family: `perplexity-ai/pplx-embed-v1-0.6B`;
 - dense embedding dimension: `1024`;
 - SAE latent features: `16384`;
-- start checkpoint: M160A broad Stage-A continuation, not B8/B12;
+- M170A starts from scratch, not from M150/M160/B12;
 - no 768-dimensional Snowflake rows;
 - no official `test` qrels in training rows;
-- full-corpus documents are not sampled when building rows;
-- query caps are allowed only as supervised-row caps;
-- BM25 scores, SAE source scores, and BM25+SAE source ranks must be nonzero;
-- every row build and merge must pass `research_sae_stageb_preflight.py`;
+- no official BEIR test query text in Stage-A query-style rows;
+- BEIR corpus documents may be used as unsupervised representation data;
+- Wikipedia, arXiv, and PubMed neutral sources must be present;
+- M170B/C can start only after M170A has a valid checkpoint and manifest;
 - promotion is based on official full-corpus evaluation, not local candidate
   metrics.
 
-## Why M170 Starts From M160A Stage A
+## Why This Reset Exists
 
-M150 was strong, but not clean enough to productize directly:
+M150 was strong because it found the right supervised target: dense-miss,
+score-low, and BM25+dense admission/ranking repair. But its data execution was
+not clean enough to productize directly.
 
-- the early Stage-A execution did not fully match the intended broad-corpus
-  plan;
-- the strongest C6 row was narrow and needs comparability re-verification;
-- several results were measured on the M130 continuity surface rather than the
-  final official BEIR15 matrix.
+M160 fixed the broad-data execution gap: BEIR + Wikipedia/arXiv/PubMed were
+actually consumed with PPLX `1024`-dimensional embeddings. But later M160 B/C
+did not fully reproduce M150's sharp correction target.
 
-M160A fixed the broad-data representation problem. Its weakness was later
-Stage-B/Stage-C transfer: the training target became less surgical than M150
-C6, and post-hoc admission/fusion could not close the remaining top-rank gap.
+M170 therefore keeps M160's data rigor and replays the M150 route:
 
-Therefore M170 uses M160A for representation and M150 C6 for the supervised
-failure surface.
+1. broad Stage A representation and coverage;
+2. broad Stage B BM25-aware ranking;
+3. narrow C6-style official dense-miss correction;
+4. official full-corpus gate.
 
 ## Stage Layout
 
-### M170.0 Strict Preflight
+### M170A: Broad Stage A
 
-Before training starts:
+M170A is the required first stage.
 
-1. Resolve the M160A Stage-A checkpoint on Spark.
-2. Validate checkpoint shape: `d_model=1024`, `n_features=16384`.
-3. Validate PPLX materialized BEIR roots.
-4. Validate qrel split usage and reject `test` in train specs.
-5. Validate any reused roots; v1 defaults to rebuilding rows, so reuse is off.
+Data:
 
-### M170B Broad C6-Style Stage B
+- full official BEIR corpus documents;
+- BEIR query-style rows with official `qrels/test.tsv` query ids removed;
+- neutral Wikipedia documents and query-style rows;
+- neutral arXiv documents and query-style rows;
+- neutral PubMed documents and query-style rows;
+- optional external BEIR non-heldout/proxy rows from the existing M160 split
+  root, if present.
 
-This is the first active run.
+Training method:
 
-It rebuilds the row surface from the M160A Stage-A checkpoint with the M150 C6
-idea:
+- M160 broad manifest builder;
+- M150-style Stage-A coverage auxiliary;
+- PPLX `1024` input;
+- SAE `16384` features;
+- active `k=96`;
+- no final ranking/product claim from this stage alone.
+
+Runner:
+
+```bash
+scripts/run_ii42_m170a_broad_m150loss_spark.sh
+```
+
+Expected manifest checks:
+
+| Source group | Minimum |
+| --- | ---: |
+| BEIR corpus docs | full materialized corpus |
+| Wikipedia docs | `>= 190k` |
+| arXiv docs | `>= 190k` |
+| PubMed docs | `>= 190k` |
+| Neutral query-style rows | `>= 45k` per neutral source |
+
+The M170A manifest writes filtered BEIR query files under:
+
+```text
+/home/huoju/leask/runs/m170a-broad-m150loss-manifest/beir_non_test_queries
+```
+
+### M170B: Broad C6-Style Stage B
+
+M170B starts from:
+
+```text
+/home/huoju/leask/runs/ii42-m170a-broad-m150loss-v1/bm25sae_stagea_best.pt
+```
+
+It rebuilds a strict BM25/dense/SAE/qrels surface from full-corpus BEIR
+documents with M150/C6-style supervision:
 
 - qrel positives;
 - BM25 top-k;
 - dense top-k;
-- SAE top-k from the current checkpoint;
+- SAE top-k from the M170A checkpoint;
 - BM25+dense teacher ranks;
 - BM25+SAE source ranks;
 - dense-hit / SAE-miss rows;
@@ -93,20 +134,26 @@ idea:
 - high-BM25 false positives;
 - score-low / rank-regression rows.
 
-The objective is not generic dense imitation. It is final BM25+SAE
-admission/ranking repair.
+Runner:
 
-### M170C Official Dense-Miss Correction
+```bash
+scripts/run_ii42_m170_m160rigor_m150c6_spark.sh
+```
 
-Only run this after M170B improves or at least matches the current M160 B12
-continuity gate.
+This runner is now a Stage-B runner despite its historical filename.
 
-M170C should continue from the M170B checkpoint and apply a narrower C6-style
-official non-test dense-miss correction. It may freeze the document SAE if the
-M170B document atoms are already strong and the remaining issue is query-side
-admission/scoring.
+### M170C: Official Dense-Miss Correction
 
-### M170G Official Gate
+M170C starts only after M170B improves or matches the current B12 continuity
+gate. It applies the narrower M150 C6 correction:
+
+- official non-test qrels only;
+- dense-miss and score-low row oversampling;
+- BM25+dense rank target;
+- low BM25+SAE self-imitation weight;
+- optional frozen document SAE if the remaining issue is query-side scoring.
+
+### M170G: Official Gate
 
 Every promoted checkpoint must run:
 
@@ -118,43 +165,24 @@ Every promoted checkpoint must run:
 - miss taxonomy: dense-hit/SAE-miss, candidate-hit/score-low, BM25 false
   positive, SAE positive lost by fusion.
 
-## v1 Data Surface
+## M170A Defaults
 
-M170 v1 does not reuse B8/B12 rows. It rebuilds rows from materialized PPLX
-BEIR full-corpus data under:
+| Parameter | Value |
+| --- | ---: |
+| `epochs` | `3` |
+| `batch_size` | `384` |
+| `feature_k` | `96` |
+| `n_features` | `16384` |
+| `topk_iters` | `24` |
+| `query_repeat` | `2` |
+| `wikipedia_repeat` | `16` |
+| `arxiv_repeat` | `16` |
+| `pubmed_repeat` | `16` |
+| coverage recall | `0.05` |
+| coverage complement CE | `0.10` |
+| coverage dense KL | `0.02` |
 
-```text
-/home/huoju/leask/runs/m150-beir-full-pplx
-```
-
-Training row specs:
-
-| Dataset | Split | Query cap | Query pool |
-| --- | --- | ---: | ---: |
-| `fiqa` | `train` | all | all |
-| `nfcorpus` | `train` | all | all |
-| `scifact` | `train` | all | all |
-| `msmarco` | `train` | `5000` | `15000` |
-| `hotpotqa` | `train` | `5000` | `15000` |
-| `fever` | `train` | `5000` | `15000` |
-| `dbpedia-entity` | `dev` | `5000` | `15000` |
-
-Validation row specs:
-
-| Dataset | Split | Query cap | Query pool |
-| --- | --- | ---: | ---: |
-| `fiqa` | `dev` | all | all |
-| `nfcorpus` | `dev` | all | all |
-| `quora` | `dev` | `1500` | `5000` |
-| `msmarco` | `dev` | `1000` | `5000` |
-| `hotpotqa` | `dev` | `1000` | `5000` |
-| `fever` | `dev` | `1000` | `5000` |
-
-The query caps keep the first run practical, but the row builder scores against
-full corpus documents. If v1 is healthy, the next expansion should increase
-query caps before changing the loss.
-
-## v1 Training Defaults
+## M170B Defaults
 
 Core surface:
 
@@ -204,13 +232,20 @@ Training loss:
 
 ## Acceptance Gates
 
-M170 v1 is worth continuing only if it satisfies at least one gate:
+M170A is healthy only if:
 
-1. It beats M160 B12 on the continuity full-corpus surface in at least three
-   of four metrics without a severe fourth-metric regression.
-2. It clearly improves `NDCG@10`/top-rank quality while preserving the M160 B12
-   recall/MAP advantage over dense.
-3. It reproduces the M150 C6 direction under strict M160/PPLX rows, proving the
+1. manifest summary proves BEIR + Wikipedia/arXiv/PubMed were consumed;
+2. BEIR test query text was filtered from query-style rows;
+3. candidate eval does not regress badly versus M160A Stage A;
+4. source counters show nonzero neutral and BEIR exposure.
+
+M170B/C is worth continuing only if it satisfies at least one gate:
+
+1. it beats M160 B12 on the continuity full-corpus surface in at least three of
+   four metrics without a severe fourth-metric regression;
+2. it improves `NDCG@10`/top-rank quality while preserving the M160 B12
+   recall/MAP advantage over dense;
+3. it reproduces the M150 C6 direction under strict M170A/PPLX rows, proving the
    old result was not an artifact.
 
 If local candidate metrics improve but full-corpus metrics do not, do not tune
@@ -224,26 +259,15 @@ weights blindly. Inspect:
 
 ## Execution State
 
-Initial local setup:
+Local setup:
 
 ```text
 commit before M170: 9f23a87 Record M160 frontier before M170 reset
 tag: m160-frontier-before-m170
 ```
 
-M170 v1 has not passed promotion yet. The first action is to run strict
-preflight and row building on Spark through:
+The Stage-B-only M170 attempt was stopped on 2026-06-05. Correct next command:
 
 ```bash
-scripts/run_ii42_m170_m160rigor_m150c6_spark.sh
+scripts/run_ii42_m170a_broad_m150loss_spark.sh
 ```
-
-Launch note, 2026-06-05:
-
-- local M170 control files are committed;
-- Spark and homeai SSH checks timed out, so the training run was not started;
-- `asa` is reachable and has an idle RTX 3090, but it currently has only a
-  partial `fever` materialized root and is not a valid M170 training host yet;
-- do not run M170 on `asa` until the complete BEIR official cache, PPLX
-  materialized root, M160A checkpoint, repo checkout, and `diffsae-codex` path
-  all pass the same preflight contract.
