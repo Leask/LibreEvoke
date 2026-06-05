@@ -1733,130 +1733,175 @@ b2-unfreeze-scale    0.784865        0.016930        0.297339  0.338636  0.50014
 - 暂不继续 `b2-unfreeze-scale-reg001`。除非后续目标改为单独研究 fusion
   calibration，否则当前证据不足以支持给 scale unfreeze 再加 regularization。
 
-### 2026-06-05: `b2-recall020` 训练步数消融结果
+### 2026-06-05: step sweep provenance 修正
 
-原计划的 step 消融 pivot 从 `simple_c6` 改到当前主线 `b2-recall020`。
-原因是 Batch 2 后 `b2-recall020` 已成为主 checkpoint：fixed-profile full eval
-BM25+SAE `MRR@20=0.335317`、`MAP@100=0.162296`、
-`NDCG@10=0.243443`、`R@100=0.342193`，继续围绕旧 `simple_c6`
-做训练长度结论已经不再回答当前 gating 问题。
+审计后确认，前一版写入的 `b2-recall020-step12000` 不是 broad Stage-B
+initializer 出发的 run。它的 checkpoint config 中
+`init_checkpoint=/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-official-dense-miss-v1/bm25sae_stageb_best.pt`，
+即 official dense-miss / complex C6 initializer。它应解释为
+`official/complex-init continuation`，不能作为 true broad-init step12000
+训练步数消融。
 
-本次先对训练脚本做了一个 opt-in 小改动：
+同样，`b2-init-complex-recall020-step12000-step12000` 与
+`b2-recall020-step12000` 的 tensor 权重完全一致：
 
 ```text
-script=scripts/research_sae_m130_bm25sae_stage_b_train.py
-new_arg=--save-checkpoint-steps 3000,6000,9000,12000
-default=''
-behavior=默认不保存额外 step checkpoint；只在 eval event 且 step 命中时保存
-summary_key=saved_step_checkpoints
+old_step vs complex_step: compared=8, ndiff=0, max_abs_diff=0.0
+old_best vs complex_best: compared=8, ndiff=0, max_abs_diff=0.0
 ```
 
-使用当前主线 `b2-recall020` objective 从 broad Stage-B initializer 重新训练
-12000 steps，固定 SAE/BM25 fusion scale 为 `1.0/0.45`，并保存 step
-checkpoint：
+因此 init ablation 中的 `complex_step12000` 只作为 provenance confirmation
+保留，不能再计为一个独立胜出 run。此前关于 `b2-recall020-step12000`
+“从 broad Stage-B initializer 重新训练”的表述作废。
+
+### 2026-06-05: true broad-init `b2-recall020-broad-step12000`
+
+为补齐真正的 broad Stage-B initializer 消融，重新运行同一 recall020/simple
+objective：
 
 ```text
-run_key=b2-recall020-step12000
-run_name=ii42-m160a-stageb-direct-c6-simple-ablate-b2-recall020-step12000-v1
-checkpoint_output=/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-simple-ablate-b2-recall020-step12000-v1
-fixed_eval_root=/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1
-geometry_root=/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1
+run_key=b2-recall020-broad-step12000
+run_name=ii42-m160a-stageb-direct-c6-simple-ablate-b2-recall020-broad-step12000-v1
+init_checkpoint=/home/huoju/leask/runs/bm25sae-m160a-latest-stageb-direct-v1/bm25sae_stageb_best.pt
+output_dir=/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-simple-ablate-b2-recall020-broad-step12000-v1
+fixed_eval_best=/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-recall020-broad-step12000
 ```
 
-训练 candidate-surface 关键点：
+第一次启动时漏传 `--save-checkpoint-steps`，已停止该容器并将不完整输出备份为
+`.20260605T172137Z.aborted-no-save-steps` 后缀；随后用相同参数重跑，并追加：
 
 ```text
-step   selection_metric  candidate_bm25+sae_mrr@20  candidate_sae_mrr@20
-3000   1.924465          0.838284                   0.829062
-5000   1.925671          0.838917                   0.829288
-6000   1.924919          0.838560                   0.829400
-9000   1.925085          0.838767                   0.829297
-11000  1.926256          0.839065                   0.829816
-12000  1.925291          0.838733                   0.828905
+--save-checkpoint-steps 3000,6000,9000,12000
 ```
 
-训练 best checkpoint 选在 step 11000；四个 opt-in step checkpoint 已记录到
-summary：
+训练 summary 记录：
 
 ```text
-/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-simple-ablate-b2-recall020-step12000-v1/bm25sae_stageb_best.pt
-/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-simple-ablate-b2-recall020-step12000-v1/bm25sae_stageb_step3000.pt
-/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-simple-ablate-b2-recall020-step12000-v1/bm25sae_stageb_step6000.pt
-/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-simple-ablate-b2-recall020-step12000-v1/bm25sae_stageb_step9000.pt
-/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-simple-ablate-b2-recall020-step12000-v1/bm25sae_stageb_step12000.pt
+best_step=12000
+best_metric=1.9260224163532258
+saved_step_checkpoints=3000,6000,9000,12000
 ```
 
-fixed-profile full-corpus eval 使用 Batch 2 profile：doc/query active k `96`，
-`max_df_ratio=0.12`，复用 BM25 rankings cache，fusion weights 从 checkpoint
-读取，write rankings。
+checkpoint provenance 验证：
 
 ```text
-checkpoint              bm25+sae_mrr@20  bm25+sae_map@100  bm25+sae_ndcg@10  bm25+sae_recall@100  sae_mrr@20  sae_map@100  sae_recall@100  sae_postings_touched
-b2-recall020            0.335317         0.162296          0.243443          0.342193             0.323431    0.161897     0.342714        2064638.2
-b2-recall020-step3000   0.327684         0.159756          0.238389          0.339370             0.318050    0.162056     0.343898        2238025.6
-b2-recall020-step6000   0.334729         0.162604          0.242448          0.346304             0.326250    0.167128     0.346141        2137593.9
-b2-recall020-step9000   0.339302         0.163659          0.244145          0.346659             0.327825    0.167339     0.348291        2065253.6
-b2-recall020-best11000  0.343530         0.167039          0.248863          0.347798             0.335224    0.169381     0.343902        2025311.7
-b2-recall020-step12000  0.344484         0.169034          0.250135          0.349537             0.332262    0.169938     0.348399        2002974.3
+broad init_checkpoint=/home/huoju/leask/runs/bm25sae-m160a-latest-stageb-direct-v1/bm25sae_stageb_best.pt
+old_step init_checkpoint=/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-official-dense-miss-v1/bm25sae_stageb_best.pt
+complex_step init_checkpoint=/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-official-dense-miss-v1/bm25sae_stageb_best.pt
+broad vs old_step: compared=8, ndiff=8, max_abs_diff=0.171624
 ```
 
-PAE rankings probe refresh 已在 step sweep matrix 中加入主线和四个 step：
+fixed-profile full-corpus eval 使用 Batch 2 固定 profile：doc/query active k
+`96`，`max_df_ratio=0.12`，fusion scale `SAE=1.0, BM25=0.45`。
 
 ```text
-/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/pae_rankings_top100_step_sweep/geometry_matrix.json
-/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/pae_rankings_top100_step_sweep/geometry_matrix.md
+checkpoint                                  bm25+sae_mrr@20  bm25+sae_map@100  bm25+sae_ndcg@10  bm25+sae_recall@100  sae_mrr@20  sae_recall@100  sae_postings_touched
+b2-recall020                               0.335317         0.162296          0.243443          0.342193             0.323431    0.342714        2064638.2
+b2-recall020-broad-step12000-step3000      0.278650         0.146063          0.212931          0.312418             0.275570    0.306193        2080786.0
+b2-recall020-broad-step12000-step6000      0.321072         0.155307          0.236939          0.339786             0.320860    0.335747        2098094.5
+b2-recall020-broad-step12000-step9000      0.331943         0.162537          0.243338          0.343872             0.325989    0.346194        2023121.5
+b2-recall020-broad-step12000-best12000     0.342874         0.167841          0.249029          0.345412             0.330743    0.344541        1982764.9
+b2-recall020-broad-step12000-step12000     0.333919         0.165609          0.246218          0.345480             0.330743    0.344541        1982764.9
+b2-recall020-step12000                     0.344484         0.169034          0.250135          0.349537             0.332262    0.348399        2002974.3
+b2-init-complex-recall020-step12000-step12000 0.347845      0.166170          0.248802          0.349539             0.332262    0.348399        2002974.3
+```
+
+`b2-recall020-broad-step12000-best12000` 和
+`b2-recall020-broad-step12000-step12000` 的 checkpoint tensor 完全一致；
+两次 full eval 的 SAE-only、R@100 和 postings 相同，但 BM25+SAE top-rank
+指标存在重跑差异。报告主读法采用自动 best eval 目录
+`b2-recall020-broad-step12000`，同时保留单独 step12000 目录作为 latest
+复评证据。
+
+PAE rankings matrix：
+
+```text
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/pae_rankings_top100_broad_step12000/geometry_matrix.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/pae_rankings_top100_broad_step12000/geometry_matrix.md
 ```
 
 关键 PAE 指标：
 
 ```text
-checkpoint              dense_preserve  dense_hit_miss  pair_inv  sae_r100  sae_postings_touched
-b2-recall020            0.779646        0.018059        0.302005  0.342714  2064638.2
-b2-recall020-step3000   0.764859        0.024831        0.306744  0.343898  2238025.6
-b2-recall020-step6000   0.756451        0.029345        0.308174  0.346141  2137593.9
-b2-recall020-step9000   0.750362        0.024831        0.310768  0.348291  2065253.6
-b2-recall020-step12000  0.752102        0.028217        0.311455  0.348399  2002974.3
+checkpoint                                  dense_preserve  dense_hit_miss  pair_inv  dense_jaccard  bm25+sae_mrr@20  sae_r100  sae_postings_touched
+b2-recall020                               0.779646        0.018059        0.302005  0.325461       0.335317         0.342714  2064638.2
+b2-recall020-broad-step12000-best12000     0.768919        0.018059        0.307548  0.316108       0.342874         0.344541  1982764.9
+b2-recall020-broad-step12000-step12000     0.768629        0.018059        0.307595  0.316081       0.333919         0.344541  1982764.9
+b2-recall020-step12000                     0.752102        0.028217        0.311455  0.305239       0.344484         0.348399  2002974.3
+b2-init-complex-recall020-step12000-step12000 0.752392     0.028217        0.311567  0.305239       0.347845         0.348399  2002974.3
 ```
 
-follow-up geometry probe 只对 full eval best `b2-recall020-step12000` 执行：
+follow-up probe 已生成：
 
 ```text
-/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/followup/b2-recall020-step12000/m160_followup_geometry_probe.json
-/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/followup/b2-recall020-step12000/m160_followup_geometry_probe.md
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/followup/b2-recall020-broad-step12000/m160_followup_geometry_probe.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/followup/b2-recall020-broad-step12000/m160_followup_geometry_probe.md
 ```
 
 关键 follow-up 指标：
 
 ```text
-checkpoint              sae_r100  sae_r1000  query_hit100  query_hit1000  rank_drift  atom_jacc  top1_df_share  doc_df_gini
-b2-recall020            0.342714  0.497294   0.760722      0.874718       77.867      0.146913   0.144841       0.721157
-b2-recall020-step12000  0.348399  0.480479   0.774266      0.880361       51.955      0.145208   0.139306       0.719545
+metric                                      b2-recall020-broad-step12000
+sae_recall@100                              0.3445
+sae_recall@1000                             0.4928
+query_hit@100                               0.7743
+query_hit@1000                              0.8758
+first_positive_rank_drift_mean              62.4989
+query_active_atom_jaccard_mean              0.1450
+query_weighted_sparse_cosine_mean           0.3329
+sae_top100_jaccard_mean                     0.0601
+top_1pct_doc_atoms_postings_share           0.1409
+doc_atom_df_gini                            0.7112
+dead_doc_atom_ratio                         0.0907
+dead_query_atom_ratio                       0.3676
+doc_live_atoms                              14898
+query_live_atoms                            10362
 ```
 
-结论：
+读法：
 
-- `6000` 已经接近旧主线的 BM25+SAE top-rank：`MRR@20=0.334729` 只比
-  `b2-recall020` 低 `0.000588`，但 `R@100=0.346304` 和 SAE-only 指标已经
-  高于主线；如果只看 recall/coverage，它是足够早的 checkpoint。
-- `9000` 明确超过旧主线：BM25+SAE `MRR@20=0.339302`、`MAP@100=0.163659`、
-  `NDCG@10=0.244145`、`R@100=0.346659` 全部高于 `b2-recall020`。
-- `12000` 不是过训；它继续提升 full-corpus fused ranking，并且 postings
-  touched 降到 `2002974.3`。相对 step 9000，BM25+SAE `MRR@20` 提升
-  `0.005182`，`MAP@100` 提升 `0.005375`，`R@100` 提升 `0.002877`。
-- `latest(step12000)` 也优于训练 eval-best `best11000` 的 fixed eval：
-  `MRR@20 0.344484 > 0.343530`，`MAP@100 0.169034 > 0.167039`，
-  `R@100 0.349537 > 0.347798`。candidate-surface best 在 step 11000，
-  但 full-corpus latest 更好，因此本轮没有 best-vs-latest 负 gap。
-- PAE/follow-up 显示继续训练的收益不是“更像 dense”：dense preservation
-  从主线 `0.779646` 降到 step12000 的 `0.752102`，pair inversion 从
-  `0.302005` 升到 `0.311455`。收益来自更强的 sparse/fused task surface：
-  SAE `R@100`、BM25+SAE MRR/MAP/R@100、query_hit@100/1000 和 rank drift
-  都改善，同时 top1% postings share 与 doc DF gini 略降。
+- true broad-init step sweep 与旧 provenance-tainted step sweep 的形状不同。
+  Broad-init 到 step9000 才接近旧 `b2-recall020`，step12000/best12000 才明显
+  超过旧主线的 BM25+SAE MRR/MAP/NDCG，同时 fanout 降到 `1982764.9`。
+- true broad step12000 不复制 complex-init 的 deep SAE coverage。
+  Broad `SAE R@100=0.344541`，低于 old/complex `0.348399`；但 dense-hit miss
+  `0.018059` 与旧 `b2-recall020` 持平，优于 old/complex 的 `0.028217`。
+- old `b2-recall020-step12000` 与
+  `b2-init-complex-recall020-step12000-step12000` 是同权重 provenance confirmation，
+  不应再当作 broad-init 训练步数胜利。
+- 当前主线读法应改为：`b2-recall020-broad-step12000` 是真正 broad-init 的
+  12000-step 结果；它在自动 best fixed eval 上优于 clean 9000-step
+  `b2-recall020`，但没有全面超过 provenance-tainted/complex-init step12000。
 
-更新后的 gating 决策：
+### 2026-06-05: init ablation 修正
 
-- 当前主线应从旧 `b2-recall020` 切到
-  `b2-recall020-step12000`，至少在 fixed-profile full-corpus ranking 上它是
-  更强 checkpoint。
-- 训练长度上，`6000` 是低成本近似点，`9000` 是稳定超过旧主线的点，
-  `12000` 是本轮最优点；暂未看到继续到 12000 的过训证据。
+Stage-A init 结论不变：它不能替代 broad Stage-B initializer。`stagea_step12000`
+BM25+SAE `MRR@20=0.302560`，明显低于 clean `b2-recall020` 和 true broad
+`b2-recall020-broad-step12000`。
+
+Complex init 结论改为 provenance confirmation：`complex_step12000` 与旧
+`b2-recall020-step12000` tensor 完全相同，因此不能作为独立 checkpoint 胜出。
+它只证明旧 step12000 结果来自 official/complex init，并解释了为什么该结果
+与 true broad-init step sweep 不同。
+
+### 当前完成状态
+
+- 当前没有相关训练容器仍在运行；`b2-recall020-broad-step12000` correction
+  probe、fixed eval、PAE matrix 和 follow-up probe 均已完成。
+- Batch 1：complete。4 个 planned ablation run 全部完成并写入 fixed eval /
+  geometry 记录。
+- Batch 2：主要 gated runs 已完成。已完成并纳入 matrix 的方向包括
+  `b2-recall020`、`b2-recall100`、`b2-teacherkl005`、
+  `b2-recall050-teacherkl005`、`b2-finalhard005`、`b2-complement010`、
+  `b2-saehard010`、`b2-recon001`、`b2-unfreeze-scale`、Stage-A init、
+  complex/official-init provenance confirmation，以及 true broad-init
+  `b2-recall020-broad-step12000` step sweep。
+- Gated not run：`b2-teacherkl030`、`b2-complement050`、`b2-finalhard020`、
+  `b2-recon005` 未启动；低权重结果没有支持继续做剂量曲线，本轮不补跑。
+- `b2-unfreeze-scale-reg001`：partial/gated skipped。当前只存在 step-1
+  artifact 和空 fixed eval 目录；由于 `b2-unfreeze-scale` 已证明收益主要来自
+  fusion calibration，且没有超过主线 ranking/SAE geometry，本轮不把
+  `b2-unfreeze-scale-reg001` 计为完成，也不需要补跑。
+- 当前主线证据以 clean broad-init `b2-recall020`、true broad-init
+  `b2-recall020-broad-step12000`，以及单独标注的 provenance-tainted
+  `b2-recall020-step12000` 对照为准。

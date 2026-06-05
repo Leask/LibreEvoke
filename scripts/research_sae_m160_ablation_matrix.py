@@ -15,6 +15,7 @@ EVAL_JSON_NAMES = (
     'eval.json',
     'summary.json',
 )
+DISCOVERY_REQUIRED_EVAL_JSON = 'm110_full_corpus_index_eval.json'
 
 METRIC_PATHS = {
     'bm25_sae_mrr@20': ('metrics', 'bm25_sae_score_fusion', 'mrr@20'),
@@ -169,7 +170,7 @@ def checkpoint_dirs(eval_root: Path, explicit: list[str]) -> dict[str, Path]:
     items: dict[str, Path] = {}
     if eval_root.exists():
         for child in sorted(eval_root.iterdir()):
-            if child.is_dir():
+            if child.is_dir() and (child / DISCOVERY_REQUIRED_EVAL_JSON).is_file():
                 items[child.name] = child
     for raw in explicit:
         name, path = parse_checkpoint_arg(raw)
