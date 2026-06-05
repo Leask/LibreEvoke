@@ -17,6 +17,9 @@ The project has two active SAE/BM25+SAE tracks:
    surface, and beats dense on `Recall@100`, `MRR@20`, and `MAP@100`. The
    remaining blocker is `NDCG@10`/top-rank scoring, not broad representation
    coverage.
+4. M170 is the active reset. It preserves M160A's strict PPLX/1024-dimensional
+   data discipline and rebuilds the M150 C6 dense-miss/score-low/BM25+dense
+   correction target from the M160A Stage-A checkpoint.
 
 No SQL/API/native-index productization is approved yet. Engineering work is
 allowed only if it prepares reproducible evaluation, artifact management,
@@ -50,6 +53,7 @@ The repository root is intentionally small. Active entrypoints are:
 | `ii42-m160a-stage-c-admission-ranker-report.md` | Stage-C admission ranker result and next decision |
 | `ii42-m160-bm25-dense-sae-fullsurface-continuation-report.md` | Current B12 milestone and post-hoc scoring-profile diagnostic |
 | `ii42-m160-b12-named-scoring-profile-report.md` | B12 named profile matrix, failed adaptive/profile searches, and product tradeoff decision |
+| `ii42-m170-m160-rigor-m150-c6-plan.md` | Active M170 reset plan: M160 data rigor plus M150 C6 training target |
 
 Historical M27-M129 reports, the M130 initial wiring note, and the M140 quick
 probe have been archived under `docs/research-reports/`.
