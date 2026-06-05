@@ -1470,3 +1470,88 @@ b2-complement010    0.766889        0.015801        0.305450  0.337688  0.486425
   quality drop 远小于 `b2-complement010`。
 - `b2-complement010` 不建议继续放大权重；若继续探索 complement，只应与
   recall 或 teacher KL 组合，并把 BM25+SAE fused quality 作为硬门槛。
+
+### 2026-06-05: B2 SAE hard-pairwise 独立验证项结果
+
+`b2-saehard010` 已完成 9000 steps 训练、fixed-profile full-corpus eval、
+PAE rankings probe 和 follow-up geometry probe。训练 best checkpoint 选在
+step 9000：
+
+```text
+run_key=b2-saehard010
+loss_sae_hard_pairwise=0.10
+best_step=9000
+candidate_row_best_metric=1.923845
+candidate_row_best_loss=1.750971
+candidate_row_best_loss_sae_hard_pairwise=0.122686
+candidate_row_best_bm25_sae_mrr@20=0.839548
+candidate_row_best_sae_mrr@20=0.830743
+checkpoint_output=/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-simple-ablate-b2-saehard010-v1
+fixed_eval_output=/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-saehard010
+```
+
+完成产物：
+
+```text
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-saehard010/m110_full_corpus_index_eval.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-saehard010/m110_full_corpus_rankings.jsonl
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-saehard010/bm25sae_miss_taxonomy.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/pae_rankings_top100_batch2/geometry_matrix.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/followup/b2-saehard010/m160_followup_geometry_probe.json
+```
+
+加入 `b2-saehard010` 后的 full-corpus 关键指标：
+
+```text
+checkpoint          bm25+sae_mrr@20  bm25+sae_map@100  bm25+sae_ndcg@10  bm25+sae_recall@100  sae_mrr@20  sae_recall@100  sae_postings_touched
+b2-recall020        0.335317         0.162296          0.243443          0.342193             0.323431    0.342714        2064638.2
+b2-finalhard005     0.332505         0.158601          0.238710          0.338263             0.326864    0.338679        2040560.1
+b2-complement010    0.319060         0.157385          0.234281          0.336832             0.322781    0.337688        2000758.7
+b2-saehard010       0.331550         0.158713          0.240531          0.337451             0.326867    0.338120        1979196.4
+```
+
+PAE rankings probe 和 follow-up probe 的关键指标：
+
+```text
+checkpoint          dense_preserve  dense_hit_miss  pair_inv  sae_r100  sae_r1000  query_hit100  query_hit1000  rank_drift  atom_jacc  top1_df_share  doc_df_gini
+b2-recall020        0.779646        0.018059        0.302005  0.342714  0.497294   0.760722      0.874718       77.867      0.146913   0.144841       0.721157
+b2-finalhard005     0.772688        0.018059        0.302310  0.338679  0.498528   0.765237      0.880361       76.229      0.145680   0.144663       0.720102
+b2-complement010    0.766889        0.015801        0.305450  0.337688  0.486425   0.762980      0.866817       64.071      0.155096   0.143863       0.719674
+b2-saehard010       0.766889        0.016930        0.303239  0.338120  0.491661   0.753950      0.869074       70.570      0.146718   0.142976       0.717600
+```
+
+`b2-saehard010` 的读法：
+
+- 它是当前已完成 Batch 2 checkpoint 中 fanout 最低的一项：SAE postings
+  touched 约 1979196.4，低于 `b2-complement010` 的 2000758.7、
+  `b2-finalhard005` 的 2040560.1 和 `b2-recall020` 的 2064638.2。
+- 质量没有跟随 fanout 一起坍缩，但也没有主线收益：BM25+SAE
+  `MRR@20=0.331550`，低于 `b2-finalhard005` 的 `0.332505`，更低于
+  `b2-recall020` 的 `0.335317`；`R@100=0.337451` 也明显低于
+  `b2-recall020` 的 `0.342193`。
+- 相比 `b2-complement010`，它保住了更多 top ranking：`NDCG@10=0.240531`
+  明显高于 complement 的 `0.234281`，SAE-only `MRR@20=0.326867` 也高于
+  complement 的 `0.322781`。因此 SAE hard-pairwise 比单项 complement 更适合
+  做低成本对照。
+- PAE 显示它没有修复 dense/fused 排序面：dense preservation
+  `0.766889` 与 `b2-complement010` 并列最低，pair inversion `0.303239`
+  高于 `b2-recall020` / `b2-finalhard005`。
+- follow-up probe 的分布指标最好：doc DF gini `0.717600`、top1% postings
+  share `0.142976` 是四者最低；但深层覆盖不足，SAE `R@1000=0.491661`、
+  `query_hit@100=0.753950`、`query_hit@1000=0.869074` 都低于
+  `b2-recall020` 和 `b2-finalhard005`。
+- 因此 `b2-saehard010` 不是主线候选。它的价值是证明直接作用 SAE scores 的
+  hard-pairwise sparse-geometry 项可以压低 fanout 和 DF 集中度，但单独使用
+  不能换来 full-corpus fused quality 收益。
+
+更新后的 Batch 2 gating 决策：
+
+- 主线 checkpoint 仍应选择 `b2-recall020`。它在 BM25+SAE `MRR@20`、
+  `MAP@100`、`NDCG@10`、`R@100` 上仍是当前最强。
+- `b2-finalhard005` 和 `b2-saehard010` 都可作为低成本对照；前者质量更接近
+  主线，后者 fanout 和 DF 集中度更低。
+- `b2-complement010` 是低 fanout 但排序质量坍缩的负对照。
+- 暂不继续 `teacherkl030`、`complement050`、`finalhard020`：对应低权重或
+  单项已经证明没有主线质量收益。`b2-saehard010` 是 hard-pairwise sweep 中
+  独立作用于 SAE score 的 sparse-geometry 本体验证项，已完成这一 gating
+  问题的补充验证。
