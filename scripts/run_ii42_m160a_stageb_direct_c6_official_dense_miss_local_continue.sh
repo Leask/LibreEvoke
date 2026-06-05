@@ -36,6 +36,7 @@ BM25_RANKINGS_CACHE="${BM25_RANKINGS_CACHE:-$RUNS_ROOT/bm25sae-m160a-latest-stag
 STAGE_C_STEPS="${STAGE_C_STEPS:-3000}"
 STAGE_C_ST_AFTER="${STAGE_C_ST_AFTER:-1}"
 STAGE_C_BATCH_SIZE="${STAGE_C_BATCH_SIZE:-10}"
+STAGE_C_EVAL_BATCH_SIZE="${STAGE_C_EVAL_BATCH_SIZE:-64}"
 STAGE_C_CANDIDATE_K="${STAGE_C_CANDIDATE_K:-160}"
 STAGE_C_EVAL_EVERY="${STAGE_C_EVAL_EVERY:-250}"
 STAGE_C_DOC_ACTIVE_K="${STAGE_C_DOC_ACTIVE_K:-96}"
@@ -65,6 +66,7 @@ mkdir -p "$LOG_ROOT" "$CONTAINER_HOME" "$OUTPUT_DIR" "$EVAL_OUTPUT"
 docker rm -f "$CONTAINER" >/dev/null 2>&1 || true
 
 docker run --rm \
+    -i \
     --name "$CONTAINER" \
     --gpus all \
     --ipc=host \
@@ -84,6 +86,7 @@ docker run --rm \
     -e STAGE_C_STEPS="$STAGE_C_STEPS" \
     -e STAGE_C_ST_AFTER="$STAGE_C_ST_AFTER" \
     -e STAGE_C_BATCH_SIZE="$STAGE_C_BATCH_SIZE" \
+    -e STAGE_C_EVAL_BATCH_SIZE="$STAGE_C_EVAL_BATCH_SIZE" \
     -e STAGE_C_CANDIDATE_K="$STAGE_C_CANDIDATE_K" \
     -e STAGE_C_EVAL_EVERY="$STAGE_C_EVAL_EVERY" \
     -e STAGE_C_DOC_ACTIVE_K="$STAGE_C_DOC_ACTIVE_K" \
@@ -100,7 +103,7 @@ docker run --rm \
     -v "$CLEARML_ENV":/clearml_env.sh:ro \
     -w /workspace \
     "$IMAGE" \
-    bash -lc '
+    bash -s 2>&1 <<'CONTAINER_SCRIPT' | tee "$LOG"
 set -euo pipefail
 source /clearml_env.sh || true
 export CLEARML_CONFIG_FILE=/container-home/clearml.conf
@@ -120,6 +123,7 @@ python3 scripts/research_sae_m130_bm25sae_stage_b_train.py \
     --steps "$STAGE_C_STEPS" \
     --st-after "$STAGE_C_ST_AFTER" \
     --batch-size "$STAGE_C_BATCH_SIZE" \
+    --eval-batch-size "$STAGE_C_EVAL_BATCH_SIZE" \
     --eval-every "$STAGE_C_EVAL_EVERY" \
     --device cuda \
     --clearml-project "$STAGE_C_CLEARML_PROJECT" \
@@ -155,4 +159,4 @@ python3 scripts/research_sae_m110_full_corpus_index_eval.py \
 python3 scripts/research_sae_m130_miss_taxonomy.py \
     --rankings "$EVAL_OUTPUT/m110_full_corpus_rankings.jsonl" \
     --output "$EVAL_OUTPUT/bm25sae_miss_taxonomy.json"
-' 2>&1 | tee "$LOG"
+CONTAINER_SCRIPT

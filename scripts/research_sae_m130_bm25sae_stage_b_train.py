@@ -62,6 +62,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--steps', type=int, default=5000)
     parser.add_argument('--st-after', type=int, default=3500)
     parser.add_argument('--batch-size', type=int, default=24)
+    parser.add_argument(
+        '--eval-batch-size',
+        type=int,
+        default=64,
+        help=(
+            'Batch size for periodic candidate-surface evaluation. Use 0 to '
+            'match --batch-size.'
+        ),
+    )
     parser.add_argument('--lr', type=float, default=5.0e-5)
     parser.add_argument('--loss-recall', type=float, default=1.0)
     parser.add_argument('--loss-single-ce', type=float, default=0.2)
@@ -465,6 +474,8 @@ def main() -> int:
     torch.manual_seed(args.seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(args.seed)
+    if args.eval_batch_size < 0:
+        raise ValueError('--eval-batch-size must be non-negative')
     device = resolve_device(args.device)
     args.output_dir.mkdir(parents=True, exist_ok=True)
     started = time.perf_counter()
@@ -501,6 +512,7 @@ def main() -> int:
     )
 
     train_rows = torch.arange(train.kept_rows, dtype=torch.long)
+    eval_batch_size = args.eval_batch_size or args.batch_size
     best_metric = -1.0
     best_event: dict[str, Any] | None = None
     best_path = args.output_dir / 'bm25sae_stageb_best.pt'
@@ -631,7 +643,7 @@ def main() -> int:
                 eval_groups = evaluate_all_groups(
                     retriever,
                     eval_bank,
-                    batch_size=args.batch_size,
+                    batch_size=eval_batch_size,
                     device=device,
                     sae_scale=sae_scale,
                     bm25_scale=bm25_scale,
@@ -641,7 +653,7 @@ def main() -> int:
                 train_groups = evaluate_all_groups(
                     retriever,
                     train,
-                    batch_size=args.batch_size,
+                    batch_size=eval_batch_size,
                     device=device,
                     sae_scale=sae_scale,
                     bm25_scale=bm25_scale,
