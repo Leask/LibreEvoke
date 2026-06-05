@@ -1555,3 +1555,82 @@ b2-saehard010       0.766889        0.016930        0.303239  0.338120  0.491661
   单项已经证明没有主线质量收益。`b2-saehard010` 是 hard-pairwise sweep 中
   独立作用于 SAE score 的 sparse-geometry 本体验证项，已完成这一 gating
   问题的补充验证。
+
+### 2026-06-05: B2 reconstruction 小权重验证项结果
+
+`b2-recon001` 已完成 9000 steps 训练、fixed-profile full-corpus eval、
+PAE rankings probe 和 follow-up geometry probe。训练 best checkpoint 选在
+step 6000：
+
+```text
+run_key=b2-recon001
+loss_reconstruction=0.001
+best_step=6000
+candidate_row_best_metric=1.923822
+candidate_row_best_loss=2.204955
+candidate_row_best_loss_reconstruction=195.934906
+candidate_row_best_bm25_sae_mrr@20=0.837771
+candidate_row_best_sae_mrr@20=0.830665
+checkpoint_output=/home/huoju/leask/runs/ii42-m160a-stageb-direct-c6-simple-ablate-b2-recon001-v1
+fixed_eval_output=/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-recon001
+```
+
+完成产物：
+
+```text
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-recon001/m110_full_corpus_index_eval.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-recon001/m110_full_corpus_rankings.jsonl
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-fixed-eval-v1/b2-recon001/bm25sae_miss_taxonomy.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/pae_rankings_top100_batch2/geometry_matrix.json
+/home/huoju/leask/runs/ii42-m160a-simple-c6-ablation-geometry-v1/followup/b2-recon001/m160_followup_geometry_probe.json
+```
+
+加入 `b2-recon001` 后的 full-corpus 关键指标：
+
+```text
+checkpoint          bm25+sae_mrr@20  bm25+sae_map@100  bm25+sae_ndcg@10  bm25+sae_recall@100  sae_mrr@20  sae_recall@100  sae_postings_touched
+b2-recall020        0.335317         0.162296          0.243443          0.342193             0.323431    0.342714        2064638.2
+b2-finalhard005     0.332505         0.158601          0.238710          0.338263             0.326864    0.338679        2040560.1
+b2-saehard010       0.331550         0.158713          0.240531          0.337451             0.326867    0.338120        1979196.4
+b2-recon001         0.320773         0.154403          0.235556          0.338591             0.320670    0.339759        2275104.0
+```
+
+PAE rankings probe 和 follow-up probe 的关键指标：
+
+```text
+checkpoint          dense_preserve  dense_hit_miss  pair_inv  sae_r100  sae_r1000  query_hit100  query_hit1000  rank_drift  atom_jacc  top1_df_share  doc_df_gini
+b2-recall020        0.779646        0.018059        0.302005  0.342714  0.497294   0.760722      0.874718       77.867      0.146913   0.144841       0.721157
+b2-finalhard005     0.772688        0.018059        0.302310  0.338679  0.498528   0.765237      0.880361       76.229      0.145680   0.144663       0.720102
+b2-saehard010       0.766889        0.016930        0.303239  0.338120  0.491661   0.753950      0.869074       70.570      0.146718   0.142976       0.717600
+b2-recon001         0.778197        0.014673        0.299107  0.339759  0.500545   0.764108      0.870203       80.049      0.150064   0.149870       0.744036
+```
+
+`b2-recon001` 的读法：
+
+- reconstruction 小权重确实把 PAE 排序面拉得更像 dense：dense-hit miss rate
+  `0.014673` 是四个对照里最低，pair inversion `0.299107` 也最低。
+- 它也提高了一部分深层 SAE 覆盖：SAE `R@1000=0.500545` 高于
+  `b2-recall020`、`b2-finalhard005` 和 `b2-saehard010`；`atom_jacc=0.150064`
+  高于三个对照，说明 query active atoms 的局部重叠更强。
+- 但 local continuity 没有整体改善：first-positive rank drift `80.049`
+  是四者最差，query_hit@1000 `0.870203` 低于 `b2-recall020` 和
+  `b2-finalhard005`。它更像是提升 sparse/dense 表面相似性和原子重叠，
+  但没有稳定正例的局部排名。
+- atom stability / utilization 反而明显退化：top1% postings share
+  `0.149870`、doc DF gini `0.744036` 都高于三个对照，SAE postings touched
+  `2275104.0` 也显著高于 `b2-recall020` 的 `2064638.2` 和
+  `b2-saehard010` 的 `1979196.4`。这说明 reconstruction 在当前权重下会
+  增加高频 atom 集中度和 fanout。
+- fused ranking 牺牲很大：BM25+SAE `MRR@20=0.320773`，低于
+  `b2-recall020` 的 `0.335317`、`b2-finalhard005` 的 `0.332505`、
+  `b2-saehard010` 的 `0.331550`；`MAP@100` 和 `NDCG@10` 也同样落后。
+
+更新后的 Batch 2 gating 决策：
+
+- `b2-recon001` 不应作为主线 checkpoint。它验证了 reconstruction 可以改善
+  PAE 的 dense/fused 表面一致性和 SAE deep recall，但代价是 fanout、DF
+  集中度和 full-corpus fused ranking 全部变差。
+- 主线 checkpoint 仍应选择 `b2-recall020`；低成本对照仍以
+  `b2-finalhard005` / `b2-saehard010` 为主。
+- 暂不继续 `b2-recon005`，除非后续目标改为专门研究 dense-like sparse
+  表面，而不是当前的 fused ranking 与 atom stability。
