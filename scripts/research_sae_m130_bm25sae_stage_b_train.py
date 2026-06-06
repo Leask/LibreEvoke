@@ -36,6 +36,14 @@ from research_sae_m109_diffsae_aligned_train import (
     rank_metrics,
     summarize_bank,
 )
+from research_sae_query_adapter import (
+    QueryAdapterSAE,
+    build_query_adapter_sae,
+    freeze_module,
+    max_abs_param_diff,
+    parameter_count,
+    sae_state_from_model_state,
+)
 
 
 DEFAULT_TRAIN_ROOT = Path('/home/huoju/leask/runs/m130-pplx-all-data-candidate-rows')
@@ -145,6 +153,48 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--selection-hit-weight', type=float, default=1.0)
     parser.add_argument('--selection-mrr-weight', type=float, default=1.0)
     parser.add_argument('--selection-scale-drift-weight', type=float, default=0.0)
+    parser.add_argument(
+        '--query-doc-asymmetry',
+        action='store_true',
+        help='Use a frozen doc SAE plus a query-side adapter SAE.',
+    )
+    parser.add_argument(
+        '--freeze-doc-sae',
+        action='store_true',
+        help='Freeze document SAE parameters. Required for P1 q/doc asymmetry.',
+    )
+    parser.add_argument(
+        '--freeze-base-query-sae',
+        action='store_true',
+        help='Freeze the base query SAE and train only the query adapter.',
+    )
+    parser.add_argument(
+        '--train-query-adapter-only',
+        action='store_true',
+        help='Validate that only query adapter parameters are trainable.',
+    )
+    parser.add_argument(
+        '--query-adapter',
+        choices=['none', 'bias', 'bias_temp', 'lora'],
+        default='none',
+    )
+    parser.add_argument('--query-adapter-rank', type=int, default=16)
+    parser.add_argument('--query-adapter-alpha', type=float, default=16.0)
+    parser.add_argument('--query-adapter-dropout', type=float, default=0.0)
+    parser.add_argument(
+        '--query-temperature-mode',
+        choices=['scalar', 'per_atom'],
+        default='scalar',
+    )
+    parser.add_argument(
+        '--query-adapter-init-std',
+        type=float,
+        default=0.0,
+        help=(
+            'Optional tiny non-zero adapter init for preflight activation-diff '
+            'checks. Use 0.0 for an exact base initialization.'
+        ),
+    )
     add_aim_args(parser)
     return parser.parse_args()
 
@@ -233,22 +283,108 @@ def build_retriever(
     args: argparse.Namespace,
     device: torch.device,
 ) -> DifferentiableSparseRetriever:
-    sae = AdaptiveTopKSAE(
-        d_model=1024,
+    payload = torch.load(args.init_checkpoint, map_location='cpu', weights_only=False)
+    init_config = payload.get('config') or {}
+    model_state = payload['model']
+    d_model = int(init_config.get('d_model') or init_config.get('input_dim') or 1024)
+
+    if args.query_doc_asymmetry or args.query_adapter != 'none':
+        if args.query_adapter == 'none':
+            raise ValueError('--query-doc-asymmetry requires --query-adapter != none')
+        doc_sae = build_base_sae(
+            d_model=d_model,
+            n_features=args.n_features,
+            feature_k=args.feature_k,
+        )
+        query_base_sae = build_base_sae(
+            d_model=d_model,
+            n_features=args.n_features,
+            feature_k=args.feature_k,
+        )
+        doc_sae.load_state_dict(
+            sae_state_from_model_state(
+                model_state,
+                preferred_prefixes=(
+                    'doc_sae.',
+                    'query_sae.base_sae.',
+                    'query_sae.',
+                ),
+            ),
+        )
+        query_base_sae.load_state_dict(
+            sae_state_from_model_state(
+                model_state,
+                preferred_prefixes=(
+                    'query_sae.base_sae.',
+                    'query_sae.',
+                    'doc_sae.',
+                ),
+            ),
+        )
+        query_sae = build_query_adapter_sae(
+            query_base_sae,
+            adapter_type=args.query_adapter,
+            rank=args.query_adapter_rank,
+            alpha=args.query_adapter_alpha,
+            dropout=args.query_adapter_dropout,
+            temperature_mode=args.query_temperature_mode,
+            init_std=args.query_adapter_init_std,
+        )
+        retriever = DifferentiableSparseRetriever(
+            query_sae=query_sae,
+            doc_sae=doc_sae,
+            retrieval_k=args.retrieval_k,
+            scoring=SparseDotConfig(normalize=True, score_scale=20.0),
+        )
+        if any(key.startswith('query_sae.adapter.') for key in model_state):
+            retriever.load_state_dict(model_state)
+        if args.freeze_doc_sae:
+            freeze_module(retriever.doc_sae)
+        if args.freeze_base_query_sae:
+            if isinstance(retriever.query_sae, QueryAdapterSAE):
+                freeze_module(retriever.query_sae.base_sae)
+            else:
+                freeze_module(retriever.query_sae)
+        if args.train_query_adapter_only:
+            if not isinstance(retriever.query_sae, QueryAdapterSAE):
+                raise ValueError(
+                    '--train-query-adapter-only requires a QueryAdapterSAE',
+                )
+            freeze_module(retriever.doc_sae)
+            freeze_module(retriever.query_sae.base_sae)
+            for parameter in retriever.query_sae.adapter.parameters():
+                parameter.requires_grad_(True)
+        retriever.to(device)
+        return retriever
+
+    sae = build_base_sae(
+        d_model=d_model,
         n_features=args.n_features,
-        fixed_k=args.feature_k,
-        dynamic_k=False,
-        k_max=max(args.feature_k + 1, args.n_features),
+        feature_k=args.feature_k,
     )
     retriever = DifferentiableSparseRetriever(
         query_sae=sae,
         retrieval_k=args.retrieval_k,
         scoring=SparseDotConfig(normalize=True, score_scale=20.0),
     )
-    payload = torch.load(args.init_checkpoint, map_location='cpu', weights_only=False)
-    retriever.load_state_dict(payload['model'])
+    retriever.load_state_dict(model_state)
     retriever.to(device)
     return retriever
+
+
+def build_base_sae(
+    *,
+    d_model: int,
+    n_features: int,
+    feature_k: int,
+) -> AdaptiveTopKSAE:
+    return AdaptiveTopKSAE(
+        d_model=d_model,
+        n_features=n_features,
+        fixed_k=feature_k,
+        dynamic_k=False,
+        k_max=max(feature_k + 1, n_features),
+    )
 
 
 def evaluate_model(
@@ -385,6 +521,120 @@ def flatten_numeric_metrics(
     return output
 
 
+def trainable_parameter_names(module: torch.nn.Module) -> list[str]:
+    return [
+        name
+        for name, parameter in module.named_parameters()
+        if parameter.requires_grad
+    ]
+
+
+def query_doc_asymmetry_sanity(
+    *,
+    args: argparse.Namespace,
+    retriever: DifferentiableSparseRetriever,
+    train: CandidateBank,
+    device: torch.device,
+) -> dict[str, Any]:
+    trainable_names = trainable_parameter_names(retriever)
+    payload: dict[str, Any] = {
+        'doc_trainable_params': parameter_count(
+            retriever.doc_sae,
+            trainable_only=True,
+        ),
+        'query_adapter': args.query_adapter,
+        'query_adapter_alpha': args.query_adapter_alpha,
+        'query_adapter_dropout': args.query_adapter_dropout,
+        'query_adapter_init_std': args.query_adapter_init_std,
+        'query_adapter_rank': args.query_adapter_rank,
+        'query_doc_asymmetry': bool(args.query_doc_asymmetry),
+        'query_temperature_mode': args.query_temperature_mode,
+        'retriever_trainable_params': parameter_count(
+            retriever,
+            trainable_only=True,
+        ),
+        'retriever_total_params': parameter_count(retriever),
+        'trainable_parameter_names': trainable_names,
+    }
+
+    if isinstance(retriever.query_sae, QueryAdapterSAE):
+        query_base = retriever.query_sae.base_sae
+        payload.update(
+            {
+                'query_adapter_trainable_params': parameter_count(
+                    retriever.query_sae.adapter,
+                    trainable_only=True,
+                ),
+                'query_base_doc_param_max_abs_diff': max_abs_param_diff(
+                    query_base,
+                    retriever.doc_sae,
+                ),
+                'query_base_trainable_params': parameter_count(
+                    query_base,
+                    trainable_only=True,
+                ),
+            },
+        )
+        with torch.no_grad():
+            rows = torch.arange(
+                min(8, train.kept_rows),
+                dtype=torch.long,
+            )
+            sample = train.query_embeddings[rows].to(device)
+            base_pre = query_base.encoder(sample)
+            adapted = retriever.query_sae.encode(sample, mode='hard')
+            payload['query_preactivation_diff_max_abs'] = float(
+                (adapted.preactivations - base_pre).abs().max().detach().cpu(),
+            )
+            payload['query_activation_diff_l1'] = float(
+                (
+                    adapted.activations
+                    - query_base.encode(sample, mode='hard').activations
+                ).abs().sum().detach().cpu(),
+            )
+    else:
+        payload.update(
+            {
+                'query_adapter_trainable_params': 0,
+                'query_base_doc_param_max_abs_diff': 0.0,
+                'query_base_trainable_params': parameter_count(
+                    retriever.query_sae,
+                    trainable_only=True,
+                ),
+                'query_preactivation_diff_max_abs': 0.0,
+                'query_activation_diff_l1': 0.0,
+            },
+        )
+
+    if args.query_doc_asymmetry:
+        if not isinstance(retriever.query_sae, QueryAdapterSAE):
+            raise ValueError('query-doc asymmetry requires QueryAdapterSAE')
+        if args.freeze_doc_sae and payload['doc_trainable_params'] != 0:
+            raise ValueError('doc_sae parameters are not frozen')
+        if (
+            args.freeze_base_query_sae
+            and payload['query_base_trainable_params'] != 0
+        ):
+            raise ValueError('base query SAE parameters are not frozen')
+        if (
+            args.train_query_adapter_only
+            and not all(name.startswith('query_sae.adapter.') for name in trainable_names)
+        ):
+            raise ValueError(
+                '--train-query-adapter-only left non-adapter retriever '
+                f'parameters trainable: {trainable_names}',
+            )
+        if payload['query_adapter_trainable_params'] <= 0:
+            raise ValueError('query adapter has no trainable parameters')
+        if (
+            args.query_adapter_init_std > 0.0
+            and payload['query_preactivation_diff_max_abs'] <= 0.0
+        ):
+            raise ValueError('query adapter init produced no query logit diff')
+
+    return payload
+
+
 def checkpoint_payload(
     *,
     args: argparse.Namespace,
@@ -394,6 +644,7 @@ def checkpoint_payload(
     bm25_scale: torch.Tensor,
     train: CandidateBank,
     eval_bank: CandidateBank,
+    sanity: dict[str, Any],
 ) -> dict[str, Any]:
     config = {
         key: str(value) if isinstance(value, Path) else value
@@ -401,10 +652,21 @@ def checkpoint_payload(
     }
     config.update(
         {
-            'd_model': 1024,
+            'd_model': int(
+                getattr(
+                    retriever.query_sae,
+                    'd_model',
+                    getattr(retriever.doc_sae, 'd_model', 1024),
+                ),
+            ),
             'fusion_bm25_mode': str(args.fusion_bm25_mode),
             'fusion_normalize_sae': bool(args.fusion_normalize_sae),
             'model_family': 'bm25sae',
+            'p1_sanity': sanity,
+            'query_adapter_trainable_params': int(
+                sanity.get('query_adapter_trainable_params') or 0,
+            ),
+            'query_doc_asymmetry': bool(args.query_doc_asymmetry),
             'score_fusion_bm25_weight': float(F.softplus(bm25_scale).detach().cpu()),
             'score_fusion_sae_weight': float(F.softplus(sae_scale).detach().cpu()),
             'stage': 'stage_b_bm25_aware_ranking',
@@ -525,9 +787,21 @@ def main() -> int:
         seed=args.seed + 1,
     )
     retriever = build_retriever(args=args, device=device)
+    sanity = query_doc_asymmetry_sanity(
+        args=args,
+        retriever=retriever,
+        train=train,
+        device=device,
+    )
+    write_json(args.output_dir / 'p1_query_doc_asymmetry_sanity.json', sanity)
     sae_scale = torch.nn.Parameter(scale_init(args.initial_sae_scale).to(device))
     bm25_scale = torch.nn.Parameter(scale_init(args.initial_bm25_scale).to(device))
-    optimizer_groups: list[dict[str, Any]] = [{'params': retriever.parameters()}]
+    retriever_trainable_params = [
+        parameter for parameter in retriever.parameters() if parameter.requires_grad
+    ]
+    if not retriever_trainable_params:
+        raise ValueError('retriever has no trainable parameters')
+    optimizer_groups: list[dict[str, Any]] = [{'params': retriever_trainable_params}]
     if args.freeze_fusion_scales:
         sae_scale.requires_grad_(False)
         bm25_scale.requires_grad_(False)
@@ -555,6 +829,7 @@ def main() -> int:
         hparams={
             **vars(args),
             'eval_summary': summarize_bank(eval_bank),
+            'p1_sanity': sanity,
             'train_summary': summarize_bank(train),
         },
     )
@@ -662,7 +937,7 @@ def main() -> int:
                 )
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
-                torch.nn.utils.clip_grad_norm_(retriever.parameters(), 1.0)
+                torch.nn.utils.clip_grad_norm_(retriever_trainable_params, 1.0)
                 optimizer.step()
 
                 should_eval = (
@@ -747,6 +1022,7 @@ def main() -> int:
                             bm25_scale=bm25_scale,
                             train=train,
                             eval_bank=eval_bank,
+                            sanity=sanity,
                         ),
                         step_path,
                     )
@@ -763,6 +1039,7 @@ def main() -> int:
                             bm25_scale=bm25_scale,
                             train=train,
                             eval_bank=eval_bank,
+                            sanity=sanity,
                         ),
                         best_path,
                     )

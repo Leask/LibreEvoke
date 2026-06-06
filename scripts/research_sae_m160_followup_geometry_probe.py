@@ -760,7 +760,7 @@ def main() -> int:
 
     log('encoding document sparse vectors')
     doc_vectors = encode_sparse_vectors(
-        retriever.query_sae,
+        retriever.doc_sae,
         doc_embeddings,
         scoring=scoring,
         mode='hard',

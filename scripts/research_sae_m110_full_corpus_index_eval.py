@@ -417,6 +417,7 @@ class BM25Index:
 def load_retriever(checkpoint: Path, *, device: torch.device) -> Any:
     from diffsae import AdaptiveTopKSAE, DifferentiableSparseRetriever
     from diffsae import SparseDotConfig
+    from research_sae_query_adapter import build_query_adapter_sae
 
     payload = torch.load(checkpoint, map_location='cpu', weights_only=False)
     config = payload.get('config') or {}
@@ -426,16 +427,48 @@ def load_retriever(checkpoint: Path, *, device: torch.device) -> Any:
         # Older checkpoints did not persist input dimensionality in config.
         # Infer it from the SAE encoder so PPLX 1024-d checkpoints do not
         # silently fall back to the legacy Snowflake 768-d shape.
-        d_model = model_state['query_sae.encoder.weight'].shape[1]
-    sae = AdaptiveTopKSAE(
+        for key in (
+            'query_sae.encoder.weight',
+            'query_sae.base_sae.encoder.weight',
+            'doc_sae.encoder.weight',
+        ):
+            if key in model_state:
+                d_model = model_state[key].shape[1]
+                break
+        else:
+            raise KeyError('cannot infer SAE input dimension from checkpoint')
+    adapter_type = str(config.get('query_adapter') or 'none')
+    doc_sae = AdaptiveTopKSAE(
         d_model=int(d_model),
         n_features=int(config['n_features']),
         fixed_k=int(config['feature_k']),
         dynamic_k=False,
         k_max=max(int(config['feature_k']) + 1, int(config['n_features'])),
     )
+    if adapter_type == 'none':
+        query_sae = doc_sae
+        doc_arg = None
+    else:
+        query_base_sae = AdaptiveTopKSAE(
+            d_model=int(d_model),
+            n_features=int(config['n_features']),
+            fixed_k=int(config['feature_k']),
+            dynamic_k=False,
+            k_max=max(int(config['feature_k']) + 1, int(config['n_features'])),
+        )
+        query_sae = build_query_adapter_sae(
+            query_base_sae,
+            adapter_type=adapter_type,
+            rank=int(config.get('query_adapter_rank') or 16),
+            alpha=float(config.get('query_adapter_alpha') or 16.0),
+            dropout=float(config.get('query_adapter_dropout') or 0.0),
+            temperature_mode=str(config.get('query_temperature_mode') or 'scalar'),
+            init_std=0.0,
+        )
+        doc_arg = doc_sae
     retriever = DifferentiableSparseRetriever(
-        query_sae=sae,
+        query_sae=query_sae,
+        doc_sae=doc_arg,
         retrieval_k=int(config.get('retrieval_k') or 10),
         scoring=SparseDotConfig(normalize=True, score_scale=20.0),
     )
@@ -909,7 +942,7 @@ def main() -> int:
 
         log_progress('encoding document sparse vectors')
         doc_vectors = encode_sparse_vectors(
-            retriever.query_sae,
+            retriever.doc_sae,
             doc_embeddings,
             scoring=scoring,
             mode='hard',
