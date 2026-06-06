@@ -205,6 +205,11 @@ Current state:
 - `ii42_model_generation_upsert_from_table(...)` builds and publishes a
   generation from a table of precomputed document atom arrays and records the
   atom-table status snapshot in generation metadata.
+- `ii42_model_encode_text(...)` exposes the model-agnostic text-to-atoms
+  runtime boundary for query and document paths.
+- `ii42_model_generation_build_from_text_table(...)` provides the first
+  encoder-backed generation worker skeleton: it encodes rows through the
+  configured runtime, builds a document atom table, and publishes a generation.
 - `ii42_model_index_status(...)` provides non-throwing deployment diagnostics
   for index metadata, generation row state, compatibility errors, and cache
   state.
@@ -225,9 +230,9 @@ Current state:
 
 Remaining:
 
-- Promote the current table-backed
-  `ii42_evidence_atom_build_generation_from_table(...)` helper into a
-  streaming encoder-backed document-generation builder.
+- Promote the current row-by-row
+  `ii42_model_generation_build_from_text_table(...)` worker into a batched,
+  resumable encoder-backed document-generation builder.
 - Add manifest compatibility fields:
   - `ii42_schema_version`
   - `model_format`
@@ -268,8 +273,8 @@ Tasks:
   for deterministic payload parity and small generated payloads.
 - Use `ii42_evidence_atom_build_generation_from_table(...)` for tables that
   already contain precomputed document atom arrays.
-- Add `ii42_generation_build_from_table(...)` or an equivalent streaming
-  encoder-backed builder above the current precomputed-atom table helper.
+- Use `ii42_model_generation_build_from_text_table(...)` as the first
+  model-runtime-backed builder above the current precomputed-atom table helper.
 - Use `ii42_model_generation_upsert_file(...)` for offline-builder deployment
   paths until table build is production-ready.
 - Add query helper that resolves:
@@ -547,7 +552,7 @@ Current completed slice:
    `ii42_model_generation_build_job_start(...)`,
    `ii42_model_generation_build_job_update(...)`, and
    `ii42_model_generation_build_job_status(...)` provide the A190a
-   operator-visible job/status surface for future streaming builders.
+   operator-visible job/status surface for streaming/resumable builders.
 20. Runtime-enabled builds expose `ii42_onnxruntime_cache_state()` and
    `ii42_onnxruntime_cache_clear()`. The A172 smoke verifies first-query
    miss/load, second-query hit behavior, and multi-model LRU eviction for tiny
@@ -564,20 +569,18 @@ Next engineering work:
    - model-specific runtime tensor semantics if they exceed
      `ii42_token_hash_v1`;
    - scoring/runtime ABI versioning for the nominated checkpoint.
-3. Replace the A172 fixture execution path with promoted-model semantics:
-   - tokenize query text;
-   - run model;
-   - convert output to query atoms/weights;
-   - route through `ii42_model_query_atoms(...)`;
-   - expose latency, atom count, and fanout diagnostics.
-4. Promote the current zero/one backend-local ONNX session cache into a
-   multi-session production cache only after the real model size and query
+3. Replace the limited A172 fixture execution path with promoted-model
+   semantics:
+   - final tokenizer/normalizer;
+   - final output decoder;
+   - model-specific diagnostics beyond the current limited contract.
+4. Tune the backend-local ONNX LRU cache after the real model size and query
    concurrency are known:
    - memory accounting;
    - eviction behavior;
    - load failure counters.
-5. Add a streaming encoder-backed generation builder that can encode indexed
-   rows, not only consume already-computed document atom arrays:
+5. Upgrade the current row-by-row text-table generation worker into a streaming
+   builder that can encode indexed rows at production scale:
    - deterministic row ordering;
    - resumable/chunked build using the A190a job table;
    - publish transaction with previous generation preserved on failure;

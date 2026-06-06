@@ -91,7 +91,8 @@ The current runtime contract includes:
 - `onnxruntime` runtime with `runtime_abi = ii42_onnx_text_atoms_v1`;
 - required artifacts: `encoder`, `tokenizer`, `scoring_profile`;
 - query output shape: `atoms int4[]`, `weights real[]`;
-- `runtime_execution_linked = false` for the current build.
+- `runtime_execution_linked = false` for default builds and `true` for
+  runtime-enabled builds.
 
 ## Scoring Contract
 

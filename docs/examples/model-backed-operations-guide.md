@@ -166,8 +166,8 @@ SELECT ii42_model_generation_build_job_start(
 ```
 
 The job helpers do not publish payloads by themselves. They provide a stable
-control surface for future streaming/resumable builders to report state while
-keeping the previous generation active:
+control surface for streaming/resumable builders to report state while keeping
+the previous generation active:
 
 ```sql
 SELECT ii42_model_generation_build_job_update(
@@ -181,6 +181,27 @@ SELECT ii42_model_generation_build_job_status(
     'public.ii42_generation_jobs'::regclass
 );
 ```
+
+For a runtime-backed smoke build, `ii42_model_generation_build_from_text_table`
+can encode a source table with the index's configured model runtime and publish
+the resulting generation:
+
+```sql
+SELECT ii42_model_generation_build_from_text_table(
+    'docs_body_ii42_idx'::regclass,
+    'public.docs'::regclass,
+    'id'::name,
+    'body'::name,
+    128,
+    '{"operator": "runtime-text-build"}'::jsonb
+);
+```
+
+This worker is deliberately model-agnostic: it calls the manifest-selected
+runtime through `ii42_model_encode_text(...)`. The current implementation is a
+row-by-row engineering path suitable for fixtures and controlled builds. The
+production builder still needs batching, resumability, and final tokenizer/model
+artifact semantics.
 
 Rollback pattern:
 

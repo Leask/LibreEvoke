@@ -550,6 +550,11 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'ii42_model_query_text is missing';
         END IF;
 
+        IF to_regprocedure('ii42_model_encode_text(regclass,text)') IS NULL
+        THEN
+            RAISE EXCEPTION 'ii42_model_encode_text is missing';
+        END IF;
+
         IF to_regprocedure('ii42_runtime_loader_status()') IS NULL THEN
             RAISE EXCEPTION 'ii42_runtime_loader_status is missing';
         END IF;
@@ -604,6 +609,14 @@ def smoke_sql(model_path: Path) -> str:
         ) IS NULL THEN
             RAISE EXCEPTION
                 'ii42_model_generation_upsert_from_table is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_generation_build_from_text_table'
+            || '(regclass,regclass,name,name,integer,jsonb)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_generation_build_from_text_table is missing';
         END IF;
 
         IF to_regprocedure('ii42_model_scoring_status(regclass)') IS NULL THEN
@@ -787,6 +800,66 @@ def a190_generation_build_job_sql() -> str:
         IF jsonb_array_length(all_jobs) <> 1 THEN
             RAISE EXCEPTION 'A190 job list length mismatch: %', all_jobs;
         END IF;
+    END;
+    $$;
+    '''
+
+
+def a190_text_generation_worker_sql() -> str:
+    return '''
+    DO $$
+    DECLARE
+        build_result jsonb;
+        encoded jsonb;
+        actual int[];
+        expected int[] := ARRAY[0, 1]::int[];
+    BEGIN
+        SELECT ii42_model_encode_text(
+            'docs_a150_idx'::regclass,
+            'semantic sparse atoms'
+        )
+        INTO encoded;
+
+        IF encoded->>'runtime' <> 'mock'
+            OR jsonb_array_length(encoded->'atoms') <> 3 THEN
+            RAISE EXCEPTION 'A190 text encoder result mismatch: %', encoded;
+        END IF;
+
+        SELECT ii42_model_generation_build_from_text_table(
+            'docs_a150_idx'::regclass,
+            'docs'::regclass,
+            'id'::name,
+            'body'::name,
+            128,
+            '{"purpose": "a190-text-worker-smoke"}'::jsonb
+        )
+        INTO build_result;
+
+        IF (build_result->>'rows_encoded')::int <> 2 THEN
+            RAISE EXCEPTION 'A190 text build row count mismatch: %',
+                build_result;
+        END IF;
+
+        SELECT array_agg(doc_ord ORDER BY rank)
+        INTO actual
+        FROM ii42_model_query_text(
+            'docs_a150_idx'::regclass,
+            'semantic sparse atoms',
+            2
+        );
+
+        IF actual IS DISTINCT FROM expected THEN
+            RAISE EXCEPTION 'A190 text build query mismatch: expected % actual %',
+                expected, actual;
+        END IF;
+
+        IF build_result#>>'{metadata,build_mode}' <> 'runtime_text_table'
+            OR (build_result#>>'{metadata,rows_encoded}')::int <> 2 THEN
+            RAISE EXCEPTION 'A190 text build metadata mismatch: %',
+                build_result;
+        END IF;
+
+        PERFORM ii42_model_generation_delete('docs_a150_idx'::regclass);
     END;
     $$;
     '''
@@ -1169,6 +1242,7 @@ def main() -> None:
             a160_generation_path = write_a160_generation_file(root)
             run_psql(args, args.db, smoke_sql(model_path))
             run_psql(args, args.db, a190_generation_build_job_sql())
+            run_psql(args, args.db, a190_text_generation_worker_sql())
             run_psql(
                 args,
                 args.db,

@@ -180,10 +180,24 @@ publishes store the status snapshot in generation metadata under
 `atom_table_status`, which makes later `ii42_model_index_status(...)` output
 useful for deployment audits.
 
-The table-backed builder still assumes the document encoder has already
-produced atom ids and impacts. The later A170/A190 work is to run the document
-encoder during generation build and make that path streaming/resumable for
-large corpora.
+For controlled runtime-backed builds, encode a text table through the model
+runtime and publish the generation in one call:
+
+```sql
+SELECT ii42_model_generation_build_from_text_table(
+    'docs_body_ii42_idx'::regclass,
+    'public.docs'::regclass,
+    'id'::name,
+    'body'::name,
+    128,
+    '{"source": "runtime-text-build"}'::jsonb
+);
+```
+
+This path calls `ii42_model_encode_text(...)` for each source row, so it works
+with the same manifest-selected runtime as query-time text search. It is a
+row-by-row engineering path; large corpora still need the production streaming
+builder with batching, progress checkpoints, and resumability.
 
 ## 5. Inspect Status
 
@@ -224,8 +238,9 @@ Use `ii42_runtime_loader_status()` to confirm whether the PostgreSQL backend can
 see a usable ONNX Runtime C API and runtime version. The result includes the raw
 probe string, structured library/version/error fields, and
 `runtime_execution_linked`. It also reports whether the extension was compiled
-with `II42_ENABLE_ONNXRUNTIME=1`. Current builds still report
-`runtime_execution_linked = false` until the inference path is linked.
+with `II42_ENABLE_ONNXRUNTIME=1`. Default builds report
+`runtime_execution_linked = false`; runtime-enabled builds can execute the
+limited ONNX text-to-atoms contract.
 
 ## 6. Query With Atoms
 

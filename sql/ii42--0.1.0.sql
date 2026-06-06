@@ -3925,6 +3925,135 @@ COMMENT ON FUNCTION ii42_model_generation_upsert_from_table(
 ) IS
 'Build and publish a model-backed generation from a table of document atom arrays.';
 
+CREATE FUNCTION ii42_model_generation_build_from_text_table(
+    index_name regclass,
+    source_table regclass,
+    doc_id_column name,
+    text_column name,
+    impact_head_size int4 DEFAULT 128,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    source_row record;
+    encoded jsonb;
+    atom_ids int4[];
+    atom_impacts real[];
+    rows_done int8 := 0;
+    rows_total int8 := 0;
+    started_at timestamptz := clock_timestamp();
+    source_sql text;
+    publish_metadata jsonb;
+BEGIN
+    IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
+        RAISE EXCEPTION 'ii42 impact_head_size must be positive';
+    END IF;
+
+    EXECUTE format(
+        'SELECT count(*) FROM %s WHERE %I IS NOT NULL',
+        source_table,
+        text_column
+    )
+    INTO rows_total;
+
+    IF to_regclass('pg_temp.ii42_runtime_doc_atoms') IS NOT NULL THEN
+        DROP TABLE pg_temp.ii42_runtime_doc_atoms;
+    END IF;
+    CREATE TEMP TABLE ii42_runtime_doc_atoms (
+        doc_id text PRIMARY KEY,
+        atom_ids int4[] NOT NULL,
+        atom_impacts real[] NOT NULL
+    ) ON COMMIT DROP;
+
+    source_sql := format(
+        'SELECT %1$I::text AS doc_id, %2$I::text AS doc_text '
+        'FROM %3$s WHERE %2$I IS NOT NULL ORDER BY %1$I::text',
+        doc_id_column,
+        text_column,
+        source_table
+    );
+
+    FOR source_row IN EXECUTE source_sql LOOP
+        IF NULLIF(source_row.doc_id, '') IS NULL THEN
+            RAISE EXCEPTION 'ii42 source document id must not be empty';
+        END IF;
+
+        encoded := ii42_model_encode_text(index_name, source_row.doc_text);
+
+        SELECT array_agg(value::int4 ORDER BY ordinality)
+        INTO atom_ids
+        FROM jsonb_array_elements_text(encoded->'atoms')
+            WITH ORDINALITY AS atom(value, ordinality);
+
+        SELECT array_agg(value::real ORDER BY ordinality)
+        INTO atom_impacts
+        FROM jsonb_array_elements_text(encoded->'weights')
+            WITH ORDINALITY AS weight(value, ordinality);
+
+        INSERT INTO pg_temp.ii42_runtime_doc_atoms (
+            doc_id,
+            atom_ids,
+            atom_impacts
+        )
+        VALUES (source_row.doc_id, atom_ids, atom_impacts);
+
+        rows_done := rows_done + 1;
+    END LOOP;
+
+    IF rows_done = 0 THEN
+        RAISE EXCEPTION 'ii42 source table produced no encodable text rows';
+    END IF;
+
+    publish_metadata := COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+        'builder', 'ii42_model_generation_build_from_text_table',
+        'build_mode', 'runtime_text_table',
+        'source_table', source_table::text,
+        'doc_id_column', doc_id_column::text,
+        'text_column', text_column::text,
+        'rows_encoded', rows_done,
+        'rows_total', rows_total,
+        'started_at', started_at,
+        'finished_at', clock_timestamp()
+    );
+
+    PERFORM ii42_model_generation_upsert_from_table(
+        index_name,
+        'pg_temp.ii42_runtime_doc_atoms'::regclass,
+        'doc_id'::name,
+        'atom_ids'::name,
+        'atom_impacts'::name,
+        impact_head_size,
+        NULL::name,
+        publish_metadata
+    );
+
+    RETURN jsonb_build_object(
+        'index_name', index_name::text,
+        'source_table', source_table::text,
+        'build_mode', 'runtime_text_table',
+        'rows_encoded', rows_done,
+        'rows_total', rows_total,
+        'impact_head_size', impact_head_size,
+        'duration_ms',
+            extract(epoch FROM clock_timestamp() - started_at) * 1000.0,
+        'metadata', publish_metadata
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_build_from_text_table(
+    regclass,
+    regclass,
+    name,
+    name,
+    int4,
+    jsonb
+) IS
+'Encode a text table through the configured model runtime and publish a model-backed generation.';
+
 CREATE FUNCTION ii42_model_generation_delete(
     index_name regclass
 )
@@ -4723,7 +4852,105 @@ COMMENT ON FUNCTION ii42_model_query_atoms(
     int4,
     tid[]
 ) IS
-'A160 read-only model-backed query skeleton. It resolves generation metadata from an ii42 index and queries a precomputed evidence-atom generation. Built-in text-to-atoms execution is added in the next runtime milestone.';
+'A160 read-only atom-query helper. It resolves generation metadata from an ii42 index and queries a precomputed evidence-atom generation.';
+
+CREATE FUNCTION ii42_model_encode_text(
+    index_name regclass,
+    input_text text
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    runtime_config jsonb;
+    manifest jsonb;
+    runtime text;
+    query_spec jsonb;
+    onnx_result jsonb;
+    atom_ids int4[];
+    atom_weights real[];
+BEGIN
+    IF NULLIF(input_text, '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 model input text must not be empty';
+    END IF;
+
+    runtime_config := ii42_model_runtime_options(index_name);
+    manifest := runtime_config->'manifest';
+    runtime := runtime_config->>'runtime';
+
+    IF runtime = 'mock' THEN
+        query_spec := COALESCE(
+            manifest->'runtime_test_queries'->input_text,
+            manifest->'runtime_test_queries'->'default'
+        );
+        IF query_spec IS NULL THEN
+            RAISE EXCEPTION
+                'ii42 mock runtime has no atom fixture for input text: %',
+                input_text;
+        END IF;
+        IF jsonb_typeof(query_spec->'atoms') <> 'array' THEN
+            RAISE EXCEPTION 'ii42 mock runtime atoms must be an array';
+        END IF;
+        IF jsonb_typeof(query_spec->'weights') <> 'array' THEN
+            RAISE EXCEPTION 'ii42 mock runtime weights must be an array';
+        END IF;
+
+        SELECT array_agg(value::int4 ORDER BY ordinality)
+        INTO atom_ids
+        FROM jsonb_array_elements_text(query_spec->'atoms')
+            WITH ORDINALITY AS atom(value, ordinality);
+
+        SELECT array_agg(value::real ORDER BY ordinality)
+        INTO atom_weights
+        FROM jsonb_array_elements_text(query_spec->'weights')
+            WITH ORDINALITY AS weight(value, ordinality);
+    ELSIF runtime = 'onnxruntime' THEN
+        onnx_result := ii42_onnxruntime_query_atoms(
+            runtime_config->>'model_path',
+            input_text
+        );
+        IF jsonb_typeof(onnx_result->'atoms') <> 'array' THEN
+            RAISE EXCEPTION 'ONNX runtime atoms must be an array';
+        END IF;
+        IF jsonb_typeof(onnx_result->'weights') <> 'array' THEN
+            RAISE EXCEPTION 'ONNX runtime weights must be an array';
+        END IF;
+
+        SELECT array_agg(value::int4 ORDER BY ordinality)
+        INTO atom_ids
+        FROM jsonb_array_elements_text(onnx_result->'atoms')
+            WITH ORDINALITY AS atom(value, ordinality);
+
+        SELECT array_agg(value::real ORDER BY ordinality)
+        INTO atom_weights
+        FROM jsonb_array_elements_text(onnx_result->'weights')
+            WITH ORDINALITY AS weight(value, ordinality);
+    ELSE
+        RAISE EXCEPTION 'unsupported ii42 model runtime: %', runtime;
+    END IF;
+
+    IF cardinality(atom_ids) = 0
+        OR cardinality(atom_ids) <> cardinality(atom_weights) THEN
+        RAISE EXCEPTION
+            'ii42 model runtime returned invalid atom arrays: % atoms, % weights',
+            cardinality(atom_ids),
+            cardinality(atom_weights);
+    END IF;
+
+    RETURN jsonb_build_object(
+        'atoms', to_jsonb(atom_ids),
+        'weights', to_jsonb(atom_weights),
+        'runtime', runtime,
+        'model_id', runtime_config#>>'{manifest,model_id}',
+        'input_length', length(input_text),
+        'runtime_result', onnx_result
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_encode_text(regclass, text) IS
+'Encode text into model atom ids and weights through the configured ii42 model runtime.';
 
 CREATE FUNCTION ii42_model_query_text(
     index_name regclass,
@@ -4752,11 +4979,7 @@ LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
-    runtime_config jsonb;
-    manifest jsonb;
-    runtime text;
-    query_spec jsonb;
-    onnx_result jsonb;
+    encoded jsonb;
     query_atoms int4[];
     query_weights real[];
 BEGIN
@@ -4767,60 +4990,17 @@ BEGIN
         RAISE EXCEPTION 'ii42 model query text must not be empty';
     END IF;
 
-    runtime_config := ii42_model_runtime_options(index_name);
-    manifest := runtime_config->'manifest';
-    runtime := runtime_config->>'runtime';
+    encoded := ii42_model_encode_text(index_name, query_text);
 
-    IF runtime = 'mock' THEN
-        query_spec := COALESCE(
-            manifest->'runtime_test_queries'->query_text,
-            manifest->'runtime_test_queries'->'default'
-        );
-        IF query_spec IS NULL THEN
-            RAISE EXCEPTION
-                'ii42 mock runtime has no atom fixture for query text: %',
-                query_text;
-        END IF;
-        IF jsonb_typeof(query_spec->'atoms') <> 'array' THEN
-            RAISE EXCEPTION 'ii42 mock runtime query atoms must be an array';
-        END IF;
-        IF jsonb_typeof(query_spec->'weights') <> 'array' THEN
-            RAISE EXCEPTION 'ii42 mock runtime query weights must be an array';
-        END IF;
+    SELECT array_agg(value::int4 ORDER BY ordinality)
+    INTO query_atoms
+    FROM jsonb_array_elements_text(encoded->'atoms')
+        WITH ORDINALITY AS atom(value, ordinality);
 
-        SELECT array_agg(value::int4 ORDER BY ordinality)
-        INTO query_atoms
-        FROM jsonb_array_elements_text(query_spec->'atoms')
-            WITH ORDINALITY AS atom(value, ordinality);
-
-        SELECT array_agg(value::real ORDER BY ordinality)
-        INTO query_weights
-        FROM jsonb_array_elements_text(query_spec->'weights')
-            WITH ORDINALITY AS weight(value, ordinality);
-    ELSIF runtime = 'onnxruntime' THEN
-        onnx_result := ii42_onnxruntime_query_atoms(
-            runtime_config->>'model_path',
-            query_text
-        );
-        IF jsonb_typeof(onnx_result->'atoms') <> 'array' THEN
-            RAISE EXCEPTION 'ONNX runtime query atoms must be an array';
-        END IF;
-        IF jsonb_typeof(onnx_result->'weights') <> 'array' THEN
-            RAISE EXCEPTION 'ONNX runtime query weights must be an array';
-        END IF;
-
-        SELECT array_agg(value::int4 ORDER BY ordinality)
-        INTO query_atoms
-        FROM jsonb_array_elements_text(onnx_result->'atoms')
-            WITH ORDINALITY AS atom(value, ordinality);
-
-        SELECT array_agg(value::real ORDER BY ordinality)
-        INTO query_weights
-        FROM jsonb_array_elements_text(onnx_result->'weights')
-            WITH ORDINALITY AS weight(value, ordinality);
-    ELSE
-        RAISE EXCEPTION 'unsupported ii42 model runtime: %', runtime;
-    END IF;
+    SELECT array_agg(value::real ORDER BY ordinality)
+    INTO query_weights
+    FROM jsonb_array_elements_text(encoded->'weights')
+        WITH ORDINALITY AS weight(value, ordinality);
 
     RETURN QUERY
     SELECT *

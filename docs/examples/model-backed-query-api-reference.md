@@ -17,8 +17,8 @@ FROM ii42_model_query_text(
 Current execution status:
 
 - deterministic `runtime = "mock"` fixtures execute through the text path;
-- `runtime = "onnxruntime"` manifests validate and fail with a clear
-  runtime-disabled error until a runtime-enabled build exists;
+- `runtime = "onnxruntime"` manifests execute in runtime-enabled builds and
+  fail with a clear runtime-disabled error in default builds;
 - debug/parity callers can supply atoms directly;
 - no query-time pgvector, VectorChord, or dense retrieval is used by the
   model-backed API.
@@ -54,6 +54,20 @@ FROM ii42_model_query_text(
 - `doc_ord`;
 - `score`;
 - scoring and traversal diagnostics.
+
+To inspect only the runtime text-to-atoms output without querying a generation,
+use:
+
+```sql
+SELECT ii42_model_encode_text(
+    'docs_body_ii42_idx'::regclass,
+    'CUDA graph neural network optimization'
+);
+```
+
+`ii42_model_query_text(...)` and runtime-backed generation workers share this
+boundary. That keeps the SQL API model-agnostic: changing the promoted model
+should update the checkout manifest/artifacts, not the query API shape.
 
 ## Atom Query
 
