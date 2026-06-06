@@ -153,9 +153,9 @@ The exact names can still change. The important shape is:
 | Model quality gate | Open | Promote M160A/M160B only after official full-corpus matrix beats BM25+dense and cost is acceptable |
 | A150 model registry | Usable | Keep compatibility aliases but document generic product names as canonical |
 | Model checkout contract | Partial | Required manifest fields, A170 runtime ABI and runtime IO whitelist, artifact path/checksum validation, and model/generation compatibility checks exist |
-| Built-in encoder runtime | Partial | ONNX Runtime is the selected first runtime; A170 manifest/status/query-text skeleton exists, runtime-enabled execution still needs wiring |
+| Built-in encoder runtime | Partial | ONNX Runtime is the selected first runtime; runtime-enabled builds execute the A172 fixture with manifest-declared IO, while production tokenizer/model semantics remain pending |
 | Document generation build | Partial | Low-level EATMH builder and precomputed-atom table builder exist; streaming encoder-backed document builder is still pending |
-| Query-time text-to-atoms | Partial | `ii42_model_query_text(...)` exists with deterministic mock fixtures and ONNX preflight errors; real ONNX execution is still pending |
+| Query-time text-to-atoms | Partial | `ii42_model_query_text(...)` exists with deterministic mock fixtures and optional A172 tiny ONNX execution; promoted-model execution is still pending |
 | Unified BM25+SAE scoring | Partial | `bm25sae_v1` contract and scoring artifact checks exist; learned weights/normalization still come from promoted model artifact |
 | Read-only generation storage | Usable | Product helpers publish/delete model-backed generations from `bytea`, server-local files, and precomputed atom tables |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
