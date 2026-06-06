@@ -228,9 +228,12 @@ def write_a170_model_checkout(
     bad_checksum: bool = False,
     bad_path: str | None = None,
     runtime_abi: str = 'ii42_onnx_text_atoms_v1',
+    bad_runtime_io: bool = False,
 ) -> Path:
     if runtime_abi != 'ii42_onnx_text_atoms_v1':
         suffix = 'bad_runtime_abi'
+    elif bad_runtime_io:
+        suffix = 'bad_runtime_io'
     else:
         suffix = 'bad_checksum' if bad_checksum else (
             'bad_path' if bad_path else 'ok'
@@ -261,6 +264,11 @@ def write_a170_model_checkout(
         'runtime': 'onnxruntime',
         'runtime_abi': runtime_abi,
         'model_format': 'onnx',
+        'runtime_io': {
+            'input_ids': '' if bad_runtime_io else 'input_ids',
+            'atom_ids': 'atom_ids',
+            'atom_weights': 'atom_weights',
+        },
         'latent_dims': 128,
         'query_active_default': 16,
         'doc_active_default': 32,
@@ -834,6 +842,13 @@ def a170_runtime_sql(model_path: Path) -> str:
                 status;
         END IF;
 
+        IF status#>>'{{runtime,runtime_io,input_ids}}' <> 'input_ids'
+            OR status#>>'{{runtime,runtime_io,atom_ids}}' <> 'atom_ids'
+            OR status#>>'{{runtime,runtime_io,atom_weights}}' <>
+                'atom_weights' THEN
+            RAISE EXCEPTION 'A170 runtime_io status is wrong: %', status;
+        END IF;
+
         IF (
             status#>>'{{runtime,can_execute_in_this_build}}'
         )::boolean IS DISTINCT FROM false THEN
@@ -1142,6 +1157,10 @@ def main() -> None:
                 root,
                 runtime_abi='unknown_runtime_abi',
             )
+            a170_bad_runtime_io_path = write_a170_model_checkout(
+                root,
+                bad_runtime_io=True,
+            )
             a160_generation_path = write_a160_generation_file(root)
             run_psql(args, args.db, smoke_sql(model_path))
             run_psql(args, args.db, a190_generation_build_job_sql())
@@ -1199,6 +1218,12 @@ def main() -> None:
                 args,
                 args.db,
                 f"SELECT ii42_model_manifest('{a170_bad_runtime_abi_path}');",
+                'invalid A150 model manifest',
+            )
+            run_psql_expect_error(
+                args,
+                args.db,
+                f"SELECT ii42_model_manifest('{a170_bad_runtime_io_path}');",
                 'invalid A150 model manifest',
             )
             run_psql_expect_error(

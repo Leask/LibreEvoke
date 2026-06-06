@@ -152,7 +152,7 @@ The exact names can still change. The important shape is:
 | --- | --- | --- |
 | Model quality gate | Open | Promote M160A/M160B only after official full-corpus matrix beats BM25+dense and cost is acceptable |
 | A150 model registry | Usable | Keep compatibility aliases but document generic product names as canonical |
-| Model checkout contract | Partial | Required manifest fields, A170 runtime ABI whitelist, artifact path/checksum validation, and model/generation compatibility checks exist |
+| Model checkout contract | Partial | Required manifest fields, A170 runtime ABI and runtime IO whitelist, artifact path/checksum validation, and model/generation compatibility checks exist |
 | Built-in encoder runtime | Partial | ONNX Runtime is the selected first runtime; A170 manifest/status/query-text skeleton exists, runtime-enabled execution still needs wiring |
 | Document generation build | Partial | Low-level EATMH builder and precomputed-atom table builder exist; streaming encoder-backed document builder is still pending |
 | Query-time text-to-atoms | Partial | `ii42_model_query_text(...)` exists with deterministic mock fixtures and ONNX preflight errors; real ONNX execution is still pending |

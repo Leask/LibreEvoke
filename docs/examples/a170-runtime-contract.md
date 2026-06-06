@@ -105,7 +105,8 @@ Required A170 validation:
 
 Current implementation status:
 
-- A170 manifests must include `runtime_abi`, `model_format`, and `artifacts`.
+- A170 manifests must include `runtime_abi`, `model_format`, `runtime_io`, and
+  `artifacts`.
 - `ii42_runtime_contract()` exposes the supported runtime ABI list, required
   artifacts, and query atom output shape.
 - `ii42_scoring_profile_contract('bm25sae_v1')` exposes the first scoring
@@ -116,6 +117,8 @@ Current implementation status:
   - `runtime = "onnxruntime"`;
   - `runtime_abi = "ii42_onnx_text_atoms_v1"`;
   - `model_format = "onnx"`.
+- `runtime_io.input_ids`, `runtime_io.atom_ids`, and
+  `runtime_io.atom_weights` must be non-empty tensor names.
 - Artifact paths are validated as relative checkout-local paths.
 - Artifact SHA-256 checksums are verified during manifest read/register.
 - Model-backed query helpers validate generation compatibility before scoring.

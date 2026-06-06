@@ -4484,6 +4484,10 @@ a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
         "AND $1->>'runtime' = 'onnxruntime' "
         "AND $1->>'runtime_abi' = 'ii42_onnx_text_atoms_v1' "
         "AND $1->>'model_format' = 'onnx' "
+        "AND jsonb_typeof($1->'runtime_io') = 'object' "
+        "AND NULLIF($1#>>'{runtime_io,input_ids}', '') IS NOT NULL "
+        "AND NULLIF($1#>>'{runtime_io,atom_ids}', '') IS NOT NULL "
+        "AND NULLIF($1#>>'{runtime_io,atom_weights}', '') IS NOT NULL "
         "AND jsonb_typeof($1->'artifacts') = 'object' "
         "AND jsonb_typeof($1#>'{artifacts,encoder}') = 'object' "
         "AND jsonb_typeof($1#>'{artifacts,tokenizer}') = 'object' "
@@ -4538,7 +4542,8 @@ a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
                     "index_compatibility.atom_space/scoring. A170 manifests "
                     "must use runtime=onnxruntime, "
                     "runtime_abi=ii42_onnx_text_atoms_v1, "
-                    "model_format=onnx, and provide encoder, tokenizer, "
+                    "model_format=onnx, provide runtime_io.input_ids/"
+                    "atom_ids/atom_weights, and provide encoder, tokenizer, "
                     "and scoring_profile artifacts. Registered model_id "
                     "must match manifest model_id.")
             )
