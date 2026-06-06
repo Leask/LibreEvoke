@@ -79,6 +79,9 @@ Implemented and verified:
 - A180 scoring artifact reader and `bm25sae_v1` artifact compatibility checks;
 - A190 generation build job table and status/update helpers for resumable
   builder control-plane tracking;
+- `ii42_model_encode_text(...)` as the shared text-to-atoms runtime boundary;
+- row-by-row `ii42_model_generation_build_from_text_table(...)` worker for
+  model-runtime-backed generation builds;
 - bounded `ii42.onnxruntime_session_cache_size` policy with backend-local LRU
   retention for ONNX Runtime sessions;
 - manifest-driven ONNX Runtime input/output tensor names through
@@ -93,10 +96,8 @@ Not implemented yet:
 
 - production tokenizer/normalizer semantics beyond the limited
   `ii42_token_hash_v1` engineering contract;
-- multi-session ONNX cache sizing and memory accounting for final model
-  artifacts;
-- document-side encoder execution during generation build;
-- streaming/resumable generation worker for large corpora;
+- ONNX cache memory accounting and final sizing for promoted model artifacts;
+- batched/resumable generation worker for large corpora;
 - mutable model-backed maintenance;
 - public string-first query API freeze;
 - official model promotion and product benchmark gate.
