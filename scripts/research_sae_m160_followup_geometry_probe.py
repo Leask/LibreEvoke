@@ -245,6 +245,7 @@ def deep_coverage_probe(
     bm25_sae_hit_sae_miss100 = 0
     bm25_sae_hit_sae_recovered1000 = 0
     sae_hit_dense_miss100 = 0
+    per_query: list[dict[str, Any]] = []
     for query_id in query_ids:
         relevant = relevant_by_query[query_id]
         sae_ranked = sae_rankings.get(query_id, [])
@@ -274,9 +275,21 @@ def deep_coverage_probe(
             bm25_sae_hit_sae_recovered1000 += int(sae_hit1000)
         if sae_hit100 and not dense_hit:
             sae_hit_dense_miss100 += 1
+        row: dict[str, Any] = {
+            'bm25_sae_hit@100': bm25_sae_hit,
+            'dense_hit@100': dense_hit,
+            'first_hit_rank': rank,
+            'query_id': query_id,
+        }
+        for k in report_ks:
+            recall = recall_for_ranked(sae_ranked, relevant, k=k)
+            row[f'sae_query_hit@{k}'] = recall > 0.0
+            row[f'sae_recall@{k}'] = recall
+        per_query.append(row)
     total = max(1, len(query_ids))
     return {
         'first_hit_buckets': dict(sorted(bucket_counts.items())),
+        'per_query': per_query,
         'rates': {
             'bm25_sae_hit_sae_miss100': bm25_sae_hit_sae_miss100 / total,
             'bm25_sae_hit_sae_recovered1000': (
