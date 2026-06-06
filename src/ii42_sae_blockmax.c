@@ -4361,6 +4361,95 @@ a150_manifest_artifact_relpath(Datum manifest, const char *artifact_key)
     return relpath;
 }
 
+#ifdef II42_ENABLE_ONNXRUNTIME
+static char *
+a150_manifest_text_path(
+    Datum manifest,
+    const char *path0,
+    const char *path1,
+    const char *fallback)
+{
+    Oid argtypes[3] = {JSONBOID, TEXTOID, TEXTOID};
+    Datum values[3] = {
+        manifest,
+        CStringGetTextDatum(path0),
+        CStringGetTextDatum(path1)
+    };
+    char nulls[3] = {' ', ' ', ' '};
+    MemoryContext caller_context = CurrentMemoryContext;
+    int spi_result;
+    bool isnull = false;
+    Datum value_datum;
+    char *value;
+    const char *query =
+        "SELECT $1#>>ARRAY[$2, $3]";
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("could not connect to SPI")));
+    }
+    spi_result = SPI_execute_with_args(
+        query,
+        3,
+        argtypes,
+        values,
+        nulls,
+        true,
+        1);
+    if (spi_result < 0 || SPI_processed != 1)
+    {
+        SPI_finish();
+        ereport(ERROR, (errmsg("could not inspect A170 model manifest")));
+    }
+
+    value_datum = SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        1,
+        &isnull);
+    if (isnull)
+    {
+        SPI_finish();
+        if (fallback != NULL)
+        {
+            return MemoryContextStrdup(caller_context, fallback);
+        }
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid A170 model manifest"),
+                errdetail("manifest path \"%s.%s\" is required.", path0, path1)
+            )
+        );
+    }
+
+    value = TextDatumGetCString(value_datum);
+    if (value[0] == '\0')
+    {
+        SPI_finish();
+        if (fallback != NULL)
+        {
+            return MemoryContextStrdup(caller_context, fallback);
+        }
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid A170 model manifest"),
+                errdetail(
+                    "manifest path \"%s.%s\" must not be empty.",
+                    path0,
+                    path1)
+            )
+        );
+    }
+
+    value = MemoryContextStrdup(caller_context, value);
+    SPI_finish();
+    return value;
+}
+#endif
+
 static void
 a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
 {
@@ -5858,8 +5947,11 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     OrtValue *outputs[2] = {NULL, NULL};
     int64 input_data[1];
     int64 input_shape[2] = {1, 1};
-    const char *input_names[1] = {"input_ids"};
-    const char *output_names[2] = {"atom_ids", "atom_weights"};
+    char *input_name;
+    char *atom_ids_name;
+    char *atom_weights_name;
+    const char *input_names[1];
+    const char *output_names[2];
     OrtTensorTypeAndShapeInfo *atom_shape = NULL;
     OrtTensorTypeAndShapeInfo *weight_shape = NULL;
     size_t atom_count = 0;
@@ -5890,6 +5982,24 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     a150_validate_manifest(manifest, NULL, model_path);
     encoder_relpath = a150_manifest_artifact_relpath(manifest, "encoder");
     encoder_path = a150_artifact_path(model_path, "encoder", encoder_relpath);
+    input_name = a150_manifest_text_path(
+        manifest,
+        "runtime_io",
+        "input_ids",
+        "input_ids");
+    atom_ids_name = a150_manifest_text_path(
+        manifest,
+        "runtime_io",
+        "atom_ids",
+        "atom_ids");
+    atom_weights_name = a150_manifest_text_path(
+        manifest,
+        "runtime_io",
+        "atom_weights",
+        "atom_weights");
+    input_names[0] = input_name;
+    output_names[0] = atom_ids_name;
+    output_names[1] = atom_weights_name;
 
     ort = ii42_ort_api();
     session = ii42_ort_cache_session(
@@ -6013,9 +6123,18 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
         }
         appendStringInfo(&json, "%.9g", (double) weight_data[i]);
     }
+    appendStringInfoString(
+        &json,
+        "],\"runtime\":\"onnxruntime\",\"runtime_io\":{");
+    appendStringInfoString(&json, "\"input_ids\":");
+    ii42_append_json_string(&json, input_name);
+    appendStringInfoString(&json, ",\"atom_ids\":");
+    ii42_append_json_string(&json, atom_ids_name);
+    appendStringInfoString(&json, ",\"atom_weights\":");
+    ii42_append_json_string(&json, atom_weights_name);
     appendStringInfo(
         &json,
-        "],\"runtime\":\"onnxruntime\",\"atom_count\":%zu,"
+        "},\"atom_count\":%zu,"
         "\"latency_ms\":%.3f,\"session_cache_hit\":%s,"
         "\"session_load_ms\":%.3f}",
         atom_count,

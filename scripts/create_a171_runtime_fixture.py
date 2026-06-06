@@ -19,6 +19,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--scoring-profile', default='bm25sae_v1')
     parser.add_argument('--onnx-file', type=Path)
     parser.add_argument('--tiny-onnx', action='store_true')
+    parser.add_argument('--runtime-input-name', default='input_ids')
+    parser.add_argument('--runtime-atom-ids-name', default='atom_ids')
+    parser.add_argument('--runtime-atom-weights-name', default='atom_weights')
     parser.add_argument('--overwrite', action='store_true')
     return parser.parse_args()
 
@@ -51,7 +54,17 @@ def prepare_output(path: Path, overwrite: bool) -> None:
     path.mkdir(parents=True)
 
 
-def write_tiny_onnx(path: Path) -> None:
+def validate_runtime_name(value: str, flag: str) -> None:
+    if value == '':
+        raise ValueError(f'{flag} must not be empty')
+
+
+def write_tiny_onnx(
+    path: Path,
+    input_name: str,
+    atom_ids_name: str,
+    atom_weights_name: str,
+) -> None:
     try:
         import onnx
         from onnx import TensorProto, helper
@@ -61,17 +74,17 @@ def write_tiny_onnx(path: Path) -> None:
         ) from exc
 
     input_ids = helper.make_tensor_value_info(
-        'input_ids',
+        input_name,
         TensorProto.INT64,
         [1, 1],
     )
     atom_ids = helper.make_tensor_value_info(
-        'atom_ids',
+        atom_ids_name,
         TensorProto.INT64,
         [3],
     )
     atom_weights = helper.make_tensor_value_info(
-        'atom_weights',
+        atom_weights_name,
         TensorProto.FLOAT,
         [3],
     )
@@ -92,13 +105,13 @@ def write_tiny_onnx(path: Path) -> None:
             helper.make_node(
                 'Constant',
                 inputs=[],
-                outputs=['atom_ids'],
+                outputs=[atom_ids_name],
                 value=atom_tensor,
             ),
             helper.make_node(
                 'Constant',
                 inputs=[],
-                outputs=['atom_weights'],
+                outputs=[atom_weights_name],
                 value=weight_tensor,
             ),
         ],
@@ -117,6 +130,15 @@ def write_tiny_onnx(path: Path) -> None:
 
 def main() -> None:
     args = parse_args()
+    validate_runtime_name(args.runtime_input_name, '--runtime-input-name')
+    validate_runtime_name(
+        args.runtime_atom_ids_name,
+        '--runtime-atom-ids-name',
+    )
+    validate_runtime_name(
+        args.runtime_atom_weights_name,
+        '--runtime-atom-weights-name',
+    )
     prepare_output(args.output, args.overwrite)
 
     encoder_dir = args.output / 'encoder'
@@ -138,7 +160,12 @@ def main() -> None:
     if args.onnx_file is not None:
         shutil.copyfile(args.onnx_file, onnx_path)
     elif args.tiny_onnx:
-        write_tiny_onnx(onnx_path)
+        write_tiny_onnx(
+            onnx_path,
+            args.runtime_input_name,
+            args.runtime_atom_ids_name,
+            args.runtime_atom_weights_name,
+        )
     else:
         onnx_path.write_bytes(
             b'ii42 A171 placeholder; replace with a real ONNX model\n',
@@ -189,9 +216,9 @@ def main() -> None:
         'runtime_abi': 'ii42_onnx_text_atoms_v1',
         'model_format': 'onnx',
         'runtime_io': {
-            'input_ids': 'input_ids',
-            'atom_ids': 'atom_ids',
-            'atom_weights': 'atom_weights',
+            'input_ids': args.runtime_input_name,
+            'atom_ids': args.runtime_atom_ids_name,
+            'atom_weights': args.runtime_atom_weights_name,
         },
         'latent_dims': 128,
         'query_active_default': 16,

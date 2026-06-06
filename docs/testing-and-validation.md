@@ -128,9 +128,10 @@ python3 scripts/test_a172_onnxruntime_smoke.py \
 This script generates a tiny constant-output ONNX text-to-atoms fixture, runs
 `ii42_model_query_text(...)`, and verifies that PostgreSQL receives ONNX atom
 outputs and routes them into the existing evidence-atom scorer. It also checks
-that the current backend ONNX session cache records an initial miss/load and a
-subsequent cache hit. Default builds without `II42_ENABLE_ONNXRUNTIME=1` skip
-this optional smoke.
+that runtime tensor names come from `manifest.runtime_io`, and that the current
+backend ONNX session cache records an initial miss/load and a subsequent cache
+hit. Default builds without `II42_ENABLE_ONNXRUNTIME=1` skip this optional
+smoke.
 
 Shared generation diagnostics are covered by the main integration regression.
 The regression checks that small indexes stay off the shared-cache descriptor

@@ -65,6 +65,11 @@ A170 should extend the A150 manifest with runtime and compatibility metadata:
   "runtime": "onnxruntime",
   "runtime_abi": "ii42_onnx_text_atoms_v1",
   "model_format": "onnx",
+  "runtime_io": {
+    "input_ids": "input_ids",
+    "atom_ids": "atom_ids",
+    "atom_weights": "atom_weights"
+  },
   "latent_dims": 16384,
   "query_active_default": 96,
   "doc_active_default": 128,
@@ -129,6 +134,8 @@ Current implementation status:
 - `ii42_model_query_text(...)` is present as the string-first entrypoint.
   Current builds support deterministic `runtime = "mock"` fixtures for parity
   tests and return a clear runtime-enabled-build error for ONNX execution.
+- Runtime-enabled A172 builds read ONNX input/output tensor names from
+  `manifest.runtime_io`, with fixture-compatible defaults as fallback names.
 
 ## SQL Shape
 
@@ -212,8 +219,8 @@ make II42_ENABLE_ONNXRUNTIME=1
 This enables C API headers and link flags through `pkg-config libonnxruntime`.
 With a `--tiny-onnx` fixture, `ii42_model_query_text(...)` can execute ONNX and
 route returned atoms into the scorer. Production text queries still need real
-tokenizer execution, model output decoding, production cache sizing policy, and
-a promoted model artifact before this path is release-ready.
+tokenizer execution, production output decoding semantics, production cache
+sizing policy, and a promoted model artifact before this path is release-ready.
 
 Runtime-enabled builds expose the current backend session cache through:
 

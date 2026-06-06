@@ -107,6 +107,12 @@ def create_tiny_fixture(root: Path) -> Path:
             '--atom-space',
             'a172_tiny_atoms',
             '--tiny-onnx',
+            '--runtime-input-name',
+            'tokens',
+            '--runtime-atom-ids-name',
+            'sparse_ids',
+            '--runtime-atom-weights-name',
+            'sparse_values',
             '--overwrite',
         ],
         check=True,
@@ -178,6 +184,7 @@ def smoke_sql(model_path: Path) -> str:
         runtime_status jsonb;
         deployment_status jsonb;
         cache_status jsonb;
+        direct_runtime_result jsonb;
         actual int[];
         expected int[] := ARRAY[1, 0, 2]::int[];
     BEGIN
@@ -207,6 +214,22 @@ def smoke_sql(model_path: Path) -> str:
         )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'text query should be deployment-ready: %',
                 deployment_status;
+        END IF;
+
+        PERFORM ii42_onnxruntime_cache_clear();
+
+        SELECT ii42_onnxruntime_query_atoms(
+            '{escaped_path}',
+            'direct runtime io smoke'
+        )
+        INTO direct_runtime_result;
+
+        IF direct_runtime_result#>>'{{runtime_io,input_ids}}' <> 'tokens'
+            OR direct_runtime_result#>>'{{runtime_io,atom_ids}}' <> 'sparse_ids'
+            OR direct_runtime_result#>>'{{runtime_io,atom_weights}}' <>
+                'sparse_values' THEN
+            RAISE EXCEPTION 'ONNX runtime_io mismatch: %',
+                direct_runtime_result;
         END IF;
 
         PERFORM ii42_onnxruntime_cache_clear();

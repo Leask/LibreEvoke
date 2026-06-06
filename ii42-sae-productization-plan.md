@@ -36,8 +36,9 @@ Current default interpretation:
 - `A150/A160/A170` is the current API-facing engineering layer. It supports
   model checkout metadata, model-backed index reloptions, read-only generation
   publishing from bytea/files/precomputed atom tables, deterministic query
-  parity, runtime manifest validation, and ONNX Runtime C API discovery. It
-  does not yet execute real text-to-atoms ONNX inference inside PostgreSQL.
+  parity, runtime manifest validation, ONNX Runtime C API discovery, and tiny
+  fixture ONNX execution. It does not yet execute a real promoted
+  text-to-atoms model inside PostgreSQL.
 - Native read-only SAE/evidence-atom SQL functions exist as research/runtime
   harnesses. The model-backed product helpers can now route through them when
   query atoms are supplied directly or by deterministic mock runtime fixtures.
@@ -78,6 +79,8 @@ Implemented and verified:
   builder control-plane tracking;
 - configurable `ii42.onnxruntime_session_cache_size` policy for retaining zero
   or one backend-local ONNX Runtime session;
+- manifest-driven ONNX Runtime input/output tensor names through
+  `runtime_io`;
 - top-level model deployment readiness summary for atom/text query paths;
 - precomputed atom-table generation build planning diagnostics;
 - deterministic mock `ii42_model_query_text(...)` path;
@@ -554,14 +557,10 @@ Next engineering work:
 1. Keep M160A/M160B training and official gate work separate from product code.
 2. Complete the deployable model checkout format for ONNX inference:
    - tokenizer/normalizer files;
-   - ONNX input/output tensor names;
+   - final tokenizer/runtime tensor semantics;
    - output atom id/weight encoding;
    - runtime ABI version.
-3. Wire ONNX Runtime execution behind `ii42_model_query_text(...)`:
-   - decide whether ONNX Runtime is a release dependency or an optional
-     development/runtime-enabled build;
-   - create a tiny executable text-to-atoms ONNX fixture;
-   - create/load session;
+3. Replace the A172 fixture execution path with promoted-model semantics:
    - tokenize query text;
    - run model;
    - convert output to query atoms/weights;
