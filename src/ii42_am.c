@@ -1140,6 +1140,7 @@ static int ii42_workspace_cache_bytes =
     II42_AM_DEFAULT_WORKSPACE_CACHE_BYTES;
 static int ii42_workspace_idle_timeout_ms =
     II42_AM_DEFAULT_WORKSPACE_IDLE_TIMEOUT_MS;
+extern int ii42_onnxruntime_session_cache_size;
 static shmem_request_hook_type ii42_prev_shmem_request_hook = NULL;
 static shmem_startup_hook_type ii42_prev_shmem_startup_hook = NULL;
 static ii42_am_shared_preload_control *ii42_shared_preload = NULL;
@@ -6976,6 +6977,22 @@ ii42_am_init_gucs(void)
             II42_AM_MAX_WORKSPACE_IDLE_TIMEOUT_MS,
             PGC_USERSET,
             GUC_UNIT_MS,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomIntVariable(
+            "ii42.onnxruntime_session_cache_size",
+            "Sets the retained per-backend ONNX Runtime session cache size.",
+            "The first product runtime supports 0 or 1 retained session per "
+            "backend. Set to 0 to release ONNX sessions after every query; "
+            "set to 1 to retain the last loaded model session.",
+            &ii42_onnxruntime_session_cache_size,
+            1,
+            0,
+            1,
+            PGC_USERSET,
+            0,
             NULL,
             NULL,
             NULL

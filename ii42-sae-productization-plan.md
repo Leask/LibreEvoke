@@ -76,6 +76,8 @@ Implemented and verified:
 - A180 scoring artifact reader and `bm25sae_v1` artifact compatibility checks;
 - A190 generation build job table and status/update helpers for resumable
   builder control-plane tracking;
+- configurable `ii42.onnxruntime_session_cache_size` policy for retaining zero
+  or one backend-local ONNX Runtime session;
 - top-level model deployment readiness summary for atom/text query paths;
 - precomputed atom-table generation build planning diagnostics;
 - deterministic mock `ii42_model_query_text(...)` path;
@@ -85,7 +87,8 @@ Implemented and verified:
 Not implemented yet:
 
 - production tokenizer/normalizer/model execution for `runtime = "onnxruntime"`;
-- production ONNX session cache sizing/eviction policy;
+- multi-session ONNX cache sizing and memory accounting for final model
+  artifacts;
 - document-side encoder execution during generation build;
 - streaming/resumable generation worker for large corpora;
 - mutable model-backed maintenance;
@@ -542,6 +545,9 @@ Current completed slice:
 20. Runtime-enabled builds expose `ii42_onnxruntime_cache_state()` and
    `ii42_onnxruntime_cache_clear()`. The A172 smoke verifies first-query
    miss/load and second-query hit behavior for the tiny ONNX fixture.
+21. `ii42.onnxruntime_session_cache_size` supports the initial production cache
+   policy: `0` disables retained sessions for cold-load/debug tests, while `1`
+   retains the last backend-local ONNX session.
 
 Next engineering work:
 
@@ -561,10 +567,9 @@ Next engineering work:
    - convert output to query atoms/weights;
    - route through `ii42_model_query_atoms(...)`;
    - expose latency, atom count, and fanout diagnostics.
-4. Promote the current one-entry backend-local ONNX session cache into a
-   production cache policy once the real model size and query concurrency are
-   known:
-   - configured max loaded sessions;
+4. Promote the current zero/one backend-local ONNX session cache into a
+   multi-session production cache only after the real model size and query
+   concurrency are known:
    - memory accounting;
    - eviction behavior;
    - load failure counters.

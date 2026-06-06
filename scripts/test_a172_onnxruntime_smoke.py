@@ -258,6 +258,37 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'ONNX cache should record a hit: %',
                 cache_status;
         END IF;
+
+        PERFORM set_config('ii42.onnxruntime_session_cache_size', '0', true);
+        PERFORM ii42_onnxruntime_cache_clear();
+
+        SELECT array_agg(doc_ord ORDER BY rank)
+        INTO actual
+        FROM ii42_model_query_text(
+            'docs_body_idx'::regclass,
+            'disabled cache still executes tiny onnx',
+            3
+        );
+
+        IF actual IS DISTINCT FROM expected THEN
+            RAISE EXCEPTION 'A172 no-cache ONNX query mismatch: expected % actual %',
+                expected, actual;
+        END IF;
+
+        SELECT ii42_onnxruntime_cache_state()
+        INTO cache_status;
+
+        IF (
+            cache_status->>'has_session'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION 'ONNX session should not be retained: %',
+                cache_status;
+        END IF;
+
+        IF (cache_status->>'configured_max_sessions')::int <> 0 THEN
+            RAISE EXCEPTION 'ONNX cache GUC was not reflected: %',
+                cache_status;
+        END IF;
     END;
     $$;
     '''

@@ -55,6 +55,10 @@
 #define SAE_GENERATION_CACHE_STATE_COLS 7
 #define SAE_PLAN_REF_NONE UINT32_MAX
 #define A150_MAX_MANIFEST_BYTES (16 * 1024 * 1024)
+
+extern int ii42_onnxruntime_session_cache_size;
+int ii42_onnxruntime_session_cache_size = 1;
+
 /*
  * The workspace path removes full-size per-query zeroing, but epoch marks add
  * branches to the hot candidate loop. Keep small research payloads on the
@@ -5723,6 +5727,8 @@ ii42_ort_cache_session(
     const OrtApi *ort,
     const char *model_path,
     const char *encoder_path,
+    OrtEnv **transient_env,
+    OrtSessionOptions **transient_session_options,
     bool *cache_hit,
     double *load_ms)
 {
@@ -5731,6 +5737,45 @@ ii42_ort_cache_session(
     OrtSession *session = NULL;
     MemoryContext old_context;
     double started_ms;
+
+    *transient_env = NULL;
+    *transient_session_options = NULL;
+
+    if (ii42_onnxruntime_session_cache_size <= 0)
+    {
+        if (ii42_ort_session_cache.session != NULL)
+        {
+            ii42_ort_session_cache.evictions++;
+            ii42_ort_cache_release(ort);
+        }
+
+        ii42_ort_session_cache.misses++;
+        started_ms = ii42_monotonic_ms();
+        ii42_ort_check(
+            ort,
+            ort->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "ii42", &env),
+            "CreateEnv");
+        ii42_ort_check(
+            ort,
+            ort->CreateSessionOptions(&session_options),
+            "CreateSessionOptions");
+        ii42_ort_check(
+            ort,
+            ort->CreateSession(env, encoder_path, session_options, &session),
+            "CreateSession");
+
+        ii42_ort_session_cache.loads++;
+        ii42_ort_session_cache.last_load_ms =
+            ii42_monotonic_ms() - started_ms;
+        ii42_ort_session_cache.loaded_at = GetCurrentTimestamp();
+        ii42_ort_session_cache.last_used_at =
+            ii42_ort_session_cache.loaded_at;
+        *transient_env = env;
+        *transient_session_options = session_options;
+        *cache_hit = false;
+        *load_ms = ii42_ort_session_cache.last_load_ms;
+        return session;
+    }
 
     if (ii42_ort_session_cache.session != NULL
         && strcmp(ii42_ort_session_cache.model_path, model_path) == 0
@@ -5805,6 +5850,8 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     char *encoder_relpath;
     char *encoder_path;
     const OrtApi *ort;
+    OrtEnv *transient_env = NULL;
+    OrtSessionOptions *transient_session_options = NULL;
     OrtSession *session = NULL;
     OrtMemoryInfo *memory_info = NULL;
     OrtValue *input_tensor = NULL;
@@ -5849,6 +5896,8 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
         ort,
         model_path,
         encoder_path,
+        &transient_env,
+        &transient_session_options,
         &cache_hit,
         &load_ms);
 
@@ -5980,6 +6029,12 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     ort->ReleaseValue(outputs[1]);
     ort->ReleaseValue(input_tensor);
     ort->ReleaseMemoryInfo(memory_info);
+    if (transient_env != NULL)
+    {
+        ort->ReleaseSession(session);
+        ort->ReleaseSessionOptions(transient_session_options);
+        ort->ReleaseEnv(transient_env);
+    }
 
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data)));
 #endif
@@ -6005,9 +6060,10 @@ Datum
 ii42_onnxruntime_cache_state(PG_FUNCTION_ARGS)
 {
 #ifndef II42_ENABLE_ONNXRUNTIME
-    PG_RETURN_DATUM(DirectFunctionCall1(
-        jsonb_in,
-        CStringGetDatum("{\"enabled\":false,\"has_session\":false}")));
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(psprintf(
+        "{\"enabled\":false,\"has_session\":false,"
+        "\"configured_max_sessions\":%d}",
+        ii42_onnxruntime_session_cache_size))));
 #else
     StringInfoData json;
 
@@ -6015,12 +6071,14 @@ ii42_onnxruntime_cache_state(PG_FUNCTION_ARGS)
     appendStringInfo(
         &json,
         "{\"enabled\":true,\"has_session\":%s,"
+        "\"configured_max_sessions\":%d,"
         "\"hits\":%llu,\"misses\":%llu,\"loads\":%llu,"
         "\"evictions\":%llu,\"errors\":%llu,"
         "\"last_load_ms\":%.3f,\"last_run_ms\":%.3f,"
         "\"last_atom_count\":%zu,\"loaded_at\":%lld,"
         "\"last_used_at\":%lld",
         ii42_ort_session_cache.session != NULL ? "true" : "false",
+        ii42_onnxruntime_session_cache_size,
         (unsigned long long) ii42_ort_session_cache.hits,
         (unsigned long long) ii42_ort_session_cache.misses,
         (unsigned long long) ii42_ort_session_cache.loads,

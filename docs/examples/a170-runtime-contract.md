@@ -226,3 +226,13 @@ The cache is backend-local and currently stores one loaded ONNX session. It is
 intended to prove the query path does not rebuild the model session on every
 call; cross-backend/shared model cache policy is still a later production
 decision.
+
+The retention policy is controlled per backend:
+
+```sql
+SET ii42.onnxruntime_session_cache_size = 0; -- cold-load/debug mode
+SET ii42.onnxruntime_session_cache_size = 1; -- default single-session cache
+```
+
+The first product skeleton deliberately supports only `0` or `1` until the
+promoted model artifact gives concrete memory and concurrency requirements.

@@ -650,6 +650,13 @@ def smoke_sql(model_path: Path) -> str:
                 loader_status;
         END IF;
 
+        IF NULLIF(
+            current_setting('ii42.onnxruntime_session_cache_size'),
+            ''
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ONNX Runtime cache GUC is missing';
+        END IF;
+
         IF runtime_contract->>'api_version' <> 'A171' THEN
             RAISE EXCEPTION 'unexpected runtime contract: %',
                 runtime_contract;
