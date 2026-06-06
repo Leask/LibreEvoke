@@ -95,7 +95,8 @@ creation, manifest validation, model reloption round-trip, generation publish
 and delete, runtime status, deterministic mock text queries, and clear ONNX
 runtime preflight errors. It also checks the A171 runtime contract and
 `bm25sae_v1` scoring contract helper, including scoring-profile artifact
-compatibility and top-level deployment readiness status.
+compatibility, ONNX Runtime build/probe diagnostics, and top-level deployment
+readiness status.
 
 Focused model-backed parity suite:
 

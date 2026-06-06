@@ -1861,6 +1861,14 @@ LANGUAGE C VOLATILE PARALLEL UNSAFE;
 COMMENT ON FUNCTION ii42_onnxruntime_probe() IS
 'Probe whether this backend can dynamically load the ONNX Runtime C API.';
 
+CREATE FUNCTION ii42_onnxruntime_build_info()
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_onnxruntime_build_info'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_onnxruntime_build_info() IS
+'Report whether ii42 was compiled with ONNX Runtime C API build support.';
+
 CREATE FUNCTION ii42_runtime_loader_status()
 RETURNS jsonb
 LANGUAGE SQL VOLATILE PARALLEL UNSAFE
@@ -1868,33 +1876,44 @@ SET search_path FROM CURRENT
 AS $$
     WITH probe AS (
         SELECT ii42_onnxruntime_probe() AS result
+    ),
+    build AS (
+        SELECT ii42_onnxruntime_build_info() AS result
     )
     SELECT jsonb_build_object(
-        'onnxruntime_probe', result,
-        'onnxruntime_available', result LIKE 'available:%',
+        'onnxruntime_probe', probe.result,
+        'onnxruntime_available', probe.result LIKE 'available:%',
+        'onnxruntime_build', build.result,
+        'onnxruntime_build_enabled', build.result LIKE 'enabled:%',
+        'onnxruntime_api_version',
+            CASE
+                WHEN build.result LIKE 'enabled:%'
+                    THEN substring(build.result FROM 'api=([0-9]+)')
+                ELSE NULL
+            END,
         'onnxruntime_library',
             CASE
-                WHEN result LIKE 'available:%:version=%'
-                    THEN substring(result FROM '^available:(.*):version=')
+                WHEN probe.result LIKE 'available:%:version=%'
+                    THEN substring(probe.result FROM '^available:(.*):version=')
                 ELSE NULL
             END,
         'onnxruntime_version',
             CASE
-                WHEN result LIKE 'available:%:version=%'
-                    THEN substring(result FROM ':version=(.*)$')
+                WHEN probe.result LIKE 'available:%:version=%'
+                    THEN substring(probe.result FROM ':version=(.*)$')
                 ELSE NULL
             END,
         'onnxruntime_error',
             CASE
-                WHEN result LIKE 'missing:%'
-                    THEN substring(result FROM '^missing:(.*)$')
+                WHEN probe.result LIKE 'missing:%'
+                    THEN substring(probe.result FROM '^missing:(.*)$')
                 ELSE NULL
             END,
         'runtime_execution_linked', false,
         'runtime_execution_error',
             'ONNX Runtime query execution is not linked in this ii42 build'
     )
-    FROM probe
+    FROM probe, build
 $$;
 
 COMMENT ON FUNCTION ii42_runtime_loader_status() IS

@@ -24,6 +24,10 @@
 #include "utils/lsyscache.h"
 #include "utils/tuplestore.h"
 
+#ifdef II42_ENABLE_ONNXRUNTIME
+#include <onnxruntime_c_api.h>
+#endif
+
 #define SBMX_MAGIC "SBMXP001"
 #define SBMX_MAGIC_LEN 8
 #define SBMX_GENERATION_MAGIC "SBMXG001"
@@ -5548,6 +5552,19 @@ ii42_onnxruntime_probe(PG_FUNCTION_ARGS)
     PG_RETURN_TEXT_P(cstring_to_text(psprintf(
         "missing:%s",
         last_error == NULL ? "no candidate library loaded" : last_error)));
+}
+
+PG_FUNCTION_INFO_V1(ii42_onnxruntime_build_info);
+Datum
+ii42_onnxruntime_build_info(PG_FUNCTION_ARGS)
+{
+#ifdef II42_ENABLE_ONNXRUNTIME
+    PG_RETURN_TEXT_P(cstring_to_text(psprintf(
+        "enabled:api=%d",
+        ORT_API_VERSION)));
+#else
+    PG_RETURN_TEXT_P(cstring_to_text("disabled"));
+#endif
 }
 
 PG_FUNCTION_INFO_V1(ii42_a150_model_manifest);

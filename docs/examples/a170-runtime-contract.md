@@ -124,7 +124,8 @@ Current implementation status:
   load the ONNX Runtime C API and read the runtime version without making the
   extension depend on that library at load time. The status includes the raw
   probe string, structured library/version/error fields, and an explicit
-  `runtime_execution_linked` flag.
+  `runtime_execution_linked` flag. It also reports whether the extension was
+  compiled with `II42_ENABLE_ONNXRUNTIME=1`.
 - `ii42_model_query_text(...)` is present as the string-first entrypoint.
   Current builds support deterministic `runtime = "mock"` fixtures for parity
   tests and return a clear runtime-enabled-build error for ONNX execution.
@@ -195,3 +196,19 @@ For a concrete checkout fixture that follows this layout, see
 
 The scoring profile artifact contract is documented in
 [`a180-scoring-profile-reference.md`](a180-scoring-profile-reference.md).
+
+## Optional ONNX Runtime Build
+
+Default builds do not link ONNX Runtime. For the A172 dependency spike, install
+ONNX Runtime development files and build with:
+
+```bash
+brew install onnxruntime
+make II42_ENABLE_ONNXRUNTIME=1
+```
+
+This enables C API headers and link flags through `pkg-config libonnxruntime`.
+It does not by itself make `ii42_model_query_text(...)` execute ONNX models.
+The SQL path must still add session creation, tokenizer execution, output atom
+decoding, and runtime cache diagnostics before ONNX text queries are considered
+ready.

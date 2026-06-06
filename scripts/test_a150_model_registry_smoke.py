@@ -463,6 +463,7 @@ def smoke_sql(model_path: Path) -> str:
     DO $$
     DECLARE
         opts jsonb;
+        loader_status jsonb;
         runtime_contract jsonb;
         scoring_contract jsonb;
         scoring_status jsonb;
@@ -515,6 +516,10 @@ def smoke_sql(model_path: Path) -> str:
 
         IF to_regprocedure('ii42_runtime_loader_status()') IS NULL THEN
             RAISE EXCEPTION 'ii42_runtime_loader_status is missing';
+        END IF;
+
+        IF to_regprocedure('ii42_onnxruntime_build_info()') IS NULL THEN
+            RAISE EXCEPTION 'ii42_onnxruntime_build_info is missing';
         END IF;
 
         IF to_regprocedure('ii42_runtime_contract()') IS NULL THEN
@@ -570,6 +575,14 @@ def smoke_sql(model_path: Path) -> str:
 
         SELECT ii42_runtime_contract()
         INTO runtime_contract;
+
+        SELECT ii42_runtime_loader_status()
+        INTO loader_status;
+
+        IF NULLIF(loader_status->>'onnxruntime_build', '') IS NULL THEN
+            RAISE EXCEPTION 'ONNX Runtime build status is missing: %',
+                loader_status;
+        END IF;
 
         IF runtime_contract->>'api_version' <> 'A171' THEN
             RAISE EXCEPTION 'unexpected runtime contract: %',
@@ -675,6 +688,14 @@ def a170_runtime_sql(model_path: Path) -> str:
             ''
         ) IS NULL THEN
             RAISE EXCEPTION 'A170 loader availability is missing: %',
+                status;
+        END IF;
+
+        IF NULLIF(
+            status#>>'{{loader_status,onnxruntime_build}}',
+            ''
+        ) IS NULL THEN
+            RAISE EXCEPTION 'A170 loader build status is missing: %',
                 status;
         END IF;
 

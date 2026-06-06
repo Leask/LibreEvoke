@@ -89,4 +89,14 @@ REGRESS = ii42_integration
 PG_CPPFLAGS = -I$(CURDIR)/src $(ICU_CPPFLAGS)
 SHLIB_LINK += $(ICU_LIBS) $(DL_LIBS)
 
+ifeq ($(II42_ENABLE_ONNXRUNTIME),1)
+ONNXRUNTIME_CPPFLAGS := $(shell pkg-config --cflags libonnxruntime 2>/dev/null)
+ONNXRUNTIME_LIBS := $(shell pkg-config --libs libonnxruntime 2>/dev/null)
+ifeq ($(strip $(ONNXRUNTIME_CPPFLAGS)),)
+$(error II42_ENABLE_ONNXRUNTIME=1 requires pkg-config libonnxruntime)
+endif
+PG_CPPFLAGS += -DII42_ENABLE_ONNXRUNTIME=1 $(ONNXRUNTIME_CPPFLAGS)
+SHLIB_LINK += $(ONNXRUNTIME_LIBS)
+endif
+
 include $(PGXS)

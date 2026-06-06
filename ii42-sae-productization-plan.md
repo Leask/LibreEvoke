@@ -67,6 +67,8 @@ Implemented and verified:
 - generation metadata snapshots that record builder and atom-table status;
 - non-throwing model index/runtime status helpers;
 - ONNX Runtime C API loader/version discovery without hard-linking;
+- optional `II42_ENABLE_ONNXRUNTIME=1` build wiring through
+  `pkg-config libonnxruntime`;
 - A171 runtime ABI and `bm25sae_v1` scoring contract SQL helpers;
 - A180 scoring artifact reader and `bm25sae_v1` artifact compatibility checks;
 - top-level model deployment readiness summary for atom/text query paths;
@@ -519,6 +521,9 @@ Current completed slice:
    checkout fixture that follows the A171 runtime ABI layout.
 16. Product docs now include quickstart, runtime fixture, scoring profile,
    query API, and operations guide pages for the read-only model-backed path.
+17. `II42_ENABLE_ONNXRUNTIME=1` enables ONNX Runtime C API headers/link flags
+   through `pkg-config libonnxruntime`, and loader status reports whether the
+   build was compiled with that support.
 
 Next engineering work:
 
@@ -529,8 +534,8 @@ Next engineering work:
    - output atom id/weight encoding;
    - runtime ABI version.
 3. Wire ONNX Runtime execution behind `ii42_model_query_text(...)`:
-   - decide and document ONNX Runtime as a release/development dependency;
-   - add optional compile/link path for the ONNX Runtime C API;
+   - decide whether ONNX Runtime is a release dependency or an optional
+     development/runtime-enabled build;
    - create a tiny executable text-to-atoms ONNX fixture;
    - create/load session;
    - tokenize query text;
@@ -563,9 +568,9 @@ Next engineering work:
 
 Near-term recommended order:
 
-1. `A172` ONNX dependency and fixture spike: install/enable ONNX Runtime C API
-   headers, add optional runtime-enabled build flags, and run a tiny ONNX model
-   from PostgreSQL to return atoms before the final trained model exists.
+1. `A172` ONNX fixture and execution spike: create a tiny executable
+   text-to-atoms ONNX fixture, then run it from PostgreSQL to return atoms
+   before the final trained model exists.
 2. `A190a` generation build plan: design the streaming encoder-backed builder
    around the same runtime abstraction used by query execution.
 3. `A180b` scoring manifest: add learned normalization/scale fields once a

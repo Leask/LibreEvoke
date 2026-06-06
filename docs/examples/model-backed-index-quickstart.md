@@ -223,7 +223,8 @@ and atom-table diagnostics.
 Use `ii42_runtime_loader_status()` to confirm whether the PostgreSQL backend can
 see a usable ONNX Runtime C API and runtime version. The result includes the raw
 probe string, structured library/version/error fields, and
-`runtime_execution_linked`. Current builds still report
+`runtime_execution_linked`. It also reports whether the extension was compiled
+with `II42_ENABLE_ONNXRUNTIME=1`. Current builds still report
 `runtime_execution_linked = false` until the inference path is linked.
 
 ## 6. Query With Atoms
