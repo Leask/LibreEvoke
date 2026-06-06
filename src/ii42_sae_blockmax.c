@@ -6014,13 +6014,28 @@ ii42_ort_check(const OrtApi *ort, OrtStatus *status, const char *step)
     );
 }
 
-typedef struct Ii42OrtSessionCache
+#define II42_ORT_SESSION_CACHE_LIMIT 16
+
+typedef struct Ii42OrtSessionCacheEntry
 {
     char *model_path;
     char *encoder_path;
     OrtEnv *env;
     OrtSessionOptions *session_options;
     OrtSession *session;
+    double last_load_ms;
+    double last_run_ms;
+    size_t last_atom_count;
+    TimestampTz loaded_at;
+    TimestampTz last_used_at;
+    uint64 access_seq;
+} Ii42OrtSessionCacheEntry;
+
+typedef struct Ii42OrtSessionCache
+{
+    Ii42OrtSessionCacheEntry entries[II42_ORT_SESSION_CACHE_LIMIT];
+    int entry_count;
+    uint64 access_seq;
     uint64 hits;
     uint64 misses;
     uint64 loads;
@@ -6054,39 +6069,115 @@ ii42_ort_api(void)
 }
 
 static void
-ii42_ort_cache_release(const OrtApi *ort)
+ii42_ort_cache_release_entry(
+    const OrtApi *ort,
+    Ii42OrtSessionCacheEntry *entry)
 {
-    if (ii42_ort_session_cache.session != NULL)
+    if (entry->session != NULL)
     {
-        ort->ReleaseSession(ii42_ort_session_cache.session);
+        ort->ReleaseSession(entry->session);
     }
-    if (ii42_ort_session_cache.session_options != NULL)
+    if (entry->session_options != NULL)
     {
-        ort->ReleaseSessionOptions(ii42_ort_session_cache.session_options);
+        ort->ReleaseSessionOptions(entry->session_options);
     }
-    if (ii42_ort_session_cache.env != NULL)
+    if (entry->env != NULL)
     {
-        ort->ReleaseEnv(ii42_ort_session_cache.env);
+        ort->ReleaseEnv(entry->env);
     }
 
-    ii42_ort_session_cache.session = NULL;
-    ii42_ort_session_cache.session_options = NULL;
-    ii42_ort_session_cache.env = NULL;
-    if (ii42_ort_session_cache.model_path != NULL)
+    entry->session = NULL;
+    entry->session_options = NULL;
+    entry->env = NULL;
+    if (entry->model_path != NULL)
     {
-        pfree(ii42_ort_session_cache.model_path);
+        pfree(entry->model_path);
     }
-    if (ii42_ort_session_cache.encoder_path != NULL)
+    if (entry->encoder_path != NULL)
     {
-        pfree(ii42_ort_session_cache.encoder_path);
+        pfree(entry->encoder_path);
     }
-    ii42_ort_session_cache.model_path = NULL;
-    ii42_ort_session_cache.encoder_path = NULL;
+    memset(entry, 0, sizeof(Ii42OrtSessionCacheEntry));
+}
+
+static void
+ii42_ort_cache_remove_entry(const OrtApi *ort, int entry_index)
+{
+    Assert(entry_index >= 0);
+    Assert(entry_index < ii42_ort_session_cache.entry_count);
+
+    ii42_ort_cache_release_entry(
+        ort,
+        &ii42_ort_session_cache.entries[entry_index]);
+    if (entry_index + 1 < ii42_ort_session_cache.entry_count)
+    {
+        memmove(
+            &ii42_ort_session_cache.entries[entry_index],
+            &ii42_ort_session_cache.entries[entry_index + 1],
+            sizeof(Ii42OrtSessionCacheEntry)
+                * (size_t) (
+                    ii42_ort_session_cache.entry_count - entry_index - 1));
+    }
+    ii42_ort_session_cache.entry_count--;
+    memset(
+        &ii42_ort_session_cache.entries[ii42_ort_session_cache.entry_count],
+        0,
+        sizeof(Ii42OrtSessionCacheEntry));
+}
+
+static void
+ii42_ort_cache_release_all(const OrtApi *ort)
+{
+    while (ii42_ort_session_cache.entry_count > 0)
+    {
+        ii42_ort_cache_remove_entry(ort, ii42_ort_session_cache.entry_count - 1);
+    }
     ii42_ort_session_cache.last_load_ms = 0.0;
     ii42_ort_session_cache.last_run_ms = 0.0;
     ii42_ort_session_cache.last_atom_count = 0;
     ii42_ort_session_cache.loaded_at = 0;
     ii42_ort_session_cache.last_used_at = 0;
+}
+
+static int
+ii42_ort_effective_cache_size(void)
+{
+    if (ii42_onnxruntime_session_cache_size <= 0)
+    {
+        return 0;
+    }
+    if (ii42_onnxruntime_session_cache_size > II42_ORT_SESSION_CACHE_LIMIT)
+    {
+        return II42_ORT_SESSION_CACHE_LIMIT;
+    }
+    return ii42_onnxruntime_session_cache_size;
+}
+
+static int
+ii42_ort_cache_lru_index(void)
+{
+    int lru_index = 0;
+
+    Assert(ii42_ort_session_cache.entry_count > 0);
+    for (int i = 1; i < ii42_ort_session_cache.entry_count; i++)
+    {
+        if (ii42_ort_session_cache.entries[i].access_seq
+            < ii42_ort_session_cache.entries[lru_index].access_seq)
+        {
+            lru_index = i;
+        }
+    }
+    return lru_index;
+}
+
+static void
+ii42_ort_cache_apply_size_limit(const OrtApi *ort, int max_sessions)
+{
+    while (ii42_ort_session_cache.entry_count > max_sessions)
+    {
+        ii42_ort_session_cache.evictions++;
+        ii42_ort_cache_remove_entry(ort, ii42_ort_cache_lru_index());
+    }
 }
 
 static void
@@ -6136,20 +6227,19 @@ ii42_ort_cache_session(
     OrtEnv *env = NULL;
     OrtSessionOptions *session_options = NULL;
     OrtSession *session = NULL;
+    Ii42OrtSessionCacheEntry *entry;
     MemoryContext old_context;
     double started_ms;
+    int max_sessions;
 
     *transient_env = NULL;
     *transient_session_options = NULL;
 
-    if (ii42_onnxruntime_session_cache_size <= 0)
-    {
-        if (ii42_ort_session_cache.session != NULL)
-        {
-            ii42_ort_session_cache.evictions++;
-            ii42_ort_cache_release(ort);
-        }
+    max_sessions = ii42_ort_effective_cache_size();
+    ii42_ort_cache_apply_size_limit(ort, max_sessions);
 
+    if (max_sessions <= 0)
+    {
         ii42_ort_session_cache.misses++;
         started_ms = ii42_monotonic_ms();
         ii42_ort_check(
@@ -6178,23 +6268,32 @@ ii42_ort_cache_session(
         return session;
     }
 
-    if (ii42_ort_session_cache.session != NULL
-        && strcmp(ii42_ort_session_cache.model_path, model_path) == 0
-        && strcmp(ii42_ort_session_cache.encoder_path, encoder_path) == 0)
+    for (int i = 0; i < ii42_ort_session_cache.entry_count; i++)
     {
-        ii42_ort_session_cache.hits++;
-        ii42_ort_session_cache.last_used_at = GetCurrentTimestamp();
-        *cache_hit = true;
-        *load_ms = 0.0;
-        return ii42_ort_session_cache.session;
+        entry = &ii42_ort_session_cache.entries[i];
+        if (strcmp(entry->model_path, model_path) == 0
+            && strcmp(entry->encoder_path, encoder_path) == 0)
+        {
+            ii42_ort_session_cache.hits++;
+            ii42_ort_session_cache.access_seq++;
+            ii42_ort_session_cache.last_used_at = GetCurrentTimestamp();
+            entry->last_used_at = ii42_ort_session_cache.last_used_at;
+            entry->access_seq = ii42_ort_session_cache.access_seq;
+            *cache_hit = true;
+            *load_ms = 0.0;
+            return entry->session;
+        }
     }
 
     ii42_ort_session_cache.misses++;
-    if (ii42_ort_session_cache.session != NULL)
+    if (ii42_ort_session_cache.entry_count >= max_sessions)
     {
         ii42_ort_session_cache.evictions++;
-        ii42_ort_cache_release(ort);
+        ii42_ort_cache_remove_entry(ort, ii42_ort_cache_lru_index());
     }
+    Assert(ii42_ort_session_cache.entry_count < max_sessions);
+    entry = &ii42_ort_session_cache.entries[ii42_ort_session_cache.entry_count];
+    ii42_ort_session_cache.entry_count++;
 
     started_ms = ii42_monotonic_ms();
     ii42_ort_check(
@@ -6211,16 +6310,21 @@ ii42_ort_cache_session(
         "CreateSession");
 
     old_context = MemoryContextSwitchTo(TopMemoryContext);
-    ii42_ort_session_cache.model_path = pstrdup(model_path);
-    ii42_ort_session_cache.encoder_path = pstrdup(encoder_path);
+    entry->model_path = pstrdup(model_path);
+    entry->encoder_path = pstrdup(encoder_path);
     MemoryContextSwitchTo(old_context);
-    ii42_ort_session_cache.env = env;
-    ii42_ort_session_cache.session_options = session_options;
-    ii42_ort_session_cache.session = session;
+    entry->env = env;
+    entry->session_options = session_options;
+    entry->session = session;
     ii42_ort_session_cache.loads++;
     ii42_ort_session_cache.loaded_at = GetCurrentTimestamp();
     ii42_ort_session_cache.last_used_at = ii42_ort_session_cache.loaded_at;
     ii42_ort_session_cache.last_load_ms = ii42_monotonic_ms() - started_ms;
+    ii42_ort_session_cache.access_seq++;
+    entry->loaded_at = ii42_ort_session_cache.loaded_at;
+    entry->last_used_at = entry->loaded_at;
+    entry->last_load_ms = ii42_ort_session_cache.last_load_ms;
+    entry->access_seq = ii42_ort_session_cache.access_seq;
 
     *cache_hit = false;
     *load_ms = ii42_ort_session_cache.last_load_ms;
@@ -6431,6 +6535,18 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     ii42_ort_session_cache.last_run_ms = elapsed_ms < 0.0 ? 0.0 : elapsed_ms;
     ii42_ort_session_cache.last_atom_count = atom_count;
     ii42_ort_session_cache.last_used_at = GetCurrentTimestamp();
+    for (int i = 0; i < ii42_ort_session_cache.entry_count; i++)
+    {
+        if (ii42_ort_session_cache.entries[i].session == session)
+        {
+            ii42_ort_session_cache.entries[i].last_run_ms =
+                ii42_ort_session_cache.last_run_ms;
+            ii42_ort_session_cache.entries[i].last_atom_count = atom_count;
+            ii42_ort_session_cache.entries[i].last_used_at =
+                ii42_ort_session_cache.last_used_at;
+            break;
+        }
+    }
 
     initStringInfo(&json);
     appendStringInfoString(&json, "{\"atoms\":[");
@@ -6521,7 +6637,7 @@ ii42_onnxruntime_cache_clear(PG_FUNCTION_ARGS)
     const OrtApi *ort;
 
     ort = ii42_ort_api();
-    ii42_ort_cache_release(ort);
+    ii42_ort_cache_release_all(ort);
     PG_RETURN_BOOL(true);
 #endif
 }
@@ -6537,19 +6653,31 @@ ii42_onnxruntime_cache_state(PG_FUNCTION_ARGS)
         ii42_onnxruntime_session_cache_size))));
 #else
     StringInfoData json;
+    int recent_index = -1;
+
+    for (int i = 0; i < ii42_ort_session_cache.entry_count; i++)
+    {
+        if (recent_index < 0
+            || ii42_ort_session_cache.entries[i].access_seq
+                > ii42_ort_session_cache.entries[recent_index].access_seq)
+        {
+            recent_index = i;
+        }
+    }
 
     initStringInfo(&json);
     appendStringInfo(
         &json,
         "{\"enabled\":true,\"has_session\":%s,"
-        "\"configured_max_sessions\":%d,"
+        "\"configured_max_sessions\":%d,\"cached_sessions\":%d,"
         "\"hits\":%llu,\"misses\":%llu,\"loads\":%llu,"
         "\"evictions\":%llu,\"errors\":%llu,"
         "\"last_load_ms\":%.3f,\"last_run_ms\":%.3f,"
         "\"last_atom_count\":%zu,\"loaded_at\":%lld,"
         "\"last_used_at\":%lld",
-        ii42_ort_session_cache.session != NULL ? "true" : "false",
-        ii42_onnxruntime_session_cache_size,
+        ii42_ort_session_cache.entry_count > 0 ? "true" : "false",
+        ii42_ort_effective_cache_size(),
+        ii42_ort_session_cache.entry_count,
         (unsigned long long) ii42_ort_session_cache.hits,
         (unsigned long long) ii42_ort_session_cache.misses,
         (unsigned long long) ii42_ort_session_cache.loads,
@@ -6561,23 +6689,53 @@ ii42_onnxruntime_cache_state(PG_FUNCTION_ARGS)
         (long long) ii42_ort_session_cache.loaded_at,
         (long long) ii42_ort_session_cache.last_used_at);
     appendStringInfoString(&json, ",\"model_path\":");
-    if (ii42_ort_session_cache.model_path == NULL)
+    if (recent_index < 0)
     {
         appendStringInfoString(&json, "null");
     }
     else
     {
-        ii42_append_json_string(&json, ii42_ort_session_cache.model_path);
+        ii42_append_json_string(
+            &json,
+            ii42_ort_session_cache.entries[recent_index].model_path);
     }
     appendStringInfoString(&json, ",\"encoder_path\":");
-    if (ii42_ort_session_cache.encoder_path == NULL)
+    if (recent_index < 0)
     {
         appendStringInfoString(&json, "null");
     }
     else
     {
-        ii42_append_json_string(&json, ii42_ort_session_cache.encoder_path);
+        ii42_append_json_string(
+            &json,
+            ii42_ort_session_cache.entries[recent_index].encoder_path);
     }
+    appendStringInfoString(&json, ",\"entries\":[");
+    for (int i = 0; i < ii42_ort_session_cache.entry_count; i++)
+    {
+        Ii42OrtSessionCacheEntry *entry = &ii42_ort_session_cache.entries[i];
+
+        if (i > 0)
+        {
+            appendStringInfoChar(&json, ',');
+        }
+        appendStringInfoString(&json, "{\"model_path\":");
+        ii42_append_json_string(&json, entry->model_path);
+        appendStringInfoString(&json, ",\"encoder_path\":");
+        ii42_append_json_string(&json, entry->encoder_path);
+        appendStringInfo(
+            &json,
+            ",\"last_load_ms\":%.3f,\"last_run_ms\":%.3f,"
+            "\"last_atom_count\":%zu,\"loaded_at\":%lld,"
+            "\"last_used_at\":%lld,\"access_seq\":%llu}",
+            entry->last_load_ms,
+            entry->last_run_ms,
+            entry->last_atom_count,
+            (long long) entry->loaded_at,
+            (long long) entry->last_used_at,
+            (unsigned long long) entry->access_seq);
+    }
+    appendStringInfoChar(&json, ']');
     appendStringInfoChar(&json, '}');
 
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data)));

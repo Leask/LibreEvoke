@@ -94,8 +94,11 @@ def drop_db(args: argparse.Namespace) -> None:
     )
 
 
-def create_tiny_fixture(root: Path) -> Path:
-    output = root / 'ii42_a172_tiny_onnx'
+def create_tiny_fixture(
+    root: Path,
+    model_id: str = 'ii42_a172_tiny_onnx',
+) -> Path:
+    output = root / model_id
     subprocess.run(
         [
             sys.executable,
@@ -103,7 +106,7 @@ def create_tiny_fixture(root: Path) -> Path:
             '--output',
             str(output),
             '--model-id',
-            'ii42_a172_tiny_onnx',
+            model_id,
             '--atom-space',
             'a172_tiny_atoms',
             '--tiny-onnx',
@@ -127,8 +130,14 @@ def create_tiny_fixture(root: Path) -> Path:
     return output
 
 
-def smoke_sql(model_path: Path) -> str:
+def smoke_sql(
+    model_path: Path,
+    second_model_path: Path,
+    third_model_path: Path,
+) -> str:
     escaped_path = str(model_path).replace("'", "''")
+    escaped_second_path = str(second_model_path).replace("'", "''")
+    escaped_third_path = str(third_model_path).replace("'", "''")
     return f'''
     CREATE EXTENSION ii42;
     CREATE SCHEMA a172;
@@ -299,6 +308,46 @@ def smoke_sql(model_path: Path) -> str:
                 cache_status;
         END IF;
 
+        PERFORM set_config('ii42.onnxruntime_session_cache_size', '2', true);
+        PERFORM ii42_onnxruntime_cache_clear();
+
+        PERFORM ii42_onnxruntime_query_atoms(
+            '{escaped_path}',
+            'fill first cache slot'
+        );
+        PERFORM ii42_onnxruntime_query_atoms(
+            '{escaped_second_path}',
+            'fill second cache slot'
+        );
+        PERFORM ii42_onnxruntime_query_atoms(
+            '{escaped_path}',
+            'refresh first cache slot'
+        );
+        PERFORM ii42_onnxruntime_query_atoms(
+            '{escaped_third_path}',
+            'evict least recently used cache slot'
+        );
+
+        SELECT ii42_onnxruntime_cache_state()
+        INTO cache_status;
+
+        IF (cache_status->>'configured_max_sessions')::int <> 2
+            OR (cache_status->>'cached_sessions')::int <> 2 THEN
+            RAISE EXCEPTION 'ONNX multi-session cache size mismatch: %',
+                cache_status;
+        END IF;
+
+        IF (cache_status->>'evictions')::int < 1
+            OR (cache_status->>'hits')::int < 2 THEN
+            RAISE EXCEPTION 'ONNX LRU cache did not record churn: %',
+                cache_status;
+        END IF;
+
+        IF jsonb_array_length(cache_status->'entries') <> 2 THEN
+            RAISE EXCEPTION 'ONNX cache entries should expose two sessions: %',
+                cache_status;
+        END IF;
+
         PERFORM set_config('ii42.onnxruntime_session_cache_size', '0', true);
         PERFORM ii42_onnxruntime_cache_clear();
 
@@ -352,9 +401,22 @@ def main() -> None:
             return
 
         with tempfile.TemporaryDirectory(prefix='ii42_a172_') as tmp:
-            model_path = create_tiny_fixture(Path(tmp))
+            root = Path(tmp)
+            model_path = create_tiny_fixture(root, 'ii42_a172_tiny_onnx')
+            second_model_path = create_tiny_fixture(
+                root,
+                'ii42_a172_tiny_onnx_b',
+            )
+            third_model_path = create_tiny_fixture(
+                root,
+                'ii42_a172_tiny_onnx_c',
+            )
             reset_db(args)
-            run_psql(args, args.db, smoke_sql(model_path))
+            run_psql(
+                args,
+                args.db,
+                smoke_sql(model_path, second_model_path, third_model_path),
+            )
             print(json.dumps({
                 'status': 'passed',
                 'model_path': str(model_path),

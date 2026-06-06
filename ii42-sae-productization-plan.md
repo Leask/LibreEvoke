@@ -79,8 +79,8 @@ Implemented and verified:
 - A180 scoring artifact reader and `bm25sae_v1` artifact compatibility checks;
 - A190 generation build job table and status/update helpers for resumable
   builder control-plane tracking;
-- configurable `ii42.onnxruntime_session_cache_size` policy for retaining zero
-  or one backend-local ONNX Runtime session;
+- bounded `ii42.onnxruntime_session_cache_size` policy with backend-local LRU
+  retention for ONNX Runtime sessions;
 - manifest-driven ONNX Runtime input/output tensor names through
   `runtime_io`;
 - top-level model deployment readiness summary for atom/text query paths;
@@ -550,10 +550,11 @@ Current completed slice:
    operator-visible job/status surface for future streaming builders.
 20. Runtime-enabled builds expose `ii42_onnxruntime_cache_state()` and
    `ii42_onnxruntime_cache_clear()`. The A172 smoke verifies first-query
-   miss/load and second-query hit behavior for the tiny ONNX fixture.
+   miss/load, second-query hit behavior, and multi-model LRU eviction for tiny
+   ONNX fixtures.
 21. `ii42.onnxruntime_session_cache_size` supports the initial production cache
-   policy: `0` disables retained sessions for cold-load/debug tests, while `1`
-   retains the last backend-local ONNX session.
+   policy: `0` disables retained sessions for cold-load/debug tests, while
+   positive values retain a bounded backend-local LRU of loaded ONNX sessions.
 
 Next engineering work:
 
