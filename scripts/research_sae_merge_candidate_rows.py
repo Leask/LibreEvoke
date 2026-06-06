@@ -18,6 +18,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--source-prefix', required=True)
     parser.add_argument('--split', required=True)
     parser.add_argument(
+        '--candidate-k',
+        type=int,
+        default=0,
+        help='Pad short candidate rows to this length with zero-score docs.',
+    )
+    parser.add_argument(
         '--write-filtered-corpus',
         action='store_true',
         help=(
@@ -92,6 +98,67 @@ def write_filtered_qrels(
     return sum(len(values) for values in merged.values())
 
 
+def read_document_ids(root: Path) -> list[str]:
+    documents_path = root / 'documents.jsonl'
+    output: list[str] = []
+    for row in read_jsonl(documents_path):
+        output.append(str(row['id']))
+    if not output:
+        raise ValueError(f'no documents available for padding: {documents_path}')
+    return output
+
+
+def pad_candidate_row(
+    row: dict[str, Any],
+    *,
+    candidate_k: int,
+    padding_doc_ids: list[str],
+) -> int:
+    if candidate_k <= 0:
+        return 0
+
+    docs = [str(doc_id) for doc_id in row.get('candidate_doc_ids', ())]
+    bm25 = list(row.get('bm25_scores') or [])
+    dense = list(row.get('dense_scores') or [])
+    labels = list(row.get('labels') or [])
+
+    target_len = len(docs)
+    if len(bm25) < target_len:
+        bm25.extend([0.0] * (target_len - len(bm25)))
+    if len(dense) < target_len:
+        dense.extend([0.0] * (target_len - len(dense)))
+    if len(labels) < target_len:
+        labels.extend([0.0] * (target_len - len(labels)))
+    bm25 = bm25[:target_len]
+    dense = dense[:target_len]
+    labels = labels[:target_len]
+
+    added = 0
+    seen = set(docs)
+    for doc_id in padding_doc_ids:
+        if len(docs) >= candidate_k:
+            break
+        if doc_id in seen:
+            continue
+        docs.append(doc_id)
+        bm25.append(0.0)
+        dense.append(0.0)
+        labels.append(0.0)
+        seen.add(doc_id)
+        added += 1
+    if len(docs) < candidate_k:
+        raise ValueError(
+            f"could not pad row {row.get('query_id')} to {candidate_k}; "
+            f'only {len(docs)} candidates available',
+        )
+
+    row['candidate_doc_ids'] = docs
+    row['bm25_scores'] = bm25
+    row['dense_scores'] = dense
+    row['labels'] = labels
+    return added
+
+
 def symlink_or_replace(source: Path, target: Path) -> None:
     if target.exists() or target.is_symlink():
         target.unlink()
@@ -106,13 +173,26 @@ def main() -> int:
     queries: set[str] = set()
     docs: set[str] = set()
     labels = 0
+    padded_rows = 0
+    padded_candidates = 0
+    padding_doc_ids_by_root: dict[Path, list[str]] = {}
     output_rows = args.output_root / 'candidate_rows.jsonl'
     with output_rows.open('w', encoding='utf-8') as output:
         for root in input_roots:
+            if args.candidate_k > 0:
+                padding_doc_ids_by_root[root] = read_document_ids(root)
             input_rows = root / 'candidate_rows.jsonl'
             with input_rows.open(encoding='utf-8') as handle:
                 for line in handle:
                     row = json.loads(line)
+                    added = pad_candidate_row(
+                        row,
+                        candidate_k=args.candidate_k,
+                        padding_doc_ids=padding_doc_ids_by_root.get(root, []),
+                    )
+                    if added:
+                        padded_rows += 1
+                        padded_candidates += added
                     source = row.get('source_family') or root.name
                     row['source_family'] = f'{args.source_prefix}:{source}'
                     output.write(json.dumps(row, sort_keys=True) + '\n')
@@ -155,6 +235,8 @@ def main() -> int:
         'documents': written_docs,
         'input_roots': [str(root) for root in input_roots],
         'label_count': labels,
+        'padded_candidates': padded_candidates,
+        'padded_rows': padded_rows,
         'qrels': written_qrels,
         'queries': len(queries),
         'query_embeddings': written_queries,

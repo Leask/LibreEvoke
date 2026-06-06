@@ -154,6 +154,37 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--selection-mrr-weight', type=float, default=1.0)
     parser.add_argument('--selection-scale-drift-weight', type=float, default=0.0)
     parser.add_argument(
+        '--selection-group',
+        default='all',
+        help=(
+            'Eval group used to choose best checkpoint. Use p1_gap for P1 '
+            'query-adapter repair while retaining all/easy guardrails.'
+        ),
+    )
+    parser.add_argument(
+        '--selection-guardrail-group',
+        action='append',
+        default=[],
+        help=(
+            'Eval group that must stay near its first-eval value before a '
+            'checkpoint can become best. Repeat for multiple guardrails.'
+        ),
+    )
+    parser.add_argument(
+        '--selection-guardrail-metric',
+        default='',
+        help='Metric key for guardrails, default mrr@<selection-hit-k>.',
+    )
+    parser.add_argument(
+        '--selection-guardrail-min-delta',
+        type=float,
+        default=-0.001,
+        help=(
+            'Minimum allowed guardrail delta versus its first eval value. '
+            'Negative values allow small degradation.'
+        ),
+    )
+    parser.add_argument(
         '--query-doc-asymmetry',
         action='store_true',
         help='Use a frozen doc SAE plus a query-side adapter SAE.',
@@ -182,6 +213,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--query-adapter-alpha', type=float, default=16.0)
     parser.add_argument('--query-adapter-dropout', type=float, default=0.0)
     parser.add_argument(
+        '--query-adapter-gated',
+        action='store_true',
+        help='Use a query-conditioned scalar gate on LoRA residual logits.',
+    )
+    parser.add_argument(
         '--query-temperature-mode',
         choices=['scalar', 'per_atom'],
         default='scalar',
@@ -193,6 +229,14 @@ def parse_args() -> argparse.Namespace:
         help=(
             'Optional tiny non-zero adapter init for preflight activation-diff '
             'checks. Use 0.0 for an exact base initialization.'
+        ),
+    )
+    parser.add_argument(
+        '--ignore-init-adapter-state',
+        action='store_true',
+        help=(
+            'Load doc/query base SAE weights from --init-checkpoint but leave '
+            'the newly requested query adapter freshly initialized.'
         ),
     )
     add_aim_args(parser)
@@ -327,6 +371,7 @@ def build_retriever(
             rank=args.query_adapter_rank,
             alpha=args.query_adapter_alpha,
             dropout=args.query_adapter_dropout,
+            gated=bool(getattr(args, 'query_adapter_gated', False)),
             temperature_mode=args.query_temperature_mode,
             init_std=args.query_adapter_init_std,
         )
@@ -336,7 +381,10 @@ def build_retriever(
             retrieval_k=args.retrieval_k,
             scoring=SparseDotConfig(normalize=True, score_scale=20.0),
         )
-        if any(key.startswith('query_sae.adapter.') for key in model_state):
+        if (
+            any(key.startswith('query_sae.adapter.') for key in model_state)
+            and not bool(getattr(args, 'ignore_init_adapter_state', False))
+        ):
             retriever.load_state_dict(model_state)
         if args.freeze_doc_sae:
             freeze_module(retriever.doc_sae)
@@ -484,13 +532,16 @@ def sample_positions(
 def selection_metric(
     groups: dict[str, Any],
     *,
+    group: str,
     hit_k: int,
     hit_weight: float,
     mrr_weight: float,
     scale_drift: float = 0.0,
     scale_drift_weight: float = 0.0,
 ) -> float:
-    metrics = groups['all']['bm25_sae_model']
+    if group not in groups:
+        raise KeyError(f'missing selection group: {group}')
+    metrics = groups[group]['bm25_sae_model']
     hit_key = f'hit@{hit_k}'
     mrr_key = f'mrr@{hit_k}'
     if hit_key not in metrics:
@@ -502,6 +553,23 @@ def selection_metric(
         + float(mrr_weight) * float(metrics[mrr_key])
         - float(scale_drift_weight) * float(scale_drift)
     )
+
+
+def metric_value(
+    groups: dict[str, Any],
+    *,
+    group: str,
+    model: str,
+    metric: str,
+) -> float:
+    if group not in groups:
+        raise KeyError(f'missing metric group: {group}')
+    if model not in groups[group]:
+        raise KeyError(f'missing metric model: {group}.{model}')
+    metrics = groups[group][model]
+    if metric not in metrics:
+        raise KeyError(f'missing metric: {group}.{model}.{metric}')
+    return float(metrics[metric])
 
 
 def flatten_numeric_metrics(
@@ -545,6 +613,7 @@ def query_doc_asymmetry_sanity(
         'query_adapter': args.query_adapter,
         'query_adapter_alpha': args.query_adapter_alpha,
         'query_adapter_dropout': args.query_adapter_dropout,
+        'query_adapter_gated': bool(getattr(args, 'query_adapter_gated', False)),
         'query_adapter_init_std': args.query_adapter_init_std,
         'query_adapter_rank': args.query_adapter_rank,
         'query_doc_asymmetry': bool(args.query_doc_asymmetry),
@@ -822,6 +891,7 @@ def main() -> int:
     best_path = args.output_dir / 'bm25sae_stageb_best.pt'
     checkpoint_steps = parse_checkpoint_steps(args.save_checkpoint_steps)
     saved_step_checkpoints: dict[str, str] = {}
+    guardrail_baselines: dict[str, float] = {}
     events_path = args.output_dir / 'events.jsonl'
     tracking_run = make_aim_run(
         args=args,
@@ -969,11 +1039,41 @@ def main() -> int:
                 )
                 metric = selection_metric(
                     eval_groups,
+                    group=args.selection_group,
                     hit_k=args.selection_hit_k,
                     hit_weight=args.selection_hit_weight,
                     mrr_weight=args.selection_mrr_weight,
                     scale_drift=float(loss_scale.detach().cpu()),
                     scale_drift_weight=args.selection_scale_drift_weight,
+                )
+                guardrail_metric = (
+                    args.selection_guardrail_metric
+                    or f'mrr@{args.selection_hit_k}'
+                )
+                guardrails: dict[str, Any] = {}
+                guardrail_pass = True
+                for group in args.selection_guardrail_group:
+                    value = metric_value(
+                        eval_groups,
+                        group=group,
+                        model='bm25_sae_model',
+                        metric=guardrail_metric,
+                    )
+                    baseline = guardrail_baselines.setdefault(group, value)
+                    threshold = baseline + args.selection_guardrail_min_delta
+                    passed = value >= threshold
+                    guardrail_pass = guardrail_pass and passed
+                    guardrails[group] = {
+                        'baseline': float(baseline),
+                        'delta': float(value - baseline),
+                        'metric': guardrail_metric,
+                        'min_delta': float(args.selection_guardrail_min_delta),
+                        'pass': bool(passed),
+                        'threshold': float(threshold),
+                        'value': float(value),
+                    }
+                selection_candidate_metric = (
+                    float(metric) if guardrail_pass else -1.0e30
                 )
                 event = {
                     'elapsed_seconds': time.perf_counter() - started,
@@ -996,6 +1096,10 @@ def main() -> int:
                     'mode': mode,
                     'scale_bm25': float(F.softplus(bm25_scale).detach().cpu()),
                     'scale_sae': float(F.softplus(sae_scale).detach().cpu()),
+                    'selection_candidate_metric': selection_candidate_metric,
+                    'selection_group': str(args.selection_group),
+                    'selection_guardrail_pass': bool(guardrail_pass),
+                    'selection_guardrails': guardrails,
                     'selection_metric': float(metric),
                     'step': step,
                     'tau': tau,
@@ -1027,8 +1131,8 @@ def main() -> int:
                         step_path,
                     )
                     saved_step_checkpoints[str(step)] = str(step_path)
-                if metric > best_metric:
-                    best_metric = float(metric)
+                if selection_candidate_metric > best_metric:
+                    best_metric = float(selection_candidate_metric)
                     best_event = event
                     torch.save(
                         checkpoint_payload(

@@ -10,6 +10,7 @@ set -euo pipefail
 #   METADATA_ONLY=1           write metadata for matching runs, then stop
 #   SKIP_FULL_EVAL=1          train only; passed to the underlying runner
 #   STAGE_C_STEPS=...         defaults to 6000
+#   P1_RUN_SUFFIX=v2          write outputs to ...-v2 instead of ...-v1
 #   REPO_DIR=...              defaults to the current workspace checkout
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -25,9 +26,10 @@ BASE_RUN="${BASE_RUN:-ii42-m160a-stageb-direct-c6-official-dense-miss-v1}"
 TRAIN_ROWS="${TRAIN_ROWS:-$RUNS_ROOT/$BASE_RUN-candidate-rows}"
 EVAL_ROWS="${EVAL_ROWS:-$RUNS_ROOT/$BASE_RUN-eval-candidate-rows}"
 INIT_CHECKPOINT="${INIT_CHECKPOINT:-$RUNS_ROOT/ii42-m160a-stageb-direct-c6-simple-ablate-b2-recall020-broad-step12000-v1/bm25sae_stageb_best.pt}"
+P1_RUN_SUFFIX="${P1_RUN_SUFFIX:-v1}"
 
-EVAL_MATRIX_ROOT="${EVAL_MATRIX_ROOT:-$RUNS_ROOT/ii42-m160a-next-p1-fixed-eval-v1}"
-GEOMETRY_ROOT="${GEOMETRY_ROOT:-$RUNS_ROOT/ii42-m160a-next-p1-geometry-v1}"
+EVAL_MATRIX_ROOT="${EVAL_MATRIX_ROOT:-$RUNS_ROOT/ii42-m160a-next-p1-fixed-eval-$P1_RUN_SUFFIX}"
+GEOMETRY_ROOT="${GEOMETRY_ROOT:-$RUNS_ROOT/ii42-m160a-next-p1-geometry-$P1_RUN_SUFFIX}"
 
 STAGE_C_STEPS="${STAGE_C_STEPS:-6000}"
 STAGE_C_ST_AFTER="${STAGE_C_ST_AFTER:-1}"
@@ -73,10 +75,15 @@ common_loss_args() {
 --loss-scale-regularization 0.0
 --target-sae-scale 1.0
 --target-bm25-scale 0.45
+--selection-group p1_gap
 --selection-hit-k 20
 --selection-hit-weight 1.3
 --selection-mrr-weight 0.8
 --selection-scale-drift-weight 0.0
+--selection-guardrail-group all
+--selection-guardrail-group category:bm25_sae_hit
+--selection-guardrail-metric mrr@20
+--selection-guardrail-min-delta -0.001
 --query-doc-asymmetry
 --freeze-doc-sae
 --freeze-base-query-sae
@@ -156,7 +163,7 @@ print_dry_run() {
   output_dir=$output_dir
   eval_output=$eval_output
   command:
-    REPO_DIR=$REPO_DIR STAGE_C_RUN=$run_name SESSION=ii42_m160a_next_${run_key//-/_}_v1 RUNS_ROOT=$RUNS_ROOT TRAIN_ROWS=$TRAIN_ROWS EVAL_ROWS=$EVAL_ROWS INIT_CHECKPOINT=$INIT_CHECKPOINT OUTPUT_DIR=$output_dir EVAL_OUTPUT=$eval_output STAGE_C_STEPS=$STAGE_C_STEPS STAGE_C_EVAL_EVERY=$STAGE_C_EVAL_EVERY STAGE_C_SAVE_CHECKPOINT_STEPS=$STAGE_C_SAVE_CHECKPOINT_STEPS STAGE_C_TRAIN_EXTRA_ARGS='<below>' $BASE_SCRIPT
+    REPO_DIR=$REPO_DIR STAGE_C_RUN=$run_name SESSION=ii42_m160a_next_${run_key//-/_}_$P1_RUN_SUFFIX RUNS_ROOT=$RUNS_ROOT TRAIN_ROWS=$TRAIN_ROWS EVAL_ROWS=$EVAL_ROWS INIT_CHECKPOINT=$INIT_CHECKPOINT OUTPUT_DIR=$output_dir EVAL_OUTPUT=$eval_output STAGE_C_STEPS=$STAGE_C_STEPS STAGE_C_EVAL_EVERY=$STAGE_C_EVAL_EVERY STAGE_C_SAVE_CHECKPOINT_STEPS=$STAGE_C_SAVE_CHECKPOINT_STEPS STAGE_C_TRAIN_EXTRA_ARGS='<below>' $BASE_SCRIPT
   loss_args:
 $loss_args
 
@@ -170,7 +177,7 @@ run_one() {
     local alpha="$4"
     local temperature_mode="$5"
 
-    local run_name="ii42-m160a-next-${run_key}-v1"
+    local run_name="ii42-m160a-next-${run_key}-${P1_RUN_SUFFIX}"
     local output_dir="$RUNS_ROOT/$run_name"
     local eval_output="$EVAL_MATRIX_ROOT/$run_key"
     local started_at
@@ -212,7 +219,7 @@ run_one() {
         export REPO_DIR
         export BASE_RUN
         export STAGE_C_RUN="$run_name"
-        export SESSION="ii42_m160a_next_${run_key//-/_}_v1"
+        export SESSION="ii42_m160a_next_${run_key//-/_}_$P1_RUN_SUFFIX"
         export TRAIN_ROWS
         export EVAL_ROWS
         export INIT_CHECKPOINT

@@ -83,6 +83,7 @@ class QueryLoRAAdapter(nn.Module):
         rank: int,
         alpha: float,
         dropout: float,
+        gated: bool = False,
         init_std: float = 0.0,
     ) -> None:
         super().__init__()
@@ -93,19 +94,26 @@ class QueryLoRAAdapter(nn.Module):
         self.rank = int(rank)
         self.alpha = float(alpha)
         self.scaling = float(alpha) / float(rank)
+        self.gated = bool(gated)
         self.dropout = nn.Dropout(p=float(dropout))
         self.lora_a = nn.Linear(d_model, rank, bias=False)
         self.lora_b = nn.Linear(rank, n_features, bias=False)
+        self.gate = nn.Linear(d_model, 1) if self.gated else None
         self.bias = nn.Parameter(torch.empty(n_features))
         nn.init.kaiming_uniform_(self.lora_a.weight, a=5**0.5)
         if init_std > 0.0:
             nn.init.normal_(self.lora_b.weight, mean=0.0, std=float(init_std))
         else:
             nn.init.zeros_(self.lora_b.weight)
+        if self.gate is not None:
+            nn.init.zeros_(self.gate.weight)
+            nn.init.zeros_(self.gate.bias)
         _init_parameter(self.bias, init_std)
 
     def forward(self, x: torch.Tensor, preactivations: torch.Tensor) -> torch.Tensor:
         delta = self.lora_b(self.lora_a(self.dropout(x))) * self.scaling
+        if self.gate is not None:
+            delta = torch.sigmoid(self.gate(x)) * delta
         return preactivations + delta + self.bias
 
 
@@ -120,6 +128,7 @@ class QueryAdapterSAE(nn.Module):
         rank: int = 16,
         alpha: float = 16.0,
         dropout: float = 0.0,
+        gated: bool = False,
         temperature_mode: TemperatureMode = 'scalar',
         init_std: float = 0.0,
     ) -> None:
@@ -155,6 +164,7 @@ class QueryAdapterSAE(nn.Module):
                 rank=rank,
                 alpha=alpha,
                 dropout=dropout,
+                gated=gated,
                 init_std=init_std,
             )
         else:
@@ -227,6 +237,7 @@ def build_query_adapter_sae(
     rank: int = 16,
     alpha: float = 16.0,
     dropout: float = 0.0,
+    gated: bool = False,
     temperature_mode: str = 'scalar',
     init_std: float = 0.0,
 ) -> nn.Module:
@@ -242,6 +253,7 @@ def build_query_adapter_sae(
         rank=rank,
         alpha=alpha,
         dropout=dropout,
+        gated=gated,
         temperature_mode=temperature_mode,  # type: ignore[arg-type]
         init_std=init_std,
     )

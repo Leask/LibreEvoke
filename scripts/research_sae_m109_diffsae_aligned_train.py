@@ -40,6 +40,14 @@ DEFAULT_OUTPUT_DIR = Path(
     '/home/huoju/leask/runs/m109-diffsae-aligned-train-v0',
 )
 
+P1_GAP_CATEGORIES = {
+    'bm25_hit_score_low',
+    'candidate_hit_score_low',
+    'dense_hit_bm25_false_positive',
+    'dense_miss',
+    'not_retrieved_by_controls',
+}
+
 
 @dataclass
 class CandidateBank:
@@ -285,6 +293,8 @@ def group_indices(bank: CandidateBank) -> dict[str, torch.Tensor]:
         groups.setdefault(f'family:{family}', []).append(index)
     for index, category in enumerate(bank.row_categories):
         groups.setdefault(f'category:{category}', []).append(index)
+        if category in P1_GAP_CATEGORIES:
+            groups.setdefault('p1_gap', []).append(index)
     return {
         key: torch.tensor(value, dtype=torch.long)
         for key, value in groups.items()
