@@ -720,8 +720,13 @@ def coverage_training_loss(
 
 def main() -> int:
     args = parse_args()
-    if not str(args.run_name).startswith('bm25sae-'):
-        raise ValueError('M130 mainline run names must start with bm25sae-')
+    if not (
+        str(args.run_name).startswith('bm25sae-')
+        or str(args.run_name).startswith('ii42-')
+    ):
+        raise ValueError(
+            'M130 mainline run names must start with bm25sae- or ii42-',
+        )
 
     rng = random.Random(args.seed)
     torch.manual_seed(args.seed)
