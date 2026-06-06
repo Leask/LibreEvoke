@@ -1880,6 +1880,22 @@ LANGUAGE C VOLATILE PARALLEL UNSAFE;
 COMMENT ON FUNCTION ii42_onnxruntime_query_atoms(text, text) IS
 'Run an A172 ONNX text-to-atoms fixture and return atom ids and weights.';
 
+CREATE FUNCTION ii42_onnxruntime_cache_clear()
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'ii42_onnxruntime_cache_clear'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_onnxruntime_cache_clear() IS
+'Clear the current backend ONNX Runtime session cache when runtime support is enabled.';
+
+CREATE FUNCTION ii42_onnxruntime_cache_state()
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_onnxruntime_cache_state'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_onnxruntime_cache_state() IS
+'Inspect current backend ONNX Runtime session cache diagnostics.';
+
 CREATE FUNCTION ii42_runtime_loader_status()
 RETURNS jsonb
 LANGUAGE SQL VOLATILE PARALLEL UNSAFE
@@ -1925,7 +1941,8 @@ AS $$
             CASE
                 WHEN build.result LIKE 'enabled:%' THEN NULL
                 ELSE 'ONNX Runtime query execution is not linked in this ii42 build'
-            END
+            END,
+        'onnxruntime_cache', ii42_onnxruntime_cache_state()
     )
     FROM probe, build
 $$;

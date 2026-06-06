@@ -177,6 +177,7 @@ def smoke_sql(model_path: Path) -> str:
         build_info text;
         runtime_status jsonb;
         deployment_status jsonb;
+        cache_status jsonb;
         actual int[];
         expected int[] := ARRAY[1, 0, 2]::int[];
     BEGIN
@@ -208,6 +209,8 @@ def smoke_sql(model_path: Path) -> str:
                 deployment_status;
         END IF;
 
+        PERFORM ii42_onnxruntime_cache_clear();
+
         SELECT array_agg(doc_ord ORDER BY rank)
         INTO actual
         FROM ii42_model_query_text(
@@ -219,6 +222,41 @@ def smoke_sql(model_path: Path) -> str:
         IF actual IS DISTINCT FROM expected THEN
             RAISE EXCEPTION 'A172 ONNX query mismatch: expected % actual %',
                 expected, actual;
+        END IF;
+
+        SELECT ii42_onnxruntime_cache_state()
+        INTO cache_status;
+
+        IF (
+            cache_status->>'has_session'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'ONNX session should be cached: %', cache_status;
+        END IF;
+
+        IF (cache_status->>'misses')::int < 1 THEN
+            RAISE EXCEPTION 'ONNX cache should record a miss: %',
+                cache_status;
+        END IF;
+
+        SELECT array_agg(doc_ord ORDER BY rank)
+        INTO actual
+        FROM ii42_model_query_text(
+            'docs_body_idx'::regclass,
+            'any text reaches tiny onnx again',
+            3
+        );
+
+        IF actual IS DISTINCT FROM expected THEN
+            RAISE EXCEPTION 'A172 cached ONNX query mismatch: expected % actual %',
+                expected, actual;
+        END IF;
+
+        SELECT ii42_onnxruntime_cache_state()
+        INTO cache_status;
+
+        IF (cache_status->>'hits')::int < 1 THEN
+            RAISE EXCEPTION 'ONNX cache should record a hit: %',
+                cache_status;
         END IF;
     END;
     $$;

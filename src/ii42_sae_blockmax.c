@@ -23,6 +23,8 @@
 #include "utils/builtins.h"
 #include "utils/jsonb.h"
 #include "utils/lsyscache.h"
+#include "utils/memutils.h"
+#include "utils/timestamp.h"
 #include "utils/tuplestore.h"
 
 #ifdef II42_ENABLE_ONNXRUNTIME
@@ -5582,6 +5584,8 @@ ii42_monotonic_ms(void)
         + ((double) ts.tv_nsec / 1000000.0);
 }
 
+static uint64 ii42_ort_error_count = 0;
+
 static void
 ii42_ort_check(const OrtApi *ort, OrtStatus *status, const char *step)
 {
@@ -5592,6 +5596,7 @@ ii42_ort_check(const OrtApi *ort, OrtStatus *status, const char *step)
     {
         return;
     }
+    ii42_ort_error_count++;
     message = ort->GetErrorMessage(status);
     message_copy = pstrdup(message == NULL ? "unknown ONNX Runtime error" : message);
     ort->ReleaseStatus(status);
@@ -5602,6 +5607,178 @@ ii42_ort_check(const OrtApi *ort, OrtStatus *status, const char *step)
             errdetail("%s", message_copy)
         )
     );
+}
+
+typedef struct Ii42OrtSessionCache
+{
+    char *model_path;
+    char *encoder_path;
+    OrtEnv *env;
+    OrtSessionOptions *session_options;
+    OrtSession *session;
+    uint64 hits;
+    uint64 misses;
+    uint64 loads;
+    uint64 evictions;
+    double last_load_ms;
+    double last_run_ms;
+    size_t last_atom_count;
+    TimestampTz loaded_at;
+    TimestampTz last_used_at;
+} Ii42OrtSessionCache;
+
+static Ii42OrtSessionCache ii42_ort_session_cache = {0};
+
+static const OrtApi *
+ii42_ort_api(void)
+{
+    const OrtApiBase *api_base;
+    const OrtApi *ort;
+
+    api_base = OrtGetApiBase();
+    if (api_base == NULL)
+    {
+        ereport(ERROR, (errmsg("ONNX Runtime API base is unavailable")));
+    }
+    ort = api_base->GetApi(ORT_API_VERSION);
+    if (ort == NULL)
+    {
+        ereport(ERROR, (errmsg("ONNX Runtime API is unavailable")));
+    }
+    return ort;
+}
+
+static void
+ii42_ort_cache_release(const OrtApi *ort)
+{
+    if (ii42_ort_session_cache.session != NULL)
+    {
+        ort->ReleaseSession(ii42_ort_session_cache.session);
+    }
+    if (ii42_ort_session_cache.session_options != NULL)
+    {
+        ort->ReleaseSessionOptions(ii42_ort_session_cache.session_options);
+    }
+    if (ii42_ort_session_cache.env != NULL)
+    {
+        ort->ReleaseEnv(ii42_ort_session_cache.env);
+    }
+
+    ii42_ort_session_cache.session = NULL;
+    ii42_ort_session_cache.session_options = NULL;
+    ii42_ort_session_cache.env = NULL;
+    if (ii42_ort_session_cache.model_path != NULL)
+    {
+        pfree(ii42_ort_session_cache.model_path);
+    }
+    if (ii42_ort_session_cache.encoder_path != NULL)
+    {
+        pfree(ii42_ort_session_cache.encoder_path);
+    }
+    ii42_ort_session_cache.model_path = NULL;
+    ii42_ort_session_cache.encoder_path = NULL;
+    ii42_ort_session_cache.last_load_ms = 0.0;
+    ii42_ort_session_cache.last_run_ms = 0.0;
+    ii42_ort_session_cache.last_atom_count = 0;
+    ii42_ort_session_cache.loaded_at = 0;
+    ii42_ort_session_cache.last_used_at = 0;
+}
+
+static void
+ii42_append_json_string(StringInfo out, const char *value)
+{
+    const unsigned char *ptr = (const unsigned char *) value;
+
+    appendStringInfoChar(out, '"');
+    while (*ptr != '\0')
+    {
+        if (*ptr == '"' || *ptr == '\\')
+        {
+            appendStringInfoChar(out, '\\');
+            appendStringInfoChar(out, (char) *ptr);
+        }
+        else if (*ptr == '\n')
+        {
+            appendStringInfoString(out, "\\n");
+        }
+        else if (*ptr == '\r')
+        {
+            appendStringInfoString(out, "\\r");
+        }
+        else if (*ptr == '\t')
+        {
+            appendStringInfoString(out, "\\t");
+        }
+        else
+        {
+            appendStringInfoChar(out, (char) *ptr);
+        }
+        ptr++;
+    }
+    appendStringInfoChar(out, '"');
+}
+
+static OrtSession *
+ii42_ort_cache_session(
+    const OrtApi *ort,
+    const char *model_path,
+    const char *encoder_path,
+    bool *cache_hit,
+    double *load_ms)
+{
+    OrtEnv *env = NULL;
+    OrtSessionOptions *session_options = NULL;
+    OrtSession *session = NULL;
+    MemoryContext old_context;
+    double started_ms;
+
+    if (ii42_ort_session_cache.session != NULL
+        && strcmp(ii42_ort_session_cache.model_path, model_path) == 0
+        && strcmp(ii42_ort_session_cache.encoder_path, encoder_path) == 0)
+    {
+        ii42_ort_session_cache.hits++;
+        ii42_ort_session_cache.last_used_at = GetCurrentTimestamp();
+        *cache_hit = true;
+        *load_ms = 0.0;
+        return ii42_ort_session_cache.session;
+    }
+
+    ii42_ort_session_cache.misses++;
+    if (ii42_ort_session_cache.session != NULL)
+    {
+        ii42_ort_session_cache.evictions++;
+        ii42_ort_cache_release(ort);
+    }
+
+    started_ms = ii42_monotonic_ms();
+    ii42_ort_check(
+        ort,
+        ort->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "ii42", &env),
+        "CreateEnv");
+    ii42_ort_check(
+        ort,
+        ort->CreateSessionOptions(&session_options),
+        "CreateSessionOptions");
+    ii42_ort_check(
+        ort,
+        ort->CreateSession(env, encoder_path, session_options, &session),
+        "CreateSession");
+
+    old_context = MemoryContextSwitchTo(TopMemoryContext);
+    ii42_ort_session_cache.model_path = pstrdup(model_path);
+    ii42_ort_session_cache.encoder_path = pstrdup(encoder_path);
+    MemoryContextSwitchTo(old_context);
+    ii42_ort_session_cache.env = env;
+    ii42_ort_session_cache.session_options = session_options;
+    ii42_ort_session_cache.session = session;
+    ii42_ort_session_cache.loads++;
+    ii42_ort_session_cache.loaded_at = GetCurrentTimestamp();
+    ii42_ort_session_cache.last_used_at = ii42_ort_session_cache.loaded_at;
+    ii42_ort_session_cache.last_load_ms = ii42_monotonic_ms() - started_ms;
+
+    *cache_hit = false;
+    *load_ms = ii42_ort_session_cache.last_load_ms;
+    return session;
 }
 #endif
 
@@ -5627,10 +5804,7 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     Datum manifest;
     char *encoder_relpath;
     char *encoder_path;
-    const OrtApiBase *api_base;
     const OrtApi *ort;
-    OrtEnv *env = NULL;
-    OrtSessionOptions *session_options = NULL;
     OrtSession *session = NULL;
     OrtMemoryInfo *memory_info = NULL;
     OrtValue *input_tensor = NULL;
@@ -5648,6 +5822,8 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     StringInfoData json;
     double started_ms;
     double elapsed_ms;
+    double load_ms;
+    bool cache_hit;
 
     if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
     {
@@ -5668,36 +5844,20 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     encoder_relpath = a150_manifest_artifact_relpath(manifest, "encoder");
     encoder_path = a150_artifact_path(model_path, "encoder", encoder_relpath);
 
-    api_base = OrtGetApiBase();
-    if (api_base == NULL)
-    {
-        ereport(ERROR, (errmsg("ONNX Runtime API base is unavailable")));
-    }
-    ort = api_base->GetApi(ORT_API_VERSION);
-    if (ort == NULL)
-    {
-        ereport(ERROR, (errmsg("ONNX Runtime API is unavailable")));
-    }
-
-    started_ms = ii42_monotonic_ms();
-    ii42_ort_check(
+    ort = ii42_ort_api();
+    session = ii42_ort_cache_session(
         ort,
-        ort->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "ii42", &env),
-        "CreateEnv");
-    ii42_ort_check(
-        ort,
-        ort->CreateSessionOptions(&session_options),
-        "CreateSessionOptions");
-    ii42_ort_check(
-        ort,
-        ort->CreateSession(env, encoder_path, session_options, &session),
-        "CreateSession");
+        model_path,
+        encoder_path,
+        &cache_hit,
+        &load_ms);
 
     /*
      * A172 validates ONNX execution, not the final tokenizer. The tiny fixture
      * ignores this scalar input; production models will replace it with real
      * tokenized tensors under the same runtime contract.
      */
+    started_ms = ii42_monotonic_ms();
     input_data[0] = (int64) strlen(query_text);
     ii42_ort_check(
         ort,
@@ -5770,6 +5930,9 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
         ort->GetTensorMutableData(outputs[1], (void **) &weight_data),
         "GetTensorMutableData(atom_weights)");
     elapsed_ms = ii42_monotonic_ms() - started_ms;
+    ii42_ort_session_cache.last_run_ms = elapsed_ms < 0.0 ? 0.0 : elapsed_ms;
+    ii42_ort_session_cache.last_atom_count = atom_count;
+    ii42_ort_session_cache.last_used_at = GetCurrentTimestamp();
 
     initStringInfo(&json);
     appendStringInfoString(&json, "{\"atoms\":[");
@@ -5804,9 +5967,12 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     appendStringInfo(
         &json,
         "],\"runtime\":\"onnxruntime\",\"atom_count\":%zu,"
-        "\"latency_ms\":%.3f}",
+        "\"latency_ms\":%.3f,\"session_cache_hit\":%s,"
+        "\"session_load_ms\":%.3f}",
         atom_count,
-        elapsed_ms < 0.0 ? 0.0 : elapsed_ms);
+        elapsed_ms < 0.0 ? 0.0 : elapsed_ms,
+        cache_hit ? "true" : "false",
+        load_ms < 0.0 ? 0.0 : load_ms);
 
     ort->ReleaseTensorTypeAndShapeInfo(atom_shape);
     ort->ReleaseTensorTypeAndShapeInfo(weight_shape);
@@ -5814,9 +5980,76 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     ort->ReleaseValue(outputs[1]);
     ort->ReleaseValue(input_tensor);
     ort->ReleaseMemoryInfo(memory_info);
-    ort->ReleaseSession(session);
-    ort->ReleaseSessionOptions(session_options);
-    ort->ReleaseEnv(env);
+
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data)));
+#endif
+}
+
+PG_FUNCTION_INFO_V1(ii42_onnxruntime_cache_clear);
+Datum
+ii42_onnxruntime_cache_clear(PG_FUNCTION_ARGS)
+{
+#ifndef II42_ENABLE_ONNXRUNTIME
+    PG_RETURN_BOOL(false);
+#else
+    const OrtApi *ort;
+
+    ort = ii42_ort_api();
+    ii42_ort_cache_release(ort);
+    PG_RETURN_BOOL(true);
+#endif
+}
+
+PG_FUNCTION_INFO_V1(ii42_onnxruntime_cache_state);
+Datum
+ii42_onnxruntime_cache_state(PG_FUNCTION_ARGS)
+{
+#ifndef II42_ENABLE_ONNXRUNTIME
+    PG_RETURN_DATUM(DirectFunctionCall1(
+        jsonb_in,
+        CStringGetDatum("{\"enabled\":false,\"has_session\":false}")));
+#else
+    StringInfoData json;
+
+    initStringInfo(&json);
+    appendStringInfo(
+        &json,
+        "{\"enabled\":true,\"has_session\":%s,"
+        "\"hits\":%llu,\"misses\":%llu,\"loads\":%llu,"
+        "\"evictions\":%llu,\"errors\":%llu,"
+        "\"last_load_ms\":%.3f,\"last_run_ms\":%.3f,"
+        "\"last_atom_count\":%zu,\"loaded_at\":%lld,"
+        "\"last_used_at\":%lld",
+        ii42_ort_session_cache.session != NULL ? "true" : "false",
+        (unsigned long long) ii42_ort_session_cache.hits,
+        (unsigned long long) ii42_ort_session_cache.misses,
+        (unsigned long long) ii42_ort_session_cache.loads,
+        (unsigned long long) ii42_ort_session_cache.evictions,
+        (unsigned long long) ii42_ort_error_count,
+        ii42_ort_session_cache.last_load_ms,
+        ii42_ort_session_cache.last_run_ms,
+        ii42_ort_session_cache.last_atom_count,
+        (long long) ii42_ort_session_cache.loaded_at,
+        (long long) ii42_ort_session_cache.last_used_at);
+    appendStringInfoString(&json, ",\"model_path\":");
+    if (ii42_ort_session_cache.model_path == NULL)
+    {
+        appendStringInfoString(&json, "null");
+    }
+    else
+    {
+        ii42_append_json_string(&json, ii42_ort_session_cache.model_path);
+    }
+    appendStringInfoString(&json, ",\"encoder_path\":");
+    if (ii42_ort_session_cache.encoder_path == NULL)
+    {
+        appendStringInfoString(&json, "null");
+    }
+    else
+    {
+        ii42_append_json_string(&json, ii42_ort_session_cache.encoder_path);
+    }
+    appendStringInfoChar(&json, '}');
 
     PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data)));
 #endif

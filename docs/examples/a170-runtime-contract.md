@@ -189,8 +189,9 @@ A170 is accepted when:
 Current builds satisfy the deterministic mock-fixture, metadata failure, ONNX
 Runtime C API discovery, and optional A172 tiny ONNX execution parts of this
 contract. The remaining engineering work is replacing the tiny constant-output
-fixture with production tokenizer/model output decoding and exposing real
-runtime cache state.
+fixture with production tokenizer/model output decoding. Runtime-enabled A172
+builds also expose backend-local ONNX session cache diagnostics for load/hit
+state.
 
 For a concrete checkout fixture that follows this layout, see
 [`a171-runtime-fixture.md`](a171-runtime-fixture.md).
@@ -211,5 +212,17 @@ make II42_ENABLE_ONNXRUNTIME=1
 This enables C API headers and link flags through `pkg-config libonnxruntime`.
 With a `--tiny-onnx` fixture, `ii42_model_query_text(...)` can execute ONNX and
 route returned atoms into the scorer. Production text queries still need real
-tokenizer execution, model output decoding, bounded runtime cache diagnostics,
-and a promoted model artifact before this path is release-ready.
+tokenizer execution, model output decoding, production cache sizing policy, and
+a promoted model artifact before this path is release-ready.
+
+Runtime-enabled builds expose the current backend session cache through:
+
+```sql
+SELECT ii42_onnxruntime_cache_state();
+SELECT ii42_onnxruntime_cache_clear();
+```
+
+The cache is backend-local and currently stores one loaded ONNX session. It is
+intended to prove the query path does not rebuild the model session on every
+call; cross-backend/shared model cache policy is still a later production
+decision.

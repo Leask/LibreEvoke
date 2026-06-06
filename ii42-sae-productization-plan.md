@@ -70,6 +70,8 @@ Implemented and verified:
 - optional `II42_ENABLE_ONNXRUNTIME=1` build wiring through
   `pkg-config libonnxruntime`;
 - A172 tiny ONNX text-to-atoms fixture and optional runtime-enabled smoke test;
+- backend-local ONNX session cache diagnostics and clear helper for
+  runtime-enabled builds;
 - A171 runtime ABI and `bm25sae_v1` scoring contract SQL helpers;
 - A180 scoring artifact reader and `bm25sae_v1` artifact compatibility checks;
 - A190 generation build job table and status/update helpers for resumable
@@ -83,6 +85,7 @@ Implemented and verified:
 Not implemented yet:
 
 - production tokenizer/normalizer/model execution for `runtime = "onnxruntime"`;
+- production ONNX session cache sizing/eviction policy;
 - document-side encoder execution during generation build;
 - streaming/resumable generation worker for large corpora;
 - mutable model-backed maintenance;
@@ -536,6 +539,9 @@ Current completed slice:
    `ii42_model_generation_build_job_update(...)`, and
    `ii42_model_generation_build_job_status(...)` provide the A190a
    operator-visible job/status surface for future streaming builders.
+20. Runtime-enabled builds expose `ii42_onnxruntime_cache_state()` and
+   `ii42_onnxruntime_cache_clear()`. The A172 smoke verifies first-query
+   miss/load and second-query hit behavior for the tiny ONNX fixture.
 
 Next engineering work:
 
@@ -555,9 +561,13 @@ Next engineering work:
    - convert output to query atoms/weights;
    - route through `ii42_model_query_atoms(...)`;
    - expose latency, atom count, and fanout diagnostics.
-4. Add runtime cache diagnostics for loaded model id, memory, cache hits, and
-   load failures. Current builds already expose ONNX C API discovery through
-   `ii42_runtime_loader_status()`.
+4. Promote the current one-entry backend-local ONNX session cache into a
+   production cache policy once the real model size and query concurrency are
+   known:
+   - configured max loaded sessions;
+   - memory accounting;
+   - eviction behavior;
+   - load failure counters.
 5. Add a streaming encoder-backed generation builder that can encode indexed
    rows, not only consume already-computed document atom arrays:
    - deterministic row ordering;
@@ -581,8 +591,8 @@ Next engineering work:
 Near-term recommended order:
 
 1. `A172b` ONNX production runtime: replace the tiny constant-output fixture
-   with real tokenizer/model output decoding, add runtime cache diagnostics,
-   and keep the same SQL scorer handoff.
+   with real tokenizer/model output decoding and keep the same SQL scorer
+   handoff.
 2. `A190b` generation build worker: use the A190a job table to drive a
    streaming precomputed-atom builder first, then add encoder-backed rows when
    the model artifact is nominated.

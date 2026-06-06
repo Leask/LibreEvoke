@@ -545,6 +545,14 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'ii42_onnxruntime_build_info is missing';
         END IF;
 
+        IF to_regprocedure('ii42_onnxruntime_cache_clear()') IS NULL THEN
+            RAISE EXCEPTION 'ii42_onnxruntime_cache_clear is missing';
+        END IF;
+
+        IF to_regprocedure('ii42_onnxruntime_cache_state()') IS NULL THEN
+            RAISE EXCEPTION 'ii42_onnxruntime_cache_state is missing';
+        END IF;
+
         IF to_regprocedure('ii42_runtime_contract()') IS NULL THEN
             RAISE EXCEPTION 'ii42_runtime_contract is missing';
         END IF;
@@ -634,6 +642,11 @@ def smoke_sql(model_path: Path) -> str:
 
         IF NULLIF(loader_status->>'onnxruntime_build', '') IS NULL THEN
             RAISE EXCEPTION 'ONNX Runtime build status is missing: %',
+                loader_status;
+        END IF;
+
+        IF jsonb_typeof(loader_status->'onnxruntime_cache') <> 'object' THEN
+            RAISE EXCEPTION 'ONNX Runtime cache status is missing: %',
                 loader_status;
         END IF;
 
