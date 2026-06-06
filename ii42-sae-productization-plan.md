@@ -69,6 +69,7 @@ Implemented and verified:
 - ONNX Runtime C API loader/version discovery without hard-linking;
 - optional `II42_ENABLE_ONNXRUNTIME=1` build wiring through
   `pkg-config libonnxruntime`;
+- A172 tiny ONNX text-to-atoms fixture and optional runtime-enabled smoke test;
 - A171 runtime ABI and `bm25sae_v1` scoring contract SQL helpers;
 - A180 scoring artifact reader and `bm25sae_v1` artifact compatibility checks;
 - top-level model deployment readiness summary for atom/text query paths;
@@ -79,7 +80,7 @@ Implemented and verified:
 
 Not implemented yet:
 
-- real tokenizer/normalizer/model execution for `runtime = "onnxruntime"`;
+- production tokenizer/normalizer/model execution for `runtime = "onnxruntime"`;
 - document-side encoder execution during generation build;
 - streaming/resumable generation build for large corpora;
 - mutable model-backed maintenance;
@@ -524,6 +525,10 @@ Current completed slice:
 17. `II42_ENABLE_ONNXRUNTIME=1` enables ONNX Runtime C API headers/link flags
    through `pkg-config libonnxruntime`, and loader status reports whether the
    build was compiled with that support.
+18. `scripts/create_a171_runtime_fixture.py --tiny-onnx` creates an executable
+   A172 constant-output ONNX fixture, and
+   `scripts/test_a172_onnxruntime_smoke.py` verifies that a runtime-enabled
+   PostgreSQL build can run it and route returned atoms through the scorer.
 
 Next engineering work:
 
@@ -568,9 +573,9 @@ Next engineering work:
 
 Near-term recommended order:
 
-1. `A172` ONNX fixture and execution spike: create a tiny executable
-   text-to-atoms ONNX fixture, then run it from PostgreSQL to return atoms
-   before the final trained model exists.
+1. `A172b` ONNX production runtime: replace the tiny constant-output fixture
+   with real tokenizer/model output decoding, add runtime cache diagnostics,
+   and keep the same SQL scorer handoff.
 2. `A190a` generation build plan: design the streaming encoder-backed builder
    around the same runtime abstraction used by query execution.
 3. `A180b` scoring manifest: add learned normalization/scale fields once a

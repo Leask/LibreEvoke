@@ -1869,6 +1869,17 @@ LANGUAGE C IMMUTABLE PARALLEL SAFE;
 COMMENT ON FUNCTION ii42_onnxruntime_build_info() IS
 'Report whether ii42 was compiled with ONNX Runtime C API build support.';
 
+CREATE FUNCTION ii42_onnxruntime_query_atoms(
+    model_path text,
+    query_text text
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_onnxruntime_query_atoms'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_onnxruntime_query_atoms(text, text) IS
+'Run an A172 ONNX text-to-atoms fixture and return atom ids and weights.';
+
 CREATE FUNCTION ii42_runtime_loader_status()
 RETURNS jsonb
 LANGUAGE SQL VOLATILE PARALLEL UNSAFE
@@ -1909,9 +1920,12 @@ AS $$
                     THEN substring(probe.result FROM '^missing:(.*)$')
                 ELSE NULL
             END,
-        'runtime_execution_linked', false,
+        'runtime_execution_linked', build.result LIKE 'enabled:%',
         'runtime_execution_error',
-            'ONNX Runtime query execution is not linked in this ii42 build'
+            CASE
+                WHEN build.result LIKE 'enabled:%' THEN NULL
+                ELSE 'ONNX Runtime query execution is not linked in this ii42 build'
+            END
     )
     FROM probe, build
 $$;
@@ -4305,6 +4319,8 @@ BEGIN
     runtime := manifest->>'runtime';
     runtime_error := CASE
         WHEN runtime = 'mock' THEN NULL
+        WHEN runtime = 'onnxruntime'
+             AND ii42_onnxruntime_build_info() LIKE 'enabled:%' THEN NULL
         WHEN runtime = 'onnxruntime' THEN
             'ONNX Runtime execution is not linked in this ii42 build'
         ELSE format('unsupported ii42 model runtime: %s', runtime)
@@ -4493,6 +4509,7 @@ DECLARE
     manifest jsonb;
     runtime text;
     query_spec jsonb;
+    onnx_result jsonb;
     query_atoms int4[];
     query_weights real[];
 BEGIN
@@ -4534,12 +4551,26 @@ BEGIN
         FROM jsonb_array_elements_text(query_spec->'weights')
             WITH ORDINALITY AS weight(value, ordinality);
     ELSIF runtime = 'onnxruntime' THEN
-        RAISE EXCEPTION
-            'A170 ONNX Runtime execution is not linked in this ii42 build'
-            USING DETAIL =
-                'The model checkout and runtime ABI are validated. Install '
-                'an ii42 build with ONNX Runtime support, or use '
-                'ii42_model_query_atoms(...) for A160 parity tests.';
+        onnx_result := ii42_onnxruntime_query_atoms(
+            runtime_config->>'model_path',
+            query_text
+        );
+        IF jsonb_typeof(onnx_result->'atoms') <> 'array' THEN
+            RAISE EXCEPTION 'ONNX runtime query atoms must be an array';
+        END IF;
+        IF jsonb_typeof(onnx_result->'weights') <> 'array' THEN
+            RAISE EXCEPTION 'ONNX runtime query weights must be an array';
+        END IF;
+
+        SELECT array_agg(value::int4 ORDER BY ordinality)
+        INTO query_atoms
+        FROM jsonb_array_elements_text(onnx_result->'atoms')
+            WITH ORDINALITY AS atom(value, ordinality);
+
+        SELECT array_agg(value::real ORDER BY ordinality)
+        INTO query_weights
+        FROM jsonb_array_elements_text(onnx_result->'weights')
+            WITH ORDINALITY AS weight(value, ordinality);
     ELSE
         RAISE EXCEPTION 'unsupported ii42 model runtime: %', runtime;
     END IF;

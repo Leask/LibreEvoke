@@ -17,6 +17,22 @@ python3 scripts/create_a171_runtime_fixture.py \
     --overwrite
 ```
 
+For an A172 executable smoke fixture, add `--tiny-onnx`:
+
+```bash
+python3 scripts/create_a171_runtime_fixture.py \
+    --output /tmp/ii42_a172_tiny_onnx \
+    --model-id ii42_a172_tiny_onnx \
+    --atom-space a172_tiny_atoms \
+    --scoring-profile bm25sae_v1 \
+    --tiny-onnx \
+    --overwrite
+```
+
+The tiny ONNX fixture ignores the input tensor and returns fixed
+`atom_ids = [0, 1, 2]` and `atom_weights = [2.0, 1.0, 0.5]`. It exists only to
+verify PostgreSQL ONNX Runtime session/run wiring.
+
 The generated checkout has this shape:
 
 ```text

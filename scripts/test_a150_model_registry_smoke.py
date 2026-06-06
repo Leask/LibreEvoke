@@ -995,7 +995,7 @@ def main() -> None:
                     3
                 );
                 ''',
-                'A170 ONNX Runtime execution is not linked',
+                'A172 ONNX Runtime execution is not enabled',
             )
             run_psql_expect_error(
                 args,

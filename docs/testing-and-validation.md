@@ -114,6 +114,22 @@ length mismatch for an invalid one without building a payload. The same suite
 checks `ii42_model_generation_build_plan(...)` before publishing, including
 scoring artifact readiness.
 
+Optional A172 ONNX Runtime smoke:
+
+```bash
+brew install onnxruntime
+python3 -m pip install --user onnx
+make install II42_ENABLE_ONNXRUNTIME=1 \
+    PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config
+python3 scripts/test_a172_onnxruntime_smoke.py \
+    --psql /opt/homebrew/opt/postgresql@18/bin/psql
+```
+
+This script generates a tiny constant-output ONNX text-to-atoms fixture, runs
+`ii42_model_query_text(...)`, and verifies that PostgreSQL receives ONNX atom
+outputs and routes them into the existing evidence-atom scorer. Default builds
+without `II42_ENABLE_ONNXRUNTIME=1` skip this optional smoke.
+
 Shared generation diagnostics are covered by the main integration regression.
 The regression checks that small indexes stay off the shared-cache descriptor
 path, that `cache_epoch` advances after explicit refresh, and that

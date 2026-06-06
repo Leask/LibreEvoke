@@ -186,10 +186,11 @@ A170 is accepted when:
 - query execution uses no pgvector, VectorChord, or external dense retrieval;
 - failure cases are covered by smoke tests.
 
-Current builds satisfy the deterministic mock-fixture, metadata failure, and
-ONNX Runtime C API discovery parts of this contract. The remaining engineering
-work is linking a runtime-enabled ONNX execution path and exposing real runtime
-cache state.
+Current builds satisfy the deterministic mock-fixture, metadata failure, ONNX
+Runtime C API discovery, and optional A172 tiny ONNX execution parts of this
+contract. The remaining engineering work is replacing the tiny constant-output
+fixture with production tokenizer/model output decoding and exposing real
+runtime cache state.
 
 For a concrete checkout fixture that follows this layout, see
 [`a171-runtime-fixture.md`](a171-runtime-fixture.md).
@@ -208,7 +209,7 @@ make II42_ENABLE_ONNXRUNTIME=1
 ```
 
 This enables C API headers and link flags through `pkg-config libonnxruntime`.
-It does not by itself make `ii42_model_query_text(...)` execute ONNX models.
-The SQL path must still add session creation, tokenizer execution, output atom
-decoding, and runtime cache diagnostics before ONNX text queries are considered
-ready.
+With a `--tiny-onnx` fixture, `ii42_model_query_text(...)` can execute ONNX and
+route returned atoms into the scorer. Production text queries still need real
+tokenizer execution, model output decoding, bounded runtime cache diagnostics,
+and a promoted model artifact before this path is release-ready.

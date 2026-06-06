@@ -18,6 +18,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--atom-space', default='ii42_a171_fixture_atoms')
     parser.add_argument('--scoring-profile', default='bm25sae_v1')
     parser.add_argument('--onnx-file', type=Path)
+    parser.add_argument('--tiny-onnx', action='store_true')
     parser.add_argument('--overwrite', action='store_true')
     return parser.parse_args()
 
@@ -50,6 +51,70 @@ def prepare_output(path: Path, overwrite: bool) -> None:
     path.mkdir(parents=True)
 
 
+def write_tiny_onnx(path: Path) -> None:
+    try:
+        import onnx
+        from onnx import TensorProto, helper
+    except ImportError as exc:
+        raise RuntimeError(
+            'creating --tiny-onnx fixtures requires the Python onnx package',
+        ) from exc
+
+    input_ids = helper.make_tensor_value_info(
+        'input_ids',
+        TensorProto.INT64,
+        [1, 1],
+    )
+    atom_ids = helper.make_tensor_value_info(
+        'atom_ids',
+        TensorProto.INT64,
+        [3],
+    )
+    atom_weights = helper.make_tensor_value_info(
+        'atom_weights',
+        TensorProto.FLOAT,
+        [3],
+    )
+    atom_tensor = helper.make_tensor(
+        name='const_atom_ids',
+        data_type=TensorProto.INT64,
+        dims=[3],
+        vals=[0, 1, 2],
+    )
+    weight_tensor = helper.make_tensor(
+        name='const_atom_weights',
+        data_type=TensorProto.FLOAT,
+        dims=[3],
+        vals=[2.0, 1.0, 0.5],
+    )
+    graph = helper.make_graph(
+        nodes=[
+            helper.make_node(
+                'Constant',
+                inputs=[],
+                outputs=['atom_ids'],
+                value=atom_tensor,
+            ),
+            helper.make_node(
+                'Constant',
+                inputs=[],
+                outputs=['atom_weights'],
+                value=weight_tensor,
+            ),
+        ],
+        name='ii42_a172_tiny_text_to_atoms',
+        inputs=[input_ids],
+        outputs=[atom_ids, atom_weights],
+    )
+    model = helper.make_model(
+        graph,
+        producer_name='ii42-a172-fixture',
+        opset_imports=[helper.make_opsetid('', 13)],
+    )
+    onnx.checker.check_model(model)
+    onnx.save(model, path)
+
+
 def main() -> None:
     args = parse_args()
     prepare_output(args.output, args.overwrite)
@@ -67,8 +132,13 @@ def main() -> None:
     atom_space_path = sae_dir / 'atom_space.json'
     scoring_path = calibration_dir / 'scoring_profile.json'
 
+    if args.onnx_file is not None and args.tiny_onnx:
+        raise ValueError('--onnx-file and --tiny-onnx are mutually exclusive')
+
     if args.onnx_file is not None:
         shutil.copyfile(args.onnx_file, onnx_path)
+    elif args.tiny_onnx:
+        write_tiny_onnx(onnx_path)
     else:
         onnx_path.write_bytes(
             b'ii42 A171 placeholder; replace with a real ONNX model\n',
@@ -118,6 +188,11 @@ def main() -> None:
         'runtime': 'onnxruntime',
         'runtime_abi': 'ii42_onnx_text_atoms_v1',
         'model_format': 'onnx',
+        'runtime_io': {
+            'input_ids': 'input_ids',
+            'atom_ids': 'atom_ids',
+            'atom_weights': 'atom_weights',
+        },
         'latent_dims': 128,
         'query_active_default': 16,
         'doc_active_default': 32,
@@ -154,7 +229,9 @@ def main() -> None:
         'model_id': args.model_id,
         'path': str(args.output),
         'manifest': str(args.output / 'manifest.json'),
-        'runtime_execution_ready': args.onnx_file is not None,
+        'runtime_execution_ready': (
+            args.onnx_file is not None or args.tiny_onnx
+        ),
     }, indent=2, sort_keys=True))
 
 

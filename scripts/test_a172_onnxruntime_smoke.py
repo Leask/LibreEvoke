@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+DB_NAME_RE = re.compile(r'^[A-Za-z_][A-Za-z0-9_]*$')
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Run the optional A172 ONNX Runtime smoke test.',
+    )
+    parser.add_argument('--psql', default='psql')
+    parser.add_argument('--admin-db', default='postgres')
+    parser.add_argument('--db', default='ii42_a172_onnx_smoke')
+    parser.add_argument('--keep-db', action='store_true')
+    return parser.parse_args()
+
+
+def validate_db_name(dbname: str) -> None:
+    if DB_NAME_RE.fullmatch(dbname) is None:
+        raise ValueError(f'unsafe database name: {dbname}')
+
+
+def psql_cmd(args: argparse.Namespace, dbname: str) -> list[str]:
+    return [
+        args.psql,
+        '-X',
+        '-q',
+        '-t',
+        '-A',
+        '-d',
+        dbname,
+        '-v',
+        'ON_ERROR_STOP=1',
+    ]
+
+
+def run_psql(args: argparse.Namespace, dbname: str, sql: str) -> str:
+    result = subprocess.run(
+        psql_cmd(args, dbname),
+        input=sql,
+        text=True,
+        cwd=REPO_ROOT,
+        check=False,
+        capture_output=True,
+    )
+    if result.returncode != 0:
+        if result.stdout:
+            print(result.stdout, file=sys.stderr)
+        if result.stderr:
+            print(result.stderr, file=sys.stderr)
+        result.check_returncode()
+    return result.stdout.strip()
+
+
+def reset_db(args: argparse.Namespace) -> None:
+    validate_db_name(args.db)
+    run_psql(
+        args,
+        args.admin_db,
+        f'''
+        SELECT pg_terminate_backend(pid)
+        FROM pg_stat_activity
+        WHERE datname = '{args.db}'
+          AND pid <> pg_backend_pid();
+        DROP DATABASE IF EXISTS {args.db};
+        CREATE DATABASE {args.db} TEMPLATE template0;
+        ''',
+    )
+
+
+def drop_db(args: argparse.Namespace) -> None:
+    validate_db_name(args.db)
+    run_psql(
+        args,
+        args.admin_db,
+        f'''
+        SELECT pg_terminate_backend(pid)
+        FROM pg_stat_activity
+        WHERE datname = '{args.db}'
+          AND pid <> pg_backend_pid();
+        DROP DATABASE IF EXISTS {args.db};
+        ''',
+    )
+
+
+def create_tiny_fixture(root: Path) -> Path:
+    output = root / 'ii42_a172_tiny_onnx'
+    subprocess.run(
+        [
+            sys.executable,
+            str(REPO_ROOT / 'scripts/create_a171_runtime_fixture.py'),
+            '--output',
+            str(output),
+            '--model-id',
+            'ii42_a172_tiny_onnx',
+            '--atom-space',
+            'a172_tiny_atoms',
+            '--tiny-onnx',
+            '--overwrite',
+        ],
+        check=True,
+        cwd=REPO_ROOT,
+    )
+    return output
+
+
+def smoke_sql(model_path: Path) -> str:
+    escaped_path = str(model_path).replace("'", "''")
+    return f'''
+    CREATE EXTENSION ii42;
+    CREATE SCHEMA a172;
+
+    SELECT ii42_model_create_table('a172', 'models');
+    SELECT ii42_sae_generation_create_table('a172', 'generations');
+    SELECT ii42_model_register(
+        'a172.models'::regclass,
+        'ii42_a172_tiny_onnx',
+        '{escaped_path}',
+        '{{"purpose": "a172-onnx-smoke"}}'::jsonb
+    );
+
+    CREATE TABLE docs (
+        id int PRIMARY KEY,
+        body text NOT NULL
+    );
+    INSERT INTO docs (id, body) VALUES
+        (1, 'alpha cuda'),
+        (2, 'semantic gpu'),
+        (3, 'optimization graph');
+
+    CREATE INDEX docs_body_idx
+    ON docs
+    USING ii42 (body)
+    WITH (
+        model = 'ii42_a172_tiny_onnx',
+        model_path = '{escaped_path}',
+        generation_table = 'a172.generations',
+        generation_id = 'tiny_generation',
+        atom_space = 'a172_tiny_atoms',
+        scoring_profile = 'bm25sae_v1'
+    );
+
+    SELECT ii42_model_generation_upsert(
+        'docs_body_idx'::regclass,
+        ii42_evidence_atom_build_generation(
+            3,
+            ARRAY['doc-a', 'doc-b', 'doc-c']::text[],
+            ARRAY[
+                'latent:gpu',
+                'token:cuda',
+                'token:optimization'
+            ]::text[],
+            ARRAY[1, 0, 0]::int2[],
+            ARRAY[0, 2, 4, 6]::int4[],
+            ARRAY[0, 1, 0, 1, 0, 2]::int4[],
+            ARRAY[0.35, 1.00, 0.90, 0.20, 0.40, 0.95]::real[],
+            ARRAY[0, 3, 5, 6]::int4[],
+            ARRAY[1, 2, 0, 0, 1, 2]::int4[],
+            ARRAY[0.90, 0.40, 0.35, 1.00, 0.20, 0.95]::real[]
+        ),
+        '{{"purpose": "a172-onnx-smoke"}}'::jsonb
+    );
+
+    DO $$
+    DECLARE
+        build_info text;
+        runtime_status jsonb;
+        deployment_status jsonb;
+        actual int[];
+        expected int[] := ARRAY[1, 0, 2]::int[];
+    BEGIN
+        SELECT ii42_onnxruntime_build_info()
+        INTO build_info;
+
+        IF build_info NOT LIKE 'enabled:%' THEN
+            RAISE EXCEPTION 'A172 smoke requires runtime-enabled build: %',
+                build_info;
+        END IF;
+
+        SELECT ii42_model_runtime_status('docs_body_idx'::regclass)
+        INTO runtime_status;
+
+        IF (
+            runtime_status#>>'{{runtime,can_execute_in_this_build}}'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'runtime should be executable: %',
+                runtime_status;
+        END IF;
+
+        SELECT ii42_model_deployment_status('docs_body_idx'::regclass)
+        INTO deployment_status;
+
+        IF (
+            deployment_status->>'text_query_ready'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'text query should be deployment-ready: %',
+                deployment_status;
+        END IF;
+
+        SELECT array_agg(doc_ord ORDER BY rank)
+        INTO actual
+        FROM ii42_model_query_text(
+            'docs_body_idx'::regclass,
+            'any text reaches tiny onnx',
+            3
+        );
+
+        IF actual IS DISTINCT FROM expected THEN
+            RAISE EXCEPTION 'A172 ONNX query mismatch: expected % actual %',
+                expected, actual;
+        END IF;
+    END;
+    $$;
+    '''
+
+
+def main() -> None:
+    args = parse_args()
+    reset_db(args)
+    try:
+        run_psql(args, args.db, 'CREATE EXTENSION ii42;')
+        build_info = run_psql(
+            args,
+            args.db,
+            'SELECT ii42_onnxruntime_build_info();',
+        )
+        if not build_info.startswith('enabled:'):
+            print(
+                'A172 ONNX Runtime smoke skipped: '
+                f'build_info={build_info}',
+            )
+            return
+
+        with tempfile.TemporaryDirectory(prefix='ii42_a172_') as tmp:
+            model_path = create_tiny_fixture(Path(tmp))
+            reset_db(args)
+            run_psql(args, args.db, smoke_sql(model_path))
+            print(json.dumps({
+                'status': 'passed',
+                'model_path': str(model_path),
+            }, sort_keys=True))
+    finally:
+        if not args.keep_db:
+            drop_db(args)
+
+
+if __name__ == '__main__':
+    main()

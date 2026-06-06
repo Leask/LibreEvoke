@@ -6,6 +6,7 @@
 #include <fcntl.h>
 #include <math.h>
 #include <sys/stat.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "access/htup_details.h"
@@ -5564,6 +5565,260 @@ ii42_onnxruntime_build_info(PG_FUNCTION_ARGS)
         ORT_API_VERSION)));
 #else
     PG_RETURN_TEXT_P(cstring_to_text("disabled"));
+#endif
+}
+
+#ifdef II42_ENABLE_ONNXRUNTIME
+static double
+ii42_monotonic_ms(void)
+{
+    struct timespec ts;
+
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) != 0)
+    {
+        return 0.0;
+    }
+    return ((double) ts.tv_sec * 1000.0)
+        + ((double) ts.tv_nsec / 1000000.0);
+}
+
+static void
+ii42_ort_check(const OrtApi *ort, OrtStatus *status, const char *step)
+{
+    const char *message;
+    char *message_copy;
+
+    if (status == NULL)
+    {
+        return;
+    }
+    message = ort->GetErrorMessage(status);
+    message_copy = pstrdup(message == NULL ? "unknown ONNX Runtime error" : message);
+    ort->ReleaseStatus(status);
+    ereport(
+        ERROR,
+        (
+            errmsg("ONNX Runtime execution failed during %s", step),
+            errdetail("%s", message_copy)
+        )
+    );
+}
+#endif
+
+PG_FUNCTION_INFO_V1(ii42_onnxruntime_query_atoms);
+Datum
+ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
+{
+#ifndef II42_ENABLE_ONNXRUNTIME
+    ereport(
+        ERROR,
+        (
+            errmsg("A172 ONNX Runtime execution is not enabled"),
+            errdetail(
+                "Rebuild ii42 with II42_ENABLE_ONNXRUNTIME=1 to execute "
+                "ONNX text-to-atoms fixtures.")
+        )
+    );
+    PG_RETURN_NULL();
+#else
+    char *model_path;
+    char *query_text;
+    char *manifest_text;
+    Datum manifest;
+    char *encoder_relpath;
+    char *encoder_path;
+    const OrtApiBase *api_base;
+    const OrtApi *ort;
+    OrtEnv *env = NULL;
+    OrtSessionOptions *session_options = NULL;
+    OrtSession *session = NULL;
+    OrtMemoryInfo *memory_info = NULL;
+    OrtValue *input_tensor = NULL;
+    OrtValue *outputs[2] = {NULL, NULL};
+    int64 input_data[1];
+    int64 input_shape[2] = {1, 1};
+    const char *input_names[1] = {"input_ids"};
+    const char *output_names[2] = {"atom_ids", "atom_weights"};
+    OrtTensorTypeAndShapeInfo *atom_shape = NULL;
+    OrtTensorTypeAndShapeInfo *weight_shape = NULL;
+    size_t atom_count = 0;
+    size_t weight_count = 0;
+    int64 *atom_data = NULL;
+    float *weight_data = NULL;
+    StringInfoData json;
+    double started_ms;
+    double elapsed_ms;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    {
+        ereport(ERROR, (errmsg("model path and query text are required")));
+    }
+
+    a150_require_superuser();
+    model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
+    query_text = text_to_cstring(PG_GETARG_TEXT_PP(1));
+    if (query_text[0] == '\0')
+    {
+        ereport(ERROR, (errmsg("query text must not be empty")));
+    }
+
+    manifest_text = a150_read_manifest_text(model_path, NULL);
+    manifest = a150_manifest_jsonb_from_text(manifest_text);
+    a150_validate_manifest(manifest, NULL, model_path);
+    encoder_relpath = a150_manifest_artifact_relpath(manifest, "encoder");
+    encoder_path = a150_artifact_path(model_path, "encoder", encoder_relpath);
+
+    api_base = OrtGetApiBase();
+    if (api_base == NULL)
+    {
+        ereport(ERROR, (errmsg("ONNX Runtime API base is unavailable")));
+    }
+    ort = api_base->GetApi(ORT_API_VERSION);
+    if (ort == NULL)
+    {
+        ereport(ERROR, (errmsg("ONNX Runtime API is unavailable")));
+    }
+
+    started_ms = ii42_monotonic_ms();
+    ii42_ort_check(
+        ort,
+        ort->CreateEnv(ORT_LOGGING_LEVEL_WARNING, "ii42", &env),
+        "CreateEnv");
+    ii42_ort_check(
+        ort,
+        ort->CreateSessionOptions(&session_options),
+        "CreateSessionOptions");
+    ii42_ort_check(
+        ort,
+        ort->CreateSession(env, encoder_path, session_options, &session),
+        "CreateSession");
+
+    /*
+     * A172 validates ONNX execution, not the final tokenizer. The tiny fixture
+     * ignores this scalar input; production models will replace it with real
+     * tokenized tensors under the same runtime contract.
+     */
+    input_data[0] = (int64) strlen(query_text);
+    ii42_ort_check(
+        ort,
+        ort->CreateCpuMemoryInfo(
+            OrtArenaAllocator,
+            OrtMemTypeDefault,
+            &memory_info),
+        "CreateCpuMemoryInfo");
+    ii42_ort_check(
+        ort,
+        ort->CreateTensorWithDataAsOrtValue(
+            memory_info,
+            input_data,
+            sizeof(input_data),
+            input_shape,
+            2,
+            ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
+            &input_tensor),
+        "CreateTensorWithDataAsOrtValue");
+    ii42_ort_check(
+        ort,
+        ort->Run(
+            session,
+            NULL,
+            input_names,
+            (const OrtValue *const *) &input_tensor,
+            1,
+            output_names,
+            2,
+            outputs),
+        "Run");
+
+    ii42_ort_check(
+        ort,
+        ort->GetTensorTypeAndShape(outputs[0], &atom_shape),
+        "GetTensorTypeAndShape(atom_ids)");
+    ii42_ort_check(
+        ort,
+        ort->GetTensorShapeElementCount(atom_shape, &atom_count),
+        "GetTensorShapeElementCount(atom_ids)");
+    ii42_ort_check(
+        ort,
+        ort->GetTensorTypeAndShape(outputs[1], &weight_shape),
+        "GetTensorTypeAndShape(atom_weights)");
+    ii42_ort_check(
+        ort,
+        ort->GetTensorShapeElementCount(weight_shape, &weight_count),
+        "GetTensorShapeElementCount(atom_weights)");
+    if (atom_count == 0 || atom_count != weight_count || atom_count > 4096)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid ONNX text-to-atoms output"),
+                errdetail(
+                    "atom_count=%zu weight_count=%zu; expected matching "
+                    "non-empty arrays no longer than 4096.",
+                    atom_count,
+                    weight_count)
+            )
+        );
+    }
+
+    ii42_ort_check(
+        ort,
+        ort->GetTensorMutableData(outputs[0], (void **) &atom_data),
+        "GetTensorMutableData(atom_ids)");
+    ii42_ort_check(
+        ort,
+        ort->GetTensorMutableData(outputs[1], (void **) &weight_data),
+        "GetTensorMutableData(atom_weights)");
+    elapsed_ms = ii42_monotonic_ms() - started_ms;
+
+    initStringInfo(&json);
+    appendStringInfoString(&json, "{\"atoms\":[");
+    for (size_t i = 0; i < atom_count; i++)
+    {
+        if (atom_data[i] < 0 || atom_data[i] > PG_INT32_MAX)
+        {
+            ereport(ERROR, (errmsg("ONNX atom id is outside int4 range")));
+        }
+        if (i > 0)
+        {
+            appendStringInfoChar(&json, ',');
+        }
+        appendStringInfo(&json, "%d", (int) atom_data[i]);
+    }
+    appendStringInfoString(&json, "],\"weights\":[");
+    for (size_t i = 0; i < weight_count; i++)
+    {
+        if (!isfinite(weight_data[i]) || weight_data[i] < 0.0f)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ONNX atom weight must be finite and non-negative"))
+            );
+        }
+        if (i > 0)
+        {
+            appendStringInfoChar(&json, ',');
+        }
+        appendStringInfo(&json, "%.9g", (double) weight_data[i]);
+    }
+    appendStringInfo(
+        &json,
+        "],\"runtime\":\"onnxruntime\",\"atom_count\":%zu,"
+        "\"latency_ms\":%.3f}",
+        atom_count,
+        elapsed_ms < 0.0 ? 0.0 : elapsed_ms);
+
+    ort->ReleaseTensorTypeAndShapeInfo(atom_shape);
+    ort->ReleaseTensorTypeAndShapeInfo(weight_shape);
+    ort->ReleaseValue(outputs[0]);
+    ort->ReleaseValue(outputs[1]);
+    ort->ReleaseValue(input_tensor);
+    ort->ReleaseMemoryInfo(memory_info);
+    ort->ReleaseSession(session);
+    ort->ReleaseSessionOptions(session_options);
+    ort->ReleaseEnv(env);
+
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data)));
 #endif
 }
 
