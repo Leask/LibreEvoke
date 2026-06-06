@@ -74,6 +74,8 @@ Implemented and verified:
 - backend-local ONNX session cache diagnostics and clear helper for
   runtime-enabled builds;
 - A171 runtime ABI and `bm25sae_v1` scoring contract SQL helpers;
+- limited artifact-driven ONNX tokenizer/output decoding through
+  `ii42_token_hash_v1` and `runtime_output`;
 - A180 scoring artifact reader and `bm25sae_v1` artifact compatibility checks;
 - A190 generation build job table and status/update helpers for resumable
   builder control-plane tracking;
@@ -89,7 +91,8 @@ Implemented and verified:
 
 Not implemented yet:
 
-- production tokenizer/normalizer/model execution for `runtime = "onnxruntime"`;
+- production tokenizer/normalizer semantics beyond the limited
+  `ii42_token_hash_v1` engineering contract;
 - multi-session ONNX cache sizing and memory accounting for final model
   artifacts;
 - document-side encoder execution during generation build;
@@ -153,9 +156,9 @@ The exact names can still change. The important shape is:
 | Model quality gate | Open | Promote M160A/M160B only after official full-corpus matrix beats BM25+dense and cost is acceptable |
 | A150 model registry | Usable | Keep compatibility aliases but document generic product names as canonical |
 | Model checkout contract | Partial | Required manifest fields, A170 runtime ABI and runtime IO whitelist, artifact path/checksum validation, and model/generation compatibility checks exist |
-| Built-in encoder runtime | Partial | ONNX Runtime is the selected first runtime; runtime-enabled builds execute the A172 fixture with manifest-declared IO, while production tokenizer/model semantics remain pending |
+| Built-in encoder runtime | Partial | ONNX Runtime is the selected first runtime; runtime-enabled builds execute the A172 fixture with manifest-declared IO and limited artifact-driven tokenization, while promoted-model semantics remain pending |
 | Document generation build | Partial | Low-level EATMH builder and precomputed-atom table builder exist; streaming encoder-backed document builder is still pending |
-| Query-time text-to-atoms | Partial | `ii42_model_query_text(...)` exists with deterministic mock fixtures and optional A172 tiny ONNX execution; promoted-model execution is still pending |
+| Query-time text-to-atoms | Partial | `ii42_model_query_text(...)` exists with deterministic mock fixtures and optional A172 tiny ONNX execution through a model-agnostic tokenizer/output contract; promoted-model execution is still pending |
 | Unified BM25+SAE scoring | Partial | `bm25sae_v1` contract and scoring artifact checks exist; learned weights/normalization still come from promoted model artifact |
 | Read-only generation storage | Usable | Product helpers publish/delete model-backed generations from `bytea`, server-local files, and precomputed atom tables |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
@@ -555,11 +558,11 @@ Current completed slice:
 Next engineering work:
 
 1. Keep M160A/M160B training and official gate work separate from product code.
-2. Complete the deployable model checkout format for ONNX inference:
-   - tokenizer/normalizer files;
-   - final tokenizer/runtime tensor semantics;
-   - output atom id/weight encoding;
-   - runtime ABI version.
+2. Complete the deployable model checkout format for promoted ONNX inference:
+   - final tokenizer/normalizer semantics;
+   - model-specific runtime tensor semantics if they exceed
+     `ii42_token_hash_v1`;
+   - scoring/runtime ABI versioning for the nominated checkpoint.
 3. Replace the A172 fixture execution path with promoted-model semantics:
    - tokenize query text;
    - run model;

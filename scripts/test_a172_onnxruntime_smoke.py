@@ -113,6 +113,12 @@ def create_tiny_fixture(root: Path) -> Path:
             'sparse_ids',
             '--runtime-atom-weights-name',
             'sparse_values',
+            '--runtime-max-length',
+            '4',
+            '--runtime-hash-modulo',
+            '1024',
+            '--runtime-output-max-atoms',
+            '8',
             '--overwrite',
         ],
         check=True,
@@ -229,6 +235,17 @@ def smoke_sql(model_path: Path) -> str:
             OR direct_runtime_result#>>'{{runtime_io,atom_weights}}' <>
                 'sparse_values' THEN
             RAISE EXCEPTION 'ONNX runtime_io mismatch: %',
+                direct_runtime_result;
+        END IF;
+
+        IF direct_runtime_result#>>'{{tokenizer,type}}' <>
+                'ii42_token_hash_v1'
+            OR (direct_runtime_result#>>'{{tokenizer,max_length}}')::int <> 4
+            OR (direct_runtime_result#>>'{{tokenizer,token_count}}')::int <> 4
+            OR (
+                direct_runtime_result#>>'{{output_decoder,max_atoms}}'
+            )::int <> 8 THEN
+            RAISE EXCEPTION 'ONNX tokenizer/output decoder mismatch: %',
                 direct_runtime_result;
         END IF;
 

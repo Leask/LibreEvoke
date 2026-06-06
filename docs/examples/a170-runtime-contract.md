@@ -70,6 +70,11 @@ A170 should extend the A150 manifest with runtime and compatibility metadata:
     "atom_ids": "atom_ids",
     "atom_weights": "atom_weights"
   },
+  "runtime_output": {
+    "atom_id_dtype": "int64",
+    "atom_weight_dtype": "float32",
+    "max_atoms": 4096
+  },
   "latent_dims": 16384,
   "query_active_default": 96,
   "doc_active_default": 128,
@@ -119,6 +124,9 @@ Current implementation status:
   - `model_format = "onnx"`.
 - `runtime_io.input_ids`, `runtime_io.atom_ids`, and
   `runtime_io.atom_weights` must be non-empty tensor names.
+- `runtime_output.atom_id_dtype` must be `int64`,
+  `runtime_output.atom_weight_dtype` must be `float32`, and
+  `runtime_output.max_atoms` must be declared.
 - Artifact paths are validated as relative checkout-local paths.
 - Artifact SHA-256 checksums are verified during manifest read/register.
 - Model-backed query helpers validate generation compatibility before scoring.
@@ -139,6 +147,10 @@ Current implementation status:
   tests and return a clear runtime-enabled-build error for ONNX execution.
 - Runtime-enabled A172 builds read ONNX input/output tensor names from
   `manifest.runtime_io`, with fixture-compatible defaults as fallback names.
+- Runtime-enabled A172 builds support the first limited engineering tokenizer,
+  `ii42_token_hash_v1`, from the tokenizer artifact. The runtime creates an
+  `int64[1, max_length]` input tensor and decodes `int64` atom ids plus
+  `float32` atom weights from ONNX outputs.
 
 ## SQL Shape
 
@@ -221,9 +233,11 @@ make II42_ENABLE_ONNXRUNTIME=1
 
 This enables C API headers and link flags through `pkg-config libonnxruntime`.
 With a `--tiny-onnx` fixture, `ii42_model_query_text(...)` can execute ONNX and
-route returned atoms into the scorer. Production text queries still need real
-tokenizer execution, production output decoding semantics, production cache
-sizing policy, and a promoted model artifact before this path is release-ready.
+route returned atoms into the scorer. The current tokenizer/output decoder is a
+limited engineering contract, not the final promoted model tokenizer. Production
+text queries still need the promoted model artifact, final tokenizer semantics,
+production cache sizing policy, and product gate evidence before this path is
+release-ready.
 
 Runtime-enabled builds expose the current backend session cache through:
 

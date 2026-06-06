@@ -22,6 +22,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--runtime-input-name', default='input_ids')
     parser.add_argument('--runtime-atom-ids-name', default='atom_ids')
     parser.add_argument('--runtime-atom-weights-name', default='atom_weights')
+    parser.add_argument('--runtime-max-length', default=1, type=int)
+    parser.add_argument('--runtime-hash-modulo', default=65536, type=int)
+    parser.add_argument('--runtime-output-max-atoms', default=4096, type=int)
     parser.add_argument('--overwrite', action='store_true')
     return parser.parse_args()
 
@@ -64,6 +67,7 @@ def write_tiny_onnx(
     input_name: str,
     atom_ids_name: str,
     atom_weights_name: str,
+    max_length: int,
 ) -> None:
     try:
         import onnx
@@ -76,7 +80,7 @@ def write_tiny_onnx(
     input_ids = helper.make_tensor_value_info(
         input_name,
         TensorProto.INT64,
-        [1, 1],
+        [1, max_length],
     )
     atom_ids = helper.make_tensor_value_info(
         atom_ids_name,
@@ -139,6 +143,12 @@ def main() -> None:
         args.runtime_atom_weights_name,
         '--runtime-atom-weights-name',
     )
+    if args.runtime_max_length <= 0:
+        raise ValueError('--runtime-max-length must be positive')
+    if args.runtime_hash_modulo < 2:
+        raise ValueError('--runtime-hash-modulo must be at least 2')
+    if args.runtime_output_max_atoms <= 0:
+        raise ValueError('--runtime-output-max-atoms must be positive')
     prepare_output(args.output, args.overwrite)
 
     encoder_dir = args.output / 'encoder'
@@ -165,6 +175,7 @@ def main() -> None:
             args.runtime_input_name,
             args.runtime_atom_ids_name,
             args.runtime_atom_weights_name,
+            args.runtime_max_length,
         )
     else:
         onnx_path.write_bytes(
@@ -174,9 +185,15 @@ def main() -> None:
     write_json(
         tokenizer_path,
         {
-            'type': 'ii42_fixture_tokenizer',
+            'type': 'ii42_token_hash_v1',
+            'max_length': args.runtime_max_length,
+            'pad_token_id': 0,
+            'hash_modulo': args.runtime_hash_modulo,
             'normalization': 'utf8-lowercase-whitespace',
-            'note': 'fixture only; replace before runtime execution',
+            'note': (
+                'engineering tokenizer contract; replace artifact to switch '
+                'models without changing SQL code'
+            ),
         },
     )
     write_json(
@@ -219,6 +236,11 @@ def main() -> None:
             'input_ids': args.runtime_input_name,
             'atom_ids': args.runtime_atom_ids_name,
             'atom_weights': args.runtime_atom_weights_name,
+        },
+        'runtime_output': {
+            'atom_id_dtype': 'int64',
+            'atom_weight_dtype': 'float32',
+            'max_atoms': args.runtime_output_max_atoms,
         },
         'latent_dims': 128,
         'query_active_default': 16,

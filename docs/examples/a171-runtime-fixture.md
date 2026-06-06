@@ -33,6 +33,11 @@ The tiny ONNX fixture ignores the input tensor and returns fixed
 `atom_ids = [0, 1, 2]` and `atom_weights = [2.0, 1.0, 0.5]`. It exists only to
 verify PostgreSQL ONNX Runtime session/run wiring.
 
+The generated tokenizer artifact uses the limited engineering tokenizer
+`ii42_token_hash_v1`: ASCII whitespace tokenization, optional lowercasing, fixed
+`max_length`, pad id, and a hash vocabulary. This is deliberately model-agnostic
+runtime plumbing, not the final promoted model tokenizer.
+
 Use the runtime-name overrides when validating a non-default model IO contract:
 
 ```bash
@@ -44,6 +49,8 @@ python3 scripts/create_a171_runtime_fixture.py \
     --runtime-input-name tokens \
     --runtime-atom-ids-name sparse_ids \
     --runtime-atom-weights-name sparse_values \
+    --runtime-max-length 4 \
+    --runtime-output-max-atoms 8 \
     --overwrite
 ```
 

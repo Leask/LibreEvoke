@@ -269,6 +269,11 @@ def write_a170_model_checkout(
             'atom_ids': 'atom_ids',
             'atom_weights': 'atom_weights',
         },
+        'runtime_output': {
+            'atom_id_dtype': 'int64',
+            'atom_weight_dtype': 'float32',
+            'max_atoms': 4096,
+        },
         'latent_dims': 128,
         'query_active_default': 16,
         'doc_active_default': 32,

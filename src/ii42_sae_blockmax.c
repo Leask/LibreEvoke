@@ -55,6 +55,7 @@
 #define SAE_GENERATION_CACHE_STATE_COLS 7
 #define SAE_PLAN_REF_NONE UINT32_MAX
 #define A150_MAX_MANIFEST_BYTES (16 * 1024 * 1024)
+#define A150_MAX_ARTIFACT_TEXT_BYTES (64 * 1024 * 1024)
 
 extern int ii42_onnxruntime_session_cache_size;
 int ii42_onnxruntime_session_cache_size = 1;
@@ -3746,7 +3747,7 @@ a150_read_manifest_text(const char *model_path, Size *len_out)
     {
         ereport(ERROR, (errmsg("A150 manifest must be a regular file")));
     }
-    if (st.st_size <= 0 || st.st_size > A150_MAX_MANIFEST_BYTES)
+    if (st.st_size <= 0 || st.st_size > A150_MAX_ARTIFACT_TEXT_BYTES)
     {
         ereport(
             ERROR,
@@ -3844,7 +3845,7 @@ a150_read_artifact_text(
             (
                 errmsg("invalid A170 model artifact"),
                 errdetail(
-                    "artifact \"%s\" size must be between 1 byte and 16 MiB.",
+                    "artifact \"%s\" size must be between 1 byte and 64 MiB.",
                     artifact_key)
             )
         );
@@ -4362,6 +4363,18 @@ a150_manifest_artifact_relpath(Datum manifest, const char *artifact_key)
 }
 
 #ifdef II42_ENABLE_ONNXRUNTIME
+typedef struct Ii42OnnxTokenizedInput
+{
+    int64 *input_ids;
+    int64 shape[2];
+    int32 max_length;
+    int32 token_count;
+    int32 pad_token_id;
+    int32 hash_modulo;
+    char *tokenizer_type;
+    char *normalization;
+} Ii42OnnxTokenizedInput;
+
 static char *
 a150_manifest_text_path(
     Datum manifest,
@@ -4448,6 +4461,295 @@ a150_manifest_text_path(
     SPI_finish();
     return value;
 }
+
+static char *
+a150_jsonb_text_key(Datum jsonb_value, const char *key, const char *fallback)
+{
+    Oid argtypes[2] = {JSONBOID, TEXTOID};
+    Datum values[2] = {
+        jsonb_value,
+        CStringGetTextDatum(key)
+    };
+    char nulls[2] = {' ', ' '};
+    MemoryContext caller_context = CurrentMemoryContext;
+    int spi_result;
+    bool isnull = false;
+    Datum value_datum;
+    char *value;
+    const char *query = "SELECT $1->>$2";
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("could not connect to SPI")));
+    }
+    spi_result = SPI_execute_with_args(
+        query,
+        2,
+        argtypes,
+        values,
+        nulls,
+        true,
+        1);
+    if (spi_result < 0 || SPI_processed != 1)
+    {
+        SPI_finish();
+        ereport(ERROR, (errmsg("could not inspect A170 JSON artifact")));
+    }
+
+    value_datum = SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        1,
+        &isnull);
+    if (isnull)
+    {
+        SPI_finish();
+        return fallback == NULL
+            ? NULL
+            : MemoryContextStrdup(caller_context, fallback);
+    }
+
+    value = TextDatumGetCString(value_datum);
+    if (value[0] == '\0')
+    {
+        SPI_finish();
+        return fallback == NULL
+            ? NULL
+            : MemoryContextStrdup(caller_context, fallback);
+    }
+
+    value = MemoryContextStrdup(caller_context, value);
+    SPI_finish();
+    return value;
+}
+
+static char *
+a150_jsonb_text_path(
+    Datum jsonb_value,
+    const char *path0,
+    const char *path1,
+    const char *fallback)
+{
+    return a150_manifest_text_path(jsonb_value, path0, path1, fallback);
+}
+
+static int32
+a150_parse_int32_setting(
+    const char *value,
+    const char *setting,
+    int32 fallback,
+    int32 min_value,
+    int32 max_value)
+{
+    char *endptr;
+    long parsed;
+
+    if (value == NULL)
+    {
+        return fallback;
+    }
+    errno = 0;
+    parsed = strtol(value, &endptr, 10);
+    if (errno != 0 || endptr == value || *endptr != '\0'
+        || parsed < min_value || parsed > max_value)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid A170 runtime setting"),
+                errdetail(
+                    "%s must be an integer between %d and %d.",
+                    setting,
+                    min_value,
+                    max_value)
+            )
+        );
+    }
+    return (int32) parsed;
+}
+
+static int32
+a150_jsonb_int_key(
+    Datum jsonb_value,
+    const char *key,
+    int32 fallback,
+    int32 min_value,
+    int32 max_value)
+{
+    char *value = a150_jsonb_text_key(jsonb_value, key, NULL);
+
+    return a150_parse_int32_setting(
+        value,
+        key,
+        fallback,
+        min_value,
+        max_value);
+}
+
+static int32
+a150_jsonb_int_path(
+    Datum jsonb_value,
+    const char *path0,
+    const char *path1,
+    int32 fallback,
+    int32 min_value,
+    int32 max_value)
+{
+    char *value = a150_jsonb_text_path(jsonb_value, path0, path1, NULL);
+    char setting[128];
+
+    snprintf(setting, sizeof(setting), "%s.%s", path0, path1);
+    return a150_parse_int32_setting(
+        value,
+        setting,
+        fallback,
+        min_value,
+        max_value);
+}
+
+static Datum
+a150_model_artifact_jsonb(
+    Datum manifest,
+    const char *model_path,
+    const char *artifact_key)
+{
+    char *relpath = a150_manifest_artifact_relpath(manifest, artifact_key);
+    char *artifact_text = a150_read_artifact_text(
+        model_path,
+        artifact_key,
+        relpath,
+        NULL);
+
+    return a150_manifest_jsonb_from_text(artifact_text);
+}
+
+static uint64
+ii42_hash_token_bytes(const char *token, Size len)
+{
+    uint64 hash = UINT64CONST(1469598103934665603);
+
+    for (Size i = 0; i < len; i++)
+    {
+        hash ^= (unsigned char) token[i];
+        hash *= UINT64CONST(1099511628211);
+    }
+    return hash;
+}
+
+static bool
+ii42_tokenizer_lowercase(const char *normalization)
+{
+    return normalization != NULL
+        && strstr(normalization, "lowercase") != NULL;
+}
+
+static Ii42OnnxTokenizedInput
+ii42_tokenize_query_text(Datum manifest, const char *model_path, char *query)
+{
+    Datum tokenizer_json;
+    Ii42OnnxTokenizedInput result;
+    char *normalized;
+    char *cursor;
+    int32 emitted = 0;
+
+    tokenizer_json = a150_model_artifact_jsonb(
+        manifest,
+        model_path,
+        "tokenizer");
+    result.tokenizer_type = a150_jsonb_text_key(
+        tokenizer_json,
+        "type",
+        "ii42_token_hash_v1");
+    result.normalization = a150_jsonb_text_key(
+        tokenizer_json,
+        "normalization",
+        "utf8-lowercase-whitespace");
+    result.max_length = a150_jsonb_int_key(
+        tokenizer_json,
+        "max_length",
+        1,
+        1,
+        4096);
+    result.pad_token_id = a150_jsonb_int_key(
+        tokenizer_json,
+        "pad_token_id",
+        0,
+        0,
+        PG_INT32_MAX);
+    result.hash_modulo = a150_jsonb_int_key(
+        tokenizer_json,
+        "hash_modulo",
+        65536,
+        2,
+        PG_INT32_MAX);
+
+    if (strcmp(result.tokenizer_type, "ii42_token_hash_v1") != 0
+        && strcmp(result.tokenizer_type, "ii42_fixture_tokenizer") != 0)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("unsupported A170 tokenizer"),
+                errdetail(
+                    "tokenizer type \"%s\" is not supported by this build.",
+                    result.tokenizer_type)
+            )
+        );
+    }
+
+    result.input_ids = palloc0(sizeof(int64) * result.max_length);
+    for (int32 i = 0; i < result.max_length; i++)
+    {
+        result.input_ids[i] = (int64) result.pad_token_id;
+    }
+    result.shape[0] = 1;
+    result.shape[1] = result.max_length;
+
+    normalized = pstrdup(query);
+    if (ii42_tokenizer_lowercase(result.normalization))
+    {
+        for (char *ptr = normalized; *ptr != '\0'; ptr++)
+        {
+            *ptr = (char) tolower((unsigned char) *ptr);
+        }
+    }
+
+    cursor = normalized;
+    while (*cursor != '\0' && emitted < result.max_length)
+    {
+        char *start;
+        Size len;
+        uint64 hash;
+
+        while (*cursor != '\0' && isspace((unsigned char) *cursor))
+        {
+            cursor++;
+        }
+        if (*cursor == '\0')
+        {
+            break;
+        }
+
+        start = cursor;
+        while (*cursor != '\0' && !isspace((unsigned char) *cursor))
+        {
+            cursor++;
+        }
+        len = (Size) (cursor - start);
+        hash = ii42_hash_token_bytes(start, len);
+        result.input_ids[emitted] =
+            1 + (int64) (hash % (uint64) (result.hash_modulo - 1));
+        emitted++;
+    }
+
+    if (emitted == 0)
+    {
+        ereport(ERROR, (errmsg("query text produced no tokenizer input")));
+    }
+    result.token_count = emitted;
+    return result;
+}
 #endif
 
 static void
@@ -4488,6 +4790,10 @@ a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
         "AND NULLIF($1#>>'{runtime_io,input_ids}', '') IS NOT NULL "
         "AND NULLIF($1#>>'{runtime_io,atom_ids}', '') IS NOT NULL "
         "AND NULLIF($1#>>'{runtime_io,atom_weights}', '') IS NOT NULL "
+        "AND jsonb_typeof($1->'runtime_output') = 'object' "
+        "AND $1#>>'{runtime_output,atom_id_dtype}' = 'int64' "
+        "AND $1#>>'{runtime_output,atom_weight_dtype}' = 'float32' "
+        "AND NULLIF($1#>>'{runtime_output,max_atoms}', '') IS NOT NULL "
         "AND jsonb_typeof($1->'artifacts') = 'object' "
         "AND jsonb_typeof($1#>'{artifacts,encoder}') = 'object' "
         "AND jsonb_typeof($1#>'{artifacts,tokenizer}') = 'object' "
@@ -4543,7 +4849,8 @@ a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
                     "must use runtime=onnxruntime, "
                     "runtime_abi=ii42_onnx_text_atoms_v1, "
                     "model_format=onnx, provide runtime_io.input_ids/"
-                    "atom_ids/atom_weights, and provide encoder, tokenizer, "
+                    "atom_ids/atom_weights, runtime_output int64/float32 "
+                    "decoder metadata, and provide encoder, tokenizer, "
                     "and scoring_profile artifacts. Registered model_id "
                     "must match manifest model_id.")
             )
@@ -5950,8 +6257,7 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     OrtMemoryInfo *memory_info = NULL;
     OrtValue *input_tensor = NULL;
     OrtValue *outputs[2] = {NULL, NULL};
-    int64 input_data[1];
-    int64 input_shape[2] = {1, 1};
+    Ii42OnnxTokenizedInput tokenized;
     char *input_name;
     char *atom_ids_name;
     char *atom_weights_name;
@@ -5959,8 +6265,11 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     const char *output_names[2];
     OrtTensorTypeAndShapeInfo *atom_shape = NULL;
     OrtTensorTypeAndShapeInfo *weight_shape = NULL;
+    enum ONNXTensorElementDataType atom_element_type;
+    enum ONNXTensorElementDataType weight_element_type;
     size_t atom_count = 0;
     size_t weight_count = 0;
+    int32 max_output_atoms;
     int64 *atom_data = NULL;
     float *weight_data = NULL;
     StringInfoData json;
@@ -6005,6 +6314,13 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     input_names[0] = input_name;
     output_names[0] = atom_ids_name;
     output_names[1] = atom_weights_name;
+    max_output_atoms = a150_jsonb_int_path(
+        manifest,
+        "runtime_output",
+        "max_atoms",
+        4096,
+        1,
+        65536);
 
     ort = ii42_ort_api();
     session = ii42_ort_cache_session(
@@ -6016,13 +6332,8 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
         &cache_hit,
         &load_ms);
 
-    /*
-     * A172 validates ONNX execution, not the final tokenizer. The tiny fixture
-     * ignores this scalar input; production models will replace it with real
-     * tokenized tensors under the same runtime contract.
-     */
     started_ms = ii42_monotonic_ms();
-    input_data[0] = (int64) strlen(query_text);
+    tokenized = ii42_tokenize_query_text(manifest, model_path, query_text);
     ii42_ort_check(
         ort,
         ort->CreateCpuMemoryInfo(
@@ -6034,9 +6345,9 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
         ort,
         ort->CreateTensorWithDataAsOrtValue(
             memory_info,
-            input_data,
-            sizeof(input_data),
-            input_shape,
+            tokenized.input_ids,
+            sizeof(int64) * (size_t) tokenized.max_length,
+            tokenized.shape,
             2,
             ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64,
             &input_tensor),
@@ -6064,13 +6375,35 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
         "GetTensorShapeElementCount(atom_ids)");
     ii42_ort_check(
         ort,
+        ort->GetTensorElementType(atom_shape, &atom_element_type),
+        "GetTensorElementType(atom_ids)");
+    ii42_ort_check(
+        ort,
         ort->GetTensorTypeAndShape(outputs[1], &weight_shape),
         "GetTensorTypeAndShape(atom_weights)");
     ii42_ort_check(
         ort,
         ort->GetTensorShapeElementCount(weight_shape, &weight_count),
         "GetTensorShapeElementCount(atom_weights)");
-    if (atom_count == 0 || atom_count != weight_count || atom_count > 4096)
+    ii42_ort_check(
+        ort,
+        ort->GetTensorElementType(weight_shape, &weight_element_type),
+        "GetTensorElementType(atom_weights)");
+    if (atom_element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_INT64
+        || weight_element_type != ONNX_TENSOR_ELEMENT_DATA_TYPE_FLOAT)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid ONNX text-to-atoms output"),
+                errdetail(
+                    "atom ids must be int64 and atom weights must be float32.")
+            )
+        );
+    }
+    if (atom_count == 0
+        || atom_count != weight_count
+        || atom_count > (size_t) max_output_atoms)
     {
         ereport(
             ERROR,
@@ -6078,9 +6411,10 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
                 errmsg("invalid ONNX text-to-atoms output"),
                 errdetail(
                     "atom_count=%zu weight_count=%zu; expected matching "
-                    "non-empty arrays no longer than 4096.",
+                    "non-empty arrays no longer than %d.",
                     atom_count,
-                    weight_count)
+                    weight_count,
+                    max_output_atoms)
             )
         );
     }
@@ -6137,11 +6471,24 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     ii42_append_json_string(&json, atom_ids_name);
     appendStringInfoString(&json, ",\"atom_weights\":");
     ii42_append_json_string(&json, atom_weights_name);
+    appendStringInfoString(&json, "},\"tokenizer\":{\"type\":");
+    ii42_append_json_string(&json, tokenized.tokenizer_type);
+    appendStringInfoString(&json, ",\"normalization\":");
+    ii42_append_json_string(&json, tokenized.normalization);
     appendStringInfo(
         &json,
-        "},\"atom_count\":%zu,"
+        ",\"max_length\":%d,\"token_count\":%d,"
+        "\"pad_token_id\":%d,\"hash_modulo\":%d},"
+        "\"output_decoder\":{\"atom_id_dtype\":\"int64\","
+        "\"atom_weight_dtype\":\"float32\",\"max_atoms\":%d},"
+        "\"atom_count\":%zu,"
         "\"latency_ms\":%.3f,\"session_cache_hit\":%s,"
         "\"session_load_ms\":%.3f}",
+        tokenized.max_length,
+        tokenized.token_count,
+        tokenized.pad_token_id,
+        tokenized.hash_modulo,
+        max_output_atoms,
         atom_count,
         elapsed_ms < 0.0 ? 0.0 : elapsed_ms,
         cache_hit ? "true" : "false",

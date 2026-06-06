@@ -4580,6 +4580,7 @@ BEGIN
         'runtime_abi', manifest->>'runtime_abi',
         'model_format', manifest->>'model_format',
         'runtime_io', manifest->'runtime_io',
+        'runtime_output', manifest->'runtime_output',
         'loader_status',
             CASE
                 WHEN runtime = 'onnxruntime'
