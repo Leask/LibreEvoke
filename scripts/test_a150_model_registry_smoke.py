@@ -415,6 +415,29 @@ def smoke_sql(model_path: Path) -> str:
         '{{"purpose": "smoke"}}'::jsonb
     );
     SELECT ii42_sae_generation_create_table('a150', 'generations');
+    SELECT ii42_model_generation_build_job_create_table(
+        'a150',
+        'generation_jobs'
+    );
+
+    CREATE TABLE a150.doc_atoms (
+        doc_id text PRIMARY KEY,
+        atom_ids int4[] NOT NULL,
+        atom_impacts real[] NOT NULL,
+        atom_sources int2[] NOT NULL
+    );
+    INSERT INTO a150.doc_atoms (
+        doc_id,
+        atom_ids,
+        atom_impacts,
+        atom_sources
+    ) VALUES
+        ('doc-a', ARRAY[0, 1]::int4[], ARRAY[0.35, 1.0]::real[],
+            ARRAY[0, 0]::int2[]),
+        ('doc-b', ARRAY[0, 1]::int4[], ARRAY[0.90, 0.20]::real[],
+            ARRAY[0, 0]::int2[]),
+        ('doc-c', ARRAY[0, 2]::int4[], ARRAY[0.40, 0.95]::real[],
+            ARRAY[0, 0]::int2[]);
 
     DO $$
     DECLARE
@@ -573,6 +596,36 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'ii42_model_generation_build_plan is missing';
         END IF;
 
+        IF to_regprocedure(
+            'ii42_model_generation_build_job_create_table(text,text)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_generation_build_job_create_table is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_generation_build_job_start'
+            || '(regclass,regclass,regclass,name,name,name,integer,name,jsonb)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_generation_build_job_start is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_generation_build_job_update'
+            || '(regclass,text,text,jsonb,text,jsonb)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_generation_build_job_update is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_generation_build_job_status(regclass,text)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_generation_build_job_status is missing';
+        END IF;
+
         SELECT ii42_runtime_contract()
         INTO runtime_contract;
 
@@ -607,6 +660,99 @@ def smoke_sql(model_path: Path) -> str:
         )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'scoring artifact is incompatible: %',
                 scoring_status;
+        END IF;
+    END;
+    $$;
+    '''
+
+
+def a190_generation_build_job_sql() -> str:
+    return '''
+    DO $$
+    DECLARE
+        job_id text;
+        job_status jsonb;
+        all_jobs jsonb;
+    BEGIN
+        SELECT ii42_model_generation_build_job_start(
+            'a150.generation_jobs'::regclass,
+            'docs_a150_idx'::regclass,
+            'a150.doc_atoms'::regclass,
+            'doc_id'::name,
+            'atom_ids'::name,
+            'atom_impacts'::name,
+            128,
+            'atom_sources'::name,
+            '{"purpose": "a190-job-smoke"}'::jsonb
+        )
+        INTO job_id;
+
+        SELECT ii42_model_generation_build_job_status(
+            'a150.generation_jobs'::regclass,
+            job_id
+        )
+        INTO job_status;
+
+        IF job_status->>'state' <> 'planned' THEN
+            RAISE EXCEPTION 'A190 job should start as planned: %',
+                job_status;
+        END IF;
+
+        IF (
+            job_status#>>'{plan,can_publish}'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A190 job plan should be publishable: %',
+                job_status;
+        END IF;
+
+        IF job_status#>>'{metadata,purpose}' <> 'a190-job-smoke' THEN
+            RAISE EXCEPTION 'A190 job metadata mismatch: %', job_status;
+        END IF;
+
+        SELECT ii42_model_generation_build_job_update(
+            'a150.generation_jobs'::regclass,
+            job_id,
+            'running',
+            '{"phase": "encoding", "rows_done": 1, "rows_total": 3}'::jsonb,
+            NULL,
+            '{"worker": "smoke"}'::jsonb
+        )
+        INTO job_status;
+
+        IF job_status->>'state' <> 'running' THEN
+            RAISE EXCEPTION 'A190 job should be running: %', job_status;
+        END IF;
+
+        IF (job_status#>>'{progress,rows_done}')::int <> 1 THEN
+            RAISE EXCEPTION 'A190 job progress mismatch: %', job_status;
+        END IF;
+
+        SELECT ii42_model_generation_build_job_update(
+            'a150.generation_jobs'::regclass,
+            job_id,
+            'published',
+            '{"phase": "published", "rows_done": 3, "rows_total": 3}'::jsonb,
+            NULL,
+            '{"published_generation": "smoke_generation"}'::jsonb
+        )
+        INTO job_status;
+
+        IF job_status->>'state' <> 'published' THEN
+            RAISE EXCEPTION 'A190 job should be published: %', job_status;
+        END IF;
+
+        IF job_status->>'finished_at' IS NULL THEN
+            RAISE EXCEPTION 'A190 finished job must have finished_at: %',
+                job_status;
+        END IF;
+
+        SELECT ii42_model_generation_build_job_status(
+            'a150.generation_jobs'::regclass
+        )
+        INTO all_jobs;
+
+        IF jsonb_array_length(all_jobs) <> 1 THEN
+            RAISE EXCEPTION 'A190 job list length mismatch: %', all_jobs;
         END IF;
     END;
     $$;
@@ -978,6 +1124,7 @@ def main() -> None:
             )
             a160_generation_path = write_a160_generation_file(root)
             run_psql(args, args.db, smoke_sql(model_path))
+            run_psql(args, args.db, a190_generation_build_job_sql())
             run_psql(
                 args,
                 args.db,

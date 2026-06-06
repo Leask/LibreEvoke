@@ -139,6 +139,49 @@ Upgrade pattern:
 6. Run `ii42_model_deployment_status(...)`.
 7. Switch application traffic only after readiness checks pass.
 
+For long generation builds, create an operator-visible job table before the
+build starts:
+
+```sql
+SELECT ii42_model_generation_build_job_create_table(
+    'public',
+    'ii42_generation_jobs'
+);
+```
+
+Record a validated build job from the same preflight inputs:
+
+```sql
+SELECT ii42_model_generation_build_job_start(
+    'public.ii42_generation_jobs'::regclass,
+    'docs_body_ii42_idx'::regclass,
+    'docs_body_atoms'::regclass,
+    'doc_id'::name,
+    'atom_ids'::name,
+    'atom_impacts'::name,
+    128,
+    'atom_sources'::name,
+    '{"operator": "online-rebuild"}'::jsonb
+);
+```
+
+The job helpers do not publish payloads by themselves. They provide a stable
+control surface for future streaming/resumable builders to report state while
+keeping the previous generation active:
+
+```sql
+SELECT ii42_model_generation_build_job_update(
+    'public.ii42_generation_jobs'::regclass,
+    'ii42_12345_67890_1770000000000',
+    'running',
+    '{"phase": "encoding", "rows_done": 10000}'::jsonb
+);
+
+SELECT ii42_model_generation_build_job_status(
+    'public.ii42_generation_jobs'::regclass
+);
+```
+
 Rollback pattern:
 
 1. Keep the previous generation row and model checkout on disk.

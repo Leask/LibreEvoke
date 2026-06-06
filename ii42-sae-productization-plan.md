@@ -72,6 +72,8 @@ Implemented and verified:
 - A172 tiny ONNX text-to-atoms fixture and optional runtime-enabled smoke test;
 - A171 runtime ABI and `bm25sae_v1` scoring contract SQL helpers;
 - A180 scoring artifact reader and `bm25sae_v1` artifact compatibility checks;
+- A190 generation build job table and status/update helpers for resumable
+  builder control-plane tracking;
 - top-level model deployment readiness summary for atom/text query paths;
 - precomputed atom-table generation build planning diagnostics;
 - deterministic mock `ii42_model_query_text(...)` path;
@@ -82,7 +84,7 @@ Not implemented yet:
 
 - production tokenizer/normalizer/model execution for `runtime = "onnxruntime"`;
 - document-side encoder execution during generation build;
-- streaming/resumable generation build for large corpora;
+- streaming/resumable generation worker for large corpora;
 - mutable model-backed maintenance;
 - public string-first query API freeze;
 - official model promotion and product benchmark gate.
@@ -529,6 +531,11 @@ Current completed slice:
    A172 constant-output ONNX fixture, and
    `scripts/test_a172_onnxruntime_smoke.py` verifies that a runtime-enabled
    PostgreSQL build can run it and route returned atoms through the scorer.
+19. `ii42_model_generation_build_job_create_table(...)`,
+   `ii42_model_generation_build_job_start(...)`,
+   `ii42_model_generation_build_job_update(...)`, and
+   `ii42_model_generation_build_job_status(...)` provide the A190a
+   operator-visible job/status surface for future streaming builders.
 
 Next engineering work:
 
@@ -554,9 +561,9 @@ Next engineering work:
 5. Add a streaming encoder-backed generation builder that can encode indexed
    rows, not only consume already-computed document atom arrays:
    - deterministic row ordering;
-   - resumable/chunked build;
+   - resumable/chunked build using the A190a job table;
    - publish transaction with previous generation preserved on failure;
-   - optional status/progress table for long builds.
+   - status/progress updates for long builds.
 6. Extend the scoring artifact once the model line nominates a checkpoint:
    - learned BM25/SAE normalization constants;
    - query-level scale;
@@ -576,8 +583,9 @@ Near-term recommended order:
 1. `A172b` ONNX production runtime: replace the tiny constant-output fixture
    with real tokenizer/model output decoding, add runtime cache diagnostics,
    and keep the same SQL scorer handoff.
-2. `A190a` generation build plan: design the streaming encoder-backed builder
-   around the same runtime abstraction used by query execution.
+2. `A190b` generation build worker: use the A190a job table to drive a
+   streaming precomputed-atom builder first, then add encoder-backed rows when
+   the model artifact is nominated.
 3. `A180b` scoring manifest: add learned normalization/scale fields once a
    model is nominated, then keep it model-swappable.
 

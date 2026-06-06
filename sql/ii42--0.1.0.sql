@@ -4169,6 +4169,234 @@ COMMENT ON FUNCTION ii42_model_generation_build_plan(
 ) IS
 'Inspect whether a precomputed atom table can be published to an II-42 model-backed index.';
 
+CREATE FUNCTION ii42_model_generation_build_job_create_table(
+    schema_name text,
+    table_name text
+)
+RETURNS void
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+BEGIN
+    IF NULLIF(schema_name, '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 build job schema name must not be empty';
+    END IF;
+    IF NULLIF(table_name, '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 build job table name must not be empty';
+    END IF;
+
+    EXECUTE format(
+        'CREATE TABLE IF NOT EXISTS %I.%I ('
+        'job_id text PRIMARY KEY, '
+        'index_oid oid NOT NULL, '
+        'index_name text NOT NULL, '
+        'generation_table text, '
+        'generation_id text, '
+        'source_table text NOT NULL, '
+        'build_mode text NOT NULL, '
+        'state text NOT NULL DEFAULT ''planned'' CHECK (state IN ('
+        '''planned'', ''running'', ''published'', ''failed'', '
+        '''canceled'')), '
+        'created_at timestamptz NOT NULL DEFAULT clock_timestamp(), '
+        'updated_at timestamptz NOT NULL DEFAULT clock_timestamp(), '
+        'finished_at timestamptz, '
+        'plan jsonb NOT NULL, '
+        'progress jsonb NOT NULL DEFAULT ''{}''::jsonb, '
+        'metadata jsonb NOT NULL DEFAULT ''{}''::jsonb, '
+        'error text)',
+        schema_name,
+        table_name
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_build_job_create_table(text, text) IS
+'Create the A190 generation build job table used for resumable builder status.';
+
+CREATE FUNCTION ii42_model_generation_build_job_start(
+    job_table regclass,
+    index_name regclass,
+    source_table regclass,
+    doc_id_column name,
+    atom_ids_column name,
+    atom_impacts_column name,
+    impact_head_size int4 DEFAULT 128,
+    atom_sources_column name DEFAULT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS text
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    plan jsonb;
+    options jsonb;
+    job_id text;
+BEGIN
+    plan := ii42_model_generation_build_plan(
+        index_name,
+        source_table,
+        doc_id_column,
+        atom_ids_column,
+        atom_impacts_column,
+        impact_head_size,
+        atom_sources_column
+    );
+    IF (plan->>'can_publish')::boolean IS DISTINCT FROM true THEN
+        RAISE EXCEPTION 'ii42 generation build plan is not publishable: %',
+            plan;
+    END IF;
+
+    options := ii42_index_model_options(index_name);
+    job_id := format(
+        'ii42_%s_%s_%s',
+        index_name::oid,
+        txid_current(),
+        floor(extract(epoch FROM clock_timestamp()) * 1000)::int8
+    );
+
+    EXECUTE format(
+        'INSERT INTO %s ('
+        'job_id, index_oid, index_name, generation_table, generation_id, '
+        'source_table, build_mode, state, plan, progress, metadata'
+        ') VALUES ('
+        '$1, $2, $3, $4, $5, $6, $7, ''planned'', $8, $9, $10'
+        ')',
+        job_table
+    )
+    USING
+        job_id,
+        index_name::oid,
+        index_name::text,
+        options->>'generation_table',
+        options->>'generation_id',
+        source_table::text,
+        plan->>'build_mode',
+        plan,
+        jsonb_build_object(
+            'phase', 'planned',
+            'rows_done', 0,
+            'rows_total', plan#>'{atom_table_status,rows}'
+        ),
+        COALESCE(metadata, '{}'::jsonb);
+
+    RETURN job_id;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_build_job_start(
+    regclass,
+    regclass,
+    regclass,
+    name,
+    name,
+    name,
+    int4,
+    name,
+    jsonb
+) IS
+'Record a validated A190 generation build job without publishing a payload.';
+
+CREATE FUNCTION ii42_model_generation_build_job_update(
+    job_table regclass,
+    job_id text,
+    state text,
+    progress jsonb DEFAULT '{}'::jsonb,
+    error text DEFAULT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    row_json jsonb;
+BEGIN
+    IF NULLIF(job_id, '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 generation build job id must not be empty';
+    END IF;
+    IF state NOT IN ('planned', 'running', 'published', 'failed', 'canceled') THEN
+        RAISE EXCEPTION 'unsupported ii42 generation build job state: %',
+            state;
+    END IF;
+
+    EXECUTE format(
+        'UPDATE %s AS job SET '
+        'state = $2, '
+        'progress = COALESCE($3, ''{}''::jsonb), '
+        'error = $4, '
+        'metadata = job.metadata || COALESCE($5, ''{}''::jsonb), '
+        'updated_at = clock_timestamp(), '
+        'finished_at = CASE '
+        'WHEN $2 IN (''published'', ''failed'', ''canceled'') '
+        'THEN clock_timestamp() ELSE job.finished_at END '
+        'WHERE job.job_id = $1 '
+        'RETURNING to_jsonb(job)',
+        job_table
+    )
+    INTO row_json
+    USING job_id, state, progress, error, metadata;
+
+    IF row_json IS NULL THEN
+        RAISE EXCEPTION 'ii42 generation build job does not exist: %',
+            job_id;
+    END IF;
+
+    RETURN row_json;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_build_job_update(
+    regclass,
+    text,
+    text,
+    jsonb,
+    text,
+    jsonb
+) IS
+'Update and return an A190 generation build job progress/status record.';
+
+CREATE FUNCTION ii42_model_generation_build_job_status(
+    job_table regclass,
+    job_id text DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    status_json jsonb;
+BEGIN
+    IF job_id IS NULL THEN
+        EXECUTE format(
+            'SELECT COALESCE('
+            'jsonb_agg(to_jsonb(job) ORDER BY updated_at DESC), '
+            '''[]''::jsonb) FROM %s AS job',
+            job_table
+        )
+        INTO status_json;
+        RETURN status_json;
+    END IF;
+
+    EXECUTE format(
+        'SELECT to_jsonb(job) FROM %s AS job WHERE job.job_id = $1',
+        job_table
+    )
+    INTO status_json
+    USING job_id;
+
+    IF status_json IS NULL THEN
+        RAISE EXCEPTION 'ii42 generation build job does not exist: %',
+            job_id;
+    END IF;
+
+    RETURN status_json;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_build_job_status(regclass, text) IS
+'Return one A190 generation build job record, or all records when job_id is NULL.';
+
 CREATE FUNCTION ii42_model_deployment_status(
     index_name regclass
 )
