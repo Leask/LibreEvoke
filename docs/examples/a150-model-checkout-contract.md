@@ -27,6 +27,11 @@ Minimal manifest:
   "model_id": "pplx_sae_m150_v1",
   "encoder_type": "text_to_sae_atoms",
   "runtime": "onnxruntime",
+  "runtime_abi": "ii42_onnx_text_atoms_v1",
+  "model_format": "onnx",
+  "runtime_parameters": {
+    "max_batch_size": 1
+  },
   "latent_dims": 16384,
   "query_active": 96,
   "doc_active": 128,
@@ -48,6 +53,13 @@ The first product-facing validation requires:
 - `index_compatibility.atom_space`
 - `index_compatibility.scoring`
 
+Runtime configuration is model-owned. The manifest may declare
+`runtime_parameters` and an optional `runtime_address` or
+`runtime_endpoint.url`. If no explicit address is declared, ONNX models use the
+server-local `artifacts.encoder.path` inside the checkout. This keeps the SQL
+API model-swappable: the product imports a checkout and reads provider,
+address, and parameters from the manifest instead of hard-coding one model.
+
 ## SQL Contract
 
 Create a model registry table:
@@ -56,9 +68,23 @@ Create a model registry table:
 SELECT ii42_model_create_table('public', 'ii42_models');
 ```
 
-Register a checkout. The path is resolved on the database server, not on the
-client machine. The first A150 implementation requires superuser for this step
-because it reads a server-local manifest file.
+Import or register a checkout. The path is resolved on the database server, not
+on the client machine. The first A150 implementation requires superuser for this
+step because it reads a server-local manifest file.
+
+Use `ii42_model_import(...)` when the manifest should provide `model_id` and
+runtime configuration:
+
+```sql
+SELECT ii42_model_import(
+    'public.ii42_models'::regclass,
+    '/opt/ii42/models/pplx_sae_m150_v1',
+    '{"stage": "A150"}'::jsonb
+);
+```
+
+Use `ii42_model_register(...)` when the caller wants to provide the model id
+explicitly:
 
 ```sql
 SELECT ii42_model_register(
@@ -66,6 +92,15 @@ SELECT ii42_model_register(
     'pplx_sae_m150_v1',
     '/opt/ii42/models/pplx_sae_m150_v1',
     '{"stage": "A150"}'::jsonb
+);
+```
+
+Inspect an import before registration:
+
+```sql
+SELECT ii42_model_import_plan(
+    '/opt/ii42/models/pplx_sae_m150_v1',
+    '{"operator_batch_size": 4}'::jsonb
 );
 ```
 
@@ -117,6 +152,8 @@ FROM ii42_model_list('public.ii42_models'::regclass);
 SELECT ii42_index_model_options('docs_body_a150_idx'::regclass);
 
 SELECT ii42_model_generation_options('docs_body_a150_idx'::regclass);
+
+SELECT ii42_model_runtime_options('docs_body_a150_idx'::regclass);
 
 SELECT ii42_model_index_status('docs_body_a150_idx'::regclass);
 ```

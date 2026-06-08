@@ -129,6 +129,10 @@ def write_model_checkout(root: Path) -> Path:
         'api_version': 'A150',
         'encoder_type': 'text_to_sae_atoms',
         'runtime': 'mock',
+        'runtime_parameters': {
+            'max_batch_size': 1,
+            'runtime_note': 'mock-fixture',
+        },
         'latent_dims': 128,
         'query_active': 16,
         'doc_active': 32,
@@ -264,6 +268,10 @@ def write_a170_model_checkout(
         'runtime': 'onnxruntime',
         'runtime_abi': runtime_abi,
         'model_format': 'onnx',
+        'runtime_parameters': {
+            'max_batch_size': 1,
+            'intra_op_threads': 1,
+        },
         'runtime_io': {
             'input_ids': '' if bad_runtime_io else 'input_ids',
             'atom_ids': 'atom_ids',
@@ -456,7 +464,40 @@ def smoke_sql(model_path: Path) -> str:
     DECLARE
         model_count int;
         manifest_model_id text;
+        import_plan jsonb;
+        imported_plan jsonb;
+        imported_metadata jsonb;
     BEGIN
+        SELECT ii42_model_import_plan(
+            '{escaped_path}',
+            '{{"operator_batch_size": 4}}'::jsonb
+        )
+        INTO import_plan;
+
+        IF import_plan->>'model_id' <> 'pplx_sae_m150_a150_smoke'
+            OR import_plan->>'runtime_provider' <> 'manifest_fixture'
+            OR import_plan->>'runtime_address_type' <> 'model_checkout'
+            OR (
+                import_plan#>>'{{runtime_parameters,max_batch_size}}'
+            )::int <> 1
+            OR (
+                import_plan#>>'{{runtime_parameters,operator_batch_size}}'
+            )::int <> 4 THEN
+            RAISE EXCEPTION 'unexpected import plan: %', import_plan;
+        END IF;
+
+        SELECT ii42_model_import(
+            'a150.models'::regclass,
+            '{escaped_path}',
+            '{{"purpose": "import-smoke"}}'::jsonb,
+            '{{"operator_batch_size": 4}}'::jsonb
+        )
+        INTO imported_plan;
+
+        IF (imported_plan->>'registered')::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'import should register model: %', imported_plan;
+        END IF;
+
         SELECT count(*)
         INTO model_count
         FROM ii42_model_list('a150.models'::regclass);
@@ -472,6 +513,20 @@ def smoke_sql(model_path: Path) -> str:
         IF manifest_model_id <> 'pplx_sae_m150_a150_smoke' THEN
             RAISE EXCEPTION 'unexpected manifest model id: %',
                 manifest_model_id;
+        END IF;
+
+        SELECT metadata
+        INTO imported_metadata
+        FROM ii42_model_list('a150.models'::regclass)
+        WHERE model_id = 'pplx_sae_m150_a150_smoke';
+
+        IF imported_metadata->>'imported_by' <> 'ii42_model_import'
+            OR imported_metadata->>'runtime_provider' <> 'manifest_fixture'
+            OR (
+                imported_metadata#>>'{{runtime_parameters,operator_batch_size}}'
+            )::int <> 4 THEN
+            RAISE EXCEPTION 'model import metadata mismatch: %',
+                imported_metadata;
         END IF;
     END;
     $$;
@@ -553,6 +608,16 @@ def smoke_sql(model_path: Path) -> str:
         IF to_regprocedure('ii42_model_encode_text(regclass,text)') IS NULL
         THEN
             RAISE EXCEPTION 'ii42_model_encode_text is missing';
+        END IF;
+
+        IF to_regprocedure('ii42_model_import_plan(text,jsonb)') IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_import_plan is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_import(regclass,text,jsonb,jsonb)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_import is missing';
         END IF;
 
         IF to_regprocedure('ii42_runtime_loader_status()') IS NULL THEN
@@ -915,6 +980,17 @@ def a170_runtime_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'A170 runtime was not detected: %', status;
         END IF;
 
+        IF status#>>'{{runtime,runtime_provider}}' <> 'onnxruntime_c_api'
+            OR status#>>'{{runtime,runtime_address_type}}' <>
+                'server_local_artifact'
+            OR status#>>'{{runtime,runtime_address}}'
+                NOT LIKE '%/encoder/model.onnx'
+            OR (
+                status#>>'{{runtime,runtime_parameters,intra_op_threads}}'
+            )::int <> 1 THEN
+            RAISE EXCEPTION 'A170 runtime config is wrong: %', status;
+        END IF;
+
         IF status->>'runtime_name' <> 'onnxruntime' THEN
             RAISE EXCEPTION 'A170 top-level runtime name is wrong: %',
                 status;
@@ -1052,6 +1128,17 @@ def a160_generation_sql() -> str:
 
         IF runtime_status#>>'{{runtime,runtime}}' <> 'mock' THEN
             RAISE EXCEPTION 'unexpected runtime status: %', runtime_status;
+        END IF;
+
+        IF runtime_status#>>'{{runtime,runtime_provider}}'
+                <> 'manifest_fixture'
+            OR runtime_status#>>'{{runtime,runtime_address_type}}'
+                <> 'model_checkout'
+            OR (
+                runtime_status#>>'{{runtime,runtime_parameters,max_batch_size}}'
+            )::int <> 1 THEN
+            RAISE EXCEPTION 'runtime config was not exposed: %',
+                runtime_status;
         END IF;
 
         IF runtime_status->>'runtime_name' <> 'mock' THEN

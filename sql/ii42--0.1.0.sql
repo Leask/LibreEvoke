@@ -3454,6 +3454,42 @@ $$;
 COMMENT ON FUNCTION ii42_model_register(regclass, text, text, jsonb) IS
 'Register or replace an ii42 server-local model checkout by manifest.';
 
+CREATE FUNCTION ii42_model_import(
+    model_table regclass,
+    model_path text,
+    metadata jsonb DEFAULT '{}'::jsonb,
+    runtime_overrides jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    import_plan jsonb;
+BEGIN
+    import_plan := ii42_model_import_plan(model_path, runtime_overrides);
+    PERFORM ii42_model_register(
+        model_table,
+        import_plan->>'model_id',
+        model_path,
+        COALESCE(metadata, '{}'::jsonb) || jsonb_build_object(
+            'imported_by', 'ii42_model_import',
+            'runtime_provider', import_plan->>'runtime_provider',
+            'runtime_address_type', import_plan->>'runtime_address_type',
+            'runtime_parameters', import_plan->'runtime_parameters'
+        )
+    );
+
+    RETURN import_plan || jsonb_build_object(
+        'registered', true,
+        'model_table', model_table::text
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_import(regclass, text, jsonb, jsonb) IS
+'Import and register a server-local ii42 model checkout using model_id and runtime configuration from the manifest.';
+
 CREATE FUNCTION ii42_a150_model_list(
     model_table regclass
 )
@@ -3483,6 +3519,109 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_manifest(text) IS
 'Read and validate an ii42 server-local model checkout manifest.json.';
+
+CREATE FUNCTION ii42_model_import_plan(
+    model_path text,
+    runtime_overrides jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    manifest jsonb;
+    runtime text;
+    encoder_relpath text;
+    declared_address text;
+    runtime_address text;
+    runtime_address_type text;
+    runtime_parameters jsonb;
+    runtime_error text;
+BEGIN
+    IF NULLIF(model_path, '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 model path must not be empty';
+    END IF;
+    IF runtime_overrides IS NULL THEN
+        runtime_overrides := '{}'::jsonb;
+    END IF;
+    IF jsonb_typeof(runtime_overrides) <> 'object' THEN
+        RAISE EXCEPTION 'ii42 runtime overrides must be a JSON object';
+    END IF;
+
+    manifest := ii42_model_manifest(model_path);
+    IF manifest ? 'runtime_parameters'
+        AND jsonb_typeof(manifest->'runtime_parameters') <> 'object' THEN
+        RAISE EXCEPTION 'ii42 runtime_parameters must be a JSON object';
+    END IF;
+
+    runtime := manifest->>'runtime';
+    encoder_relpath := manifest#>>'{artifacts,encoder,path}';
+    declared_address := COALESCE(
+        manifest->>'runtime_address',
+        manifest#>>'{runtime_endpoint,url}',
+        manifest#>>'{runtime_connection,address}'
+    );
+    runtime_address := COALESCE(
+        declared_address,
+        CASE
+            WHEN NULLIF(encoder_relpath, '') IS NOT NULL
+                THEN model_path || '/' || encoder_relpath
+            ELSE model_path
+        END
+    );
+    runtime_address_type := CASE
+        WHEN declared_address LIKE 'http://%'
+            OR declared_address LIKE 'https://%' THEN 'remote_endpoint'
+        WHEN NULLIF(encoder_relpath, '') IS NOT NULL THEN 'server_local_artifact'
+        ELSE 'model_checkout'
+    END;
+    runtime_parameters := COALESCE(
+        manifest->'runtime_parameters',
+        '{}'::jsonb
+    ) || runtime_overrides;
+    runtime_error := CASE
+        WHEN runtime = 'mock' THEN NULL
+        WHEN runtime = 'onnxruntime'
+             AND runtime_address_type <> 'server_local_artifact' THEN
+            'ONNX Runtime requires a server-local encoder artifact'
+        WHEN runtime = 'onnxruntime'
+             AND ii42_onnxruntime_build_info() LIKE 'enabled:%' THEN NULL
+        WHEN runtime = 'onnxruntime' THEN
+            'ONNX Runtime execution is not linked in this ii42 build'
+        ELSE format('unsupported ii42 model runtime: %s', runtime)
+    END;
+
+    RETURN jsonb_build_object(
+        'model_id', manifest->>'model_id',
+        'model_path', model_path,
+        'manifest', manifest,
+        'runtime', runtime,
+        'runtime_abi', manifest->>'runtime_abi',
+        'model_format', manifest->>'model_format',
+        'runtime_provider', CASE
+            WHEN runtime = 'onnxruntime' THEN 'onnxruntime_c_api'
+            WHEN runtime = 'mock' THEN 'manifest_fixture'
+            ELSE runtime
+        END,
+        'runtime_address', runtime_address,
+        'runtime_address_type', runtime_address_type,
+        'runtime_parameters', runtime_parameters,
+        'runtime_io', manifest->'runtime_io',
+        'runtime_output', manifest->'runtime_output',
+        'atom_space', manifest#>>'{index_compatibility,atom_space}',
+        'scoring_profile', COALESCE(
+            manifest#>>'{index_compatibility,scoring}',
+            manifest#>>'{index_compatibility,scoring_profile}'
+        ),
+        'can_import', true,
+        'can_execute_in_this_build', runtime_error IS NULL,
+        'runtime_error', runtime_error
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_import_plan(text, jsonb) IS
+'Validate a model checkout and describe its runtime provider, address, and parameters before registration.';
 
 CREATE FUNCTION ii42_model_artifact_json(
     model_path text,
@@ -4631,11 +4770,11 @@ SET search_path FROM CURRENT
 AS $$
 DECLARE
     options jsonb;
+    import_plan jsonb;
     manifest jsonb;
     manifest_atom_space text;
     manifest_scoring_profile text;
     runtime text;
-    runtime_error text;
 BEGIN
     options := ii42_index_model_options(index_name);
 
@@ -4663,7 +4802,8 @@ BEGIN
             index_name;
     END IF;
 
-    manifest := ii42_model_manifest(options->>'model_path');
+    import_plan := ii42_model_import_plan(options->>'model_path');
+    manifest := import_plan->'manifest';
     IF manifest->>'model_id' <> options->>'model' THEN
         RAISE EXCEPTION
             'ii42 model manifest mismatch: index expects %, manifest has %',
@@ -4690,15 +4830,7 @@ BEGIN
             manifest_scoring_profile;
     END IF;
 
-    runtime := manifest->>'runtime';
-    runtime_error := CASE
-        WHEN runtime = 'mock' THEN NULL
-        WHEN runtime = 'onnxruntime'
-             AND ii42_onnxruntime_build_info() LIKE 'enabled:%' THEN NULL
-        WHEN runtime = 'onnxruntime' THEN
-            'ONNX Runtime execution is not linked in this ii42 build'
-        ELSE format('unsupported ii42 model runtime: %s', runtime)
-    END;
+    runtime := import_plan->>'runtime';
 
     RETURN jsonb_build_object(
         'index', options,
@@ -4706,10 +4838,14 @@ BEGIN
         'model_id', manifest->>'model_id',
         'model_path', options->>'model_path',
         'runtime', runtime,
-        'runtime_abi', manifest->>'runtime_abi',
-        'model_format', manifest->>'model_format',
-        'runtime_io', manifest->'runtime_io',
-        'runtime_output', manifest->'runtime_output',
+        'runtime_abi', import_plan->>'runtime_abi',
+        'model_format', import_plan->>'model_format',
+        'runtime_provider', import_plan->>'runtime_provider',
+        'runtime_address', import_plan->>'runtime_address',
+        'runtime_address_type', import_plan->>'runtime_address_type',
+        'runtime_parameters', import_plan->'runtime_parameters',
+        'runtime_io', import_plan->'runtime_io',
+        'runtime_output', import_plan->'runtime_output',
         'loader_status',
             CASE
                 WHEN runtime = 'onnxruntime'
@@ -4718,8 +4854,10 @@ BEGIN
             END,
         'atom_space', manifest_atom_space,
         'scoring_profile', manifest_scoring_profile,
-        'can_execute_in_this_build', runtime_error IS NULL,
-        'runtime_error', runtime_error
+        'can_execute_in_this_build',
+            (import_plan->>'runtime_error') IS NULL,
+        'runtime_error', import_plan->>'runtime_error',
+        'import_plan', import_plan - 'manifest'
     );
 END;
 $$;

@@ -76,6 +76,8 @@ Implemented and verified:
 - A171 runtime ABI and `bm25sae_v1` scoring contract SQL helpers;
 - limited artifact-driven ONNX tokenizer/output decoding through
   `ii42_token_hash_v1` and `runtime_output`;
+- `ii42_model_import_plan(...)` and `ii42_model_import(...)` for
+  model-swappable checkout import with runtime provider/address/parameters;
 - A180 scoring artifact reader and `bm25sae_v1` artifact compatibility checks;
 - A190 generation build job table and status/update helpers for resumable
   builder control-plane tracking;
@@ -156,7 +158,7 @@ The exact names can still change. The important shape is:
 | --- | --- | --- |
 | Model quality gate | Open | Promote M160A/M160B only after official full-corpus matrix beats BM25+dense and cost is acceptable |
 | A150 model registry | Usable | Keep compatibility aliases but document generic product names as canonical |
-| Model checkout contract | Partial | Required manifest fields, A170 runtime ABI and runtime IO whitelist, artifact path/checksum validation, and model/generation compatibility checks exist |
+| Model checkout contract | Partial | Required manifest fields, A170 runtime ABI and runtime IO whitelist, runtime provider/address/parameter import plan, artifact path/checksum validation, and model/generation compatibility checks exist |
 | Built-in encoder runtime | Partial | ONNX Runtime is the selected first runtime; runtime-enabled builds execute the A172 fixture with manifest-declared IO and limited artifact-driven tokenization, while promoted-model semantics remain pending |
 | Document generation build | Partial | Low-level EATMH builder and precomputed-atom table builder exist; streaming encoder-backed document builder is still pending |
 | Query-time text-to-atoms | Partial | `ii42_model_query_text(...)` exists with deterministic mock fixtures and optional A172 tiny ONNX execution through a model-agnostic tokenizer/output contract; promoted-model execution is still pending |
@@ -224,6 +226,10 @@ Current state:
   `ii42_model_scoring_status(...)` expose the product scoring contract boundary.
 - `ii42_model_artifact_json(...)` reads declared server-local JSON artifacts,
   and scoring status verifies `bm25sae_v1` artifact compatibility.
+- `ii42_model_import_plan(...)` validates a checkout and reports runtime
+  provider, address, parameters, and execution readiness before registration.
+- `ii42_model_import(...)` imports a checkout by reading `model_id` and runtime
+  config from the manifest, then registers it in the model table.
 - `ii42_model_generation_build_plan(...)` checks index/scoring/runtime/table
   readiness before publish.
 - `ii42_model_deployment_status(...)` summarizes generation, scoring, runtime,
@@ -236,8 +242,6 @@ Remaining:
   resumable encoder-backed document-generation builder.
 - Add manifest compatibility fields:
   - `ii42_schema_version`
-  - `model_format`
-  - `encoder_runtime`
   - `atom_space_id`
   - `scoring_profile_id`
   - `query_active_default`

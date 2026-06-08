@@ -28,9 +28,8 @@ The path is resolved on the database server and requires superuser at this
 stage.
 
 ```sql
-SELECT ii42_model_register(
+SELECT ii42_model_import(
     'public.ii42_models'::regclass,
-    'pplx_sae_candidate',
     '/opt/ii42/models/pplx_sae_candidate',
     '{"stage": "candidate"}'::jsonb
 );
@@ -220,6 +219,8 @@ SELECT ii42_model_artifact_json(
 );
 
 SELECT ii42_runtime_contract();
+
+SELECT ii42_model_import_plan('/opt/ii42/models/pplx_sae_candidate');
 
 SELECT ii42_scoring_profile_contract('bm25sae_v1');
 

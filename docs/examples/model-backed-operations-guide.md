@@ -20,13 +20,16 @@ automatic model-backed maintenance are not enabled yet.
 ```sql
 SELECT ii42_model_create_table('public', 'ii42_models');
 
-SELECT ii42_model_register(
+SELECT ii42_model_import(
     'public.ii42_models'::regclass,
-    'pplx_sae_candidate',
     '/opt/ii42/models/pplx_sae_candidate',
     '{"stage": "candidate"}'::jsonb
 );
 ```
+
+`ii42_model_import_plan(...)` is the preflight-only form. It reports the
+manifest-selected runtime provider, address, parameters, atom space, scoring
+profile, and whether the current PostgreSQL build can execute the runtime.
 
 Model registration reads `manifest.json`, validates checkout-local artifacts,
 checks SHA-256 digests, and rejects incompatible runtime metadata.

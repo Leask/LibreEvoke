@@ -132,8 +132,12 @@ Current implementation status:
 - Model-backed query helpers validate generation compatibility before scoring.
   The index and generation metadata must agree on `model_id`, `atom_space`, and
   `scoring_profile`.
+- `ii42_model_import_plan(...)` validates a checkout before registration and
+  reports runtime provider, address, address type, parameters, IO names, and
+  output decoder contract.
 - `ii42_model_runtime_options(...)` validates the runtime manifest attached to
-  an index.
+  an index and exposes the same provider/address/parameter surface for query
+  and generation execution.
 - `ii42_model_runtime_status(...)` exposes the same runtime information without
   throwing on failures.
 - `ii42_runtime_loader_status()` probes whether the backend can dynamically
