@@ -224,6 +224,37 @@ A190 job runner exposes lifecycle state but is not chunk-resumable yet. The
 production builder still needs batching, resumability, and final
 tokenizer/model artifact semantics.
 
+For a resumable text-table build, start a chunked job first:
+
+```sql
+SELECT ii42_model_generation_build_job_start_text_table(
+    'public.ii42_generation_jobs'::regclass,
+    'docs_body_ii42_idx'::regclass,
+    'public.docs'::regclass,
+    'id'::name,
+    'body'::name,
+    128,
+    '{"operator": "runtime-text-chunked-build"}'::jsonb
+);
+```
+
+Then call the chunk runner until the returned state becomes `published`:
+
+```sql
+SELECT ii42_model_generation_build_job_run_text_chunk(
+    'public.ii42_generation_jobs'::regclass,
+    'ii42_text_chunk_12345_67890_1770000000000',
+    1000,
+    true
+);
+```
+
+The A190c chunked runner creates a persistent staging atom table in the same
+schema as the job table, resumes by the last encoded document id, and publishes
+on the final chunk when `publish_when_complete` is true. It is still a
+single-session SQL worker path; production hardening still needs runtime batch
+amortization, explicit staging cleanup policy, and concurrency controls.
+
 Rollback pattern:
 
 1. Keep the previous generation row and model checkout on disk.

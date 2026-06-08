@@ -4837,6 +4837,351 @@ Run a job-visible runtime text-table generation build and publish its payload.
 This A190 helper records lifecycle state but is not chunk-resumable yet.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_generation_build_job_start_text_table(
+    job_table regclass,
+    index_name regclass,
+    source_table regclass,
+    doc_id_column name,
+    text_column name,
+    impact_head_size int4 DEFAULT 128,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS text
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    job_schema text;
+    staging_relname text;
+    staging_table_name text;
+    job_id text;
+    rows_total int8 := 0;
+    plan jsonb;
+BEGIN
+    IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
+        RAISE EXCEPTION 'ii42 impact_head_size must be positive';
+    END IF;
+
+    SELECT n.nspname
+    INTO job_schema
+    FROM pg_class c
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE c.oid = job_table;
+
+    IF job_schema IS NULL THEN
+        RAISE EXCEPTION 'ii42 generation build job table does not exist: %',
+            job_table;
+    END IF;
+
+    EXECUTE format(
+        'SELECT count(*) FROM %1$s '
+        'WHERE %2$I IS NOT NULL AND NULLIF(%3$I::text, '''') IS NOT NULL',
+        source_table,
+        text_column,
+        doc_id_column
+    )
+    INTO rows_total;
+
+    IF rows_total = 0 THEN
+        RAISE EXCEPTION 'ii42 source table produced no encodable text rows';
+    END IF;
+
+    options := ii42_index_model_options(index_name);
+    job_id := format(
+        'ii42_text_chunk_%s_%s_%s',
+        index_name::oid,
+        txid_current(),
+        floor(extract(epoch FROM clock_timestamp()) * 1000)::int8
+    );
+    staging_relname := format(
+        'ii42_job_atoms_%s_%s',
+        job_table::oid,
+        txid_current()
+    );
+    staging_table_name := format('%I.%I', job_schema, staging_relname);
+
+    EXECUTE format(
+        'CREATE TABLE %s ('
+        'doc_id text PRIMARY KEY, '
+        'atom_ids int4[] NOT NULL, '
+        'atom_impacts real[] NOT NULL)',
+        staging_table_name
+    );
+
+    plan := jsonb_build_object(
+        'index_name', index_name::text,
+        'source_table', source_table::text,
+        'build_mode', 'runtime_text_table_chunked',
+        'doc_id_column', doc_id_column::text,
+        'text_column', text_column::text,
+        'impact_head_size', impact_head_size,
+        'staging_table', staging_table_name,
+        'rows_total', rows_total,
+        'runtime_status', ii42_model_runtime_status(index_name),
+        'scoring_status', ii42_model_scoring_status(index_name)
+    );
+
+    EXECUTE format(
+        'INSERT INTO %s ('
+        'job_id, index_oid, index_name, generation_table, generation_id, '
+        'source_table, build_mode, state, plan, progress, metadata'
+        ') VALUES ('
+        '$1, $2, $3, $4, $5, $6, $7, ''planned'', $8, $9, $10'
+        ')',
+        job_table
+    )
+    USING
+        job_id,
+        index_name::oid,
+        index_name::text,
+        options->>'generation_table',
+        options->>'generation_id',
+        source_table::text,
+        'runtime_text_table_chunked',
+        plan,
+        jsonb_build_object(
+            'phase', 'planned',
+            'rows_done', 0,
+            'rows_total', rows_total,
+            'last_doc_id', NULL
+        ),
+        COALESCE(metadata, '{}'::jsonb)
+            || jsonb_build_object('staging_table', staging_table_name);
+
+    RETURN job_id;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_build_job_start_text_table(
+    regclass,
+    regclass,
+    regclass,
+    name,
+    name,
+    int4,
+    jsonb
+) IS
+$ii42_comment$
+Start a chunk-resumable runtime text-table generation build. The function
+creates a persistent staging atom table and records the A190c job plan.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_generation_build_job_run_text_chunk(
+    job_table regclass,
+    job_id text,
+    max_rows int4 DEFAULT 1000,
+    publish_when_complete boolean DEFAULT true
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    job_row jsonb;
+    plan jsonb;
+    progress jsonb;
+    state text;
+    index_name regclass;
+    source_table regclass;
+    staging_table regclass;
+    doc_id_column name;
+    text_column name;
+    impact_head_size int4;
+    rows_total int8;
+    rows_done int8;
+    last_doc_id text;
+    source_sql text;
+    source_row record;
+    encoded jsonb;
+    atom_ids int4[];
+    atom_impacts real[];
+    processed int8 := 0;
+    result jsonb;
+    next_state text;
+    next_phase text;
+    created_at timestamptz;
+    job_status jsonb;
+BEGIN
+    IF NULLIF(job_id, '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 generation build job id must not be empty';
+    END IF;
+    IF max_rows IS NULL OR max_rows <= 0 THEN
+        RAISE EXCEPTION 'ii42 generation build max_rows must be positive';
+    END IF;
+
+    EXECUTE format(
+        'SELECT to_jsonb(job) FROM %s AS job '
+        'WHERE job.job_id = $1 FOR UPDATE',
+        job_table
+    )
+    INTO job_row
+    USING job_id;
+
+    IF job_row IS NULL THEN
+        RAISE EXCEPTION 'ii42 generation build job does not exist: %',
+            job_id;
+    END IF;
+
+    state := job_row->>'state';
+    IF state IN ('published', 'failed', 'canceled') THEN
+        RETURN job_row;
+    END IF;
+    IF state NOT IN ('planned', 'running') THEN
+        RAISE EXCEPTION 'unsupported ii42 generation build job state: %',
+            state;
+    END IF;
+
+    plan := job_row->'plan';
+    progress := COALESCE(job_row->'progress', '{}'::jsonb);
+    index_name := (plan->>'index_name')::regclass;
+    source_table := (plan->>'source_table')::regclass;
+    staging_table := (plan->>'staging_table')::regclass;
+    doc_id_column := (plan->>'doc_id_column')::name;
+    text_column := (plan->>'text_column')::name;
+    impact_head_size := (plan->>'impact_head_size')::int4;
+    rows_total := COALESCE((plan->>'rows_total')::int8, 0);
+    rows_done := COALESCE((progress->>'rows_done')::int8, 0);
+    last_doc_id := COALESCE(progress->>'last_doc_id', '');
+    created_at := (job_row->>'created_at')::timestamptz;
+
+    source_sql := format(
+        'SELECT %1$I::text AS doc_id, %2$I::text AS doc_text '
+        'FROM %3$s '
+        'WHERE %2$I IS NOT NULL '
+        'AND NULLIF(%1$I::text, '''') IS NOT NULL '
+        'AND %1$I::text > $1 '
+        'ORDER BY %1$I::text LIMIT $2',
+        doc_id_column,
+        text_column,
+        source_table
+    );
+
+    FOR source_row IN EXECUTE source_sql USING last_doc_id, max_rows LOOP
+        encoded := ii42_model_encode_text(index_name, source_row.doc_text);
+
+        SELECT array_agg(value::int4 ORDER BY ordinality)
+        INTO atom_ids
+        FROM jsonb_array_elements_text(encoded->'atoms')
+            WITH ORDINALITY AS atom(value, ordinality);
+
+        SELECT array_agg(value::real ORDER BY ordinality)
+        INTO atom_impacts
+        FROM jsonb_array_elements_text(encoded->'weights')
+            WITH ORDINALITY AS weight(value, ordinality);
+
+        EXECUTE format(
+            'INSERT INTO %s (doc_id, atom_ids, atom_impacts) '
+            'VALUES ($1, $2, $3) '
+            'ON CONFLICT (doc_id) DO UPDATE SET '
+            'atom_ids = EXCLUDED.atom_ids, '
+            'atom_impacts = EXCLUDED.atom_impacts',
+            staging_table
+        )
+        USING source_row.doc_id, atom_ids, atom_impacts;
+
+        processed := processed + 1;
+        rows_done := rows_done + 1;
+        last_doc_id := source_row.doc_id;
+    END LOOP;
+
+    IF processed = 0 AND rows_done = 0 THEN
+        SELECT ii42_model_generation_build_job_update(
+            job_table,
+            job_id,
+            'failed',
+            jsonb_build_object(
+                'phase', 'failed',
+                'rows_done', rows_done,
+                'rows_total', rows_total,
+                'last_doc_id', NULL
+            ),
+            'ii42 source table produced no encodable text rows',
+            '{}'::jsonb
+        )
+        INTO job_status;
+        RETURN job_status;
+    END IF;
+
+    IF rows_done >= rows_total THEN
+        IF publish_when_complete THEN
+            PERFORM ii42_model_generation_upsert_from_table(
+                index_name,
+                staging_table,
+                'doc_id'::name,
+                'atom_ids'::name,
+                'atom_impacts'::name,
+                impact_head_size,
+                NULL::name,
+                COALESCE(job_row->'metadata', '{}'::jsonb)
+                    || jsonb_build_object(
+                        'builder',
+                        'ii42_model_generation_build_job_run_text_chunk',
+                        'job_id',
+                        job_id,
+                        'build_mode',
+                        'runtime_text_table_chunked',
+                        'rows_encoded',
+                        rows_done,
+                        'rows_total',
+                        rows_total,
+                        'staging_table',
+                        staging_table::text
+                    )
+            );
+            next_state := 'published';
+            next_phase := 'published';
+        ELSE
+            next_state := 'running';
+            next_phase := 'encoded';
+        END IF;
+    ELSE
+        next_state := 'running';
+        next_phase := 'encoding';
+    END IF;
+
+    result := jsonb_build_object(
+        'phase', next_phase,
+        'rows_done', rows_done,
+        'rows_total', rows_total,
+        'last_doc_id', NULLIF(last_doc_id, ''),
+        'processed_rows', processed,
+        'duration_ms',
+            extract(epoch FROM clock_timestamp() - created_at) * 1000.0
+    );
+
+    SELECT ii42_model_generation_build_job_update(
+        job_table,
+        job_id,
+        next_state,
+        result,
+        NULL,
+        jsonb_build_object(
+            'last_chunk',
+            jsonb_build_object(
+                'processed_rows', processed,
+                'published', next_state = 'published',
+                'updated_at', clock_timestamp()
+            )
+        )
+    )
+    INTO job_status;
+
+    RETURN job_status;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_build_job_run_text_chunk(
+    regclass,
+    text,
+    int4,
+    boolean
+) IS
+$ii42_comment$
+Run one A190c runtime text-table generation chunk. Repeated calls resume from
+the last document id and optionally publish when all rows have been encoded.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_deployment_status(
     index_name regclass
 )

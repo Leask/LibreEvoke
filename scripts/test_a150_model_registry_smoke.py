@@ -739,6 +739,22 @@ def smoke_sql(model_path: Path) -> str:
                 'ii42_model_generation_build_job_run_text_table is missing';
         END IF;
 
+        IF to_regprocedure(
+            'ii42_model_generation_build_job_start_text_table'
+            || '(regclass,regclass,regclass,name,name,integer,jsonb)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_generation_build_job_start_text_table is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_generation_build_job_run_text_chunk'
+            || '(regclass,text,integer,boolean)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_generation_build_job_run_text_chunk is missing';
+        END IF;
+
         SELECT ii42_runtime_contract()
         INTO runtime_contract;
 
@@ -1005,6 +1021,92 @@ def a190_text_generation_job_runner_sql() -> str:
         IF actual IS DISTINCT FROM expected THEN
             RAISE EXCEPTION
                 'A190 text job runner search mismatch: expected % actual %',
+                expected, actual;
+        END IF;
+
+        PERFORM ii42_model_generation_delete('docs_a150_idx'::regclass);
+    END;
+    $$;
+    '''
+
+
+def a190_chunked_text_generation_job_sql() -> str:
+    return '''
+    DO $$
+    DECLARE
+        job_id text;
+        job_status jsonb;
+        actual int[];
+        expected int[] := ARRAY[0, 1]::int[];
+    BEGIN
+        SELECT ii42_model_generation_build_job_start_text_table(
+            'a150.generation_jobs'::regclass,
+            'docs_a150_idx'::regclass,
+            'docs'::regclass,
+            'id'::name,
+            'body'::name,
+            128,
+            '{"purpose": "a190-chunked-text-smoke"}'::jsonb
+        )
+        INTO job_id;
+
+        SELECT ii42_model_generation_build_job_status(
+            'a150.generation_jobs'::regclass,
+            job_id
+        )
+        INTO job_status;
+
+        IF job_status->>'state' <> 'planned'
+            OR job_status->>'build_mode' <> 'runtime_text_table_chunked' THEN
+            RAISE EXCEPTION 'A190 chunked job start mismatch: %',
+                job_status;
+        END IF;
+
+        IF NULLIF(job_status#>>'{plan,staging_table}', '') IS NULL THEN
+            RAISE EXCEPTION 'A190 chunked job staging table missing: %',
+                job_status;
+        END IF;
+
+        SELECT ii42_model_generation_build_job_run_text_chunk(
+            'a150.generation_jobs'::regclass,
+            job_id,
+            1,
+            true
+        )
+        INTO job_status;
+
+        IF job_status->>'state' <> 'running'
+            OR (job_status#>>'{progress,rows_done}')::int <> 1
+            OR job_status#>>'{progress,phase}' <> 'encoding' THEN
+            RAISE EXCEPTION 'A190 first chunk mismatch: %', job_status;
+        END IF;
+
+        SELECT ii42_model_generation_build_job_run_text_chunk(
+            'a150.generation_jobs'::regclass,
+            job_id,
+            1,
+            true
+        )
+        INTO job_status;
+
+        IF job_status->>'state' <> 'published'
+            OR (job_status#>>'{progress,rows_done}')::int <> 2
+            OR job_status#>>'{progress,phase}' <> 'published' THEN
+            RAISE EXCEPTION 'A190 second chunk publish mismatch: %',
+                job_status;
+        END IF;
+
+        SELECT array_agg(doc_ord ORDER BY rank)
+        INTO actual
+        FROM ii42_model_search(
+            'docs_a150_idx'::regclass,
+            'semantic sparse atoms',
+            2
+        );
+
+        IF actual IS DISTINCT FROM expected THEN
+            RAISE EXCEPTION
+                'A190 chunked text search mismatch: expected % actual %',
                 expected, actual;
         END IF;
 
@@ -1415,6 +1517,7 @@ def main() -> None:
             run_psql(args, args.db, a190_generation_build_job_sql())
             run_psql(args, args.db, a190_text_generation_worker_sql())
             run_psql(args, args.db, a190_text_generation_job_runner_sql())
+            run_psql(args, args.db, a190_chunked_text_generation_job_sql())
             run_psql(
                 args,
                 args.db,
