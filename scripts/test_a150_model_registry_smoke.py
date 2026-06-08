@@ -755,6 +755,14 @@ def smoke_sql(model_path: Path) -> str:
                 'ii42_model_generation_build_job_run_text_chunk is missing';
         END IF;
 
+        IF to_regprocedure(
+            'ii42_model_generation_build_job_cleanup'
+            || '(regclass,text,boolean,boolean)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_generation_build_job_cleanup is missing';
+        END IF;
+
         SELECT ii42_runtime_contract()
         INTO runtime_contract;
 
@@ -1036,6 +1044,7 @@ def a190_chunked_text_generation_job_sql() -> str:
     DECLARE
         job_id text;
         job_status jsonb;
+        staging_table text;
         actual int[];
         expected int[] := ARRAY[0, 1]::int[];
     BEGIN
@@ -1066,6 +1075,7 @@ def a190_chunked_text_generation_job_sql() -> str:
             RAISE EXCEPTION 'A190 chunked job staging table missing: %',
                 job_status;
         END IF;
+        staging_table := job_status#>>'{plan,staging_table}';
 
         SELECT ii42_model_generation_build_job_run_text_chunk(
             'a150.generation_jobs'::regclass,
@@ -1108,6 +1118,30 @@ def a190_chunked_text_generation_job_sql() -> str:
             RAISE EXCEPTION
                 'A190 chunked text search mismatch: expected % actual %',
                 expected, actual;
+        END IF;
+
+        IF to_regclass(staging_table) IS NULL THEN
+            RAISE EXCEPTION 'A190 staging table should exist before cleanup: %',
+                job_status;
+        END IF;
+
+        SELECT ii42_model_generation_build_job_cleanup(
+            'a150.generation_jobs'::regclass,
+            job_id,
+            true,
+            false
+        )
+        INTO job_status;
+
+        IF (
+            job_status#>>'{metadata,cleanup,staging_dropped}'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A190 cleanup metadata mismatch: %', job_status;
+        END IF;
+
+        IF to_regclass(staging_table) IS NOT NULL THEN
+            RAISE EXCEPTION 'A190 staging table should be dropped: %',
+                staging_table;
         END IF;
 
         PERFORM ii42_model_generation_delete('docs_a150_idx'::regclass);

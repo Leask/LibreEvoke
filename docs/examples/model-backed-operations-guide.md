@@ -255,6 +255,17 @@ on the final chunk when `publish_when_complete` is true. It is still a
 single-session SQL worker path; production hardening still needs runtime batch
 amortization, explicit staging cleanup policy, and concurrency controls.
 
+After inspection, drop staging resources for a finished job explicitly:
+
+```sql
+SELECT ii42_model_generation_build_job_cleanup(
+    'public.ii42_generation_jobs'::regclass,
+    'ii42_text_chunk_12345_67890_1770000000000',
+    true,
+    false
+);
+```
+
 Rollback pattern:
 
 1. Keep the previous generation row and model checkout on disk.

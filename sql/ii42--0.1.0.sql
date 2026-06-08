@@ -5182,6 +5182,102 @@ Run one A190c runtime text-table generation chunk. Repeated calls resume from
 the last document id and optionally publish when all rows have been encoded.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_generation_build_job_cleanup(
+    job_table regclass,
+    job_id text,
+    drop_staging boolean DEFAULT true,
+    force boolean DEFAULT false
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    job_row jsonb;
+    state text;
+    plan jsonb;
+    metadata jsonb;
+    staging_table text;
+    cleanup_metadata jsonb;
+    job_status jsonb;
+BEGIN
+    IF NULLIF(job_id, '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 generation build job id must not be empty';
+    END IF;
+
+    EXECUTE format(
+        'SELECT to_jsonb(job) FROM %s AS job WHERE job.job_id = $1',
+        job_table
+    )
+    INTO job_row
+    USING job_id;
+
+    IF job_row IS NULL THEN
+        RAISE EXCEPTION 'ii42 generation build job does not exist: %',
+            job_id;
+    END IF;
+
+    state := job_row->>'state';
+    IF state NOT IN ('published', 'failed', 'canceled')
+        AND COALESCE(force, false) IS DISTINCT FROM true THEN
+        RAISE EXCEPTION
+            'ii42 generation build job cleanup requires a finished job: %',
+            state
+            USING HINT = 'Pass force => true only for an intentionally abandoned job.';
+    END IF;
+
+    plan := COALESCE(job_row->'plan', '{}'::jsonb);
+    metadata := COALESCE(job_row->'metadata', '{}'::jsonb);
+    staging_table := NULLIF(
+        COALESCE(plan->>'staging_table', metadata->>'staging_table'),
+        ''
+    );
+
+    cleanup_metadata := jsonb_build_object(
+        'cleanup',
+        jsonb_build_object(
+            'drop_staging_requested', COALESCE(drop_staging, true),
+            'staging_table', staging_table,
+            'cleaned_at', clock_timestamp()
+        )
+    );
+
+    IF COALESCE(drop_staging, true) AND staging_table IS NOT NULL THEN
+        EXECUTE format('DROP TABLE IF EXISTS %s', staging_table);
+        cleanup_metadata := jsonb_set(
+            cleanup_metadata,
+            '{cleanup,staging_dropped}',
+            'true'::jsonb,
+            true
+        );
+    END IF;
+
+    SELECT ii42_model_generation_build_job_update(
+        job_table,
+        job_id,
+        state,
+        COALESCE(job_row->'progress', '{}'::jsonb),
+        job_row->>'error',
+        cleanup_metadata
+    )
+    INTO job_status;
+
+    RETURN job_status;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_build_job_cleanup(
+    regclass,
+    text,
+    boolean,
+    boolean
+) IS
+$ii42_comment$
+Clean up staging resources for a finished A190 generation build job. The helper
+keeps cleanup explicit so operators can inspect staging tables before dropping
+them.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_deployment_status(
     index_name regclass
 )

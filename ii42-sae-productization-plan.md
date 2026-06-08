@@ -90,6 +90,7 @@ Implemented and verified:
   and publishes a runtime-built generation;
 - A190 chunk-resumable text-table generation job runner with a persistent
   staging atom table and explicit per-chunk progress;
+- explicit A190 generation job cleanup helper for finished job staging tables;
 - bounded `ii42.onnxruntime_session_cache_size` policy with backend-local LRU
   retention for ONNX Runtime sessions;
 - manifest-driven ONNX Runtime input/output tensor names through
@@ -228,6 +229,8 @@ Current state:
   `ii42_model_generation_build_job_run_text_chunk(...)` provide the first A190c
   chunk-resumable worker path: a persistent staging atom table is created once,
   chunks resume by document id, and the final chunk can publish the generation.
+- `ii42_model_generation_build_job_cleanup(...)` explicitly drops staging
+  resources for finished jobs and records cleanup metadata.
 - `ii42_model_search(...)` provides the current product-facing string-first
   model-backed query wrapper without changing the existing BM25-only
   `ii42_search(...)` behavior.
@@ -587,11 +590,14 @@ Current completed slice:
    `ii42_model_generation_build_job_run_text_chunk(...)` provide the A190c
    chunk-resumable text-table builder. Smoke tests cover two one-row chunks,
    final publish, and `ii42_model_search(...)` over the published generation.
-22. Runtime-enabled builds expose `ii42_onnxruntime_cache_state()` and
+22. `ii42_model_generation_build_job_cleanup(...)` provides explicit cleanup
+   for finished job staging tables, with smoke coverage for staging-table drop
+   and cleanup metadata.
+23. Runtime-enabled builds expose `ii42_onnxruntime_cache_state()` and
    `ii42_onnxruntime_cache_clear()`. The A172 smoke verifies first-query
    miss/load, second-query hit behavior, and multi-model LRU eviction for tiny
    ONNX fixtures.
-23. `ii42.onnxruntime_session_cache_size` supports the initial production cache
+24. `ii42.onnxruntime_session_cache_size` supports the initial production cache
    policy: `0` disables retained sessions for cold-load/debug tests, while
    positive values retain a bounded backend-local LRU of loaded ONNX sessions.
 
@@ -618,7 +624,7 @@ Next engineering work:
    - larger batch strategy and runtime call amortization;
    - worker scheduling/concurrency policy;
    - publish transaction with previous generation preserved on failure;
-   - cleanup policy for persistent staging atom tables.
+   - final retention policy for staging atom tables and build artifacts.
 6. Extend the scoring artifact once the model line nominates a checkpoint:
    - learned BM25/SAE normalization constants;
    - query-level scale;
