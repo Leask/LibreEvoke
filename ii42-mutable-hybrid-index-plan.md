@@ -1,0 +1,516 @@
+# II-42 A200 Mutable Hybrid Index Plan
+
+Date: 2026-06-08
+
+## Purpose
+
+This document defines the mutable maintenance direction for the II-42
+BM25+SAE product path.
+
+The goal is not a second model-specific scheduler and not a sidecar semantic
+service. The goal is a real maintainable PostgreSQL index:
+
+```text
+table DML
+    -> ii42 index AM
+    -> lexical BM25 postings + semantic SAE atom postings
+    -> same consistency policy
+    -> same stale/debt accounting
+    -> same maintenance workers
+    -> one query path and one final ranking surface
+```
+
+The product target remains:
+
+```text
+string query -> built-in text-to-atoms encoder -> unified BM25+SAE sparse index
+```
+
+The important A200 decision is that semantic mutable maintenance must be an
+extension of the existing ii42/BM25 index lifecycle, not a parallel lifecycle.
+
+## Core Decision
+
+Model-backed BM25+SAE indexes should use the same index strategies that normal
+ii42 BM25 indexes already use:
+
+- same `CREATE INDEX USING ii42` surface;
+- same `consistency` options;
+- same stale/debt metadata;
+- same maintenance worker limit and priority rules;
+- same `auto_preload` direction;
+- same query-time tolerance for eventual freshness debt;
+- same operator status and maintenance entrypoints where possible.
+
+SAE adds semantic encoding and atom postings, but those are index payload
+features, not a separate scheduling system.
+
+## Consistency Semantics
+
+The model-backed index must not silently change PostgreSQL index semantics.
+`eventual` should be recommended for large BM25+SAE workloads, but it should not
+be made the hidden default without a separate explicit decision.
+
+### `manual`
+
+`manual` means the index can accumulate freshness debt until an explicit
+maintenance call or rebuild.
+
+Recommended use:
+
+- offline builds;
+- controlled test fixtures;
+- bulk load followed by explicit publish;
+- deployments where operators want full control over semantic refresh timing.
+
+Behavior:
+
+- foreground DML records debt;
+- query uses the last valid index state plus any allowed visible delta;
+- no automatic semantic rebuild is required;
+- status must clearly expose lexical and semantic debt.
+
+### `eventual`
+
+`eventual` is the recommended production mode for large knowledge-base and RAG
+workloads.
+
+Behavior:
+
+- foreground DML should stay lightweight;
+- BM25 lexical delta can follow the existing eventual delta path;
+- semantic documents that need encoding are recorded as semantic debt;
+- background workers encode/build/compact when thresholds and worker slots allow;
+- queries keep using the last valid base plus visible delta;
+- maintenance failure never invalidates the previous generation.
+
+Important semantic point:
+
+If a newly inserted row has BM25 delta but no encoded SAE atoms yet, the index is
+freshness-debt state. That is acceptable only under `eventual` or `manual`.
+Status and diagnostics must show that semantic coverage is not caught up.
+
+### `realtime`
+
+`realtime` is only correct if foreground writes can complete every required
+index component:
+
+- BM25 token postings;
+- text normalization/tokenization;
+- model encoder execution;
+- SAE atom postings;
+- metadata/stat updates.
+
+That is likely too expensive for real model-backed indexes. If supported, it
+should be explicitly documented as high-cost and should fail loudly when the
+model runtime cannot execute synchronously. It must not degrade into "BM25 is
+fresh but SAE is eventual" while still claiming realtime hybrid semantics.
+
+## Physical Model
+
+The mutable hybrid index should be represented as one logical ii42 index with
+multiple internal posting sources.
+
+```text
+ii42 index relation
+    meta page
+        consistency
+        model/runtime/scoring ids
+        active base generation/segment
+        pending lexical debt
+        pending semantic debt
+        tombstone/deletion debt
+        stale flags
+    base segment
+        immutable BM25 postings
+        immutable SAE atom postings
+        doc identity map
+        blockmax / upper-bound metadata
+    delta segment
+        append-only BM25 postings
+        append-only SAE atom postings when available
+        pending encode doc refs when not available
+    tombstone segment
+        deleted/replaced doc identities
+```
+
+The current read-only EATMH generation is a useful base-segment prototype. A200
+should evolve it into an index-owned segment rather than keeping it forever as a
+fully detached sidecar.
+
+## Term Namespace
+
+BM25 tokens and SAE atoms should share a single sparse-posting abstraction but
+must keep explicit namespaces.
+
+Recommended representation:
+
+```text
+term_key = (source_kind, term_id)
+
+source_kind:
+    lexical_bm25
+    semantic_sae
+```
+
+This avoids accidental collisions while allowing the query path to traverse both
+types through the same accumulator and blockmax machinery.
+
+## Document Identity
+
+The current read-only generation uses dense `doc_ord` ordering. Mutable indexes
+need a stable identity layer.
+
+Recommended layers:
+
+- `doc_key`: stable logical document key when configured, otherwise heap TID
+  generation identity;
+- `doc_seq`: monotonically assigned internal document sequence;
+- `base_doc_ord`: compact ordinal inside a base segment;
+- `delta_doc_seq`: global sequence id for delta documents;
+- `heap_tid`: current heap tuple reference for visibility checks.
+
+Queries should never assume that a base `doc_ord` alone is stable across
+compactions. The final result path should map candidates back through the
+document identity map and then apply heap/MVCC visibility.
+
+## Write Path
+
+Foreground writes should follow the existing ii42 index AM flow as much as
+possible.
+
+### Insert
+
+1. Existing index AM extracts lexical fields.
+2. Lexical postings follow the configured consistency policy.
+3. If the index has a model configuration:
+   - `manual` and `eventual`: record semantic encode debt;
+   - `realtime`: synchronously encode and write semantic postings, or fail if
+     runtime is unavailable.
+4. Update pending counters:
+   - lexical delta records/bytes;
+   - semantic pending docs;
+   - semantic pending bytes estimate;
+   - stale flags when thresholds are crossed.
+5. Wake the same existing maintenance machinery when policy says it is due.
+
+### Update
+
+Updates are delete + insert from index-maintenance perspective.
+
+Important optimization:
+
+- if indexed lexical fields and model input text are unchanged, skip semantic
+  encode debt;
+- if only non-indexed fields change, do not mark semantic postings stale;
+- if text changes, tombstone old identity and add new semantic debt.
+
+### Delete
+
+Delete should not rewrite base postings immediately.
+
+1. Record tombstone/deletion debt.
+2. Update pending delete counters.
+3. Query-time visibility/tombstone filters skip deleted candidates.
+4. Compaction removes old postings when worker rebuilds the segment.
+
+## Query Path
+
+The query path should not be Python-style late fusion. It should be one sparse
+retrieval path:
+
+```text
+query text
+    -> lexical query terms
+    -> query SAE atoms
+    -> unified query term list
+    -> base postings + delta postings
+    -> one accumulator
+    -> one score
+    -> top-k
+```
+
+Expected score components:
+
+- BM25 contribution;
+- SAE atom impact contribution;
+- source-specific normalization from scoring artifact;
+- query-level BM25/SAE scale if the promoted model supplies one;
+- freshness diagnostics.
+
+The SQL-visible result should expose enough diagnostics to distinguish:
+
+- lexical-only hit;
+- semantic-only hit;
+- mixed hit;
+- base hit;
+- delta hit;
+- skipped tombstone;
+- semantic freshness debt.
+
+## Maintenance Path
+
+A200 should reuse the current ii42 maintenance worker design.
+
+The worker should:
+
+1. discover due ii42 indexes using the existing stale/debt mechanism;
+2. prioritize hot/stale/debt indexes with the existing worker policy;
+3. acquire one index maintenance lock;
+4. load current base segment and pending delta/tombstone state;
+5. encode semantic pending documents if needed;
+6. build or compact the next base segment;
+7. validate generation/segment metadata;
+8. publish the new active segment atomically;
+9. preserve the previous active segment until no backend references it;
+10. clear or reduce debt counters;
+11. release the worker slot.
+
+No separate SAE scheduler should be introduced. If semantic encoding needs
+batching or runtime-specific behavior, that should be a phase inside the same
+maintenance worker pipeline.
+
+## Debt And Thresholds
+
+Existing BM25 debt metrics should stay, and semantic-specific debt should be
+added as additional fields.
+
+Recommended metadata:
+
+- `pending_write_tuples`;
+- `pending_delete_tuples`;
+- `delta_record_count`;
+- `delta_bytes`;
+- `pending_semantic_encode_tuples`;
+- `pending_semantic_encode_bytes_estimate`;
+- `semantic_delta_bytes`;
+- `semantic_tombstone_tuples`;
+- `semantic_stale`;
+- `last_semantic_generation_id`;
+- `last_semantic_encode_error`;
+
+Recommended thresholds:
+
+- reuse existing `auto_rebuild_delta_bytes`;
+- add `auto_rebuild_semantic_delta_bytes`;
+- add `auto_rebuild_semantic_pending_docs`;
+- keep global worker launch/timer/limit semantics unchanged.
+
+If these new thresholds are omitted, they should default to values derived from
+existing rebuild thresholds rather than inventing a separate policy.
+
+## Encoding Timing
+
+Semantic encoding is the only new expensive phase.
+
+Recommended policy:
+
+- build time: encode all rows as part of normal index build;
+- `eventual` insert/update: queue semantic debt, do not block foreground writes;
+- `manual` insert/update: queue semantic debt only;
+- `realtime`: synchronous encode only if explicitly configured and runtime is
+  ready;
+- compaction: batch encode pending docs before building the new segment.
+
+The encoder runtime must be model-swappable. The mutable maintenance path should
+call the same model runtime boundary used by:
+
+- `ii42_model_encode_text(...)`;
+- runtime-backed generation build workers;
+- future promoted ONNX artifact execution.
+
+## WAL, MVCC, And Crash Recovery
+
+This is where A200 must be stricter than the current SQL-side generation
+prototype.
+
+Required properties:
+
+- foreground DML writes must be crash-safe;
+- semantic debt records must survive restart;
+- a partially built new segment must not replace the previous active segment;
+- publishing a new active segment must be atomic;
+- old active segments must remain readable by existing backends;
+- tombstones must be respected until compaction removes dead postings;
+- uncommitted writers must not cause maintenance to publish an invalid snapshot.
+
+This aligns with the current BM25 maintenance design where stale indexes remain
+queryable and workers catch up asynchronously.
+
+## Relation To Current A190 Generation Builder
+
+A190c is useful but not the final mutable model.
+
+Current A190c:
+
+- creates a persistent staging atom table;
+- processes source rows in chunks;
+- publishes a read-only generation;
+- supports explicit cleanup.
+
+A200 should reuse the lessons:
+
+- chunked work;
+- explicit lifecycle state;
+- failure-safe publish;
+- cleanup metadata.
+
+But A200 should move from a SQL-side generation builder toward index-owned
+mutable state and the existing ii42 maintenance worker.
+
+## API And Reloptions
+
+Model-backed mutable indexes should keep using the normal ii42 reloption
+surface.
+
+Existing options to reuse:
+
+- `consistency`;
+- `auto_preload`;
+- existing rebuild thresholds;
+- existing maintenance worker/timer GUCs;
+- model metadata reloptions:
+  - `model`;
+  - `model_path`;
+  - `atom_space`;
+  - `scoring_profile`.
+
+Potential new reloptions:
+
+- `semantic_consistency` should be avoided unless absolutely necessary, because
+  it splits the mental model. Prefer one `consistency` for the whole hybrid
+  index.
+- `semantic_encode_policy` may be useful only for explicit realtime/manual
+  edge cases.
+- `auto_rebuild_semantic_pending_docs`;
+- `auto_rebuild_semantic_delta_bytes`;
+- `semantic_delta_max_rows`;
+- `semantic_tombstone_ratio`.
+
+Recommendation:
+
+Start with minimal semantic thresholds and inherit as much as possible from
+existing BM25 options.
+
+## Status And Diagnostics
+
+The status API must make freshness visible.
+
+Required fields:
+
+- lexical freshness status;
+- semantic freshness status;
+- pending lexical writes/deletes;
+- pending semantic encode docs;
+- pending semantic delta bytes;
+- tombstone count/ratio;
+- active base generation/segment id;
+- latest maintenance worker attempt;
+- latest encode error;
+- latest publish error;
+- whether query results include delta overlay.
+
+The user-facing message should be clear:
+
+```text
+index is queryable, semantic postings are 4,210 docs behind
+```
+
+instead of a vague stale flag.
+
+## Testing Plan
+
+### Unit / Smoke
+
+- create model-backed index with `manual`, insert rows, verify debt counters;
+- create model-backed index with `eventual`, insert rows, verify worker due
+  state;
+- update indexed text, verify old identity tombstone and new semantic debt;
+- update non-indexed column, verify no semantic debt;
+- delete row, verify tombstone and query skip;
+- crash-safe publish simulation: failed segment does not replace old segment.
+
+### Query Correctness
+
+- base-only query;
+- delta-only query;
+- base + delta query;
+- tombstoned base doc skipped;
+- semantic pending doc appears only under documented eventual semantics;
+- BM25-only hit, SAE-only hit, mixed hit diagnostics.
+
+### Maintenance
+
+- worker compacts semantic delta into new base;
+- worker respects existing global worker limit;
+- hot/stale priority is preserved;
+- failed encode marks error but keeps old base active;
+- cleanup removes old segments only after safe reference release.
+
+### Performance
+
+- foreground insert/update latency under `eventual`;
+- query latency with growing semantic delta;
+- query latency before/after compaction;
+- maintenance throughput;
+- memory resident size;
+- preload latency;
+- WAL volume.
+
+## Milestone Breakdown
+
+### A200a: Design And Metadata
+
+- finalize this design;
+- add semantic debt fields to metadata/status design;
+- add SQL-visible status shape without changing write path.
+
+### A200b: Prototype Delta Overlay
+
+- use the existing read-only generation as base;
+- add a small semantic delta overlay table/payload;
+- query base + delta through one model-backed query function;
+- validate scoring and tombstone semantics.
+
+### A200c: Index AM Debt Integration
+
+- record semantic debt through normal ii42 index AM DML paths;
+- reuse existing stale/debt state;
+- expose debt through existing status helpers.
+
+### A200d: Maintenance Worker Integration
+
+- have the existing worker process semantic debt;
+- encode pending documents;
+- publish compacted base segment;
+- preserve old generation while readers exist.
+
+### A200e: Production Hardening
+
+- WAL/crash tests;
+- VACUUM/delete tests;
+- long-running backend generation cache tests;
+- large-corpus latency and debt-threshold benchmarks.
+
+## Non-Goals For A200
+
+- Do not introduce an independent SAE scheduler.
+- Do not force `eventual` as hidden default yet.
+- Do not make realtime silently degrade to partial hybrid indexing.
+- Do not claim dense-removal product readiness from maintenance work alone.
+- Do not optimize model training here; this is an index maintenance design.
+
+## Open Questions
+
+- Should model-backed `realtime` be disabled until synchronous encoding is
+  proven acceptable?
+- Should semantic pending docs be query-visible as BM25-only candidates under
+  `eventual`, or should hybrid query explicitly mark them as semantically
+  missing?
+- What is the first acceptable semantic lag budget for production RAG
+  workloads?
+- Should base segment and delta segment share one physical relation from the
+  first native implementation, or can A200b use a relation-owned sidecar while
+  preserving the single scheduler/worker semantics?
+- How much semantic encode batching can run inside PostgreSQL workers before an
+  external controlled builder becomes operationally safer?

@@ -108,7 +108,8 @@ Not implemented yet:
 - ONNX cache memory accounting and final sizing for promoted model artifacts;
 - production-scale generation worker scheduling, batching, and failure-policy
   hardening for large corpora;
-- mutable model-backed maintenance;
+- mutable model-backed maintenance implementation; A200 design is now captured
+  in `ii42-mutable-hybrid-index-plan.md`;
 - public string-first query API freeze beyond the current
   `ii42_model_search(...)` wrapper;
 - official model promotion and product benchmark gate.
@@ -150,7 +151,11 @@ WITH (
 );
 
 SELECT *
-FROM ii42_search('docs_body_idx'::regclass, 'neural retrieval for RAG', 20);
+FROM ii42_model_search(
+    'docs_body_idx'::regclass,
+    'neural retrieval for RAG',
+    20
+);
 ```
 
 The exact names can still change. The important shape is:
@@ -175,7 +180,7 @@ The exact names can still change. The important shape is:
 | Read-only generation storage | Usable | Product helpers publish/delete model-backed generations from `bytea`, server-local files, and precomputed atom tables |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
 | Cache and preload | Partial | Extend shared generation cache/preload policy to model and SAE generation payloads |
-| Maintenance model | Open | Define read-only generation publish first; add mutable/delta support only after read-only path is stable |
+| Maintenance model | Design ready | Follow `ii42-mutable-hybrid-index-plan.md`: reuse existing ii42 consistency/debt/worker mechanics and add semantic debt, not a separate SAE scheduler |
 | Regression tests | Usable | A150/A160 smoke and parity suite cover registry, manifest failures, metadata round-trip, table status, publish helpers, direct/resident/product/text parity, and installcheck |
 | Benchmark gate | Open | Produce official full-corpus quality, latency, postings, memory, and payload matrix |
 | Packaging | Open | Bundle model runtime dependencies and document server-local model installation |
@@ -429,30 +434,47 @@ Acceptance:
 - A failed generation build leaves the previous generation active.
 - Shared preload can warm the active generation.
 
-### A200: Mutable Maintenance
+### A200: Mutable Hybrid Maintenance
 
-Goal: make model-backed indexes operational for real mutable tables.
+Goal: make model-backed BM25+SAE indexes operational for real mutable tables
+without introducing a second semantic scheduler.
 
-Do this after read-only generation publish is stable.
+Canonical plan:
 
-Tasks:
+- `ii42-mutable-hybrid-index-plan.md`
 
-- Define consistency behavior for model-backed SAE payloads:
-  - `manual`;
-  - `eventual`;
-  - `realtime` only if practical.
-- Start with generation rebuild debt, not row-level semantic delta.
-- Add maintenance worker integration:
-  - discover stale model-backed indexes;
-  - prioritize hot/stale indexes;
-  - build/publish one generation per worker slot.
-- Add VACUUM/restart/crash recovery tests.
+Core decision:
+
+- model-backed BM25+SAE indexes use the same `CREATE INDEX USING ii42` lifecycle
+  as normal BM25 indexes;
+- `manual`, `eventual`, and `realtime` are whole-index consistency policies, not
+  split lexical/semantic policies;
+- `eventual` is recommended for large model-backed workloads, but it is not a
+  hidden default until we make a separate product decision;
+- SAE mutable state adds semantic debt and semantic postings to the existing
+  stale/debt/worker model;
+- no independent SAE scheduler is introduced.
+
+Design shape:
+
+- base segment: immutable lexical BM25 postings and semantic SAE atom postings;
+- delta segment: append-only lexical and semantic postings when available;
+- semantic encode debt: rows that need model encoding before semantic postings
+  are complete;
+- tombstone segment: deletes and replaced document identities;
+- maintenance worker: existing ii42 worker discovers, prioritizes, encodes,
+  compacts, validates, and publishes one index under the existing worker limits.
 
 Acceptance:
 
-- Large knowledge-base workloads can run in `eventual` mode without foreground
-  encoder/build stalls.
-- Queries keep using the last valid generation while maintenance catches up.
+- Large knowledge-base workloads can run in recommended `eventual` mode without
+  foreground encoder/build stalls.
+- Queries keep using the last valid base segment plus documented visible delta
+  while maintenance catches up.
+- `realtime` never silently degrades into BM25-fresh/SAE-stale hybrid results.
+- Semantic freshness debt is exposed through status and diagnostics.
+- VACUUM/delete/restart/crash recovery tests prove stale generations and
+  tombstones remain safe until compaction.
 
 ## Model Promotion Gate
 
