@@ -3707,7 +3707,13 @@ AS $$
             (SELECT value FROM kv WHERE key = 'atom_space' LIMIT 1)
                 AS atom_space,
             (SELECT value FROM kv WHERE key = 'scoring_profile' LIMIT 1)
-                AS scoring_profile
+                AS scoring_profile,
+            (SELECT value FROM kv
+             WHERE key = 'semantic_overlay_table' LIMIT 1)
+                AS semantic_overlay_table,
+            (SELECT value FROM kv
+             WHERE key = 'semantic_debt_table' LIMIT 1)
+                AS semantic_debt_table
     )
     SELECT jsonb_build_object(
         'index_name', $1::text,
@@ -3718,6 +3724,10 @@ AS $$
         'generation_id', (SELECT generation_id FROM resolved),
         'atom_space', (SELECT atom_space FROM resolved),
         'scoring_profile', (SELECT scoring_profile FROM resolved),
+        'semantic_overlay_table',
+            (SELECT semantic_overlay_table FROM resolved),
+        'semantic_debt_table',
+            (SELECT semantic_debt_table FROM resolved),
         'a150_model', (SELECT model FROM resolved),
         'a150_model_path', (SELECT model_path FROM resolved),
         'a150_generation_table', (SELECT generation_table FROM resolved),
@@ -3746,7 +3756,9 @@ AS $$
                     'a150_generation_table',
                     'a150_generation_id',
                     'atom_space',
-                    'scoring_profile'
+                    'scoring_profile',
+                    'semantic_overlay_table',
+                    'semantic_debt_table'
                 )
             )
     )
@@ -5284,8 +5296,8 @@ LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT jsonb_build_object(
-        'api_version', 'A200b',
-        'status', 'overlay_prototype_contract',
+        'api_version', 'A200c',
+        'status', 'semantic_debt_ledger_contract',
         'goal', 'mutable BM25+SAE index maintenance',
         'scheduler_model', jsonb_build_object(
             'uses_existing_ii42_maintenance_workers', true,
@@ -5335,10 +5347,10 @@ AS $$
             'changes_write_path', false,
             'changes_query_path', true,
             'adds_sql_semantic_delta_overlay', true,
+            'adds_semantic_debt_ledger', true,
             'adds_physical_semantic_delta', false
         ),
         'next_steps', jsonb_build_array(
-            'A200c record semantic debt through ii42 index AM DML paths',
             'A200d process semantic debt in existing maintenance worker',
             'A200e WAL, VACUUM, crash, and performance hardening'
         )
@@ -5347,10 +5359,10 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_maintenance_contract() IS
 $ii42_comment$
-Return the A200b mutable BM25+SAE maintenance contract. A200b adds a
-relation-owned SQL delta/tombstone overlay prototype while preserving the
-single ii42 maintenance lifecycle. Physical index-AM semantic debt is still
-deferred to A200c/A200d.
+Return the A200c mutable BM25+SAE maintenance contract. A200c adds a
+relation-owned SQL delta/tombstone overlay and semantic debt ledger while
+preserving the single ii42 maintenance lifecycle. Native worker consumption is
+deferred to A200d.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_overlay_create_table(
@@ -5430,7 +5442,7 @@ LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
-    config jsonb;
+    options jsonb;
     generation_id text;
     base_doc_ord int4;
     row_count int8;
@@ -5459,8 +5471,13 @@ BEGIN
             cardinality(atom_ids);
     END IF;
 
-    config := ii42_model_generation_options(index_name);
-    generation_id := config->>'generation_id';
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    IF NULLIF(generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
 
     IF doc_key LIKE 'base_doc_ord:%' THEN
         base_doc_ord := substring(doc_key FROM '^base_doc_ord:([0-9]+)$')::int4;
@@ -5542,7 +5559,7 @@ LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
-    config jsonb;
+    options jsonb;
     generation_id text;
     resolved_base_doc_ord int4 := base_doc_ord;
     row_count int8;
@@ -5552,8 +5569,13 @@ BEGIN
             'ii42 mutable tombstone requires doc_key or base_doc_ord';
     END IF;
 
-    config := ii42_model_generation_options(index_name);
-    generation_id := config->>'generation_id';
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    IF NULLIF(generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
 
     IF NULLIF(doc_key, '') IS NULL THEN
         doc_key := format('base_doc_ord:%s', base_doc_ord);
@@ -5627,12 +5649,17 @@ LANGUAGE plpgsql STABLE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
-    config jsonb;
+    options jsonb;
     generation_id text;
     stats record;
 BEGIN
-    config := ii42_model_generation_options(index_name);
-    generation_id := config->>'generation_id';
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    IF NULLIF(generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
 
     EXECUTE format(
         'SELECT '
@@ -5663,7 +5690,7 @@ BEGIN
         'semantic_delta_bytes', COALESCE(stats.semantic_delta_bytes, 0),
         'latest_update', stats.latest_update,
         'query_uses_base_plus_delta_overlay', true,
-        'next_implementation_step', 'A200c_index_am_semantic_debt'
+        'next_implementation_step', 'A200d_worker_consumes_semantic_debt'
     );
 END;
 $$;
@@ -5672,6 +5699,358 @@ COMMENT ON FUNCTION ii42_model_mutable_overlay_status(regclass, regclass) IS
 $ii42_comment$
 Return A200b overlay counters for a model-backed ii42 index. These counters
 represent the SQL prototype overlay, not yet native index-AM semantic debt.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_debt_create_table(
+    schema_name text,
+    table_name text
+)
+RETURNS void
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    qualified_name text;
+BEGIN
+    IF NULLIF(schema_name, '') IS NULL
+        OR NULLIF(table_name, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 semantic debt schema and table names must not be empty';
+    END IF;
+
+    qualified_name := format('%I.%I', schema_name, table_name);
+
+    EXECUTE format(
+        'CREATE TABLE IF NOT EXISTS %s ('
+        || 'debt_id bigserial PRIMARY KEY, '
+        || 'index_oid oid NOT NULL, '
+        || 'index_name text NOT NULL, '
+        || 'generation_id text NOT NULL, '
+        || 'doc_key text NOT NULL, '
+        || 'heap_tid tid, '
+        || 'base_doc_ord int4, '
+        || 'operation text NOT NULL CHECK '
+        || '(operation IN (''encode'', ''replace'', ''delete'')), '
+        || 'state text NOT NULL CHECK '
+        || '(state IN (''pending'', ''encoded'', ''failed'', ''cleared'')), '
+        || 'input_text text, '
+        || 'input_text_hash text, '
+        || 'input_bytes int8 NOT NULL DEFAULT 0, '
+        || 'attempt_count int4 NOT NULL DEFAULT 0, '
+        || 'last_error text, '
+        || 'metadata jsonb NOT NULL DEFAULT ''{}''::jsonb, '
+        || 'created_at timestamptz NOT NULL DEFAULT now(), '
+        || 'updated_at timestamptz NOT NULL DEFAULT now(), '
+        || 'resolved_at timestamptz, '
+        || 'UNIQUE (index_oid, generation_id, doc_key))',
+        qualified_name
+    );
+    EXECUTE format(
+        'CREATE INDEX IF NOT EXISTS %I ON %s '
+        || '(index_oid, generation_id, state, operation)',
+        table_name || '_state_idx',
+        qualified_name
+    );
+    EXECUTE format(
+        'CREATE INDEX IF NOT EXISTS %I ON %s '
+        || '(index_oid, generation_id, updated_at)',
+        table_name || '_updated_idx',
+        qualified_name
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_debt_create_table(text, text) IS
+$ii42_comment$
+Create the A200c semantic debt ledger table. This table is keyed by ii42 index
+OID and generation id so it can participate in the same maintenance status and
+future worker scheduling model without introducing a separate SAE scheduler.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_debt_record(
+    debt_table regclass,
+    index_name regclass,
+    doc_key text,
+    operation text DEFAULT 'encode',
+    doc_ctid tid DEFAULT NULL,
+    input_text text DEFAULT NULL,
+    base_doc_ord int4 DEFAULT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    generation_id text;
+    resolved_base_doc_ord int4 := base_doc_ord;
+    input_bytes int8 := 0;
+    input_hash text;
+    row_count int8;
+BEGIN
+    IF NULLIF(doc_key, '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 semantic debt doc_key must not be empty';
+    END IF;
+    IF operation NOT IN ('encode', 'replace', 'delete') THEN
+        RAISE EXCEPTION 'unsupported ii42 semantic debt operation: %',
+            operation;
+    END IF;
+    IF operation IN ('encode', 'replace')
+        AND NULLIF(input_text, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 semantic debt operation % requires input_text',
+            operation;
+    END IF;
+
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    IF NULLIF(generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+    IF resolved_base_doc_ord IS NULL AND doc_key LIKE 'base_doc_ord:%' THEN
+        resolved_base_doc_ord :=
+            substring(doc_key FROM '^base_doc_ord:([0-9]+)$')::int4;
+    END IF;
+    IF input_text IS NOT NULL THEN
+        input_bytes := octet_length(input_text);
+        input_hash := md5(input_text);
+    END IF;
+
+    EXECUTE format(
+        'INSERT INTO %s ('
+        || 'index_oid, index_name, generation_id, doc_key, heap_tid, '
+        || 'base_doc_ord, operation, state, input_text, input_text_hash, '
+        || 'input_bytes, metadata, updated_at'
+        || ') VALUES ('
+        || '$1, $2, $3, $4, $5, $6, $7, ''pending'', $8, $9, $10, '
+        || 'COALESCE($11, ''{}''::jsonb), now()'
+        || ') ON CONFLICT (index_oid, generation_id, doc_key) DO UPDATE SET '
+        || 'index_name = EXCLUDED.index_name, '
+        || 'heap_tid = EXCLUDED.heap_tid, '
+        || 'base_doc_ord = EXCLUDED.base_doc_ord, '
+        || 'operation = EXCLUDED.operation, '
+        || 'state = ''pending'', '
+        || 'input_text = EXCLUDED.input_text, '
+        || 'input_text_hash = EXCLUDED.input_text_hash, '
+        || 'input_bytes = EXCLUDED.input_bytes, '
+        || 'last_error = NULL, '
+        || 'metadata = EXCLUDED.metadata, '
+        || 'updated_at = now(), '
+        || 'resolved_at = NULL',
+        debt_table
+    )
+    USING
+        index_name::oid,
+        index_name::text,
+        generation_id,
+        doc_key,
+        doc_ctid,
+        resolved_base_doc_ord,
+        operation,
+        input_text,
+        input_hash,
+        input_bytes,
+        metadata;
+    GET DIAGNOSTICS row_count = ROW_COUNT;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A200c',
+        'operation', 'semantic_debt_record',
+        'index_name', index_name::text,
+        'debt_table', debt_table::text,
+        'generation_id', generation_id,
+        'doc_key', doc_key,
+        'debt_operation', operation,
+        'state', 'pending',
+        'base_doc_ord', resolved_base_doc_ord,
+        'input_bytes', input_bytes,
+        'rows_affected', row_count
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_debt_record(
+    regclass,
+    regclass,
+    text,
+    text,
+    tid,
+    text,
+    int4,
+    jsonb
+) IS
+$ii42_comment$
+Record or replace one A200c semantic debt row for a model-backed ii42 index.
+Foreground DML hooks can use this as the semantic pending-doc ledger while the
+existing ii42 maintenance workers remain the only scheduler.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_debt_resolve(
+    debt_table regclass,
+    index_name regclass,
+    doc_key text DEFAULT NULL,
+    new_state text DEFAULT 'encoded',
+    error_message text DEFAULT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    generation_id text;
+    row_count int8;
+BEGIN
+    IF new_state NOT IN ('encoded', 'failed', 'cleared') THEN
+        RAISE EXCEPTION 'unsupported ii42 semantic debt resolved state: %',
+            new_state;
+    END IF;
+    IF new_state = 'failed' AND NULLIF(error_message, '') IS NULL THEN
+        RAISE EXCEPTION 'failed semantic debt resolution requires error_message';
+    END IF;
+
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    IF NULLIF(generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+
+    EXECUTE format(
+        'UPDATE %s SET '
+        || 'state = $1, '
+        || 'attempt_count = attempt_count + 1, '
+        || 'last_error = CASE WHEN $1 = ''failed'' THEN $2 ELSE NULL END, '
+        || 'metadata = metadata || COALESCE($3, ''{}''::jsonb), '
+        || 'updated_at = now(), '
+        || 'resolved_at = CASE WHEN $1 IN (''encoded'', ''cleared'') '
+        || 'THEN now() ELSE resolved_at END '
+        || 'WHERE index_oid = $4 '
+        || 'AND generation_id = $5 '
+        || 'AND state = ''pending'' '
+        || 'AND ($6 IS NULL OR doc_key = $6)',
+        debt_table
+    )
+    USING
+        new_state,
+        error_message,
+        metadata,
+        index_name::oid,
+        generation_id,
+        doc_key;
+    GET DIAGNOSTICS row_count = ROW_COUNT;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A200c',
+        'operation', 'semantic_debt_resolve',
+        'index_name', index_name::text,
+        'debt_table', debt_table::text,
+        'generation_id', generation_id,
+        'doc_key', doc_key,
+        'new_state', new_state,
+        'rows_affected', row_count
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_debt_resolve(
+    regclass,
+    regclass,
+    text,
+    text,
+    text,
+    jsonb
+) IS
+$ii42_comment$
+Resolve pending A200c semantic debt rows as encoded, cleared, or failed. This
+is the worker-facing state transition used before native worker consumption is
+wired in A200d.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_debt_status(
+    debt_table regclass,
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    generation_id text;
+    stats record;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    IF NULLIF(generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+
+    EXECUTE format(
+        'SELECT '
+        || 'count(*) FILTER (WHERE state = ''pending'') AS pending_rows, '
+        || 'count(*) FILTER (WHERE state = ''failed'') AS failed_rows, '
+        || 'count(*) FILTER (WHERE state = ''encoded'') AS encoded_rows, '
+        || 'count(*) FILTER (WHERE state = ''cleared'') AS cleared_rows, '
+        || 'count(*) FILTER ('
+        || 'WHERE state = ''pending'' AND operation = ''encode'''
+        || ') AS pending_encode_rows, '
+        || 'count(*) FILTER ('
+        || 'WHERE state = ''pending'' AND operation = ''replace'''
+        || ') AS pending_replace_rows, '
+        || 'count(*) FILTER ('
+        || 'WHERE state = ''pending'' AND operation = ''delete'''
+        || ') AS pending_delete_rows, '
+        || 'COALESCE(sum(input_bytes) '
+        || 'FILTER (WHERE state = ''pending''), 0) '
+        || 'AS pending_bytes_estimate, '
+        || 'max(updated_at) AS latest_update, '
+        || 'max(last_error) FILTER (WHERE state = ''failed'') '
+        || 'AS latest_error '
+        || 'FROM %s WHERE index_oid = $1 AND generation_id = $2',
+        debt_table
+    )
+    INTO stats
+    USING index_name::oid, generation_id;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A200c',
+        'index_name', index_name::text,
+        'debt_table', debt_table::text,
+        'generation_id', generation_id,
+        'debt_ledger_attached', true,
+        'native_index_am_counters_attached', false,
+        'pending_encode_tuples', COALESCE(stats.pending_encode_rows, 0),
+        'pending_replace_tuples', COALESCE(stats.pending_replace_rows, 0),
+        'pending_delete_tuples', COALESCE(stats.pending_delete_rows, 0),
+        'pending_total_tuples', COALESCE(stats.pending_rows, 0),
+        'pending_encode_bytes_estimate',
+            COALESCE(stats.pending_bytes_estimate, 0),
+        'failed_tuples', COALESCE(stats.failed_rows, 0),
+        'encoded_tuples', COALESCE(stats.encoded_rows, 0),
+        'cleared_tuples', COALESCE(stats.cleared_rows, 0),
+        'semantic_stale',
+            COALESCE(stats.pending_rows, 0) > 0
+            OR COALESCE(stats.failed_rows, 0) > 0,
+        'latest_update', stats.latest_update,
+        'last_semantic_encode_error', stats.latest_error,
+        'next_implementation_step', 'A200d_worker_consumes_semantic_debt'
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_debt_status(regclass, regclass) IS
+$ii42_comment$
+Return A200c semantic debt ledger counters for a model-backed ii42 index. The
+ledger is index-owned by OID/generation and is designed to be consumed by the
+existing ii42 maintenance worker path in A200d.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_maintenance_status(
@@ -5689,9 +6068,13 @@ DECLARE
     index_status jsonb;
     runtime_status jsonb;
     scoring_status jsonb;
+    semantic_debt_status jsonb;
+    overlay_status jsonb;
     detail_error text;
     options_error text;
     deployment_error text;
+    semantic_debt_error text;
+    overlay_error text;
     is_model_configured boolean := false;
     consistency_policy text;
     generation_exists boolean := false;
@@ -5740,11 +6123,33 @@ BEGIN
         deployment_error := SQLERRM;
     END;
 
+    IF NULLIF(options->>'semantic_debt_table', '') IS NOT NULL THEN
+        BEGIN
+            semantic_debt_status := ii42_model_semantic_debt_status(
+                (options->>'semantic_debt_table')::regclass,
+                index_name
+            );
+        EXCEPTION WHEN others THEN
+            semantic_debt_error := SQLERRM;
+        END;
+    END IF;
+
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
+        BEGIN
+            overlay_status := ii42_model_mutable_overlay_status(
+                (options->>'semantic_overlay_table')::regclass,
+                index_name
+            );
+        EXCEPTION WHEN others THEN
+            overlay_error := SQLERRM;
+        END;
+    END IF;
+
     RETURN jsonb_build_object(
-        'api_version', 'A200b',
+        'api_version', 'A200c',
         'index_name', index_name::text,
         'is_model_configured', is_model_configured,
-        'implementation_stage', 'sql_delta_overlay_prototype',
+        'implementation_stage', 'semantic_debt_ledger',
         'contract', ii42_model_mutable_maintenance_contract(),
         'consistency', jsonb_build_object(
             'policy', consistency_policy,
@@ -5794,20 +6199,28 @@ BEGIN
                     0
                 )
         ),
-        'semantic_debt', jsonb_build_object(
-            'source', 'A200b_overlay_status_shape',
-            'physical_counters_attached', false,
-            'pending_encode_tuples', 0,
-            'pending_encode_bytes_estimate', 0,
-            'semantic_delta_bytes', 0,
-            'semantic_tombstone_tuples', 0,
-            'semantic_stale', false,
-            'last_semantic_generation_id',
-                index_status->>'generation_id',
-            'last_semantic_encode_error', NULL,
-            'reason',
-                'A200b validates SQL overlay semantics before index-AM semantic debt is recorded'
-        ),
+        'semantic_debt',
+            COALESCE(
+                semantic_debt_status,
+                jsonb_build_object(
+                    'api_version', 'A200c',
+                    'source', 'A200c_unconfigured_debt_ledger',
+                    'debt_ledger_attached', false,
+                    'native_index_am_counters_attached', false,
+                    'pending_encode_tuples', 0,
+                    'pending_replace_tuples', 0,
+                    'pending_delete_tuples', 0,
+                    'pending_total_tuples', 0,
+                    'pending_encode_bytes_estimate', 0,
+                    'failed_tuples', 0,
+                    'semantic_stale', false,
+                    'last_semantic_generation_id',
+                        index_status->>'generation_id',
+                    'last_semantic_encode_error', NULL,
+                    'reason',
+                        'semantic_debt_table reloption is not configured'
+                )
+            ),
         'segments', jsonb_build_object(
             'base_segment', jsonb_build_object(
                 'generation_exists', generation_exists,
@@ -5817,12 +6230,15 @@ BEGIN
             ),
             'delta_segment', jsonb_build_object(
                 'semantic_delta_overlay_api_available', true,
-                'semantic_delta_overlay_attached', false,
-                'lexical_delta_overlay_source', 'existing ii42 delta path'
+                'semantic_delta_overlay_attached',
+                    overlay_status IS NOT NULL,
+                'lexical_delta_overlay_source', 'existing ii42 delta path',
+                'overlay_status', overlay_status
             ),
             'tombstone_segment', jsonb_build_object(
                 'semantic_tombstone_overlay_api_available', true,
-                'semantic_tombstones_attached', false,
+                'semantic_tombstones_attached',
+                    overlay_status IS NOT NULL,
                 'delete_debt_source', 'existing ii42 pending delete counters'
             )
         ),
@@ -5830,7 +6246,8 @@ BEGIN
             'uses_existing_ii42_workers', true,
             'separate_sae_scheduler', false,
             'worker_ready_for_semantic_debt', false,
-            'next_implementation_step', 'A200c_index_am_semantic_debt',
+            'next_implementation_step',
+                'A200d_worker_consumes_semantic_debt',
             'foreground_encode_required',
                 consistency_policy = 'realtime',
             'foreground_encode_recommended', false
@@ -5845,13 +6262,17 @@ BEGIN
             'index_details', details_json,
             'model_options', options,
             'deployment_status', deployment_status,
+            'semantic_debt_status', semantic_debt_status,
+            'overlay_status', overlay_status,
             'runtime_status', runtime_status,
             'scoring_status', scoring_status
         ),
         'errors', jsonb_build_object(
             'index_details_error', detail_error,
             'model_options_error', options_error,
-            'deployment_status_error', deployment_error
+            'deployment_status_error', deployment_error,
+            'semantic_debt_error', semantic_debt_error,
+            'overlay_error', overlay_error
         )
     );
 END;
@@ -5859,10 +6280,10 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_maintenance_status(regclass) IS
 $ii42_comment$
-Return A200b mutable BM25+SAE maintenance status for an ii42 index. The current
+Return A200c mutable BM25+SAE maintenance status for an ii42 index. The current
 implementation combines existing lexical debt, model deployment readiness, SQL
-overlay prototype availability, and a semantic-debt placeholder before native
-index-AM semantic debt is attached.
+overlay prototype availability, and optional semantic-debt ledger counters
+before native worker consumption is attached.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_deployment_status(
@@ -6525,6 +6946,71 @@ model-backed base generation and a SQL overlay through one ranking surface.
 This validates mutable semantics before native index-AM semantic debt lands.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_mutable_query_atoms(
+    index_name regclass,
+    query_atoms int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    doc_key text,
+    score float8,
+    source_kind text,
+    from_base boolean,
+    from_delta boolean,
+    base_score float8,
+    delta_score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    candidate_postings int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    overlay_table regclass;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing semantic_overlay_table option',
+            index_name;
+    END IF;
+    overlay_table := (options->>'semantic_overlay_table')::regclass;
+
+    RETURN QUERY
+    SELECT *
+    FROM ii42_model_mutable_query_atoms(
+        index_name,
+        overlay_table,
+        query_atoms,
+        query_weights,
+        k,
+        doc_tids
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_query_atoms(
+    regclass,
+    int4[],
+    real[],
+    int4,
+    tid[]
+) IS
+$ii42_comment$
+A200c configured mutable atom query. It resolves `semantic_overlay_table` from
+the ii42 index reloptions and then runs the A200b base+delta+tombstone query.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_encode_text(
     index_name regclass,
     input_text text
@@ -6699,6 +7185,69 @@ $ii42_comment$
 A200b experimental string-to-atoms mutable query. It uses the configured model
 runtime and then queries immutable base generation plus SQL delta/tombstone
 overlay through the same A200b ranking surface.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_query_text(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    doc_key text,
+    score float8,
+    source_kind text,
+    from_base boolean,
+    from_delta boolean,
+    base_score float8,
+    delta_score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    candidate_postings int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    overlay_table regclass;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing semantic_overlay_table option',
+            index_name;
+    END IF;
+    overlay_table := (options->>'semantic_overlay_table')::regclass;
+
+    RETURN QUERY
+    SELECT *
+    FROM ii42_model_mutable_query_text(
+        index_name,
+        overlay_table,
+        query_text,
+        k,
+        doc_tids
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_query_text(
+    regclass,
+    text,
+    int4,
+    tid[]
+) IS
+$ii42_comment$
+A200c configured mutable text query. It resolves `semantic_overlay_table` from
+the ii42 index reloptions and then runs the A200b base+delta+tombstone text
+query.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_query_text(

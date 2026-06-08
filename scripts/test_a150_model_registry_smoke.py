@@ -440,6 +440,10 @@ def smoke_sql(model_path: Path) -> str:
         'a150',
         'mutable_overlay'
     );
+    SELECT ii42_model_semantic_debt_create_table(
+        'a150',
+        'semantic_debt'
+    );
     SELECT ii42_model_generation_build_job_create_table(
         'a150',
         'generation_jobs'
@@ -552,7 +556,9 @@ def smoke_sql(model_path: Path) -> str:
         generation_table = 'a150.generations',
         generation_id = 'smoke_generation',
         atom_space = 'a150_smoke',
-        scoring_profile = 'bm25sae_v1'
+        scoring_profile = 'bm25sae_v1',
+        semantic_overlay_table = 'a150.mutable_overlay',
+        semantic_debt_table = 'a150.semantic_debt'
     );
 
     DO $$
@@ -591,6 +597,15 @@ def smoke_sql(model_path: Path) -> str:
 
         IF opts->>'scoring_profile' <> 'bm25sae_v1' THEN
             RAISE EXCEPTION 'scoring_profile option not round-tripped: %', opts;
+        END IF;
+
+        IF opts->>'semantic_overlay_table' <> 'a150.mutable_overlay' THEN
+            RAISE EXCEPTION 'semantic overlay table not round-tripped: %',
+                opts;
+        END IF;
+
+        IF opts->>'semantic_debt_table' <> 'a150.semantic_debt' THEN
+            RAISE EXCEPTION 'semantic debt table not round-tripped: %', opts;
         END IF;
 
         IF (
@@ -656,6 +671,45 @@ def smoke_sql(model_path: Path) -> str:
             || '(regclass,regclass,text,integer,tid[])'
         ) IS NULL THEN
             RAISE EXCEPTION 'ii42_model_mutable_query_text is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_query_atoms'
+            || '(regclass,integer[],real[],integer,tid[])'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'configured ii42_model_mutable_query_atoms is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_query_text(regclass,text,integer,tid[])'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'configured ii42_model_mutable_query_text is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_semantic_debt_create_table(text,text)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_semantic_debt_create_table is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_semantic_debt_record'
+            || '(regclass,regclass,text,text,tid,text,integer,jsonb)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_semantic_debt_record is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_semantic_debt_resolve'
+            || '(regclass,regclass,text,text,text,jsonb)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_semantic_debt_resolve is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_semantic_debt_status(regclass,regclass)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_semantic_debt_status is missing';
         END IF;
 
         IF to_regprocedure('ii42_model_encode_text(regclass,text)') IS NULL
@@ -875,7 +929,7 @@ def smoke_sql(model_path: Path) -> str:
         SELECT ii42_model_mutable_maintenance_contract()
         INTO mutable_contract;
 
-        IF mutable_contract->>'api_version' <> 'A200b' THEN
+        IF mutable_contract->>'api_version' <> 'A200c' THEN
             RAISE EXCEPTION 'A200 contract version mismatch: %',
                 mutable_contract;
         END IF;
@@ -899,9 +953,9 @@ def smoke_sql(model_path: Path) -> str:
         )
         INTO mutable_status;
 
-        IF mutable_status->>'api_version' <> 'A200b'
+        IF mutable_status->>'api_version' <> 'A200c'
             OR mutable_status->>'implementation_stage'
-                <> 'sql_delta_overlay_prototype' THEN
+                <> 'semantic_debt_ledger' THEN
             RAISE EXCEPTION 'A200 status shape mismatch: %',
                 mutable_status;
         END IF;
@@ -921,9 +975,16 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         IF (
-            mutable_status#>>'{{semantic_debt,physical_counters_attached}}'
+            mutable_status#>>'{{semantic_debt,native_index_am_counters_attached}}'
         )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION 'A200 semantic debt counters should be placeholder: %',
+                mutable_status;
+        END IF;
+
+        IF (
+            mutable_status#>>'{{semantic_debt,debt_ledger_attached}}'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A200 semantic debt ledger should be attached: %',
                 mutable_status;
         END IF;
 
@@ -1722,6 +1783,155 @@ def a200b_mutable_overlay_sql() -> str:
                 overlay_keys,
                 text_keys;
         END IF;
+
+        SELECT array_agg(doc_key ORDER BY rank)
+        INTO text_keys
+        FROM ii42_model_mutable_query_text(
+            'docs_a150_idx'::regclass,
+            'semantic sparse atoms',
+            3
+        );
+
+        IF text_keys IS DISTINCT FROM overlay_keys THEN
+            RAISE EXCEPTION
+                'A200c configured mutable text query mismatch: expected % actual %',
+                overlay_keys,
+                text_keys;
+        END IF;
+    END;
+    $$;
+    '''
+
+
+def a200c_semantic_debt_sql() -> str:
+    return '''
+    DO $$
+    DECLARE
+        record_status jsonb;
+        resolve_status jsonb;
+        debt_status jsonb;
+        maintenance_status jsonb;
+    BEGIN
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF debt_status->>'api_version' <> 'A200c'
+            OR (debt_status->>'debt_ledger_attached')::boolean
+                IS DISTINCT FROM true
+            OR (debt_status->>'pending_total_tuples')::int <> 0 THEN
+            RAISE EXCEPTION 'A200c initial debt status mismatch: %',
+                debt_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass,
+            'doc-new',
+            'encode',
+            NULL::tid,
+            'new semantic document text',
+            NULL,
+            '{"source": "smoke"}'::jsonb
+        )
+        INTO record_status;
+
+        IF record_status->>'operation' <> 'semantic_debt_record'
+            OR record_status->>'state' <> 'pending'
+            OR (record_status->>'input_bytes')::int <= 0 THEN
+            RAISE EXCEPTION 'A200c debt record mismatch: %',
+                record_status;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass,
+            'base_doc_ord:0',
+            'replace',
+            NULL::tid,
+            'replacement semantic document text',
+            0,
+            '{"source": "smoke"}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (debt_status->>'pending_total_tuples')::int <> 2
+            OR (debt_status->>'pending_encode_tuples')::int <> 1
+            OR (debt_status->>'pending_replace_tuples')::int <> 1
+            OR (debt_status->>'semantic_stale')::boolean
+                IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A200c pending debt status mismatch: %',
+                debt_status;
+        END IF;
+
+        SELECT ii42_model_mutable_maintenance_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO maintenance_status;
+
+        IF maintenance_status->>'api_version' <> 'A200c'
+            OR (
+                maintenance_status#>>'{semantic_debt,pending_total_tuples}'
+            )::int <> 2
+            OR (
+                maintenance_status#>>'{semantic_debt,debt_ledger_attached}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A200c maintenance debt mismatch: %',
+                maintenance_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_resolve(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass,
+            'doc-new',
+            'encoded',
+            NULL,
+            '{"worker": "smoke"}'::jsonb
+        )
+        INTO resolve_status;
+
+        IF (resolve_status->>'rows_affected')::int <> 1 THEN
+            RAISE EXCEPTION 'A200c encoded resolve mismatch: %',
+                resolve_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_resolve(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass,
+            'base_doc_ord:0',
+            'failed',
+            'encoder failed',
+            '{"worker": "smoke"}'::jsonb
+        )
+        INTO resolve_status;
+
+        IF (resolve_status->>'rows_affected')::int <> 1 THEN
+            RAISE EXCEPTION 'A200c failed resolve mismatch: %',
+                resolve_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (debt_status->>'pending_total_tuples')::int <> 0
+            OR (debt_status->>'encoded_tuples')::int <> 1
+            OR (debt_status->>'failed_tuples')::int <> 1
+            OR debt_status->>'last_semantic_encode_error' <> 'encoder failed'
+            OR (debt_status->>'semantic_stale')::boolean
+                IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A200c resolved debt status mismatch: %',
+                debt_status;
+        END IF;
     END;
     $$;
     '''
@@ -1931,6 +2141,7 @@ def main() -> None:
             )
             run_psql(args, args.db, a160_generation_sql())
             run_psql(args, args.db, a200b_mutable_overlay_sql())
+            run_psql(args, args.db, a200c_semantic_debt_sql())
             run_psql_expect_error(
                 args,
                 args.db,

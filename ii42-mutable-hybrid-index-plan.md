@@ -47,7 +47,7 @@ features, not a separate scheduling system.
 
 ## Current Implementation Status
 
-Current milestone: `A200b`
+Current milestone: `A200c`
 
 Implemented on 2026-06-08:
 
@@ -57,30 +57,41 @@ Implemented on 2026-06-08:
 - `ii42_model_mutable_delta_upsert(...)`;
 - `ii42_model_mutable_tombstone(...)`;
 - `ii42_model_mutable_overlay_status(overlay_table, index_name)`;
+- `ii42_model_semantic_debt_create_table(schema_name, table_name)`;
+- `ii42_model_semantic_debt_record(...)`;
+- `ii42_model_semantic_debt_resolve(...)`;
+- `ii42_model_semantic_debt_status(debt_table, index_name)`;
 - `ii42_model_mutable_query_atoms(...)`;
 - `ii42_model_mutable_query_text(...)`;
-- A150 smoke coverage for contract/status, base-only query, delta-only query,
-  base+delta merge, tombstone skip, and text-query overlay parity.
+- `semantic_overlay_table` and `semantic_debt_table` ii42 index reloptions;
+- A150 smoke coverage for contract/status, configured reloptions, base-only
+  query, delta-only query, base+delta merge, tombstone skip, text-query overlay
+  parity, semantic debt recording, semantic debt resolution, and debt status
+  aggregation.
 
-A200b deliberately does not change foreground DML or physical index pages. It
-uses a relation-owned SQL overlay to validate mutable query semantics before
-A200c/A200d attach semantic debt counters and worker processing to the native
-index AM.
+A200c deliberately does not change physical index pages. It uses relation-owned
+SQL overlay/debt tables to validate mutable query semantics, debt accounting,
+and status aggregation before A200d makes the existing maintenance worker
+consume semantic debt and A200e hardens native storage/WAL behavior.
 
-Verified A200b properties:
+Verified A200c properties:
 
 - no independent SAE scheduler is introduced;
 - `eventual` is recommended for large model-backed indexes but is not a hidden
   default;
 - lexical and semantic postings share one whole-index consistency policy;
 - existing `ii42_index_details(...)` remains the lexical debt source;
-- semantic debt is exposed as an explicit placeholder with
-  `physical_counters_attached = false`;
+- semantic debt can be attached through `semantic_debt_table` and reports
+  pending encode/replace/delete rows, failed rows, pending bytes, and latest
+  encode error;
 - base generation and semantic delta overlay can be queried through one
   model-backed ranking surface;
+- configured mutable query wrappers resolve `semantic_overlay_table` from index
+  reloptions;
 - tombstones suppress base candidates before final top-k ranking.
 
-Next implementation target: `A200c` index-AM semantic debt integration.
+Next implementation target: `A200d` maintenance worker consumption of semantic
+debt.
 
 ## Consistency Semantics
 
@@ -508,7 +519,7 @@ Completed:
 - added smoke tests for no separate scheduler, no hidden default, unified
   consistency, and lexical-debt source wiring.
 
-Still deferred to A200c/A200d:
+Still deferred to A200d/A200e:
 
 - physical semantic debt counters in index metadata;
 - semantic debt updates from index AM DML paths;
@@ -536,13 +547,31 @@ A200b is intentionally an overlay prototype. It is safe for correctness
 validation and operator diagnostics, but it does not yet make foreground DML
 write semantic debt into native ii42 index metadata.
 
-### A200c: Index AM Debt Integration
+### A200c: Semantic Debt Ledger
+
+Status: implemented.
+
+- add `semantic_overlay_table` and `semantic_debt_table` reloptions;
+- create an index-owned semantic debt ledger keyed by
+  `(index_oid, generation_id, doc_key)`;
+- record pending `encode`, `replace`, and `delete` debt without foreground
+  semantic encoding;
+- resolve debt to `encoded`, `failed`, or `cleared`;
+- expose debt through `ii42_model_mutable_maintenance_status(index)`;
+- let configured mutable query wrappers resolve the overlay table from index
+  reloptions.
+
+A200c is the SQL and control-plane contract for semantic debt. It still does
+not mutate native index pages from foreground DML and does not launch workers by
+itself.
+
+### A200d: Maintenance Worker Integration
 
 - record semantic debt through normal ii42 index AM DML paths;
 - reuse existing stale/debt state;
 - expose debt through existing status helpers.
 
-### A200d: Maintenance Worker Integration
+Worker work:
 
 - have the existing worker process semantic debt;
 - encode pending documents;

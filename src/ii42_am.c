@@ -291,6 +291,8 @@ typedef struct ii42_am_options
     int a150_generation_id;
     int atom_space;
     int scoring_profile;
+    int semantic_overlay_table;
+    int semantic_debt_table;
 } ii42_am_options;
 
 typedef struct ii42_am_bgworker_args
@@ -1281,6 +1283,16 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         "scoring_profile",
         RELOPT_TYPE_STRING,
         offsetof(ii42_am_options, scoring_profile)
+    },
+    {
+        "semantic_overlay_table",
+        RELOPT_TYPE_STRING,
+        offsetof(ii42_am_options, semantic_overlay_table)
+    },
+    {
+        "semantic_debt_table",
+        RELOPT_TYPE_STRING,
+        offsetof(ii42_am_options, semantic_debt_table)
     }
 };
 
@@ -6697,6 +6709,22 @@ ii42_init_reloptions(void)
         ii42_relopt_kind,
         "scoring_profile",
         "Expected ii42 BM25+SAE scoring profile id for the generation",
+        NULL,
+        NULL,
+        AccessExclusiveLock
+    );
+    add_string_reloption(
+        ii42_relopt_kind,
+        "semantic_overlay_table",
+        "A200 mutable semantic delta/tombstone overlay table",
+        NULL,
+        NULL,
+        AccessExclusiveLock
+    );
+    add_string_reloption(
+        ii42_relopt_kind,
+        "semantic_debt_table",
+        "A200 mutable semantic debt ledger table",
         NULL,
         NULL,
         AccessExclusiveLock

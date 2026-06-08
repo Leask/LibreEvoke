@@ -9,17 +9,19 @@ Current scope:
 - precomputed document atom table validation;
 - generation publish/delete;
 - deployment readiness checks;
+- mutable overlay/debt relation setup;
 - cache inspection;
 - model upgrade and rollback by generation publish.
 
 Real ONNX query execution and document-side encoder execution are still limited
 to engineering fixtures unless the extension is built with runtime support.
-Native index-AM semantic debt and automatic model-backed maintenance are not
-enabled yet.
+Native index-AM semantic debt worker consumption and automatic model-backed
+maintenance are not enabled yet.
 
-A200b mutable maintenance contract/status helpers are available. They expose the
-planned consistency and debt shape and include a SQL delta/tombstone overlay
-prototype before physical semantic delta counters are attached to the index AM.
+A200c mutable maintenance helpers are available. They expose the planned
+consistency and debt shape, include a SQL delta/tombstone overlay prototype, and
+provide a semantic debt ledger before worker consumption and physical semantic
+delta counters are attached to the index AM.
 
 ## Register A Model
 
@@ -43,6 +45,16 @@ checks SHA-256 digests, and rejects incompatible runtime metadata.
 ## Create A Model-Backed Index
 
 ```sql
+SELECT ii42_model_mutable_overlay_create_table(
+    'public',
+    'docs_body_ii42_overlay'
+);
+
+SELECT ii42_model_semantic_debt_create_table(
+    'public',
+    'docs_body_ii42_debt'
+);
+
 CREATE INDEX docs_body_ii42_idx
 ON docs
 USING ii42 (body)
@@ -53,6 +65,8 @@ WITH (
     generation_id = 'docs_body_v1',
     atom_space = 'pplx_sae_atom_space_v1',
     scoring_profile = 'bm25sae_v1',
+    semantic_overlay_table = 'public.docs_body_ii42_overlay',
+    semantic_debt_table = 'public.docs_body_ii42_debt',
     consistency = 'eventual',
     auto_preload = 1
 );
@@ -138,20 +152,28 @@ SELECT ii42_model_mutable_maintenance_status(
 );
 ```
 
-Current A200b status is intentionally conservative:
+Current A200c status is intentionally conservative:
 
 - it confirms that BM25+SAE uses one whole-index consistency policy;
 - it confirms that no separate SAE scheduler is introduced;
 - it reports lexical debt from `ii42_index_details(...)`;
-- it exposes semantic debt as a placeholder until A200c/A200d attach native
-  semantic delta counters and worker processing.
+- it reports semantic debt from `semantic_debt_table` when the index reloption
+  is configured;
+- it reports overlay counters from `semantic_overlay_table` when the index
+  reloption is configured.
 
-Create an A200b mutable overlay table:
+Record one document that needs semantic encoding:
 
 ```sql
-SELECT ii42_model_mutable_overlay_create_table(
-    'commons',
-    'docs_body_ii42_overlay'
+SELECT ii42_model_semantic_debt_record(
+    'public.docs_body_ii42_debt'::regclass,
+    'docs_body_ii42_idx'::regclass,
+    'doc:123',
+    'encode',
+    NULL::tid,
+    'fresh document text to encode',
+    NULL,
+    '{"source": "foreground-dml"}'::jsonb
 );
 ```
 
@@ -159,7 +181,7 @@ Insert or replace one semantic delta row:
 
 ```sql
 SELECT ii42_model_mutable_delta_upsert(
-    'commons.docs_body_ii42_overlay'::regclass,
+    'public.docs_body_ii42_overlay'::regclass,
     'docs_body_ii42_idx'::regclass,
     'doc:123',
     ARRAY[11, 42, 9001]::int4[],
@@ -174,7 +196,7 @@ Tombstone an old base document ordinal:
 
 ```sql
 SELECT ii42_model_mutable_tombstone(
-    'commons.docs_body_ii42_overlay'::regclass,
+    'public.docs_body_ii42_overlay'::regclass,
     'docs_body_ii42_idx'::regclass,
     NULL,
     17
@@ -185,26 +207,43 @@ Inspect overlay counters:
 
 ```sql
 SELECT ii42_model_mutable_overlay_status(
-    'commons.docs_body_ii42_overlay'::regclass,
+    'public.docs_body_ii42_overlay'::regclass,
+    'docs_body_ii42_idx'::regclass
+);
+
+SELECT ii42_model_semantic_debt_status(
+    'public.docs_body_ii42_debt'::regclass,
     'docs_body_ii42_idx'::regclass
 );
 ```
 
-Run the experimental A200b base+delta+tombstone search path:
+Resolve one semantic debt row after a worker encodes or clears it:
+
+```sql
+SELECT ii42_model_semantic_debt_resolve(
+    'public.docs_body_ii42_debt'::regclass,
+    'docs_body_ii42_idx'::regclass,
+    'doc:123',
+    'encoded',
+    NULL,
+    '{"worker": "manual-test"}'::jsonb
+);
+```
+
+Run the experimental A200c configured base+delta+tombstone search path:
 
 ```sql
 SELECT *
 FROM ii42_model_mutable_query_text(
     'docs_body_ii42_idx'::regclass,
-    'commons.docs_body_ii42_overlay'::regclass,
     'CUDA graph neural network optimization',
     10
 );
 ```
 
-This remains an overlay prototype. It validates mutable query semantics but
-does not yet mean foreground DML writes semantic debt into native ii42 index
-metadata.
+This remains an overlay/debt prototype. It validates mutable query and
+maintenance semantics, but A200d is still needed before foreground DML and the
+existing maintenance worker consume semantic debt automatically.
 
 ## Cache And Preload
 
