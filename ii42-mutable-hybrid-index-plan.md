@@ -47,7 +47,7 @@ features, not a separate scheduling system.
 
 ## Current Implementation Status
 
-Current milestone: `A200e`
+Current milestone: `A200f bridge`
 
 Implemented on 2026-06-08:
 
@@ -76,13 +76,17 @@ Implemented on 2026-06-08:
 - A200e smoke coverage for semantic maintenance threshold planning,
   reloption-derived worker batch sizing, WAL-backed overlay/debt table checks,
   delete/VACUUM safety, and failure-safe encode handling.
+- A200f smoke coverage for configured foreground semantic-debt recording through
+  index reloptions, mutable compaction planning, and retired-generation
+  overlay/debt finalization that refuses to clear the active generation.
 
-A200e deliberately does not change physical index pages. It uses relation-owned
-SQL overlay/debt tables to validate mutable query semantics, debt accounting,
-status aggregation, worker-facing semantic debt consumption, and crash/VACUUM
-safety before A200f native semantic page storage.
+A200f deliberately still does not change physical index pages. It uses
+relation-owned SQL overlay/debt tables to validate mutable query semantics, debt
+accounting, status aggregation, worker-facing semantic debt consumption,
+configured foreground DML bridge behavior, and retired-generation cleanup before
+native semantic page storage.
 
-Verified A200e properties:
+Verified A200e/A200f properties:
 
 - no independent SAE scheduler is introduced;
 - `eventual` is recommended for large model-backed indexes but is not a hidden
@@ -109,8 +113,16 @@ Verified A200e properties:
 - failed semantic encoding resolves debt to `failed` without publishing a delta;
 - overlay and debt tables created by the helpers are WAL-backed permanent tables;
 - delete tombstones survive `VACUUM` until future compaction removes them.
+- foreground DML-facing code can record semantic debt through
+  `ii42_model_semantic_debt_record_index(...)` without hard-coding the ledger
+  table;
+- `ii42_model_mutable_compaction_plan(...)` reports active-generation compaction
+  readiness and makes clear that rebuilt generation publish is still required;
+- `ii42_model_mutable_compaction_finalize(...)` can remove retired-generation
+  overlay/debt rows after a generation switch, and refuses to clear active rows.
 
-Next implementation target: `A200f` native semantic page storage and compaction.
+Next implementation target: native semantic page storage and compaction inside
+the index AM.
 
 ## Consistency Semantics
 
@@ -406,13 +418,15 @@ queryable and workers catch up asynchronously.
 
 ## Relation To Current A190 Generation Builder
 
-A190c is useful but not the final mutable model.
+A190d is useful but not the final mutable model.
 
-Current A190c:
+Current A190d:
 
 - creates a persistent staging atom table;
 - processes source rows in chunks;
 - publishes a read-only generation;
+- uses job-level advisory locking to skip duplicate workers;
+- records batch-control, failure, and cleanup policy metadata;
 - supports explicit cleanup.
 
 A200 should reuse the lessons:
@@ -538,11 +552,11 @@ Completed:
 - added smoke tests for no separate scheduler, no hidden default, unified
   consistency, and lexical-debt source wiring.
 
-Still deferred to A200f:
+Still deferred to native semantic page storage:
 
 - physical semantic debt counters in index metadata;
 - semantic debt updates from index AM DML paths;
-- worker processing of semantic debt.
+- native storage of worker-processed semantic debt.
 
 ### A200b: Prototype Delta Overlay
 
@@ -600,7 +614,8 @@ Status: implemented as worker-facing SQL overlay/debt processing.
   debt when lexical C maintenance did not maintain an index.
 
 A200d still does not make foreground DML hooks write semantic debt directly into
-native index pages. That physical integration remains A200f work.
+native index pages. A200f adds the configured SQL bridge; physical page
+integration remains future native-storage work.
 
 ### A200e: Production Hardening
 
@@ -623,7 +638,18 @@ Status: implemented as worker-facing hardening for the SQL overlay/debt path.
 A200e is still not native semantic page storage. It hardens the contract that
 the native implementation must preserve.
 
-### A200f: Native Semantic Page Storage And Compaction
+### A200f: Configured Bridge And Compaction Finalizer
+
+- add a configured foreground debt bridge:
+  `ii42_model_semantic_debt_record_index(...)`;
+- add `ii42_model_mutable_compaction_plan(...)` to expose whether semantic debt
+  has converged and whether overlay/tombstones require a rebuilt generation;
+- add `ii42_model_mutable_compaction_finalize(...)` to clear retired-generation
+  SQL overlay/debt rows only after the active generation has moved forward;
+- keep active-generation compaction conservative: SQL helpers do not pretend to
+  merge base+delta into native pages.
+
+### Next: Native Semantic Page Storage And Compaction
 
 - attach foreground DML hooks to record semantic debt automatically;
 - compact SQL overlay/debt into native index-AM storage or a durable generation

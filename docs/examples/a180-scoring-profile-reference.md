@@ -17,10 +17,11 @@ bm25sae_v1
 Current execution status:
 
 - `bm25sae_v1` is a validated product contract boundary.
-- Learned weights and normalization constants still come from the promoted model
-  artifact.
+- A180b reads deployable weights, normalization, admission, query-scale, and
+  fanout policy from the model checkout's `scoring_profile` artifact.
 - Query-time dense retrieval is not a scoring input.
-- Real string-query execution still waits on the ONNX runtime path.
+- The final promoted model still controls the exact learned constants; changing
+  those constants should be an artifact swap, not a SQL code change.
 
 ## Artifact Shape
 
@@ -47,9 +48,29 @@ The minimum `calibration/scoring_profile.json` shape is:
   "score_inputs": ["bm25", "sae"],
   "dense_runtime_dependency": false,
   "normalization": {
-    "bm25": "profile-defined",
-    "sae": "profile-defined"
-  }
+    "bm25": {"method": "max_in_candidate_pool", "epsilon": 0.000001},
+    "sae": {"method": "impact_dot", "clamp_min": 0.0}
+  },
+  "weights": {
+    "bm25": 0.35,
+    "sae": 0.65
+  },
+  "query_scale": {
+    "default": 1.0,
+    "min": 0.0,
+    "max": 4.0,
+    "source": "model_or_profile"
+  },
+  "admission_policy": {
+    "bm25_candidates": 100,
+    "sae_candidates": 100,
+    "candidate_union": true
+  },
+  "fanout_policy": {
+    "max_atom_df": 0.05,
+    "high_df_action": "downweight"
+  },
+  "tie_break": ["score desc", "doc id asc"]
 }
 ```
 
@@ -58,7 +79,9 @@ The current SQL compatibility check requires:
 - `profile = "bm25sae_v1"`;
 - numeric `version`;
 - `score_inputs` contains both `bm25` and `sae`;
-- `dense_runtime_dependency = false`.
+- `dense_runtime_dependency = false`;
+- object-shaped `normalization`, `weights`, `admission_policy`, and
+  `fanout_policy`.
 
 ## SQL Inspection
 
@@ -83,14 +106,23 @@ Inspect an index and its attached model checkout:
 SELECT ii42_model_scoring_status('docs_body_ii42_idx'::regclass);
 ```
 
+Read only the deployable A180b scoring configuration:
+
+```sql
+SELECT ii42_model_scoring_config('docs_body_ii42_idx'::regclass);
+```
+
 `ii42_model_scoring_status(...)` returns:
 
 - the index `scoring_profile` option;
 - the manifest `index_compatibility.scoring` value;
 - the parsed scoring artifact;
+- the extracted A180b `scoring_config`;
 - `is_supported`;
 - `is_manifest_compatible`;
 - `is_artifact_compatible`;
+- `has_query_calibration`;
+- `has_fanout_policy`;
 - any artifact/status error.
 
 ## Build-Plan Enforcement

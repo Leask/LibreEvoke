@@ -1973,7 +1973,7 @@ RETURNS jsonb
 LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 AS $$
     SELECT jsonb_build_object(
-        'api_version', 'A171',
+        'api_version', 'A172b',
         'runtime_execution_linked', false,
         'supported_runtimes', jsonb_build_array(
             jsonb_build_object(
@@ -2001,6 +2001,12 @@ AS $$
                         'same length',
                         'finite non-negative weights'
                     )
+                ),
+                'decode_contract', jsonb_build_object(
+                    'tokenizer_artifact', 'checkout-local JSON',
+                    'runtime_output', 'manifest-declared atom tensors',
+                    'output_decoder', 'atom_ids/atom_weights arrays',
+                    'batch_control', 'runtime_parameters.max_batch_size'
                 )
             )
         ),
@@ -2026,7 +2032,11 @@ AS $$
                     'profile',
                     'version',
                     'score_inputs',
-                    'dense_runtime_dependency'
+                    'dense_runtime_dependency',
+                    'normalization',
+                    'weights',
+                    'admission_policy',
+                    'fanout_policy'
                 ),
                 'score_inputs', jsonb_build_array('bm25', 'sae')
             ),
@@ -2042,6 +2052,20 @@ AS $$
                 'role', 'semantic expansion without query-time dense search'
             ),
             'tie_break', jsonb_build_array('score desc', 'doc id asc'),
+            'weights', jsonb_build_object(
+                'bm25', 'artifact-defined',
+                'sae', 'artifact-defined',
+                'query_scale', 'optional artifact-defined calibration'
+            ),
+            'admission_policy', jsonb_build_object(
+                'bm25_candidates', 'artifact-defined',
+                'sae_candidates', 'artifact-defined',
+                'candidate_union', true
+            ),
+            'fanout_policy', jsonb_build_object(
+                'max_atom_df', 'artifact-defined',
+                'high_df_action', 'artifact-defined'
+            ),
             'dense_runtime_dependency', false,
             'diagnostics', jsonb_build_array(
                 'candidate_docs',
@@ -4353,6 +4377,7 @@ DECLARE
     manifest_scoring_profile text;
     scoring_artifact jsonb;
     scoring_artifact_error text;
+    scoring_config jsonb;
     scoring_profile text;
     contract jsonb;
     status_error text;
@@ -4378,6 +4403,42 @@ BEGIN
                 scoring_artifact_error := SQLERRM;
             END;
         END IF;
+
+        IF scoring_artifact IS NOT NULL THEN
+            scoring_config := jsonb_build_object(
+                'api_version', 'A180b',
+                'profile', scoring_artifact->>'profile',
+                'version', scoring_artifact->'version',
+                'score_inputs', scoring_artifact->'score_inputs',
+                'weights', COALESCE(
+                    scoring_artifact->'weights',
+                    jsonb_build_object('bm25', 1.0, 'sae', 1.0)
+                ),
+                'query_scale', COALESCE(
+                    scoring_artifact->'query_scale',
+                    jsonb_build_object('default', 1.0)
+                ),
+                'normalization', scoring_artifact->'normalization',
+                'admission_policy', COALESCE(
+                    scoring_artifact->'admission_policy',
+                    '{}'::jsonb
+                ),
+                'fanout_policy', COALESCE(
+                    scoring_artifact->'fanout_policy',
+                    '{}'::jsonb
+                ),
+                'tie_break', COALESCE(
+                    scoring_artifact->'tie_break',
+                    jsonb_build_array('score desc', 'doc id asc')
+                ),
+                'diagnostics', COALESCE(
+                    scoring_artifact->'diagnostics',
+                    '[]'::jsonb
+                ),
+                'dense_runtime_dependency',
+                    scoring_artifact->'dense_runtime_dependency'
+            );
+        END IF;
     EXCEPTION WHEN others THEN
         status_error := SQLERRM;
     END;
@@ -4389,6 +4450,7 @@ BEGIN
         'manifest_scoring_profile', manifest_scoring_profile,
         'scoring_artifact', scoring_artifact,
         'scoring_artifact_error', scoring_artifact_error,
+        'scoring_config', scoring_config,
         'contract', contract,
         'is_supported',
             COALESCE((contract->>'is_supported')::boolean, false),
@@ -4402,7 +4464,15 @@ BEGIN
             AND jsonb_typeof(scoring_artifact->'score_inputs') = 'array'
             AND scoring_artifact->'score_inputs' ? 'bm25'
             AND scoring_artifact->'score_inputs' ? 'sae'
-            AND scoring_artifact->>'dense_runtime_dependency' = 'false',
+            AND scoring_artifact->>'dense_runtime_dependency' = 'false'
+            AND jsonb_typeof(scoring_artifact->'normalization') = 'object'
+            AND jsonb_typeof(scoring_artifact->'weights') = 'object'
+            AND jsonb_typeof(scoring_artifact->'admission_policy') = 'object'
+            AND jsonb_typeof(scoring_artifact->'fanout_policy') = 'object',
+        'has_query_calibration',
+            jsonb_typeof(scoring_artifact->'query_scale') = 'object',
+        'has_fanout_policy',
+            jsonb_typeof(scoring_artifact->'fanout_policy') = 'object',
         'status_error', status_error
     );
 END;
@@ -4410,6 +4480,33 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_scoring_status(regclass) IS
 'Inspect scoring-profile compatibility for an II-42 model-backed index.';
+
+CREATE FUNCTION ii42_model_scoring_config(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    status jsonb;
+BEGIN
+    status := ii42_model_scoring_status(index_name);
+    IF (status->>'is_artifact_compatible')::boolean IS DISTINCT FROM true THEN
+        RAISE EXCEPTION 'ii42 scoring artifact is not production-compatible: %',
+            status;
+    END IF;
+
+    RETURN COALESCE(status->'scoring_config', '{}'::jsonb)
+        || jsonb_build_object(
+            'index_name', index_name::text,
+            'is_artifact_compatible', true
+        );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_scoring_config(regclass) IS
+'Return the A180b deployable BM25+SAE scoring configuration for an II-42 model-backed index.';
 
 CREATE FUNCTION ii42_model_generation_build_plan(
     index_name regclass,
@@ -5012,7 +5109,7 @@ COMMENT ON FUNCTION ii42_model_generation_build_job_start_text_table(
 ) IS
 $ii42_comment$
 Start a chunk-resumable runtime text-table generation build. The function
-creates a persistent staging atom table and records the A190c job plan.
+creates a persistent staging atom table and records the A190d job plan.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_generation_build_job_run_text_chunk(
@@ -5050,12 +5147,35 @@ DECLARE
     next_phase text;
     created_at timestamptz;
     job_status jsonb;
+    lock_key int8;
 BEGIN
     IF NULLIF(job_id, '') IS NULL THEN
         RAISE EXCEPTION 'ii42 generation build job id must not be empty';
     END IF;
     IF max_rows IS NULL OR max_rows <= 0 THEN
         RAISE EXCEPTION 'ii42 generation build max_rows must be positive';
+    END IF;
+
+    lock_key := hashtextextended(
+        format('ii42_generation_job:%s:%s', job_table::text, job_id),
+        0
+    );
+    IF pg_try_advisory_xact_lock(lock_key) IS DISTINCT FROM true THEN
+        EXECUTE format(
+            'SELECT to_jsonb(job) FROM %s AS job WHERE job.job_id = $1',
+            job_table
+        )
+        INTO job_row
+        USING job_id;
+        IF job_row IS NULL THEN
+            RAISE EXCEPTION 'ii42 generation build job does not exist: %',
+                job_id;
+        END IF;
+        RETURN job_row || jsonb_build_object(
+            'lock_not_acquired', true,
+            'api_version', 'A190d',
+            'reason', 'generation_build_job_already_running'
+        );
     END IF;
 
     EXECUTE format(
@@ -5226,8 +5346,99 @@ COMMENT ON FUNCTION ii42_model_generation_build_job_run_text_chunk(
     boolean
 ) IS
 $ii42_comment$
-Run one A190c runtime text-table generation chunk. Repeated calls resume from
-the last document id and optionally publish when all rows have been encoded.
+Run one A190d runtime text-table generation chunk. Repeated calls resume from
+the last document id, use a job-level advisory lock to avoid duplicate workers,
+and optionally publish when all rows have been encoded.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_generation_build_job_run_text_batch(
+    job_table regclass,
+    job_id text,
+    max_rows int4 DEFAULT 1000,
+    runtime_batch_size int4 DEFAULT 32,
+    publish_when_complete boolean DEFAULT true,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    before_status jsonb;
+    result jsonb;
+    policy jsonb;
+BEGIN
+    IF runtime_batch_size IS NULL OR runtime_batch_size <= 0 THEN
+        RAISE EXCEPTION 'ii42 runtime_batch_size must be positive';
+    END IF;
+
+    before_status := ii42_model_generation_build_job_status(job_table, job_id);
+    IF before_status->>'state' NOT IN ('planned', 'running') THEN
+        RETURN before_status || jsonb_build_object(
+            'api_version', 'A190d',
+            'batch_runner_skipped', true
+        );
+    END IF;
+
+    policy := jsonb_build_object(
+        'api_version', 'A190d',
+        'worker', 'ii42_model_generation_build_job_run_text_batch',
+        'runtime_batch_size', runtime_batch_size,
+        'max_rows', max_rows,
+        'publish_when_complete', publish_when_complete,
+        'concurrency', jsonb_build_object(
+            'job_advisory_lock', true,
+            'duplicate_worker_policy', 'skip_and_report'
+        ),
+        'failure_policy', jsonb_build_object(
+            'previous_generation_remains_active', true,
+            'job_state_records_error', true
+        ),
+        'cleanup_policy', jsonb_build_object(
+            'explicit_cleanup_function',
+            'ii42_model_generation_build_job_cleanup'
+        )
+    );
+
+    PERFORM ii42_model_generation_build_job_update(
+        job_table,
+        job_id,
+        'running',
+        COALESCE(before_status->'progress', '{}'::jsonb)
+            || jsonb_build_object('phase', 'encoding'),
+        NULL,
+        jsonb_build_object('a190d_worker_policy', policy)
+            || COALESCE(metadata, '{}'::jsonb)
+    );
+
+    result := ii42_model_generation_build_job_run_text_chunk(
+        job_table,
+        job_id,
+        max_rows,
+        publish_when_complete
+    );
+
+    RETURN result || jsonb_build_object(
+        'api_version', 'A190d',
+        'runtime_batch_size', runtime_batch_size,
+        'worker_policy', policy
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_build_job_run_text_batch(
+    regclass,
+    text,
+    int4,
+    int4,
+    boolean,
+    jsonb
+) IS
+$ii42_comment$
+Run one production-oriented A190d text generation worker batch. The SQL encoder
+path still calls the model runtime row by row when the runtime lacks a native
+batch ABI, but this wrapper records batch sizing, failure policy, cleanup policy,
+and concurrency semantics in the job metadata.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_generation_build_job_cleanup(
@@ -5332,8 +5543,8 @@ LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT jsonb_build_object(
-        'api_version', 'A200e',
-        'status', 'semantic_debt_hardening_contract',
+        'api_version', 'A200f',
+        'status', 'semantic_native_bridge_compaction_contract',
         'goal', 'mutable BM25+SAE index maintenance',
         'scheduler_model', jsonb_build_object(
             'uses_existing_ii42_maintenance_workers', true,
@@ -5405,20 +5616,22 @@ AS $$
             'adds_worker_facing_semantic_debt_processing', true,
             'adds_semantic_threshold_plan', true,
             'adds_wal_vacuum_failure_safety_checks', true,
+            'adds_configured_foreground_debt_bridge', true,
+            'adds_compaction_finalizer', true,
             'adds_physical_semantic_delta', false
         ),
         'next_steps', jsonb_build_array(
-            'A200f native semantic page storage and compaction'
+            'A200g native semantic page storage'
         )
     )
 $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_maintenance_contract() IS
 $ii42_comment$
-Return the A200e mutable BM25+SAE maintenance contract. A200e hardens the
-worker-facing SQL overlay/debt path with threshold planning, WAL/VACUUM safety
-checks, and failure-safe semantic debt processing while preserving the single
-ii42 maintenance lifecycle. Native physical page storage remains A200f work.
+Return the A200f mutable BM25+SAE maintenance contract. A200f hardens the
+worker-facing SQL overlay/debt path and adds the configured foreground debt
+bridge plus retired-generation compaction finalizer while preserving the single
+ii42 maintenance lifecycle. Native physical page storage remains later work.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_overlay_create_table(
@@ -5746,7 +5959,7 @@ BEGIN
         'semantic_delta_bytes', COALESCE(stats.semantic_delta_bytes, 0),
         'latest_update', stats.latest_update,
         'query_uses_base_plus_delta_overlay', true,
-        'next_implementation_step', 'A200f_native_semantic_page_storage'
+        'next_implementation_step', 'native_semantic_page_storage'
     );
 END;
 $$;
@@ -6097,7 +6310,7 @@ BEGIN
             OR COALESCE(stats.failed_rows, 0) > 0,
         'latest_update', stats.latest_update,
         'last_semantic_encode_error', stats.latest_error,
-        'next_implementation_step', 'A200f_native_semantic_page_storage'
+        'next_implementation_step', 'native_semantic_page_storage'
     );
 END;
 $$;
@@ -6325,6 +6538,237 @@ $ii42_comment$
 Return the A200e semantic maintenance plan for a model-backed ii42 index. The
 plan derives worker batch size and semantic debt/delta pressure from reloptions
 without adding a separate SAE scheduler.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_debt_record_index(
+    index_name regclass,
+    doc_key text,
+    operation text DEFAULT 'encode',
+    doc_ctid tid DEFAULT NULL,
+    input_text text DEFAULT NULL,
+    base_doc_ord int4 DEFAULT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    debt_table regclass;
+    result jsonb;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'semantic_debt_table', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing semantic_debt_table option',
+            index_name;
+    END IF;
+
+    debt_table := (options->>'semantic_debt_table')::regclass;
+    result := ii42_model_semantic_debt_record(
+        debt_table,
+        index_name,
+        doc_key,
+        operation,
+        doc_ctid,
+        input_text,
+        base_doc_ord,
+        COALESCE(metadata, '{}'::jsonb)
+            || jsonb_build_object(
+                'recorded_by',
+                'ii42_model_semantic_debt_record_index'
+            )
+    );
+
+    RETURN result || jsonb_build_object(
+        'api_version', 'A200f',
+        'configured_debt_table', debt_table::text,
+        'foreground_dml_bridge', true
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_debt_record_index(
+    regclass,
+    text,
+    text,
+    tid,
+    text,
+    int4,
+    jsonb
+) IS
+$ii42_comment$
+Record semantic debt through the index's configured debt-table reloption. This
+A200f bridge is the foreground DML-facing SQL contract before native index-AM
+semantic debt pages are attached.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_compaction_plan(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    maintenance_plan jsonb;
+    debt_status jsonb;
+    overlay_status jsonb;
+    pending_total int8 := 0;
+    failed_rows int8 := 0;
+    delta_rows int8 := 0;
+    tombstone_rows int8 := 0;
+    active_generation_id text;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    active_generation_id := options->>'generation_id';
+    maintenance_plan := ii42_model_semantic_maintenance_plan(index_name);
+
+    IF NULLIF(options->>'semantic_debt_table', '') IS NOT NULL THEN
+        debt_status := ii42_model_semantic_debt_status(
+            (options->>'semantic_debt_table')::regclass,
+            index_name
+        );
+        pending_total := COALESCE(
+            (debt_status->>'pending_total_tuples')::int8,
+            0
+        );
+        failed_rows := COALESCE((debt_status->>'failed_tuples')::int8, 0);
+    END IF;
+
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
+        overlay_status := ii42_model_mutable_overlay_status(
+            (options->>'semantic_overlay_table')::regclass,
+            index_name
+        );
+        delta_rows := COALESCE((overlay_status->>'delta_rows')::int8, 0);
+        tombstone_rows := COALESCE(
+            (overlay_status->>'tombstone_rows')::int8,
+            0
+        );
+    END IF;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A200f',
+        'operation', 'mutable_compaction_plan',
+        'index_name', index_name::text,
+        'active_generation_id', active_generation_id,
+        'physical_storage_state', 'sql_overlay_native_bridge',
+        'native_index_am_semantic_pages_attached', false,
+        'configured_foreground_debt_bridge', true,
+        'retired_generation_finalizer_available', true,
+        'requires_new_generation_publish',
+            delta_rows > 0 OR tombstone_rows > 0,
+        'can_compact_active_generation_in_sql',
+            pending_total = 0
+            AND failed_rows = 0
+            AND (delta_rows > 0 OR tombstone_rows > 0),
+        'active_generation_compaction_method',
+            'offline rebuild/publish, then finalize retired overlay rows',
+        'can_finalize_retired_generations',
+            NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL
+            OR NULLIF(options->>'semantic_debt_table', '') IS NOT NULL,
+        'semantic_debt', COALESCE(debt_status, '{}'::jsonb),
+        'semantic_overlay', COALESCE(overlay_status, '{}'::jsonb),
+        'maintenance_plan', maintenance_plan
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_compaction_plan(regclass) IS
+$ii42_comment$
+Return the A200f compaction plan for mutable model-backed indexes. Active
+generation compaction still requires publishing a rebuilt generation; this
+function exposes whether the SQL overlay/debt state is ready for that step and
+whether retired generation rows can be finalized.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_compaction_finalize(
+    index_name regclass,
+    retired_generation_id text DEFAULT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    overlay_table regclass;
+    debt_table regclass;
+    active_generation_id text;
+    overlay_deleted int8 := 0;
+    debt_deleted int8 := 0;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    active_generation_id := options->>'generation_id';
+    IF NULLIF(active_generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+    IF retired_generation_id = active_generation_id THEN
+        RAISE EXCEPTION
+            'cannot finalize active ii42 generation % for index %',
+            active_generation_id,
+            index_name
+            USING HINT =
+                'Publish or select a new active generation before finalizing old overlay rows.';
+    END IF;
+
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
+        overlay_table := (options->>'semantic_overlay_table')::regclass;
+        EXECUTE format(
+            'DELETE FROM %s '
+            || 'WHERE index_oid = $1 '
+            || 'AND (($2 IS NULL AND generation_id <> $3) '
+            || 'OR ($2 IS NOT NULL AND generation_id = $2))',
+            overlay_table
+        )
+        USING index_name::oid, retired_generation_id, active_generation_id;
+        GET DIAGNOSTICS overlay_deleted = ROW_COUNT;
+    END IF;
+
+    IF NULLIF(options->>'semantic_debt_table', '') IS NOT NULL THEN
+        debt_table := (options->>'semantic_debt_table')::regclass;
+        EXECUTE format(
+            'DELETE FROM %s '
+            || 'WHERE index_oid = $1 '
+            || 'AND (($2 IS NULL AND generation_id <> $3) '
+            || 'OR ($2 IS NOT NULL AND generation_id = $2))',
+            debt_table
+        )
+        USING index_name::oid, retired_generation_id, active_generation_id;
+        GET DIAGNOSTICS debt_deleted = ROW_COUNT;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A200f',
+        'operation', 'mutable_compaction_finalize',
+        'index_name', index_name::text,
+        'active_generation_id', active_generation_id,
+        'retired_generation_id', retired_generation_id,
+        'overlay_table', overlay_table::text,
+        'debt_table', debt_table::text,
+        'overlay_rows_deleted', overlay_deleted,
+        'debt_rows_deleted', debt_deleted,
+        'metadata', COALESCE(metadata, '{}'::jsonb),
+        'active_generation_preserved', true
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_compaction_finalize(
+    regclass,
+    text,
+    jsonb
+) IS
+$ii42_comment$
+Finalize A200f SQL overlay/debt rows for retired semantic generations after an
+operator or worker has published a rebuilt active generation. The helper refuses
+to clear rows for the current active generation.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_maintain(
@@ -6676,10 +7120,10 @@ BEGIN
     END;
 
     RETURN jsonb_build_object(
-        'api_version', 'A200e',
+        'api_version', 'A200f',
         'index_name', index_name::text,
         'is_model_configured', is_model_configured,
-        'implementation_stage', 'semantic_debt_hardening_api',
+        'implementation_stage', 'semantic_native_bridge_compaction_api',
         'contract', ii42_model_mutable_maintenance_contract(),
         'consistency', jsonb_build_object(
             'policy', consistency_policy,
@@ -6789,7 +7233,9 @@ BEGIN
                     false
                 ),
             'next_implementation_step',
-                'A200f_native_semantic_page_storage',
+                'A200g_native_semantic_page_storage',
+            'configured_foreground_debt_bridge', true,
+            'retired_generation_finalizer_available', true,
             'foreground_encode_required',
                 consistency_policy = 'realtime',
             'foreground_encode_recommended', false
@@ -6823,11 +7269,12 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_maintenance_status(regclass) IS
 $ii42_comment$
-Return A200e mutable BM25+SAE maintenance status for an ii42 index. The current
+Return A200f mutable BM25+SAE maintenance status for an ii42 index. The current
 implementation combines existing lexical debt, model deployment readiness, SQL
 overlay prototype availability, optional semantic-debt ledger counters, and
 worker-facing semantic debt processing with a threshold and hardening plan before
-native semantic page storage lands.
+native semantic page storage lands. A200f also exposes the configured DML debt
+bridge and retired-generation compaction finalizer.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_deployment_status(
@@ -7013,6 +7460,111 @@ $$;
 COMMENT ON FUNCTION ii42_model_runtime_options(regclass) IS
 'Validate and describe the runtime manifest attached to an ii42 model-backed index.';
 
+CREATE FUNCTION ii42_model_runtime_decode_contract(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    runtime_options jsonb;
+    tokenizer_artifact jsonb;
+    tokenizer_error text;
+    runtime_name text;
+    max_batch_size int4;
+    max_atoms int4;
+BEGIN
+    runtime_options := ii42_model_runtime_options(index_name);
+    runtime_name := runtime_options->>'runtime';
+    max_batch_size := COALESCE(
+        NULLIF(
+            runtime_options#>>'{runtime_parameters,max_batch_size}',
+            ''
+        )::int4,
+        1
+    );
+    max_atoms := COALESCE(
+        NULLIF(runtime_options#>>'{runtime_output,max_atoms}', '')::int4,
+        NULLIF(runtime_options#>>'{manifest,query_active_default}', '')::int4,
+        NULLIF(runtime_options#>>'{manifest,query_active}', '')::int4,
+        0
+    );
+
+    BEGIN
+        tokenizer_artifact := ii42_model_artifact_json(
+            runtime_options->>'model_path',
+            'tokenizer'
+        );
+    EXCEPTION WHEN others THEN
+        tokenizer_error := SQLERRM;
+    END;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A172b',
+        'index_name', index_name::text,
+        'model_id', runtime_options->>'model_id',
+        'runtime', runtime_name,
+        'runtime_abi', runtime_options->>'runtime_abi',
+        'model_format', runtime_options->>'model_format',
+        'runtime_io', runtime_options->'runtime_io',
+        'runtime_output', runtime_options->'runtime_output',
+        'tokenizer', jsonb_build_object(
+            'artifact_declared',
+                runtime_options#>'{manifest,artifacts,tokenizer}' IS NOT NULL,
+            'artifact_loaded', tokenizer_artifact IS NOT NULL,
+            'artifact_error', tokenizer_error,
+            'config', tokenizer_artifact,
+            'supported_builtin_types', jsonb_build_array(
+                'ii42_token_hash_v1',
+                'ii42_fixture_tokenizer'
+            ),
+            'production_tokenizer_required', runtime_name <> 'mock'
+        ),
+        'normalization', COALESCE(
+            tokenizer_artifact->'normalization',
+            jsonb_build_object('type', 'artifact-defined')
+        ),
+        'limits', jsonb_build_object(
+            'max_batch_size', GREATEST(max_batch_size, 1),
+            'max_atoms', max_atoms,
+            'query_active_default', COALESCE(
+                NULLIF(
+                    runtime_options#>>'{manifest,query_active_default}',
+                    ''
+                )::int4,
+                NULLIF(runtime_options#>>'{manifest,query_active}', '')::int4
+            ),
+            'doc_active_default', COALESCE(
+                NULLIF(
+                    runtime_options#>>'{manifest,doc_active_default}',
+                    ''
+                )::int4,
+                NULLIF(runtime_options#>>'{manifest,doc_active}', '')::int4
+            )
+        ),
+        'decoder', jsonb_build_object(
+            'atom_id_dtype',
+                runtime_options#>>'{runtime_output,atom_id_dtype}',
+            'atom_weight_dtype',
+                runtime_options#>>'{runtime_output,atom_weight_dtype}',
+            'output_shape', 'atom_ids/atom_weights arrays',
+            'validates_non_empty_arrays', true
+        ),
+        'can_execute_in_this_build',
+            COALESCE(
+                (runtime_options->>'can_execute_in_this_build')::boolean,
+                false
+            ),
+        'model_agnostic_runtime_boundary',
+            'ii42_model_encode_text(regclass,text)'
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_runtime_decode_contract(regclass) IS
+'Return the A172b model-agnostic tokenizer/output/batch decode contract for an II-42 model-backed index.';
+
 CREATE FUNCTION ii42_model_runtime_status(
     index_name regclass
 )
@@ -7036,6 +7588,11 @@ BEGIN
         'runtime_error', runtime_error,
         'runtime_name', runtime_options->>'runtime',
         'loader_status', runtime_options->'loader_status',
+        'decode_contract',
+            CASE
+                WHEN runtime_options IS NULL THEN NULL
+                ELSE ii42_model_runtime_decode_contract(index_name)
+            END,
         'runtime', runtime_options
     );
 END;

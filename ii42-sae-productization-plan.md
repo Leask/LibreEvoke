@@ -73,12 +73,14 @@ Implemented and verified:
 - A172 tiny ONNX text-to-atoms fixture and optional runtime-enabled smoke test;
 - backend-local ONNX session cache diagnostics and clear helper for
   runtime-enabled builds;
-- A171 runtime ABI and `bm25sae_v1` scoring contract SQL helpers;
+- A172b runtime ABI/decode contract and `bm25sae_v1` scoring contract SQL
+  helpers;
 - limited artifact-driven ONNX tokenizer/output decoding through
   `ii42_token_hash_v1` and `runtime_output`;
 - `ii42_model_import_plan(...)` and `ii42_model_import(...)` for
   model-swappable checkout import with runtime provider/address/parameters;
-- A180 scoring artifact reader and `bm25sae_v1` artifact compatibility checks;
+- A180b scoring artifact reader, deployable scoring-config extraction, and
+  `bm25sae_v1` artifact compatibility checks;
 - A190 generation build job table and status/update helpers for resumable
   builder control-plane tracking;
 - `ii42_model_encode_text(...)` as the shared text-to-atoms runtime boundary;
@@ -88,15 +90,17 @@ Implemented and verified:
   model-runtime-backed generation builds;
 - A190 job-visible text-table generation runner that records lifecycle state
   and publishes a runtime-built generation;
-- A190 chunk-resumable text-table generation job runner with a persistent
-  staging atom table and explicit per-chunk progress;
+- A190d chunk-resumable text-table generation job runner with a persistent
+  staging atom table, explicit per-chunk progress, job-level advisory locking,
+  and batch-control/failure/cleanup policy metadata;
 - explicit A190 generation job cleanup helper for finished job staging tables;
-- A200e mutable hybrid maintenance, overlay, semantic debt, and hardening
+- A200f mutable hybrid maintenance, overlay, semantic debt, and hardening
   helpers:
   `ii42_model_mutable_maintenance_contract(...)` and
   `ii42_model_mutable_maintenance_status(...)`, plus relation-owned delta,
   tombstone, overlay status, semantic debt ledger, configured reloptions, and
-  worker-facing semantic debt consumption and semantic maintenance plan helpers;
+  worker-facing semantic debt consumption, semantic maintenance plan helpers,
+  configured foreground-debt bridge, and retired-generation finalizer;
 - bounded `ii42.onnxruntime_session_cache_size` policy with backend-local LRU
   retention for ONNX Runtime sessions;
 - manifest-driven ONNX Runtime input/output tensor names through
@@ -112,10 +116,10 @@ Not implemented yet:
 - production tokenizer/normalizer semantics beyond the limited
   `ii42_token_hash_v1` engineering contract;
 - ONNX cache memory accounting and final sizing for promoted model artifacts;
-- production-scale generation worker scheduling, batching, and failure-policy
-  hardening for large corpora;
+- production-scale generation worker scheduling beyond SQL batch-control wrappers
+  for large corpora;
 - native physical mutable model-backed maintenance implementation beyond the
-  A200e SQL overlay/debt/hardening prototype; A200 design is captured in
+  A200f SQL overlay/debt/compaction bridge; A200 design is captured in
   `ii42-mutable-hybrid-index-plan.md`;
 - public string-first query API freeze beyond the current
   `ii42_model_search(...)` wrapper;
@@ -180,14 +184,14 @@ The exact names can still change. The important shape is:
 | Model quality gate | Open | Promote M160A/M160B only after official full-corpus matrix beats BM25+dense and cost is acceptable |
 | A150 model registry | Usable | Keep compatibility aliases but document generic product names as canonical |
 | Model checkout contract | Partial | Required manifest fields, A170 runtime ABI and runtime IO whitelist, runtime provider/address/parameter import plan, artifact path/checksum validation, and model/generation compatibility checks exist |
-| Built-in encoder runtime | Partial | ONNX Runtime is the selected first runtime; runtime-enabled builds execute the A172 fixture with manifest-declared IO and limited artifact-driven tokenization, while promoted-model semantics remain pending |
-| Document generation build | Partial | Low-level EATMH builder, precomputed-atom table builder, row-by-row runtime text builder, job-visible text runner, and chunk-resumable runner exist; production-scale batching/scheduling is still pending |
+| Built-in encoder runtime | Partial | ONNX Runtime is the selected first runtime; A172b exposes model-agnostic tokenizer/output/batch decode contracts and runtime-enabled builds execute the A172 fixture while promoted-model tokenizer semantics remain pending |
+| Document generation build | Partial | Low-level EATMH builder, precomputed-atom table builder, row-by-row runtime text builder, job-visible text runner, and A190d chunk/batch-control runner exist; native batch ABI and external-scale scheduler remain pending |
 | Query-time text-to-atoms | Partial | `ii42_model_search(...)` is the current product-facing wrapper over `ii42_model_query_text(...)`; deterministic mock fixtures and optional A172 tiny ONNX execution work through a model-agnostic tokenizer/output contract, while promoted-model execution is still pending |
-| Unified BM25+SAE scoring | Partial | `bm25sae_v1` contract and scoring artifact checks exist; learned weights/normalization still come from promoted model artifact |
+| Unified BM25+SAE scoring | Partial | `bm25sae_v1` contract and A180b scoring-config extraction exist; learned constants remain model-artifact data rather than SQL code |
 | Read-only generation storage | Usable | Product helpers publish/delete model-backed generations from `bytea`, server-local files, and precomputed atom tables |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
 | Cache and preload | Partial | Extend shared generation cache/preload policy to model and SAE generation payloads |
-| Maintenance model | A200e implemented | Follow `ii42-mutable-hybrid-index-plan.md`: contract/status plus base+delta+tombstone SQL overlay query, configured overlay/debt/threshold reloptions, SQL semantic debt ledger, semantic maintenance plan, direct debt maintain, due-helper integration, and C worker semantic-only fallback exist; next step is A200f native semantic page storage and compaction |
+| Maintenance model | A200f bridge implemented | Follow `ii42-mutable-hybrid-index-plan.md`: contract/status plus base+delta+tombstone SQL overlay query, configured overlay/debt/threshold reloptions, SQL semantic debt ledger, semantic maintenance plan, direct debt maintain, due-helper integration, C worker semantic-only fallback, configured foreground debt bridge, and retired-generation finalizer exist; next step is native semantic page storage |
 | Regression tests | Usable | A150/A160 smoke and parity suite cover registry, manifest failures, metadata round-trip, table status, publish helpers, direct/resident/product/text parity, and installcheck |
 | Benchmark gate | Open | Produce official full-corpus quality, latency, postings, memory, and payload matrix |
 | Packaging | Open | Bundle model runtime dependencies and document server-local model installation |
@@ -237,10 +241,12 @@ Current state:
 - `ii42_model_generation_build_job_run_text_table(...)` records and runs a
   job-visible text-table build using the same runtime boundary. It is useful for
   lifecycle/status integration but is not chunk-resumable yet.
-- `ii42_model_generation_build_job_start_text_table(...)` and
-  `ii42_model_generation_build_job_run_text_chunk(...)` provide the first A190c
+- `ii42_model_generation_build_job_start_text_table(...)`,
+  `ii42_model_generation_build_job_run_text_chunk(...)`, and
+  `ii42_model_generation_build_job_run_text_batch(...)` provide the A190d
   chunk-resumable worker path: a persistent staging atom table is created once,
-  chunks resume by document id, and the final chunk can publish the generation.
+  chunks resume by document id, duplicate workers are skipped by a job-level
+  advisory lock, and the final chunk can publish the generation.
 - `ii42_model_generation_build_job_cleanup(...)` explicitly drops staging
   resources for finished jobs and records cleanup metadata.
 - `ii42_model_search(...)` provides the current product-facing string-first
@@ -632,7 +638,7 @@ Current completed slice:
 14. `ii42_model_deployment_status(...)` summarizes atom-query and text-query
    readiness across generation, runtime, and scoring layers.
 15. `scripts/create_a171_runtime_fixture.py` creates a minimal server-local
-   checkout fixture that follows the A171 runtime ABI layout.
+   checkout fixture that follows the A172 runtime ABI layout.
 16. Product docs now include quickstart, runtime fixture, scoring profile,
    query API, and operations guide pages for the read-only model-backed path.
 17. `II42_ENABLE_ONNXRUNTIME=1` enables ONNX Runtime C API headers/link flags
@@ -651,20 +657,23 @@ Current completed slice:
    job-visible text-table build runner. It records `planned`, `running`, and
    `published` states around a runtime-backed build and keeps the later
    chunk/resume worker API shape explicit.
-21. `ii42_model_generation_build_job_start_text_table(...)` and
-   `ii42_model_generation_build_job_run_text_chunk(...)` provide the A190c
-   chunk-resumable text-table builder. Smoke tests cover two one-row chunks,
-   final publish, and `ii42_model_search(...)` over the published generation.
+21. `ii42_model_generation_build_job_start_text_table(...)`,
+   `ii42_model_generation_build_job_run_text_chunk(...)`, and
+   `ii42_model_generation_build_job_run_text_batch(...)` provide the A190d
+   chunk-resumable text-table builder with job-level advisory locking and
+   batch-control metadata. Smoke tests cover two one-row chunks, batch runner
+   publish, and `ii42_model_search(...)` over the published generation.
 22. `ii42_model_generation_build_job_cleanup(...)` provides explicit cleanup
    for finished job staging tables, with smoke coverage for staging-table drop
    and cleanup metadata.
 23. `ii42_model_mutable_maintenance_contract()` and
-   `ii42_model_mutable_maintenance_status(...)` provide the A200e mutable
+   `ii42_model_mutable_maintenance_status(...)` provide the A200f mutable
    hybrid maintenance contract/status surface. Smoke tests cover no separate
    SAE scheduler, no hidden `eventual` default, unified consistency semantics,
    lexical-debt source wiring, overlay API availability, semantic-debt ledger
-   attachment, debt counters, worker-facing debt readiness, and the A200e
-   semantic maintenance plan.
+   attachment, debt counters, worker-facing debt readiness, the A200e semantic
+   maintenance plan, configured foreground debt bridge, and retired-generation
+   finalizer.
 24. `ii42_model_mutable_overlay_create_table(...)`,
    `ii42_model_mutable_delta_upsert(...)`,
    `ii42_model_mutable_tombstone(...)`,
@@ -713,18 +722,19 @@ Next engineering work:
    - memory accounting;
    - eviction behavior;
    - load failure counters.
-5. Harden the A190c chunked text-table generation worker for production-scale
-   corpora:
-   - larger batch strategy and runtime call amortization;
-   - worker scheduling/concurrency policy;
+5. Extend the A190d text-table generation worker for production-scale corpora:
+   - native runtime batch ABI and runtime call amortization;
+   - external-scale worker scheduling policy beyond SQL job-level locking;
    - publish transaction with previous generation preserved on failure;
-   - final retention policy for staging atom tables and build artifacts.
-6. Implement A200f native semantic page storage:
-   - attach foreground DML hooks to record semantic debt automatically;
-   - compact SQL overlay/debt into native index-AM storage or a durable
-     generation publish path;
+   - retention policy for staging atom tables and build artifacts after
+     large-corpus operational testing.
+6. Implement native semantic page storage after A200f:
+   - move configured foreground semantic debt from SQL bridge into index-AM pages;
+   - compact SQL overlay/debt into native index-AM storage after rebuild/publish
+     finalization is proven;
    - add crash, WAL, VACUUM, and large-corpus latency tests.
-7. Extend the scoring artifact once the model line nominates a checkpoint:
+7. Finalize promoted scoring artifact constants once the model line nominates a
+   checkpoint:
    - learned BM25/SAE normalization constants;
    - query-level scale;
    - high-fanout atom policy;
@@ -740,15 +750,14 @@ Next engineering work:
 
 Near-term recommended order:
 
-1. `A172b` ONNX production runtime: replace the tiny constant-output fixture
-   with real tokenizer/model output decoding and keep the same SQL scorer
-   handoff.
-2. `A190d` generation build worker: harden the A190c chunked runner for large
-   corpora with batching, cleanup policy, and concurrency controls.
-3. `A200f` native mutable storage: connect foreground DML, crash safety,
-   compaction, and large-corpus thresholds to the A200e worker-facing path.
-4. `A180b` scoring manifest: add learned normalization/scale fields once a
-   model is nominated, then keep it model-swappable.
+1. Finish promoted-model tokenizer/output semantics on top of the A172b decode
+   contract.
+2. Add a native batch runtime ABI or external-scale controlled scheduler on top
+   of the A190d job lock/batch-control path.
+3. Replace the A200f SQL bridge/finalizer with native semantic page storage once
+   the index-AM layout is frozen.
+4. Fill A180b scoring artifact constants from the promoted model and verify
+   benchmark-scorer parity.
 
 ## Open Questions
 

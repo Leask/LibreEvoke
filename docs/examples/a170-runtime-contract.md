@@ -138,8 +138,11 @@ Current implementation status:
 - `ii42_model_runtime_options(...)` validates the runtime manifest attached to
   an index and exposes the same provider/address/parameter surface for query
   and generation execution.
+- `ii42_model_runtime_decode_contract(...)` exposes the A172b tokenizer,
+  normalization, runtime-output decoder, and batch-control shape that the
+  runtime will use for `text -> atoms`.
 - `ii42_model_runtime_status(...)` exposes the same runtime information without
-  throwing on failures.
+  throwing on failures, including the nested A172b decode contract.
 - `ii42_runtime_loader_status()` probes whether the backend can dynamically
   load the ONNX Runtime C API and read the runtime version without making the
   extension depend on that library at load time. The status includes the raw
@@ -216,9 +219,8 @@ A170 is accepted when:
 Current builds satisfy the deterministic mock-fixture, metadata failure, ONNX
 Runtime C API discovery, and optional A172 tiny ONNX execution parts of this
 contract. The remaining engineering work is replacing the tiny constant-output
-fixture with production tokenizer/model output decoding. Runtime-enabled A172
-builds also expose backend-local ONNX session cache diagnostics for load/hit
-state.
+fixture with the promoted model tokenizer semantics. Runtime-enabled A172 builds
+also expose backend-local ONNX session cache diagnostics for load/hit state.
 
 For a concrete checkout fixture that follows this layout, see
 [`a171-runtime-fixture.md`](a171-runtime-fixture.md).

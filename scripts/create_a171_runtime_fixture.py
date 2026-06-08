@@ -221,6 +221,29 @@ def main() -> None:
             'version': 1,
             'dense_runtime_dependency': False,
             'score_inputs': ['bm25', 'sae'],
+            'normalization': {
+                'bm25': {
+                    'method': 'max_in_candidate_pool',
+                    'epsilon': 1e-6,
+                },
+                'sae': {
+                    'method': 'impact_dot',
+                    'clamp_min': 0.0,
+                },
+            },
+            'weights': {
+                'bm25': 0.35,
+                'sae': 0.65,
+            },
+            'admission_policy': {
+                'bm25_candidates': 100,
+                'sae_candidates': 100,
+                'candidate_union': True,
+            },
+            'fanout_policy': {
+                'max_atom_df': 0.05,
+                'high_df_action': 'downweight',
+            },
         },
     )
 

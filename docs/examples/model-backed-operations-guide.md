@@ -18,11 +18,12 @@ to engineering fixtures unless the extension is built with runtime support.
 Native index-AM foreground DML hooks and production compaction are not enabled
 yet.
 
-A200e mutable maintenance helpers are available. They expose the planned
+A200f mutable maintenance helpers are available. They expose the planned
 consistency and debt shape, include a SQL delta/tombstone overlay prototype,
 provide semantic debt processing through the existing maintenance due-helper and
-background worker fallback, and report semantic threshold/WAL/VACUUM hardening
-state before physical semantic delta counters are attached to the index AM.
+background worker fallback, report semantic threshold/WAL/VACUUM hardening
+state, and add a configured foreground-debt bridge plus retired-generation
+finalizer before physical semantic delta counters are attached to the index AM.
 
 ## Register A Model
 
@@ -153,7 +154,7 @@ SELECT ii42_model_mutable_maintenance_status(
 );
 ```
 
-Current A200e status is intentionally conservative:
+Current A200f status is intentionally conservative:
 
 - it confirms that BM25+SAE uses one whole-index consistency policy;
 - it confirms that no separate SAE scheduler is introduced;
@@ -165,8 +166,9 @@ Current A200e status is intentionally conservative:
 - it marks semantic debt as worker-ready;
 - it reports A200e semantic threshold, batch, WAL-backed relation, and
   compaction pressure through `ii42_model_semantic_maintenance_plan(...)`;
-- native foreground DML hook and compaction into index-AM pages remain A200f
-  work.
+- configured foreground semantic-debt recording and retired-generation cleanup
+  are available;
+- native compaction into index-AM pages remains future work.
 
 Record one document that needs semantic encoding:
 
@@ -178,6 +180,21 @@ SELECT ii42_model_semantic_debt_record(
     'encode',
     NULL::tid,
     'fresh document text to encode',
+    NULL,
+    '{"source": "foreground-dml"}'::jsonb
+);
+```
+
+Foreground DML-facing code should prefer the configured A200f bridge so it does
+not hard-code the debt table:
+
+```sql
+SELECT ii42_model_semantic_debt_record_index(
+    'docs_body_ii42_idx'::regclass,
+    'doc:123',
+    'replace',
+    NULL::tid,
+    'new document text',
     NULL,
     '{"source": "foreground-dml"}'::jsonb
 );
@@ -259,7 +276,7 @@ SELECT ii42_model_semantic_debt_resolve(
 );
 ```
 
-Run the experimental A200e configured base+delta+tombstone search path:
+Run the experimental A200f configured base+delta+tombstone search path:
 
 ```sql
 SELECT *
@@ -271,9 +288,27 @@ FROM ii42_model_mutable_query_text(
 ```
 
 This remains an overlay/debt prototype. It validates mutable query and
-maintenance semantics, but A200f is still needed before foreground DML writes
-semantic debt automatically into native index-AM pages and production compaction
-removes old overlay/tombstone rows.
+maintenance semantics, but native semantic pages are still needed before
+foreground DML writes semantic postings into index-AM pages.
+
+Inspect compaction readiness:
+
+```sql
+SELECT ii42_model_mutable_compaction_plan(
+    'docs_body_ii42_idx'::regclass
+);
+```
+
+After an offline rebuild publishes a new active generation, clear old overlay
+and debt rows for a retired generation:
+
+```sql
+SELECT ii42_model_mutable_compaction_finalize(
+    'docs_body_ii42_idx'::regclass,
+    'docs_body_v1',
+    '{"operator": "post-rebuild-cleanup"}'::jsonb
+);
+```
 
 ## Cache And Preload
 
@@ -408,11 +443,25 @@ SELECT ii42_model_generation_build_job_run_text_chunk(
 );
 ```
 
-The A190c chunked runner creates a persistent staging atom table in the same
-schema as the job table, resumes by the last encoded document id, and publishes
-on the final chunk when `publish_when_complete` is true. It is still a
-single-session SQL worker path; production hardening still needs runtime batch
-amortization, explicit staging cleanup policy, and concurrency controls.
+The A190d chunked runner creates a persistent staging atom table in the same
+schema as the job table, resumes by the last encoded document id, uses a
+job-level advisory lock to skip duplicate workers, and publishes on the final
+chunk when `publish_when_complete` is true.
+
+For the hardened A190d control path, use the batch runner. It records runtime
+batch sizing, failure policy, cleanup policy, and concurrency behavior in job
+metadata:
+
+```sql
+SELECT ii42_model_generation_build_job_run_text_batch(
+    'public.ii42_generation_jobs'::regclass,
+    'ii42_text_chunk_12345_67890_1770000000000',
+    5000,
+    64,
+    true,
+    '{"worker": "generation-worker-1"}'::jsonb
+);
+```
 
 After inspection, drop staging resources for a finished job explicitly:
 

@@ -215,8 +215,38 @@ def write_scoring_profile(path: Path) -> str:
         'score_inputs': ['bm25', 'sae'],
         'dense_runtime_dependency': False,
         'normalization': {
-            'bm25': 'profile-defined',
-            'sae': 'profile-defined',
+            'bm25': {
+                'method': 'max_in_candidate_pool',
+                'epsilon': 1e-6,
+            },
+            'sae': {
+                'method': 'impact_dot',
+                'clamp_min': 0.0,
+            },
+        },
+        'weights': {
+            'bm25': 0.35,
+            'sae': 0.65,
+        },
+        'query_scale': {
+            'default': 1.0,
+            'min': 0.0,
+            'max': 4.0,
+            'source': 'model_or_profile',
+        },
+        'admission_policy': {
+            'bm25_candidates': 100,
+            'sae_candidates': 100,
+            'candidate_union': True,
+        },
+        'fanout_policy': {
+            'max_atom_df': 0.05,
+            'high_df_action': 'downweight',
+        },
+        'tie_break': ['score desc', 'doc id asc'],
+        'diagnostics': {
+            'source_contribution': True,
+            'candidate_docs': True,
         },
     }
     path.write_text(
@@ -734,6 +764,27 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'ii42_model_semantic_debt_maintain is missing';
         END IF;
 
+        IF to_regprocedure(
+            'ii42_model_semantic_debt_record_index'
+            || '(regclass,text,text,tid,text,integer,jsonb)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_semantic_debt_record_index is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_compaction_plan(regclass)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_mutable_compaction_plan is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_compaction_finalize(regclass,text,jsonb)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_mutable_compaction_finalize is missing';
+        END IF;
+
         IF to_regprocedure('ii42_model_encode_text(regclass,text)') IS NULL
         THEN
             RAISE EXCEPTION 'ii42_model_encode_text is missing';
@@ -771,6 +822,16 @@ def smoke_sql(model_path: Path) -> str:
 
         IF to_regprocedure('ii42_scoring_profile_contract(text)') IS NULL THEN
             RAISE EXCEPTION 'ii42_scoring_profile_contract is missing';
+        END IF;
+
+        IF to_regprocedure('ii42_model_scoring_config(regclass)') IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_scoring_config is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_runtime_decode_contract(regclass)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_runtime_decode_contract is missing';
         END IF;
 
         IF to_regprocedure('ii42_model_artifact_json(text,text)') IS NULL THEN
@@ -893,6 +954,14 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         IF to_regprocedure(
+            'ii42_model_generation_build_job_run_text_batch'
+            || '(regclass,text,integer,integer,boolean,jsonb)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_generation_build_job_run_text_batch is missing';
+        END IF;
+
+        IF to_regprocedure(
             'ii42_model_generation_build_job_cleanup'
             || '(regclass,text,boolean,boolean)'
         ) IS NULL THEN
@@ -923,7 +992,7 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'ONNX Runtime cache GUC is missing';
         END IF;
 
-        IF runtime_contract->>'api_version' <> 'A171' THEN
+        IF runtime_contract->>'api_version' <> 'A172b' THEN
             RAISE EXCEPTION 'unexpected runtime contract: %',
                 runtime_contract;
         END IF;
@@ -948,10 +1017,34 @@ def smoke_sql(model_path: Path) -> str:
                 scoring_status;
         END IF;
 
+        IF (
+            scoring_status#>>'{{scoring_config,weights,bm25}}'
+        )::float8 <> 0.35
+            OR (
+                scoring_status#>>'{{scoring_config,weights,sae}}'
+            )::float8 <> 0.65
+            OR (
+                scoring_status->>'has_fanout_policy'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A180b scoring config mismatch: %',
+                scoring_status;
+        END IF;
+
+        SELECT ii42_model_scoring_config('docs_a150_idx'::regclass)
+        INTO scoring_status;
+
+        IF scoring_status->>'api_version' <> 'A180b'
+            OR (
+                scoring_status->>'is_artifact_compatible'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A180b scoring config status mismatch: %',
+                scoring_status;
+        END IF;
+
         SELECT ii42_model_mutable_maintenance_contract()
         INTO mutable_contract;
 
-        IF mutable_contract->>'api_version' <> 'A200e' THEN
+        IF mutable_contract->>'api_version' <> 'A200f' THEN
             RAISE EXCEPTION 'A200 contract version mismatch: %',
                 mutable_contract;
         END IF;
@@ -975,9 +1068,9 @@ def smoke_sql(model_path: Path) -> str:
         )
         INTO mutable_status;
 
-        IF mutable_status->>'api_version' <> 'A200e'
+        IF mutable_status->>'api_version' <> 'A200f'
             OR mutable_status->>'implementation_stage'
-                <> 'semantic_debt_hardening_api' THEN
+                <> 'semantic_native_bridge_compaction_api' THEN
             RAISE EXCEPTION 'A200 status shape mismatch: %',
                 mutable_status;
         END IF;
@@ -1376,6 +1469,76 @@ def a190_chunked_text_generation_job_sql() -> str:
     '''
 
 
+def a190_batch_text_generation_job_sql() -> str:
+    return '''
+    DO $$
+    DECLARE
+        job_id text;
+        job_status jsonb;
+        actual int[];
+        expected int[] := ARRAY[0, 1]::int[];
+    BEGIN
+        SELECT ii42_model_generation_build_job_start_text_table(
+            'a150.generation_jobs'::regclass,
+            'docs_a150_idx'::regclass,
+            'docs'::regclass,
+            'id'::name,
+            'body'::name,
+            128,
+            '{"purpose": "a190d-batch-text-smoke"}'::jsonb
+        )
+        INTO job_id;
+
+        SELECT ii42_model_generation_build_job_run_text_batch(
+            'a150.generation_jobs'::regclass,
+            job_id,
+            10,
+            2,
+            true,
+            '{"operator": "smoke"}'::jsonb
+        )
+        INTO job_status;
+
+        IF job_status->>'api_version' <> 'A190d'
+            OR job_status->>'state' <> 'published'
+            OR (job_status#>>'{progress,rows_done}')::int <> 2
+            OR (job_status->>'runtime_batch_size')::int <> 2 THEN
+            RAISE EXCEPTION 'A190d batch runner mismatch: %', job_status;
+        END IF;
+
+        IF (
+            job_status#>>'{worker_policy,concurrency,job_advisory_lock}'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A190d worker policy mismatch: %', job_status;
+        END IF;
+
+        SELECT array_agg(doc_ord ORDER BY rank)
+        INTO actual
+        FROM ii42_model_search(
+            'docs_a150_idx'::regclass,
+            'semantic sparse atoms',
+            2
+        );
+
+        IF actual IS DISTINCT FROM expected THEN
+            RAISE EXCEPTION
+                'A190d batch text search mismatch: expected % actual %',
+                expected, actual;
+        END IF;
+
+        PERFORM ii42_model_generation_build_job_cleanup(
+            'a150.generation_jobs'::regclass,
+            job_id,
+            true,
+            false
+        );
+
+        PERFORM ii42_model_generation_delete('docs_a150_idx'::regclass);
+    END;
+    $$;
+    '''
+
+
 def a160_generation_upsert_sql(*, atom_space: str = 'a150_smoke') -> str:
     payload_hex, query_atoms, query_weights, expected_doc_ords = (
         make_a160_evidence_payload()
@@ -1447,6 +1610,16 @@ def a170_runtime_sql(model_path: Path) -> str:
             OR status#>>'{{runtime,runtime_io,atom_weights}}' <>
                 'atom_weights' THEN
             RAISE EXCEPTION 'A170 runtime_io status is wrong: %', status;
+        END IF;
+
+        IF status#>>'{{decode_contract,api_version}}' <> 'A172b'
+            OR status#>>'{{decode_contract,decoder,atom_id_dtype}}' <> 'int64'
+            OR status#>>'{{decode_contract,decoder,atom_weight_dtype}}'
+                <> 'float32'
+            OR (
+                status#>>'{{decode_contract,limits,max_atoms}}'
+            )::int <> 4096 THEN
+            RAISE EXCEPTION 'A172b ONNX decode contract mismatch: %', status;
         END IF;
 
         IF (
@@ -1589,6 +1762,17 @@ def a160_generation_sql() -> str:
 
         IF runtime_status->>'runtime_name' <> 'mock' THEN
             RAISE EXCEPTION 'unexpected top-level runtime status: %',
+                runtime_status;
+        END IF;
+
+        IF runtime_status#>>'{{decode_contract,api_version}}' <> 'A172b'
+            OR (
+                runtime_status#>>'{{decode_contract,limits,max_batch_size}}'
+            )::int <> 1
+            OR (
+                runtime_status#>>'{{decode_contract,tokenizer,production_tokenizer_required}}'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION 'A172b mock decode contract mismatch: %',
                 runtime_status;
         END IF;
 
@@ -1912,7 +2096,7 @@ def a200c_semantic_debt_sql() -> str:
         )
         INTO maintenance_status;
 
-        IF maintenance_status->>'api_version' <> 'A200e'
+        IF maintenance_status->>'api_version' <> 'A200f'
             OR (
                 maintenance_status#>>'{semantic_debt,pending_total_tuples}'
             )::int <> 2
@@ -2298,6 +2482,151 @@ def a200e_semantic_hardening_sql() -> str:
     '''
 
 
+def a200f_mutable_compaction_sql() -> str:
+    return '''
+    DO $$
+    DECLARE
+        bridge_status jsonb;
+        debt_status jsonb;
+        plan_status jsonb;
+        finalize_status jsonb;
+        active_overlay_before int;
+        active_overlay_after int;
+        retired_overlay_count int;
+        retired_debt_count int;
+    BEGIN
+        SELECT ii42_model_mutable_overlay_status(
+            'a150.mutable_overlay'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO plan_status;
+        active_overlay_before := (plan_status->>'delta_rows')::int;
+
+        SELECT ii42_model_semantic_debt_record_index(
+            'docs_a150_idx'::regclass,
+            'a200f-bridge-doc',
+            'encode',
+            NULL::tid,
+            'semantic sparse atoms',
+            NULL,
+            '{"source": "a200f-bridge"}'::jsonb
+        )
+        INTO bridge_status;
+
+        IF bridge_status->>'api_version' <> 'A200f'
+            OR (
+                bridge_status->>'foreground_dml_bridge'
+            )::boolean IS DISTINCT FROM true
+            OR bridge_status->>'configured_debt_table'
+                <> 'a150.semantic_debt' THEN
+            RAISE EXCEPTION 'A200f configured debt bridge mismatch: %',
+                bridge_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (debt_status->>'pending_total_tuples')::int < 1 THEN
+            RAISE EXCEPTION 'A200f bridge did not add semantic debt: %',
+                debt_status;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_maintain('docs_a150_idx'::regclass);
+
+        SELECT ii42_model_mutable_compaction_plan('docs_a150_idx'::regclass)
+        INTO plan_status;
+
+        IF plan_status->>'api_version' <> 'A200f'
+            OR (
+                plan_status->>'configured_foreground_debt_bridge'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                plan_status->>'retired_generation_finalizer_available'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A200f compaction plan mismatch: %',
+                plan_status;
+        END IF;
+
+        ALTER INDEX docs_a150_idx SET (
+            generation_id = 'a200f_retired_generation'
+        );
+
+        PERFORM ii42_model_mutable_delta_upsert(
+            'a150.mutable_overlay'::regclass,
+            'docs_a150_idx'::regclass,
+            'a200f-retired-delta',
+            ARRAY[0, 1]::int4[],
+            ARRAY[1.0, 1.0]::real[],
+            NULL::tid,
+            ARRAY[1, 1]::int2[],
+            '{"source": "a200f-retired"}'::jsonb
+        );
+
+        PERFORM ii42_model_semantic_debt_record_index(
+            'docs_a150_idx'::regclass,
+            'a200f-retired-debt',
+            'encode',
+            NULL::tid,
+            'retired generation debt',
+            NULL,
+            '{"source": "a200f-retired"}'::jsonb
+        );
+
+        ALTER INDEX docs_a150_idx SET (generation_id = 'smoke_generation');
+
+        SELECT ii42_model_mutable_compaction_finalize(
+            'docs_a150_idx'::regclass,
+            'a200f_retired_generation',
+            '{"source": "a200f-smoke"}'::jsonb
+        )
+        INTO finalize_status;
+
+        IF finalize_status->>'api_version' <> 'A200f'
+            OR (finalize_status->>'overlay_rows_deleted')::int <> 1
+            OR (finalize_status->>'debt_rows_deleted')::int <> 1
+            OR (
+                finalize_status->>'active_generation_preserved'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A200f compaction finalize mismatch: %',
+                finalize_status;
+        END IF;
+
+        SELECT count(*)
+        INTO retired_overlay_count
+        FROM a150.mutable_overlay
+        WHERE generation_id = 'a200f_retired_generation';
+
+        SELECT count(*)
+        INTO retired_debt_count
+        FROM a150.semantic_debt
+        WHERE generation_id = 'a200f_retired_generation';
+
+        IF retired_overlay_count <> 0 OR retired_debt_count <> 0 THEN
+            RAISE EXCEPTION
+                'A200f retired generation cleanup mismatch: overlay %, debt %',
+                retired_overlay_count,
+                retired_debt_count;
+        END IF;
+
+        SELECT ii42_model_mutable_overlay_status(
+            'a150.mutable_overlay'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO plan_status;
+        active_overlay_after := (plan_status->>'delta_rows')::int;
+
+        IF active_overlay_after < active_overlay_before THEN
+            RAISE EXCEPTION 'A200f finalizer removed active overlay rows: %',
+                plan_status;
+        END IF;
+    END;
+    $$;
+    '''
+
+
 def a160_generation_delete_sql() -> str:
     return '''
     DO $$
@@ -2407,6 +2736,7 @@ def main() -> None:
             run_psql(args, args.db, a190_text_generation_worker_sql())
             run_psql(args, args.db, a190_text_generation_job_runner_sql())
             run_psql(args, args.db, a190_chunked_text_generation_job_sql())
+            run_psql(args, args.db, a190_batch_text_generation_job_sql())
             run_psql(
                 args,
                 args.db,
@@ -2505,6 +2835,7 @@ def main() -> None:
             run_psql(args, args.db, a200c_semantic_debt_sql())
             run_psql(args, args.db, a200d_semantic_debt_maintain_sql())
             run_psql(args, args.db, a200e_semantic_hardening_sql())
+            run_psql(args, args.db, a200f_mutable_compaction_sql())
             run_psql_expect_error(
                 args,
                 args.db,
