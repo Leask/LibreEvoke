@@ -12,12 +12,14 @@ Current scope:
 - cache inspection;
 - model upgrade and rollback by generation publish.
 
-Real ONNX query execution, document-side encoder execution, mutable deltas, and
-automatic model-backed maintenance are not enabled yet.
+Real ONNX query execution and document-side encoder execution are still limited
+to engineering fixtures unless the extension is built with runtime support.
+Native index-AM semantic debt and automatic model-backed maintenance are not
+enabled yet.
 
-A200a mutable maintenance contract/status helpers are available. They expose the
-planned consistency and debt shape before physical semantic delta counters are
-attached to the index AM.
+A200b mutable maintenance contract/status helpers are available. They expose the
+planned consistency and debt shape and include a SQL delta/tombstone overlay
+prototype before physical semantic delta counters are attached to the index AM.
 
 ## Register A Model
 
@@ -136,13 +138,73 @@ SELECT ii42_model_mutable_maintenance_status(
 );
 ```
 
-Current A200a status is intentionally conservative:
+Current A200b status is intentionally conservative:
 
 - it confirms that BM25+SAE uses one whole-index consistency policy;
 - it confirms that no separate SAE scheduler is introduced;
 - it reports lexical debt from `ii42_index_details(...)`;
-- it exposes semantic debt as a placeholder until A200b/A200c attach physical
-  semantic delta counters.
+- it exposes semantic debt as a placeholder until A200c/A200d attach native
+  semantic delta counters and worker processing.
+
+Create an A200b mutable overlay table:
+
+```sql
+SELECT ii42_model_mutable_overlay_create_table(
+    'commons',
+    'docs_body_ii42_overlay'
+);
+```
+
+Insert or replace one semantic delta row:
+
+```sql
+SELECT ii42_model_mutable_delta_upsert(
+    'commons.docs_body_ii42_overlay'::regclass,
+    'docs_body_ii42_idx'::regclass,
+    'doc:123',
+    ARRAY[11, 42, 9001]::int4[],
+    ARRAY[1.5, 0.8, 0.3]::real[],
+    NULL::tid,
+    ARRAY[1, 1, 1]::int2[],
+    '{"source": "runtime-delta"}'::jsonb
+);
+```
+
+Tombstone an old base document ordinal:
+
+```sql
+SELECT ii42_model_mutable_tombstone(
+    'commons.docs_body_ii42_overlay'::regclass,
+    'docs_body_ii42_idx'::regclass,
+    NULL,
+    17
+);
+```
+
+Inspect overlay counters:
+
+```sql
+SELECT ii42_model_mutable_overlay_status(
+    'commons.docs_body_ii42_overlay'::regclass,
+    'docs_body_ii42_idx'::regclass
+);
+```
+
+Run the experimental A200b base+delta+tombstone search path:
+
+```sql
+SELECT *
+FROM ii42_model_mutable_query_text(
+    'docs_body_ii42_idx'::regclass,
+    'commons.docs_body_ii42_overlay'::regclass,
+    'CUDA graph neural network optimization',
+    10
+);
+```
+
+This remains an overlay prototype. It validates mutable query semantics but
+does not yet mean foreground DML writes semantic debt into native ii42 index
+metadata.
 
 ## Cache And Preload
 

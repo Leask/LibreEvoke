@@ -436,6 +436,10 @@ def smoke_sql(model_path: Path) -> str:
         '{{"purpose": "smoke"}}'::jsonb
     );
     SELECT ii42_sae_generation_create_table('a150', 'generations');
+    SELECT ii42_model_mutable_overlay_create_table(
+        'a150',
+        'mutable_overlay'
+    );
     SELECT ii42_model_generation_build_job_create_table(
         'a150',
         'generation_jobs'
@@ -611,6 +615,47 @@ def smoke_sql(model_path: Path) -> str:
             'ii42_model_search(regclass,text,integer,tid[])'
         ) IS NULL THEN
             RAISE EXCEPTION 'ii42_model_search is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_overlay_create_table(text,text)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_mutable_overlay_create_table is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_delta_upsert'
+            || '(regclass,regclass,text,integer[],real[],tid,smallint[],jsonb)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_mutable_delta_upsert is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_tombstone'
+            || '(regclass,regclass,text,integer,tid,jsonb)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_mutable_tombstone is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_overlay_status(regclass,regclass)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_mutable_overlay_status is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_query_atoms'
+            || '(regclass,regclass,integer[],real[],integer,tid[])'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_mutable_query_atoms is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_query_text'
+            || '(regclass,regclass,text,integer,tid[])'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_mutable_query_text is missing';
         END IF;
 
         IF to_regprocedure('ii42_model_encode_text(regclass,text)') IS NULL
@@ -830,7 +875,7 @@ def smoke_sql(model_path: Path) -> str:
         SELECT ii42_model_mutable_maintenance_contract()
         INTO mutable_contract;
 
-        IF mutable_contract->>'api_version' <> 'A200a' THEN
+        IF mutable_contract->>'api_version' <> 'A200b' THEN
             RAISE EXCEPTION 'A200 contract version mismatch: %',
                 mutable_contract;
         END IF;
@@ -854,9 +899,9 @@ def smoke_sql(model_path: Path) -> str:
         )
         INTO mutable_status;
 
-        IF mutable_status->>'api_version' <> 'A200a'
+        IF mutable_status->>'api_version' <> 'A200b'
             OR mutable_status->>'implementation_stage'
-                <> 'status_shape_only' THEN
+                <> 'sql_delta_overlay_prototype' THEN
             RAISE EXCEPTION 'A200 status shape mismatch: %',
                 mutable_status;
         END IF;
@@ -879,6 +924,13 @@ def smoke_sql(model_path: Path) -> str:
             mutable_status#>>'{{semantic_debt,physical_counters_attached}}'
         )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION 'A200 semantic debt counters should be placeholder: %',
+                mutable_status;
+        END IF;
+
+        IF (
+            mutable_status#>>'{{segments,delta_segment,semantic_delta_overlay_api_available}}'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A200 overlay API should be available: %',
                 mutable_status;
         END IF;
 
@@ -1520,6 +1572,161 @@ def a160_generation_sql() -> str:
     '''
 
 
+def a200b_mutable_overlay_sql() -> str:
+    payload_hex, query_atoms, query_weights, expected_doc_ords = (
+        make_a160_evidence_payload()
+    )
+    del payload_hex
+    atom_sql = ','.join(str(atom) for atom in query_atoms)
+    weight_sql = ','.join(f'{weight:.6f}' for weight in query_weights)
+    expected_base_keys = ','.join(
+        f"'base_doc_ord:{doc_ord}'" for doc_ord in expected_doc_ords
+    )
+    return f'''
+    DO $$
+    DECLARE
+        base_keys text[];
+        overlay_keys text[];
+        text_keys text[];
+        source_delta text;
+        source_replaced text;
+        status jsonb;
+        delta_status jsonb;
+    BEGIN
+        SELECT array_agg(doc_key ORDER BY rank)
+        INTO base_keys
+        FROM ii42_model_mutable_query_atoms(
+            'docs_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3
+        );
+
+        IF base_keys IS DISTINCT FROM ARRAY[{expected_base_keys}]::text[] THEN
+            RAISE EXCEPTION 'A200b base-only keys mismatch: %', base_keys;
+        END IF;
+
+        SELECT ii42_model_mutable_delta_upsert(
+            'a150.mutable_overlay'::regclass,
+            'docs_a150_idx'::regclass,
+            'delta-doc',
+            ARRAY[0, 1, 2]::int4[],
+            ARRAY[3.0, 3.0, 3.0]::real[],
+            NULL::tid,
+            ARRAY[1, 1, 1]::int2[],
+            '{{"purpose": "a200b-delta-smoke"}}'::jsonb
+        )
+        INTO delta_status;
+
+        IF delta_status->>'operation' <> 'delta_upsert'
+            OR (delta_status->>'atom_count')::int <> 3 THEN
+            RAISE EXCEPTION 'A200b delta status mismatch: %', delta_status;
+        END IF;
+
+        PERFORM ii42_model_mutable_delta_upsert(
+            'a150.mutable_overlay'::regclass,
+            'docs_a150_idx'::regclass,
+            'base_doc_ord:0',
+            ARRAY[0, 1, 2]::int4[],
+            ARRAY[1.5, 1.5, 1.5]::real[],
+            NULL::tid,
+            ARRAY[1, 1, 1]::int2[],
+            '{{"purpose": "a200b-base-replacement-smoke"}}'::jsonb
+        );
+
+        PERFORM ii42_model_mutable_tombstone(
+            'a150.mutable_overlay'::regclass,
+            'docs_a150_idx'::regclass,
+            NULL,
+            1,
+            NULL::tid,
+            '{{"purpose": "a200b-tombstone-smoke"}}'::jsonb
+        );
+
+        SELECT ii42_model_mutable_overlay_status(
+            'a150.mutable_overlay'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO status;
+
+        IF status->>'api_version' <> 'A200b'
+            OR (status->>'delta_rows')::int <> 2
+            OR (status->>'tombstone_rows')::int <> 1
+            OR (status->>'query_uses_base_plus_delta_overlay')::boolean
+                IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A200b overlay status mismatch: %', status;
+        END IF;
+
+        SELECT array_agg(doc_key ORDER BY rank)
+        INTO overlay_keys
+        FROM ii42_model_mutable_query_atoms(
+            'docs_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3
+        );
+
+        IF overlay_keys IS DISTINCT FROM ARRAY[
+            'delta-doc',
+            'base_doc_ord:0',
+            'base_doc_ord:2'
+        ]::text[] THEN
+            RAISE EXCEPTION 'A200b overlay keys mismatch: %', overlay_keys;
+        END IF;
+
+        SELECT source_kind
+        INTO source_delta
+        FROM ii42_model_mutable_query_atoms(
+            'docs_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3
+        )
+        WHERE doc_key = 'delta-doc';
+
+        IF source_delta <> 'delta' THEN
+            RAISE EXCEPTION 'A200b delta source mismatch: %', source_delta;
+        END IF;
+
+        SELECT source_kind
+        INTO source_replaced
+        FROM ii42_model_mutable_query_atoms(
+            'docs_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3
+        )
+        WHERE doc_key = 'base_doc_ord:0';
+
+        IF source_replaced <> 'base_delta' THEN
+            RAISE EXCEPTION 'A200b replacement source mismatch: %',
+                source_replaced;
+        END IF;
+
+        SELECT array_agg(doc_key ORDER BY rank)
+        INTO text_keys
+        FROM ii42_model_mutable_query_text(
+            'docs_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            'semantic sparse atoms',
+            3
+        );
+
+        IF text_keys IS DISTINCT FROM overlay_keys THEN
+            RAISE EXCEPTION
+                'A200b mutable text query mismatch: expected % actual %',
+                overlay_keys,
+                text_keys;
+        END IF;
+    END;
+    $$;
+    '''
+
+
 def a160_generation_delete_sql() -> str:
     return '''
     DO $$
@@ -1723,6 +1930,7 @@ def main() -> None:
                 'ii42 generation atom_space mismatch',
             )
             run_psql(args, args.db, a160_generation_sql())
+            run_psql(args, args.db, a200b_mutable_overlay_sql())
             run_psql_expect_error(
                 args,
                 args.db,

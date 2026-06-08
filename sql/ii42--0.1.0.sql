@@ -5284,8 +5284,8 @@ LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT jsonb_build_object(
-        'api_version', 'A200a',
-        'status', 'design_contract',
+        'api_version', 'A200b',
+        'status', 'overlay_prototype_contract',
         'goal', 'mutable BM25+SAE index maintenance',
         'scheduler_model', jsonb_build_object(
             'uses_existing_ii42_maintenance_workers', true,
@@ -5330,14 +5330,14 @@ AS $$
             'semantic_debt', 'documents pending model encoding',
             'tombstones', 'deleted or replaced document identities'
         ),
-        'a200a_scope', jsonb_build_object(
+        'a200_scope', jsonb_build_object(
             'adds_status_shape', true,
             'changes_write_path', false,
-            'changes_query_path', false,
+            'changes_query_path', true,
+            'adds_sql_semantic_delta_overlay', true,
             'adds_physical_semantic_delta', false
         ),
         'next_steps', jsonb_build_array(
-            'A200b prototype base+delta overlay',
             'A200c record semantic debt through ii42 index AM DML paths',
             'A200d process semantic debt in existing maintenance worker',
             'A200e WAL, VACUUM, crash, and performance hardening'
@@ -5347,9 +5347,331 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_maintenance_contract() IS
 $ii42_comment$
-Return the A200a mutable BM25+SAE maintenance contract. This is a declarative
-shape used by tests and operators before physical semantic delta counters are
-attached to the index AM.
+Return the A200b mutable BM25+SAE maintenance contract. A200b adds a
+relation-owned SQL delta/tombstone overlay prototype while preserving the
+single ii42 maintenance lifecycle. Physical index-AM semantic debt is still
+deferred to A200c/A200d.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_overlay_create_table(
+    schema_name text,
+    table_name text
+)
+RETURNS void
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    qualified_name text;
+BEGIN
+    IF NULLIF(schema_name, '') IS NULL
+        OR NULLIF(table_name, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 mutable overlay schema and table names must not be empty';
+    END IF;
+
+    qualified_name := format('%I.%I', schema_name, table_name);
+
+    EXECUTE format(
+        'CREATE TABLE IF NOT EXISTS %s ('
+        || 'overlay_id bigserial PRIMARY KEY, '
+        || 'index_oid oid NOT NULL, '
+        || 'index_name text NOT NULL, '
+        || 'generation_id text NOT NULL, '
+        || 'doc_key text NOT NULL, '
+        || 'heap_tid tid, '
+        || 'base_doc_ord int4, '
+        || 'operation text NOT NULL CHECK '
+        || '(operation IN (''delta'', ''tombstone'')), '
+        || 'atom_ids int4[], '
+        || 'atom_weights real[], '
+        || 'atom_sources int2[], '
+        || 'metadata jsonb NOT NULL DEFAULT ''{}''::jsonb, '
+        || 'created_at timestamptz NOT NULL DEFAULT now(), '
+        || 'updated_at timestamptz NOT NULL DEFAULT now(), '
+        || 'UNIQUE (index_oid, generation_id, doc_key))',
+        qualified_name
+    );
+    EXECUTE format(
+        'CREATE INDEX IF NOT EXISTS %I ON %s '
+        || '(index_oid, generation_id, operation)',
+        table_name || '_lookup_idx',
+        qualified_name
+    );
+    EXECUTE format(
+        'CREATE INDEX IF NOT EXISTS %I ON %s '
+        || '(index_oid, generation_id, base_doc_ord) '
+        || 'WHERE base_doc_ord IS NOT NULL',
+        table_name || '_base_doc_ord_idx',
+        qualified_name
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_overlay_create_table(text, text) IS
+$ii42_comment$
+Create the A200b SQL delta/tombstone overlay table contract. This is a
+prototype relation-owned overlay for validating mutable semantic behavior
+before semantic debt is stored directly in ii42 index-AM pages.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_delta_upsert(
+    overlay_table regclass,
+    index_name regclass,
+    doc_key text,
+    atom_ids int4[],
+    atom_weights real[],
+    doc_ctid tid DEFAULT NULL,
+    atom_sources int2[] DEFAULT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    config jsonb;
+    generation_id text;
+    base_doc_ord int4;
+    row_count int8;
+BEGIN
+    IF NULLIF(doc_key, '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 mutable delta doc_key must not be empty';
+    END IF;
+    IF atom_ids IS NULL OR atom_weights IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 mutable delta atom ids and weights must not be null';
+    END IF;
+    IF cardinality(atom_ids) = 0 THEN
+        RAISE EXCEPTION 'ii42 mutable delta must contain at least one atom';
+    END IF;
+    IF cardinality(atom_ids) <> cardinality(atom_weights) THEN
+        RAISE EXCEPTION
+            'ii42 mutable delta atom/weight length mismatch: % atoms, % weights',
+            cardinality(atom_ids),
+            cardinality(atom_weights);
+    END IF;
+    IF atom_sources IS NOT NULL
+        AND cardinality(atom_sources) <> cardinality(atom_ids) THEN
+        RAISE EXCEPTION
+            'ii42 mutable delta atom source length mismatch: % sources, % atoms',
+            cardinality(atom_sources),
+            cardinality(atom_ids);
+    END IF;
+
+    config := ii42_model_generation_options(index_name);
+    generation_id := config->>'generation_id';
+
+    IF doc_key LIKE 'base_doc_ord:%' THEN
+        base_doc_ord := substring(doc_key FROM '^base_doc_ord:([0-9]+)$')::int4;
+    END IF;
+
+    EXECUTE format(
+        'INSERT INTO %s ('
+        || 'index_oid, index_name, generation_id, doc_key, heap_tid, '
+        || 'base_doc_ord, operation, atom_ids, atom_weights, atom_sources, '
+        || 'metadata, updated_at'
+        || ') VALUES ('
+        || '$1, $2, $3, $4, $5, $6, ''delta'', $7, $8, $9, '
+        || 'COALESCE($10, ''{}''::jsonb), now()'
+        || ') ON CONFLICT (index_oid, generation_id, doc_key) DO UPDATE SET '
+        || 'index_name = EXCLUDED.index_name, '
+        || 'heap_tid = EXCLUDED.heap_tid, '
+        || 'base_doc_ord = EXCLUDED.base_doc_ord, '
+        || 'operation = ''delta'', '
+        || 'atom_ids = EXCLUDED.atom_ids, '
+        || 'atom_weights = EXCLUDED.atom_weights, '
+        || 'atom_sources = EXCLUDED.atom_sources, '
+        || 'metadata = EXCLUDED.metadata, '
+        || 'updated_at = now()',
+        overlay_table
+    )
+    USING
+        index_name::oid,
+        index_name::text,
+        generation_id,
+        doc_key,
+        doc_ctid,
+        base_doc_ord,
+        atom_ids,
+        atom_weights,
+        atom_sources,
+        metadata;
+    GET DIAGNOSTICS row_count = ROW_COUNT;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A200b',
+        'operation', 'delta_upsert',
+        'index_name', index_name::text,
+        'overlay_table', overlay_table::text,
+        'generation_id', generation_id,
+        'doc_key', doc_key,
+        'base_doc_ord', base_doc_ord,
+        'rows_affected', row_count,
+        'atom_count', cardinality(atom_ids)
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_delta_upsert(
+    regclass,
+    regclass,
+    text,
+    int4[],
+    real[],
+    tid,
+    int2[],
+    jsonb
+) IS
+$ii42_comment$
+Upsert one A200b semantic delta document into the mutable overlay. This
+prototype records visible semantic postings without changing foreground
+index-AM DML paths.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_tombstone(
+    overlay_table regclass,
+    index_name regclass,
+    doc_key text,
+    base_doc_ord int4 DEFAULT NULL,
+    doc_ctid tid DEFAULT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    config jsonb;
+    generation_id text;
+    resolved_base_doc_ord int4 := base_doc_ord;
+    row_count int8;
+BEGIN
+    IF NULLIF(doc_key, '') IS NULL AND base_doc_ord IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 mutable tombstone requires doc_key or base_doc_ord';
+    END IF;
+
+    config := ii42_model_generation_options(index_name);
+    generation_id := config->>'generation_id';
+
+    IF NULLIF(doc_key, '') IS NULL THEN
+        doc_key := format('base_doc_ord:%s', base_doc_ord);
+    END IF;
+    IF resolved_base_doc_ord IS NULL AND doc_key LIKE 'base_doc_ord:%' THEN
+        resolved_base_doc_ord :=
+            substring(doc_key FROM '^base_doc_ord:([0-9]+)$')::int4;
+    END IF;
+
+    EXECUTE format(
+        'INSERT INTO %s ('
+        || 'index_oid, index_name, generation_id, doc_key, heap_tid, '
+        || 'base_doc_ord, operation, metadata, updated_at'
+        || ') VALUES ('
+        || '$1, $2, $3, $4, $5, $6, ''tombstone'', '
+        || 'COALESCE($7, ''{}''::jsonb), now()'
+        || ') ON CONFLICT (index_oid, generation_id, doc_key) DO UPDATE SET '
+        || 'index_name = EXCLUDED.index_name, '
+        || 'heap_tid = EXCLUDED.heap_tid, '
+        || 'base_doc_ord = EXCLUDED.base_doc_ord, '
+        || 'operation = ''tombstone'', '
+        || 'atom_ids = NULL, '
+        || 'atom_weights = NULL, '
+        || 'atom_sources = NULL, '
+        || 'metadata = EXCLUDED.metadata, '
+        || 'updated_at = now()',
+        overlay_table
+    )
+    USING
+        index_name::oid,
+        index_name::text,
+        generation_id,
+        doc_key,
+        doc_ctid,
+        resolved_base_doc_ord,
+        metadata;
+    GET DIAGNOSTICS row_count = ROW_COUNT;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A200b',
+        'operation', 'tombstone',
+        'index_name', index_name::text,
+        'overlay_table', overlay_table::text,
+        'generation_id', generation_id,
+        'doc_key', doc_key,
+        'base_doc_ord', resolved_base_doc_ord,
+        'rows_affected', row_count
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_tombstone(
+    regclass,
+    regclass,
+    text,
+    int4,
+    tid,
+    jsonb
+) IS
+$ii42_comment$
+Record one A200b tombstone in the mutable overlay. Query helpers use these
+tombstones to skip base or delta documents before final top-k ranking.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_overlay_status(
+    overlay_table regclass,
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    config jsonb;
+    generation_id text;
+    stats record;
+BEGIN
+    config := ii42_model_generation_options(index_name);
+    generation_id := config->>'generation_id';
+
+    EXECUTE format(
+        'SELECT '
+        || 'count(*) FILTER (WHERE operation = ''delta'') AS delta_rows, '
+        || 'count(*) FILTER (WHERE operation = ''tombstone'') '
+        || 'AS tombstone_rows, '
+        || 'COALESCE(sum(cardinality(atom_ids)) '
+        || 'FILTER (WHERE operation = ''delta''), 0) AS delta_postings, '
+        || 'COALESCE(sum(pg_column_size(atom_ids) + pg_column_size(atom_weights)) '
+        || 'FILTER (WHERE operation = ''delta''), 0) AS semantic_delta_bytes, '
+        || 'max(updated_at) AS latest_update '
+        || 'FROM %s WHERE index_oid = $1 AND generation_id = $2',
+        overlay_table
+    )
+    INTO stats
+    USING index_name::oid, generation_id;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A200b',
+        'index_name', index_name::text,
+        'overlay_table', overlay_table::text,
+        'generation_id', generation_id,
+        'semantic_delta_overlay_attached', true,
+        'physical_index_am_delta_attached', false,
+        'delta_rows', COALESCE(stats.delta_rows, 0),
+        'tombstone_rows', COALESCE(stats.tombstone_rows, 0),
+        'delta_postings', COALESCE(stats.delta_postings, 0),
+        'semantic_delta_bytes', COALESCE(stats.semantic_delta_bytes, 0),
+        'latest_update', stats.latest_update,
+        'query_uses_base_plus_delta_overlay', true,
+        'next_implementation_step', 'A200c_index_am_semantic_debt'
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_overlay_status(regclass, regclass) IS
+$ii42_comment$
+Return A200b overlay counters for a model-backed ii42 index. These counters
+represent the SQL prototype overlay, not yet native index-AM semantic debt.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_maintenance_status(
@@ -5419,10 +5741,10 @@ BEGIN
     END;
 
     RETURN jsonb_build_object(
-        'api_version', 'A200a',
+        'api_version', 'A200b',
         'index_name', index_name::text,
         'is_model_configured', is_model_configured,
-        'implementation_stage', 'status_shape_only',
+        'implementation_stage', 'sql_delta_overlay_prototype',
         'contract', ii42_model_mutable_maintenance_contract(),
         'consistency', jsonb_build_object(
             'policy', consistency_policy,
@@ -5473,7 +5795,7 @@ BEGIN
                 )
         ),
         'semantic_debt', jsonb_build_object(
-            'source', 'A200a_status_shape',
+            'source', 'A200b_overlay_status_shape',
             'physical_counters_attached', false,
             'pending_encode_tuples', 0,
             'pending_encode_bytes_estimate', 0,
@@ -5484,7 +5806,7 @@ BEGIN
                 index_status->>'generation_id',
             'last_semantic_encode_error', NULL,
             'reason',
-                'A200a exposes the contract before index-AM semantic debt is recorded'
+                'A200b validates SQL overlay semantics before index-AM semantic debt is recorded'
         ),
         'segments', jsonb_build_object(
             'base_segment', jsonb_build_object(
@@ -5494,10 +5816,12 @@ BEGIN
                 'generation_id', index_status->>'generation_id'
             ),
             'delta_segment', jsonb_build_object(
+                'semantic_delta_overlay_api_available', true,
                 'semantic_delta_overlay_attached', false,
                 'lexical_delta_overlay_source', 'existing ii42 delta path'
             ),
             'tombstone_segment', jsonb_build_object(
+                'semantic_tombstone_overlay_api_available', true,
                 'semantic_tombstones_attached', false,
                 'delete_debt_source', 'existing ii42 pending delete counters'
             )
@@ -5506,7 +5830,7 @@ BEGIN
             'uses_existing_ii42_workers', true,
             'separate_sae_scheduler', false,
             'worker_ready_for_semantic_debt', false,
-            'next_implementation_step', 'A200b_delta_overlay_prototype',
+            'next_implementation_step', 'A200c_index_am_semantic_debt',
             'foreground_encode_required',
                 consistency_policy = 'realtime',
             'foreground_encode_recommended', false
@@ -5535,9 +5859,10 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_maintenance_status(regclass) IS
 $ii42_comment$
-Return A200a mutable BM25+SAE maintenance status for an ii42 index. The current
-implementation combines existing lexical debt, model deployment readiness, and a
-semantic-debt placeholder without changing write or query paths.
+Return A200b mutable BM25+SAE maintenance status for an ii42 index. The current
+implementation combines existing lexical debt, model deployment readiness, SQL
+overlay prototype availability, and a semantic-debt placeholder before native
+index-AM semantic debt is attached.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_deployment_status(
@@ -5850,6 +6175,356 @@ COMMENT ON FUNCTION ii42_model_query_atoms(
 ) IS
 'A160 read-only atom-query helper. It resolves generation metadata from an ii42 index and queries a precomputed evidence-atom generation.';
 
+CREATE FUNCTION ii42_model_mutable_query_atoms(
+    index_name regclass,
+    overlay_table regclass,
+    input_query_atoms int4[],
+    input_query_weights real[],
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    doc_key text,
+    score float8,
+    source_kind text,
+    from_base boolean,
+    from_delta boolean,
+    base_score float8,
+    delta_score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    candidate_postings int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    config jsonb;
+    generation_table regclass;
+    generation_id text;
+    query_limit int4;
+    delta_rows int8;
+    delta_generation bytea;
+BEGIN
+    IF k IS NULL OR k <= 0 THEN
+        RAISE EXCEPTION 'ii42 mutable model query k must be positive';
+    END IF;
+    IF input_query_atoms IS NULL OR input_query_weights IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 mutable model query atoms and weights must not be null';
+    END IF;
+    IF cardinality(input_query_atoms) = 0 THEN
+        RAISE EXCEPTION
+            'ii42 mutable model query must contain at least one atom';
+    END IF;
+    IF cardinality(input_query_atoms) <> cardinality(input_query_weights) THEN
+        RAISE EXCEPTION
+            'ii42 mutable model query atom/weight length mismatch: % atoms, % weights',
+            cardinality(input_query_atoms),
+            cardinality(input_query_weights);
+    END IF;
+
+    config := ii42_model_generation_options(index_name);
+    generation_table := (config->>'generation_table')::regclass;
+    generation_id := config->>'generation_id';
+    query_limit := GREATEST(k * 4, k + 16);
+
+    DROP TABLE IF EXISTS pg_temp.ii42_mutable_delta_docs;
+    CREATE TEMP TABLE ii42_mutable_delta_docs (
+        doc_key text PRIMARY KEY,
+        heap_tid tid,
+        delta_doc_ord int4 NOT NULL,
+        atom_ids int4[] NOT NULL,
+        atom_weights real[] NOT NULL,
+        atom_sources int2[] NOT NULL
+    ) ON COMMIT DROP;
+
+    DROP TABLE IF EXISTS pg_temp.ii42_mutable_tombstones;
+    CREATE TEMP TABLE ii42_mutable_tombstones (
+        doc_key text,
+        heap_tid tid,
+        base_doc_ord int4
+    ) ON COMMIT DROP;
+
+    EXECUTE format(
+        'INSERT INTO pg_temp.ii42_mutable_tombstones ('
+        || 'doc_key, heap_tid, base_doc_ord'
+        || ') SELECT doc_key, heap_tid, base_doc_ord '
+        || 'FROM %s '
+        || 'WHERE index_oid = $1 '
+        || 'AND generation_id = $2 '
+        || 'AND operation = ''tombstone''',
+        overlay_table
+    )
+    USING index_name::oid, generation_id;
+
+    EXECUTE format(
+        'INSERT INTO pg_temp.ii42_mutable_delta_docs ('
+        || 'doc_key, heap_tid, delta_doc_ord, atom_ids, atom_weights, atom_sources'
+        || ') '
+        || 'SELECT doc_key, heap_tid, '
+        || '(row_number() OVER (ORDER BY doc_key) - 1)::int4, '
+        || 'atom_ids, atom_weights, '
+        || 'COALESCE('
+        || 'atom_sources, '
+        || 'array_fill(0::int2, ARRAY[cardinality(atom_ids)])'
+        || ') '
+        || 'FROM %s AS delta '
+        || 'WHERE index_oid = $1 '
+        || 'AND generation_id = $2 '
+        || 'AND operation = ''delta'' '
+        || 'AND atom_ids IS NOT NULL '
+        || 'AND atom_weights IS NOT NULL '
+        || 'AND NOT EXISTS ('
+        || 'SELECT 1 FROM pg_temp.ii42_mutable_tombstones AS tomb '
+        || 'WHERE tomb.doc_key = delta.doc_key)',
+        overlay_table
+    )
+    USING index_name::oid, generation_id;
+    GET DIAGNOSTICS delta_rows = ROW_COUNT;
+
+    IF delta_rows > 0 THEN
+        delta_generation := ii42_evidence_atom_build_generation_from_table(
+            'pg_temp.ii42_mutable_delta_docs'::regclass,
+            'doc_key'::name,
+            'atom_ids'::name,
+            'atom_weights'::name,
+            query_limit,
+            'atom_sources'::name
+        );
+
+        RETURN QUERY
+        WITH base_rows AS MATERIALIZED (
+            SELECT
+                b.ctid,
+                b.doc_ord,
+                format('base_doc_ord:%s', b.doc_ord) AS doc_key,
+                b.score,
+                b.selected_terms,
+                b.candidate_docs,
+                b.scored_docs,
+                b.candidate_postings,
+                b.rerank_doc_terms,
+                b.memory_bytes
+            FROM ii42_evidence_atom_query_by_id(
+                generation_table,
+                generation_id,
+                input_query_atoms,
+                input_query_weights,
+                query_limit,
+                doc_tids
+            ) AS b
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM pg_temp.ii42_mutable_tombstones AS tomb
+                WHERE tomb.doc_key = format('base_doc_ord:%s', b.doc_ord)
+                   OR tomb.base_doc_ord = b.doc_ord
+                   OR (
+                        b.ctid IS NOT NULL
+                        AND tomb.heap_tid IS NOT NULL
+                        AND tomb.heap_tid = b.ctid
+                   )
+            )
+        ),
+        delta_rows AS MATERIALIZED (
+            SELECT
+                m.heap_tid AS ctid,
+                d.doc_ord,
+                m.doc_key,
+                d.score,
+                d.selected_terms,
+                d.candidate_docs,
+                d.scored_docs,
+                d.candidate_postings,
+                d.rerank_doc_terms,
+                d.memory_bytes
+            FROM ii42_evidence_atom_query(
+                delta_generation,
+                input_query_atoms,
+                input_query_weights,
+                query_limit
+            ) AS d
+            JOIN pg_temp.ii42_mutable_delta_docs AS m
+                ON m.delta_doc_ord = d.doc_ord
+        ),
+        unioned AS (
+            SELECT
+                base_rows.ctid,
+                base_rows.doc_ord,
+                base_rows.doc_key,
+                base_rows.score AS base_score,
+                NULL::float8 AS delta_score,
+                true AS from_base,
+                false AS from_delta,
+                base_rows.selected_terms,
+                base_rows.candidate_docs,
+                base_rows.scored_docs,
+                base_rows.candidate_postings,
+                base_rows.rerank_doc_terms,
+                base_rows.memory_bytes
+            FROM base_rows
+            UNION ALL
+            SELECT
+                delta_rows.ctid,
+                delta_rows.doc_ord,
+                delta_rows.doc_key,
+                NULL::float8 AS base_score,
+                delta_rows.score AS delta_score,
+                false AS from_base,
+                true AS from_delta,
+                delta_rows.selected_terms,
+                delta_rows.candidate_docs,
+                delta_rows.scored_docs,
+                delta_rows.candidate_postings,
+                delta_rows.rerank_doc_terms,
+                delta_rows.memory_bytes
+            FROM delta_rows
+        ),
+        merged AS (
+            SELECT
+                max(unioned.ctid::text)
+                    FILTER (WHERE unioned.ctid IS NOT NULL)::tid AS ctid,
+                min(unioned.doc_ord) AS doc_ord,
+                unioned.doc_key,
+                GREATEST(
+                    COALESCE(max(unioned.base_score), 0.0::float8),
+                    COALESCE(max(unioned.delta_score), 0.0::float8)
+                ) AS score,
+                bool_or(unioned.from_base) AS from_base,
+                bool_or(unioned.from_delta) AS from_delta,
+                max(unioned.base_score) AS base_score,
+                max(unioned.delta_score) AS delta_score,
+                max(unioned.selected_terms) AS selected_terms,
+                max(unioned.candidate_docs) AS candidate_docs,
+                max(unioned.scored_docs) AS scored_docs,
+                max(unioned.candidate_postings) AS candidate_postings,
+                max(unioned.rerank_doc_terms) AS rerank_doc_terms,
+                max(unioned.memory_bytes) AS memory_bytes
+            FROM unioned
+            GROUP BY unioned.doc_key
+        ),
+        ranked AS (
+            SELECT
+                row_number() OVER (
+                    ORDER BY merged.score DESC, merged.doc_key
+                )::int4 AS rank,
+                merged.*
+            FROM merged
+            WHERE merged.score > 0.0
+            ORDER BY merged.score DESC, merged.doc_key
+            LIMIT k
+        )
+        SELECT
+            ranked.rank,
+            ranked.ctid,
+            ranked.doc_ord,
+            ranked.doc_key,
+            ranked.score,
+            CASE
+                WHEN ranked.from_base AND ranked.from_delta THEN 'base_delta'
+                WHEN ranked.from_delta THEN 'delta'
+                ELSE 'base'
+            END AS source_kind,
+            ranked.from_base,
+            ranked.from_delta,
+            ranked.base_score,
+            ranked.delta_score,
+            ranked.selected_terms,
+            ranked.candidate_docs,
+            ranked.scored_docs,
+            ranked.candidate_postings,
+            ranked.rerank_doc_terms,
+            ranked.memory_bytes
+        FROM ranked
+        ORDER BY ranked.rank;
+    ELSE
+        RETURN QUERY
+        WITH base_rows AS MATERIALIZED (
+            SELECT
+                b.ctid,
+                b.doc_ord,
+                format('base_doc_ord:%s', b.doc_ord) AS doc_key,
+                b.score,
+                b.selected_terms,
+                b.candidate_docs,
+                b.scored_docs,
+                b.candidate_postings,
+                b.rerank_doc_terms,
+                b.memory_bytes
+            FROM ii42_evidence_atom_query_by_id(
+                generation_table,
+                generation_id,
+                input_query_atoms,
+                input_query_weights,
+                query_limit,
+                doc_tids
+            ) AS b
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM pg_temp.ii42_mutable_tombstones AS tomb
+                WHERE tomb.doc_key = format('base_doc_ord:%s', b.doc_ord)
+                   OR tomb.base_doc_ord = b.doc_ord
+                   OR (
+                        b.ctid IS NOT NULL
+                        AND tomb.heap_tid IS NOT NULL
+                        AND tomb.heap_tid = b.ctid
+                   )
+            )
+        ),
+        ranked AS (
+            SELECT
+                row_number() OVER (
+                    ORDER BY base_rows.score DESC, base_rows.doc_key
+                )::int4 AS rank,
+                base_rows.*
+            FROM base_rows
+            WHERE base_rows.score > 0.0
+            ORDER BY base_rows.score DESC, base_rows.doc_key
+            LIMIT k
+        )
+        SELECT
+            ranked.rank,
+            ranked.ctid,
+            ranked.doc_ord,
+            ranked.doc_key,
+            ranked.score,
+            'base'::text AS source_kind,
+            true AS from_base,
+            false AS from_delta,
+            ranked.score AS base_score,
+            NULL::float8 AS delta_score,
+            ranked.selected_terms,
+            ranked.candidate_docs,
+            ranked.scored_docs,
+            ranked.candidate_postings,
+            ranked.rerank_doc_terms,
+            ranked.memory_bytes
+        FROM ranked
+        ORDER BY ranked.rank;
+    END IF;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_query_atoms(
+    regclass,
+    regclass,
+    int4[],
+    real[],
+    int4,
+    tid[]
+) IS
+$ii42_comment$
+A200b experimental base+delta+tombstone atom query. It reads the immutable
+model-backed base generation and a SQL overlay through one ranking surface.
+This validates mutable semantics before native index-AM semantic debt lands.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_encode_text(
     index_name regclass,
     input_text text
@@ -5947,6 +6622,84 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_encode_text(regclass, text) IS
 'Encode text into model atom ids and weights through the configured ii42 model runtime.';
+
+CREATE FUNCTION ii42_model_mutable_query_text(
+    index_name regclass,
+    overlay_table regclass,
+    query_text text,
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    doc_key text,
+    score float8,
+    source_kind text,
+    from_base boolean,
+    from_delta boolean,
+    base_score float8,
+    delta_score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    candidate_postings int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    encoded jsonb;
+    query_atoms int4[];
+    query_weights real[];
+BEGIN
+    IF k IS NULL OR k <= 0 THEN
+        RAISE EXCEPTION 'ii42 mutable model query k must be positive';
+    END IF;
+    IF NULLIF(query_text, '') IS NULL THEN
+        RAISE EXCEPTION 'ii42 mutable model query text must not be empty';
+    END IF;
+
+    encoded := ii42_model_encode_text(index_name, query_text);
+
+    SELECT array_agg(value::int4 ORDER BY ordinality)
+    INTO query_atoms
+    FROM jsonb_array_elements_text(encoded->'atoms')
+        WITH ORDINALITY AS atom(value, ordinality);
+
+    SELECT array_agg(value::real ORDER BY ordinality)
+    INTO query_weights
+    FROM jsonb_array_elements_text(encoded->'weights')
+        WITH ORDINALITY AS weight(value, ordinality);
+
+    RETURN QUERY
+    SELECT *
+    FROM ii42_model_mutable_query_atoms(
+        index_name,
+        overlay_table,
+        query_atoms,
+        query_weights,
+        k,
+        doc_tids
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_query_text(
+    regclass,
+    regclass,
+    text,
+    int4,
+    tid[]
+) IS
+$ii42_comment$
+A200b experimental string-to-atoms mutable query. It uses the configured model
+runtime and then queries immutable base generation plus SQL delta/tombstone
+overlay through the same A200b ranking surface.
+$ii42_comment$;
 
 CREATE FUNCTION ii42_model_query_text(
     index_name regclass,

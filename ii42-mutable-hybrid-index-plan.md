@@ -47,19 +47,27 @@ features, not a separate scheduling system.
 
 ## Current Implementation Status
 
-Current milestone: `A200a`
+Current milestone: `A200b`
 
 Implemented on 2026-06-08:
 
 - `ii42_model_mutable_maintenance_contract()`;
 - `ii42_model_mutable_maintenance_status(index_name regclass)`;
-- A150 smoke coverage for the new A200a contract/status shape.
+- `ii42_model_mutable_overlay_create_table(schema_name, table_name)`;
+- `ii42_model_mutable_delta_upsert(...)`;
+- `ii42_model_mutable_tombstone(...)`;
+- `ii42_model_mutable_overlay_status(overlay_table, index_name)`;
+- `ii42_model_mutable_query_atoms(...)`;
+- `ii42_model_mutable_query_text(...)`;
+- A150 smoke coverage for contract/status, base-only query, delta-only query,
+  base+delta merge, tombstone skip, and text-query overlay parity.
 
-A200a deliberately does not change foreground DML, query traversal, or physical
-index pages. It makes the mutable maintenance semantics SQL-visible before
-A200b/A200c attach physical semantic delta counters and query overlays.
+A200b deliberately does not change foreground DML or physical index pages. It
+uses a relation-owned SQL overlay to validate mutable query semantics before
+A200c/A200d attach semantic debt counters and worker processing to the native
+index AM.
 
-Verified A200a properties:
+Verified A200b properties:
 
 - no independent SAE scheduler is introduced;
 - `eventual` is recommended for large model-backed indexes but is not a hidden
@@ -67,9 +75,12 @@ Verified A200a properties:
 - lexical and semantic postings share one whole-index consistency policy;
 - existing `ii42_index_details(...)` remains the lexical debt source;
 - semantic debt is exposed as an explicit placeholder with
-  `physical_counters_attached = false`.
+  `physical_counters_attached = false`;
+- base generation and semantic delta overlay can be queried through one
+  model-backed ranking surface;
+- tombstones suppress base candidates before final top-k ranking.
 
-Next implementation target: `A200b` base + delta overlay prototype.
+Next implementation target: `A200c` index-AM semantic debt integration.
 
 ## Consistency Semantics
 
@@ -505,12 +516,25 @@ Still deferred to A200c/A200d:
 
 ### A200b: Prototype Delta Overlay
 
-Status: next.
+Status: implemented.
 
 - use the existing read-only generation as base;
 - add a small semantic delta overlay table/payload;
 - query base + delta through one model-backed query function;
 - validate scoring and tombstone semantics.
+
+Implemented SQL surface:
+
+- `ii42_model_mutable_overlay_create_table(...)`;
+- `ii42_model_mutable_delta_upsert(...)`;
+- `ii42_model_mutable_tombstone(...)`;
+- `ii42_model_mutable_overlay_status(...)`;
+- `ii42_model_mutable_query_atoms(...)`;
+- `ii42_model_mutable_query_text(...)`.
+
+A200b is intentionally an overlay prototype. It is safe for correctness
+validation and operator diagnostics, but it does not yet make foreground DML
+write semantic debt into native ii42 index metadata.
 
 ### A200c: Index AM Debt Integration
 
