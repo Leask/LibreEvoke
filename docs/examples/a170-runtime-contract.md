@@ -146,7 +146,8 @@ Current implementation status:
   probe string, structured library/version/error fields, and an explicit
   `runtime_execution_linked` flag. It also reports whether the extension was
   compiled with `II42_ENABLE_ONNXRUNTIME=1`.
-- `ii42_model_query_text(...)` is present as the string-first entrypoint.
+- `ii42_model_search(...)` is present as the product string-first entrypoint,
+  while `ii42_model_query_text(...)` remains the lower-level runtime boundary.
   Current builds support deterministic `runtime = "mock"` fixtures for parity
   tests and return a clear runtime-enabled-build error for ONNX execution.
 - Runtime-enabled A172 builds read ONNX input/output tensor names from

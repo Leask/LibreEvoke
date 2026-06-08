@@ -7,7 +7,7 @@ The product target is string-first:
 
 ```sql
 SELECT *
-FROM ii42_model_query_text(
+FROM ii42_model_search(
     'docs_body_ii42_idx'::regclass,
     'neural retrieval for RAG memory',
     20
@@ -23,7 +23,39 @@ Current execution status:
 - no query-time pgvector, VectorChord, or dense retrieval is used by the
   model-backed API.
 
-## Text Query
+## Product Text Query
+
+Use `ii42_model_search(...)` for the product-facing string-first path:
+
+```sql
+SELECT *
+FROM ii42_model_search(
+    index_name => 'docs_body_ii42_idx'::regclass,
+    query_text => 'CUDA graph neural network optimization',
+    k => 20
+);
+```
+
+Optional candidate restriction:
+
+```sql
+SELECT *
+FROM ii42_model_search(
+    'docs_body_ii42_idx'::regclass,
+    'CUDA graph neural network optimization',
+    20,
+    ARRAY['(0,1)'::tid, '(0,2)'::tid]
+);
+```
+
+`ii42_model_search(...)` intentionally does not replace the existing
+BM25-only `ii42_search(...)` wrapper yet. That keeps current lexical users
+stable while model-backed indexes converge.
+
+## Low-Level Text Query
+
+`ii42_model_query_text(...)` is the lower-level text-to-atoms query boundary
+used by product search, tests, and runtime diagnostics:
 
 ```sql
 SELECT *
@@ -34,7 +66,7 @@ FROM ii42_model_query_text(
 );
 ```
 
-Optional candidate restriction:
+It accepts the same optional candidate restriction:
 
 ```sql
 SELECT *
@@ -46,7 +78,7 @@ FROM ii42_model_query_text(
 );
 ```
 
-`ii42_model_query_text(...)` currently returns the same shape as
+Both text entrypoints currently return the same shape as
 `ii42_model_query_atoms(...)`:
 
 - `rank`;
@@ -65,9 +97,10 @@ SELECT ii42_model_encode_text(
 );
 ```
 
-`ii42_model_query_text(...)` and runtime-backed generation workers share this
-boundary. That keeps the SQL API model-agnostic: changing the promoted model
-should update the checkout manifest/artifacts, not the query API shape.
+`ii42_model_search(...)`, `ii42_model_query_text(...)`, and runtime-backed
+generation workers share this boundary. That keeps the SQL API model-agnostic:
+changing the promoted model should update the checkout manifest/artifacts, not
+the query API shape.
 
 ## Atom Query
 

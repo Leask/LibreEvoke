@@ -82,8 +82,12 @@ Implemented and verified:
 - A190 generation build job table and status/update helpers for resumable
   builder control-plane tracking;
 - `ii42_model_encode_text(...)` as the shared text-to-atoms runtime boundary;
+- `ii42_model_search(...)` as the product-facing string-first model-backed
+  search wrapper, while preserving the existing BM25-only `ii42_search(...)`;
 - row-by-row `ii42_model_generation_build_from_text_table(...)` worker for
   model-runtime-backed generation builds;
+- A190 job-visible text-table generation runner that records lifecycle state
+  and publishes a runtime-built generation;
 - bounded `ii42.onnxruntime_session_cache_size` policy with backend-local LRU
   retention for ONNX Runtime sessions;
 - manifest-driven ONNX Runtime input/output tensor names through
@@ -99,9 +103,10 @@ Not implemented yet:
 - production tokenizer/normalizer semantics beyond the limited
   `ii42_token_hash_v1` engineering contract;
 - ONNX cache memory accounting and final sizing for promoted model artifacts;
-- batched/resumable generation worker for large corpora;
+- batched/chunked/resumable generation worker for large corpora;
 - mutable model-backed maintenance;
-- public string-first query API freeze;
+- public string-first query API freeze beyond the current
+  `ii42_model_search(...)` wrapper;
 - official model promotion and product benchmark gate.
 
 ## Non-Goals Before Product Freeze
@@ -160,8 +165,8 @@ The exact names can still change. The important shape is:
 | A150 model registry | Usable | Keep compatibility aliases but document generic product names as canonical |
 | Model checkout contract | Partial | Required manifest fields, A170 runtime ABI and runtime IO whitelist, runtime provider/address/parameter import plan, artifact path/checksum validation, and model/generation compatibility checks exist |
 | Built-in encoder runtime | Partial | ONNX Runtime is the selected first runtime; runtime-enabled builds execute the A172 fixture with manifest-declared IO and limited artifact-driven tokenization, while promoted-model semantics remain pending |
-| Document generation build | Partial | Low-level EATMH builder and precomputed-atom table builder exist; streaming encoder-backed document builder is still pending |
-| Query-time text-to-atoms | Partial | `ii42_model_query_text(...)` exists with deterministic mock fixtures and optional A172 tiny ONNX execution through a model-agnostic tokenizer/output contract; promoted-model execution is still pending |
+| Document generation build | Partial | Low-level EATMH builder, precomputed-atom table builder, row-by-row runtime text builder, and job-visible text runner exist; batched/chunked/resumable production builder is still pending |
+| Query-time text-to-atoms | Partial | `ii42_model_search(...)` is the current product-facing wrapper over `ii42_model_query_text(...)`; deterministic mock fixtures and optional A172 tiny ONNX execution work through a model-agnostic tokenizer/output contract, while promoted-model execution is still pending |
 | Unified BM25+SAE scoring | Partial | `bm25sae_v1` contract and scoring artifact checks exist; learned weights/normalization still come from promoted model artifact |
 | Read-only generation storage | Usable | Product helpers publish/delete model-backed generations from `bytea`, server-local files, and precomputed atom tables |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
@@ -213,6 +218,12 @@ Current state:
 - `ii42_model_generation_build_from_text_table(...)` provides the first
   encoder-backed generation worker skeleton: it encodes rows through the
   configured runtime, builds a document atom table, and publishes a generation.
+- `ii42_model_generation_build_job_run_text_table(...)` records and runs a
+  job-visible text-table build using the same runtime boundary. It is useful for
+  lifecycle/status integration but is not chunk-resumable yet.
+- `ii42_model_search(...)` provides the current product-facing string-first
+  model-backed query wrapper without changing the existing BM25-only
+  `ii42_search(...)` behavior.
 - `ii42_model_index_status(...)` provides non-throwing deployment diagnostics
   for index metadata, generation row state, compatibility errors, and cache
   state.
@@ -324,7 +335,8 @@ Initial recommendation:
 Tasks:
 
 - Define encoder input normalization, tokenizer files, and max length.
-- Keep `ii42_model_query_text(...)` as the stable public SQL entrypoint.
+- Keep `ii42_model_search(...)` as the stable public SQL entrypoint, with
+  `ii42_model_query_text(...)` retained as the lower-level runtime boundary.
 - Load model once per backend or shared worker with a bounded cache.
 - Convert output to top-k query atoms and weights.
 - Add runtime diagnostics:
@@ -519,9 +531,11 @@ Current completed slice:
    prebuilt generations.
 5. `ii42_model_runtime_options(...)` and
    `ii42_model_runtime_status(...)` expose the runtime contract.
-6. `ii42_model_query_text(...)` is present as the A170 string-first entrypoint.
-   Current builds support deterministic mock fixtures and fail ONNX execution
-   with a clear runtime-enabled-build error.
+6. `ii42_model_search(...)` is present as the current product-facing
+   string-first model-backed entrypoint. It wraps `ii42_model_query_text(...)`,
+   which remains the lower-level text-to-atoms query boundary. Current builds
+   support deterministic mock fixtures and fail ONNX execution with a clear
+   runtime-enabled-build error when ONNX support is not compiled in.
 7. Smoke tests cover registry setup, invalid manifest rejection, reloption
    round-trip, missing generation rejection, direct bytea query, resident by-id
    query, product atom wrapper, mock text wrapper, and file publish.
@@ -558,11 +572,15 @@ Current completed slice:
    `ii42_model_generation_build_job_update(...)`, and
    `ii42_model_generation_build_job_status(...)` provide the A190a
    operator-visible job/status surface for streaming/resumable builders.
-20. Runtime-enabled builds expose `ii42_onnxruntime_cache_state()` and
+20. `ii42_model_generation_build_job_run_text_table(...)` provides the A190b
+   job-visible text-table build runner. It records `planned`, `running`, and
+   `published` states around a runtime-backed build and keeps the later
+   chunk/resume worker API shape explicit.
+21. Runtime-enabled builds expose `ii42_onnxruntime_cache_state()` and
    `ii42_onnxruntime_cache_clear()`. The A172 smoke verifies first-query
    miss/load, second-query hit behavior, and multi-model LRU eviction for tiny
    ONNX fixtures.
-21. `ii42.onnxruntime_session_cache_size` supports the initial production cache
+22. `ii42.onnxruntime_session_cache_size` supports the initial production cache
    policy: `0` disables retained sessions for cold-load/debug tests, while
    positive values retain a bounded backend-local LRU of loaded ONNX sessions.
 
@@ -584,8 +602,9 @@ Next engineering work:
    - memory accounting;
    - eviction behavior;
    - load failure counters.
-5. Upgrade the current row-by-row text-table generation worker into a streaming
-   builder that can encode indexed rows at production scale:
+5. Upgrade the current row-by-row text-table generation worker and A190b
+   job-visible runner into a streaming builder that can encode indexed rows at
+   production scale:
    - deterministic row ordering;
    - resumable/chunked build using the A190a job table;
    - publish transaction with previous generation preserved on failure;
@@ -609,9 +628,9 @@ Near-term recommended order:
 1. `A172b` ONNX production runtime: replace the tiny constant-output fixture
    with real tokenizer/model output decoding and keep the same SQL scorer
    handoff.
-2. `A190b` generation build worker: use the A190a job table to drive a
-   streaming precomputed-atom builder first, then add encoder-backed rows when
-   the model artifact is nominated.
+2. `A190c` generation build worker: upgrade the A190b job-visible text runner
+   into a chunked/resumable builder with deterministic checkpoints and progress
+   accounting.
 3. `A180b` scoring manifest: add learned normalization/scale fields once a
    model is nominated, then keep it model-swappable.
 

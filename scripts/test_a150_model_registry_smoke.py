@@ -605,6 +605,12 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'ii42_model_query_text is missing';
         END IF;
 
+        IF to_regprocedure(
+            'ii42_model_search(regclass,text,integer,tid[])'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_search is missing';
+        END IF;
+
         IF to_regprocedure('ii42_model_encode_text(regclass,text)') IS NULL
         THEN
             RAISE EXCEPTION 'ii42_model_encode_text is missing';
@@ -723,6 +729,14 @@ def smoke_sql(model_path: Path) -> str:
         ) IS NULL THEN
             RAISE EXCEPTION
                 'ii42_model_generation_build_job_status is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_generation_build_job_run_text_table'
+            || '(regclass,regclass,regclass,name,name,integer,jsonb)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_generation_build_job_run_text_table is missing';
         END IF;
 
         SELECT ii42_runtime_contract()
@@ -918,10 +932,80 @@ def a190_text_generation_worker_sql() -> str:
                 expected, actual;
         END IF;
 
+        SELECT array_agg(doc_ord ORDER BY rank)
+        INTO actual
+        FROM ii42_model_search(
+            'docs_a150_idx'::regclass,
+            'semantic sparse atoms',
+            2
+        );
+
+        IF actual IS DISTINCT FROM expected THEN
+            RAISE EXCEPTION 'A190 model search mismatch: expected % actual %',
+                expected, actual;
+        END IF;
+
         IF build_result#>>'{metadata,build_mode}' <> 'runtime_text_table'
             OR (build_result#>>'{metadata,rows_encoded}')::int <> 2 THEN
             RAISE EXCEPTION 'A190 text build metadata mismatch: %',
                 build_result;
+        END IF;
+
+        PERFORM ii42_model_generation_delete('docs_a150_idx'::regclass);
+    END;
+    $$;
+    '''
+
+
+def a190_text_generation_job_runner_sql() -> str:
+    return '''
+    DO $$
+    DECLARE
+        job_status jsonb;
+        actual int[];
+        expected int[] := ARRAY[0, 1]::int[];
+    BEGIN
+        SELECT ii42_model_generation_build_job_run_text_table(
+            'a150.generation_jobs'::regclass,
+            'docs_a150_idx'::regclass,
+            'docs'::regclass,
+            'id'::name,
+            'body'::name,
+            128,
+            '{"purpose": "a190-text-job-runner-smoke"}'::jsonb
+        )
+        INTO job_status;
+
+        IF job_status->>'state' <> 'published' THEN
+            RAISE EXCEPTION 'A190 text job runner should publish: %',
+                job_status;
+        END IF;
+
+        IF job_status#>>'{progress,phase}' <> 'published'
+            OR (job_status#>>'{progress,rows_done}')::int <> 2 THEN
+            RAISE EXCEPTION 'A190 text job runner progress mismatch: %',
+                job_status;
+        END IF;
+
+        IF (
+            job_status#>>'{metadata,build_result,rows_encoded}'
+        )::int <> 2 THEN
+            RAISE EXCEPTION 'A190 text job runner result mismatch: %',
+                job_status;
+        END IF;
+
+        SELECT array_agg(doc_ord ORDER BY rank)
+        INTO actual
+        FROM ii42_model_search(
+            'docs_a150_idx'::regclass,
+            'semantic sparse atoms',
+            2
+        );
+
+        IF actual IS DISTINCT FROM expected THEN
+            RAISE EXCEPTION
+                'A190 text job runner search mismatch: expected % actual %',
+                expected, actual;
         END IF;
 
         PERFORM ii42_model_generation_delete('docs_a150_idx'::regclass);
@@ -1330,6 +1414,7 @@ def main() -> None:
             run_psql(args, args.db, smoke_sql(model_path))
             run_psql(args, args.db, a190_generation_build_job_sql())
             run_psql(args, args.db, a190_text_generation_worker_sql())
+            run_psql(args, args.db, a190_text_generation_job_runner_sql())
             run_psql(
                 args,
                 args.db,

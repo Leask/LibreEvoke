@@ -266,16 +266,20 @@ The wrapper validates:
 
 ## 7. Query With Text
 
-The product entrypoint is already reserved:
+The product-facing string-first entrypoint is:
 
 ```sql
 SELECT *
-FROM ii42_model_query_text(
+FROM ii42_model_search(
     'docs_body_ii42_idx'::regclass,
     'neural retrieval for RAG memory',
     20
 );
 ```
+
+`ii42_model_query_text(...)` remains available as the lower-level runtime
+diagnostic wrapper used by tests and tooling, but new product examples should
+prefer `ii42_model_search(...)`.
 
 Current builds support deterministic `runtime = "mock"` fixtures for parity
 tests and validate `runtime = "onnxruntime"` A170 manifests. ONNX execution is

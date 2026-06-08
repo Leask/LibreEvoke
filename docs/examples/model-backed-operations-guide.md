@@ -168,9 +168,9 @@ SELECT ii42_model_generation_build_job_start(
 );
 ```
 
-The job helpers do not publish payloads by themselves. They provide a stable
-control surface for streaming/resumable builders to report state while keeping
-the previous generation active:
+The low-level job helpers do not publish payloads by themselves. They provide a
+stable control surface for streaming/resumable builders to report state while
+keeping the previous generation active:
 
 ```sql
 SELECT ii42_model_generation_build_job_update(
@@ -200,11 +200,29 @@ SELECT ii42_model_generation_build_from_text_table(
 );
 ```
 
+For an operator-visible runtime-backed build, use the A190 text-table job
+runner. It creates a job row, records `planned` and `running`, runs the same
+runtime-backed text-table builder, publishes the generation, and records the
+final `published` state:
+
+```sql
+SELECT ii42_model_generation_build_job_run_text_table(
+    'public.ii42_generation_jobs'::regclass,
+    'docs_body_ii42_idx'::regclass,
+    'public.docs'::regclass,
+    'id'::name,
+    'body'::name,
+    128,
+    '{"operator": "runtime-text-job-build"}'::jsonb
+);
+```
+
 This worker is deliberately model-agnostic: it calls the manifest-selected
 runtime through `ii42_model_encode_text(...)`. The current implementation is a
 row-by-row engineering path suitable for fixtures and controlled builds. The
-production builder still needs batching, resumability, and final tokenizer/model
-artifact semantics.
+A190 job runner exposes lifecycle state but is not chunk-resumable yet. The
+production builder still needs batching, resumability, and final
+tokenizer/model artifact semantics.
 
 Rollback pattern:
 

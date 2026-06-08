@@ -4682,6 +4682,161 @@ $$;
 COMMENT ON FUNCTION ii42_model_generation_build_job_status(regclass, text) IS
 'Return one A190 generation build job record, or all records when job_id is NULL.';
 
+CREATE FUNCTION ii42_model_generation_build_job_run_text_table(
+    job_table regclass,
+    index_name regclass,
+    source_table regclass,
+    doc_id_column name,
+    text_column name,
+    impact_head_size int4 DEFAULT 128,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    job_id text;
+    rows_total int8 := 0;
+    started_at timestamptz := clock_timestamp();
+    plan jsonb;
+    result jsonb;
+    job_status jsonb;
+BEGIN
+    IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
+        RAISE EXCEPTION 'ii42 impact_head_size must be positive';
+    END IF;
+
+    EXECUTE format(
+        'SELECT count(*) FROM %s WHERE %I IS NOT NULL',
+        source_table,
+        text_column
+    )
+    INTO rows_total;
+
+    options := ii42_index_model_options(index_name);
+    plan := jsonb_build_object(
+        'index_name', index_name::text,
+        'source_table', source_table::text,
+        'build_mode', 'runtime_text_table',
+        'doc_id_column', doc_id_column::text,
+        'text_column', text_column::text,
+        'impact_head_size', impact_head_size,
+        'rows_total', rows_total,
+        'runtime_status', ii42_model_runtime_status(index_name),
+        'scoring_status', ii42_model_scoring_status(index_name),
+        'started_at', started_at
+    );
+
+    job_id := format(
+        'ii42_text_%s_%s_%s',
+        index_name::oid,
+        txid_current(),
+        floor(extract(epoch FROM started_at) * 1000)::int8
+    );
+
+    EXECUTE format(
+        'INSERT INTO %s ('
+        'job_id, index_oid, index_name, generation_table, generation_id, '
+        'source_table, build_mode, state, plan, progress, metadata'
+        ') VALUES ('
+        '$1, $2, $3, $4, $5, $6, $7, ''planned'', $8, $9, $10'
+        ')',
+        job_table
+    )
+    USING
+        job_id,
+        index_name::oid,
+        index_name::text,
+        options->>'generation_table',
+        options->>'generation_id',
+        source_table::text,
+        'runtime_text_table',
+        plan,
+        jsonb_build_object(
+            'phase', 'planned',
+            'rows_done', 0,
+            'rows_total', rows_total
+        ),
+        COALESCE(metadata, '{}'::jsonb);
+
+    PERFORM ii42_model_generation_build_job_update(
+        job_table,
+        job_id,
+        'running',
+        jsonb_build_object(
+            'phase', 'encoding',
+            'rows_done', 0,
+            'rows_total', rows_total
+        ),
+        NULL,
+        '{}'::jsonb
+    );
+
+    BEGIN
+        result := ii42_model_generation_build_from_text_table(
+            index_name,
+            source_table,
+            doc_id_column,
+            text_column,
+            impact_head_size,
+            COALESCE(metadata, '{}'::jsonb)
+                || jsonb_build_object('job_id', job_id)
+        );
+
+        SELECT ii42_model_generation_build_job_update(
+            job_table,
+            job_id,
+            'published',
+            jsonb_build_object(
+                'phase', 'published',
+                'rows_done', (result->>'rows_encoded')::int8,
+                'rows_total', rows_total,
+                'duration_ms', result->'duration_ms'
+            ),
+            NULL,
+            jsonb_build_object('build_result', result)
+        )
+        INTO job_status;
+    EXCEPTION WHEN others THEN
+        SELECT ii42_model_generation_build_job_update(
+            job_table,
+            job_id,
+            'failed',
+            jsonb_build_object(
+                'phase', 'failed',
+                'rows_done', 0,
+                'rows_total', rows_total,
+                'duration_ms',
+                    extract(epoch FROM clock_timestamp() - started_at)
+                    * 1000.0
+            ),
+            SQLERRM,
+            '{}'::jsonb
+        )
+        INTO job_status;
+        RAISE;
+    END;
+
+    RETURN job_status;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_generation_build_job_run_text_table(
+    regclass,
+    regclass,
+    regclass,
+    name,
+    name,
+    int4,
+    jsonb
+) IS
+$ii42_comment$
+Run a job-visible runtime text-table generation build and publish its payload.
+This A190 helper records lifecycle state but is not chunk-resumable yet.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_deployment_status(
     index_name regclass
 )
@@ -5158,4 +5313,45 @@ COMMENT ON FUNCTION ii42_model_query_text(
     int4,
     tid[]
 ) IS
-'A170 string-first model-backed query entrypoint. Current builds validate runtime metadata and support deterministic mock fixtures; ONNX Runtime execution is wired through this contract when the runtime-enabled build is available.';
+$ii42_comment$
+A170 lower-level string-to-atoms query boundary. Current builds validate runtime
+metadata and support deterministic mock fixtures; ONNX Runtime execution is
+wired through this contract when the runtime-enabled build is available.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_search(
+    index_name regclass,
+    query_text text,
+    k int4 DEFAULT 20,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+LANGUAGE SQL VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT *
+    FROM ii42_model_query_text($1, $2, $3, $4)
+$$;
+
+COMMENT ON FUNCTION ii42_model_search(regclass, text, int4, tid[]) IS
+$ii42_comment$
+Product-facing string-first model-backed II-42 search entrypoint. It keeps the
+existing BM25-only ii42_search API unchanged while model-backed indexes
+converge.
+$ii42_comment$;
