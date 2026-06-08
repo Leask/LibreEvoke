@@ -559,6 +559,9 @@ def smoke_sql(model_path: Path) -> str:
         scoring_profile = 'bm25sae_v1',
         semantic_overlay_table = 'a150.mutable_overlay',
         semantic_debt_table = 'a150.semantic_debt',
+        semantic_maintenance_max_rows = 2,
+        auto_rebuild_semantic_pending_docs = 2,
+        auto_rebuild_semantic_delta_bytes = 128,
         consistency = 'eventual'
     );
 
@@ -607,6 +610,12 @@ def smoke_sql(model_path: Path) -> str:
 
         IF opts->>'semantic_debt_table' <> 'a150.semantic_debt' THEN
             RAISE EXCEPTION 'semantic debt table not round-tripped: %', opts;
+        END IF;
+
+        IF (opts->>'semantic_maintenance_max_rows')::int <> 2
+            OR (opts->>'auto_rebuild_semantic_pending_docs')::int <> 2
+            OR (opts->>'auto_rebuild_semantic_delta_bytes')::int <> 128 THEN
+            RAISE EXCEPTION 'semantic maintenance options mismatch: %', opts;
         END IF;
 
         IF (
@@ -711,6 +720,12 @@ def smoke_sql(model_path: Path) -> str:
             'ii42_model_semantic_debt_status(regclass,regclass)'
         ) IS NULL THEN
             RAISE EXCEPTION 'ii42_model_semantic_debt_status is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_semantic_maintenance_plan(regclass)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_semantic_maintenance_plan is missing';
         END IF;
 
         IF to_regprocedure(
@@ -936,7 +951,7 @@ def smoke_sql(model_path: Path) -> str:
         SELECT ii42_model_mutable_maintenance_contract()
         INTO mutable_contract;
 
-        IF mutable_contract->>'api_version' <> 'A200d' THEN
+        IF mutable_contract->>'api_version' <> 'A200e' THEN
             RAISE EXCEPTION 'A200 contract version mismatch: %',
                 mutable_contract;
         END IF;
@@ -960,9 +975,9 @@ def smoke_sql(model_path: Path) -> str:
         )
         INTO mutable_status;
 
-        IF mutable_status->>'api_version' <> 'A200d'
+        IF mutable_status->>'api_version' <> 'A200e'
             OR mutable_status->>'implementation_stage'
-                <> 'semantic_debt_worker_api' THEN
+                <> 'semantic_debt_hardening_api' THEN
             RAISE EXCEPTION 'A200 status shape mismatch: %',
                 mutable_status;
         END IF;
@@ -999,6 +1014,13 @@ def smoke_sql(model_path: Path) -> str:
             mutable_status#>>'{{maintenance,worker_ready_for_semantic_debt}}'
         )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'A200 semantic debt worker should be ready: %',
+                mutable_status;
+        END IF;
+
+        IF (
+            mutable_status#>>'{{maintenance,semantic_maintenance_plan,api_version}}'
+        ) <> 'A200e' THEN
+            RAISE EXCEPTION 'A200e semantic maintenance plan is missing: %',
                 mutable_status;
         END IF;
 
@@ -1890,7 +1912,7 @@ def a200c_semantic_debt_sql() -> str:
         )
         INTO maintenance_status;
 
-        IF maintenance_status->>'api_version' <> 'A200d'
+        IF maintenance_status->>'api_version' <> 'A200e'
             OR (
                 maintenance_status#>>'{semantic_debt,pending_total_tuples}'
             )::int <> 2
@@ -1980,13 +2002,13 @@ def a200d_semantic_debt_maintain_sql() -> str:
         )
         INTO maintain_status;
 
-        IF maintain_status->>'api_version' <> 'A200d'
+        IF maintain_status->>'api_version' <> 'A200e'
             OR maintain_status->>'operation' <> 'semantic_debt_maintain'
             OR (maintain_status->>'maintained')::boolean
                 IS DISTINCT FROM true
             OR (maintain_status->>'encoded_rows')::int <> 1
             OR (maintain_status->>'failed_rows')::int <> 0 THEN
-            RAISE EXCEPTION 'A200d direct maintain mismatch: %',
+            RAISE EXCEPTION 'A200e direct maintain mismatch: %',
                 maintain_status;
         END IF;
 
@@ -1997,7 +2019,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         INTO overlay_status;
 
         IF (overlay_status->>'delta_rows')::int < 3 THEN
-            RAISE EXCEPTION 'A200d direct maintain did not add delta: %',
+            RAISE EXCEPTION 'A200e direct maintain did not add delta: %',
                 overlay_status;
         END IF;
 
@@ -2019,7 +2041,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         INTO maintain_status;
 
         IF (maintain_status->>'tombstone_rows')::int <> 1 THEN
-            RAISE EXCEPTION 'A200d delete maintain mismatch: %',
+            RAISE EXCEPTION 'A200e delete maintain mismatch: %',
                 maintain_status;
         END IF;
 
@@ -2033,7 +2055,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
             OR (debt_status->>'failed_tuples')::int <> 1
             OR (debt_status->>'encoded_tuples')::int < 2
             OR (debt_status->>'cleared_tuples')::int < 1 THEN
-            RAISE EXCEPTION 'A200d resolved debt status mismatch: %',
+            RAISE EXCEPTION 'A200e resolved debt status mismatch: %',
                 debt_status;
         END IF;
 
@@ -2057,7 +2079,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         IF due_result IS NULL
             OR due_result NOT LIKE '%semantic_debt_maintain%'
             OR due_result NOT LIKE '%"encoded_rows": 1%' THEN
-            RAISE EXCEPTION 'A200d due maintain mismatch: %', due_result;
+            RAISE EXCEPTION 'A200e due maintain mismatch: %', due_result;
         END IF;
 
         SELECT ii42_model_semantic_debt_status(
@@ -2067,7 +2089,209 @@ def a200d_semantic_debt_maintain_sql() -> str:
         INTO debt_status;
 
         IF (debt_status->>'pending_total_tuples')::int <> 0 THEN
-            RAISE EXCEPTION 'A200d due debt did not converge: %', debt_status;
+            RAISE EXCEPTION 'A200e due debt did not converge: %', debt_status;
+        END IF;
+    END;
+    $$;
+    '''
+
+
+def a200e_semantic_hardening_sql() -> str:
+    return '''
+    ALTER INDEX docs_a170_idx SET (
+        semantic_overlay_table = 'a150.mutable_overlay',
+        semantic_debt_table = 'a150.semantic_debt',
+        semantic_maintenance_max_rows = 2,
+        auto_rebuild_semantic_pending_docs = 2,
+        auto_rebuild_semantic_delta_bytes = 128,
+        consistency = 'eventual'
+    );
+
+    DO $$
+    DECLARE
+        plan_status jsonb;
+        maintain_status jsonb;
+        debt_status jsonb;
+        overlay_status jsonb;
+        initial_delta_rows int;
+        failed_overlay_status jsonb;
+    BEGIN
+        SELECT ii42_model_mutable_overlay_status(
+            'a150.mutable_overlay'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO overlay_status;
+        initial_delta_rows := (overlay_status->>'delta_rows')::int;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass,
+            'a200e-doc-1',
+            'encode',
+            NULL::tid,
+            'semantic maintenance threshold document one',
+            NULL,
+            '{"source": "a200e-threshold"}'::jsonb
+        );
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass,
+            'a200e-doc-2',
+            'encode',
+            NULL::tid,
+            'semantic maintenance threshold document two',
+            NULL,
+            '{"source": "a200e-threshold"}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_maintenance_plan(
+            'docs_a150_idx'::regclass
+        )
+        INTO plan_status;
+
+        IF plan_status->>'api_version' <> 'A200e'
+            OR (plan_status->>'maintenance_due')::boolean
+                IS DISTINCT FROM true
+            OR (plan_status->>'urgent_due')::boolean
+                IS DISTINCT FROM true
+            OR (plan_status->>'worker_batch_rows')::int <> 2
+            OR (
+                plan_status#>>'{thresholds,semantic_maintenance_max_rows}'
+            )::int <> 2
+            OR (
+                plan_status#>>'{thresholds,auto_rebuild_semantic_pending_docs}'
+            )::int <> 2
+            OR (
+                plan_status#>>'{thresholds,auto_rebuild_semantic_delta_bytes}'
+            )::int <> 128
+            OR (
+                plan_status#>>'{hardening,wal_backed_debt_table}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                plan_status#>>'{hardening,wal_backed_overlay_table}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A200e semantic maintenance plan mismatch: %',
+                plan_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_maintain('docs_a150_idx'::regclass)
+        INTO maintain_status;
+
+        IF maintain_status->>'api_version' <> 'A200e'
+            OR (maintain_status->>'effective_max_rows')::int <> 2
+            OR (maintain_status->>'encoded_rows')::int <> 2
+            OR (maintain_status->>'failed_rows')::int <> 0 THEN
+            RAISE EXCEPTION 'A200e derived batch maintain mismatch: %',
+                maintain_status;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass,
+            'base_doc_ord:1',
+            'delete',
+            NULL::tid,
+            NULL,
+            1,
+            '{"source": "a200e-delete"}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_debt_maintain('docs_a150_idx'::regclass)
+        INTO maintain_status;
+
+        IF (maintain_status->>'tombstone_rows')::int <> 1 THEN
+            RAISE EXCEPTION 'A200e delete tombstone mismatch: %',
+                maintain_status;
+        END IF;
+
+        SELECT ii42_model_mutable_overlay_status(
+            'a150.mutable_overlay'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO overlay_status;
+
+        IF (overlay_status->>'delta_rows')::int < initial_delta_rows + 2
+            OR (overlay_status->>'tombstone_rows')::int < 2 THEN
+            RAISE EXCEPTION 'A200e overlay state mismatch before vacuum: %',
+                overlay_status;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_a170_idx'::regclass,
+            'a200e-runtime-fail',
+            'encode',
+            NULL::tid,
+            'runtime failure should not publish overlay delta',
+            NULL,
+            '{"source": "a200e-failure"}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_debt_maintain('docs_a170_idx'::regclass)
+        INTO maintain_status;
+
+        IF (maintain_status->>'failed_rows')::int <> 1
+            OR (maintain_status->>'encoded_rows')::int <> 0
+            OR maintain_status->>'reason' <> 'all_failed' THEN
+            RAISE EXCEPTION 'A200e failure-safe maintain mismatch: %',
+                maintain_status;
+        END IF;
+
+        SELECT ii42_model_mutable_overlay_status(
+            'a150.mutable_overlay'::regclass,
+            'docs_a170_idx'::regclass
+        )
+        INTO failed_overlay_status;
+
+        IF (failed_overlay_status->>'delta_rows')::int <> 0 THEN
+            RAISE EXCEPTION 'A200e failed encode polluted overlay: %',
+                failed_overlay_status;
+        END IF;
+    END;
+    $$;
+
+    VACUUM a150.mutable_overlay;
+    VACUUM a150.semantic_debt;
+
+    DO $$
+    DECLARE
+        plan_status jsonb;
+        overlay_status jsonb;
+        debt_status jsonb;
+    BEGIN
+        SELECT ii42_model_semantic_maintenance_plan(
+            'docs_a150_idx'::regclass
+        )
+        INTO plan_status;
+
+        IF (
+            plan_status#>>'{hardening,vacuum_safe_overlay_contract}'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A200e vacuum-safe plan mismatch: %',
+                plan_status;
+        END IF;
+
+        SELECT ii42_model_mutable_overlay_status(
+            'a150.mutable_overlay'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO overlay_status;
+
+        IF (overlay_status->>'tombstone_rows')::int < 2 THEN
+            RAISE EXCEPTION 'A200e tombstone lost after vacuum: %',
+                overlay_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_a170_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (debt_status->>'failed_tuples')::int <> 1
+            OR (debt_status->>'pending_total_tuples')::int <> 0 THEN
+            RAISE EXCEPTION 'A200e failed debt status changed after vacuum: %',
+                debt_status;
         END IF;
     END;
     $$;
@@ -2280,6 +2504,7 @@ def main() -> None:
             run_psql(args, args.db, a200b_mutable_overlay_sql())
             run_psql(args, args.db, a200c_semantic_debt_sql())
             run_psql(args, args.db, a200d_semantic_debt_maintain_sql())
+            run_psql(args, args.db, a200e_semantic_hardening_sql())
             run_psql_expect_error(
                 args,
                 args.db,

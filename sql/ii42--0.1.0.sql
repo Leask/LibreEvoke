@@ -616,7 +616,7 @@ BEGIN
         END IF;
 
         EXECUTE format(
-            'SELECT %I.ii42_model_semantic_debt_maintain($1, 32)',
+            'SELECT %I.ii42_model_semantic_debt_maintain($1)',
             extension_schema
         )
         INTO semantic_attempt
@@ -3731,7 +3731,16 @@ AS $$
                 AS semantic_overlay_table,
             (SELECT value FROM kv
              WHERE key = 'semantic_debt_table' LIMIT 1)
-                AS semantic_debt_table
+                AS semantic_debt_table,
+            (SELECT value::int4 FROM kv
+             WHERE key = 'semantic_maintenance_max_rows' LIMIT 1)
+                AS semantic_maintenance_max_rows,
+            (SELECT value::int4 FROM kv
+             WHERE key = 'auto_rebuild_semantic_pending_docs' LIMIT 1)
+                AS auto_rebuild_semantic_pending_docs,
+            (SELECT value::int4 FROM kv
+             WHERE key = 'auto_rebuild_semantic_delta_bytes' LIMIT 1)
+                AS auto_rebuild_semantic_delta_bytes
     )
     SELECT jsonb_build_object(
         'index_name', $1::text,
@@ -3746,6 +3755,12 @@ AS $$
             (SELECT semantic_overlay_table FROM resolved),
         'semantic_debt_table',
             (SELECT semantic_debt_table FROM resolved),
+        'semantic_maintenance_max_rows',
+            (SELECT semantic_maintenance_max_rows FROM resolved),
+        'auto_rebuild_semantic_pending_docs',
+            (SELECT auto_rebuild_semantic_pending_docs FROM resolved),
+        'auto_rebuild_semantic_delta_bytes',
+            (SELECT auto_rebuild_semantic_delta_bytes FROM resolved),
         'a150_model', (SELECT model FROM resolved),
         'a150_model_path', (SELECT model_path FROM resolved),
         'a150_generation_table', (SELECT generation_table FROM resolved),
@@ -3776,7 +3791,10 @@ AS $$
                     'atom_space',
                     'scoring_profile',
                     'semantic_overlay_table',
-                    'semantic_debt_table'
+                    'semantic_debt_table',
+                    'semantic_maintenance_max_rows',
+                    'auto_rebuild_semantic_pending_docs',
+                    'auto_rebuild_semantic_delta_bytes'
                 )
             )
     )
@@ -5314,8 +5332,8 @@ LANGUAGE SQL IMMUTABLE PARALLEL SAFE
 SET search_path FROM CURRENT
 AS $$
     SELECT jsonb_build_object(
-        'api_version', 'A200d',
-        'status', 'semantic_debt_worker_contract',
+        'api_version', 'A200e',
+        'status', 'semantic_debt_hardening_contract',
         'goal', 'mutable BM25+SAE index maintenance',
         'scheduler_model', jsonb_build_object(
             'uses_existing_ii42_maintenance_workers', true,
@@ -5360,6 +5378,24 @@ AS $$
             'semantic_debt', 'documents pending model encoding',
             'tombstones', 'deleted or replaced document identities'
         ),
+        'semantic_thresholds', jsonb_build_object(
+            'semantic_maintenance_max_rows', 32,
+            'auto_rebuild_semantic_pending_docs',
+                'derived from lexical auto_rebuild_threshold when unset',
+            'auto_rebuild_semantic_delta_bytes',
+                'derived from lexical auto_rebuild_delta_bytes when unset',
+            'maintenance_due_rule',
+                'pending semantic debt is always eligible for convergence',
+            'compaction_due_rule',
+                'semantic delta pressure uses configured or derived thresholds'
+        ),
+        'hardening', jsonb_build_object(
+            'wal_backed_overlay_and_debt_tables', true,
+            'failed_encode_keeps_previous_generation_queryable', true,
+            'delete_uses_tombstone_until_compaction', true,
+            'vacuum_safe_overlay_contract', true,
+            'large_corpus_threshold_plan_available', true
+        ),
         'a200_scope', jsonb_build_object(
             'adds_status_shape', true,
             'changes_write_path', false,
@@ -5367,20 +5403,22 @@ AS $$
             'adds_sql_semantic_delta_overlay', true,
             'adds_semantic_debt_ledger', true,
             'adds_worker_facing_semantic_debt_processing', true,
+            'adds_semantic_threshold_plan', true,
+            'adds_wal_vacuum_failure_safety_checks', true,
             'adds_physical_semantic_delta', false
         ),
         'next_steps', jsonb_build_array(
-            'A200e WAL, VACUUM, crash, and performance hardening'
+            'A200f native semantic page storage and compaction'
         )
     )
 $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_maintenance_contract() IS
 $ii42_comment$
-Return the A200d mutable BM25+SAE maintenance contract. A200d adds a
-relation-owned SQL delta/tombstone overlay, semantic debt ledger, and
-worker-facing debt processing while preserving the single ii42 maintenance
-lifecycle. Native physical storage hardening is deferred to A200e.
+Return the A200e mutable BM25+SAE maintenance contract. A200e hardens the
+worker-facing SQL overlay/debt path with threshold planning, WAL/VACUUM safety
+checks, and failure-safe semantic debt processing while preserving the single
+ii42 maintenance lifecycle. Native physical page storage remains A200f work.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_overlay_create_table(
@@ -5708,7 +5746,7 @@ BEGIN
         'semantic_delta_bytes', COALESCE(stats.semantic_delta_bytes, 0),
         'latest_update', stats.latest_update,
         'query_uses_base_plus_delta_overlay', true,
-        'next_implementation_step', 'A200d_worker_consumes_semantic_debt'
+        'next_implementation_step', 'A200f_native_semantic_page_storage'
     );
 END;
 $$;
@@ -5986,8 +6024,8 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_resolve(
 ) IS
 $ii42_comment$
 Resolve pending A200c semantic debt rows as encoded, cleared, or failed. This
-is the worker-facing state transition used before native worker consumption is
-wired in A200d.
+is the worker-facing state transition used by A200d/A200e semantic maintenance
+before native semantic page storage lands.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_status(
@@ -6059,7 +6097,7 @@ BEGIN
             OR COALESCE(stats.failed_rows, 0) > 0,
         'latest_update', stats.latest_update,
         'last_semantic_encode_error', stats.latest_error,
-        'next_implementation_step', 'A200d_worker_consumes_semantic_debt'
+        'next_implementation_step', 'A200f_native_semantic_page_storage'
     );
 END;
 $$;
@@ -6071,9 +6109,227 @@ ledger is index-owned by OID/generation and is designed to be consumed by the
 existing ii42 maintenance worker path in A200d.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_maintenance_plan(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    details_json jsonb;
+    debt_status jsonb;
+    overlay_status jsonb;
+    overlay_table regclass;
+    debt_table regclass;
+    detail_error text;
+    debt_error text;
+    overlay_error text;
+    overlay_wal_backed boolean := false;
+    debt_wal_backed boolean := false;
+    pending_total int8 := 0;
+    pending_bytes int8 := 0;
+    failed_rows int8 := 0;
+    delta_rows int8 := 0;
+    tombstone_rows int8 := 0;
+    delta_bytes int8 := 0;
+    lexical_doc_threshold int4;
+    lexical_delta_threshold int4;
+    semantic_doc_threshold int4;
+    semantic_delta_threshold int4;
+    worker_max_rows int4;
+    maintenance_due boolean;
+    urgent_due boolean;
+    compaction_due boolean;
+    reason text;
+BEGIN
+    options := ii42_index_model_options(index_name);
+
+    BEGIN
+        SELECT to_jsonb(details)
+        INTO details_json
+        FROM ii42_index_details(index_name) AS details;
+    EXCEPTION WHEN others THEN
+        detail_error := SQLERRM;
+    END;
+
+    lexical_doc_threshold := COALESCE(
+        NULLIF((details_json->>'auto_rebuild_threshold')::int4, 0),
+        1000
+    );
+    lexical_delta_threshold := COALESCE(
+        NULLIF((details_json->>'auto_rebuild_delta_bytes')::int4, 0),
+        16777216
+    );
+    semantic_doc_threshold := COALESCE(
+        NULLIF((options->>'auto_rebuild_semantic_pending_docs')::int4, 0),
+        lexical_doc_threshold,
+        1000
+    );
+    semantic_delta_threshold := COALESCE(
+        NULLIF((options->>'auto_rebuild_semantic_delta_bytes')::int4, 0),
+        lexical_delta_threshold,
+        16777216
+    );
+    worker_max_rows := COALESCE(
+        NULLIF((options->>'semantic_maintenance_max_rows')::int4, 0),
+        32
+    );
+
+    IF NULLIF(options->>'semantic_debt_table', '') IS NOT NULL THEN
+        debt_table := (options->>'semantic_debt_table')::regclass;
+        BEGIN
+            debt_status := ii42_model_semantic_debt_status(
+                debt_table,
+                index_name
+            );
+            pending_total := COALESCE(
+                (debt_status->>'pending_total_tuples')::int8,
+                0
+            );
+            pending_bytes := COALESCE(
+                (debt_status->>'pending_encode_bytes_estimate')::int8,
+                0
+            );
+            failed_rows := COALESCE(
+                (debt_status->>'failed_tuples')::int8,
+                0
+            );
+        EXCEPTION WHEN others THEN
+            debt_error := SQLERRM;
+        END;
+
+        SELECT c.relpersistence = 'p'
+        INTO debt_wal_backed
+        FROM pg_catalog.pg_class c
+        WHERE c.oid = debt_table;
+    END IF;
+
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
+        overlay_table := (options->>'semantic_overlay_table')::regclass;
+        BEGIN
+            overlay_status := ii42_model_mutable_overlay_status(
+                overlay_table,
+                index_name
+            );
+            delta_rows := COALESCE(
+                (overlay_status->>'delta_rows')::int8,
+                0
+            );
+            tombstone_rows := COALESCE(
+                (overlay_status->>'tombstone_rows')::int8,
+                0
+            );
+            delta_bytes := COALESCE(
+                (overlay_status->>'semantic_delta_bytes')::int8,
+                0
+            );
+        EXCEPTION WHEN others THEN
+            overlay_error := SQLERRM;
+        END;
+
+        SELECT c.relpersistence = 'p'
+        INTO overlay_wal_backed
+        FROM pg_catalog.pg_class c
+        WHERE c.oid = overlay_table;
+    END IF;
+
+    maintenance_due := pending_total > 0;
+    urgent_due :=
+        pending_total >= semantic_doc_threshold
+        OR pending_bytes >= semantic_delta_threshold
+        OR delta_bytes >= semantic_delta_threshold;
+    compaction_due :=
+        delta_rows > 0
+        AND (
+            delta_rows >= semantic_doc_threshold
+            OR delta_bytes >= semantic_delta_threshold
+        );
+
+    reason := CASE
+        WHEN overlay_table IS NULL OR debt_table IS NULL
+            THEN 'semantic_overlay_or_debt_unconfigured'
+        WHEN failed_rows > 0 AND pending_total = 0
+            THEN 'failed_semantic_debt'
+        WHEN compaction_due
+            THEN 'semantic_compaction_due'
+        WHEN pending_total > 0 AND urgent_due
+            THEN 'semantic_threshold_due'
+        WHEN pending_total > 0
+            THEN 'pending_semantic_debt'
+        ELSE 'no_pending'
+    END;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A200e',
+        'operation', 'semantic_maintenance_plan',
+        'index_name', index_name::text,
+        'maintenance_due', maintenance_due,
+        'urgent_due', urgent_due,
+        'compaction_due', compaction_due,
+        'reason', reason,
+        'worker_batch_rows',
+            GREATEST(1, LEAST(worker_max_rows, GREATEST(pending_total, 1))::int4),
+        'thresholds', jsonb_build_object(
+            'semantic_maintenance_max_rows', worker_max_rows,
+            'auto_rebuild_semantic_pending_docs', semantic_doc_threshold,
+            'auto_rebuild_semantic_delta_bytes', semantic_delta_threshold,
+            'derived_from_lexical_auto_rebuild_threshold',
+                NULLIF(options->>'auto_rebuild_semantic_pending_docs', '')
+                    IS NULL,
+            'derived_from_lexical_auto_rebuild_delta_bytes',
+                NULLIF(options->>'auto_rebuild_semantic_delta_bytes', '')
+                    IS NULL
+        ),
+        'semantic_debt', COALESCE(
+            debt_status,
+            jsonb_build_object(
+                'debt_ledger_attached', debt_table IS NOT NULL,
+                'pending_total_tuples', pending_total,
+                'failed_tuples', failed_rows
+            )
+        ),
+        'semantic_overlay', COALESCE(
+            overlay_status,
+            jsonb_build_object(
+                'semantic_delta_overlay_attached', overlay_table IS NOT NULL,
+                'delta_rows', delta_rows,
+                'tombstone_rows', tombstone_rows,
+                'semantic_delta_bytes', delta_bytes
+            )
+        ),
+        'hardening', jsonb_build_object(
+            'wal_backed_debt_table', debt_wal_backed,
+            'wal_backed_overlay_table', overlay_wal_backed,
+            'vacuum_safe_overlay_contract', true,
+            'failed_encode_keeps_previous_generation_queryable', true,
+            'delete_uses_tombstone_until_compaction', true,
+            'native_index_am_semantic_pages_attached', false
+        ),
+        'raw', jsonb_build_object(
+            'index_details', details_json,
+            'model_options', options
+        ),
+        'errors', jsonb_build_object(
+            'index_details_error', detail_error,
+            'semantic_debt_error', debt_error,
+            'semantic_overlay_error', overlay_error
+        )
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_maintenance_plan(regclass) IS
+$ii42_comment$
+Return the A200e semantic maintenance plan for a model-backed ii42 index. The
+plan derives worker batch size and semantic debt/delta pressure from reloptions
+without adding a separate SAE scheduler.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_debt_maintain(
     index_name regclass,
-    max_rows int4 DEFAULT 32
+    max_rows int4 DEFAULT NULL
 )
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
@@ -6093,18 +6349,16 @@ DECLARE
     encoded_rows int4 := 0;
     tombstone_rows int4 := 0;
     failed_rows int4 := 0;
+    effective_max_rows int4;
+    maintenance_plan jsonb;
     failures jsonb := '[]'::jsonb;
     row_error text;
 BEGIN
-    IF max_rows IS NULL OR max_rows < 1 THEN
-        RAISE EXCEPTION 'ii42 semantic debt maintain max_rows must be positive';
-    END IF;
-
     options := ii42_index_model_options(index_name);
     IF NULLIF(options->>'semantic_overlay_table', '') IS NULL
         OR NULLIF(options->>'semantic_debt_table', '') IS NULL THEN
         RETURN jsonb_build_object(
-            'api_version', 'A200d',
+            'api_version', 'A200e',
             'operation', 'semantic_debt_maintain',
             'index_name', index_name::text,
             'maintained', false,
@@ -6126,6 +6380,15 @@ BEGIN
 
     overlay_table := (options->>'semantic_overlay_table')::regclass;
     debt_table := (options->>'semantic_debt_table')::regclass;
+    maintenance_plan := ii42_model_semantic_maintenance_plan(index_name);
+    effective_max_rows := COALESCE(
+        max_rows,
+        (maintenance_plan->>'worker_batch_rows')::int4,
+        32
+    );
+    IF effective_max_rows < 1 THEN
+        RAISE EXCEPTION 'ii42 semantic debt maintain max_rows must be positive';
+    END IF;
 
     FOR debt IN
         EXECUTE format(
@@ -6140,7 +6403,7 @@ BEGIN
             || 'FOR UPDATE SKIP LOCKED',
             debt_table
         )
-        USING index_name::oid, generation_id, max_rows
+        USING index_name::oid, generation_id, effective_max_rows
     LOOP
         processed_rows := processed_rows + 1;
 
@@ -6274,7 +6537,7 @@ BEGIN
     END LOOP;
 
     RETURN jsonb_build_object(
-        'api_version', 'A200d',
+        'api_version', 'A200e',
         'operation', 'semantic_debt_maintain',
         'index_name', index_name::text,
         'overlay_table', overlay_table::text,
@@ -6295,6 +6558,8 @@ BEGIN
         'tombstone_rows', tombstone_rows,
         'failed_rows', failed_rows,
         'failures', failures,
+        'effective_max_rows', effective_max_rows,
+        'maintenance_plan', maintenance_plan,
         'worker_consumes_semantic_debt', true
     );
 END;
@@ -6303,8 +6568,9 @@ $$;
 COMMENT ON FUNCTION ii42_model_semantic_debt_maintain(regclass, int4) IS
 $ii42_comment$
 Process pending A200c semantic debt for one model-backed ii42 index. This is the
-A200d worker-facing semantic maintenance step: it locks pending rows with
-SKIP LOCKED, encodes text through the configured model runtime, writes semantic
+A200e worker-facing semantic maintenance step: it derives batch sizing from the
+configured semantic maintenance plan, locks pending rows with SKIP LOCKED,
+encodes text through the configured model runtime, writes semantic
 delta/tombstone rows to the configured overlay, and resolves debt without
 introducing a separate SAE scheduler.
 $ii42_comment$;
@@ -6324,6 +6590,7 @@ DECLARE
     index_status jsonb;
     runtime_status jsonb;
     scoring_status jsonb;
+    semantic_maintenance_plan jsonb;
     semantic_debt_status jsonb;
     overlay_status jsonb;
     detail_error text;
@@ -6401,11 +6668,18 @@ BEGIN
         END;
     END IF;
 
+    BEGIN
+        semantic_maintenance_plan :=
+            ii42_model_semantic_maintenance_plan(index_name);
+    EXCEPTION WHEN others THEN
+        semantic_debt_error := COALESCE(semantic_debt_error, SQLERRM);
+    END;
+
     RETURN jsonb_build_object(
-        'api_version', 'A200d',
+        'api_version', 'A200e',
         'index_name', index_name::text,
         'is_model_configured', is_model_configured,
-        'implementation_stage', 'semantic_debt_worker_api',
+        'implementation_stage', 'semantic_debt_hardening_api',
         'contract', ii42_model_mutable_maintenance_contract(),
         'consistency', jsonb_build_object(
             'policy', consistency_policy,
@@ -6459,8 +6733,8 @@ BEGIN
             COALESCE(
                 semantic_debt_status,
                 jsonb_build_object(
-                    'api_version', 'A200d',
-                    'source', 'A200d_unconfigured_debt_ledger',
+                    'api_version', 'A200e',
+                    'source', 'A200e_unconfigured_debt_ledger',
                     'debt_ledger_attached', false,
                     'native_index_am_counters_attached', false,
                     'pending_encode_tuples', 0,
@@ -6502,8 +6776,20 @@ BEGIN
             'uses_existing_ii42_workers', true,
             'separate_sae_scheduler', false,
             'worker_ready_for_semantic_debt', true,
+            'semantic_maintenance_plan',
+                semantic_maintenance_plan,
+            'semantic_maintenance_due',
+                COALESCE(
+                    (semantic_maintenance_plan->>'maintenance_due')::boolean,
+                    false
+                ),
+            'semantic_compaction_due',
+                COALESCE(
+                    (semantic_maintenance_plan->>'compaction_due')::boolean,
+                    false
+                ),
             'next_implementation_step',
-                'A200e_native_storage_hardening',
+                'A200f_native_semantic_page_storage',
             'foreground_encode_required',
                 consistency_policy = 'realtime',
             'foreground_encode_recommended', false
@@ -6519,6 +6805,7 @@ BEGIN
             'model_options', options,
             'deployment_status', deployment_status,
             'semantic_debt_status', semantic_debt_status,
+            'semantic_maintenance_plan', semantic_maintenance_plan,
             'overlay_status', overlay_status,
             'runtime_status', runtime_status,
             'scoring_status', scoring_status
@@ -6536,10 +6823,11 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_maintenance_status(regclass) IS
 $ii42_comment$
-Return A200d mutable BM25+SAE maintenance status for an ii42 index. The current
+Return A200e mutable BM25+SAE maintenance status for an ii42 index. The current
 implementation combines existing lexical debt, model deployment readiness, SQL
 overlay prototype availability, optional semantic-debt ledger counters, and
-worker-facing semantic debt processing before native storage is hardened.
+worker-facing semantic debt processing with a threshold and hardening plan before
+native semantic page storage lands.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_deployment_status(

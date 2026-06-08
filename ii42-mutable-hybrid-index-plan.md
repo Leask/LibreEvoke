@@ -47,7 +47,7 @@ features, not a separate scheduling system.
 
 ## Current Implementation Status
 
-Current milestone: `A200d`
+Current milestone: `A200e`
 
 Implemented on 2026-06-08:
 
@@ -61,22 +61,28 @@ Implemented on 2026-06-08:
 - `ii42_model_semantic_debt_record(...)`;
 - `ii42_model_semantic_debt_resolve(...)`;
 - `ii42_model_semantic_debt_status(debt_table, index_name)`;
+- `ii42_model_semantic_maintenance_plan(index_name)`;
 - `ii42_model_semantic_debt_maintain(index_name, max_rows)`;
 - `ii42_model_mutable_query_atoms(...)`;
 - `ii42_model_mutable_query_text(...)`;
-- `semantic_overlay_table` and `semantic_debt_table` ii42 index reloptions;
+- `semantic_overlay_table`, `semantic_debt_table`,
+  `semantic_maintenance_max_rows`, `auto_rebuild_semantic_pending_docs`, and
+  `auto_rebuild_semantic_delta_bytes` ii42 index reloptions;
 - A150 smoke coverage for contract/status, configured reloptions, base-only
   query, delta-only query, base+delta merge, tombstone skip, text-query overlay
   parity, semantic debt recording, semantic debt resolution, and debt status
   aggregation, direct semantic debt maintenance, and `ii42_index_maintain_due`
-  semantic debt consumption.
+  semantic debt consumption;
+- A200e smoke coverage for semantic maintenance threshold planning,
+  reloption-derived worker batch sizing, WAL-backed overlay/debt table checks,
+  delete/VACUUM safety, and failure-safe encode handling.
 
-A200d deliberately does not change physical index pages. It uses relation-owned
+A200e deliberately does not change physical index pages. It uses relation-owned
 SQL overlay/debt tables to validate mutable query semantics, debt accounting,
-status aggregation, and worker-facing semantic debt consumption before A200e
-hardens native storage/WAL behavior.
+status aggregation, worker-facing semantic debt consumption, and crash/VACUUM
+safety before A200f native semantic page storage.
 
-Verified A200d properties:
+Verified A200e properties:
 
 - no independent SAE scheduler is introduced;
 - `eventual` is recommended for large model-backed indexes but is not a hidden
@@ -96,8 +102,15 @@ Verified A200d properties:
   maintenance candidate is maintained, so semantic-only debt can converge
   without a separate scheduler;
 - tombstones suppress base candidates before final top-k ranking.
+- semantic maintenance thresholds are index reloptions and are reported through
+  `ii42_model_semantic_maintenance_plan(...)`;
+- pending semantic debt is always eligible for convergence, while threshold
+  pressure separately marks urgent/compaction due state;
+- failed semantic encoding resolves debt to `failed` without publishing a delta;
+- overlay and debt tables created by the helpers are WAL-backed permanent tables;
+- delete tombstones survive `VACUUM` until future compaction removes them.
 
-Next implementation target: `A200e` production hardening.
+Next implementation target: `A200f` native semantic page storage and compaction.
 
 ## Consistency Semantics
 
@@ -525,7 +538,7 @@ Completed:
 - added smoke tests for no separate scheduler, no hidden default, unified
   consistency, and lexical-debt source wiring.
 
-Still deferred to A200d/A200e:
+Still deferred to A200f:
 
 - physical semantic debt counters in index metadata;
 - semantic debt updates from index AM DML paths;
@@ -587,15 +600,35 @@ Status: implemented as worker-facing SQL overlay/debt processing.
   debt when lexical C maintenance did not maintain an index.
 
 A200d still does not make foreground DML hooks write semantic debt directly into
-native index pages. That physical integration and crash/WAL hardening remain
-A200e work.
+native index pages. That physical integration remains A200f work.
 
 ### A200e: Production Hardening
 
-- WAL/crash tests;
-- VACUUM/delete tests;
-- long-running backend generation cache tests;
-- large-corpus latency and debt-threshold benchmarks.
+Status: implemented as worker-facing hardening for the SQL overlay/debt path.
+
+- add semantic maintenance reloptions:
+  `semantic_maintenance_max_rows`,
+  `auto_rebuild_semantic_pending_docs`, and
+  `auto_rebuild_semantic_delta_bytes`;
+- expose `ii42_model_semantic_maintenance_plan(index)` with due, urgent,
+  compaction, batch-size, threshold, WAL-backed table, and failure-safety
+  diagnostics;
+- make `ii42_model_semantic_debt_maintain(index)` derive batch size from the
+  index plan when no explicit `max_rows` is passed;
+- keep `ii42_index_maintain_due(...)` on the same ii42 lifecycle while using the
+  configured semantic batch plan;
+- add smoke coverage for threshold due, direct maintain with derived batch size,
+  failure-safe encode handling, delete tombstones, and `VACUUM` safety.
+
+A200e is still not native semantic page storage. It hardens the contract that
+the native implementation must preserve.
+
+### A200f: Native Semantic Page Storage And Compaction
+
+- attach foreground DML hooks to record semantic debt automatically;
+- compact SQL overlay/debt into native index-AM storage or a durable generation
+  publish path;
+- add crash, WAL, long-running backend cache, and large-corpus latency tests.
 
 ## Non-Goals For A200
 

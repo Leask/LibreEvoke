@@ -274,6 +274,9 @@ typedef struct ii42_am_options
     int query_overlay_max_records;
     int query_overlay_max_bytes;
     int auto_preload;
+    int semantic_maintenance_max_rows;
+    int auto_rebuild_semantic_pending_docs;
+    int auto_rebuild_semantic_delta_bytes;
     double auto_rebuild_churn_ratio;
     double k1;
     double b;
@@ -1196,6 +1199,21 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         "auto_preload",
         RELOPT_TYPE_INT,
         offsetof(ii42_am_options, auto_preload)
+    },
+    {
+        "semantic_maintenance_max_rows",
+        RELOPT_TYPE_INT,
+        offsetof(ii42_am_options, semantic_maintenance_max_rows)
+    },
+    {
+        "auto_rebuild_semantic_pending_docs",
+        RELOPT_TYPE_INT,
+        offsetof(ii42_am_options, auto_rebuild_semantic_pending_docs)
+    },
+    {
+        "auto_rebuild_semantic_delta_bytes",
+        RELOPT_TYPE_INT,
+        offsetof(ii42_am_options, auto_rebuild_semantic_delta_bytes)
     },
     {
         "auto_rebuild_churn_ratio",
@@ -6550,6 +6568,33 @@ ii42_init_reloptions(void)
         ii42_relopt_kind,
         "auto_preload",
         "Shared-preload auto warmup priority; zero disables auto preload",
+        0,
+        0,
+        INT_MAX,
+        AccessExclusiveLock
+    );
+    add_int_reloption(
+        ii42_relopt_kind,
+        "semantic_maintenance_max_rows",
+        "Maximum semantic debt rows one ii42 maintenance worker consumes",
+        32,
+        1,
+        INT_MAX,
+        AccessExclusiveLock
+    );
+    add_int_reloption(
+        ii42_relopt_kind,
+        "auto_rebuild_semantic_pending_docs",
+        "Pending semantic docs before semantic maintenance is urgent",
+        0,
+        0,
+        INT_MAX,
+        AccessExclusiveLock
+    );
+    add_int_reloption(
+        ii42_relopt_kind,
+        "auto_rebuild_semantic_delta_bytes",
+        "Semantic delta bytes before semantic maintenance is urgent",
         0,
         0,
         INT_MAX,
