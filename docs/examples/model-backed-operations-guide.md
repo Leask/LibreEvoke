@@ -15,6 +15,10 @@ Current scope:
 Real ONNX query execution, document-side encoder execution, mutable deltas, and
 automatic model-backed maintenance are not enabled yet.
 
+A200a mutable maintenance contract/status helpers are available. They expose the
+planned consistency and debt shape before physical semantic delta counters are
+attached to the index AM.
+
 ## Register A Model
 
 ```sql
@@ -115,6 +119,30 @@ Use:
 - `text_query_ready` for product string-query traffic;
 - nested `index_status`, `runtime_status`, and `scoring_status` to identify the
   failed layer.
+
+## Check Mutable Maintenance Status
+
+Inspect the A200 mutable hybrid maintenance contract:
+
+```sql
+SELECT ii42_model_mutable_maintenance_contract();
+```
+
+Inspect one model-backed index:
+
+```sql
+SELECT ii42_model_mutable_maintenance_status(
+    'docs_body_ii42_idx'::regclass
+);
+```
+
+Current A200a status is intentionally conservative:
+
+- it confirms that BM25+SAE uses one whole-index consistency policy;
+- it confirms that no separate SAE scheduler is introduced;
+- it reports lexical debt from `ii42_index_details(...)`;
+- it exposes semantic debt as a placeholder until A200b/A200c attach physical
+  semantic delta counters.
 
 ## Cache And Preload
 

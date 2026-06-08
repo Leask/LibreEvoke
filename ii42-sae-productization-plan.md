@@ -91,6 +91,9 @@ Implemented and verified:
 - A190 chunk-resumable text-table generation job runner with a persistent
   staging atom table and explicit per-chunk progress;
 - explicit A190 generation job cleanup helper for finished job staging tables;
+- A200a mutable hybrid maintenance contract/status helpers:
+  `ii42_model_mutable_maintenance_contract(...)` and
+  `ii42_model_mutable_maintenance_status(...)`;
 - bounded `ii42.onnxruntime_session_cache_size` policy with backend-local LRU
   retention for ONNX Runtime sessions;
 - manifest-driven ONNX Runtime input/output tensor names through
@@ -108,8 +111,9 @@ Not implemented yet:
 - ONNX cache memory accounting and final sizing for promoted model artifacts;
 - production-scale generation worker scheduling, batching, and failure-policy
   hardening for large corpora;
-- mutable model-backed maintenance implementation; A200 design is now captured
-  in `ii42-mutable-hybrid-index-plan.md`;
+- physical mutable model-backed maintenance implementation beyond A200a
+  contract/status; A200 design is captured in
+  `ii42-mutable-hybrid-index-plan.md`;
 - public string-first query API freeze beyond the current
   `ii42_model_search(...)` wrapper;
 - official model promotion and product benchmark gate.
@@ -180,7 +184,7 @@ The exact names can still change. The important shape is:
 | Read-only generation storage | Usable | Product helpers publish/delete model-backed generations from `bytea`, server-local files, and precomputed atom tables |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
 | Cache and preload | Partial | Extend shared generation cache/preload policy to model and SAE generation payloads |
-| Maintenance model | Design ready | Follow `ii42-mutable-hybrid-index-plan.md`: reuse existing ii42 consistency/debt/worker mechanics and add semantic debt, not a separate SAE scheduler |
+| Maintenance model | A200a implemented | Follow `ii42-mutable-hybrid-index-plan.md`: contract/status exists; next step is A200b base+delta overlay prototype without a separate SAE scheduler |
 | Regression tests | Usable | A150/A160 smoke and parity suite cover registry, manifest failures, metadata round-trip, table status, publish helpers, direct/resident/product/text parity, and installcheck |
 | Benchmark gate | Open | Produce official full-corpus quality, latency, postings, memory, and payload matrix |
 | Packaging | Open | Bundle model runtime dependencies and document server-local model installation |
@@ -455,6 +459,19 @@ Core decision:
   stale/debt/worker model;
 - no independent SAE scheduler is introduced.
 
+Current implementation:
+
+- `ii42_model_mutable_maintenance_contract()` returns the A200a contract:
+  whole-index consistency semantics, no separate SAE scheduler, and the planned
+  base/delta/tombstone segment model;
+- `ii42_model_mutable_maintenance_status(index)` combines
+  `ii42_index_details(...)`, model deployment status, lexical debt, and an
+  explicit semantic-debt placeholder;
+- A150 smoke tests verify that the contract does not introduce a separate SAE
+  scheduler, does not hide an `eventual` default, keeps one consistency policy
+  for lexical and semantic postings, and exposes lexical debt from existing
+  ii42 details.
+
 Design shape:
 
 - base segment: immutable lexical BM25 postings and semantic SAE atom postings;
@@ -615,11 +632,16 @@ Current completed slice:
 22. `ii42_model_generation_build_job_cleanup(...)` provides explicit cleanup
    for finished job staging tables, with smoke coverage for staging-table drop
    and cleanup metadata.
-23. Runtime-enabled builds expose `ii42_onnxruntime_cache_state()` and
+23. `ii42_model_mutable_maintenance_contract()` and
+   `ii42_model_mutable_maintenance_status(...)` provide the A200a mutable
+   hybrid maintenance contract/status surface. Smoke tests cover no separate
+   SAE scheduler, no hidden `eventual` default, unified consistency semantics,
+   and lexical-debt source wiring.
+24. Runtime-enabled builds expose `ii42_onnxruntime_cache_state()` and
    `ii42_onnxruntime_cache_clear()`. The A172 smoke verifies first-query
    miss/load, second-query hit behavior, and multi-model LRU eviction for tiny
    ONNX fixtures.
-24. `ii42.onnxruntime_session_cache_size` supports the initial production cache
+25. `ii42.onnxruntime_session_cache_size` supports the initial production cache
    policy: `0` disables retained sessions for cold-load/debug tests, while
    positive values retain a bounded backend-local LRU of loaded ONNX sessions.
 
@@ -647,15 +669,20 @@ Next engineering work:
    - worker scheduling/concurrency policy;
    - publish transaction with previous generation preserved on failure;
    - final retention policy for staging atom tables and build artifacts.
-6. Extend the scoring artifact once the model line nominates a checkpoint:
+6. Implement A200b mutable hybrid delta overlay prototype:
+   - use the current base generation as immutable segment;
+   - add a small relation-owned semantic delta/tombstone overlay;
+   - query base + delta through one model-backed search path;
+   - keep consistency/worker scheduling in the existing ii42 maintenance model.
+7. Extend the scoring artifact once the model line nominates a checkpoint:
    - learned BM25/SAE normalization constants;
    - query-level scale;
    - high-fanout atom policy;
    - source contribution diagnostics.
-7. Package a real engineering model artifact once the training line nominates a
+8. Package a real engineering model artifact once the training line nominates a
    candidate. Until then, keep using mock runtime and precomputed atom tables
    for PostgreSQL integration tests.
-8. Run the official product gate after model nomination:
+9. Run the official product gate after model nomination:
    - BM25, BM25+dense, BM25+SAE full-corpus quality matrix;
    - latency/postings/candidate/memory matrix;
    - hard-dataset collapse report;
@@ -668,7 +695,9 @@ Near-term recommended order:
    handoff.
 2. `A190d` generation build worker: harden the A190c chunked runner for large
    corpora with batching, cleanup policy, and concurrency controls.
-3. `A180b` scoring manifest: add learned normalization/scale fields once a
+3. `A200b` mutable hybrid overlay: prototype base generation + semantic delta +
+   tombstone query merge while preserving the existing ii42 scheduler model.
+4. `A180b` scoring manifest: add learned normalization/scale fields once a
    model is nominated, then keep it model-swappable.
 
 ## Open Questions

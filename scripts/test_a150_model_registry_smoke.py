@@ -558,6 +558,8 @@ def smoke_sql(model_path: Path) -> str:
         runtime_contract jsonb;
         scoring_contract jsonb;
         scoring_status jsonb;
+        mutable_contract jsonb;
+        mutable_status jsonb;
     BEGIN
         SELECT ii42_index_model_options('docs_a150_idx'::regclass)
         INTO opts;
@@ -657,6 +659,20 @@ def smoke_sql(model_path: Path) -> str:
         IF to_regprocedure('ii42_model_deployment_status(regclass)') IS NULL
         THEN
             RAISE EXCEPTION 'ii42_model_deployment_status is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_maintenance_contract()'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_mutable_maintenance_contract is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_maintenance_status(regclass)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_mutable_maintenance_status is missing';
         END IF;
 
         IF to_regprocedure(
@@ -809,6 +825,67 @@ def smoke_sql(model_path: Path) -> str:
         )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'scoring artifact is incompatible: %',
                 scoring_status;
+        END IF;
+
+        SELECT ii42_model_mutable_maintenance_contract()
+        INTO mutable_contract;
+
+        IF mutable_contract->>'api_version' <> 'A200a' THEN
+            RAISE EXCEPTION 'A200 contract version mismatch: %',
+                mutable_contract;
+        END IF;
+
+        IF (
+            mutable_contract#>>'{{scheduler_model,introduces_separate_sae_scheduler}}'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION 'A200 must not introduce a SAE scheduler: %',
+                mutable_contract;
+        END IF;
+
+        IF (
+            mutable_contract#>>'{{consistency,hidden_default}}'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION 'A200 consistency must not hide a default: %',
+                mutable_contract;
+        END IF;
+
+        SELECT ii42_model_mutable_maintenance_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO mutable_status;
+
+        IF mutable_status->>'api_version' <> 'A200a'
+            OR mutable_status->>'implementation_stage'
+                <> 'status_shape_only' THEN
+            RAISE EXCEPTION 'A200 status shape mismatch: %',
+                mutable_status;
+        END IF;
+
+        IF (
+            mutable_status#>>'{{maintenance,separate_sae_scheduler}}'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION 'A200 status has separate scheduler: %',
+                mutable_status;
+        END IF;
+
+        IF (
+            mutable_status#>>'{{consistency,single_policy_for_lexical_and_semantic}}'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A200 consistency split detected: %',
+                mutable_status;
+        END IF;
+
+        IF (
+            mutable_status#>>'{{semantic_debt,physical_counters_attached}}'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION 'A200 semantic debt counters should be placeholder: %',
+                mutable_status;
+        END IF;
+
+        IF mutable_status#>>'{{lexical_debt,source}}' <> 'ii42_index_details'
+        THEN
+            RAISE EXCEPTION 'A200 lexical debt source mismatch: %',
+                mutable_status;
         END IF;
     END;
     $$;

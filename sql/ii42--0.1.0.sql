@@ -5278,6 +5278,268 @@ keeps cleanup explicit so operators can inspect staging tables before dropping
 them.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_mutable_maintenance_contract()
+RETURNS jsonb
+LANGUAGE SQL IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT jsonb_build_object(
+        'api_version', 'A200a',
+        'status', 'design_contract',
+        'goal', 'mutable BM25+SAE index maintenance',
+        'scheduler_model', jsonb_build_object(
+            'uses_existing_ii42_maintenance_workers', true,
+            'introduces_separate_sae_scheduler', false,
+            'worker_limit_source', 'ii42.maintenance_worker_limit',
+            'worker_limit_clamped_by', 'max_worker_processes',
+            'timer_source', 'ii42.maintenance_timer_interval_ms'
+        ),
+        'consistency', jsonb_build_object(
+            'single_policy_for_hybrid_index', true,
+            'recommended_for_large_model_backed_indexes', 'eventual',
+            'hidden_default', false,
+            'manual', jsonb_build_object(
+                'foreground_semantic_encode', false,
+                'automatic_worker_required', false,
+                'records_semantic_debt', true
+            ),
+            'eventual', jsonb_build_object(
+                'foreground_semantic_encode', false,
+                'automatic_worker_recommended', true,
+                'records_semantic_debt', true
+            ),
+            'realtime', jsonb_build_object(
+                'foreground_semantic_encode_required', true,
+                'must_not_degrade_to_bm25_only_freshness', true,
+                'recommended', false
+            )
+        ),
+        'posting_sources', jsonb_build_array(
+            jsonb_build_object(
+                'source_kind', 'lexical_bm25',
+                'namespace_required', true
+            ),
+            jsonb_build_object(
+                'source_kind', 'semantic_sae',
+                'namespace_required', true
+            )
+        ),
+        'segment_model', jsonb_build_object(
+            'base_segment', 'immutable lexical and semantic postings',
+            'delta_segment', 'append-only visible postings when available',
+            'semantic_debt', 'documents pending model encoding',
+            'tombstones', 'deleted or replaced document identities'
+        ),
+        'a200a_scope', jsonb_build_object(
+            'adds_status_shape', true,
+            'changes_write_path', false,
+            'changes_query_path', false,
+            'adds_physical_semantic_delta', false
+        ),
+        'next_steps', jsonb_build_array(
+            'A200b prototype base+delta overlay',
+            'A200c record semantic debt through ii42 index AM DML paths',
+            'A200d process semantic debt in existing maintenance worker',
+            'A200e WAL, VACUUM, crash, and performance hardening'
+        )
+    )
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_maintenance_contract() IS
+$ii42_comment$
+Return the A200a mutable BM25+SAE maintenance contract. This is a declarative
+shape used by tests and operators before physical semantic delta counters are
+attached to the index AM.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_maintenance_status(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    details record;
+    details_json jsonb;
+    options jsonb;
+    deployment_status jsonb;
+    index_status jsonb;
+    runtime_status jsonb;
+    scoring_status jsonb;
+    detail_error text;
+    options_error text;
+    deployment_error text;
+    is_model_configured boolean := false;
+    consistency_policy text;
+    generation_exists boolean := false;
+    generation_ready boolean := false;
+    text_query_ready boolean := false;
+BEGIN
+    BEGIN
+        SELECT *
+        INTO details
+        FROM ii42_index_details(index_name);
+
+        details_json := to_jsonb(details);
+        consistency_policy := details.consistency;
+    EXCEPTION WHEN others THEN
+        detail_error := SQLERRM;
+    END;
+
+    BEGIN
+        options := ii42_index_model_options(index_name);
+        is_model_configured := COALESCE(
+            (options->>'is_model_configured')::boolean,
+            false
+        );
+    EXCEPTION WHEN others THEN
+        options_error := SQLERRM;
+    END;
+
+    BEGIN
+        deployment_status := ii42_model_deployment_status(index_name);
+        index_status := deployment_status->'index_status';
+        runtime_status := deployment_status->'runtime_status';
+        scoring_status := deployment_status->'scoring_status';
+        generation_exists := COALESCE(
+            (index_status->>'generation_exists')::boolean,
+            false
+        );
+        generation_ready := COALESCE(
+            (deployment_status->>'generation_ready')::boolean,
+            false
+        );
+        text_query_ready := COALESCE(
+            (deployment_status->>'text_query_ready')::boolean,
+            false
+        );
+    EXCEPTION WHEN others THEN
+        deployment_error := SQLERRM;
+    END;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A200a',
+        'index_name', index_name::text,
+        'is_model_configured', is_model_configured,
+        'implementation_stage', 'status_shape_only',
+        'contract', ii42_model_mutable_maintenance_contract(),
+        'consistency', jsonb_build_object(
+            'policy', consistency_policy,
+            'recommended_for_model_backed_large_indexes', 'eventual',
+            'hidden_default', false,
+            'is_eventual_recommended',
+                is_model_configured
+                AND consistency_policy IS DISTINCT FROM 'eventual',
+            'realtime_requires_synchronous_semantic_encode', true,
+            'single_policy_for_lexical_and_semantic', true
+        ),
+        'lexical_debt', jsonb_build_object(
+            'source', 'ii42_index_details',
+            'stale',
+                COALESCE((details_json->>'stale')::boolean, false),
+            'pending_writes',
+                COALESCE((details_json->>'pending_writes')::int8, 0),
+            'pending_deletes',
+                COALESCE((details_json->>'pending_deletes')::int8, 0),
+            'delta_records',
+                COALESCE((details_json->>'delta_records')::int8, 0),
+            'delta_bytes',
+                COALESCE((details_json->>'delta_bytes')::int8, 0),
+            'auto_rebuild_threshold',
+                COALESCE(
+                    (details_json->>'auto_rebuild_threshold')::int4,
+                    0
+                ),
+            'auto_rebuild_delta_bytes',
+                COALESCE(
+                    (details_json->>'auto_rebuild_delta_bytes')::int4,
+                    0
+                ),
+            'auto_rebuild_churn_ratio',
+                COALESCE(
+                    (details_json->>'auto_rebuild_churn_ratio')::float8,
+                    0.0
+                ),
+            'query_overlay_max_records',
+                COALESCE(
+                    (details_json->>'query_overlay_max_records')::int4,
+                    0
+                ),
+            'query_overlay_max_bytes',
+                COALESCE(
+                    (details_json->>'query_overlay_max_bytes')::int4,
+                    0
+                )
+        ),
+        'semantic_debt', jsonb_build_object(
+            'source', 'A200a_status_shape',
+            'physical_counters_attached', false,
+            'pending_encode_tuples', 0,
+            'pending_encode_bytes_estimate', 0,
+            'semantic_delta_bytes', 0,
+            'semantic_tombstone_tuples', 0,
+            'semantic_stale', false,
+            'last_semantic_generation_id',
+                index_status->>'generation_id',
+            'last_semantic_encode_error', NULL,
+            'reason',
+                'A200a exposes the contract before index-AM semantic debt is recorded'
+        ),
+        'segments', jsonb_build_object(
+            'base_segment', jsonb_build_object(
+                'generation_exists', generation_exists,
+                'generation_ready', generation_ready,
+                'generation_table', index_status->>'generation_table',
+                'generation_id', index_status->>'generation_id'
+            ),
+            'delta_segment', jsonb_build_object(
+                'semantic_delta_overlay_attached', false,
+                'lexical_delta_overlay_source', 'existing ii42 delta path'
+            ),
+            'tombstone_segment', jsonb_build_object(
+                'semantic_tombstones_attached', false,
+                'delete_debt_source', 'existing ii42 pending delete counters'
+            )
+        ),
+        'maintenance', jsonb_build_object(
+            'uses_existing_ii42_workers', true,
+            'separate_sae_scheduler', false,
+            'worker_ready_for_semantic_debt', false,
+            'next_implementation_step', 'A200b_delta_overlay_prototype',
+            'foreground_encode_required',
+                consistency_policy = 'realtime',
+            'foreground_encode_recommended', false
+        ),
+        'query_semantics', jsonb_build_object(
+            'uses_single_hybrid_query_path', true,
+            'text_query_ready', text_query_ready,
+            'semantic_pending_rows_are_freshness_debt', true,
+            'partial_realtime_hybrid_allowed', false
+        ),
+        'raw', jsonb_build_object(
+            'index_details', details_json,
+            'model_options', options,
+            'deployment_status', deployment_status,
+            'runtime_status', runtime_status,
+            'scoring_status', scoring_status
+        ),
+        'errors', jsonb_build_object(
+            'index_details_error', detail_error,
+            'model_options_error', options_error,
+            'deployment_status_error', deployment_error
+        )
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_maintenance_status(regclass) IS
+$ii42_comment$
+Return A200a mutable BM25+SAE maintenance status for an ii42 index. The current
+implementation combines existing lexical debt, model deployment readiness, and a
+semantic-debt placeholder without changing write or query paths.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_deployment_status(
     index_name regclass
 )

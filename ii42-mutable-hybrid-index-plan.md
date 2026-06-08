@@ -45,6 +45,32 @@ ii42 BM25 indexes already use:
 SAE adds semantic encoding and atom postings, but those are index payload
 features, not a separate scheduling system.
 
+## Current Implementation Status
+
+Current milestone: `A200a`
+
+Implemented on 2026-06-08:
+
+- `ii42_model_mutable_maintenance_contract()`;
+- `ii42_model_mutable_maintenance_status(index_name regclass)`;
+- A150 smoke coverage for the new A200a contract/status shape.
+
+A200a deliberately does not change foreground DML, query traversal, or physical
+index pages. It makes the mutable maintenance semantics SQL-visible before
+A200b/A200c attach physical semantic delta counters and query overlays.
+
+Verified A200a properties:
+
+- no independent SAE scheduler is introduced;
+- `eventual` is recommended for large model-backed indexes but is not a hidden
+  default;
+- lexical and semantic postings share one whole-index consistency policy;
+- existing `ii42_index_details(...)` remains the lexical debt source;
+- semantic debt is exposed as an explicit placeholder with
+  `physical_counters_attached = false`.
+
+Next implementation target: `A200b` base + delta overlay prototype.
+
 ## Consistency Semantics
 
 The model-backed index must not silently change PostgreSQL index semantics.
@@ -461,11 +487,25 @@ instead of a vague stale flag.
 
 ### A200a: Design And Metadata
 
-- finalize this design;
-- add semantic debt fields to metadata/status design;
-- add SQL-visible status shape without changing write path.
+Status: implemented.
+
+Completed:
+
+- finalized the A200 design;
+- added `ii42_model_mutable_maintenance_contract()`;
+- added `ii42_model_mutable_maintenance_status(index)`;
+- added smoke tests for no separate scheduler, no hidden default, unified
+  consistency, and lexical-debt source wiring.
+
+Still deferred to A200c/A200d:
+
+- physical semantic debt counters in index metadata;
+- semantic debt updates from index AM DML paths;
+- worker processing of semantic debt.
 
 ### A200b: Prototype Delta Overlay
+
+Status: next.
 
 - use the existing read-only generation as base;
 - add a small semantic delta overlay table/payload;
