@@ -1082,6 +1082,7 @@ static int ii42_am_preload_timer_interval(void);
 static bool ii42_am_try_maintenance_worker_slot(int *slot_out);
 static void ii42_am_release_maintenance_worker_slot(int slot);
 static void ii42_am_register_maintenance_worker_exit(void);
+static int ii42_am_sql_maintenance_due_indexes(void);
 static int ii42_am_maintenance_worker_due_indexes(void);
 static void ii42_am_note_background_worker_phase(
     ii42_am_background_worker_phase phase
@@ -26564,6 +26565,91 @@ ii42_am_auto_preload_due_indexes(void)
 }
 
 static int
+ii42_am_sql_maintenance_due_indexes(void)
+{
+    int ret;
+    int maintained = 0;
+    char *schema_name = NULL;
+    char *qualified_sql = NULL;
+    bool isnull;
+
+    ret = SPI_connect();
+    if (ret != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("SPI_connect failed: %d", ret)));
+    }
+
+    PG_TRY();
+    {
+        ret = SPI_execute(
+            "SELECT n.nspname "
+            "FROM pg_catalog.pg_extension e "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
+            "WHERE e.extname = 'ii42'",
+            true,
+            1
+        );
+        if (ret != SPI_OK_SELECT)
+        {
+            ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
+        }
+        if (SPI_processed > 0)
+        {
+            schema_name = SPI_getvalue(
+                SPI_tuptable->vals[0],
+                SPI_tuptable->tupdesc,
+                1
+            );
+        }
+
+        if (schema_name != NULL)
+        {
+            /*
+             * Reuse the SQL due helper as the worker-facing semantic-debt
+             * fallback. The C path above preserves lexical hot/stale priority;
+             * this fallback only runs when that path did not maintain anything,
+             * so model-backed indexes with semantic-only debt can still converge
+             * without a separate scheduler.
+             */
+            qualified_sql = psprintf(
+                "SELECT count(*)::int4 FROM %s.ii42_index_maintain_due(1)",
+                quote_identifier(schema_name)
+            );
+            ret = SPI_execute(qualified_sql, false, 0);
+            if (ret != SPI_OK_SELECT)
+            {
+                ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
+            }
+            if (SPI_processed > 0)
+            {
+                Datum datum;
+
+                datum = SPI_getbinval(
+                    SPI_tuptable->vals[0],
+                    SPI_tuptable->tupdesc,
+                    1,
+                    &isnull
+                );
+                if (!isnull)
+                {
+                    maintained = DatumGetInt32(datum);
+                }
+            }
+        }
+
+        SPI_finish();
+    }
+    PG_CATCH();
+    {
+        SPI_finish();
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    return maintained;
+}
+
+static int
 ii42_am_maintenance_worker_due_indexes(void)
 {
     int ret;
@@ -26683,7 +26769,15 @@ ii42_am_maintenance_worker_due_indexes(void)
             ii42_am_cmp_maintenance_candidate
         );
     }
-    if (candidate_len == 0 || !ii42_am_claim_maintenance_cycle())
+    if (candidate_len == 0)
+    {
+        if (candidates != NULL)
+        {
+            pfree(candidates);
+        }
+        return ii42_am_sql_maintenance_due_indexes();
+    }
+    if (!ii42_am_claim_maintenance_cycle())
     {
         if (candidates != NULL)
         {
@@ -26715,6 +26809,10 @@ ii42_am_maintenance_worker_due_indexes(void)
     if (candidates != NULL)
     {
         pfree(candidates);
+    }
+    if (maintained == 0)
+    {
+        return ii42_am_sql_maintenance_due_indexes();
     }
     return maintained;
 }

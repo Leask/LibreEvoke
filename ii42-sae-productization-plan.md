@@ -91,11 +91,11 @@ Implemented and verified:
 - A190 chunk-resumable text-table generation job runner with a persistent
   staging atom table and explicit per-chunk progress;
 - explicit A190 generation job cleanup helper for finished job staging tables;
-- A200c mutable hybrid maintenance, overlay, and semantic debt helpers:
+- A200d mutable hybrid maintenance, overlay, and semantic debt helpers:
   `ii42_model_mutable_maintenance_contract(...)` and
   `ii42_model_mutable_maintenance_status(...)`, plus relation-owned delta,
   tombstone, overlay status, semantic debt ledger, configured reloptions, and
-  mutable query helpers;
+  worker-facing semantic debt consumption helpers;
 - bounded `ii42.onnxruntime_session_cache_size` policy with backend-local LRU
   retention for ONNX Runtime sessions;
 - manifest-driven ONNX Runtime input/output tensor names through
@@ -114,7 +114,7 @@ Not implemented yet:
 - production-scale generation worker scheduling, batching, and failure-policy
   hardening for large corpora;
 - native physical mutable model-backed maintenance implementation beyond the
-  A200c SQL overlay/debt prototype; A200 design is captured in
+  A200d SQL overlay/debt/worker-facing prototype; A200 design is captured in
   `ii42-mutable-hybrid-index-plan.md`;
 - public string-first query API freeze beyond the current
   `ii42_model_search(...)` wrapper;
@@ -186,7 +186,7 @@ The exact names can still change. The important shape is:
 | Read-only generation storage | Usable | Product helpers publish/delete model-backed generations from `bytea`, server-local files, and precomputed atom tables |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
 | Cache and preload | Partial | Extend shared generation cache/preload policy to model and SAE generation payloads |
-| Maintenance model | A200c implemented | Follow `ii42-mutable-hybrid-index-plan.md`: contract/status plus base+delta+tombstone SQL overlay query, configured overlay/debt reloptions, and SQL semantic debt ledger exist; next step is A200d worker consumption without a separate SAE scheduler |
+| Maintenance model | A200d implemented | Follow `ii42-mutable-hybrid-index-plan.md`: contract/status plus base+delta+tombstone SQL overlay query, configured overlay/debt reloptions, SQL semantic debt ledger, direct debt maintain, due-helper integration, and C worker semantic-only fallback exist; next step is A200e native/crash/performance hardening |
 | Regression tests | Usable | A150/A160 smoke and parity suite cover registry, manifest failures, metadata round-trip, table status, publish helpers, direct/resident/product/text parity, and installcheck |
 | Benchmark gate | Open | Produce official full-corpus quality, latency, postings, memory, and payload matrix |
 | Packaging | Open | Bundle model runtime dependencies and document server-local model installation |
@@ -463,9 +463,9 @@ Core decision:
 
 Current implementation:
 
-- `ii42_model_mutable_maintenance_contract()` returns the A200c contract:
+- `ii42_model_mutable_maintenance_contract()` returns the A200d contract:
   whole-index consistency semantics, no separate SAE scheduler, and the planned
-  base/delta/tombstone/debt segment model;
+  base/delta/tombstone/debt/worker segment model;
 - `ii42_model_mutable_maintenance_status(index)` combines
   `ii42_index_details(...)`, model deployment status, lexical debt, SQL overlay
   API availability, and optional semantic-debt ledger counters;
@@ -477,6 +477,11 @@ Current implementation:
   `ii42_model_semantic_debt_record(...)`,
   `ii42_model_semantic_debt_resolve(...)`, and
   `ii42_model_semantic_debt_status(...)` provide the A200c semantic debt ledger;
+- `ii42_model_semantic_debt_maintain(...)` provides the A200d worker-facing
+  debt processor, and `ii42_index_maintain_due(...)` now attempts semantic debt
+  after lexical maintenance does not emit useful work;
+- the C background worker falls back to the SQL due helper when the lexical C
+  path has no completed work, preserving one scheduler for semantic-only debt;
 - `semantic_overlay_table` and `semantic_debt_table` index reloptions bind a
   model-backed index to its mutable overlay/debt relations;
 - `ii42_model_mutable_query_atoms(...)` and
@@ -648,11 +653,11 @@ Current completed slice:
    for finished job staging tables, with smoke coverage for staging-table drop
    and cleanup metadata.
 23. `ii42_model_mutable_maintenance_contract()` and
-   `ii42_model_mutable_maintenance_status(...)` provide the A200c mutable
+   `ii42_model_mutable_maintenance_status(...)` provide the A200d mutable
    hybrid maintenance contract/status surface. Smoke tests cover no separate
    SAE scheduler, no hidden `eventual` default, unified consistency semantics,
    lexical-debt source wiring, overlay API availability, semantic-debt ledger
-   attachment, and debt counters.
+   attachment, debt counters, and worker-facing debt readiness.
 24. `ii42_model_mutable_overlay_create_table(...)`,
    `ii42_model_mutable_delta_upsert(...)`,
    `ii42_model_mutable_tombstone(...)`,
@@ -667,11 +672,16 @@ Current completed slice:
    `ii42_model_semantic_debt_status(...)` provide the A200c semantic debt
    ledger. Smoke tests cover pending encode/replace rows, maintenance status
    aggregation, encoded/failed resolution, and latest error reporting.
-26. Runtime-enabled builds expose `ii42_onnxruntime_cache_state()` and
+26. `ii42_model_semantic_debt_maintain(...)` provides A200d worker-facing debt
+   processing. It locks pending rows with `FOR UPDATE SKIP LOCKED`, encodes text
+   through the configured runtime, writes semantic delta/tombstone rows, resolves
+   debt, and is called from `ii42_index_maintain_due(...)`. Smoke tests cover
+   direct maintain and due-helper convergence.
+27. Runtime-enabled builds expose `ii42_onnxruntime_cache_state()` and
    `ii42_onnxruntime_cache_clear()`. The A172 smoke verifies first-query
    miss/load, second-query hit behavior, and multi-model LRU eviction for tiny
    ONNX fixtures.
-27. `ii42.onnxruntime_session_cache_size` supports the initial production cache
+28. `ii42.onnxruntime_session_cache_size` supports the initial production cache
    policy: `0` disables retained sessions for cold-load/debug tests, while
    positive values retain a bounded backend-local LRU of loaded ONNX sessions.
 
@@ -699,11 +709,11 @@ Next engineering work:
    - worker scheduling/concurrency policy;
    - publish transaction with previous generation preserved on failure;
    - final retention policy for staging atom tables and build artifacts.
-6. Implement A200d worker consumption of semantic debt:
-   - record semantic pending docs from normal ii42 index-AM DML paths;
-   - have existing maintenance workers consume pending debt and publish encoded
-     deltas or compacted base generations;
-   - keep consistency/worker scheduling in the existing ii42 maintenance model.
+6. Harden A200e native mutable maintenance:
+   - attach foreground DML hooks to record semantic debt automatically;
+   - compact SQL overlay/debt into native index-AM storage or a durable
+     generation publish path;
+   - add crash, WAL, VACUUM, and large-corpus latency tests.
 7. Extend the scoring artifact once the model line nominates a checkpoint:
    - learned BM25/SAE normalization constants;
    - query-level scale;
@@ -725,8 +735,8 @@ Near-term recommended order:
    handoff.
 2. `A190d` generation build worker: harden the A190c chunked runner for large
    corpora with batching, cleanup policy, and concurrency controls.
-3. `A200d` mutable worker path: consume A200c semantic debt through the existing
-   ii42 worker lifecycle while preserving the existing scheduler model.
+3. `A200e` native mutable hardening: connect foreground DML, crash safety,
+   compaction, and large-corpus thresholds to the A200d worker-facing path.
 4. `A180b` scoring manifest: add learned normalization/scale fields once a
    model is nominated, then keep it model-swappable.
 

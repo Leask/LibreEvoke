@@ -15,13 +15,14 @@ Current scope:
 
 Real ONNX query execution and document-side encoder execution are still limited
 to engineering fixtures unless the extension is built with runtime support.
-Native index-AM semantic debt worker consumption and automatic model-backed
-maintenance are not enabled yet.
+Native index-AM foreground DML hooks and production compaction are not enabled
+yet.
 
-A200c mutable maintenance helpers are available. They expose the planned
+A200d mutable maintenance helpers are available. They expose the planned
 consistency and debt shape, include a SQL delta/tombstone overlay prototype, and
-provide a semantic debt ledger before worker consumption and physical semantic
-delta counters are attached to the index AM.
+provide semantic debt processing through the existing maintenance due-helper and
+background worker fallback before physical semantic delta counters are attached
+to the index AM.
 
 ## Register A Model
 
@@ -152,7 +153,7 @@ SELECT ii42_model_mutable_maintenance_status(
 );
 ```
 
-Current A200c status is intentionally conservative:
+Current A200d status is intentionally conservative:
 
 - it confirms that BM25+SAE uses one whole-index consistency policy;
 - it confirms that no separate SAE scheduler is introduced;
@@ -160,7 +161,9 @@ Current A200c status is intentionally conservative:
 - it reports semantic debt from `semantic_debt_table` when the index reloption
   is configured;
 - it reports overlay counters from `semantic_overlay_table` when the index
-  reloption is configured.
+  reloption is configured;
+- it marks semantic debt as worker-ready, but native foreground DML hook and
+  compaction hardening remain A200e work.
 
 Record one document that needs semantic encoding:
 
@@ -217,7 +220,24 @@ SELECT ii42_model_semantic_debt_status(
 );
 ```
 
-Resolve one semantic debt row after a worker encodes or clears it:
+Process pending semantic debt directly:
+
+```sql
+SELECT ii42_model_semantic_debt_maintain(
+    'docs_body_ii42_idx'::regclass,
+    32
+);
+```
+
+Or let the normal due-helper attempt lexical and semantic maintenance:
+
+```sql
+SELECT *
+FROM ii42_index_maintain_due(1);
+```
+
+Resolve one semantic debt row manually after an external worker encodes or
+clears it:
 
 ```sql
 SELECT ii42_model_semantic_debt_resolve(
@@ -230,7 +250,7 @@ SELECT ii42_model_semantic_debt_resolve(
 );
 ```
 
-Run the experimental A200c configured base+delta+tombstone search path:
+Run the experimental A200d configured base+delta+tombstone search path:
 
 ```sql
 SELECT *
@@ -242,8 +262,8 @@ FROM ii42_model_mutable_query_text(
 ```
 
 This remains an overlay/debt prototype. It validates mutable query and
-maintenance semantics, but A200d is still needed before foreground DML and the
-existing maintenance worker consume semantic debt automatically.
+maintenance semantics, but A200e is still needed before foreground DML writes
+semantic debt automatically and native crash/WAL/compaction behavior is hardened.
 
 ## Cache And Preload
 

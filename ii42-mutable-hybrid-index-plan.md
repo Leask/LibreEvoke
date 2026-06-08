@@ -47,7 +47,7 @@ features, not a separate scheduling system.
 
 ## Current Implementation Status
 
-Current milestone: `A200c`
+Current milestone: `A200d`
 
 Implemented on 2026-06-08:
 
@@ -61,20 +61,22 @@ Implemented on 2026-06-08:
 - `ii42_model_semantic_debt_record(...)`;
 - `ii42_model_semantic_debt_resolve(...)`;
 - `ii42_model_semantic_debt_status(debt_table, index_name)`;
+- `ii42_model_semantic_debt_maintain(index_name, max_rows)`;
 - `ii42_model_mutable_query_atoms(...)`;
 - `ii42_model_mutable_query_text(...)`;
 - `semantic_overlay_table` and `semantic_debt_table` ii42 index reloptions;
 - A150 smoke coverage for contract/status, configured reloptions, base-only
   query, delta-only query, base+delta merge, tombstone skip, text-query overlay
   parity, semantic debt recording, semantic debt resolution, and debt status
-  aggregation.
+  aggregation, direct semantic debt maintenance, and `ii42_index_maintain_due`
+  semantic debt consumption.
 
-A200c deliberately does not change physical index pages. It uses relation-owned
+A200d deliberately does not change physical index pages. It uses relation-owned
 SQL overlay/debt tables to validate mutable query semantics, debt accounting,
-and status aggregation before A200d makes the existing maintenance worker
-consume semantic debt and A200e hardens native storage/WAL behavior.
+status aggregation, and worker-facing semantic debt consumption before A200e
+hardens native storage/WAL behavior.
 
-Verified A200c properties:
+Verified A200d properties:
 
 - no independent SAE scheduler is introduced;
 - `eventual` is recommended for large model-backed indexes but is not a hidden
@@ -88,10 +90,14 @@ Verified A200c properties:
   model-backed ranking surface;
 - configured mutable query wrappers resolve `semantic_overlay_table` from index
   reloptions;
+- pending semantic debt can be consumed with `FOR UPDATE SKIP LOCKED` by the
+  same due-helper/worker lifecycle;
+- the C background worker falls back to the SQL due helper when no lexical
+  maintenance candidate is maintained, so semantic-only debt can converge
+  without a separate scheduler;
 - tombstones suppress base candidates before final top-k ranking.
 
-Next implementation target: `A200d` maintenance worker consumption of semantic
-debt.
+Next implementation target: `A200e` production hardening.
 
 ## Consistency Semantics
 
@@ -567,16 +573,22 @@ itself.
 
 ### A200d: Maintenance Worker Integration
 
-- record semantic debt through normal ii42 index AM DML paths;
-- reuse existing stale/debt state;
-- expose debt through existing status helpers.
+Status: implemented as worker-facing SQL overlay/debt processing.
 
-Worker work:
+- process pending semantic debt through `ii42_model_semantic_debt_maintain`;
+- use `FOR UPDATE SKIP LOCKED` so parallel workers skip rows already claimed by
+  another worker;
+- encode pending documents through the configured model runtime;
+- publish encoded rows into the SQL semantic delta overlay;
+- turn delete debt into tombstones;
+- resolve debt to `encoded`, `cleared`, or `failed`;
+- call semantic maintain from `ii42_index_maintain_due`;
+- let the C background worker fall back to the SQL due helper for semantic-only
+  debt when lexical C maintenance did not maintain an index.
 
-- have the existing worker process semantic debt;
-- encode pending documents;
-- publish compacted base segment;
-- preserve old generation while readers exist.
+A200d still does not make foreground DML hooks write semantic debt directly into
+native index pages. That physical integration and crash/WAL hardening remain
+A200e work.
 
 ### A200e: Production Hardening
 
