@@ -10,8 +10,9 @@ Current scope:
 - query atoms are supplied directly for production parity checks;
 - A170 string-query skeleton validates runtime metadata and routes deterministic
   mock fixtures through the same generation path;
-- ONNX Runtime manifests are accepted by the contract, but ONNX execution
-  requires a runtime-enabled build.
+- ONNX Runtime manifests are accepted by the contract, but ONNX product text
+  execution requires CPU runtime support and the shared runtime worker from
+  `shared_preload_libraries = 'ii42'`.
 
 ## 1. Create Registry Tables
 
@@ -235,13 +236,13 @@ compatibility state instead of throwing on every mismatch.
 `ii42_model_generation_build_plan(...)` is the preferred publish readiness
 check for table-backed generations because it combines index, runtime, scoring,
 and atom-table diagnostics.
-Use `ii42_runtime_loader_status()` to confirm whether the PostgreSQL backend can
-see a usable ONNX Runtime C API and runtime version. The result includes the raw
-probe string, structured library/version/error fields, and
-`runtime_execution_linked`. It also reports whether the extension was compiled
-with `II42_ENABLE_ONNXRUNTIME=1`. Default builds report
-`runtime_execution_linked = false`; runtime-enabled builds can execute the
-limited ONNX text-to-atoms contract.
+Use `ii42_runtime_loader_status()` and `ii42_runtime_service_status()` to
+confirm whether PostgreSQL can see ONNX Runtime and whether the shared runtime
+worker is ready. Source builds use `II42_ENABLE_ONNXRUNTIME=auto`: CPU ONNX
+Runtime is compiled in when `pkg-config libonnxruntime` is available. Product
+text execution still requires the shared runtime service; otherwise SAE text
+query is reported unavailable instead of loading the model in the caller
+backend.
 
 ## 6. Query With Atoms
 

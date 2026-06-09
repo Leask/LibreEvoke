@@ -89,6 +89,19 @@ REGRESS = ii42_integration
 PG_CPPFLAGS = -I$(CURDIR)/src $(ICU_CPPFLAGS)
 SHLIB_LINK += $(ICU_LIBS) $(DL_LIBS)
 
+II42_ENABLE_ONNXRUNTIME ?= auto
+ONNXRUNTIME_AVAILABLE := $(shell \
+    pkg-config --exists libonnxruntime 2>/dev/null && echo 1 || echo 0)
+ifeq ($(II42_ENABLE_ONNXRUNTIME),auto)
+ifeq ($(ONNXRUNTIME_AVAILABLE),1)
+II42_ENABLE_ONNXRUNTIME := 1
+else
+II42_ENABLE_ONNXRUNTIME := 0
+$(warning Building ii42 without ONNX Runtime CPU support because \
+pkg-config libonnxruntime was not found.)
+endif
+endif
+
 ifeq ($(II42_ENABLE_ONNXRUNTIME),1)
 ONNXRUNTIME_CPPFLAGS := $(shell pkg-config --cflags libonnxruntime 2>/dev/null)
 ONNXRUNTIME_LIBS := $(shell pkg-config --libs libonnxruntime 2>/dev/null)

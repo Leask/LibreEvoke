@@ -143,16 +143,16 @@ Current implementation status:
   runtime will use for `text -> atoms`.
 - `ii42_model_runtime_status(...)` exposes the same runtime information without
   throwing on failures, including the nested A172b decode contract.
-- `ii42_runtime_loader_status()` probes whether the backend can dynamically
-  load the ONNX Runtime C API and read the runtime version without making the
-  extension depend on that library at load time. The status includes the raw
-  probe string, structured library/version/error fields, and an explicit
-  `runtime_execution_linked` flag. It also reports whether the extension was
-  compiled with `II42_ENABLE_ONNXRUNTIME=1`.
+- `ii42_runtime_loader_status()` probes ONNX Runtime C API availability and
+  reports runtime-service state. Product ONNX text encoding requires the shared
+  runtime worker; ordinary backends do not hold model sessions.
+- `ii42_runtime_service_status()` reports the shared service worker, current
+  provider, counters, and whether text encoding is ready.
 - `ii42_model_search(...)` is present as the product string-first entrypoint,
   while `ii42_model_query_text(...)` remains the lower-level runtime boundary.
   Current builds support deterministic `runtime = "mock"` fixtures for parity
-  tests and return a clear runtime-enabled-build error for ONNX execution.
+  tests. ONNX execution requires `shared_preload_libraries = 'ii42'`; without
+  the shared service, product text query returns a clear unavailable error.
 - Runtime-enabled A172 builds read ONNX input/output tensor names from
   `manifest.runtime_io`, with fixture-compatible defaults as fallback names.
 - Runtime-enabled A172 builds support the first limited engineering tokenizer,
@@ -176,22 +176,25 @@ FROM ii42_model_query_text(
 The implementation can internally route through:
 
 ```text
-index metadata -> model checkout -> runtime cache -> query atoms
+index metadata -> model checkout -> shared runtime service -> query atoms
     -> ii42_model_query_atoms(...) -> ranked rows
 ```
 
 `ii42_model_query_atoms(...)` remains a debug and parity helper. It should not
 be the primary product API once A170 exists.
 
-## Runtime Cache
+## Runtime Service
 
-The runtime cache must be bounded and inspectable:
+Product runtime owns model sessions in a shared worker:
 
-- one parsed model entry per `(model_id, manifest_fingerprint)`;
-- deterministic invalidation when the model registry row changes;
-- configurable max resident models;
-- per-backend fallback if shared runtime cache is not ready;
-- SQL diagnostics for loaded model id, memory bytes, and cache hits.
+- `shared_preload_libraries = 'ii42'` is required for ONNX-backed SAE text
+  encoding;
+- ordinary SQL backends submit requests through
+  `ii42_runtime_service_query_atoms(...)`;
+- the runtime service currently uses the CPU ONNX provider, with future
+  accelerator packages named `cuda` and `coreml`;
+- if the shared service is unavailable, model-backed SAE text query is
+  unavailable rather than falling back to per-backend model loading.
 
 ## Error Rules
 
@@ -217,10 +220,11 @@ A170 is accepted when:
 - failure cases are covered by smoke tests.
 
 Current builds satisfy the deterministic mock-fixture, metadata failure, ONNX
-Runtime C API discovery, and optional A172 tiny ONNX execution parts of this
-contract. The remaining engineering work is replacing the tiny constant-output
-fixture with the promoted model tokenizer semantics. Runtime-enabled A172 builds
-also expose backend-local ONNX session cache diagnostics for load/hit state.
+Runtime C API discovery, A172 tiny ONNX direct-debug execution, and A172c
+shared-runtime-service execution parts of this contract. The remaining
+engineering work is replacing the tiny constant-output fixture with promoted
+model tokenizer semantics and expanding the service from a single request slot
+to production queueing.
 
 For a concrete checkout fixture that follows this layout, see
 [`a171-runtime-fixture.md`](a171-runtime-fixture.md).
@@ -228,10 +232,12 @@ For a concrete checkout fixture that follows this layout, see
 The scoring profile artifact contract is documented in
 [`a180-scoring-profile-reference.md`](a180-scoring-profile-reference.md).
 
-## Optional ONNX Runtime Build
+## ONNX Runtime Build And Service
 
-Default builds do not link ONNX Runtime. For the A172 dependency spike, install
-ONNX Runtime development files and build with:
+Default source builds use `II42_ENABLE_ONNXRUNTIME=auto`: if
+`pkg-config libonnxruntime` is available, CPU ONNX Runtime support is compiled
+in; otherwise the extension builds without text-runtime execution. To force
+runtime support:
 
 ```bash
 brew install onnxruntime
@@ -239,24 +245,22 @@ make II42_ENABLE_ONNXRUNTIME=1
 ```
 
 This enables C API headers and link flags through `pkg-config libonnxruntime`.
-With a `--tiny-onnx` fixture, `ii42_model_query_text(...)` can execute ONNX and
-route returned atoms into the scorer. The current tokenizer/output decoder is a
-limited engineering contract, not the final promoted model tokenizer. Production
-text queries still need the promoted model artifact, final tokenizer semantics,
-production cache sizing policy, and product gate evidence before this path is
-release-ready.
+With a `--tiny-onnx` fixture and a PostgreSQL server started with
+`shared_preload_libraries = 'ii42'`, `ii42_model_query_text(...)` can execute
+ONNX through the shared runtime worker and route returned atoms into the scorer.
+The current tokenizer/output decoder is a limited engineering contract, not the
+final promoted model tokenizer.
 
-Runtime-enabled builds expose the current backend session cache through:
+Runtime-enabled builds still expose the direct-debug backend session cache:
 
 ```sql
 SELECT ii42_onnxruntime_cache_state();
 SELECT ii42_onnxruntime_cache_clear();
 ```
 
-The cache is backend-local and stores a bounded LRU of loaded ONNX sessions.
-It avoids rebuilding recently used model sessions on every call. Cross-backend
-or shared model cache policy is still a later production decision, so operators
-must size this with the connection pool in mind.
+The direct-debug cache is backend-local and stores a bounded LRU of loaded ONNX
+sessions for `ii42_onnxruntime_query_atoms(...)`. Product text query does not
+use this cache; model sessions are owned by the runtime worker.
 
 The retention policy is controlled per backend:
 

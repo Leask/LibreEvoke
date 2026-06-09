@@ -804,6 +804,16 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'ii42_runtime_loader_status is missing';
         END IF;
 
+        IF to_regprocedure('ii42_runtime_service_status()') IS NULL THEN
+            RAISE EXCEPTION 'ii42_runtime_service_status is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_runtime_service_query_atoms(text,text)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_runtime_service_query_atoms is missing';
+        END IF;
+
         IF to_regprocedure('ii42_onnxruntime_build_info()') IS NULL THEN
             RAISE EXCEPTION 'ii42_onnxruntime_build_info is missing';
         END IF;
@@ -1589,7 +1599,7 @@ def a170_runtime_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'A170 runtime was not detected: %', status;
         END IF;
 
-        IF status#>>'{{runtime,runtime_provider}}' <> 'onnxruntime_c_api'
+        IF status#>>'{{runtime,runtime_provider}}' <> 'ii42_runtime_service'
             OR status#>>'{{runtime,runtime_address_type}}' <>
                 'server_local_artifact'
             OR status#>>'{{runtime,runtime_address}}'
@@ -1622,11 +1632,19 @@ def a170_runtime_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'A172b ONNX decode contract mismatch: %', status;
         END IF;
 
+        IF NULLIF(
+            status#>>'{{runtime,runtime_service,api_version}}',
+            ''
+        ) IS NULL THEN
+            RAISE EXCEPTION 'A172c runtime service status missing: %',
+                status;
+        END IF;
+
         IF (
             status#>>'{{runtime,can_execute_in_this_build}}'
         )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION
-                'A170 ONNX runtime should be preflight-only in this build: %',
+                'A170 ONNX runtime should require shared runtime service: %',
                 status;
         END IF;
 
@@ -1653,14 +1671,10 @@ def a170_runtime_sql(model_path: Path) -> str:
                 status;
         END IF;
 
-        IF (
-            status#>>'{{loader_status,runtime_execution_linked}}'
-        )::boolean IS DISTINCT FROM false THEN
-            RAISE EXCEPTION 'A170 runtime execution link state is wrong: %',
-                status;
-        END IF;
-
         IF position(
+            'SAE runtime service requires shared_preload_libraries'
+            IN COALESCE(status#>>'{{runtime,runtime_error}}', '')
+        ) = 0 AND position(
             'ONNX Runtime execution is not linked'
             IN COALESCE(status#>>'{{runtime,runtime_error}}', '')
         ) = 0 THEN
@@ -2754,7 +2768,7 @@ def main() -> None:
                     3
                 );
                 ''',
-                'A172 ONNX Runtime execution is not enabled',
+                'ii42 SAE runtime service is not available',
             )
             run_psql_expect_error(
                 args,

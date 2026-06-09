@@ -1,5 +1,6 @@
 #include "postgres.h"
 
+#include "access/xact.h"
 #include <ctype.h>
 #include <dlfcn.h>
 #include <errno.h>
@@ -11,6 +12,8 @@
 
 #include "access/htup_details.h"
 #include "catalog/namespace.h"
+#include "catalog/pg_authid_d.h"
+#include "catalog/pg_database_d.h"
 #include "catalog/pg_type_d.h"
 #include "common/cryptohash.h"
 #include "common/sha2.h"
@@ -18,14 +21,20 @@
 #include "funcapi.h"
 #include "lib/stringinfo.h"
 #include "miscadmin.h"
+#include "postmaster/bgworker.h"
+#include "storage/latch.h"
 #include "storage/itemptr.h"
+#include "storage/proc.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
 #include "utils/jsonb.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
+#include "utils/snapmgr.h"
 #include "utils/timestamp.h"
 #include "utils/tuplestore.h"
+
+#include "ii42_runtime_service.h"
 
 #ifdef II42_ENABLE_ONNXRUNTIME
 #include <onnxruntime_c_api.h>
@@ -6332,24 +6341,13 @@ ii42_ort_cache_session(
 }
 #endif
 
-PG_FUNCTION_INFO_V1(ii42_onnxruntime_query_atoms);
-Datum
-ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
+#ifdef II42_ENABLE_ONNXRUNTIME
+static char *
+ii42_onnxruntime_query_atoms_json(
+    const char *model_path,
+    char *query_text
+)
 {
-#ifndef II42_ENABLE_ONNXRUNTIME
-    ereport(
-        ERROR,
-        (
-            errmsg("A172 ONNX Runtime execution is not enabled"),
-            errdetail(
-                "Rebuild ii42 with II42_ENABLE_ONNXRUNTIME=1 to execute "
-                "ONNX text-to-atoms fixtures.")
-        )
-    );
-    PG_RETURN_NULL();
-#else
-    char *model_path;
-    char *query_text;
     char *manifest_text;
     Datum manifest;
     char *encoder_relpath;
@@ -6382,15 +6380,11 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     double load_ms;
     bool cache_hit;
 
-    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    if (model_path == NULL || model_path[0] == '\0')
     {
-        ereport(ERROR, (errmsg("model path and query text are required")));
+        ereport(ERROR, (errmsg("model path is required")));
     }
-
-    a150_require_superuser();
-    model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
-    query_text = text_to_cstring(PG_GETARG_TEXT_PP(1));
-    if (query_text[0] == '\0')
+    if (query_text == NULL || query_text[0] == '\0')
     {
         ereport(ERROR, (errmsg("query text must not be empty")));
     }
@@ -6623,8 +6617,509 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
         ort->ReleaseEnv(transient_env);
     }
 
-    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data)));
+    return json.data;
+}
 #endif
+
+PG_FUNCTION_INFO_V1(ii42_onnxruntime_query_atoms);
+Datum
+ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
+{
+#ifndef II42_ENABLE_ONNXRUNTIME
+    ereport(
+        ERROR,
+        (
+            errmsg("A172 ONNX Runtime execution is not enabled"),
+            errdetail(
+                "Rebuild ii42 with II42_ENABLE_ONNXRUNTIME=1 to execute "
+                "ONNX text-to-atoms fixtures.")
+        )
+    );
+    PG_RETURN_NULL();
+#else
+    char *model_path;
+    char *query_text;
+    char *json;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    {
+        ereport(ERROR, (errmsg("model path and query text are required")));
+    }
+
+    a150_require_superuser();
+    model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
+    query_text = text_to_cstring(PG_GETARG_TEXT_PP(1));
+    json = ii42_onnxruntime_query_atoms_json(model_path, query_text);
+
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json)));
+#endif
+}
+
+static bool
+ii42_runtime_service_available(void)
+{
+    return ii42_runtime_service != NULL &&
+        ii42_runtime_service->magic == II42_RUNTIME_SERVICE_MAGIC &&
+        ii42_runtime_service->version == II42_RUNTIME_SERVICE_VERSION;
+}
+
+static void
+ii42_runtime_service_copy_status(StringInfoData *json)
+{
+    bool available;
+    bool worker_started = false;
+    bool worker_ready = false;
+    bool request_pending = false;
+    bool request_processing = false;
+    bool response_ready = false;
+    pid_t worker_pid = 0;
+    uint64 request_id = 0;
+    uint64 completed_request_id = 0;
+    uint64 requests = 0;
+    uint64 successes = 0;
+    uint64 failures = 0;
+    uint64 busy_rejections = 0;
+    TimestampTz worker_started_at = 0;
+    TimestampTz last_request_at = 0;
+    TimestampTz last_response_at = 0;
+    char provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
+    char active_provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
+
+    provider[0] = '\0';
+    active_provider[0] = '\0';
+    available = ii42_runtime_service_available();
+    if (available)
+    {
+        SpinLockAcquire(&ii42_runtime_service->mutex);
+        worker_started = ii42_runtime_service->worker_started;
+        worker_ready = ii42_runtime_service->worker_ready;
+        request_pending = ii42_runtime_service->request_pending;
+        request_processing = ii42_runtime_service->request_processing;
+        response_ready = ii42_runtime_service->response_ready;
+        worker_pid = ii42_runtime_service->worker_pid;
+        request_id = ii42_runtime_service->request_id;
+        completed_request_id = ii42_runtime_service->completed_request_id;
+        requests = ii42_runtime_service->requests;
+        successes = ii42_runtime_service->successes;
+        failures = ii42_runtime_service->failures;
+        busy_rejections = ii42_runtime_service->busy_rejections;
+        worker_started_at = ii42_runtime_service->worker_started_at;
+        last_request_at = ii42_runtime_service->last_request_at;
+        last_response_at = ii42_runtime_service->last_response_at;
+        strlcpy(provider, ii42_runtime_service->provider, sizeof(provider));
+        strlcpy(
+            active_provider,
+            ii42_runtime_service->active_provider,
+            sizeof(active_provider)
+        );
+        SpinLockRelease(&ii42_runtime_service->mutex);
+    }
+
+    initStringInfo(json);
+    appendStringInfoString(json, "{\"api_version\":\"A172c\",");
+    appendStringInfo(json, "\"shared_memory_available\":%s,",
+        available ? "true" : "false");
+    appendStringInfo(json, "\"worker_started\":%s,",
+        worker_started ? "true" : "false");
+    appendStringInfo(json, "\"worker_ready\":%s,",
+        worker_ready ? "true" : "false");
+    appendStringInfo(json, "\"request_pending\":%s,",
+        request_pending ? "true" : "false");
+    appendStringInfo(json, "\"request_processing\":%s,",
+        request_processing ? "true" : "false");
+    appendStringInfo(json, "\"response_ready\":%s,",
+        response_ready ? "true" : "false");
+    appendStringInfo(json, "\"worker_pid\":%d,", (int) worker_pid);
+    appendStringInfo(json, "\"request_id\":%llu,",
+        (unsigned long long) request_id);
+    appendStringInfo(json, "\"completed_request_id\":%llu,",
+        (unsigned long long) completed_request_id);
+    appendStringInfo(json, "\"requests\":%llu,",
+        (unsigned long long) requests);
+    appendStringInfo(json, "\"successes\":%llu,",
+        (unsigned long long) successes);
+    appendStringInfo(json, "\"failures\":%llu,",
+        (unsigned long long) failures);
+    appendStringInfo(json, "\"busy_rejections\":%llu,",
+        (unsigned long long) busy_rejections);
+    appendStringInfo(json, "\"worker_started_at\":%lld,",
+        (long long) worker_started_at);
+    appendStringInfo(json, "\"last_request_at\":%lld,",
+        (long long) last_request_at);
+    appendStringInfo(json, "\"last_response_at\":%lld,",
+        (long long) last_response_at);
+    appendStringInfoString(json, "\"provider\":");
+    ii42_append_json_string(json, provider[0] == '\0' ? "auto" : provider);
+    appendStringInfoString(json, ",\"active_provider\":");
+    ii42_append_json_string(
+        json,
+        active_provider[0] == '\0' ? "cpu" : active_provider
+    );
+    appendStringInfoString(json, ",\"model_owner\":\"runtime_worker\",");
+    appendStringInfoString(json, "\"backend_model_loading_allowed\":false,");
+    appendStringInfoString(json, "\"cpu_builtin\":");
+#ifdef II42_ENABLE_ONNXRUNTIME
+    appendStringInfoString(json, "true,");
+#else
+    appendStringInfoString(json, "false,");
+#endif
+    appendStringInfoString(
+        json,
+        "\"accelerator_packages\":[\"cuda\",\"coreml\"],"
+        "\"fallback_order\":[\"cuda\",\"coreml\",\"cpu\"],"
+        "\"ready_for_text_encoding\":"
+    );
+#ifdef II42_ENABLE_ONNXRUNTIME
+    appendStringInfoString(json, worker_ready ? "true" : "false");
+#else
+    appendStringInfoString(json, "false");
+#endif
+    appendStringInfoChar(json, '}');
+}
+
+PG_FUNCTION_INFO_V1(ii42_runtime_service_status);
+Datum
+ii42_runtime_service_status(PG_FUNCTION_ARGS)
+{
+    StringInfoData json;
+
+    ii42_runtime_service_copy_status(&json);
+    PG_RETURN_DATUM(DirectFunctionCall1(jsonb_in, CStringGetDatum(json.data)));
+}
+
+static void
+ii42_runtime_service_store_response(
+    uint64 request_id,
+    const char *result_json,
+    const char *error_message
+)
+{
+    SpinLockAcquire(&ii42_runtime_service->mutex);
+    ii42_runtime_service->request_processing = false;
+    ii42_runtime_service->response_ready = true;
+    ii42_runtime_service->response_error = error_message != NULL;
+    ii42_runtime_service->completed_request_id = request_id;
+    ii42_runtime_service->last_response_at = GetCurrentTimestamp();
+    if (error_message == NULL)
+    {
+        ii42_runtime_service->successes++;
+        ii42_runtime_service->error[0] = '\0';
+        ii42_runtime_service->result_len = strlen(result_json);
+        if (ii42_runtime_service->result_len >=
+            II42_RUNTIME_SERVICE_RESULT_MAX_BYTES)
+        {
+            ii42_runtime_service->result_len =
+                II42_RUNTIME_SERVICE_RESULT_MAX_BYTES - 1;
+        }
+        memcpy(
+            ii42_runtime_service->result_json,
+            result_json,
+            ii42_runtime_service->result_len
+        );
+        ii42_runtime_service->result_json[
+            ii42_runtime_service->result_len] = '\0';
+    }
+    else
+    {
+        ii42_runtime_service->failures++;
+        ii42_runtime_service->result_len = 0;
+        ii42_runtime_service->result_json[0] = '\0';
+        strlcpy(
+            ii42_runtime_service->error,
+            error_message,
+            sizeof(ii42_runtime_service->error)
+        );
+    }
+    SpinLockRelease(&ii42_runtime_service->mutex);
+}
+
+PG_FUNCTION_INFO_V1(ii42_runtime_service_query_atoms);
+Datum
+ii42_runtime_service_query_atoms(PG_FUNCTION_ARGS)
+{
+    char *model_path;
+    char *query_text;
+    Size query_len;
+    uint64 request_id;
+    double started_ms;
+    char *result_json = NULL;
+    char *error_message = NULL;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1))
+    {
+        ereport(ERROR, (errmsg("model path and query text are required")));
+    }
+
+    a150_require_superuser();
+    model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
+    query_text = text_to_cstring(PG_GETARG_TEXT_PP(1));
+    query_len = strlen(query_text);
+    if (model_path[0] == '\0' || query_len == 0)
+    {
+        ereport(ERROR, (errmsg("model path and query text must not be empty")));
+    }
+    if (strlen(model_path) >= MAXPGPATH)
+    {
+        ereport(ERROR, (errmsg("model path is too long for ii42 runtime service")));
+    }
+    if (query_len >= II42_RUNTIME_SERVICE_TEXT_MAX_BYTES)
+    {
+        ereport(ERROR, (errmsg("query text is too long for ii42 runtime service")));
+    }
+    if (!ii42_runtime_service_available())
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 SAE runtime service is not available"),
+                errdetail(
+                    "Load ii42 through shared_preload_libraries so the "
+                    "shared runtime worker owns model sessions.")
+            )
+        );
+    }
+
+    SpinLockAcquire(&ii42_runtime_service->mutex);
+    if (!ii42_runtime_service->worker_ready)
+    {
+        SpinLockRelease(&ii42_runtime_service->mutex);
+        ereport(ERROR, (errmsg("ii42 SAE runtime worker is not ready")));
+    }
+    if (ii42_runtime_service->request_pending ||
+        ii42_runtime_service->request_processing ||
+        ii42_runtime_service->response_ready)
+    {
+        ii42_runtime_service->busy_rejections++;
+        SpinLockRelease(&ii42_runtime_service->mutex);
+        ereport(ERROR, (errmsg("ii42 SAE runtime service is busy")));
+    }
+
+    ii42_runtime_service->request_id++;
+    request_id = ii42_runtime_service->request_id;
+    ii42_runtime_service->requests++;
+    ii42_runtime_service->last_request_at = GetCurrentTimestamp();
+    ii42_runtime_service->response_error = false;
+    ii42_runtime_service->completed_request_id = 0;
+    ii42_runtime_service->result_len = 0;
+    ii42_runtime_service->result_json[0] = '\0';
+    ii42_runtime_service->error[0] = '\0';
+    strlcpy(
+        ii42_runtime_service->model_path,
+        model_path,
+        sizeof(ii42_runtime_service->model_path)
+    );
+    memcpy(ii42_runtime_service->query_text, query_text, query_len);
+    ii42_runtime_service->query_text[query_len] = '\0';
+    ii42_runtime_service->query_len = query_len;
+    ii42_runtime_service->request_pending = true;
+    SpinLockRelease(&ii42_runtime_service->mutex);
+
+    started_ms = ii42_monotonic_ms();
+    for (;;)
+    {
+        bool ready;
+        bool is_error;
+        Size result_len;
+
+        CHECK_FOR_INTERRUPTS();
+        SpinLockAcquire(&ii42_runtime_service->mutex);
+        ready = ii42_runtime_service->response_ready &&
+            ii42_runtime_service->completed_request_id == request_id;
+        if (ready)
+        {
+            is_error = ii42_runtime_service->response_error;
+            if (is_error)
+            {
+                error_message = pstrdup(ii42_runtime_service->error);
+            }
+            else
+            {
+                result_len = ii42_runtime_service->result_len;
+                result_json = palloc(result_len + 1);
+                memcpy(
+                    result_json,
+                    ii42_runtime_service->result_json,
+                    result_len
+                );
+                result_json[result_len] = '\0';
+            }
+            ii42_runtime_service->response_ready = false;
+            ii42_runtime_service->response_error = false;
+            SpinLockRelease(&ii42_runtime_service->mutex);
+            break;
+        }
+        SpinLockRelease(&ii42_runtime_service->mutex);
+
+        if (ii42_monotonic_ms() - started_ms > 30000.0)
+        {
+            ereport(ERROR, (errmsg("ii42 SAE runtime service timed out")));
+        }
+        pg_usleep(1000L);
+    }
+
+    if (error_message != NULL)
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 SAE runtime service failed"),
+                errdetail("%s", error_message)
+            )
+        );
+    }
+
+    PG_RETURN_DATUM(DirectFunctionCall1(
+        jsonb_in,
+        CStringGetDatum(result_json)
+    ));
+}
+
+PGDLLEXPORT void
+ii42_runtime_worker_main(Datum main_arg)
+{
+    BackgroundWorkerUnblockSignals();
+    BackgroundWorkerInitializeConnectionByOid(
+        Template1DbOid,
+        BOOTSTRAP_SUPERUSERID,
+        BGWORKER_BYPASS_ALLOWCONN | BGWORKER_BYPASS_ROLELOGINCHECK
+    );
+
+    if (ii42_runtime_service_available())
+    {
+        SpinLockAcquire(&ii42_runtime_service->mutex);
+        ii42_runtime_service->worker_started = true;
+        ii42_runtime_service->worker_ready = true;
+        ii42_runtime_service->worker_pid = MyProcPid;
+        ii42_runtime_service->worker_started_at = GetCurrentTimestamp();
+        snprintf(
+            ii42_runtime_service->provider,
+            sizeof(ii42_runtime_service->provider),
+            "auto"
+        );
+        snprintf(
+            ii42_runtime_service->active_provider,
+            sizeof(ii42_runtime_service->active_provider),
+            "cpu"
+        );
+        SpinLockRelease(&ii42_runtime_service->mutex);
+    }
+
+    for (;;)
+    {
+        bool has_request = false;
+        uint64 request_id = 0;
+        char model_path[MAXPGPATH];
+        char *query_text = NULL;
+        char *result_json = NULL;
+        char error_message[II42_RUNTIME_SERVICE_ERROR_MAX_BYTES];
+        bool started_xact = false;
+        bool pushed_snapshot = false;
+
+        CHECK_FOR_INTERRUPTS();
+        if (!ii42_runtime_service_available())
+        {
+            pg_usleep(10000L);
+            continue;
+        }
+
+        error_message[0] = '\0';
+        SpinLockAcquire(&ii42_runtime_service->mutex);
+        if (ii42_runtime_service->request_pending &&
+            !ii42_runtime_service->request_processing)
+        {
+            Size query_len = ii42_runtime_service->query_len;
+
+            has_request = true;
+            request_id = ii42_runtime_service->request_id;
+            strlcpy(model_path, ii42_runtime_service->model_path,
+                sizeof(model_path));
+            query_text = palloc(query_len + 1);
+            memcpy(query_text, ii42_runtime_service->query_text, query_len);
+            query_text[query_len] = '\0';
+            ii42_runtime_service->request_pending = false;
+            ii42_runtime_service->request_processing = true;
+        }
+        SpinLockRelease(&ii42_runtime_service->mutex);
+
+        if (!has_request)
+        {
+            pg_usleep(1000L);
+            continue;
+        }
+
+#ifdef II42_ENABLE_ONNXRUNTIME
+        StartTransactionCommand();
+        started_xact = true;
+        PushActiveSnapshot(GetTransactionSnapshot());
+        pushed_snapshot = true;
+        PG_TRY();
+        {
+            result_json = ii42_onnxruntime_query_atoms_json(
+                model_path,
+                query_text
+            );
+            if (strlen(result_json) >= II42_RUNTIME_SERVICE_RESULT_MAX_BYTES)
+            {
+                snprintf(
+                    error_message,
+                    sizeof(error_message),
+                    "runtime result exceeds shared response buffer"
+                );
+                result_json = NULL;
+            }
+            PopActiveSnapshot();
+            pushed_snapshot = false;
+            CommitTransactionCommand();
+            started_xact = false;
+        }
+        PG_CATCH();
+        {
+            ErrorData *edata;
+
+            edata = CopyErrorData();
+            FlushErrorState();
+            if (pushed_snapshot)
+            {
+                PopActiveSnapshot();
+                pushed_snapshot = false;
+            }
+            if (started_xact)
+            {
+                AbortCurrentTransaction();
+                started_xact = false;
+            }
+            snprintf(
+                error_message,
+                sizeof(error_message),
+                "%s",
+                edata->message ? edata->message : "unknown runtime error"
+            );
+            FreeErrorData(edata);
+            result_json = NULL;
+        }
+        PG_END_TRY();
+#else
+        snprintf(
+            error_message,
+            sizeof(error_message),
+            "ii42 was built without ONNX Runtime CPU support"
+        );
+#endif
+
+        ii42_runtime_service_store_response(
+            request_id,
+            result_json,
+            error_message[0] == '\0' ? NULL : error_message
+        );
+        if (query_text != NULL)
+        {
+            pfree(query_text);
+        }
+        if (result_json != NULL)
+        {
+            pfree(result_json);
+        }
+    }
 }
 
 PG_FUNCTION_INFO_V1(ii42_onnxruntime_cache_clear);

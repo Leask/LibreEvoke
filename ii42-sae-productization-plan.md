@@ -36,9 +36,10 @@ Current default interpretation:
 - `A150/A160/A170` is the current API-facing engineering layer. It supports
   model checkout metadata, model-backed index reloptions, read-only generation
   publishing from bytea/files/precomputed atom tables, deterministic query
-  parity, runtime manifest validation, ONNX Runtime C API discovery, and tiny
-  fixture ONNX execution. It does not yet execute a real promoted
-  text-to-atoms model inside PostgreSQL.
+  parity, runtime manifest validation, ONNX Runtime C API discovery, shared
+  runtime-service status, and tiny fixture ONNX execution through the runtime
+  worker when ii42 is loaded with `shared_preload_libraries`. It does not yet
+  execute a real promoted text-to-atoms model inside PostgreSQL.
 - Native read-only SAE/evidence-atom SQL functions exist as research/runtime
   harnesses. The model-backed product helpers can now route through them when
   query atoms are supplied directly or by deterministic mock runtime fixtures.
@@ -67,12 +68,16 @@ Implemented and verified:
 - atom-table validation diagnostics before build/publish;
 - generation metadata snapshots that record builder and atom-table status;
 - non-throwing model index/runtime status helpers;
-- ONNX Runtime C API loader/version discovery without hard-linking;
-- optional `II42_ENABLE_ONNXRUNTIME=1` build wiring through
-  `pkg-config libonnxruntime`;
-- A172 tiny ONNX text-to-atoms fixture and optional runtime-enabled smoke test;
-- backend-local ONNX session cache diagnostics and clear helper for
-  runtime-enabled builds;
+- ONNX Runtime C API loader/version discovery;
+- default `II42_ENABLE_ONNXRUNTIME=auto` build wiring through
+  `pkg-config libonnxruntime`, so CPU ONNX Runtime is compiled in when the
+  development package is available;
+- A172 tiny ONNX text-to-atoms fixture and runtime-enabled smoke tests;
+- A172c shared runtime-service worker contract. Product `text -> atoms` paths
+  require `shared_preload_libraries = 'ii42'`; ordinary backends do not own
+  model sessions and call the runtime service instead;
+- backend-local ONNX session cache diagnostics and clear helper for direct
+  runtime debugging only;
 - A172b runtime ABI/decode contract and `bm25sae_v1` scoring contract SQL
   helpers;
 - limited artifact-driven ONNX tokenizer/output decoding through
@@ -101,8 +106,9 @@ Implemented and verified:
   tombstone, overlay status, semantic debt ledger, configured reloptions, and
   worker-facing semantic debt consumption, semantic maintenance plan helpers,
   configured foreground-debt bridge, and retired-generation finalizer;
-- bounded `ii42.onnxruntime_session_cache_size` policy with backend-local LRU
-  retention for ONNX Runtime sessions;
+- bounded `ii42.onnxruntime_session_cache_size` policy retained for direct
+  ONNX debug helpers; product text query sessions are owned by the shared
+  runtime worker;
 - manifest-driven ONNX Runtime input/output tensor names through
   `runtime_io`;
 - top-level model deployment readiness summary for atom/text query paths;
@@ -184,9 +190,9 @@ The exact names can still change. The important shape is:
 | Model quality gate | Open | Promote M160A/M160B only after official full-corpus matrix beats BM25+dense and cost is acceptable |
 | A150 model registry | Usable | Keep compatibility aliases but document generic product names as canonical |
 | Model checkout contract | Partial | Required manifest fields, A170 runtime ABI and runtime IO whitelist, runtime provider/address/parameter import plan, artifact path/checksum validation, and model/generation compatibility checks exist |
-| Built-in encoder runtime | Partial | ONNX Runtime is the selected first runtime; A172b exposes model-agnostic tokenizer/output/batch decode contracts and runtime-enabled builds execute the A172 fixture while promoted-model tokenizer semantics remain pending |
+| Built-in encoder runtime | Partial | ONNX Runtime CPU is the selected first runtime; A172b exposes tokenizer/output/batch decode contracts and A172c routes product text encoding through a shared runtime worker, while promoted-model tokenizer semantics remain pending |
 | Document generation build | Partial | Low-level EATMH builder, precomputed-atom table builder, row-by-row runtime text builder, job-visible text runner, and A190d chunk/batch-control runner exist; native batch ABI and external-scale scheduler remain pending |
-| Query-time text-to-atoms | Partial | `ii42_model_search(...)` is the current product-facing wrapper over `ii42_model_query_text(...)`; deterministic mock fixtures and optional A172 tiny ONNX execution work through a model-agnostic tokenizer/output contract, while promoted-model execution is still pending |
+| Query-time text-to-atoms | Partial | `ii42_model_search(...)` is the current product-facing wrapper over `ii42_model_query_text(...)`; deterministic mock fixtures work without runtime service, and ONNX text encoding requires the A172c shared runtime worker |
 | Unified BM25+SAE scoring | Partial | `bm25sae_v1` contract and A180b scoring-config extraction exist; learned constants remain model-artifact data rather than SQL code |
 | Read-only generation storage | Usable | Product helpers publish/delete model-backed generations from `bytea`, server-local files, and precomputed atom tables |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
@@ -365,7 +371,8 @@ Tasks:
 - Define encoder input normalization, tokenizer files, and max length.
 - Keep `ii42_model_search(...)` as the stable public SQL entrypoint, with
   `ii42_model_query_text(...)` retained as the lower-level runtime boundary.
-- Load model once per backend or shared worker with a bounded cache.
+- Load model sessions only inside the shared runtime worker for product
+  `text -> atoms`; ordinary backends must not hold model sessions.
 - Convert output to top-k query atoms and weights.
 - Add runtime diagnostics:
   - model id;
@@ -697,12 +704,17 @@ Current completed slice:
    convergence, threshold due, failed encode safety, delete tombstones, and
    `VACUUM` safety.
 27. Runtime-enabled builds expose `ii42_onnxruntime_cache_state()` and
-   `ii42_onnxruntime_cache_clear()`. The A172 smoke verifies first-query
-   miss/load, second-query hit behavior, and multi-model LRU eviction for tiny
-   ONNX fixtures.
-28. `ii42.onnxruntime_session_cache_size` supports the initial production cache
-   policy: `0` disables retained sessions for cold-load/debug tests, while
-   positive values retain a bounded backend-local LRU of loaded ONNX sessions.
+   `ii42_onnxruntime_cache_clear()` for direct ONNX debug helpers. The A172
+   smoke verifies first-query miss/load, second-query hit behavior, and
+   multi-model LRU eviction for tiny ONNX fixtures.
+28. A172c adds `ii42_runtime_service_status()` and
+   `ii42_runtime_service_query_atoms(...)`. The temp-PostgreSQL smoke starts a
+   cluster with `shared_preload_libraries = 'ii42'` and verifies that
+   `ii42_model_query_text(...)` executes through the shared runtime worker.
+29. `ii42.onnxruntime_session_cache_size` remains a direct-debug cache policy:
+   `0` disables retained sessions for cold-load/debug tests, while positive
+   values retain a bounded backend-local LRU. Product text query does not use
+   backend-owned model sessions.
 
 Next engineering work:
 
@@ -717,10 +729,11 @@ Next engineering work:
    - final tokenizer/normalizer;
    - final output decoder;
    - model-specific diagnostics beyond the current limited contract.
-4. Tune the backend-local ONNX LRU cache after the real model size and query
+4. Expand the A172c runtime service after the real model size and query
    concurrency are known:
+   - request queue depth and worker-pool sizing;
    - memory accounting;
-   - eviction behavior;
+   - provider fallback from CUDA/CoreML packages to CPU;
    - load failure counters.
 5. Extend the A190d text-table generation worker for production-scale corpora:
    - native runtime batch ABI and runtime call amortization;

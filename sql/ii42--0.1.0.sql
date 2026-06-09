@@ -1914,6 +1914,25 @@ LANGUAGE C VOLATILE PARALLEL UNSAFE;
 COMMENT ON FUNCTION ii42_onnxruntime_cache_state() IS
 'Inspect current backend ONNX Runtime session cache diagnostics.';
 
+CREATE FUNCTION ii42_runtime_service_status()
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_runtime_service_status'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_runtime_service_status() IS
+'Inspect the shared ii42 SAE runtime worker that owns model sessions.';
+
+CREATE FUNCTION ii42_runtime_service_query_atoms(
+    model_path text,
+    query_text text
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_runtime_service_query_atoms'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_runtime_service_query_atoms(text, text) IS
+'Encode text through the shared ii42 SAE runtime service instead of loading model sessions in the caller backend.';
+
 CREATE FUNCTION ii42_runtime_loader_status()
 RETURNS jsonb
 LANGUAGE SQL VOLATILE PARALLEL UNSAFE
@@ -1960,7 +1979,8 @@ AS $$
                 WHEN build.result LIKE 'enabled:%' THEN NULL
                 ELSE 'ONNX Runtime query execution is not linked in this ii42 build'
             END,
-        'onnxruntime_cache', ii42_onnxruntime_cache_state()
+        'onnxruntime_cache', ii42_onnxruntime_cache_state(),
+        'runtime_service', ii42_runtime_service_status()
     )
     FROM probe, build
 $$;
@@ -3579,6 +3599,7 @@ DECLARE
     runtime_address_type text;
     runtime_parameters jsonb;
     runtime_error text;
+    runtime_service jsonb;
 BEGIN
     IF NULLIF(model_path, '') IS NULL THEN
         RAISE EXCEPTION 'ii42 model path must not be empty';
@@ -3621,15 +3642,27 @@ BEGIN
         manifest->'runtime_parameters',
         '{}'::jsonb
     ) || runtime_overrides;
+    runtime_service := CASE
+        WHEN runtime = 'onnxruntime' THEN ii42_runtime_service_status()
+        ELSE NULL
+    END;
     runtime_error := CASE
         WHEN runtime = 'mock' THEN NULL
         WHEN runtime = 'onnxruntime'
              AND runtime_address_type <> 'server_local_artifact' THEN
             'ONNX Runtime requires a server-local encoder artifact'
         WHEN runtime = 'onnxruntime'
-             AND ii42_onnxruntime_build_info() LIKE 'enabled:%' THEN NULL
-        WHEN runtime = 'onnxruntime' THEN
+             AND ii42_onnxruntime_build_info() NOT LIKE 'enabled:%' THEN
             'ONNX Runtime execution is not linked in this ii42 build'
+        WHEN runtime = 'onnxruntime' THEN
+            CASE
+                WHEN COALESCE(
+                    (runtime_service->>'ready_for_text_encoding')::boolean,
+                    false
+                ) THEN NULL
+                ELSE
+                    'II-42 SAE runtime service requires shared_preload_libraries and a ready runtime worker'
+            END
         ELSE format('unsupported ii42 model runtime: %s', runtime)
     END;
 
@@ -3641,10 +3674,11 @@ BEGIN
         'runtime_abi', manifest->>'runtime_abi',
         'model_format', manifest->>'model_format',
         'runtime_provider', CASE
-            WHEN runtime = 'onnxruntime' THEN 'onnxruntime_c_api'
+            WHEN runtime = 'onnxruntime' THEN 'ii42_runtime_service'
             WHEN runtime = 'mock' THEN 'manifest_fixture'
             ELSE runtime
         END,
+        'runtime_service', runtime_service,
         'runtime_address', runtime_address,
         'runtime_address_type', runtime_address_type,
         'runtime_parameters', runtime_parameters,
@@ -7436,6 +7470,7 @@ BEGIN
         'runtime_abi', import_plan->>'runtime_abi',
         'model_format', import_plan->>'model_format',
         'runtime_provider', import_plan->>'runtime_provider',
+        'runtime_service', import_plan->'runtime_service',
         'runtime_address', import_plan->>'runtime_address',
         'runtime_address_type', import_plan->>'runtime_address_type',
         'runtime_parameters', import_plan->'runtime_parameters',
@@ -8164,7 +8199,7 @@ BEGIN
         FROM jsonb_array_elements_text(query_spec->'weights')
             WITH ORDINALITY AS weight(value, ordinality);
     ELSIF runtime = 'onnxruntime' THEN
-        onnx_result := ii42_onnxruntime_query_atoms(
+        onnx_result := ii42_runtime_service_query_atoms(
             runtime_config->>'model_path',
             input_text
         );

@@ -211,13 +211,22 @@ def smoke_sql(
                 build_info;
         END IF;
 
+        PERFORM set_config('ii42.onnxruntime_session_cache_size', '1', true);
+
         SELECT ii42_model_runtime_status('docs_body_idx'::regclass)
         INTO runtime_status;
 
         IF (
             runtime_status#>>'{{runtime,can_execute_in_this_build}}'
-        )::boolean IS DISTINCT FROM true THEN
-            RAISE EXCEPTION 'runtime should be executable: %',
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION 'runtime should require shared service: %',
+                runtime_status;
+        END IF;
+
+        IF (
+            runtime_status#>>'{{runtime,runtime_service,shared_memory_available}}'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION 'smoke server should not have shared service: %',
                 runtime_status;
         END IF;
 
@@ -226,8 +235,8 @@ def smoke_sql(
 
         IF (
             deployment_status->>'text_query_ready'
-        )::boolean IS DISTINCT FROM true THEN
-            RAISE EXCEPTION 'text query should be deployment-ready: %',
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION 'text query should need shared runtime service: %',
                 deployment_status;
         END IF;
 
@@ -258,20 +267,23 @@ def smoke_sql(
                 direct_runtime_result;
         END IF;
 
-        PERFORM ii42_onnxruntime_cache_clear();
-
-        SELECT array_agg(doc_ord ORDER BY rank)
-        INTO actual
-        FROM ii42_model_query_text(
-            'docs_body_idx'::regclass,
-            'any text reaches tiny onnx',
-            3
-        );
-
-        IF actual IS DISTINCT FROM expected THEN
-            RAISE EXCEPTION 'A172 ONNX query mismatch: expected % actual %',
-                expected, actual;
-        END IF;
+        BEGIN
+            PERFORM *
+            FROM ii42_model_query_text(
+                'docs_body_idx'::regclass,
+                'product text query requires service',
+                3
+            );
+            RAISE EXCEPTION 'product text query should require runtime service';
+        EXCEPTION WHEN others THEN
+            IF position(
+                'SAE runtime service'
+                IN SQLERRM
+            ) = 0 THEN
+                RAISE EXCEPTION 'unexpected model_query_text error: %',
+                    SQLERRM;
+            END IF;
+        END;
 
         SELECT ii42_onnxruntime_cache_state()
         INTO cache_status;
@@ -287,18 +299,10 @@ def smoke_sql(
                 cache_status;
         END IF;
 
-        SELECT array_agg(doc_ord ORDER BY rank)
-        INTO actual
-        FROM ii42_model_query_text(
-            'docs_body_idx'::regclass,
-            'any text reaches tiny onnx again',
-            3
+        PERFORM ii42_onnxruntime_query_atoms(
+            '{escaped_path}',
+            'direct runtime io smoke again'
         );
-
-        IF actual IS DISTINCT FROM expected THEN
-            RAISE EXCEPTION 'A172 cached ONNX query mismatch: expected % actual %',
-                expected, actual;
-        END IF;
 
         SELECT ii42_onnxruntime_cache_state()
         INTO cache_status;
@@ -351,18 +355,10 @@ def smoke_sql(
         PERFORM set_config('ii42.onnxruntime_session_cache_size', '0', true);
         PERFORM ii42_onnxruntime_cache_clear();
 
-        SELECT array_agg(doc_ord ORDER BY rank)
-        INTO actual
-        FROM ii42_model_query_text(
-            'docs_body_idx'::regclass,
-            'disabled cache still executes tiny onnx',
-            3
+        PERFORM ii42_onnxruntime_query_atoms(
+            '{escaped_path}',
+            'disabled debug cache still executes tiny onnx'
         );
-
-        IF actual IS DISTINCT FROM expected THEN
-            RAISE EXCEPTION 'A172 no-cache ONNX query mismatch: expected % actual %',
-                expected, actual;
-        END IF;
 
         SELECT ii42_onnxruntime_cache_state()
         INTO cache_status;

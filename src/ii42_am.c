@@ -71,6 +71,7 @@
 #include "ii42_core.h"
 #include "ii42_pg_common.h"
 #include "ii42_query.h"
+#include "ii42_runtime_service.h"
 #include "ii42_storage.h"
 #include "ii42_text.h"
 
@@ -1150,6 +1151,7 @@ extern int ii42_onnxruntime_session_cache_size;
 static shmem_request_hook_type ii42_prev_shmem_request_hook = NULL;
 static shmem_startup_hook_type ii42_prev_shmem_startup_hook = NULL;
 static ii42_am_shared_preload_control *ii42_shared_preload = NULL;
+ii42_runtime_service_control *ii42_runtime_service = NULL;
 
 static const relopt_enum_elt_def ii42_method_members[] = {
     {"robertson", II42_METHOD_ROBERTSON},
@@ -6870,6 +6872,12 @@ ii42_am_shared_preload_shmem_size(void)
         arena_size;
 }
 
+static Size
+ii42_am_runtime_service_shmem_size(void)
+{
+    return MAXALIGN(sizeof(ii42_runtime_service_control));
+}
+
 static bool
 ii42_am_shared_preload_available(void)
 {
@@ -6973,6 +6981,7 @@ ii42_am_shmem_request(void)
     {
         RequestAddinShmemSpace(shmem_size);
     }
+    RequestAddinShmemSpace(ii42_am_runtime_service_shmem_size());
 }
 
 static void
@@ -6994,6 +7003,27 @@ ii42_am_shmem_startup(void)
     }
 
     LWLockAcquire(AddinShmemInitLock, LW_EXCLUSIVE);
+    ii42_runtime_service = ShmemInitStruct(
+        "ii42 runtime service",
+        ii42_am_runtime_service_shmem_size(),
+        &found
+    );
+    if (!found)
+    {
+        memset(
+            ii42_runtime_service,
+            0,
+            ii42_am_runtime_service_shmem_size()
+        );
+        ii42_runtime_service->magic = II42_RUNTIME_SERVICE_MAGIC;
+        ii42_runtime_service->version = II42_RUNTIME_SERVICE_VERSION;
+        SpinLockInit(&ii42_runtime_service->mutex);
+        snprintf(ii42_runtime_service->provider, sizeof(
+            ii42_runtime_service->provider), "auto");
+        snprintf(ii42_runtime_service->active_provider, sizeof(
+            ii42_runtime_service->active_provider), "cpu");
+    }
+
     ii42_shared_preload = ShmemInitStruct(
         "ii42 shared generation cache",
         shmem_size,
@@ -7198,6 +7228,23 @@ _PG_init(void)
             worker.bgw_function_name,
             BGW_MAXLEN,
             "ii42_maintenance_supervisor_main"
+        );
+        worker.bgw_main_arg = (Datum) 0;
+        worker.bgw_notify_pid = 0;
+        RegisterBackgroundWorker(&worker);
+
+        memset(&worker, 0, sizeof(worker));
+        snprintf(worker.bgw_name, BGW_MAXLEN, "ii42 runtime service");
+        snprintf(worker.bgw_type, BGW_MAXLEN, "ii42 runtime service");
+        worker.bgw_flags =
+            BGWORKER_SHMEM_ACCESS | BGWORKER_BACKEND_DATABASE_CONNECTION;
+        worker.bgw_start_time = BgWorkerStart_ConsistentState;
+        worker.bgw_restart_time = 60;
+        snprintf(worker.bgw_library_name, MAXPGPATH, "ii42");
+        snprintf(
+            worker.bgw_function_name,
+            BGW_MAXLEN,
+            "ii42_runtime_worker_main"
         );
         worker.bgw_main_arg = (Datum) 0;
         worker.bgw_notify_pid = 0;

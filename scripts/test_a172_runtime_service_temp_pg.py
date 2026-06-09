@@ -1,0 +1,245 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+from test_a172_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Run A172 shared runtime-service smoke in temp PostgreSQL.',
+    )
+    parser.add_argument(
+        '--pg-bin',
+        default='/opt/homebrew/opt/postgresql@18/bin',
+        help='Directory containing initdb, pg_ctl, and psql.',
+    )
+    return parser.parse_args()
+
+
+def run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(
+        cmd,
+        text=True,
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=False,
+        **kwargs,
+    )
+    if result.returncode != 0:
+        if result.stdout:
+            print(result.stdout, file=sys.stderr)
+        if result.stderr:
+            print(result.stderr, file=sys.stderr)
+        result.check_returncode()
+    return result
+
+
+def psql(
+    psql_bin: Path,
+    socket_dir: Path,
+    port: int,
+    sql: str,
+) -> str:
+    result = run(
+        [
+            str(psql_bin),
+            '-X',
+            '-q',
+            '-t',
+            '-A',
+            '-h',
+            str(socket_dir),
+            '-p',
+            str(port),
+            '-d',
+            'postgres',
+            '-v',
+            'ON_ERROR_STOP=1',
+        ],
+        input=sql,
+    )
+    return result.stdout.strip()
+
+
+def runtime_service_sql(model_path: Path) -> str:
+    escaped_path = str(model_path).replace("'", "''")
+    return f'''
+    CREATE EXTENSION ii42;
+    CREATE SCHEMA a172_service;
+
+    SELECT ii42_model_create_table('a172_service', 'models');
+    SELECT ii42_sae_generation_create_table('a172_service', 'generations');
+    SELECT ii42_model_register(
+        'a172_service.models'::regclass,
+        'ii42_a172_tiny_onnx',
+        '{escaped_path}',
+        '{{"purpose": "a172-runtime-service-smoke"}}'::jsonb
+    );
+
+    CREATE TABLE docs (
+        id int PRIMARY KEY,
+        body text NOT NULL
+    );
+    INSERT INTO docs (id, body) VALUES
+        (1, 'alpha cuda'),
+        (2, 'semantic gpu'),
+        (3, 'optimization graph');
+
+    CREATE INDEX docs_body_idx
+    ON docs
+    USING ii42 (body)
+    WITH (
+        model = 'ii42_a172_tiny_onnx',
+        model_path = '{escaped_path}',
+        generation_table = 'a172_service.generations',
+        generation_id = 'tiny_generation',
+        atom_space = 'a172_tiny_atoms',
+        scoring_profile = 'bm25sae_v1'
+    );
+
+    SELECT ii42_model_generation_upsert(
+        'docs_body_idx'::regclass,
+        ii42_evidence_atom_build_generation(
+            3,
+            ARRAY['doc-a', 'doc-b', 'doc-c']::text[],
+            ARRAY[
+                'latent:gpu',
+                'token:cuda',
+                'token:optimization'
+            ]::text[],
+            ARRAY[1, 0, 0]::int2[],
+            ARRAY[0, 2, 4, 6]::int4[],
+            ARRAY[0, 1, 0, 1, 0, 2]::int4[],
+            ARRAY[0.35, 1.00, 0.90, 0.20, 0.40, 0.95]::real[],
+            ARRAY[0, 3, 5, 6]::int4[],
+            ARRAY[1, 2, 0, 0, 1, 2]::int4[],
+            ARRAY[0.90, 0.40, 0.35, 1.00, 0.20, 0.95]::real[]
+        ),
+        '{{"purpose": "a172-runtime-service-smoke"}}'::jsonb
+    );
+
+    DO $$
+    DECLARE
+        service_status jsonb;
+        runtime_status jsonb;
+        deployment_status jsonb;
+        actual int[];
+        expected int[] := ARRAY[1, 0, 2]::int[];
+    BEGIN
+        SELECT ii42_runtime_service_status() INTO service_status;
+        IF (
+            service_status->>'shared_memory_available'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                service_status->>'worker_ready'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'runtime service is not ready: %',
+                service_status;
+        END IF;
+
+        SELECT ii42_model_runtime_status('docs_body_idx'::regclass)
+        INTO runtime_status;
+        IF (
+            runtime_status#>>'{{runtime,can_execute_in_this_build}}'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'runtime should execute through service: %',
+                runtime_status;
+        END IF;
+
+        SELECT ii42_model_deployment_status('docs_body_idx'::regclass)
+        INTO deployment_status;
+        IF (
+            deployment_status->>'text_query_ready'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'text query should be deployment-ready: %',
+                deployment_status;
+        END IF;
+
+        SELECT array_agg(doc_ord ORDER BY rank)
+        INTO actual
+        FROM ii42_model_query_text(
+            'docs_body_idx'::regclass,
+            'runtime worker reaches tiny onnx',
+            3
+        );
+
+        IF actual IS DISTINCT FROM expected THEN
+            RAISE EXCEPTION 'service query mismatch: expected %, actual %',
+                expected,
+                actual;
+        END IF;
+
+        SELECT ii42_runtime_service_status() INTO service_status;
+        IF (service_status->>'successes')::int < 1 THEN
+            RAISE EXCEPTION 'runtime service did not record success: %',
+                service_status;
+        END IF;
+    END;
+    $$;
+    '''
+
+
+def main() -> None:
+    args = parse_args()
+    pg_bin = Path(args.pg_bin)
+    initdb = pg_bin / 'initdb'
+    pg_ctl = pg_bin / 'pg_ctl'
+    psql_bin = pg_bin / 'psql'
+
+    with tempfile.TemporaryDirectory(prefix='ii42_a172_service_') as tmp:
+        root = Path(tmp)
+        data_dir = root / 'data'
+        socket_dir = root / 'socket'
+        log_path = root / 'postgres.log'
+        port = 55432
+        socket_dir.mkdir()
+        model_path = create_tiny_fixture(root)
+
+        run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
+        with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as f:
+            f.write("\nshared_preload_libraries = 'ii42'\n")
+            f.write("listen_addresses = ''\n")
+            f.write("max_worker_processes = 16\n")
+
+        started = False
+        try:
+            run([
+                str(pg_ctl),
+                '-D',
+                str(data_dir),
+                '-l',
+                str(log_path),
+                '-o',
+                f'-k {socket_dir} -p {port}',
+                'start',
+                '-w',
+            ])
+            started = True
+            try:
+                psql(psql_bin, socket_dir, port, runtime_service_sql(model_path))
+            except Exception:
+                if log_path.exists():
+                    print(log_path.read_text(encoding='utf-8'), file=sys.stderr)
+                raise
+        finally:
+            if started:
+                subprocess.run(
+                    [str(pg_ctl), '-D', str(data_dir), 'stop', '-m', 'fast'],
+                    text=True,
+                    cwd=REPO_ROOT,
+                    check=False,
+                    capture_output=True,
+                )
+
+    print('A172 runtime service temp PostgreSQL smoke passed')
+
+
+if __name__ == '__main__':
+    main()

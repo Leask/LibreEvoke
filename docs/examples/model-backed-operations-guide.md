@@ -319,9 +319,11 @@ SELECT ii42_model_index_status('docs_body_ii42_idx'::regclass);
 SELECT * FROM ii42_sae_generation_cache_state();
 ```
 
-Current generation cache is backend-local for these model-backed payloads. The
-existing shared preload policy for ordinary II-42 indexes remains separate until
-model-backed generation preload is wired into the shared preload path.
+Current generation payload cache is backend-local for these model-backed
+payloads. Runtime model/session ownership is separate and belongs to the shared
+runtime worker. The existing shared preload policy for ordinary II-42 indexes
+remains separate until model-backed generation preload is wired into the shared
+preload path.
 
 ## Upgrade And Rollback
 
@@ -382,6 +384,20 @@ SELECT ii42_model_generation_build_job_status(
 For a runtime-backed smoke build, `ii42_model_generation_build_from_text_table`
 can encode a source table with the index's configured model runtime and publish
 the resulting generation:
+
+ONNX-backed SAE text encoding requires the shared runtime service. Configure
+the server with `shared_preload_libraries = 'ii42'` and verify the worker
+before running model-backed text query or runtime-backed generation:
+
+```sql
+SELECT ii42_runtime_service_status();
+SELECT ii42_runtime_loader_status();
+```
+
+If `worker_ready` is false, BM25 and precomputed atom queries can still work,
+but ONNX-backed `ii42_model_query_text(...)` and text-table generation jobs
+must be treated as unavailable. Ordinary SQL backends do not load model
+sessions; they call the shared runtime worker.
 
 ```sql
 SELECT ii42_model_generation_build_from_text_table(
