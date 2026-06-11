@@ -815,7 +815,9 @@ Phase 1/2 implementation:
   `ii42_generation_cache_state_json(...)` surface expose
   `pending_maintenance_worker_launches` so operators can verify that touch
   wakeups are reserving capacity instead of flooding background-worker
-  registration;
+  registration. The shared-preload delta wakeup smoke asserts both the legacy
+  string and structured JSON counter so future scheduler changes cannot
+  silently remove this operator signal;
 - hot resident indexes with uncovered eventual debt are considered
   maintenance-due even below the large rebuild thresholds, regardless of
   `auto_preload`; `auto_preload` is only a proactive warmup/priority hint;

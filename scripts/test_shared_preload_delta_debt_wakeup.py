@@ -2956,6 +2956,11 @@ def run_smoke(
             'shared-preload delta offload counter is missing from state: '
             f'{cache_state}'
         )
+    if 'pending_maintenance_worker_launches=' not in cache_state:
+        raise AssertionError(
+            'maintenance launch reservation counter is missing from state: '
+            f'{cache_state}'
+        )
     if 'shared_preload_base_entries=' not in cache_state:
         raise AssertionError(
             'shared-preload base generation counter is missing from state: '
@@ -2991,6 +2996,10 @@ def run_smoke(
                 OR (state#>>'{shared_preload,base_entries}')::int4 < 1
                 OR (state#>>'{maintenance,foreground_delta_offload_wakeups}')
                     IS NULL
+                OR (state#>>'{maintenance,pending_maintenance_worker_launches}')
+                    IS NULL
+                OR (state#>>'{maintenance,pending_maintenance_worker_launches}')
+                    ::int4 < 0
                 OR (state#>>'{maintenance,foreground_delta_local_builds}')
                     IS NULL
                 OR (state#>>'{debt,pending_writes}')::int8
