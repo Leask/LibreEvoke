@@ -154,7 +154,7 @@ Verified A200e/A200f properties:
 - the C background worker falls back to the SQL due helper when no lexical
   maintenance candidate is maintained, so semantic-only debt can converge
   without a separate scheduler;
-- tombstones suppress base candidates before final top-k ranking.
+- tombstones suppress base candidates before final top-k ranking;
 - shared-preload mutable queries no longer treat a materialized semantic delta
   row as sufficient by itself. If the reusable semantic delta is not currently
   shared-resident, the foreground query stays on the base+tombstone eventual
@@ -166,7 +166,7 @@ Verified A200e/A200f properties:
   pressure separately marks urgent/compaction due state;
 - failed semantic encoding resolves debt to `failed` without publishing a delta;
 - overlay and debt tables created by the helpers are WAL-backed permanent tables;
-- delete tombstones survive `VACUUM` until future compaction removes them.
+- delete tombstones survive `VACUUM` until future compaction removes them;
 - foreground DML-facing code can record semantic debt through
   `ii42_model_semantic_debt_record_index(...)` without hard-coding the ledger
   table;
@@ -175,12 +175,25 @@ Verified A200e/A200f properties:
 - `ii42_model_mutable_compaction_finalize(...)` can remove retired-generation
   overlay/debt rows after a generation switch, and refuses to clear active rows.
 
-Next implementation target: native semantic page storage and compaction inside
-the index AM.
+A210 issue #18 closure properties:
 
-Updated next implementation target: native semantic page storage should be
-implemented together with shared delta generation mechanics, not as an
-independent SAE-only page format.
+- foreground hot shared-preload text, field-aware, id-array, and raw queries
+  offload uncovered delta debt instead of building backend-local mini-indexes;
+- shared lexical delta and tombstone generations can be published, attached,
+  queried, and later folded into a new base generation;
+- `ii42_index_maintain_due(...)` and the C worker rank shared-resident repair,
+  lexical/tombstone publish, covered-delta fold, and hot debt consistently;
+- cold indexes do not consume shared-holder slots only because they have
+  publishable delta or semantic bridge rows;
+- pure lexical indexes avoid semantic bridge planning, status, deployment, and
+  SPI maintenance paths;
+- standby readers can load replicated shared text-delta and tombstone layers
+  while maintenance entrypoints remain recovery no-ops.
+
+Next implementation target: native semantic page storage and compaction inside
+the index AM. That work should build on the shared delta generation mechanics
+above, but it is a product-completeness step for the BM25+SAE unified mutable
+index rather than the minimal issue #18 BM25 shared-preload fix.
 
 ## Consistency Semantics
 

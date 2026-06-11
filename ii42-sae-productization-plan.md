@@ -1135,6 +1135,14 @@ Current completed slice:
    and the C semantic publish helper. Hot BM25, field-aware, and id/atom
    indexes still get shared-holder lexical/tombstone convergence without paying
    model-backed semantic planning cost.
+59. A210 closes the issue #18 standby delta/tombstone replay check. The
+   shared-preload standby smoke now takes a base backup from a primary with a
+   resident base, an append-only text delta, and a delete tombstone; the standby
+   publishes shared text/tombstone generations from replicated index pages,
+   serves the fresh delta row, suppresses the tombstoned row, and still reports
+   all maintenance entrypoints as `reason=recovery`. This verifies that standby
+   readers can benefit from shared base+delta residency without running
+   primary-side rebuild work.
 
 Next engineering work:
 
