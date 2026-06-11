@@ -800,6 +800,13 @@ Phase 1/2 implementation:
   behavior;
 - query/write touches are allowed to wake a bounded dynamic maintenance worker
   even when the shared-preload supervisor is enabled;
+- dynamic maintenance worker launches now reserve against the shared
+  maintenance-worker limit before calling PostgreSQL background-worker
+  registration. The reservation is released when the worker claims a real
+  maintenance slot, fails to claim one, or registration fails, and stale
+  reservations are pruned after a short timeout. This keeps foreground touches
+  agile while preventing a burst of pooled backends from all registering
+  workers before `active_maintenance_workers` catches up;
 - hot resident indexes with uncovered eventual debt are considered
   maintenance-due even below the large rebuild thresholds, regardless of
   `auto_preload`; `auto_preload` is only a proactive warmup/priority hint;

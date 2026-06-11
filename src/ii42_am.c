@@ -116,7 +116,7 @@
 #define II42_AM_MAINTENANCE_LOCK_TAG UINT32_C(0x3253424D)
 #define II42_AM_MAINTENANCE_WORKER_LOCK_TAG UINT32_C(0x32534257)
 #define II42_AM_SHARED_PRELOAD_MAGIC UINT32_C(0x50323542)
-#define II42_AM_SHARED_PRELOAD_VERSION 6
+#define II42_AM_SHARED_PRELOAD_VERSION 7
 #define II42_AM_SHARED_PRELOAD_MIN_ENTRIES 1024
 #define II42_AM_SHARED_PRELOAD_MAX_ENTRIES 65536
 #define II42_AM_SHARED_PRELOAD_ENTRY_TARGET_BYTES (4 * 1024 * 1024)
@@ -139,6 +139,7 @@
 #define II42_AM_COMPACT_REBUILD_MAX_PAYLOAD_BYTES \
     (UINT64_C(512) * 1024 * 1024)
 #define II42_AM_BACKGROUND_LAUNCH_STAMP_LIMIT 1024
+#define II42_AM_WORKER_LAUNCH_RESERVATION_TIMEOUT_MS 30000
 #define II42_AM_MALLOC_TRIM_THRESHOLD (64 * 1024 * 1024)
 
 static void
@@ -614,12 +615,14 @@ typedef struct ii42_am_shared_preload_control
     Size arena_size;
     Size used;
     uint32 active_maintenance_workers;
+    uint32 pending_maintenance_worker_launches;
     uint32 active_preload_workers;
     uint32 active_index_maintenance_workers;
     uint64 foreground_delta_offload_wakeups;
     uint64 foreground_delta_local_builds;
     Oid last_maintenance_db_oid;
     TimestampTz last_maintenance_cycle;
+    TimestampTz last_maintenance_worker_launch;
     uint32 entry_capacity;
     ii42_am_shared_preload_entry entries[FLEXIBLE_ARRAY_MEMBER];
 } ii42_am_shared_preload_control;
@@ -1163,6 +1166,8 @@ static int ii42_am_effective_maintenance_worker_limit(void);
 static int ii42_am_maintenance_timer_interval(void);
 static int ii42_am_preload_timer_interval(void);
 static uint32 ii42_am_active_maintenance_workers(void);
+static bool ii42_am_try_reserve_maintenance_worker_launch(void);
+static void ii42_am_release_maintenance_worker_launch(void);
 static bool ii42_am_try_maintenance_worker_slot(int *slot_out);
 static void ii42_am_release_maintenance_worker_slot(int slot);
 static void ii42_am_register_maintenance_worker_exit(void);
@@ -7324,11 +7329,17 @@ ii42_am_launch_background_maintenance(
 {
     BackgroundWorker worker;
     ii42_am_bgworker_args args;
+    bool reserved_launch = false;
 
     if (!OidIsValid(db_oid) || !OidIsValid(user_oid))
     {
         return false;
     }
+    if (!ii42_am_try_reserve_maintenance_worker_launch())
+    {
+        return false;
+    }
+    reserved_launch = true;
 
     memset(&worker, 0, sizeof(worker));
     memset(&args, 0, sizeof(args));
@@ -7371,6 +7382,11 @@ ii42_am_launch_background_maintenance(
 
     if (!RegisterDynamicBackgroundWorker(&worker, NULL))
     {
+        if (reserved_launch)
+        {
+            ii42_am_release_maintenance_worker_launch();
+            reserved_launch = false;
+        }
         ereport(
             DEBUG1,
             (errmsg("ii42 could not launch maintenance worker"))
@@ -7384,9 +7400,6 @@ ii42_am_launch_background_maintenance(
 static void
 ii42_am_touch_background_maintenance(void)
 {
-    uint32 active;
-    int limit;
-
     if (RecoveryInProgress())
     {
         return;
@@ -7397,16 +7410,6 @@ ii42_am_touch_background_maintenance(void)
             ii42_am_maintenance_timer_interval()))
     {
         return;
-    }
-
-    if (ii42_am_shared_preload_available())
-    {
-        limit = ii42_am_effective_maintenance_worker_limit();
-        active = ii42_am_active_maintenance_workers();
-        if ((int) Min(active, (uint32) limit) >= limit)
-        {
-            return;
-        }
     }
 
     /*
@@ -30529,6 +30532,83 @@ ii42_am_active_maintenance_workers(void)
     return active;
 }
 
+static void
+ii42_am_prune_maintenance_worker_launches_locked(TimestampTz now)
+{
+    if (ii42_shared_preload->pending_maintenance_worker_launches == 0)
+    {
+        ii42_shared_preload->last_maintenance_worker_launch = 0;
+        return;
+    }
+
+    if (ii42_shared_preload->last_maintenance_worker_launch == 0 ||
+        TimestampDifferenceExceeds(
+            ii42_shared_preload->last_maintenance_worker_launch,
+            now,
+            II42_AM_WORKER_LAUNCH_RESERVATION_TIMEOUT_MS))
+    {
+        ii42_shared_preload->pending_maintenance_worker_launches = 0;
+        ii42_shared_preload->last_maintenance_worker_launch = 0;
+    }
+}
+
+static bool
+ii42_am_try_reserve_maintenance_worker_launch(void)
+{
+    TimestampTz now;
+    uint32 active;
+    uint32 pending;
+    int limit;
+
+    if (!ii42_am_shared_preload_available())
+    {
+        return true;
+    }
+
+    limit = ii42_am_effective_maintenance_worker_limit();
+    now = GetCurrentTimestamp();
+    SpinLockAcquire(&ii42_shared_preload->mutex);
+    ii42_am_prune_maintenance_worker_launches_locked(now);
+    active = ii42_shared_preload->active_maintenance_workers;
+    pending = ii42_shared_preload->pending_maintenance_worker_launches;
+    if ((uint64) active + (uint64) pending >= (uint64) limit)
+    {
+        SpinLockRelease(&ii42_shared_preload->mutex);
+        return false;
+    }
+    if (ii42_shared_preload->pending_maintenance_worker_launches >=
+        UINT32_MAX)
+    {
+        SpinLockRelease(&ii42_shared_preload->mutex);
+        return false;
+    }
+
+    ii42_shared_preload->pending_maintenance_worker_launches++;
+    ii42_shared_preload->last_maintenance_worker_launch = now;
+    SpinLockRelease(&ii42_shared_preload->mutex);
+    return true;
+}
+
+static void
+ii42_am_release_maintenance_worker_launch(void)
+{
+    if (!ii42_am_shared_preload_available())
+    {
+        return;
+    }
+
+    SpinLockAcquire(&ii42_shared_preload->mutex);
+    if (ii42_shared_preload->pending_maintenance_worker_launches > 0)
+    {
+        ii42_shared_preload->pending_maintenance_worker_launches--;
+    }
+    if (ii42_shared_preload->pending_maintenance_worker_launches == 0)
+    {
+        ii42_shared_preload->last_maintenance_worker_launch = 0;
+    }
+    SpinLockRelease(&ii42_shared_preload->mutex);
+}
+
 static Oid
 ii42_am_last_maintenance_db_oid(void)
 {
@@ -30566,6 +30646,7 @@ ii42_maintenance_worker_main(Datum main_arg)
     bool transaction_started = false;
     bool slot_acquired = false;
     bool counted_active = false;
+    bool launch_reservation_released = false;
     int worker_slot = -1;
 
     (void) main_arg;
@@ -30598,6 +30679,8 @@ ii42_maintenance_worker_main(Datum main_arg)
         transaction_started = true;
         if (!ii42_am_try_maintenance_worker_slot(&worker_slot))
         {
+            ii42_am_release_maintenance_worker_launch();
+            launch_reservation_released = true;
             CommitTransactionCommand();
             transaction_started = false;
         }
@@ -30606,6 +30689,8 @@ ii42_maintenance_worker_main(Datum main_arg)
             slot_acquired = true;
             ii42_am_note_maintenance_worker_started();
             counted_active = true;
+            ii42_am_release_maintenance_worker_launch();
+            launch_reservation_released = true;
             PushActiveSnapshot(GetTransactionSnapshot());
             pushed_snapshot = true;
             ii42_init_reloptions();
@@ -30660,6 +30745,10 @@ ii42_maintenance_worker_main(Datum main_arg)
         if (slot_acquired)
         {
             ii42_am_release_maintenance_worker_slot(worker_slot);
+        }
+        if (!launch_reservation_released)
+        {
+            ii42_am_release_maintenance_worker_launch();
         }
         if (transaction_started)
         {
