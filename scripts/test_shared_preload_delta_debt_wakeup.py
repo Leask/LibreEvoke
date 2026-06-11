@@ -1344,6 +1344,13 @@ def run_shared_semantic_delta_resident_miss_smoke(
                     'current semantic delta status should use full overlay signature: %',
                     status;
             END IF;
+            IF COALESCE((status->>'generation_bytes')::int8, 0) <= 0
+                OR status#>>'{{generation_metadata,generation_bytes}}'
+                    IS DISTINCT FROM status->>'generation_bytes' THEN
+                RAISE EXCEPTION
+                    'semantic delta status should use upserted generation_bytes metadata: %',
+                    status;
+            END IF;
             IF (
                 status->>'shared_resident_current'
             )::boolean IS DISTINCT FROM true THEN
