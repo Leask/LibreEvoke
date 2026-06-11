@@ -1111,6 +1111,12 @@ Current completed slice:
    global candidate scanner, pure BM25/field-aware/id indexes return before
    `SPI_connect()` and never enter semantic bridge maintenance unless the
    semantic overlay/debt reloptions are configured.
+55. A210 keeps auto-preload semantic ordering hot-index scoped. The timer
+   candidate scan now checks whether a semantic index base is already
+   shared-holder resident before computing the semantic maintenance plan used
+   only for candidate ordering. Cold auto-preload indexes still warm normally,
+   but they no longer pay semantic overlay/debt planning cost before the base
+   holder is useful.
 
 Next engineering work:
 

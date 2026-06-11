@@ -1160,7 +1160,10 @@ The current shared delta implementation is intentionally narrow:
   maintenance can publish the SQL overlay once and foreground queries can reuse
   it instead of rebuilding a delta payload per backend/query. Shared-resident
   semantic repair is a hot-index operation: it only becomes maintain-due after
-  the corresponding ii42 base generation is already shared-holder resident;
+  the corresponding ii42 base generation is already shared-holder resident.
+  Auto-preload candidate ordering follows the same rule: it does not compute
+  semantic maintenance plans for cold model-backed indexes solely to sort the
+  preload queue;
 - compact `EATMH002` raw bytes can be resident in the shared arena and leased
   through a generation-table keyed identity. Normal parsed-cache attach remains
   available as the fallback, but `ii42_evidence_atom_query_by_id(...)` now has

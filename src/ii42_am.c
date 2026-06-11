@@ -30070,9 +30070,15 @@ ii42_am_auto_preload_due_indexes(void)
             "    ) AS configured"
             ") semantic_config "
             "LEFT JOIN LATERAL ("
+            "    SELECT %s.ii42_index_shared_preload_resident(c.oid) "
+            "        AS resident "
+            "    WHERE semantic_config.configured"
+            ") semantic_hot ON true "
+            "LEFT JOIN LATERAL ("
             "    SELECT %s.ii42_model_semantic_maintenance_plan(c.oid) "
             "        AS plan "
-            "    WHERE semantic_config.configured"
+            "    WHERE semantic_config.configured "
+            "      AND COALESCE(semantic_hot.resident, false)"
             ") semantic_plan ON true "
             "CROSS JOIN LATERAL ( "
             "    SELECT substring(opt FROM '^auto_preload=([0-9]+)$')::int4 "
@@ -30104,6 +30110,7 @@ ii42_am_auto_preload_due_indexes(void)
              * the exact payload before publishing.
              */
             "pg_catalog.pg_relation_size(c.oid) DESC, c.oid",
+            quote_identifier(schema_name),
             quote_identifier(schema_name)
         );
         ret = SPI_execute(
