@@ -1163,7 +1163,11 @@ The current shared delta implementation is intentionally narrow:
   the corresponding ii42 base generation is already shared-holder resident.
   Auto-preload candidate ordering follows the same rule: it does not compute
   semantic maintenance plans for cold model-backed indexes solely to sort the
-  preload queue;
+  preload queue. The single-index auto-preload attempt follows the same guard:
+  semantic delta publication is attempted only after the base is confirmed
+  resident in shared memory, so cold preload attempts do not spend a worker
+  cycle materializing a generation-table semantic payload that pooled backends
+  cannot reuse through the holder;
 - compact `EATMH002` raw bytes can be resident in the shared arena and leased
   through a generation-table keyed identity. Normal parsed-cache attach remains
   available as the fallback, but `ii42_evidence_atom_query_by_id(...)` now has

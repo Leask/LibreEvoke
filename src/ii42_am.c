@@ -29965,13 +29965,13 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
                     &meta,
                     NULL
                 );
+                published_semantic_delta =
+                    ii42_am_try_publish_sql_semantic_delta_generation(
+                        indexRelation,
+                        NULL,
+                        NULL
+                    );
             }
-            published_semantic_delta =
-                ii42_am_try_publish_sql_semantic_delta_generation(
-                    indexRelation,
-                    NULL,
-                    NULL
-                );
         }
     }
     PG_CATCH();

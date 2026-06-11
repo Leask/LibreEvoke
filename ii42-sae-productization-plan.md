@@ -1117,6 +1117,12 @@ Current completed slice:
    only for candidate ordering. Cold auto-preload indexes still warm normally,
    but they no longer pay semantic overlay/debt planning cost before the base
    holder is useful.
+56. A210 makes auto-preload semantic publication hot-holder-only. A single-index
+   auto-preload attempt now publishes lexical/tombstone and semantic reusable
+   deltas only after the base generation is confirmed resident in shared memory.
+   If base preloading is skipped or not yet resident, the worker does not spend
+   that cycle materializing a semantic generation that foreground backends
+   cannot reuse through the holder.
 
 Next engineering work:
 
