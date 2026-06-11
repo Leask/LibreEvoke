@@ -1106,6 +1106,11 @@ Current completed slice:
    instead of calling model deployment status. Model-backed indexes still use
    the full A150/A170/A180 readiness checks, but BM25-only shared-holder
    dashboards stay cheap and do not parse model checkout state they cannot use.
+54. A210 gates the C semantic-debt maintain helper itself. Even if future code
+   calls the helper directly instead of going through the SQL due-helper or
+   global candidate scanner, pure BM25/field-aware/id indexes return before
+   `SPI_connect()` and never enter semantic bridge maintenance unless the
+   semantic overlay/debt reloptions are configured.
 
 Next engineering work:
 
