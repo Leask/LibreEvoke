@@ -1410,7 +1410,10 @@ BEGIN
         USING candidate;
         IF attempt NOT LIKE '%reason=no_pending%'
            AND attempt NOT LIKE '%reason=lock_busy%'
-           AND attempt NOT LIKE '%reason=concurrent_change%' THEN
+           AND attempt NOT LIKE '%reason=not_due%'
+           AND attempt NOT LIKE '%reason=recovery%'
+           AND attempt NOT LIKE '%reason=concurrent_change%'
+           AND attempt NOT LIKE '%reason=memory_budget%' THEN
             index_oid := candidate;
             result := attempt;
             RETURN NEXT;
@@ -8554,6 +8557,7 @@ DECLARE
     maintenance_plan jsonb;
     semantic_delta_publish jsonb := '{}'::jsonb;
     semantic_delta_converged boolean := false;
+    semantic_delta_error text;
     failures jsonb := '[]'::jsonb;
     row_error text;
 BEGIN
@@ -8739,33 +8743,45 @@ BEGIN
         END;
     END LOOP;
 
-    IF encoded_rows + tombstone_rows > 0
-        OR COALESCE(
+    BEGIN
+        IF encoded_rows + tombstone_rows > 0
+            OR COALESCE(
+                (
+                    maintenance_plan
+                    #>>'{semantic_delta_generation,needs_publish}'
+                )::boolean,
+                false
+            )
+            OR COALESCE(
+                (
+                    maintenance_plan
+                    #>>'{semantic_delta_generation,safe_to_delete_materialized_delta}'
+                )::boolean,
+                false
+            ) THEN
+            semantic_delta_publish :=
+                ii42_model_mutable_semantic_delta_publish(index_name);
+        ELSIF COALESCE(
             (
                 maintenance_plan
-                #>>'{semantic_delta_generation,needs_publish}'
-            )::boolean,
-            false
-        )
-        OR COALESCE(
-            (
-                maintenance_plan
-                #>>'{semantic_delta_generation,safe_to_delete_materialized_delta}'
+                #>>'{semantic_delta_generation,shared_resident_publish_due}'
             )::boolean,
             false
         ) THEN
-        semantic_delta_publish :=
-            ii42_model_mutable_semantic_delta_publish(index_name);
-    ELSIF COALESCE(
-        (
-            maintenance_plan
-            #>>'{semantic_delta_generation,shared_resident_publish_due}'
-        )::boolean,
-        false
-    ) THEN
-        semantic_delta_publish :=
-            ii42_model_mutable_semantic_delta_publish_shared(index_name);
-    END IF;
+            semantic_delta_publish :=
+                ii42_model_mutable_semantic_delta_publish_shared(index_name);
+        END IF;
+    EXCEPTION WHEN others THEN
+        semantic_delta_error := SQLERRM;
+        semantic_delta_publish := jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_delta_publish',
+            'published', false,
+            'reason', 'semantic_delta_publish_failed',
+            'error', semantic_delta_error,
+            'previous_generation_preserved', true
+        );
+    END;
     semantic_delta_converged :=
         COALESCE((semantic_delta_publish->>'published')::boolean, false)
         OR COALESCE(
@@ -8799,6 +8815,8 @@ BEGIN
                 WHEN failed_rows > 0 AND encoded_rows + tombstone_rows = 0
                     THEN 'all_failed'
                 WHEN failed_rows > 0 THEN 'partial_failure'
+                WHEN semantic_delta_error IS NOT NULL
+                    THEN 'semantic_delta_publish_failed'
                 WHEN semantic_delta_converged
                     THEN 'semantic_debt_processed_and_delta_published'
                 WHEN processed_rows = 0 THEN 'no_pending'
@@ -8812,6 +8830,7 @@ BEGIN
         'effective_max_rows', effective_max_rows,
         'maintenance_plan', maintenance_plan,
         'semantic_delta_publish', semantic_delta_publish,
+        'semantic_delta_error', semantic_delta_error,
         'worker_consumes_semantic_debt', true
     );
 END;

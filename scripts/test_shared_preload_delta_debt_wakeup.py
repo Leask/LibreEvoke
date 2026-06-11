@@ -1707,7 +1707,8 @@ def run_shared_semantic_delta_failed_publish_smoke(
             status jsonb;
             delta_generation_id text;
             old_generation_rows int;
-            failed_message text;
+            picked_index regclass;
+            maintain_result text;
         BEGIN
             SELECT public.ii42_model_mutable_semantic_delta_generation_id(
                 'model_docs_idx'::regclass
@@ -1745,17 +1746,21 @@ def run_shared_semantic_delta_failed_publish_smoke(
                 '{"purpose": "failed-publish-smoke"}'::jsonb
             );
 
-            BEGIN
-                PERFORM public.ii42_model_mutable_semantic_delta_publish(
-                    'model_docs_idx'::regclass
-                );
-            EXCEPTION WHEN others THEN
-                failed_message := SQLERRM;
-            END;
-
-            IF failed_message IS NULL THEN
+            SELECT index_oid, result
+            FROM public.ii42_index_maintain_due(1)
+            INTO picked_index, maintain_result;
+            IF picked_index IS DISTINCT FROM 'model_docs_idx'::regclass THEN
                 RAISE EXCEPTION
-                    'semantic delta publish unexpectedly succeeded for corrupt row';
+                    'semantic corrupt index was not picked: picked=% result=%',
+                    picked_index,
+                    maintain_result;
+            END IF;
+            IF maintain_result IS NULL
+                OR maintain_result NOT LIKE '%reason=semantic_delta_error%'
+                OR maintain_result LIKE '%mode=online%' THEN
+                RAISE EXCEPTION
+                    'semantic corrupt maintain result mismatch: %',
+                    maintain_result;
             END IF;
 
             SELECT count(*)

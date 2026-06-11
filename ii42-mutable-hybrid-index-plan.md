@@ -1110,6 +1110,12 @@ Phase 1/2 implementation:
   generation. The smoke injects a corrupt overlay row, verifies publication
   fails without deleting or replacing the current compact semantic delta, then
   removes the bad row and republishes the valid shared-resident generation;
+- worker-facing semantic delta publication failure now stays in the semantic
+  bridge lane. If no lexical/shared-delta maintenance is due, the C maintenance
+  path returns `reason=semantic_delta_error` or
+  `reason=semantic_delta_no_progress` instead of falling through to an online
+  base rebuild. The SQL due helper returns that attempted/error result rather
+  than re-entering the same failing PL/pgSQL publish path in the same cycle;
 - obsolete shared entries are retired by generation kind, so replacing a
   text-delta generation does not leak old resident mini-indexes or retire the
   current base incorrectly;

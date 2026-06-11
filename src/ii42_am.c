@@ -28469,6 +28469,13 @@ ii42_am_try_maintain_sql_semantic_delta(
                 "    EXISTS (SELECT 1 FROM maintain), "
                 "    COALESCE((SELECT bool_or("
                 "        COALESCE((m->>'maintained')::boolean, false)"
+                "    ) FROM maintain), false), "
+                "    COALESCE((SELECT bool_or("
+                "        NULLIF(m->>'semantic_delta_error', '') IS NOT NULL "
+                "        OR NULLIF("
+                "            m#>>'{semantic_delta_publish,error}',"
+                "            ''"
+                "        ) IS NOT NULL"
                 "    ) FROM maintain), false)",
                 quote_identifier(schema_name),
                 index_oid,
@@ -28504,6 +28511,17 @@ ii42_am_try_maintain_sql_semantic_delta(
                 if (!isnull)
                 {
                     maintained = DatumGetBool(datum);
+                }
+
+                datum = SPI_getbinval(
+                    SPI_tuptable->vals[0],
+                    SPI_tuptable->tupdesc,
+                    3,
+                    &isnull
+                );
+                if (!isnull)
+                {
+                    failed = DatumGetBool(datum);
                 }
             }
         }
@@ -29370,6 +29388,7 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
             bool failed_semantic_delta = false;
             int threshold;
             int delta_bytes_threshold;
+            bool lexical_due_after_bridge = false;
 
             ii42_am_read_meta(indexRelation, &meta);
             ii42_am_payload_health(indexRelation, &meta, &health);
@@ -29465,8 +29484,42 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                         )
                     );
                 }
+                lexical_due_after_bridge =
+                    ii42_am_eventual_background_maintenance_due(
+                        indexRelation,
+                        &meta,
+                        &health
+                    );
+                if (
+                    !lexical_due_after_bridge &&
+                    (attempted_semantic_delta || failed_semantic_delta)
+                )
+                {
+                    /*
+                     * Semantic bridge maintenance is allowed to fail or make
+                     * no progress without promoting that semantic-only tail
+                     * into a base BM25 rebuild. The lexical AM still owns the
+                     * relation-wide rebuild decision; semantic debt should
+                     * either converge through the reusable delta bridge or stay
+                     * visible as debt for the next touch/worker cycle.
+                     */
+                    result = cstring_to_text(psprintf(
+                        "ii42_maintenance_result(maintained=false, "
+                        "reason=%s, mode=semantic_delta, "
+                        "semantic_delta_attempted=%s, "
+                        "semantic_delta_error=%s)",
+                        failed_semantic_delta
+                            ? "semantic_delta_error"
+                            : "semantic_delta_no_progress",
+                        attempted_semantic_delta ? "true" : "false",
+                        failed_semantic_delta ? "true" : "false"
+                    ));
+                }
+                else
+                {
+                    result = NULL;
+                }
                 (void) attempted_semantic_delta;
-                result = NULL;
             }
         }
         if (use_online && result == NULL)
@@ -29575,7 +29628,9 @@ ii42_am_maintenance_result_counts(text *result)
         strstr(result_str, "reason=lock_busy") == NULL &&
         strstr(result_str, "reason=recovery") == NULL &&
         strstr(result_str, "reason=concurrent_change") == NULL &&
-        strstr(result_str, "reason=memory_budget") == NULL;
+        strstr(result_str, "reason=memory_budget") == NULL &&
+        strstr(result_str, "reason=semantic_delta_no_progress") == NULL &&
+        strstr(result_str, "reason=semantic_delta_error") == NULL;
     pfree(result_str);
     return counts;
 }
