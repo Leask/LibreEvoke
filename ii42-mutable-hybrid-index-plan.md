@@ -911,10 +911,11 @@ Phase 1/2 implementation:
   `lexical_delta_covered`, `tombstone_delta_covered`,
   `lexical_delta_publish_due`, `tombstone_delta_publish_due`,
   `covered_delta_query_complete`, `covered_delta_fold_due`, and
-  `foreground_delta_offload_wakeups` without forcing schedulers to combine two
-  status APIs manually. `covered_delta_query_complete` means hot queries are
-  complete through the shared holder; `covered_delta_fold_due` means that same
-  query-complete state has accumulated enough covered debt to warrant a
+  `foreground_delta_offload_wakeups`, and
+  `pending_maintenance_worker_launches` without forcing schedulers to combine
+  two status APIs manually. `covered_delta_query_complete` means hot queries
+  are complete through the shared holder; `covered_delta_fold_due` means that
+  same query-complete state has accumulated enough covered debt to warrant a
   background fold and is selected by `ii42_index_maintain_due(...)`;
 - the shared-preload registry now records a generation kind and reports
   base/text-delta/semantic-delta/tombstone entry counts;

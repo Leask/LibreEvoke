@@ -3188,6 +3188,10 @@ def run_smoke(
                     maintenance_status
                     #>>'{shared_holder_readiness,lexical_delta_publish_due}'
                 )::boolean IS DISTINCT FROM false
+                OR (
+                    maintenance_status
+                    #>>'{shared_holder_readiness,pending_maintenance_worker_launches}'
+                ) IS NULL
                 THEN
                 RAISE EXCEPTION
                     'maintenance status did not expose lexical shared readiness: %',

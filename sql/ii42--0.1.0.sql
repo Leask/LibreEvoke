@@ -9129,6 +9129,14 @@ BEGIN
                     )::int8,
                     0
                 ),
+            'pending_maintenance_worker_launches',
+                COALESCE(
+                    (
+                        generation_cache_status
+                        #>>'{maintenance,pending_maintenance_worker_launches}'
+                    )::int4,
+                    0
+                ),
             'shared_resident_repair_priority',
                 COALESCE(
                     (
