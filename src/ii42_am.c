@@ -30200,9 +30200,10 @@ ii42_am_sql_maintenance_due_indexes(void)
             /*
              * Reuse the SQL due helper as the worker-facing semantic-debt
              * fallback. The C path above preserves lexical hot/stale priority;
-             * this fallback only runs when that path did not maintain anything,
-             * so model-backed indexes with semantic-only debt can still converge
-             * without a separate scheduler.
+             * this fallback only runs when that path found no due candidates.
+             * If the C path found a candidate but made no progress, running the
+             * SQL helper here would retry the same bridge failure and make a
+             * hot backend look busy without advancing the shared holder.
              */
             qualified_sql = psprintf(
                 "WITH due AS ("
