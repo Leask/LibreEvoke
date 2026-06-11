@@ -1213,7 +1213,9 @@ static bool ii42_am_workspace_gucs_initialized = false;
 static bool ii42_am_maintenance_gucs_initialized = false;
 static bool ii42_am_shared_preload_gucs_initialized = false;
 static bool ii42_am_maintenance_worker_counted_active = false;
+static bool ii42_am_maintenance_worker_launch_reserved = false;
 static bool ii42_am_maintenance_worker_exit_registered = false;
+static bool ii42_am_maintenance_launch_exit_registered = false;
 static bool ii42_am_cache_exit_registered = false;
 static bool ii42_am_preload_publisher_active = false;
 static int ii42_am_reserved_preload_slot = -1;
@@ -30614,6 +30616,45 @@ ii42_am_release_maintenance_worker_launch(void)
     SpinLockRelease(&ii42_shared_preload->mutex);
 }
 
+static void
+ii42_am_release_current_maintenance_worker_launch(void)
+{
+    if (!ii42_am_maintenance_worker_launch_reserved)
+    {
+        return;
+    }
+
+    ii42_am_release_maintenance_worker_launch();
+    ii42_am_maintenance_worker_launch_reserved = false;
+}
+
+static void
+ii42_am_maintenance_launch_shmem_exit(int code, Datum arg)
+{
+    (void) code;
+    (void) arg;
+
+    /*
+     * Dynamic worker registration increments the pending-launch reservation
+     * before PostgreSQL starts the worker process. Register this early so
+     * connection-init failures or other pre-transaction exits do not leave a
+     * slot reserved until the timeout-based prune path notices it.
+     */
+    ii42_am_release_current_maintenance_worker_launch();
+}
+
+static void
+ii42_am_register_maintenance_launch_exit(void)
+{
+    if (ii42_am_maintenance_launch_exit_registered)
+    {
+        return;
+    }
+
+    before_shmem_exit(ii42_am_maintenance_launch_shmem_exit, 0);
+    ii42_am_maintenance_launch_exit_registered = true;
+}
+
 static Oid
 ii42_am_last_maintenance_db_oid(void)
 {
@@ -30651,7 +30692,6 @@ ii42_maintenance_worker_main(Datum main_arg)
     bool transaction_started = false;
     bool slot_acquired = false;
     bool counted_active = false;
-    bool launch_reservation_released = false;
     int worker_slot = -1;
 
     (void) main_arg;
@@ -30667,6 +30707,8 @@ ii42_maintenance_worker_main(Datum main_arg)
     {
         return;
     }
+    ii42_am_maintenance_worker_launch_reserved = true;
+    ii42_am_register_maintenance_launch_exit();
 
     BackgroundWorkerInitializeConnectionByOid(
         args.db_oid,
@@ -30684,8 +30726,7 @@ ii42_maintenance_worker_main(Datum main_arg)
         transaction_started = true;
         if (!ii42_am_try_maintenance_worker_slot(&worker_slot))
         {
-            ii42_am_release_maintenance_worker_launch();
-            launch_reservation_released = true;
+            ii42_am_release_current_maintenance_worker_launch();
             CommitTransactionCommand();
             transaction_started = false;
         }
@@ -30694,8 +30735,7 @@ ii42_maintenance_worker_main(Datum main_arg)
             slot_acquired = true;
             ii42_am_note_maintenance_worker_started();
             counted_active = true;
-            ii42_am_release_maintenance_worker_launch();
-            launch_reservation_released = true;
+            ii42_am_release_current_maintenance_worker_launch();
             PushActiveSnapshot(GetTransactionSnapshot());
             pushed_snapshot = true;
             ii42_init_reloptions();
@@ -30751,10 +30791,7 @@ ii42_maintenance_worker_main(Datum main_arg)
         {
             ii42_am_release_maintenance_worker_slot(worker_slot);
         }
-        if (!launch_reservation_released)
-        {
-            ii42_am_release_maintenance_worker_launch();
-        }
+        ii42_am_release_current_maintenance_worker_launch();
         if (transaction_started)
         {
             AbortCurrentTransaction();

@@ -806,7 +806,11 @@ Phase 1/2 implementation:
   maintenance slot, fails to claim one, or registration fails, and stale
   reservations are pruned after a short timeout. This keeps foreground touches
   agile while preventing a burst of pooled backends from all registering
-  workers before `active_maintenance_workers` catches up. The legacy
+  workers before `active_maintenance_workers` catches up. The dynamic worker
+  process also registers an early shared-memory exit hook before
+  opening the database connection, so a connection-init failure releases the
+  pending launch immediately instead of waiting for the timeout prune.
+  The legacy
   `ii42_generation_cache_state(...)` string and structured
   `ii42_generation_cache_state_json(...)` surface expose
   `pending_maintenance_worker_launches` so operators can verify that touch
