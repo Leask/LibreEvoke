@@ -30205,7 +30205,23 @@ ii42_am_sql_maintenance_due_indexes(void)
              * without a separate scheduler.
              */
             qualified_sql = psprintf(
-                "SELECT count(*)::int4 FROM %s.ii42_index_maintain_due(1)",
+                "WITH due AS ("
+                "    SELECT result "
+                "    FROM %s.ii42_index_maintain_due(1)"
+                ") "
+                "SELECT count(*)::int4 "
+                "FROM due "
+                "WHERE COALESCE(result, '') NOT LIKE '%%reason=no_pending%%' "
+                "AND COALESCE(result, '') NOT LIKE '%%reason=not_due%%' "
+                "AND COALESCE(result, '') NOT LIKE '%%reason=lock_busy%%' "
+                "AND COALESCE(result, '') NOT LIKE '%%reason=recovery%%' "
+                "AND COALESCE(result, '') "
+                "    NOT LIKE '%%reason=concurrent_change%%' "
+                "AND COALESCE(result, '') NOT LIKE '%%reason=memory_budget%%' "
+                "AND COALESCE(result, '') "
+                "    NOT LIKE '%%reason=semantic_delta_no_progress%%' "
+                "AND COALESCE(result, '') "
+                "    NOT LIKE '%%reason=semantic_delta_error%%'",
                 quote_identifier(schema_name)
             );
             ret = SPI_execute(qualified_sql, false, 0);
@@ -30405,7 +30421,7 @@ ii42_am_maintenance_worker_due_indexes(void)
     }
     if (maintained == 0)
     {
-        return ii42_am_sql_maintenance_due_indexes();
+        return 0;
     }
     return maintained;
 }
