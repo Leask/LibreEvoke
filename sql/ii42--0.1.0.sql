@@ -7661,6 +7661,22 @@ BEGIN
         );
     END IF;
 
+    IF NOT COALESCE(
+        (status->>'shared_preload_resident')::boolean,
+        false
+    ) THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_delta_publish_shared',
+            'published', false,
+            'reason', 'base_generation_not_shared_resident',
+            'index_name', index_name::text,
+            'generation_table', generation_table::text,
+            'delta_generation_id', delta_generation_id,
+            'semantic_delta_status', status
+        );
+    END IF;
+
     published := ii42_sae_generation_publish_shared(
         generation_table,
         delta_generation_id,
@@ -7695,7 +7711,9 @@ $ii42_comment$
 Publish the current materialized A210 semantic delta generation into the shared
 resident holder without rebuilding the generation row. Maintenance uses this
 when the durable generation table is current but shared memory lost or evicted
-its resident copy.
+its resident copy. The index base generation must already be shared-resident;
+otherwise explicit SQL publish stays durable-only so cold indexes cannot bypass
+the hot-holder policy and consume shared memory.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_create_table(

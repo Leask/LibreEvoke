@@ -1113,6 +1113,7 @@ def run_shared_semantic_delta_resident_miss_smoke(
         DECLARE
             status jsonb;
             plan jsonb;
+            explicit_publish jsonb;
             due_count int;
         BEGIN
             IF public.ii42_index_shared_preload_resident(
@@ -1165,6 +1166,19 @@ def run_shared_semantic_delta_resident_miss_smoke(
                 RAISE EXCEPTION
                     'cold semantic delta was selected by maintain_due: %',
                     plan;
+            END IF;
+            SELECT public.ii42_model_mutable_semantic_delta_publish_shared(
+                'cold_model_docs_idx'::regclass
+            )
+            INTO explicit_publish;
+            IF (
+                explicit_publish->>'published'
+            )::boolean IS DISTINCT FROM false
+                OR explicit_publish->>'reason'
+                    <> 'base_generation_not_shared_resident' THEN
+                RAISE EXCEPTION
+                    'cold semantic shared publish bypassed hot-holder gate: %',
+                    explicit_publish;
             END IF;
         END;
         $$;

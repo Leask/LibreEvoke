@@ -1123,6 +1123,12 @@ Current completed slice:
    If base preloading is skipped or not yet resident, the worker does not spend
    that cycle materializing a semantic generation that foreground backends
    cannot reuse through the holder.
+57. A210 also gates explicit semantic shared publication with the same
+   hot-holder rule. `ii42_model_mutable_semantic_delta_publish_shared(...)`
+   now refuses to publish a current durable semantic delta into shared memory
+   when the base model generation is not already shared-resident. Low-level
+   generation-table debug APIs remain explicit, but the mutable semantic bridge
+   cannot bypass product hot-index policy.
 
 Next engineering work:
 

@@ -1167,7 +1167,9 @@ The current shared delta implementation is intentionally narrow:
   semantic delta publication is attempted only after the base is confirmed
   resident in shared memory, so cold preload attempts do not spend a worker
   cycle materializing a generation-table semantic payload that pooled backends
-  cannot reuse through the holder;
+  cannot reuse through the holder. The mutable semantic bridge's explicit
+  shared-publish helper is gated the same way, so operators cannot accidentally
+  promote cold semantic deltas into shared memory through the product wrapper;
 - compact `EATMH002` raw bytes can be resident in the shared arena and leased
   through a generation-table keyed identity. Normal parsed-cache attach remains
   available as the fallback, but `ii42_evidence_atom_query_by_id(...)` now has
@@ -1285,7 +1287,8 @@ resident raw-byte API with:
   research payloads follow the A210 holder contract instead of always pulling a
   backend-local bytea copy from SQL storage;
 - maintenance-level resident-miss repair through
-  `ii42_model_mutable_semantic_delta_publish_shared(...)`;
+  `ii42_model_mutable_semantic_delta_publish_shared(...)`, gated to indexes
+  whose base generation is already shared-resident;
 - direct `EATMH002` by-id query traversal over the leased resident byte view,
   using safe little-endian accessors instead of unaligned struct casts.
 
