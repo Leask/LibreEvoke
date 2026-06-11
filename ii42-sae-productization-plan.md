@@ -627,9 +627,10 @@ Current implementation:
 - generic generation-table resident bytes now use a conservative shared-arena
   pressure policy. If publishing a new semantic/evidence blob would fail only
   because old unreferenced generic blobs occupy the arena, the publisher may
-  evict those generic blobs and retry. This policy does not evict BM25
-  base/text-delta/tombstone entries, and durable generation-table rows remain
-  authoritative, so eviction only drops a republishable shared-memory copy;
+  evict those generic blobs from any generation table in the current database
+  and retry. This policy does not evict BM25 base/text-delta/tombstone entries,
+  and durable generation-table rows remain authoritative, so eviction only
+  drops a republishable shared-memory copy;
 - relation-backed BM25 generations have priority over optional generic model
   blob cache entries under shared-arena pressure. A BM25 base/text-delta or
   tombstone preload may evict unreferenced generic blobs before giving up, so

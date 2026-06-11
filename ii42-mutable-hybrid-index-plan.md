@@ -1168,12 +1168,13 @@ The current shared delta implementation is intentionally narrow:
   and start arrays without rebuilding backend-local arrays;
 - generic generation-table resident bytes now have a conservative pressure
   policy: when a new semantic/evidence blob cannot be published because the
-  shared arena is full, the publisher may evict unreferenced generic blobs and
-  retry. This does not evict BM25 base/text-delta/tombstone resident entries,
-  and it does not affect durability because generation-table rows remain the
-  source of truth. A 1 MiB shared-holder smoke verifies that a newer compact
-  evidence generation can replace an older unreferenced generic blob and still
-  answer directly from resident bytes;
+  shared arena is full, the publisher may evict unreferenced generic blobs from
+  any generation table in the current database and retry. This does not evict
+  BM25 base/text-delta/tombstone resident entries, and it does not affect
+  durability because generation-table rows remain the source of truth. A 1 MiB
+  shared-holder smoke verifies that a newer compact evidence generation can
+  replace an older unreferenced generic blob from another generation table and
+  still answer directly from resident bytes;
 - the pressure policy is asymmetric in favor of hot relation-backed indexes:
   BM25 base/text-delta/tombstone preload may also evict unreferenced generic
   model/evidence blobs when the shared arena would otherwise reject the

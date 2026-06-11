@@ -535,6 +535,10 @@ def run_shared_evidence_resident_smoke(
             'public',
             'sae_generations'
         );
+        SELECT public.ii42_sae_generation_create_table(
+            'public',
+            'other_sae_generations'
+        );
         SELECT public.ii42_sae_generation_upsert(
             'public.sae_generations'::regclass,
             'compact_generation',
@@ -742,7 +746,7 @@ def run_shared_evidence_resident_smoke(
             INTO shared_state;
             IF shared_state LIKE '%shared_preload_configured_mb=1,%' THEN
                 PERFORM public.ii42_sae_generation_upsert(
-                    'public.sae_generations'::regclass,
+                    'public.other_sae_generations'::regclass,
                     'eviction_generation_a',
                     payload.generation,
                     '{"purpose": "shared-resident-eviction-a"}'::jsonb
@@ -772,7 +776,7 @@ def run_shared_evidence_resident_smoke(
                 ) AS payload;
 
                 SELECT public.ii42_sae_generation_publish_shared(
-                    'public.sae_generations'::regclass,
+                    'public.other_sae_generations'::regclass,
                     'eviction_generation_a',
                     'evidence_atom'
                 )
@@ -824,12 +828,12 @@ def run_shared_evidence_resident_smoke(
                 END IF;
 
                 IF public.ii42_sae_generation_shared_resident(
-                    'public.sae_generations'::regclass,
+                    'public.other_sae_generations'::regclass,
                     'eviction_generation_a',
                     'evidence_atom'
                 ) IS DISTINCT FROM false THEN
                     RAISE EXCEPTION
-                        'old eviction generation stayed resident after pressure';
+                        'old cross-table eviction generation stayed resident after pressure';
                 END IF;
                 IF public.ii42_sae_generation_shared_resident(
                     'public.sae_generations'::regclass,

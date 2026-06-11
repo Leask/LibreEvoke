@@ -4266,8 +4266,6 @@ ii42_shared_resident_digest_key(
 
 static bool
 ii42_shared_resident_evict_unref_generic_locked(
-    Oid generation_relation,
-    uint8 payload_kind,
     const uint8 key_hash[PG_SHA256_DIGEST_LENGTH])
 {
     bool retired = false;
@@ -4284,8 +4282,6 @@ ii42_shared_resident_evict_unref_generic_locked(
             !entry->ready ||
             entry->refcount != 0 ||
             entry->database_oid != MyDatabaseId ||
-            entry->generic_relation_oid != generation_relation ||
-            entry->generic_payload_kind != payload_kind ||
             memcmp(
                 entry->generic_key_hash,
                 key_hash,
@@ -4295,10 +4291,11 @@ ii42_shared_resident_evict_unref_generic_locked(
         }
         /*
          * Generic SAE/evidence payloads are a cache tier. Evicting an
-         * unreferenced generic blob only drops its shared-memory copy; the
-         * durable generation-table row remains authoritative and can be
-         * republished. Do not apply this policy to BM25 base/text/tombstone
-         * entries, whose shared-preload lifecycle is relation/metapage driven.
+         * unreferenced generic blob from any generation table only drops its
+         * shared-memory copy; the durable generation-table row remains
+         * authoritative and can be republished. Do not apply this policy to
+         * BM25 base/text/tombstone entries, whose shared-preload lifecycle is
+         * relation/metapage driven.
          */
         ii42_am_shared_preload_retire_entry_locked(entry);
         retired = true;
@@ -4584,10 +4581,7 @@ retry_allocate:
             end > ii42_shared_preload->arena_size)
         {
             if (!eviction_attempted &&
-                ii42_shared_resident_evict_unref_generic_locked(
-                    generation_relation,
-                    payload_kind,
-                    key_hash))
+                ii42_shared_resident_evict_unref_generic_locked(key_hash))
             {
                 eviction_attempted = true;
                 goto retry_allocate;
