@@ -3074,7 +3074,11 @@ COMMENT ON FUNCTION ii42_evidence_atom_query_by_id(
     int4,
     tid[]
 ) IS
-'Query an experimental EATMH001 evidence-atom resident payload by id.';
+$ii42_comment$
+Query an EATMH evidence-atom generation by id. Compact EATMH002 generations
+use the shared-resident direct traversal path when available and fall back to
+the parsed backend cache only when necessary.
+$ii42_comment$;
 
 CREATE FUNCTION ii42_evidence_atom_build_generation(
     impact_head_size int4,
