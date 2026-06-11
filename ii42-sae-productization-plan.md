@@ -1060,6 +1060,14 @@ Current completed slice:
    semantic delta publish/delete, record/byte debt, and exact preload priority.
    This prevents the timer/touch worker from drifting away from external
    schedulers when multiple hot indexes are due at once.
+49. A210 now has explicit covered-delta fold regression coverage. A resident
+   shared lexical delta is first verified to be query-complete and not selected
+   by `ii42_index_maintain_due(...)` while below fold thresholds. The same
+   state is then made threshold-due, selected by the SQL due helper, folded by
+   maintenance, and verified to clear pending write and delta-record debt. This
+   guards the convergence side of the shared-holder contract: reusable deltas
+   keep pooled queries fast, but they still fold when policy says the tail
+   should be absorbed into a clean base.
 
 Next engineering work:
 

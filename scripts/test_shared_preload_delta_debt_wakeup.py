@@ -3140,6 +3140,7 @@ def run_smoke(
         DECLARE
             state jsonb;
             maintenance_status jsonb;
+            maintain_result text;
             before_wakeups int8;
             after_wakeups int8;
             doc_count int4;
@@ -3214,6 +3215,55 @@ def run_smoke(
             ) IS DISTINCT FROM 0 THEN
                 RAISE EXCEPTION
                     'covered lexical delta was still selected as maintain-due: %',
+                    state;
+            END IF;
+
+            EXECUTE
+                'ALTER INDEX docs_bm25_idx SET (auto_rebuild_threshold = 1)';
+            SELECT public.ii42_generation_cache_state_json(
+                'docs_bm25_idx'::regclass
+            )
+            INTO state;
+            IF (
+                state
+                #>>'{shared_holder_effective,covered_delta_fold_due}'
+            )::boolean IS DISTINCT FROM true THEN
+                RAISE EXCEPTION
+                    'covered lexical delta did not become fold-due: %',
+                    state;
+            END IF;
+            SELECT result
+            INTO maintain_result
+            FROM public.ii42_index_maintain_due(10)
+            WHERE index_oid = 'docs_bm25_idx'::regclass
+            LIMIT 1;
+            IF maintain_result IS NULL THEN
+                RAISE EXCEPTION
+                    'covered lexical delta fold was not selected: %',
+                    state;
+            END IF;
+            IF maintain_result NOT LIKE '%maintained=true%' THEN
+                RAISE EXCEPTION
+                    'covered lexical delta fold did not maintain: %',
+                    maintain_result;
+            END IF;
+            EXECUTE
+                'ALTER INDEX docs_bm25_idx '
+                || 'SET (auto_rebuild_threshold = 1000000)';
+            SELECT public.ii42_generation_cache_state_json(
+                'docs_bm25_idx'::regclass
+            )
+            INTO state;
+            IF (state#>>'{debt,pending_writes}')::int8
+                    IS DISTINCT FROM 0
+                OR (state#>>'{debt,delta_records}')::int8
+                    IS DISTINCT FROM 0
+                OR (
+                    state
+                    #>>'{shared_holder_effective,covered_delta_fold_due}'
+                )::boolean IS DISTINCT FROM false THEN
+                RAISE EXCEPTION
+                    'covered lexical delta fold left debt behind: %',
                     state;
             END IF;
         END;

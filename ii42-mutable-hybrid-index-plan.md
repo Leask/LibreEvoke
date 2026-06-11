@@ -723,6 +723,10 @@ semantic generation-table publication, shared-resident semantic repair,
 compact/spill full-fold publish, and SQL/C worker priority alignment are all
 covered by focused smoke tests. The remaining design work is native semantic
 page storage and lightweight non-rebuild multi-delta fold.
+Covered shared lexical deltas are now also tested on both sides of the policy
+boundary: they stay query-complete and not due while below fold thresholds, and
+become maintain-due and converge to a clean folded base when the threshold is
+lowered.
 
 Goal: fix the pre-existing eventual-consistency delta gap while adding native
 SAE support, so BM25 and SAE do not diverge into two mutable-index designs.
