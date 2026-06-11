@@ -656,6 +656,13 @@ Current implementation:
   `maintenance.foreground_delta_local_builds`. This lets operators verify that
   connection-pooled hot indexes are staying on shared holder paths instead of
   privately rebuilding text delta overlays in each backend;
+- maintenance launch diagnostics now also expose
+  `maintenance.pending_maintenance_worker_launches`, and model-backed
+  `shared_holder_readiness` mirrors it. Dynamic touch wakeups reserve worker
+  capacity in shared memory before registering a background worker, release the
+  reservation on registration failure, slot claim, slot miss, or early worker
+  exit, and keep the shared-preload smoke checking both the legacy and
+  structured status surfaces;
 - `ii42_sae_generation_publish_shared(...)` is the explicit maintenance/operator
   hook for moving a compact generation-table row into the shared holder before
   a pooled backend query sees it. A210 semantic delta publish uses this hook
@@ -992,11 +999,18 @@ Current completed slice:
 39. A210 adds a foreground local-build counter next to the existing offload
    counter. Smoke tests now prove that shared-holder resident counter-only
    debt increments offload wakeups without increasing local delta builds.
-40. A210 extends the generation-table shared-resident attach path to the
+40. A210 throttles dynamic maintenance-worker launch bursts with shared-memory
+   pending launch reservations. Touch wakeups still stay non-blocking, but a
+   connection pool cannot register more workers than the shared maintenance
+   limit while newly launched workers are still initializing. The reservation
+   is released on worker slot claim, worker slot miss, registration failure, or
+   early worker exit, and both generation-cache JSON and model-backed status
+   expose the pending launch count for operators.
+41. A210 extends the generation-table shared-resident attach path to the
    experimental UBMX unified payload by-id query. The research smoke publishes a
    `block_max` generation when a holder is available, probes residency, and
    keeps by-id ranking parity with the direct payload path.
-41. A210 aligns C background due detection with the SQL maintain-due contract
+42. A210 aligns C background due detection with the SQL maintain-due contract
    for manually warmed and query-warmed shared-holder entries. Hot uncovered
    lexical/tombstone debt is keyed by actual shared base residency, not by
    `auto_preload` priority: `auto_preload` remains a proactive warmup hint, but
@@ -1004,7 +1018,7 @@ Current completed slice:
    The shared-preload smoke covers this `auto_preload = 0` convergence path on a
    normal shared cache while preserving the constrained 1 MiB generic-eviction
    pressure path.
-42. A210 applies the same hot-index rule to semantic shared-resident repair:
+43. A210 applies the same hot-index rule to semantic shared-resident repair:
    a materialized semantic delta can be current in the durable generation table
    without being shared-publish due until the related ii42 base generation is
    actually shared-holder resident. Automatic semantic publish now only attempts
@@ -1013,14 +1027,14 @@ Current completed slice:
    both sides: cold semantic deltas stay durable-only and out of
    `ii42_index_maintain_due(...)`, while hot resident semantic misses still
    outrank a competing stale lexical index and republish without rebuilding.
-43. A210 strengthens the field-aware shared-holder smoke for issue #18 drift:
+44. A210 strengthens the field-aware shared-holder smoke for issue #18 drift:
    after an `auto_preload = 0` resident field-aware index records uncovered
    foreground debt, the test now requires either `ii42_index_maintain_due(...)`
    to select that index or the dynamic worker to have already converged the
    debt. This guards the exact production failure shape: a hot shared holder
    must not wait for proactive preload priority before publishing or folding
    foreground delta debt.
-44. A210 extends publish-on-load behavior to `block_max` and UBMX
+45. A210 extends publish-on-load behavior to `block_max` and UBMX
    generation-table payloads. If a compact row is first loaded from durable
    storage while the shared holder is available, the backend publishes the
    serialized generation bytes into shared memory after successful parse. Later
@@ -1030,7 +1044,7 @@ Current completed slice:
    shared-resident publish for autoloaded rows. Explicit shared publish also
    validates payload-kind magic before admitting bytes to the holder, so corrupt
    or wrong-format rows cannot poison the resident generation cache.
-45. A210 closes the raw complex-query delta/tombstone gap for scalar text and
+46. A210 closes the raw complex-query delta/tombstone gap for scalar text and
    varchar indexes. Phrase/boolean raw queries now reuse the existing raw
    verifier against a shared text-delta mini-index, suppress recursive delta
    merging inside that nested verifier, merge the offset delta hits back into
@@ -1039,7 +1053,7 @@ Current completed slice:
    published, avoiding connection-pool-wide backend-local rebuilds. The
    shared-preload smoke proves both sides with `"shared fresh"` and
    `"shared doomed"` phrase queries.
-46. A210 keeps low-memory full-fold maintenance on the shared-holder path.
+47. A210 keeps low-memory full-fold maintenance on the shared-holder path.
    Standard in-memory rebuilds already publish the just-built `ii42_index`
    directly into the shared holder. Compact and spill rebuilds now publish from
    the serialized replacement bytes they already produced, so a large hot index
@@ -1047,20 +1061,20 @@ Current completed slice:
    base from disk. The shared-preload smoke forces a spill rebuild with a low
    maintenance memory budget and requires `shared_preload_published=true` plus
    a resident base after the fold.
-47. A210 fixes the `weight_mask` shared-holder exception. A mask is scoped to
+48. A210 fixes the `weight_mask` shared-holder exception. A mask is scoped to
    the leased base generation's doc ids, so masked queries still cannot merge
    fresh write-delta docs without inventing weights outside the mask. They now
    still attach/apply shared tombstone layers and wake maintenance for pending
    writes instead of returning before the shared-holder path. The smoke covers
    masked token and raw phrase queries in a covered text+tombstone state.
-48. A210 aligns the built-in C maintenance worker with the SQL due helper on
+49. A210 aligns the built-in C maintenance worker with the SQL due helper on
    `auto_preload` priority. Shared-resident repair, lexical/tombstone publish,
    covered fold, urgent/stale/hot state still come first; after that both paths
    prefer indexes with proactive preload intent before falling through to
    semantic delta publish/delete, record/byte debt, and exact preload priority.
    This prevents the timer/touch worker from drifting away from external
    schedulers when multiple hot indexes are due at once.
-49. A210 now has explicit covered-delta fold regression coverage. A resident
+50. A210 now has explicit covered-delta fold regression coverage. A resident
    shared lexical delta is first verified to be query-complete and not selected
    by `ii42_index_maintain_due(...)` while below fold thresholds. The same
    state is then made threshold-due, selected by the SQL due helper, folded by
