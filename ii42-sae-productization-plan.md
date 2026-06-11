@@ -1129,6 +1129,12 @@ Current completed slice:
    when the base model generation is not already shared-resident. Low-level
    generation-table debug APIs remain explicit, but the mutable semantic bridge
    cannot bypass product hot-index policy.
+58. A210 keeps the C try-maintain semantic helper off pure lexical indexes.
+   `ii42_index_try_maintain(...)` now returns before `SPI_connect()` when the
+   index lacks the semantic overlay/debt reloptions, matching the SQL due helper
+   and the C semantic publish helper. Hot BM25, field-aware, and id/atom
+   indexes still get shared-holder lexical/tombstone convergence without paying
+   model-backed semantic planning cost.
 
 Next engineering work:
 

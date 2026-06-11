@@ -28237,18 +28237,6 @@ ii42_am_try_publish_sql_semantic_delta_generation(
         }
         return false;
     }
-    if (!ii42_am_semantic_bridge_configured(indexRelation))
-    {
-        if (attempted_out != NULL)
-        {
-            *attempted_out = false;
-        }
-        if (error_out != NULL)
-        {
-            *error_out = false;
-        }
-        return false;
-    }
 
     ret = SPI_connect();
     if (ret != SPI_OK_CONNECT)
@@ -28411,6 +28399,18 @@ ii42_am_try_maintain_sql_semantic_delta(
      * to a full base rebuild for a semantic-only tail.
      */
     if (RecoveryInProgress())
+    {
+        if (attempted_out != NULL)
+        {
+            *attempted_out = false;
+        }
+        if (error_out != NULL)
+        {
+            *error_out = false;
+        }
+        return false;
+    }
+    if (!ii42_am_semantic_bridge_configured(indexRelation))
     {
         if (attempted_out != NULL)
         {

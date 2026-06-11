@@ -1244,8 +1244,10 @@ The current shared delta implementation is intentionally narrow:
   because the global due helper is ranking all ii42 indexes. This keeps the
   touch/timer path cheap for the common lexical case while preserving semantic
   priority for model-backed indexes. The C semantic-debt maintain helper has
-  the same reloptions guard at its own entry, so direct helper calls and future
-  fallback paths also return before `SPI_connect()` for pure lexical indexes;
+  the same reloptions guard at its own entry, and the C try-maintain semantic
+  helper now applies that guard before `SPI_connect()` too. Direct helper calls,
+  try-maintain, and future fallback paths all keep pure lexical indexes out of
+  the SQL semantic bridge;
 - operator status follows the same split. `ii42_model_mutable_maintenance_status`
   returns a lightweight `semantic_bridge_unconfigured` semantic plan for pure
   lexical indexes while still exposing lexical shared-holder readiness, pending
