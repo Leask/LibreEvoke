@@ -1227,6 +1227,14 @@ The current shared delta implementation is intentionally narrow:
   shared-holder offload/wakeup instead of building a backend-local overlay for a
   hot shared-resident base. This keeps the product SAE atom path aligned with
   the BM25 text path while native semantic pages remain future work;
+- global maintenance scans only enter semantic planning for indexes that have
+  the semantic bridge reloptions configured. Pure BM25, multicolumn field-aware,
+  and id/atom lexical indexes still participate in shared-holder lexical delta,
+  tombstone, and fold scheduling, but they no longer call
+  `ii42_model_semantic_maintenance_plan(...)` or semantic debt maintenance just
+  because the global due helper is ranking all ii42 indexes. This keeps the
+  touch/timer path cheap for the common lexical case while preserving semantic
+  priority for model-backed indexes;
 
 The native shared-resident semantic payload work does not reuse the current BM25
 shared-preload entry identity by overloading meta fields. That arena is keyed by

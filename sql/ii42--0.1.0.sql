@@ -1236,7 +1236,7 @@ LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
-    candidate regclass;
+    candidate record;
     extension_schema name;
     attempt text;
     semantic_attempt jsonb;
@@ -1260,14 +1260,34 @@ BEGIN
     END IF;
 
     FOR candidate IN
-        SELECT c.oid::regclass
+        SELECT
+            c.oid::regclass AS index_name,
+            semantic_config.configured AS semantic_configured
         FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_am am ON am.oid = c.relam
         JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid
         CROSS JOIN LATERAL ii42_index_details(c.oid) AS d
-        CROSS JOIN LATERAL ii42_model_semantic_maintenance_plan(
-            c.oid
-        ) AS semantic_plan
+        CROSS JOIN LATERAL (
+            SELECT
+                EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.unnest(
+                        COALESCE(c.reloptions, ARRAY[]::text[])
+                    ) AS opt
+                    WHERE opt LIKE 'semantic_overlay_table=%'
+                )
+                AND EXISTS (
+                    SELECT 1
+                    FROM pg_catalog.unnest(
+                        COALESCE(c.reloptions, ARRAY[]::text[])
+                    ) AS opt
+                    WHERE opt LIKE 'semantic_debt_table=%'
+                ) AS configured
+        ) semantic_config
+        LEFT JOIN LATERAL (
+            SELECT ii42_model_semantic_maintenance_plan(c.oid) AS plan
+            WHERE semantic_config.configured
+        ) semantic_plan ON true
         CROSS JOIN LATERAL ii42_generation_cache_state_json(
             c.oid
         ) AS cache_state(state_json)
@@ -1322,14 +1342,14 @@ BEGIN
                   false
               )
               OR COALESCE(
-                  (semantic_plan->>'maintenance_due')::boolean,
+                  (semantic_plan.plan->>'maintenance_due')::boolean,
                   false
               )
           )
         ORDER BY
           COALESCE(
               (
-                  semantic_plan
+                  semantic_plan.plan
                   #>>'{semantic_delta_generation,shared_resident_publish_due}'
               )::boolean,
               false
@@ -1356,7 +1376,7 @@ BEGIN
               false
           ) DESC,
           COALESCE(
-              (semantic_plan->>'urgent_due')::boolean,
+              (semantic_plan.plan->>'urgent_due')::boolean,
               false
           ) DESC,
           d.stale DESC,
@@ -1369,17 +1389,20 @@ BEGIN
           ) DESC,
           (preload.priority > 0) DESC,
           COALESCE(
-              (semantic_plan->>'maintenance_due')::boolean,
+              (semantic_plan.plan->>'maintenance_due')::boolean,
               false
           ) DESC,
           COALESCE(
-              (semantic_plan#>>'{semantic_delta_generation,needs_publish}')
+              (
+                  semantic_plan.plan
+                  #>>'{semantic_delta_generation,needs_publish}'
+              )
                   ::boolean,
               false
           ) DESC,
           COALESCE(
               (
-                  semantic_plan
+                  semantic_plan.plan
                   #>>'{semantic_delta_generation,safe_to_delete_materialized_delta}'
               )::boolean,
               false
@@ -1389,11 +1412,17 @@ BEGIN
               COALESCE(d.delta_records, 0)
           ) DESC,
           COALESCE(
-              (semantic_plan#>>'{semantic_debt,pending_total_tuples}')::int8,
+              (
+                  semantic_plan.plan
+                  #>>'{semantic_debt,pending_total_tuples}'
+              )::int8,
               0
           ) DESC,
           COALESCE(
-              (semantic_plan#>>'{semantic_overlay,semantic_delta_bytes}')
+              (
+                  semantic_plan.plan
+                  #>>'{semantic_overlay,semantic_delta_bytes}'
+              )
                   ::int8,
               0
           ) DESC,
@@ -1407,14 +1436,14 @@ BEGIN
             extension_schema
         )
         INTO attempt
-        USING candidate;
+        USING candidate.index_name;
         IF attempt NOT LIKE '%reason=no_pending%'
            AND attempt NOT LIKE '%reason=lock_busy%'
            AND attempt NOT LIKE '%reason=not_due%'
            AND attempt NOT LIKE '%reason=recovery%'
            AND attempt NOT LIKE '%reason=concurrent_change%'
            AND attempt NOT LIKE '%reason=memory_budget%' THEN
-            index_oid := candidate;
+            index_oid := candidate.index_name;
             result := attempt;
             RETURN NEXT;
             emitted := emitted + 1;
@@ -1423,15 +1452,19 @@ BEGIN
             END IF;
         END IF;
 
+        IF NOT candidate.semantic_configured THEN
+            CONTINUE;
+        END IF;
+
         EXECUTE format(
             'SELECT %I.ii42_model_semantic_debt_maintain($1)',
             extension_schema
         )
         INTO semantic_attempt
-        USING candidate;
+        USING candidate.index_name;
         IF COALESCE((semantic_attempt->>'maintained')::boolean, false)
            OR COALESCE((semantic_attempt->>'failed_rows')::int4, 0) > 0 THEN
-            index_oid := candidate;
+            index_oid := candidate.index_name;
             result := semantic_attempt::text;
             RETURN NEXT;
             emitted := emitted + 1;

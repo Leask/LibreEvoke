@@ -2411,6 +2411,7 @@ def run_field_aware_shared_delta_smoke(
             visible_ids int[];
             due_count int;
             publish_due_after_scheduler boolean;
+            maintain_result text;
             tombstone_result text;
         BEGIN
             SELECT public.ii42_generation_cache_state_json(
@@ -2506,9 +2507,23 @@ def run_field_aware_shared_delta_smoke(
                     auto_rebuild_threshold = 1,
                     auto_rebuild_delta_bytes = 0
                 );
-            PERFORM public.ii42_index_try_maintain(
-                'field_docs_idx'::regclass
+            INSERT INTO field_docs
+            VALUES (
+                900010,
+                ARRAY['fieldguard', 'titleboost'],
+                ARRAY['fieldguard', 'body']
             );
+            SELECT result
+            INTO maintain_result
+            FROM public.ii42_index_maintain_due(10)
+            WHERE index_oid = 'field_docs_idx'::regclass
+            LIMIT 1;
+            IF maintain_result IS NULL
+                OR maintain_result NOT LIKE '%maintained=true%' THEN
+                RAISE EXCEPTION
+                    'field-aware lexical maintain_due did not maintain: %',
+                    maintain_result;
+            END IF;
             ALTER INDEX field_docs_idx
                 SET (auto_rebuild_threshold = 1000000);
 

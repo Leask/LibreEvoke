@@ -1085,6 +1085,14 @@ Current completed slice:
    guards the convergence side of the shared-holder contract: reusable deltas
    keep pooled queries fast, but they still fold when policy says the tail
    should be absorbed into a clean base.
+51. A210 keeps global maintenance candidate scans cheap for pure lexical
+   indexes. `ii42_index_maintain_due(...)` and the auto-preload candidate query
+   now check semantic bridge reloptions before calling
+   `ii42_model_semantic_maintenance_plan(...)`; unconfigured BM25/field-aware
+   indexes stay on lexical shared-holder debt paths and do not pay semantic
+   JSON/status planning cost. The smoke covers a pure field-aware lexical index
+   maintained through `ii42_index_maintain_due(10)`, which would previously
+   risk falling into semantic debt maintenance after the lexical step.
 
 Next engineering work:
 
