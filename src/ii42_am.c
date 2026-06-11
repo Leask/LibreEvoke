@@ -27883,6 +27883,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     uint32 active_preload_workers = 0;
     uint32 active_index_maintenance_workers = 0;
     uint32 active_maintenance_workers = 0;
+    uint32 pending_maintenance_worker_launches = 0;
     uint64 foreground_delta_offload_wakeups = 0;
     uint64 foreground_delta_local_builds = 0;
     int64 maintenance_cycle_age_ms = -1;
@@ -27965,6 +27966,8 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         active_index_maintenance_workers =
             ii42_shared_preload->active_index_maintenance_workers;
         active_maintenance_workers = active_background_workers;
+        pending_maintenance_worker_launches =
+            ii42_shared_preload->pending_maintenance_worker_launches;
         foreground_delta_offload_wakeups =
             ii42_shared_preload->foreground_delta_offload_wakeups;
         foreground_delta_local_builds =
@@ -28083,6 +28086,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "active_preload_workers=%u, "
         "active_index_maintenance_workers=%u, "
         "active_maintenance_workers=%u, "
+        "pending_maintenance_worker_launches=%u, "
         "foreground_delta_offload_wakeups=%llu, "
         "foreground_delta_local_builds=%llu, "
         "maintenance_cycle_age_ms=%lld, "
@@ -28145,6 +28149,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         active_preload_workers,
         active_index_maintenance_workers,
         active_maintenance_workers,
+        pending_maintenance_worker_launches,
         (unsigned long long) foreground_delta_offload_wakeups,
         (unsigned long long) foreground_delta_local_builds,
         (long long) maintenance_cycle_age_ms,

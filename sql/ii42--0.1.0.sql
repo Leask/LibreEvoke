@@ -408,6 +408,13 @@ AS $$
                         'active_maintenance_workers=([0-9]+)'
                     )
                 )[1]::int4,
+            'pending_maintenance_worker_launches',
+                (
+                    regexp_match(
+                        raw_state,
+                        'pending_maintenance_worker_launches=([0-9]+)'
+                    )
+                )[1]::int4,
             'foreground_delta_offload_wakeups',
                 (
                     regexp_match(

@@ -806,7 +806,12 @@ Phase 1/2 implementation:
   maintenance slot, fails to claim one, or registration fails, and stale
   reservations are pruned after a short timeout. This keeps foreground touches
   agile while preventing a burst of pooled backends from all registering
-  workers before `active_maintenance_workers` catches up;
+  workers before `active_maintenance_workers` catches up. The legacy
+  `ii42_generation_cache_state(...)` string and structured
+  `ii42_generation_cache_state_json(...)` surface expose
+  `pending_maintenance_worker_launches` so operators can verify that touch
+  wakeups are reserving capacity instead of flooding background-worker
+  registration;
 - hot resident indexes with uncovered eventual debt are considered
   maintenance-due even below the large rebuild thresholds, regardless of
   `auto_preload`; `auto_preload` is only a proactive warmup/priority hint;
