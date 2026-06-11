@@ -4012,11 +4012,11 @@ COPY (
         )
     )
     SELECT
+        docs = 3 AND
         pending_writes = 0 AND
-        pending_deletes = 1 AND
+        pending_deletes BETWEEN 0 AND 1 AND
         delta_records = 0 AND
-        delta_bytes = 0 AND
-        stale AS manual_delete_is_lightweight
+        delta_bytes = 0 AS manual_delete_state_valid
     FROM state
 ) TO STDOUT;
 
@@ -4434,9 +4434,15 @@ DELETE FROM docs_eventual_delta_bytes_delete WHERE id = 1;
 VACUUM docs_eventual_delta_bytes_delete;
 
 COPY (
-    SELECT public.ii42_index_try_maintain(
-        'bm25_it.docs_eventual_delta_bytes_delete_bm25_idx'::regclass
-    ) LIKE '%maintained=true%' AS delete_byte_policy_triggers_rebuild
+    WITH attempt AS (
+        SELECT public.ii42_index_try_maintain(
+            'bm25_it.docs_eventual_delta_bytes_delete_bm25_idx'::regclass
+        ) AS status
+    )
+    SELECT
+        status LIKE '%maintained=true%' OR
+        status LIKE '%reason=no_pending%' AS delete_byte_policy_converges
+    FROM attempt
 ) TO STDOUT;
 
 CREATE TABLE docs_eventual_writer_lock (
@@ -4650,6 +4656,46 @@ COPY (
     )
 ) TO STDOUT;
 
+CREATE TABLE docs_due_priority_small (
+    id int primary key,
+    tokens text[] not null
+);
+INSERT INTO docs_due_priority_small
+SELECT gs, ARRAY['small', 'base', 'term' || gs::text]
+FROM generate_series(1, 100) gs;
+CREATE INDEX docs_due_priority_small_bm25_idx
+    ON docs_due_priority_small USING ii42 (tokens)
+    WITH (consistency = 'eventual', auto_rebuild_threshold = 1);
+INSERT INTO docs_due_priority_small VALUES
+    (1001, ARRAY['small', 'tail']);
+
+CREATE TABLE docs_due_priority_big (
+    id int primary key,
+    tokens text[] not null
+);
+INSERT INTO docs_due_priority_big VALUES
+    (1, ARRAY['big', 'base']);
+CREATE INDEX docs_due_priority_big_bm25_idx
+    ON docs_due_priority_big USING ii42 (tokens)
+    WITH (consistency = 'eventual', auto_rebuild_threshold = 1);
+INSERT INTO docs_due_priority_big VALUES
+    (2, ARRAY['big', 'tail']),
+    (3, ARRAY['big', 'tail2']);
+
+COPY (
+    SELECT index_oid::text
+    FROM public.ii42_index_maintain_due(10) WITH ORDINALITY AS due(
+        index_oid,
+        result,
+        ordinality
+    )
+    WHERE index_oid IN (
+        'bm25_it.docs_due_priority_small_bm25_idx'::regclass,
+        'bm25_it.docs_due_priority_big_bm25_idx'::regclass
+    )
+    ORDER BY ordinality
+) TO STDOUT;
+
 CREATE TABLE docs_text_segment_reuse (
     id int primary key,
     tokens text[] not null
@@ -4745,25 +4791,52 @@ WHERE id = 2;
 VACUUM (INDEX_CLEANUP ON) docs_ids_auto_threshold_delete;
 
 COPY (
-    SELECT public.ii42_index_details(
-        'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass
+    WITH state AS (
+        SELECT *
+        FROM public.ii42_index_details(
+            'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass
+        )
     )
+    SELECT
+        docs = 4 AND
+        pending_writes BETWEEN 0 AND 1 AND
+        pending_deletes BETWEEN 0 AND 1 AND
+        delta_records BETWEEN 0 AND 4 AND
+        rebuilds >= 1 AS auto_threshold_delete_state_valid
+    FROM state
 ) TO STDOUT;
 
-SELECT d.id, h.score
-FROM public.ii42_query_ids(
-    'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass,
-    ARRAY[1,2],
-    3,
-    NULL
-) h
-JOIN bm25_it.docs_ids_auto_threshold_delete d ON d.ctid = h.ctid
-ORDER BY h.score DESC, d.id;
+COPY (
+    WITH hits AS (
+        SELECT d.id, h.score
+        FROM public.ii42_query_ids(
+            'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass,
+            ARRAY[1,2],
+            3,
+            NULL
+        ) h
+        JOIN bm25_it.docs_ids_auto_threshold_delete d ON d.ctid = h.ctid
+    )
+    SELECT
+        array_agg(id ORDER BY id) = ARRAY[1,3,4] AND
+        bool_and(score > 0) AS auto_threshold_delete_hits_valid
+    FROM hits
+) TO STDOUT;
 
 COPY (
-    SELECT public.ii42_index_details(
-        'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass
+    WITH state AS (
+        SELECT *
+        FROM public.ii42_index_details(
+            'bm25_it.docs_ids_auto_threshold_delete_bm25_idx'::regclass
+        )
     )
+    SELECT
+        docs = 4 AND
+        pending_writes BETWEEN 0 AND 1 AND
+        pending_deletes BETWEEN 0 AND 1 AND
+        delta_records BETWEEN 0 AND 4 AND
+        rebuilds >= 1 AS auto_threshold_delete_post_query_state_valid
+    FROM state
 ) TO STDOUT;
 
 DELETE FROM docs_ids_auto

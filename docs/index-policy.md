@@ -449,7 +449,11 @@ When the optional shared-preload arena is enabled, old resident generations are
 retired after a rebuild and the background worker warms marked
 `auto_preload` indexes again on a later preload cycle. Standby servers use the
 same preload path for replicated generations, but skip maintenance while in
-recovery.
+recovery. In recovery, `ii42_index_refresh(...)`,
+`ii42_index_maintain(...)`, `ii42_index_try_maintain(...)`, and
+`ii42_index_maintain_due(...)` are no-op maintenance surfaces; this keeps
+read-only replicas useful for hot shared-holder queries without letting a
+backend or scheduler attempt primary-side rebuild work.
 
 Operational notes:
 
@@ -458,6 +462,16 @@ Operational notes:
   the hot path unless the optional shared-preload arena is active.
 - `ii42_generation_cache_state(...)` is for diagnostics and tests; it is
   not needed in normal query paths.
+- `ii42_generation_cache_state_json(...)` is the preferred scheduler and ops
+  surface. Its `shared_holder_effective.*_covered` and
+  `shared_holder_effective.*_publish_due` fields distinguish debt already
+  served by current shared delta/tombstone generations from debt that still
+  needs maintenance publication.
+- Field-aware multicolumn indexes created with `field_aware = true` follow the
+  same eventual shared-holder rules as ordinary token indexes. A hot resident
+  field-aware base can serve weighted queries through current shared text-delta
+  and tombstone generations; uncovered debt wakes maintenance instead of making
+  each backend rebuild its own delta overlay.
 - `ii42_generation_cache_preload(...)` is useful in deployment hooks,
   rolling restarts, or scheduled warmup jobs for large connection pools.
 - `ii42_generation_cache_clear()` is an operational cleanup tool. It can

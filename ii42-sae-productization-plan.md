@@ -1,6 +1,6 @@
 # II-42 SAE Productization Plan
 
-Date: 2026-06-04
+Date: 2026-06-10
 
 ## Purpose
 
@@ -37,9 +37,10 @@ Current default interpretation:
   model checkout metadata, model-backed index reloptions, read-only generation
   publishing from bytea/files/precomputed atom tables, deterministic query
   parity, runtime manifest validation, ONNX Runtime C API discovery, shared
-  runtime-service status, and tiny fixture ONNX execution through the runtime
-  worker when ii42 is loaded with `shared_preload_libraries`. It does not yet
-  execute a real promoted text-to-atoms model inside PostgreSQL.
+  runtime-service status/queue diagnostics, and tiny fixture ONNX execution
+  through the runtime worker when ii42 is loaded with
+  `shared_preload_libraries`. It does not yet execute a real promoted
+  text-to-atoms model inside PostgreSQL.
 - Native read-only SAE/evidence-atom SQL functions exist as research/runtime
   harnesses. The model-backed product helpers can now route through them when
   query atoms are supplied directly or by deterministic mock runtime fixtures.
@@ -73,9 +74,11 @@ Implemented and verified:
   `pkg-config libonnxruntime`, so CPU ONNX Runtime is compiled in when the
   development package is available;
 - A172 tiny ONNX text-to-atoms fixture and runtime-enabled smoke tests;
-- A172c shared runtime-service worker contract. Product `text -> atoms` paths
+- A173 shared runtime-service worker contract. Product `text -> atoms` paths
   require `shared_preload_libraries = 'ii42'`; ordinary backends do not own
-  model sessions and call the runtime service instead;
+  model sessions and call the runtime service instead. Concurrent callers now
+  wait on a bounded shared request slot instead of failing with immediate
+  busy-rejection errors, and status exposes queue wait/timeout counters;
 - backend-local ONNX session cache diagnostics and clear helper for direct
   runtime debugging only;
 - A172b runtime ABI/decode contract and `bm25sae_v1` scoring contract SQL
@@ -93,6 +96,9 @@ Implemented and verified:
   search wrapper, while preserving the existing BM25-only `ii42_search(...)`;
 - row-by-row `ii42_model_generation_build_from_text_table(...)` worker for
   model-runtime-backed generation builds;
+- set-based `ii42_evidence_atom_build_generation_from_table(...)` builder for
+  precomputed atom tables, replacing the old row-by-row/atom-loop bottleneck
+  for the current product benchmark path;
 - A190 job-visible text-table generation runner that records lifecycle state
   and publishes a runtime-built generation;
 - A190d chunk-resumable text-table generation job runner with a persistent
@@ -106,6 +112,17 @@ Implemented and verified:
   tombstone, overlay status, semantic debt ledger, configured reloptions, and
   worker-facing semantic debt consumption, semantic maintenance plan helpers,
   configured foreground-debt bridge, and retired-generation finalizer;
+- A210 shared-holder convergence for issue #18: shared-preload foreground text
+  and field-aware queries avoid backend-local large delta rebuilds, uncovered hot
+  debt wakes bounded maintenance, append-only lexical/text deltas and delete
+  tombstones can be published as reusable shared generations, manual preload and
+  auto-preload attempt eligible shared text/tombstone publication, full rebuild
+  fold clears debt and retires old shared lexical/tombstone entries, and
+  semantic overlay rows can be published into reusable generation-table compact
+  payloads by maintenance, foreground touch, manual preload, and auto-preload.
+  The shared-holder status surface now separates query-complete covered deltas
+  from threshold-driven fold pressure, so hot queries and background compaction
+  are visible as distinct states;
 - bounded `ii42.onnxruntime_session_cache_size` policy retained for direct
   ONNX debug helpers; product text query sessions are owned by the shared
   runtime worker;
@@ -116,6 +133,11 @@ Implemented and verified:
 - deterministic mock `ii42_model_query_text(...)` path;
 - Python/C/PostgreSQL parity suite for direct bytea, resident by-id, product
   atom wrapper, and mock text wrapper query paths.
+- product-path benchmark harness
+  `scripts/benchmark_ii42_product_path.py` for synthetic and JSONL corpora,
+  including BM25, field-aware BM25, runtime-backed SAE fixture query,
+  concurrency, EXPLAIN, cold/warm latency, relation sizes, runtime queue
+  counters, and generation build timing.
 
 Not implemented yet:
 
@@ -124,9 +146,12 @@ Not implemented yet:
 - ONNX cache memory accounting and final sizing for promoted model artifacts;
 - production-scale generation worker scheduling beyond SQL batch-control wrappers
   for large corpora;
+- promoted-model tokenizer/output decoding beyond the current tiny fixture and
+  deterministic mock contracts;
 - native physical mutable model-backed maintenance implementation beyond the
-  A200f SQL overlay/debt/compaction bridge; A200 design is captured in
-  `ii42-mutable-hybrid-index-plan.md`;
+  A200f/A210 SQL overlay, semantic-debt, generation-table bridge, and shared
+  holder convergence. Native semantic pages inside the index relation and
+  lightweight multi-delta fold without full base rebuild still remain open;
 - public string-first query API freeze beyond the current
   `ii42_model_search(...)` wrapper;
 - official model promotion and product benchmark gate.
@@ -190,16 +215,16 @@ The exact names can still change. The important shape is:
 | Model quality gate | Open | Promote M160A/M160B only after official full-corpus matrix beats BM25+dense and cost is acceptable |
 | A150 model registry | Usable | Keep compatibility aliases but document generic product names as canonical |
 | Model checkout contract | Partial | Required manifest fields, A170 runtime ABI and runtime IO whitelist, runtime provider/address/parameter import plan, artifact path/checksum validation, and model/generation compatibility checks exist |
-| Built-in encoder runtime | Partial | ONNX Runtime CPU is the selected first runtime; A172b exposes tokenizer/output/batch decode contracts and A172c routes product text encoding through a shared runtime worker, while promoted-model tokenizer semantics remain pending |
-| Document generation build | Partial | Low-level EATMH builder, precomputed-atom table builder, row-by-row runtime text builder, job-visible text runner, and A190d chunk/batch-control runner exist; native batch ABI and external-scale scheduler remain pending |
+| Built-in encoder runtime | Partial | ONNX Runtime CPU is the selected first runtime; A172b exposes tokenizer/output/batch decode contracts and A173 routes product text encoding through a bounded shared runtime worker, while promoted-model tokenizer semantics remain pending |
+| Document generation build | Partial | Low-level EATMH builder, set-based precomputed-atom table builder, row-by-row runtime text builder, job-visible text runner, and A190d chunk/batch-control runner exist; native batch ABI and external-scale scheduler remain pending |
 | Query-time text-to-atoms | Partial | `ii42_model_search(...)` is the current product-facing wrapper over `ii42_model_query_text(...)`; deterministic mock fixtures work without runtime service, and ONNX text encoding requires the A172c shared runtime worker |
 | Unified BM25+SAE scoring | Partial | `bm25sae_v1` contract and A180b scoring-config extraction exist; learned constants remain model-artifact data rather than SQL code |
 | Read-only generation storage | Usable | Product helpers publish/delete model-backed generations from `bytea`, server-local files, and precomputed atom tables |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
 | Cache and preload | Partial | Extend shared generation cache/preload policy to model and SAE generation payloads |
-| Maintenance model | A200f bridge implemented | Follow `ii42-mutable-hybrid-index-plan.md`: contract/status plus base+delta+tombstone SQL overlay query, configured overlay/debt/threshold reloptions, SQL semantic debt ledger, semantic maintenance plan, direct debt maintain, due-helper integration, C worker semantic-only fallback, configured foreground debt bridge, and retired-generation finalizer exist; next step is native semantic page storage |
+| Maintenance model | A200f bridge implemented; A210 lexical/tombstone shared delta, semantic delta generation bridge, and full rebuild fold verified | Follow `ii42-mutable-hybrid-index-plan.md`: contract/status plus base+delta+tombstone SQL overlay query, configured overlay/debt/threshold reloptions, SQL semantic debt ledger, semantic maintenance plan, direct debt maintain, due-helper integration, C worker semantic-only fallback, configured foreground debt bridge, shared-preload text-delta worker wakeup/offload counters, append-only shared text-delta mini-index publication/attach, shared tombstone negative generation attach, reusable semantic delta generation publish/query bridge, manual preload and auto-preload lexical/tombstone/semantic delta publication for resident hot bases, full rebuild fold/retire smoke, and retired-generation finalizer exist; next step is native shared-memory semantic delta storage and lightweight multi-delta fold for full BM25+SAE issue #18 closure |
 | Regression tests | Usable | A150/A160 smoke and parity suite cover registry, manifest failures, metadata round-trip, table status, publish helpers, direct/resident/product/text parity, and installcheck |
-| Benchmark gate | Open | Produce official full-corpus quality, latency, postings, memory, and payload matrix |
+| Benchmark gate | Partial | Product-path synthetic/JSONL harness exists for BM25/field-aware BM25/SAE fixture latency, generation timing, queue behavior, sizes, and EXPLAIN; official full-corpus quality/cost gate remains open |
 | Packaging | Open | Bundle model runtime dependencies and document server-local model installation |
 | Documentation | Partial | Quickstart, runtime fixture, query API, scoring, and operations docs exist; manifest, generation-build, packaging, and benchmark-methodology docs remain |
 
@@ -492,13 +517,58 @@ Current implementation:
   `ii42_model_semantic_debt_resolve(...)`, and
   `ii42_model_semantic_debt_status(...)` provide the A200c semantic debt ledger;
 - `ii42_model_semantic_maintenance_plan(...)` exposes A200e threshold, batch,
-  WAL-backed relation, compaction, and failure-safety diagnostics;
+  WAL-backed relation, compaction, priority, and failure-safety diagnostics.
+  Its `maintenance_priority` object explicitly reports whether the current
+  maintenance pressure is shared-resident repair and whether the C worker
+  comparator and SQL due helper are expected to use the same ordering;
 - `ii42_model_semantic_debt_maintain(...)` provides the A200e worker-facing
   debt processor, derives batch size from the index plan when omitted, and
-  `ii42_index_maintain_due(...)` now attempts semantic debt after lexical
-  maintenance does not emit useful work;
-- the C background worker falls back to the SQL due helper when the lexical C
-  path has no completed work, preserving one scheduler for semantic-only debt;
+  `ii42_index_maintain_due(...)` now prioritizes shared-resident semantic
+  republish pressure ahead of ordinary stale lexical catch-up, then orders
+  urgent semantic pressure, stale lexical debt, and hot shared-holder work. The
+  due helper filters out indexes with no lexical or semantic pressure before
+  attempting work, then attempts semantic debt after lexical maintenance does
+  not emit useful work;
+- the C `ii42_index_try_maintain(...)` path also attempts the same bounded
+  semantic debt bridge before falling through to online/full base maintenance.
+  Semantic-only debt can therefore converge through the normal worker path with
+  `reason=semantic_delta`, avoiding a base rebuild for a reusable semantic delta
+  publish;
+- C background candidate discovery now probes
+  `ii42_model_semantic_maintenance_plan(...)` for model-backed indexes that have
+  configured semantic overlay/debt tables, so semantic-only debt participates in
+  the same hot/stale/debt priority queue as lexical delta work;
+- `ii42_index_touch_maintenance()` exposes the same non-blocking foreground
+  touch path used by text-delta offload. Mutable semantic queries call it before
+  a local semantic-delta fallback when no current materialized semantic delta
+  generation is available, so later pooled backends can attach the reusable
+  generation instead of rebuilding it independently;
+- manual/auto preload also attempts semantic delta publish/delete and shared
+  republish as a best-effort bridge. A semantic bridge error is visible in
+  preload diagnostics but does not abort base/text/tombstone preload,
+  preserving the shared-holder hot path for lexical indexes and partially
+  configured model-backed indexes. Auto-preload candidate ordering now promotes
+  `shared_resident_publish_due` and other semantic maintenance pressure within
+  the same `auto_preload` priority before falling back to relation size.
+  Manual preload and shared-delta maintenance now also report text-delta and
+  tombstone-delta publication separately, making it clear whether append and
+  delete tails are both resident in the shared holder;
+- `ii42_generation_cache_state_json(...)` exposes the cache/debt/shared-holder
+  view as structured JSON, including shared delta/tombstone entry counts and
+  foreground offload wakeups, so scheduler automation can avoid fragile parsing
+  of `ii42_generation_cache_state(...)`;
+- `ii42_model_mutable_maintenance_status(...)` exposes
+  `shared_holder_readiness`, a compact operator/scheduler view that reports
+  whether the base generation is ready, whether the semantic delta generation is
+  current, whether publish is due, whether lexical/tombstone covered deltas are
+  query-complete or fold-due, whether shared-resident repair is the active
+  priority, whether the C/SQL maintenance ordering is aligned, and whether
+  backend-local semantic delta rebuilds are avoided;
+- the C background worker, explicit try-maintain helper, and SQL due helper use
+  the same semantic maintenance contract. The C candidate comparator and SQL
+  due helper both rank shared-resident semantic republish before ordinary
+  lexical catch-up, preserving one scheduler for semantic-only debt and
+  restart/eviction repair;
 - `semantic_overlay_table`, `semantic_debt_table`,
   `semantic_maintenance_max_rows`, `auto_rebuild_semantic_pending_docs`, and
   `auto_rebuild_semantic_delta_bytes` index reloptions bind a model-backed index
@@ -506,6 +576,133 @@ Current implementation:
 - `ii42_model_mutable_query_atoms(...)` and
   `ii42_model_mutable_query_text(...)` query immutable base generation plus
   overlay through one model-backed ranking surface;
+- `ii42_sae_generation_cache_state()` exposes parsed generation `loads`,
+  `revision_checks`, `stale_reloads`, `serialized_bytes`,
+  `query_resident_bytes`, `metadata_bytes`, and `shared_resident`. A150/A210
+  smoke now verifies that reusable materialized semantic deltas avoid per-query
+  delta payload rebuilds and avoid copying SQL overlay delta rows into backend
+  temp storage until a shared-resident or explicit local fallback path needs
+  them; tombstone rows are likewise copied only when the overlay signature shows
+  delete debt. Shared-resident materialized semantic delta queries score from
+  the shared generation first and only map returned doc ordinals back to overlay
+  identities, so the foreground backend does not copy full delta atom arrays.
+  Unpublished or shared-holder-miss foreground reads use lightweight overlay
+  row counters, not full posting/byte status, and skip the full atom-array
+  signature until a matching materialized semantic delta could actually be
+  queried.
+  Shared-holder readiness separates semantic freshness from backend-local work:
+  `semantic_delta_query_complete=false` can coexist with
+  `semantic_delta_foreground_offload_active=true` and
+  `avoids_backend_local_semantic_delta_rebuild=true`. That state means the hot
+  holder is intentionally serving an eventual base+tombstone read and waking
+  maintenance, rather than letting each backend build a private semantic delta.
+  The smoke opens multiple fresh backend connections in this resident-miss
+  state and verifies that none builds a backend-local semantic delta cache or
+  temp delta table, fixing the connection-pool amplification risk called out by
+  issue #18.
+  The semantic delta status probe itself is counts-first: it computes the full
+  atom-array overlay signature only when an existing materialized semantic
+  delta needs an exact currentness comparison. Unpublished deltas and empty
+  overlays expose a lightweight incomplete signature with
+  `signature_skipped_reason`, keeping scheduler/status polling cheap.
+  Aggregate mutable maintenance and compaction status reuse
+  `ii42_model_semantic_maintenance_plan(...)` sub-status instead of rescanning
+  debt, overlay, and semantic delta state separately, so observability does not
+  reintroduce per-backend overlay/signature work.
+  The same due/worker path now owns semantic delta cleanup: once overlay delta
+  rows disappear, `semantic_delta_generation_delete_due` removes the stale
+  materialized generation and retires its shared-resident entry. The
+  generation-specific shared-resident probe returns `false` for a deleted
+  generation row, which keeps lifecycle checks idempotent after cleanup.
+  Failed semantic delta publication preserves the previous valid materialized
+  generation: the A210 smoke injects a corrupt overlay row, verifies publish
+  failure does not delete or replace the current compact semantic delta, then
+  removes the bad row and republishes the valid shared-resident generation.
+  In shared-preload deployments, compact `EATMH002`
+  generation bytes can now be published into the shared arena and attached by
+  `(generation_table, generation_id, revision, payload_kind)`. The parsed
+  cache remains the fallback and diagnostics surface, but by-id evidence-atom
+  queries can now traverse compact resident bytes directly without rebuilding
+  backend-local arrays;
+- generic generation-table resident bytes now use a conservative shared-arena
+  pressure policy. If publishing a new semantic/evidence blob would fail only
+  because old unreferenced generic blobs occupy the arena, the publisher may
+  evict those generic blobs and retry. This policy does not evict BM25
+  base/text-delta/tombstone entries, and durable generation-table rows remain
+  authoritative, so eviction only drops a republishable shared-memory copy;
+- relation-backed BM25 generations have priority over optional generic model
+  blob cache entries under shared-arena pressure. A BM25 base/text-delta or
+  tombstone preload may evict unreferenced generic blobs before giving up, so
+  hot shared-preload indexes do not lose residency merely because model/evidence
+  blobs were cached earlier;
+- generation-cache diagnostics expose generic blob pressure separately through
+  `shared_preload.generic_blob_entries`,
+  `shared_preload.generic_blob_ready_entries`,
+  `shared_preload.generic_blob_refcounted_entries`,
+  `shared_preload.generic_blob_bytes`, and
+  `shared_preload.generic_blob_unref_bytes`;
+- the built-in C worker and `ii42_index_maintain_due(...)` now carry the same
+  shared-holder convergence priority signals: semantic shared-resident repair,
+  lexical delta publish due, tombstone delta publish due, and covered-delta
+  fold due. Cheap shared-delta publication is no longer treated as generic
+  stale/debt catch-up, which keeps hot resident generations useful before the
+  system falls back to full catch-up. Lexical/tombstone publish-due is only
+  raised when the base generation is already shared-holder resident, so cold
+  eventual indexes do not consume worker slots merely because they have small
+  pending debt;
+- generation-cache diagnostics now separate foreground shared-holder offload
+  from backend-local delta materialization through
+  `maintenance.foreground_delta_offload_wakeups` and
+  `maintenance.foreground_delta_local_builds`. This lets operators verify that
+  connection-pooled hot indexes are staying on shared holder paths instead of
+  privately rebuilding text delta overlays in each backend;
+- `ii42_sae_generation_publish_shared(...)` is the explicit maintenance/operator
+  hook for moving a compact generation-table row into the shared holder before
+  a pooled backend query sees it. A210 semantic delta publish uses this hook
+  after upsert, so shared-holder deployments do not need a first-query
+  backend-local parse just to seed shared memory;
+- `ii42_sae_generation_shared_resident(...)` is the matching readiness probe:
+  it attaches and immediately releases a generation-table payload from the
+  shared holder without parsing it. `ii42_model_mutable_semantic_delta_status`
+  exposes `shared_resident_holder_available`, `shared_resident_current`, and
+  `shared_resident_publish_due`, keeping materialized-generation state
+  separate from shared-holder residency. If a compact semantic delta remains
+  current in the durable generation table but is absent from shared memory after
+  restart or eviction, preload/auto-preload and maintenance can call
+  `ii42_model_mutable_semantic_delta_publish_shared(...)` to republish that row
+  without rebuilding it. Shared-resident repair is only due after the
+  corresponding ii42 base index is already shared-holder resident, so cold
+  model-backed indexes do not steal shared arena capacity or worker priority;
+- `ii42_unified_payload_query_by_id(...)` now follows the same generation-table
+  shared-resident policy for UBMX `block_max` payloads. If a unified payload has
+  already been published into the holder, by-id queries attach those resident
+  bytes before falling back to the durable generation-table row. This keeps the
+  experimental unified BM25+SAE payload path aligned with the A210 shared
+  holder contract while the deeper direct-resident UBMX traversal remains a
+  later optimization;
+- `ii42_evidence_atom_build_compact_generation(...)` and
+  `ii42_evidence_atom_build_compact_generation_from_table(...)` build
+  `EATMH002` compact generations. They keep the same query contract but remove
+  variable-length doc/atom metadata from the payload, making the hot evidence
+  arrays a cleaner target for shared-memory residency and reducing backend
+  parse/cache pressure for materialized semantic deltas. A210 semantic delta
+  publish and foreground fallback paths now use `EATMH002` compact payloads by
+  default;
+- the future native resident payload should be generation-table keyed rather
+  than forced through the BM25 relation/metapage shared-preload identity. The
+  required key is `(database_oid, generation_table_oid, generation_id,
+  revision, payload_kind)`. A210 implements this as a leased shared raw-byte
+  view over validated `EATMH002` bytes with a backend-local fallback when
+  shared memory is not available. By-id evidence-atom queries now use a direct
+  offset-based resident query view over those bytes;
+- mutable atom/text query helpers expose
+  `allow_local_semantic_delta_fallback`. The default `NULL` value is now the
+  production policy: a C-level `ii42_index_shared_preload_resident(index)` probe
+  checks whether the shared holder is resident without constructing the full
+  text diagnostics string. If resident, foreground queries avoid backend-local
+  semantic delta rebuilds and wake maintenance instead; standalone/debug paths
+  retain immediate correctness-preserving overlay visibility. Explicit
+  `true`/`false` remains available for controlled tests;
 - A150 smoke tests verify that the contract does not introduce a separate SAE
   scheduler, does not hide an `eventual` default, keeps one consistency policy
   for lexical and semantic postings, exposes lexical debt from existing ii42
@@ -685,10 +882,16 @@ Current completed slice:
    `ii42_model_mutable_delta_upsert(...)`,
    `ii42_model_mutable_tombstone(...)`,
    `ii42_model_mutable_overlay_status(...)`,
+   `ii42_model_mutable_overlay_signature(...)`,
+   `ii42_model_mutable_semantic_delta_generation_id(...)`,
+   `ii42_model_mutable_semantic_delta_publish(...)`,
+   `ii42_model_mutable_semantic_delta_status(...)`,
+   `ii42_index_touch_maintenance()`,
    `ii42_model_mutable_query_atoms(...)`, and
    `ii42_model_mutable_query_text(...)` provide the A200b base+delta+tombstone
    overlay prototype. Smoke tests cover base-only query, delta insertion,
-   base replacement merge, tombstone skip, and text-query parity.
+   base replacement merge, tombstone skip, materialized semantic delta
+   generation publish/status/reuse, and text-query parity.
 25. `ii42_model_semantic_debt_create_table(...)`,
    `ii42_model_semantic_debt_record(...)`,
    `ii42_model_semantic_debt_resolve(...)`, and
@@ -699,8 +902,10 @@ Current completed slice:
    `ii42_model_semantic_debt_maintain(...)` provide A200e worker-facing debt
    processing. They derive batch size from index reloptions, lock pending rows
    with `FOR UPDATE SKIP LOCKED`, encode text through the configured runtime,
-   write semantic delta/tombstone rows, resolve debt, and are called from
-   `ii42_index_maintain_due(...)`. Smoke tests cover direct maintain, due-helper
+   write semantic delta/tombstone rows, publish a reusable semantic delta
+   generation when useful, resolve debt, and are called from both
+   `ii42_index_try_maintain(...)` and `ii42_index_maintain_due(...)`. Smoke
+   tests cover direct maintain, C try-maintain convergence, due-helper
    convergence, threshold due, failed encode safety, delete tombstones, and
    `VACUUM` safety.
 27. Runtime-enabled builds expose `ii42_onnxruntime_cache_state()` and
@@ -715,6 +920,146 @@ Current completed slice:
    `0` disables retained sessions for cold-load/debug tests, while positive
    values retain a bounded backend-local LRU. Product text query does not use
    backend-owned model sessions.
+30. A172d/A173 hardens the shared runtime service path:
+   - ONNX runtime results are copied out of transaction-local memory before the
+     worker commits, preventing a regression where the query path could read
+     freed memory after `CommitTransactionCommand()`;
+   - concurrent product text queries wait on a bounded shared request slot
+     instead of returning immediate `busy` failures;
+   - `ii42_runtime_service_status()` now reports `api_version = A173`,
+     `queue_waits`, `queue_timeouts`, `queue_total_wait_ms`, and
+     `queue_max_wait_ms`;
+   - temp-PostgreSQL smoke now runs repeated plus concurrent text queries and
+     asserts zero busy rejections.
+31. A174/A176 adds `scripts/benchmark_ii42_product_path.py`, a product-path
+   benchmark harness that starts a temporary ii42-enabled PostgreSQL cluster,
+   builds BM25/field-aware BM25 indexes, optionally loads JSONL corpora, builds
+   a tiny model-backed SAE generation, records EXPLAIN output, measures
+   cold/warm latency, and verifies concurrent runtime-service queries.
+32. The precomputed atom-table builder
+   `ii42_evidence_atom_build_generation_from_table(...)` is now set-based for
+   the benchmark/product skeleton path. In local validation, 10k synthetic SAE
+   docs dropped from about 51.8 seconds to about 0.29 seconds for generation
+   build/publish.
+33. A172d-A176 local benchmark evidence:
+   - 250k BM25 docs + 10k SAE fixture docs: BM25 body index build about 6.0s,
+     field-aware BM25 index build about 9.7s, SAE generation about 0.29s,
+     SAE query p50 about 4.6ms and p95 about 7.6ms;
+   - runtime concurrency smoke on that run had `busy_rejections = 0`,
+     `queue_timeouts = 0`, and bounded queue wait counters;
+   - 1M BM25-only synthetic docs: body index build about 25.3s, field-aware
+     build about 40.9s, warm body-query p50 about 2-4ms depending on query,
+     with cold first-query outliers recorded separately in the JSON output.
+34. A210 makes the semantic delta bridge observable:
+   `ii42_sae_generation_cache_state()` reports parsed generation
+   `loads`, `revision_checks`, `stale_reloads`, `serialized_bytes`,
+   `query_resident_bytes`, `metadata_bytes`, and `shared_resident`; mutable
+   semantic smoke coverage checks first-load and second-query hit behavior for
+   the materialized semantic delta generation. Compact `EATMH002` by-id
+   evidence queries can now traverse shared resident bytes directly, while the
+   parsed cache remains the fallback and diagnostic surface. The byte split
+   separates the hot traversal target from metadata/query-fixture memory so the
+   next native layout can be scoped precisely.
+35. A210 adds automatic foreground policy for mutable semantic queries:
+   `allow_local_semantic_delta_fallback = NULL` checks
+   the C-level `ii42_index_shared_preload_resident(index)` helper.
+   Shared-holder reads stay agile by returning base+tombstone eventual results
+   and waking maintenance instead of materializing a semantic delta payload
+   or copying semantic delta rows inside the querying backend;
+   standalone/debug paths keep the local fallback.
+   Smoke tests cover both the non-shared false result and a shared-preload
+   resident true result.
+36. A210 shared-preload smoke now covers semantic restart repair: it publishes
+   a compact semantic delta, restarts the temporary PostgreSQL cluster so the
+   durable generation remains current while shared memory is empty, verifies
+   `semantic_delta_shared_resident_publish_due`, and confirms both manual
+   preload and `ii42_model_semantic_debt_maintain(...)` can republish the
+   existing generation through
+   `ii42_model_mutable_semantic_delta_publish_shared(...)` without rebuilding
+   the generation row.
+37. A210 generation-table shared residency now retires resident bytes on
+   `ii42_sae_generation_upsert(...)` and `ii42_sae_generation_delete(...)`.
+   The shared-preload smoke verifies that compact evidence generation entries
+   disappear from the shared registry after upsert/delete, preventing stale
+   revision bytes from occupying the hot holder after durable generation rows
+   are replaced or removed.
+38. A210 aligns the built-in C worker comparator with the SQL maintain-due
+   helper for shared-holder convergence. The worker candidate now records
+   lexical delta publish due, tombstone delta publish due, and covered-delta
+   fold due in addition to semantic shared-resident repair, so internal
+   timer/touch maintenance does not let cheap shared-delta publication sit
+   behind ordinary stale/hot/debt work.
+39. A210 adds a foreground local-build counter next to the existing offload
+   counter. Smoke tests now prove that shared-holder resident counter-only
+   debt increments offload wakeups without increasing local delta builds.
+40. A210 extends the generation-table shared-resident attach path to the
+   experimental UBMX unified payload by-id query. The research smoke publishes a
+   `block_max` generation when a holder is available, probes residency, and
+   keeps by-id ranking parity with the direct payload path.
+41. A210 aligns C background due detection with the SQL maintain-due contract
+   for manually warmed and query-warmed shared-holder entries. Hot uncovered
+   lexical/tombstone debt is keyed by actual shared base residency, not by
+   `auto_preload` priority: `auto_preload` remains a proactive warmup hint, but
+   it does not suppress convergence for an already resident hot holder entry.
+   The shared-preload smoke covers this `auto_preload = 0` convergence path on a
+   normal shared cache while preserving the constrained 1 MiB generic-eviction
+   pressure path.
+42. A210 applies the same hot-index rule to semantic shared-resident repair:
+   a materialized semantic delta can be current in the durable generation table
+   without being shared-publish due until the related ii42 base generation is
+   actually shared-holder resident. Automatic semantic publish now only attempts
+   shared-resident publication for hot base indexes, while explicit durable
+   materialization still works for cold indexes. The shared-preload smoke covers
+   both sides: cold semantic deltas stay durable-only and out of
+   `ii42_index_maintain_due(...)`, while hot resident semantic misses still
+   outrank a competing stale lexical index and republish without rebuilding.
+43. A210 strengthens the field-aware shared-holder smoke for issue #18 drift:
+   after an `auto_preload = 0` resident field-aware index records uncovered
+   foreground debt, the test now requires either `ii42_index_maintain_due(...)`
+   to select that index or the dynamic worker to have already converged the
+   debt. This guards the exact production failure shape: a hot shared holder
+   must not wait for proactive preload priority before publishing or folding
+   foreground delta debt.
+44. A210 extends publish-on-load behavior to `block_max` and UBMX
+   generation-table payloads. If a compact row is first loaded from durable
+   storage while the shared holder is available, the backend publishes the
+   serialized generation bytes into shared memory after successful parse. Later
+   pooled backends can attach those bytes directly instead of independently
+   fetching and parsing the generation row. The block-max and unified payload
+   smokes now run both no-holder and shared-holder modes and verify automatic
+   shared-resident publish for autoloaded rows. Explicit shared publish also
+   validates payload-kind magic before admitting bytes to the holder, so corrupt
+   or wrong-format rows cannot poison the resident generation cache.
+45. A210 closes the raw complex-query delta/tombstone gap for scalar text and
+   varchar indexes. Phrase/boolean raw queries now reuse the existing raw
+   verifier against a shared text-delta mini-index, suppress recursive delta
+   merging inside that nested verifier, merge the offset delta hits back into
+   the base result state, and apply the shared tombstone delta before returning
+   top-k. Hot shared-holder queries still offload when delta debt is not yet
+   published, avoiding connection-pool-wide backend-local rebuilds. The
+   shared-preload smoke proves both sides with `"shared fresh"` and
+   `"shared doomed"` phrase queries.
+46. A210 keeps low-memory full-fold maintenance on the shared-holder path.
+   Standard in-memory rebuilds already publish the just-built `ii42_index`
+   directly into the shared holder. Compact and spill rebuilds now publish from
+   the serialized replacement bytes they already produced, so a large hot index
+   does not require the next pooled backend to cold-read and parse the folded
+   base from disk. The shared-preload smoke forces a spill rebuild with a low
+   maintenance memory budget and requires `shared_preload_published=true` plus
+   a resident base after the fold.
+47. A210 fixes the `weight_mask` shared-holder exception. A mask is scoped to
+   the leased base generation's doc ids, so masked queries still cannot merge
+   fresh write-delta docs without inventing weights outside the mask. They now
+   still attach/apply shared tombstone layers and wake maintenance for pending
+   writes instead of returning before the shared-holder path. The smoke covers
+   masked token and raw phrase queries in a covered text+tombstone state.
+48. A210 aligns the built-in C maintenance worker with the SQL due helper on
+   `auto_preload` priority. Shared-resident repair, lexical/tombstone publish,
+   covered fold, urgent/stale/hot state still come first; after that both paths
+   prefer indexes with proactive preload intent before falling through to
+   semantic delta publish/delete, record/byte debt, and exact preload priority.
+   This prevents the timer/touch worker from drifting away from external
+   schedulers when multiple hot indexes are due at once.
 
 Next engineering work:
 
@@ -729,9 +1074,10 @@ Next engineering work:
    - final tokenizer/normalizer;
    - final output decoder;
    - model-specific diagnostics beyond the current limited contract.
-4. Expand the A172c runtime service after the real model size and query
+4. Expand the A173 runtime service after the real model size and query
    concurrency are known:
-   - request queue depth and worker-pool sizing;
+   - request queue depth and worker-pool sizing beyond the current bounded
+     single-slot request handoff;
    - memory accounting;
    - provider fallback from CUDA/CoreML packages to CPU;
    - load failure counters.
@@ -760,6 +1106,9 @@ Next engineering work:
    - latency/postings/candidate/memory matrix;
    - hard-dataset collapse report;
    - reproducible manifest/checkpoint/build artifact.
+10. Use the A174/A176 benchmark harness for real corpus latency/cost runs by
+    passing `--corpus-jsonl`; these runs are engineering/cost evidence only
+    unless the corpus has qrels or proxy-qrels.
 
 Near-term recommended order:
 

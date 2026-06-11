@@ -126,6 +126,675 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_generation_cache_state'
 LANGUAGE C STABLE PARALLEL SAFE;
 
+CREATE FUNCTION ii42_generation_cache_state_json(index_name regclass)
+RETURNS jsonb
+LANGUAGE sql STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    WITH state AS (
+        SELECT ii42_generation_cache_state(index_name) AS raw_state
+    ),
+    details AS (
+        SELECT *
+        FROM ii42_index_details(index_name)
+    )
+    SELECT jsonb_build_object(
+        'raw_state', raw_state,
+        'cache_epoch',
+            (regexp_match(raw_state, 'cache_epoch=([0-9]+)'))[1]::int8,
+        'generation', jsonb_build_object(
+            'share_eligible',
+                (regexp_match(raw_state, 'share_eligible=(true|false)'))[1]
+                    ::boolean,
+            'share_required',
+                (regexp_match(raw_state, 'share_required=(true|false)'))[1]
+                    ::boolean,
+            'descriptor_present',
+                (
+                    regexp_match(
+                        raw_state,
+                        'descriptor_present=(true|false)'
+                    )
+                )[1]::boolean,
+            'descriptor_valid',
+                (
+                    regexp_match(
+                        raw_state,
+                        'descriptor_valid=(true|false)'
+                    )
+                )[1]::boolean,
+            'mapped_size',
+                (regexp_match(raw_state, 'mapped_size=([0-9]+)'))[1]::int8,
+            'payload_health',
+                (regexp_match(raw_state, 'payload_health=([^,]+)'))[1],
+            'payload_health_reason',
+                (
+                    regexp_match(
+                        raw_state,
+                        'payload_health_reason=([^,]+)'
+                    )
+                )[1],
+            'payload_expected_bytes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'payload_expected_bytes=([0-9]+)'
+                    )
+                )[1]::int8,
+            'payload_capacity_bytes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'payload_capacity_bytes=([0-9]+)'
+                    )
+                )[1]::int8,
+            'rebuild_required',
+                (
+                    regexp_match(raw_state, 'rebuild_required=(true|false)')
+                )[1]::boolean,
+            'rebuild_admitted',
+                (
+                    regexp_match(raw_state, 'rebuild_admitted=(true|false)')
+                )[1]::boolean,
+            'rebuild_builder',
+                (regexp_match(raw_state, 'rebuild_builder=([^,]+)'))[1],
+            'index_bytes',
+                (regexp_match(raw_state, 'index_bytes=([0-9]+)'))[1]::int8,
+            'docs',
+                (regexp_match(raw_state, 'docs=([0-9]+)'))[1]::int8,
+            'locator',
+                (regexp_match(raw_state, 'locator=([^,)]+)'))[1]
+        ),
+        'shared_preload', jsonb_build_object(
+            'configured_mb',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_configured_mb=([0-9]+)'
+                    )
+                )[1]::int4,
+            'available',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_available=(true|false)'
+                    )
+                )[1]::boolean,
+            'arena_size',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_arena_size=([0-9]+)'
+                    )
+                )[1]::int8,
+            'used',
+                (
+                    regexp_match(raw_state, 'shared_preload_used=([0-9]+)')
+                )[1]::int8,
+            'entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'ready_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_ready_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'obsolete_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_obsolete_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'reusable_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_reusable_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'reusable_bytes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_reusable_bytes=([0-9]+)'
+                    )
+                )[1]::int8,
+            'refcounted_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_refcounted_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'generic_blob_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_generic_blob_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'generic_blob_ready_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_generic_blob_ready_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'generic_blob_refcounted_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_generic_blob_refcounted_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'generic_blob_bytes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_generic_blob_bytes=([0-9]+)'
+                    )
+                )[1]::int8,
+            'generic_blob_unref_bytes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_generic_blob_unref_bytes=([0-9]+)'
+                    )
+                )[1]::int8,
+            'base_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_base_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'text_delta_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_text_delta_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'semantic_delta_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_semantic_delta_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'tombstone_entries',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_tombstone_entries=([0-9]+)'
+                    )
+                )[1]::int4,
+            'text_delta_current',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_text_delta_current=(true|false)'
+                    )
+                )[1]::boolean,
+            'text_delta_loading',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_text_delta_loading=(true|false)'
+                    )
+                )[1]::boolean,
+            'tombstone_current',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_tombstone_current=(true|false)'
+                    )
+                )[1]::boolean,
+            'tombstone_loading',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_tombstone_loading=(true|false)'
+                    )
+                )[1]::boolean,
+            'resident',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_resident=(true|false)'
+                    )
+                )[1]::boolean,
+            'loading',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_loading=(true|false)'
+                    )
+                )[1]::boolean
+        ),
+        'maintenance', jsonb_build_object(
+            'active_background_workers',
+                (
+                    regexp_match(
+                        raw_state,
+                        'active_background_workers=([0-9]+)'
+                    )
+                )[1]::int4,
+            'active_preload_workers',
+                (
+                    regexp_match(
+                        raw_state,
+                        'active_preload_workers=([0-9]+)'
+                    )
+                )[1]::int4,
+            'active_index_maintenance_workers',
+                (
+                    regexp_match(
+                        raw_state,
+                        'active_index_maintenance_workers=([0-9]+)'
+                    )
+                )[1]::int4,
+            'active_maintenance_workers',
+                (
+                    regexp_match(
+                        raw_state,
+                        'active_maintenance_workers=([0-9]+)'
+                    )
+                )[1]::int4,
+            'foreground_delta_offload_wakeups',
+                (
+                    regexp_match(
+                        raw_state,
+                        'foreground_delta_offload_wakeups=([0-9]+)'
+                    )
+                )[1]::int8,
+            'foreground_delta_local_builds',
+                (
+                    regexp_match(
+                        raw_state,
+                        'foreground_delta_local_builds=([0-9]+)'
+                    )
+                )[1]::int8,
+            'maintenance_cycle_age_ms',
+                (
+                    regexp_match(
+                        raw_state,
+                        'maintenance_cycle_age_ms=(-?[0-9]+)'
+                    )
+                )[1]::int8
+        ),
+        'debt', jsonb_build_object(
+            'pending_writes',
+                (regexp_match(raw_state, 'pending_writes=([0-9]+)'))[1]
+                    ::int8,
+            'pending_deletes',
+                (regexp_match(raw_state, 'pending_deletes=([0-9]+)'))[1]
+                    ::int8,
+            'pending_total',
+                (
+                    (regexp_match(raw_state, 'pending_writes=([0-9]+)'))[1]
+                        ::int8
+                    + (
+                        regexp_match(
+                            raw_state,
+                            'pending_deletes=([0-9]+)'
+                        )
+                    )[1]::int8
+                ),
+            'delta_records',
+                (regexp_match(raw_state, 'delta_records=([0-9]+)'))[1]
+                    ::int8,
+            'delta_bytes',
+                (regexp_match(raw_state, 'delta_bytes=([0-9]+)'))[1]::int8,
+            'counter_only',
+                (
+                    (
+                        (regexp_match(
+                            raw_state,
+                            'pending_writes=([0-9]+)'
+                        ))[1]::int8
+                        + (
+                            regexp_match(
+                                raw_state,
+                                'pending_deletes=([0-9]+)'
+                            )
+                        )[1]::int8
+                    ) > 0
+                    AND (
+                        regexp_match(raw_state, 'delta_records=([0-9]+)')
+                    )[1]::int8 = 0
+                )
+        ),
+        'shared_holder_effective', jsonb_build_object(
+            'base_resident',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_resident=(true|false)'
+                    )
+                )[1]::boolean,
+            'lexical_delta_covered',
+                (
+                    (regexp_match(raw_state, 'pending_writes=([0-9]+)'))[1]
+                        ::int8 = 0
+                    OR (
+                        regexp_match(
+                            raw_state,
+                            'shared_text_delta_current=(true|false)'
+                        )
+                    )[1]::boolean
+                ),
+            'tombstone_delta_covered',
+                (
+                    (
+                        regexp_match(raw_state, 'pending_deletes=([0-9]+)')
+                    )[1]::int8 = 0
+                    OR (
+                        regexp_match(
+                            raw_state,
+                            'shared_tombstone_current=(true|false)'
+                        )
+                    )[1]::boolean
+                ),
+            'lexical_delta_publish_due',
+                (
+                    (
+                        regexp_match(
+                            raw_state,
+                            'shared_preload_resident=(true|false)'
+                        )
+                    )[1]::boolean
+                    AND (
+                        regexp_match(
+                            raw_state,
+                            'pending_writes=([0-9]+)'
+                        )
+                    )[1]::int8 > 0
+                    AND NOT (
+                        regexp_match(
+                            raw_state,
+                            'shared_text_delta_current=(true|false)'
+                        )
+                    )[1]::boolean
+                ),
+            'tombstone_delta_publish_due',
+                (
+                    (
+                        regexp_match(
+                            raw_state,
+                            'shared_preload_resident=(true|false)'
+                        )
+                    )[1]::boolean
+                    AND
+                    (
+                        regexp_match(raw_state, 'pending_deletes=([0-9]+)')
+                    )[1]::int8 > 0
+                    AND NOT (
+                        regexp_match(
+                            raw_state,
+                            'shared_tombstone_current=(true|false)'
+                        )
+                    )[1]::boolean
+                ),
+            'covered_delta_query_complete',
+                (
+                    (
+                        regexp_match(
+                            raw_state,
+                            'shared_preload_resident=(true|false)'
+                        )
+                    )[1]::boolean
+                    AND (
+                        (regexp_match(
+                            raw_state,
+                            'pending_writes=([0-9]+)'
+                        ))[1]::int8 = 0
+                        OR (
+                            regexp_match(
+                                raw_state,
+                                'shared_text_delta_current=(true|false)'
+                            )
+                        )[1]::boolean
+                    )
+                    AND (
+                        (
+                            regexp_match(
+                                raw_state,
+                                'pending_deletes=([0-9]+)'
+                            )
+                        )[1]::int8 = 0
+                        OR (
+                            regexp_match(
+                                raw_state,
+                                'shared_tombstone_current=(true|false)'
+                            )
+                        )[1]::boolean
+                    )
+                ),
+            'covered_delta_fold_due',
+                (
+                    (
+                        regexp_match(
+                            raw_state,
+                            'shared_preload_resident=(true|false)'
+                        )
+                    )[1]::boolean
+                    AND (
+                        (regexp_match(
+                            raw_state,
+                            'pending_writes=([0-9]+)'
+                        ))[1]::int8
+                        + (
+                            regexp_match(
+                                raw_state,
+                                'pending_deletes=([0-9]+)'
+                            )
+                        )[1]::int8
+                    ) > 0
+                    AND (
+                        (regexp_match(
+                            raw_state,
+                            'pending_writes=([0-9]+)'
+                        ))[1]::int8 = 0
+                        OR (
+                            regexp_match(
+                                raw_state,
+                                'shared_text_delta_current=(true|false)'
+                            )
+                        )[1]::boolean
+                    )
+                    AND (
+                        (
+                            regexp_match(
+                                raw_state,
+                                'pending_deletes=([0-9]+)'
+                            )
+                        )[1]::int8 = 0
+                        OR (
+                            regexp_match(
+                                raw_state,
+                                'shared_tombstone_current=(true|false)'
+                            )
+                        )[1]::boolean
+                    )
+                    AND (
+                        COALESCE(details.stale, false)
+                        OR (
+                            regexp_match(
+                                raw_state,
+                                'rebuild_required=(true|false)'
+                            )
+                        )[1]::boolean
+                        OR (
+                            COALESCE(
+                                details.auto_rebuild_threshold,
+                                0
+                            ) > 0
+                            AND (
+                                (regexp_match(
+                                    raw_state,
+                                    'pending_writes=([0-9]+)'
+                                ))[1]::int8
+                                + (
+                                    regexp_match(
+                                        raw_state,
+                                        'pending_deletes=([0-9]+)'
+                                    )
+                                )[1]::int8
+                            ) >= COALESCE(
+                                details.auto_rebuild_threshold,
+                                0
+                            )
+                        )
+                        OR (
+                            COALESCE(
+                                details.auto_rebuild_delta_bytes,
+                                0
+                            ) > 0
+                            AND (
+                                regexp_match(
+                                    raw_state,
+                                    'delta_bytes=([0-9]+)'
+                                )
+                            )[1]::int8 >= COALESCE(
+                                details.auto_rebuild_delta_bytes,
+                                0
+                            )
+                        )
+                    )
+                ),
+            'has_shared_delta',
+                COALESCE(
+                    (
+                        regexp_match(
+                            raw_state,
+                            'shared_preload_text_delta_entries=([0-9]+)'
+                        )
+                    )[1]::int4,
+                    0
+                ) > 0
+                OR COALESCE(
+                    (
+                        regexp_match(
+                            raw_state,
+                            'shared_preload_semantic_delta_entries=([0-9]+)'
+                        )
+                    )[1]::int4,
+                    0
+                ) > 0
+                OR COALESCE(
+                    (
+                        regexp_match(
+                            raw_state,
+                            'shared_preload_tombstone_entries=([0-9]+)'
+                        )
+                    )[1]::int4,
+                    0
+                ) > 0,
+            'foreground_offload_observed',
+                COALESCE(
+                    (
+                        regexp_match(
+                            raw_state,
+                            'foreground_delta_offload_wakeups=([0-9]+)'
+                        )
+                    )[1]::int8,
+                    0
+                ) > 0,
+            'counter_only_debt',
+                (
+                    (
+                        (regexp_match(
+                            raw_state,
+                            'pending_writes=([0-9]+)'
+                        ))[1]::int8
+                        + (
+                            regexp_match(
+                                raw_state,
+                                'pending_deletes=([0-9]+)'
+                            )
+                        )[1]::int8
+                    ) > 0
+                    AND (
+                        regexp_match(raw_state, 'delta_records=([0-9]+)')
+                    )[1]::int8 = 0
+                ),
+            'needs_background_convergence',
+                (
+                    (
+                        regexp_match(
+                            raw_state,
+                            'shared_preload_available=(true|false)'
+                        )
+                    )[1]::boolean
+                    AND (
+                        regexp_match(
+                            raw_state,
+                            'shared_preload_resident=(true|false)'
+                        )
+                    )[1]::boolean
+                    AND (
+                        (
+                            (regexp_match(
+                                raw_state,
+                                'pending_writes=([0-9]+)'
+                            ))[1]::int8 > 0
+                            AND NOT (
+                                regexp_match(
+                                    raw_state,
+                                    'shared_text_delta_current=(true|false)'
+                                )
+                            )[1]::boolean
+                        )
+                        OR (
+                            (regexp_match(
+                                raw_state,
+                                'pending_deletes=([0-9]+)'
+                            ))[1]::int8 > 0
+                            AND NOT (
+                                regexp_match(
+                                    raw_state,
+                                    'shared_tombstone_current=(true|false)'
+                                )
+                            )[1]::boolean
+                        )
+                    )
+                    AND (
+                        (regexp_match(
+                            raw_state,
+                            'pending_writes=([0-9]+)'
+                        ))[1]::int8
+                        + (
+                            regexp_match(
+                                raw_state,
+                                'pending_deletes=([0-9]+)'
+                            )
+                        )[1]::int8
+                    ) > 0
+                )
+        )
+    )
+    FROM state, details;
+$$;
+
+COMMENT ON FUNCTION ii42_generation_cache_state_json(regclass) IS
+'Return structured generation/shared-preload state for operator checks and schedulers. The legacy text state remains available for compatibility.';
+
+CREATE FUNCTION ii42_index_shared_preload_resident(index_name regclass)
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'ii42_index_shared_preload_resident'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_index_shared_preload_resident(regclass) IS
+'Return true when the ii42 index currently has a shared-preload resident holder.';
+
 CREATE FUNCTION ii42_generation_cache_preload(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_generation_cache_preload'
@@ -549,6 +1218,11 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_try_maintain_index'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
+CREATE FUNCTION ii42_index_touch_maintenance()
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_touch_maintenance'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
 CREATE FUNCTION ii42_index_maintain_due(max_indexes integer DEFAULT 1)
 RETURNS TABLE(index_oid regclass, result text)
 LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
@@ -562,6 +1236,9 @@ DECLARE
     emitted integer := 0;
 BEGIN
     IF max_indexes IS NULL OR max_indexes < 1 THEN
+        RETURN;
+    END IF;
+    IF pg_catalog.pg_is_in_recovery() THEN
         RETURN;
     END IF;
 
@@ -580,6 +1257,21 @@ BEGIN
         FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_am am ON am.oid = c.relam
         JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid
+        CROSS JOIN LATERAL ii42_index_details(c.oid) AS d
+        CROSS JOIN LATERAL ii42_model_semantic_maintenance_plan(
+            c.oid
+        ) AS semantic_plan
+        CROSS JOIN LATERAL ii42_generation_cache_state_json(
+            c.oid
+        ) AS cache_state(state_json)
+        CROSS JOIN LATERAL (
+            SELECT COALESCE((
+                SELECT substring(opt FROM '^auto_preload=([0-9]+)$')::int4
+                FROM pg_catalog.unnest(c.reloptions) AS opt
+                WHERE opt LIKE 'auto_preload=%'
+                LIMIT 1
+            ), 0) AS priority
+        ) preload
         WHERE c.relkind = 'i'
           AND am.amname = 'ii42'
           AND i.indisvalid
@@ -587,13 +1279,119 @@ BEGIN
           AND pg_catalog.pg_has_role(c.relowner, 'USAGE')
           AND coalesce(c.reloptions, ARRAY[]::text[])
               @> ARRAY['consistency=eventual']::text[]
+          AND (
+              COALESCE(d.stale, false)
+              OR (
+                  COALESCE(d.auto_rebuild_threshold, 0) > 0
+                  AND (
+                      COALESCE(d.pending_writes, 0)
+                      + COALESCE(d.pending_deletes, 0)
+                  ) >= COALESCE(d.auto_rebuild_threshold, 0)
+              )
+              OR (
+                  COALESCE(d.auto_rebuild_delta_bytes, 0) > 0
+                  AND COALESCE(d.delta_bytes, 0)
+                      >= COALESCE(d.auto_rebuild_delta_bytes, 0)
+              )
+              OR COALESCE(
+                  (
+                      cache_state.state_json
+                      #>>'{shared_holder_effective,lexical_delta_publish_due}'
+                  )::boolean,
+                  false
+              )
+              OR COALESCE(
+                  (
+                      cache_state.state_json
+                      #>>'{shared_holder_effective,tombstone_delta_publish_due}'
+                  )::boolean,
+                  false
+              )
+              OR COALESCE(
+                  (
+                      cache_state.state_json
+                      #>>'{shared_holder_effective,covered_delta_fold_due}'
+                  )::boolean,
+                  false
+              )
+              OR COALESCE(
+                  (semantic_plan->>'maintenance_due')::boolean,
+                  false
+              )
+          )
         ORDER BY
-          COALESCE((
-              SELECT substring(opt FROM '^auto_preload=([0-9]+)$')::int4
-              FROM pg_catalog.unnest(c.reloptions) AS opt
-              WHERE opt LIKE 'auto_preload=%'
-              LIMIT 1
-          ), 0) DESC,
+          COALESCE(
+              (
+                  semantic_plan
+                  #>>'{semantic_delta_generation,shared_resident_publish_due}'
+              )::boolean,
+              false
+          ) DESC,
+          COALESCE(
+              (
+                  cache_state.state_json
+                  #>>'{shared_holder_effective,lexical_delta_publish_due}'
+              )::boolean,
+              false
+          ) DESC,
+          COALESCE(
+              (
+                  cache_state.state_json
+                  #>>'{shared_holder_effective,tombstone_delta_publish_due}'
+              )::boolean,
+              false
+          ) DESC,
+          COALESCE(
+              (
+                  cache_state.state_json
+                  #>>'{shared_holder_effective,covered_delta_fold_due}'
+              )::boolean,
+              false
+          ) DESC,
+          COALESCE(
+              (semantic_plan->>'urgent_due')::boolean,
+              false
+          ) DESC,
+          d.stale DESC,
+          COALESCE(
+              (
+                  cache_state.state_json
+                  #>>'{shared_holder_effective,base_resident}'
+              )::boolean,
+              false
+          ) DESC,
+          (preload.priority > 0) DESC,
+          COALESCE(
+              (semantic_plan->>'maintenance_due')::boolean,
+              false
+          ) DESC,
+          COALESCE(
+              (semantic_plan#>>'{semantic_delta_generation,needs_publish}')
+                  ::boolean,
+              false
+          ) DESC,
+          COALESCE(
+              (
+                  semantic_plan
+                  #>>'{semantic_delta_generation,safe_to_delete_materialized_delta}'
+              )::boolean,
+              false
+          ) DESC,
+          GREATEST(
+              COALESCE(d.pending_writes, 0) + COALESCE(d.pending_deletes, 0),
+              COALESCE(d.delta_records, 0)
+          ) DESC,
+          COALESCE(
+              (semantic_plan#>>'{semantic_debt,pending_total_tuples}')::int8,
+              0
+          ) DESC,
+          COALESCE(
+              (semantic_plan#>>'{semantic_overlay,semantic_delta_bytes}')
+                  ::int8,
+              0
+          ) DESC,
+          COALESCE(d.delta_bytes, 0) DESC,
+          preload.priority DESC,
           pg_catalog.pg_relation_size(c.oid) DESC,
           c.oid
     LOOP
@@ -1821,6 +2619,46 @@ COMMENT ON FUNCTION ii42_sae_generation_upsert(
 ) IS
 'Insert or replace an experimental SAE resident generation payload.';
 
+CREATE FUNCTION ii42_sae_generation_publish_shared(
+    generation_table regclass,
+    generation_id text,
+    payload_kind text DEFAULT 'evidence_atom'
+)
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'ii42_sae_generation_publish_shared'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_sae_generation_publish_shared(
+    regclass,
+    text,
+    text
+) IS
+'Publish a compact SAE/evidence generation table row into the shared resident holder when shared memory is available.';
+
+CREATE FUNCTION ii42_sae_shared_resident_available()
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'ii42_sae_shared_resident_available'
+LANGUAGE C STABLE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_sae_shared_resident_available() IS
+'Return whether the shared resident holder is available in this PostgreSQL process.';
+
+CREATE FUNCTION ii42_sae_generation_shared_resident(
+    generation_table regclass,
+    generation_id text,
+    payload_kind text DEFAULT 'evidence_atom'
+)
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'ii42_sae_generation_shared_resident'
+LANGUAGE C STABLE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_sae_generation_shared_resident(
+    regclass,
+    text,
+    text
+) IS
+'Return whether a generation table row is currently attachable from the shared resident holder.';
+
 CREATE FUNCTION ii42_sae_generation_delete(
     generation_table regclass,
     generation_id text
@@ -1863,13 +2701,20 @@ RETURNS TABLE(
     revision text,
     memory_bytes int8,
     hits int8,
-    doc_count int4
+    doc_count int4,
+    loads int8,
+    revision_checks int8,
+    stale_reloads int8,
+    shared_resident boolean,
+    serialized_bytes int8,
+    query_resident_bytes int8,
+    metadata_bytes int8
 )
 AS 'MODULE_PATHNAME', 'ii42_sae_generation_cache_state'
 LANGUAGE C STABLE;
 
 COMMENT ON FUNCTION ii42_sae_generation_cache_state() IS
-'Inspect the backend-local parsed SAE/evidence generation cache.';
+'Inspect the parsed SAE/evidence generation cache. shared_resident means serialized generation bytes were attached from or published to the shared arena. Compact EATMH002 by-id queries can bypass this parsed cache with a direct resident byte view.';
 
 CREATE FUNCTION ii42_onnxruntime_probe()
 RETURNS text
@@ -2139,7 +2984,7 @@ COMMENT ON FUNCTION ii42_sae_block_max_query_generation_by_id(
     int4,
     tid[]
 ) IS
-'Query an experimental SAE resident generation payload by id.';
+'Query an experimental SAE generation payload by id. When the generation is resident in the shared holder, the backend parses resident bytes before falling back to the durable generation table row.';
 
 CREATE FUNCTION ii42_sae_candidate_rerank_generation_by_id(
     generation_table regclass,
@@ -2251,6 +3096,34 @@ COMMENT ON FUNCTION ii42_evidence_atom_build_generation(
 ) IS
 'Build an EATMH001 evidence-atom generation payload from flat document-vector and impact-head arrays.';
 
+CREATE FUNCTION ii42_evidence_atom_build_compact_generation(
+    impact_head_size int4,
+    doc_count int4,
+    atom_count int4,
+    doc_starts int4[],
+    doc_atom_ids int4[],
+    doc_impacts real[],
+    head_starts int4[],
+    head_doc_ords int4[],
+    head_impacts real[]
+)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'ii42_evidence_atom_build_compact_generation'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_evidence_atom_build_compact_generation(
+    int4,
+    int4,
+    int4,
+    int4[],
+    int4[],
+    real[],
+    int4[],
+    int4[],
+    real[]
+) IS
+'Build an EATMH002 compact evidence-atom generation payload without doc or atom metadata. This is the preferred hot query payload shape for shared-resident BM25+SAE generations.';
+
 CREATE FUNCTION ii42_evidence_atom_build_generation_from_table(
     source_table regclass,
     doc_id_column name,
@@ -2264,53 +3137,60 @@ LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
-    scan_sql text;
-    row_data record;
-    doc_ids text[] := ARRAY[]::text[];
-    atom_names text[] := ARRAY[]::text[];
-    atom_sources int2[] := ARRAY[]::int2[];
-    atom_source_by_id int2[] := ARRAY[]::int2[];
-    doc_starts int4[] := ARRAY[0]::int4[];
-    doc_atom_ids int4[] := ARRAY[]::int4[];
-    doc_doc_ords int4[] := ARRAY[]::int4[];
-    doc_impacts real[] := ARRAY[]::real[];
-    head_starts int4[] := ARRAY[0]::int4[];
-    head_doc_ords int4[] := ARRAY[]::int4[];
-    head_impacts real[] := ARRAY[]::real[];
-    head_doc_batch int4[];
-    head_impact_batch real[];
-    doc_ord int4 := 0;
-    pair_count int4;
-    atom_id int4;
-    impact real;
-    atom_source int2;
-    existing_source int2;
-    max_atom_id int4 := -1;
-    i int4;
+    table_status jsonb;
+    rows_sql text;
+    doc_sql text;
+    postings_sql text;
+    source_sql text;
+    head_sql text;
+    doc_ids text[];
+    atom_names text[];
+    atom_sources int2[];
+    doc_starts int4[];
+    doc_atom_ids int4[];
+    doc_impacts real[];
+    head_starts int4[];
+    head_doc_ords int4[];
+    head_impacts real[];
+    max_atom_id int4;
 BEGIN
     IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
         RAISE EXCEPTION 'impact_head_size must be positive';
     END IF;
 
+    table_status := ii42_evidence_atom_table_status(
+        source_table,
+        doc_id_column,
+        atom_ids_column,
+        atom_impacts_column,
+        atom_sources_column
+    );
+    IF (
+        table_status->>'is_valid'
+    )::boolean IS DISTINCT FROM true THEN
+        RAISE EXCEPTION 'invalid ii42 document atom table: %',
+            table_status;
+    END IF;
+
     IF atom_sources_column IS NULL THEN
-        scan_sql := format(
+        rows_sql := format(
             'SELECT %1$I::text AS doc_id, '
             || '%2$I::int4[] AS atom_ids, '
             || '%3$I::real[] AS atom_impacts, '
             || 'NULL::int2[] AS atom_sources '
-            || 'FROM %4$s ORDER BY %1$I::text',
+            || 'FROM %4$s',
             doc_id_column,
             atom_ids_column,
             atom_impacts_column,
             source_table
         );
     ELSE
-        scan_sql := format(
+        rows_sql := format(
             'SELECT %1$I::text AS doc_id, '
             || '%2$I::int4[] AS atom_ids, '
             || '%3$I::real[] AS atom_impacts, '
             || '%4$I::int2[] AS atom_sources '
-            || 'FROM %5$s ORDER BY %1$I::text',
+            || 'FROM %5$s',
             doc_id_column,
             atom_ids_column,
             atom_impacts_column,
@@ -2319,135 +3199,112 @@ BEGIN
         );
     END IF;
 
-    FOR row_data IN EXECUTE scan_sql LOOP
-        IF row_data.doc_id IS NULL THEN
-            RAISE EXCEPTION '% must not contain null document ids',
-                doc_id_column;
-        END IF;
-        IF row_data.atom_ids IS NULL OR row_data.atom_impacts IS NULL THEN
-            RAISE EXCEPTION '% and % must not contain null arrays',
-                atom_ids_column,
-                atom_impacts_column;
-        END IF;
+    doc_sql := 'WITH rows AS ('
+        || rows_sql
+        || '), ordered_rows AS ('
+        || ' SELECT row_number() OVER (ORDER BY doc_id) - 1 AS doc_ord, '
+        || '        doc_id, cardinality(atom_ids)::int4 AS atom_count '
+        || ' FROM rows'
+        || '), doc_bounds AS ('
+        || ' SELECT doc_ord, doc_id, '
+        || '        sum(atom_count) OVER (ORDER BY doc_ord)::int4 AS end_pos '
+        || ' FROM ordered_rows'
+        || ') '
+        || 'SELECT array_agg(doc_id ORDER BY doc_ord), '
+        || '       ARRAY[0]::int4[] || array_agg(end_pos ORDER BY doc_ord) '
+        || 'FROM doc_bounds';
+    EXECUTE doc_sql INTO doc_ids, doc_starts;
 
-        pair_count := cardinality(row_data.atom_ids);
-        IF pair_count IS DISTINCT FROM cardinality(row_data.atom_impacts) THEN
-            RAISE EXCEPTION
-                'atom id and impact array lengths differ for document %',
-                row_data.doc_id;
-        END IF;
-        IF atom_sources_column IS NOT NULL
-           AND pair_count IS DISTINCT FROM cardinality(row_data.atom_sources)
-        THEN
-            RAISE EXCEPTION
-                'atom source array length differs for document %',
-                row_data.doc_id;
-        END IF;
+    postings_sql := 'WITH rows AS ('
+        || rows_sql
+        || '), ordered_rows AS ('
+        || ' SELECT row_number() OVER (ORDER BY doc_id) - 1 AS doc_ord, * '
+        || ' FROM rows'
+        || '), postings AS ('
+        || ' SELECT r.doc_ord::int4, p.ord::int4, '
+        || '        p.atom_id::int4, i.impact::real, '
+        || '        COALESCE(s.atom_source, 0)::int2 AS atom_source '
+        || ' FROM ordered_rows r '
+        || ' JOIN LATERAL unnest(r.atom_ids) WITH ORDINALITY '
+        || '      AS p(atom_id, ord) ON true '
+        || ' JOIN LATERAL unnest(r.atom_impacts) WITH ORDINALITY '
+        || '      AS i(impact, ord) ON i.ord = p.ord '
+        || ' LEFT JOIN LATERAL unnest(r.atom_sources) WITH ORDINALITY '
+        || '      AS s(atom_source, ord) ON s.ord = p.ord'
+        || ') '
+        || 'SELECT array_agg(atom_id ORDER BY doc_ord, ord), '
+        || '       array_agg(impact ORDER BY doc_ord, ord), '
+        || '       max(atom_id)::int4 '
+        || 'FROM postings';
+    EXECUTE postings_sql INTO doc_atom_ids, doc_impacts, max_atom_id;
 
-        PERFORM 1
-        FROM unnest(row_data.atom_ids) AS atom_id_value
-        GROUP BY atom_id_value
-        HAVING count(*) > 1
-        LIMIT 1;
-        IF FOUND THEN
-            RAISE EXCEPTION 'duplicate atom ids in document %',
-                row_data.doc_id;
-        END IF;
+    source_sql := 'WITH rows AS ('
+        || rows_sql
+        || '), ordered_rows AS ('
+        || ' SELECT row_number() OVER (ORDER BY doc_id) - 1 AS doc_ord, * '
+        || ' FROM rows'
+        || '), postings AS ('
+        || ' SELECT p.atom_id::int4, '
+        || '        COALESCE(s.atom_source, 0)::int2 AS atom_source '
+        || ' FROM ordered_rows r '
+        || ' JOIN LATERAL unnest(r.atom_ids) WITH ORDINALITY '
+        || '      AS p(atom_id, ord) ON true '
+        || ' LEFT JOIN LATERAL unnest(r.atom_sources) WITH ORDINALITY '
+        || '      AS s(atom_source, ord) ON s.ord = p.ord'
+        || '), per_atom AS ('
+        || ' SELECT atom_id, min(atom_source)::int2 AS atom_source '
+        || ' FROM postings GROUP BY atom_id'
+        || ') '
+        || 'SELECT array_agg(format(''atom:%s'', g.atom_id) '
+        || '                 ORDER BY g.atom_id), '
+        || '       array_agg(COALESCE(p.atom_source, 0)::int2 '
+        || '                 ORDER BY g.atom_id) '
+        || 'FROM generate_series(0, $1) AS g(atom_id) '
+        || 'LEFT JOIN per_atom p USING (atom_id)';
+    EXECUTE source_sql USING max_atom_id INTO atom_names, atom_sources;
 
-        doc_ids := array_append(doc_ids, row_data.doc_id);
-        FOR i IN 1..pair_count LOOP
-            atom_id := row_data.atom_ids[i];
-            impact := row_data.atom_impacts[i];
-            atom_source := 0;
-            IF atom_sources_column IS NOT NULL THEN
-                atom_source := row_data.atom_sources[i];
-            END IF;
-
-            IF atom_id IS NULL THEN
-                RAISE EXCEPTION 'null atom id in document %',
-                    row_data.doc_id;
-            END IF;
-            IF impact IS NULL THEN
-                RAISE EXCEPTION 'null impact in document %',
-                    row_data.doc_id;
-            END IF;
-            IF atom_source IS NULL THEN
-                RAISE EXCEPTION 'null atom source in document %',
-                    row_data.doc_id;
-            END IF;
-            IF atom_id < 0 THEN
-                RAISE EXCEPTION 'negative atom id in document %',
-                    row_data.doc_id;
-            END IF;
-            IF atom_source < 0 OR atom_source > 255 THEN
-                RAISE EXCEPTION 'atom source out of range in document %',
-                    row_data.doc_id;
-            END IF;
-
-            IF atom_id > max_atom_id THEN
-                max_atom_id := atom_id;
-            END IF;
-
-            existing_source := atom_source_by_id[atom_id + 1];
-            IF existing_source IS NOT NULL AND existing_source <> atom_source
-            THEN
-                RAISE EXCEPTION 'conflicting sources for atom id %',
-                    atom_id;
-            END IF;
-            atom_source_by_id[atom_id + 1] := atom_source;
-
-            doc_atom_ids := array_append(doc_atom_ids, atom_id);
-            doc_doc_ords := array_append(doc_doc_ords, doc_ord);
-            doc_impacts := array_append(doc_impacts, impact);
-        END LOOP;
-
-        doc_starts := array_append(doc_starts, cardinality(doc_atom_ids));
-        doc_ord := doc_ord + 1;
-    END LOOP;
-
-    IF cardinality(doc_ids) = 0 THEN
-        RAISE EXCEPTION 'source table % produced no documents',
-            source_table;
-    END IF;
-    IF max_atom_id < 0 THEN
-        RAISE EXCEPTION 'source table % produced no atom postings',
-            source_table;
-    END IF;
-
-    FOR i IN 0..max_atom_id LOOP
-        atom_names := array_append(atom_names, format('atom:%s', i));
-        atom_sources := array_append(
-            atom_sources,
-            COALESCE(atom_source_by_id[i + 1], 0)
-        );
-
-        SELECT
-            COALESCE(
-                array_agg(
-                    ranked.doc_ord
-                    ORDER BY ranked.impact DESC, ranked.doc_ord
-                ),
-                ARRAY[]::int4[]),
-            COALESCE(
-                array_agg(
-                    ranked.impact
-                    ORDER BY ranked.impact DESC, ranked.doc_ord
-                ),
-                ARRAY[]::real[])
-        INTO head_doc_batch, head_impact_batch
-        FROM (
-            SELECT p.doc_ord, p.impact
-            FROM unnest(doc_atom_ids, doc_doc_ords, doc_impacts)
-                AS p(atom_id, doc_ord, impact)
-            WHERE p.atom_id = i
-            ORDER BY p.impact DESC, p.doc_ord
-            LIMIT impact_head_size
-        ) ranked;
-
-        head_doc_ords := head_doc_ords || head_doc_batch;
-        head_impacts := head_impacts || head_impact_batch;
-        head_starts := array_append(head_starts, cardinality(head_doc_ords));
-    END LOOP;
+    head_sql := 'WITH rows AS ('
+        || rows_sql
+        || '), ordered_rows AS ('
+        || ' SELECT row_number() OVER (ORDER BY doc_id) - 1 AS doc_ord, * '
+        || ' FROM rows'
+        || '), postings AS ('
+        || ' SELECT r.doc_ord::int4, p.atom_id::int4, i.impact::real '
+        || ' FROM ordered_rows r '
+        || ' JOIN LATERAL unnest(r.atom_ids) WITH ORDINALITY '
+        || '      AS p(atom_id, ord) ON true '
+        || ' JOIN LATERAL unnest(r.atom_impacts) WITH ORDINALITY '
+        || '      AS i(impact, ord) ON i.ord = p.ord'
+        || '), ranked AS ('
+        || ' SELECT atom_id, doc_ord, impact, '
+        || '        row_number() OVER ('
+        || '            PARTITION BY atom_id '
+        || '            ORDER BY impact DESC, doc_ord'
+        || '        ) AS rank '
+        || ' FROM postings'
+        || '), heads AS ('
+        || ' SELECT atom_id, doc_ord, impact '
+        || ' FROM ranked WHERE rank <= $2'
+        || '), counts AS ('
+        || ' SELECT g.atom_id, COALESCE(count(h.doc_ord), 0)::int4 AS count '
+        || ' FROM generate_series(0, $1) AS g(atom_id) '
+        || ' LEFT JOIN heads h USING (atom_id) '
+        || ' GROUP BY g.atom_id'
+        || '), starts AS ('
+        || ' SELECT atom_id, sum(count) OVER (ORDER BY atom_id)::int4 AS end_pos '
+        || ' FROM counts'
+        || ') '
+        || 'SELECT ARRAY[0]::int4[] || array_agg(end_pos ORDER BY atom_id), '
+        || '       COALESCE((SELECT array_agg('
+        || '           doc_ord ORDER BY atom_id, impact DESC, doc_ord'
+        || '       ) FROM heads), ARRAY[]::int4[]), '
+        || '       COALESCE((SELECT array_agg('
+        || '           impact ORDER BY atom_id, impact DESC, doc_ord'
+        || '       ) FROM heads), ARRAY[]::real[]) '
+        || 'FROM starts';
+    EXECUTE head_sql
+    USING max_atom_id, impact_head_size
+    INTO head_starts, head_doc_ords, head_impacts;
 
     RETURN ii42_evidence_atom_build_generation(
         impact_head_size,
@@ -2473,6 +3330,183 @@ COMMENT ON FUNCTION ii42_evidence_atom_build_generation_from_table(
     name
 ) IS
 'Build an EATMH001 evidence-atom generation payload from a table of document atom arrays.';
+
+CREATE FUNCTION ii42_evidence_atom_build_compact_generation_from_table(
+    source_table regclass,
+    doc_id_column name,
+    atom_ids_column name,
+    atom_impacts_column name,
+    impact_head_size int4 DEFAULT 128,
+    atom_sources_column name DEFAULT NULL
+)
+RETURNS bytea
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    table_status jsonb;
+    rows_sql text;
+    doc_sql text;
+    postings_sql text;
+    head_sql text;
+    doc_count int4;
+    atom_count int4;
+    doc_starts int4[];
+    doc_atom_ids int4[];
+    doc_impacts real[];
+    head_starts int4[];
+    head_doc_ords int4[];
+    head_impacts real[];
+    max_atom_id int4;
+BEGIN
+    IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
+        RAISE EXCEPTION 'impact_head_size must be positive';
+    END IF;
+
+    table_status := ii42_evidence_atom_table_status(
+        source_table,
+        doc_id_column,
+        atom_ids_column,
+        atom_impacts_column,
+        atom_sources_column
+    );
+    IF (
+        table_status->>'is_valid'
+    )::boolean IS DISTINCT FROM true THEN
+        RAISE EXCEPTION 'invalid ii42 document atom table: %',
+            table_status;
+    END IF;
+
+    IF atom_sources_column IS NULL THEN
+        rows_sql := format(
+            'SELECT %1$I::text AS doc_id, '
+            || '%2$I::int4[] AS atom_ids, '
+            || '%3$I::real[] AS atom_impacts, '
+            || 'NULL::int2[] AS atom_sources '
+            || 'FROM %4$s',
+            doc_id_column,
+            atom_ids_column,
+            atom_impacts_column,
+            source_table
+        );
+    ELSE
+        rows_sql := format(
+            'SELECT %1$I::text AS doc_id, '
+            || '%2$I::int4[] AS atom_ids, '
+            || '%3$I::real[] AS atom_impacts, '
+            || '%4$I::int2[] AS atom_sources '
+            || 'FROM %5$s',
+            doc_id_column,
+            atom_ids_column,
+            atom_impacts_column,
+            atom_sources_column,
+            source_table
+        );
+    END IF;
+
+    doc_sql := 'WITH rows AS ('
+        || rows_sql
+        || '), ordered_rows AS ('
+        || ' SELECT row_number() OVER (ORDER BY doc_id) - 1 AS doc_ord, '
+        || '        cardinality(atom_ids)::int4 AS atom_count '
+        || ' FROM rows'
+        || '), doc_bounds AS ('
+        || ' SELECT doc_ord, '
+        || '        sum(atom_count) OVER (ORDER BY doc_ord)::int4 AS end_pos '
+        || ' FROM ordered_rows'
+        || ') '
+        || 'SELECT count(*)::int4, '
+        || '       ARRAY[0]::int4[] || array_agg(end_pos ORDER BY doc_ord) '
+        || 'FROM doc_bounds';
+    EXECUTE doc_sql INTO doc_count, doc_starts;
+
+    postings_sql := 'WITH rows AS ('
+        || rows_sql
+        || '), ordered_rows AS ('
+        || ' SELECT row_number() OVER (ORDER BY doc_id) - 1 AS doc_ord, * '
+        || ' FROM rows'
+        || '), postings AS ('
+        || ' SELECT r.doc_ord::int4, p.ord::int4, '
+        || '        p.atom_id::int4, i.impact::real '
+        || ' FROM ordered_rows r '
+        || ' JOIN LATERAL unnest(r.atom_ids) WITH ORDINALITY '
+        || '      AS p(atom_id, ord) ON true '
+        || ' JOIN LATERAL unnest(r.atom_impacts) WITH ORDINALITY '
+        || '      AS i(impact, ord) ON i.ord = p.ord'
+        || ') '
+        || 'SELECT array_agg(atom_id ORDER BY doc_ord, ord), '
+        || '       array_agg(impact ORDER BY doc_ord, ord), '
+        || '       max(atom_id)::int4 '
+        || 'FROM postings';
+    EXECUTE postings_sql INTO doc_atom_ids, doc_impacts, max_atom_id;
+    atom_count := max_atom_id + 1;
+
+    head_sql := 'WITH rows AS ('
+        || rows_sql
+        || '), ordered_rows AS ('
+        || ' SELECT row_number() OVER (ORDER BY doc_id) - 1 AS doc_ord, * '
+        || ' FROM rows'
+        || '), postings AS ('
+        || ' SELECT r.doc_ord::int4, p.atom_id::int4, i.impact::real '
+        || ' FROM ordered_rows r '
+        || ' JOIN LATERAL unnest(r.atom_ids) WITH ORDINALITY '
+        || '      AS p(atom_id, ord) ON true '
+        || ' JOIN LATERAL unnest(r.atom_impacts) WITH ORDINALITY '
+        || '      AS i(impact, ord) ON i.ord = p.ord'
+        || '), ranked AS ('
+        || ' SELECT atom_id, doc_ord, impact, '
+        || '        row_number() OVER ('
+        || '            PARTITION BY atom_id '
+        || '            ORDER BY impact DESC, doc_ord'
+        || '        ) AS rank '
+        || ' FROM postings'
+        || '), heads AS ('
+        || ' SELECT atom_id, doc_ord, impact '
+        || ' FROM ranked WHERE rank <= $2'
+        || '), counts AS ('
+        || ' SELECT g.atom_id, COALESCE(count(h.doc_ord), 0)::int4 AS count '
+        || ' FROM generate_series(0, $1) AS g(atom_id) '
+        || ' LEFT JOIN heads h USING (atom_id) '
+        || ' GROUP BY g.atom_id'
+        || '), starts AS ('
+        || ' SELECT atom_id, sum(count) OVER (ORDER BY atom_id)::int4 AS end_pos '
+        || ' FROM counts'
+        || ') '
+        || 'SELECT ARRAY[0]::int4[] || array_agg(end_pos ORDER BY atom_id), '
+        || '       COALESCE((SELECT array_agg('
+        || '           doc_ord ORDER BY atom_id, impact DESC, doc_ord'
+        || '       ) FROM heads), ARRAY[]::int4[]), '
+        || '       COALESCE((SELECT array_agg('
+        || '           impact ORDER BY atom_id, impact DESC, doc_ord'
+        || '       ) FROM heads), ARRAY[]::real[]) '
+        || 'FROM starts';
+    EXECUTE head_sql
+    USING max_atom_id, impact_head_size
+    INTO head_starts, head_doc_ords, head_impacts;
+
+    RETURN ii42_evidence_atom_build_compact_generation(
+        impact_head_size,
+        doc_count,
+        atom_count,
+        doc_starts,
+        doc_atom_ids,
+        doc_impacts,
+        head_starts,
+        head_doc_ords,
+        head_impacts
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_evidence_atom_build_compact_generation_from_table(
+    regclass,
+    name,
+    name,
+    name,
+    int4,
+    name
+) IS
+'Build an EATMH002 compact evidence-atom payload from a table of document atom arrays. Compact generations omit doc and atom metadata so pooled backends and future shared holders only parse query-hot arrays.';
 
 CREATE FUNCTION ii42_evidence_atom_table_status(
     source_table regclass,
@@ -2766,7 +3800,9 @@ COMMENT ON FUNCTION ii42_unified_payload_query_by_id(
     text,
     tid[]
 ) IS
-'Query an experimental unified BM25+SAE resident payload by id.';
+'Query an experimental unified BM25+SAE resident payload by id. When the
+generation is published into the shared resident holder, the function reads the
+payload bytes from the holder before falling back to the generation table.';
 
 CREATE FUNCTION ii42_sae_readonly_index_query(
     generation_table regclass,
@@ -5648,6 +6684,7 @@ AS $$
             'adds_sql_semantic_delta_overlay', true,
             'adds_semantic_debt_ledger', true,
             'adds_worker_facing_semantic_debt_processing', true,
+            'adds_reusable_semantic_delta_generation_bridge', true,
             'adds_semantic_threshold_plan', true,
             'adds_wal_vacuum_failure_safety_checks', true,
             'adds_configured_foreground_debt_bridge', true,
@@ -6002,6 +7039,606 @@ COMMENT ON FUNCTION ii42_model_mutable_overlay_status(regclass, regclass) IS
 $ii42_comment$
 Return A200b overlay counters for a model-backed ii42 index. These counters
 represent the SQL prototype overlay, not yet native index-AM semantic debt.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_semantic_delta_generation_id(
+    index_name regclass
+)
+RETURNS text
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    generation_id text;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    IF NULLIF(generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+
+    RETURN format('%s.semantic_delta.%s', generation_id, index_name::oid);
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_semantic_delta_generation_id(regclass) IS
+$ii42_comment$
+Return the deterministic A210 semantic delta generation id for a model-backed
+index. The id keeps semantic delta payloads separate from the immutable base
+generation while sharing the same generation table/cache contract.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_overlay_signature(
+    overlay_table regclass,
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    generation_id text;
+    stats record;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    IF NULLIF(generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+
+    EXECUTE format(
+        'WITH rows AS ('
+        || 'SELECT doc_key, heap_tid, base_doc_ord, operation, '
+        || 'atom_ids, atom_weights, atom_sources, updated_at '
+        || 'FROM %s WHERE index_oid = $1 AND generation_id = $2'
+        || ') SELECT '
+        || 'count(*) FILTER (WHERE operation = ''delta'') AS delta_rows, '
+        || 'count(*) FILTER (WHERE operation = ''tombstone'') '
+        || 'AS tombstone_rows, '
+        || 'COALESCE(sum(cardinality(atom_ids)) '
+        || 'FILTER (WHERE operation = ''delta''), 0) AS delta_postings, '
+        || 'COALESCE(sum(pg_column_size(atom_ids) '
+        || '+ pg_column_size(atom_weights)) '
+        || 'FILTER (WHERE operation = ''delta''), 0) '
+        || 'AS semantic_delta_bytes, '
+        || 'max(updated_at) AS latest_update, '
+        || 'md5(COALESCE(string_agg('
+        || 'concat_ws(''|'', doc_key, operation, '
+        || 'COALESCE(heap_tid::text, ''''), '
+        || 'COALESCE(base_doc_ord::text, ''''), '
+        || 'COALESCE(atom_ids::text, ''''), '
+        || 'COALESCE(atom_weights::text, ''''), '
+        || 'COALESCE(atom_sources::text, '''')), '
+        || 'E''\n'' ORDER BY doc_key, operation), '''')) AS row_signature '
+        || 'FROM rows',
+        overlay_table
+    )
+    INTO stats
+    USING index_name::oid, generation_id;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'index_oid', index_name::oid,
+        'index_name', index_name::text,
+        'overlay_table', overlay_table::text,
+        'base_generation_id', generation_id,
+        'delta_generation_id',
+            ii42_model_mutable_semantic_delta_generation_id(index_name),
+        'delta_rows', COALESCE(stats.delta_rows, 0),
+        'tombstone_rows', COALESCE(stats.tombstone_rows, 0),
+        'delta_postings', COALESCE(stats.delta_postings, 0),
+        'semantic_delta_bytes', COALESCE(stats.semantic_delta_bytes, 0),
+        'latest_update', stats.latest_update,
+        'row_signature', COALESCE(stats.row_signature, md5(''))
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_overlay_signature(regclass, regclass) IS
+$ii42_comment$
+Return the A210 semantic overlay identity used to decide whether a published
+semantic delta generation still matches the SQL overlay. This is the SQL
+bridge before semantic delta payloads move into native index-AM pages.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_semantic_delta_publish(
+    index_name regclass,
+    impact_head_size int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    overlay_table regclass;
+    generation_table regclass;
+    generation_id text;
+    delta_generation_id text;
+    effective_head_size int4;
+    overlay_signature jsonb;
+    delta_rows int8;
+    generation bytea;
+    deleted_old boolean := false;
+    shared_resident_holder_available boolean := false;
+    shared_resident_published boolean := false;
+    publish_metadata jsonb;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing semantic_overlay_table option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'generation_table', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_table option',
+            index_name;
+    END IF;
+
+    overlay_table := (options->>'semantic_overlay_table')::regclass;
+    generation_table := (options->>'generation_table')::regclass;
+    generation_id := options->>'generation_id';
+    delta_generation_id :=
+        ii42_model_mutable_semantic_delta_generation_id(index_name);
+    effective_head_size := COALESCE(impact_head_size, 128);
+    IF effective_head_size <= 0 THEN
+        RAISE EXCEPTION 'ii42 semantic delta impact_head_size must be positive';
+    END IF;
+
+    overlay_signature := ii42_model_mutable_overlay_signature(
+        overlay_table,
+        index_name
+    );
+    delta_rows := (overlay_signature->>'delta_rows')::int8;
+
+    IF delta_rows = 0 THEN
+        deleted_old := ii42_sae_generation_delete(
+            generation_table,
+            delta_generation_id
+        );
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_delta_publish',
+            'published', false,
+            'reason', 'no_semantic_delta_rows',
+            'deleted_old_generation', deleted_old,
+            'index_name', index_name::text,
+            'generation_table', generation_table::text,
+            'base_generation_id', generation_id,
+            'delta_generation_id', delta_generation_id,
+            'overlay_signature', overlay_signature
+        );
+    END IF;
+
+    DROP TABLE IF EXISTS pg_temp.ii42_mutable_delta_publish_docs;
+    CREATE TEMP TABLE ii42_mutable_delta_publish_docs (
+        doc_key text PRIMARY KEY,
+        atom_ids int4[] NOT NULL,
+        atom_weights real[] NOT NULL,
+        atom_sources int2[] NOT NULL
+    ) ON COMMIT DROP;
+
+    EXECUTE format(
+        'INSERT INTO pg_temp.ii42_mutable_delta_publish_docs ('
+        || 'doc_key, atom_ids, atom_weights, atom_sources'
+        || ') SELECT doc_key, atom_ids, atom_weights, '
+        || 'COALESCE(atom_sources, '
+        || 'array_fill(0::int2, ARRAY[cardinality(atom_ids)])) '
+        || 'FROM %s AS delta '
+        || 'WHERE index_oid = $1 '
+        || 'AND generation_id = $2 '
+        || 'AND operation = ''delta'' '
+        || 'AND atom_ids IS NOT NULL '
+        || 'AND atom_weights IS NOT NULL '
+        || 'AND NOT EXISTS ('
+        || 'SELECT 1 FROM %s AS tomb '
+        || 'WHERE tomb.index_oid = delta.index_oid '
+        || 'AND tomb.generation_id = delta.generation_id '
+        || 'AND tomb.operation = ''tombstone'' '
+        || 'AND tomb.doc_key = delta.doc_key)',
+        overlay_table,
+        overlay_table
+    )
+    USING index_name::oid, generation_id;
+    GET DIAGNOSTICS delta_rows = ROW_COUNT;
+
+    IF delta_rows = 0 THEN
+        deleted_old := ii42_sae_generation_delete(
+            generation_table,
+            delta_generation_id
+        );
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_delta_publish',
+            'published', false,
+            'reason', 'all_delta_rows_tombstoned',
+            'deleted_old_generation', deleted_old,
+            'index_name', index_name::text,
+            'generation_table', generation_table::text,
+            'base_generation_id', generation_id,
+            'delta_generation_id', delta_generation_id,
+            'overlay_signature', overlay_signature
+        );
+    END IF;
+
+    generation := ii42_evidence_atom_build_compact_generation_from_table(
+        'pg_temp.ii42_mutable_delta_publish_docs'::regclass,
+        'doc_key'::name,
+        'atom_ids'::name,
+        'atom_weights'::name,
+        effective_head_size,
+        'atom_sources'::name
+    );
+    publish_metadata := jsonb_build_object(
+        'role', 'semantic_delta',
+        'api_version', 'A210',
+        'builder', 'ii42_evidence_atom_build_compact_generation_from_table',
+        'payload_format', 'EATMH002',
+        'compact_payload', true,
+        'index_name', index_name::text,
+        'index_oid', index_name::oid,
+        'generation_table', generation_table::text,
+        'base_generation_id', generation_id,
+        'delta_generation_id', delta_generation_id,
+        'impact_head_size', effective_head_size,
+        'overlay_signature', overlay_signature
+    );
+
+    PERFORM ii42_sae_generation_upsert(
+        generation_table,
+        delta_generation_id,
+        generation,
+        publish_metadata
+    );
+    shared_resident_holder_available := ii42_sae_shared_resident_available();
+    IF shared_resident_holder_available
+        AND ii42_index_shared_preload_resident(index_name) THEN
+        shared_resident_published := ii42_sae_generation_publish_shared(
+            generation_table,
+            delta_generation_id,
+            'evidence_atom'
+        );
+    END IF;
+    publish_metadata := publish_metadata || jsonb_build_object(
+        'shared_resident_holder_available',
+            shared_resident_holder_available,
+        'shared_resident_publish_attempted',
+            shared_resident_holder_available
+            AND ii42_index_shared_preload_resident(index_name),
+        'shared_resident_published', shared_resident_published,
+        'query_prefers_materialized_semantic_delta',
+            shared_resident_published
+            OR NOT shared_resident_holder_available
+    );
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_delta_publish',
+        'published', true,
+        'shared_resident_published', shared_resident_published,
+        'reason', 'semantic_delta_generation_published',
+        'index_name', index_name::text,
+        'generation_table', generation_table::text,
+        'base_generation_id', generation_id,
+        'delta_generation_id', delta_generation_id,
+        'delta_rows', delta_rows,
+        'generation_bytes', octet_length(generation),
+        'overlay_signature', overlay_signature,
+        'metadata', publish_metadata
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_semantic_delta_publish(
+    regclass,
+    int4
+) IS
+$ii42_comment$
+Materialize the current A200 SQL semantic overlay into a reusable A210 semantic
+delta generation. Foreground mutable queries can attach this generation by id
+instead of rebuilding a bytea payload per backend/query.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_semantic_delta_status(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    overlay_table regclass;
+    generation_table regclass;
+    generation_id text;
+    delta_generation_id text;
+    overlay_signature jsonb;
+    overlay_tombstone_rows int8 := 0;
+    delta_metadata jsonb;
+    generation_bytes int8;
+    materialized_exists boolean := false;
+    materialized_current boolean := false;
+    shared_preload_resident boolean := false;
+    shared_resident_holder_available boolean := false;
+    shared_resident_current boolean := false;
+    overlay_delta_rows int8 := 0;
+    overlay_signature_complete boolean := false;
+    foreground_query_semantic_delta_complete boolean := false;
+    foreground_query_offloads_semantic_delta boolean := false;
+    foreground_avoids_backend_local_semantic_delta_rebuild boolean := true;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NULL
+        OR NULLIF(options->>'generation_table', '') IS NULL THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'index_name', index_name::text,
+            'semantic_delta_generation_available', false,
+            'materialized_generation_exists', false,
+            'materialized_generation_current', false,
+            'reason', 'semantic_overlay_or_generation_table_unconfigured'
+        );
+    END IF;
+
+    overlay_table := (options->>'semantic_overlay_table')::regclass;
+    generation_table := (options->>'generation_table')::regclass;
+    generation_id := options->>'generation_id';
+    delta_generation_id :=
+        ii42_model_mutable_semantic_delta_generation_id(index_name);
+
+    EXECUTE format(
+        'SELECT '
+        || 'count(*) FILTER (WHERE operation = ''delta'') AS delta_rows, '
+        || 'count(*) FILTER (WHERE operation = ''tombstone'') '
+        || 'AS tombstone_rows '
+        || 'FROM %s WHERE index_oid = $1 AND generation_id = $2',
+        overlay_table
+    )
+    INTO overlay_delta_rows, overlay_tombstone_rows
+    USING index_name::oid, generation_id;
+    overlay_delta_rows := COALESCE(overlay_delta_rows, 0);
+    overlay_tombstone_rows := COALESCE(overlay_tombstone_rows, 0);
+
+    EXECUTE format(
+        'SELECT metadata, octet_length(generation)::int8 '
+        || 'FROM %s WHERE generation_id = $1',
+        generation_table
+    )
+    INTO delta_metadata, generation_bytes
+    USING delta_generation_id;
+
+    materialized_exists := delta_metadata IS NOT NULL;
+    IF materialized_exists AND overlay_delta_rows > 0 THEN
+        /*
+         * The full overlay signature serializes atom arrays. Status callers
+         * only need that cost when an existing materialized semantic delta may
+         * be current and needs an exact identity comparison.
+         */
+        overlay_signature := ii42_model_mutable_overlay_signature(
+            overlay_table,
+            index_name
+        );
+        overlay_signature_complete := true;
+    ELSE
+        overlay_signature := jsonb_build_object(
+            'api_version', 'A210',
+            'index_oid', index_name::oid,
+            'index_name', index_name::text,
+            'overlay_table', overlay_table::text,
+            'base_generation_id', generation_id,
+            'delta_generation_id', delta_generation_id,
+            'delta_rows', overlay_delta_rows,
+            'tombstone_rows', overlay_tombstone_rows,
+            'signature_complete', false,
+            'signature_skipped_reason',
+                CASE
+                    WHEN overlay_delta_rows = 0 THEN 'no_delta_rows'
+                    ELSE 'no_materialized_generation'
+                END
+        );
+    END IF;
+    materialized_current :=
+        materialized_exists
+        AND overlay_signature_complete
+        AND delta_metadata->>'role' = 'semantic_delta'
+        AND delta_metadata->>'base_generation_id' = generation_id
+        AND delta_metadata->'overlay_signature' = overlay_signature;
+    shared_preload_resident := ii42_index_shared_preload_resident(index_name);
+    shared_resident_holder_available := ii42_sae_shared_resident_available();
+    IF materialized_exists THEN
+        shared_resident_current := ii42_sae_generation_shared_resident(
+            generation_table,
+            delta_generation_id,
+            'evidence_atom'
+        );
+    END IF;
+    foreground_query_semantic_delta_complete :=
+        overlay_delta_rows = 0
+        OR (
+            materialized_current
+            AND (
+                NOT shared_preload_resident
+                OR NOT shared_resident_holder_available
+                OR shared_resident_current
+            )
+        );
+    foreground_query_offloads_semantic_delta :=
+        overlay_delta_rows > 0
+        AND shared_preload_resident
+        AND (
+            NOT materialized_current
+            OR (
+                shared_resident_holder_available
+                AND NOT shared_resident_current
+            )
+        );
+    foreground_avoids_backend_local_semantic_delta_rebuild :=
+        overlay_delta_rows = 0
+        OR shared_resident_current
+        OR foreground_query_offloads_semantic_delta;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'index_name', index_name::text,
+        'generation_table', generation_table::text,
+        'base_generation_id', generation_id,
+        'delta_generation_id', delta_generation_id,
+        'semantic_delta_generation_available', true,
+        'materialized_generation_exists', materialized_exists,
+        'materialized_generation_current', materialized_current,
+        'shared_preload_resident', shared_preload_resident,
+        'shared_resident_available', shared_resident_holder_available,
+        'shared_resident_holder_available',
+            shared_resident_holder_available,
+        'shared_resident_current', shared_resident_current,
+        'shared_resident_publish_due',
+            materialized_current
+            AND shared_preload_resident
+            AND shared_resident_holder_available
+            AND NOT shared_resident_current,
+        'needs_publish',
+            ((overlay_signature->>'delta_rows')::int8 > 0)
+            AND NOT materialized_current,
+        'safe_to_delete_materialized_delta',
+            ((overlay_signature->>'delta_rows')::int8 = 0)
+            AND materialized_exists,
+        'generation_bytes', COALESCE(generation_bytes, 0),
+        'payload_format', COALESCE(
+            delta_metadata->>'payload_format',
+            'unknown'
+        ),
+        'compact_payload', COALESCE(
+            (delta_metadata->>'compact_payload')::boolean,
+            false
+        ),
+        'overlay_signature', overlay_signature,
+        'overlay_signature_complete', overlay_signature_complete,
+        'generation_metadata', COALESCE(delta_metadata, '{}'::jsonb),
+        'foreground_query_semantic_delta_complete',
+            foreground_query_semantic_delta_complete,
+        'foreground_query_offloads_semantic_delta',
+            foreground_query_offloads_semantic_delta,
+        'foreground_avoids_backend_local_semantic_delta_rebuild',
+            foreground_avoids_backend_local_semantic_delta_rebuild,
+        'query_prefers_materialized_semantic_delta',
+            materialized_current
+            AND (
+                NOT shared_resident_holder_available
+                OR shared_resident_current
+            ),
+        'foreground_query_offloads_until_shared_resident',
+            materialized_current
+            AND shared_preload_resident
+            AND shared_resident_holder_available
+            AND NOT shared_resident_current,
+        'fallback_local_build_possible',
+            NOT materialized_current
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_semantic_delta_status(regclass) IS
+$ii42_comment$
+Report whether the A210 reusable semantic delta generation exists and still
+matches the current SQL overlay signature. Operators and maintenance workers
+use this to decide whether to publish/delete or republish a materialized
+semantic delta. When a shared resident holder is available,
+`query_prefers_materialized_semantic_delta` only becomes true after the current
+semantic delta is resident too; otherwise shared-preload foreground queries
+prefer base eventual reads plus worker wakeup over backend-local payload
+parsing. The status path is counts-first: it computes the full atom-array
+overlay signature only when an existing materialized generation needs an exact
+currentness comparison.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_semantic_delta_publish_shared(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    generation_table regclass;
+    delta_generation_id text;
+    status jsonb;
+    published boolean := false;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'generation_table', '') IS NULL THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_delta_publish_shared',
+            'published', false,
+            'reason', 'generation_table_unconfigured',
+            'index_name', index_name::text
+        );
+    END IF;
+
+    generation_table := (options->>'generation_table')::regclass;
+    delta_generation_id :=
+        ii42_model_mutable_semantic_delta_generation_id(index_name);
+    status := ii42_model_mutable_semantic_delta_status(index_name);
+
+    IF NOT COALESCE(
+        (status->>'materialized_generation_current')::boolean,
+        false
+    ) THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_delta_publish_shared',
+            'published', false,
+            'reason', 'materialized_generation_not_current',
+            'index_name', index_name::text,
+            'generation_table', generation_table::text,
+            'delta_generation_id', delta_generation_id,
+            'semantic_delta_status', status
+        );
+    END IF;
+
+    published := ii42_sae_generation_publish_shared(
+        generation_table,
+        delta_generation_id,
+        'evidence_atom'
+    );
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_delta_publish_shared',
+        'published', published,
+        'reason',
+            CASE
+                WHEN published THEN 'shared_resident_published'
+                WHEN NOT COALESCE(
+                    (status->>'shared_resident_available')::boolean,
+                    false
+                ) THEN 'shared_resident_holder_unavailable'
+                ELSE 'shared_resident_publish_failed'
+            END,
+        'index_name', index_name::text,
+        'generation_table', generation_table::text,
+        'delta_generation_id', delta_generation_id,
+        'semantic_delta_status', status
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_semantic_delta_publish_shared(
+    regclass
+) IS
+$ii42_comment$
+Publish the current materialized A210 semantic delta generation into the shared
+resident holder without rebuilding the generation row. Maintenance uses this
+when the durable generation table is current but shared memory lost or evicted
+its resident copy.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_create_table(
@@ -6368,11 +8005,13 @@ DECLARE
     details_json jsonb;
     debt_status jsonb;
     overlay_status jsonb;
+    semantic_delta_status jsonb;
     overlay_table regclass;
     debt_table regclass;
     detail_error text;
     debt_error text;
     overlay_error text;
+    semantic_delta_error text;
     overlay_wal_backed boolean := false;
     debt_wal_backed boolean := false;
     pending_total int8 := 0;
@@ -6387,6 +8026,9 @@ DECLARE
     semantic_delta_threshold int4;
     worker_max_rows int4;
     maintenance_due boolean;
+    materialized_delta_needs_publish boolean := false;
+    materialized_delta_needs_delete boolean := false;
+    materialized_delta_shared_publish_due boolean := false;
     urgent_due boolean;
     compaction_due boolean;
     reason text;
@@ -6476,13 +8118,42 @@ BEGIN
             overlay_error := SQLERRM;
         END;
 
+        BEGIN
+            semantic_delta_status :=
+                ii42_model_mutable_semantic_delta_status(index_name);
+            materialized_delta_needs_publish := COALESCE(
+                (semantic_delta_status->>'needs_publish')::boolean,
+                false
+            );
+            materialized_delta_needs_delete := COALESCE(
+                (
+                    semantic_delta_status
+                    ->>'safe_to_delete_materialized_delta'
+                )::boolean,
+                false
+            );
+            materialized_delta_shared_publish_due := COALESCE(
+                (
+                    semantic_delta_status
+                    ->>'shared_resident_publish_due'
+                )::boolean,
+                false
+            );
+        EXCEPTION WHEN others THEN
+            semantic_delta_error := SQLERRM;
+        END;
+
         SELECT c.relpersistence = 'p'
         INTO overlay_wal_backed
         FROM pg_catalog.pg_class c
         WHERE c.oid = overlay_table;
     END IF;
 
-    maintenance_due := pending_total > 0;
+    maintenance_due :=
+        pending_total > 0
+        OR materialized_delta_needs_publish
+        OR materialized_delta_needs_delete
+        OR materialized_delta_shared_publish_due;
     urgent_due :=
         pending_total >= semantic_doc_threshold
         OR pending_bytes >= semantic_delta_threshold
@@ -6501,6 +8172,12 @@ BEGIN
             THEN 'failed_semantic_debt'
         WHEN compaction_due
             THEN 'semantic_compaction_due'
+        WHEN materialized_delta_needs_publish
+            THEN 'semantic_delta_generation_publish_due'
+        WHEN materialized_delta_shared_publish_due
+            THEN 'semantic_delta_shared_resident_publish_due'
+        WHEN materialized_delta_needs_delete
+            THEN 'semantic_delta_generation_delete_due'
         WHEN pending_total > 0 AND urgent_due
             THEN 'semantic_threshold_due'
         WHEN pending_total > 0
@@ -6516,6 +8193,41 @@ BEGIN
         'urgent_due', urgent_due,
         'compaction_due', compaction_due,
         'reason', reason,
+        'maintenance_priority', jsonb_build_object(
+            'shared_resident_repair',
+                materialized_delta_shared_publish_due,
+            'urgent', urgent_due,
+            'stale_lexical_debt',
+                COALESCE((details_json->>'stale')::boolean, false),
+            'hot_shared_preload_candidate',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'shared_preload_resident'
+                    )::boolean,
+                    false
+                ),
+            'ordering',
+                ARRAY[
+                    'shared_resident_repair',
+                    'lexical_delta_publish_due',
+                    'tombstone_delta_publish_due',
+                    'covered_delta_fold_due',
+                    'urgent',
+                    'stale',
+                    'hot',
+                    'auto_preload_active',
+                    'semantic_delta_publish_or_delete',
+                    'lexical_debt',
+                    'semantic_debt',
+                    'debt_bytes',
+                    'preload_priority',
+                    'relation_size',
+                    'oid'
+                ]::text[],
+            'matches_c_worker_comparator', true,
+            'matches_sql_due_helper', true
+        ),
         'worker_batch_rows',
             GREATEST(1, LEAST(worker_max_rows, GREATEST(pending_total, 1))::int4),
         'thresholds', jsonb_build_object(
@@ -6546,6 +8258,21 @@ BEGIN
                 'semantic_delta_bytes', delta_bytes
             )
         ),
+        'semantic_delta_generation', COALESCE(
+            semantic_delta_status,
+            jsonb_build_object(
+                'api_version', 'A210',
+                'semantic_delta_generation_available', false,
+                'materialized_generation_current', false,
+                'needs_publish', materialized_delta_needs_publish,
+                'shared_resident_publish_due',
+                    materialized_delta_shared_publish_due,
+                'reason', COALESCE(
+                    semantic_delta_error,
+                    'semantic_delta_status_unavailable'
+                )
+            )
+        ),
         'hardening', jsonb_build_object(
             'wal_backed_debt_table', debt_wal_backed,
             'wal_backed_overlay_table', overlay_wal_backed,
@@ -6561,7 +8288,8 @@ BEGIN
         'errors', jsonb_build_object(
             'index_details_error', detail_error,
             'semantic_debt_error', debt_error,
-            'semantic_overlay_error', overlay_error
+            'semantic_overlay_error', overlay_error,
+            'semantic_delta_error', semantic_delta_error
         )
     );
 END;
@@ -6659,30 +8387,18 @@ BEGIN
     options := ii42_index_model_options(index_name);
     active_generation_id := options->>'generation_id';
     maintenance_plan := ii42_model_semantic_maintenance_plan(index_name);
-
-    IF NULLIF(options->>'semantic_debt_table', '') IS NOT NULL THEN
-        debt_status := ii42_model_semantic_debt_status(
-            (options->>'semantic_debt_table')::regclass,
-            index_name
-        );
-        pending_total := COALESCE(
-            (debt_status->>'pending_total_tuples')::int8,
-            0
-        );
-        failed_rows := COALESCE((debt_status->>'failed_tuples')::int8, 0);
-    END IF;
-
-    IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
-        overlay_status := ii42_model_mutable_overlay_status(
-            (options->>'semantic_overlay_table')::regclass,
-            index_name
-        );
-        delta_rows := COALESCE((overlay_status->>'delta_rows')::int8, 0);
-        tombstone_rows := COALESCE(
-            (overlay_status->>'tombstone_rows')::int8,
-            0
-        );
-    END IF;
+    debt_status := maintenance_plan->'semantic_debt';
+    overlay_status := maintenance_plan->'semantic_overlay';
+    pending_total := COALESCE(
+        (debt_status->>'pending_total_tuples')::int8,
+        0
+    );
+    failed_rows := COALESCE((debt_status->>'failed_tuples')::int8, 0);
+    delta_rows := COALESCE((overlay_status->>'delta_rows')::int8, 0);
+    tombstone_rows := COALESCE(
+        (overlay_status->>'tombstone_rows')::int8,
+        0
+    );
 
     RETURN jsonb_build_object(
         'api_version', 'A200f',
@@ -6829,6 +8545,8 @@ DECLARE
     failed_rows int4 := 0;
     effective_max_rows int4;
     maintenance_plan jsonb;
+    semantic_delta_publish jsonb := '{}'::jsonb;
+    semantic_delta_converged boolean := false;
     failures jsonb := '[]'::jsonb;
     row_error text;
 BEGIN
@@ -7014,6 +8732,40 @@ BEGIN
         END;
     END LOOP;
 
+    IF encoded_rows + tombstone_rows > 0
+        OR COALESCE(
+            (
+                maintenance_plan
+                #>>'{semantic_delta_generation,needs_publish}'
+            )::boolean,
+            false
+        )
+        OR COALESCE(
+            (
+                maintenance_plan
+                #>>'{semantic_delta_generation,safe_to_delete_materialized_delta}'
+            )::boolean,
+            false
+        ) THEN
+        semantic_delta_publish :=
+            ii42_model_mutable_semantic_delta_publish(index_name);
+    ELSIF COALESCE(
+        (
+            maintenance_plan
+            #>>'{semantic_delta_generation,shared_resident_publish_due}'
+        )::boolean,
+        false
+    ) THEN
+        semantic_delta_publish :=
+            ii42_model_mutable_semantic_delta_publish_shared(index_name);
+    END IF;
+    semantic_delta_converged :=
+        COALESCE((semantic_delta_publish->>'published')::boolean, false)
+        OR COALESCE(
+            (semantic_delta_publish->>'deleted_old_generation')::boolean,
+            false
+        );
+
     RETURN jsonb_build_object(
         'api_version', 'A200e',
         'operation', 'semantic_debt_maintain',
@@ -7022,13 +8774,27 @@ BEGIN
         'debt_table', debt_table::text,
         'generation_id', generation_id,
         'maintained',
-            processed_rows > 0 AND (encoded_rows + tombstone_rows) > 0,
+            (
+                processed_rows > 0
+                AND (encoded_rows + tombstone_rows) > 0
+            )
+            OR semantic_delta_converged,
         'reason',
             CASE
-                WHEN processed_rows = 0 THEN 'no_pending'
+                WHEN semantic_delta_converged
+                    AND processed_rows = 0
+                    AND semantic_delta_publish->>'operation'
+                        = 'semantic_delta_publish_shared'
+                    THEN 'semantic_delta_shared_resident_converged'
+                WHEN semantic_delta_converged
+                    AND processed_rows = 0
+                    THEN 'semantic_delta_generation_converged'
                 WHEN failed_rows > 0 AND encoded_rows + tombstone_rows = 0
                     THEN 'all_failed'
                 WHEN failed_rows > 0 THEN 'partial_failure'
+                WHEN semantic_delta_converged
+                    THEN 'semantic_debt_processed_and_delta_published'
+                WHEN processed_rows = 0 THEN 'no_pending'
                 ELSE 'semantic_debt_processed'
             END,
         'processed_rows', processed_rows,
@@ -7038,6 +8804,7 @@ BEGIN
         'failures', failures,
         'effective_max_rows', effective_max_rows,
         'maintenance_plan', maintenance_plan,
+        'semantic_delta_publish', semantic_delta_publish,
         'worker_consumes_semantic_debt', true
     );
 END;
@@ -7071,11 +8838,15 @@ DECLARE
     semantic_maintenance_plan jsonb;
     semantic_debt_status jsonb;
     overlay_status jsonb;
+    semantic_delta_status jsonb;
+    generation_cache_status jsonb;
     detail_error text;
     options_error text;
     deployment_error text;
     semantic_debt_error text;
     overlay_error text;
+    semantic_delta_error text;
+    generation_cache_error text;
     is_model_configured boolean := false;
     consistency_policy text;
     generation_exists boolean := false;
@@ -7124,33 +8895,23 @@ BEGIN
         deployment_error := SQLERRM;
     END;
 
-    IF NULLIF(options->>'semantic_debt_table', '') IS NOT NULL THEN
-        BEGIN
-            semantic_debt_status := ii42_model_semantic_debt_status(
-                (options->>'semantic_debt_table')::regclass,
-                index_name
-            );
-        EXCEPTION WHEN others THEN
-            semantic_debt_error := SQLERRM;
-        END;
-    END IF;
-
-    IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
-        BEGIN
-            overlay_status := ii42_model_mutable_overlay_status(
-                (options->>'semantic_overlay_table')::regclass,
-                index_name
-            );
-        EXCEPTION WHEN others THEN
-            overlay_error := SQLERRM;
-        END;
-    END IF;
-
     BEGIN
         semantic_maintenance_plan :=
             ii42_model_semantic_maintenance_plan(index_name);
+        semantic_debt_status := semantic_maintenance_plan->'semantic_debt';
+        overlay_status := semantic_maintenance_plan->'semantic_overlay';
+        semantic_delta_status :=
+            semantic_maintenance_plan->'semantic_delta_generation';
     EXCEPTION WHEN others THEN
-        semantic_debt_error := COALESCE(semantic_debt_error, SQLERRM);
+        semantic_debt_error := SQLERRM;
+        overlay_error := SQLERRM;
+        semantic_delta_error := SQLERRM;
+    END;
+
+    BEGIN
+        generation_cache_status := ii42_generation_cache_state_json(index_name);
+    EXCEPTION WHEN others THEN
+        generation_cache_error := SQLERRM;
     END;
 
     RETURN jsonb_build_object(
@@ -7240,6 +9001,19 @@ BEGIN
                 'semantic_delta_overlay_api_available', true,
                 'semantic_delta_overlay_attached',
                     overlay_status IS NOT NULL,
+                'semantic_delta_generation_bridge',
+                    COALESCE(
+                        semantic_delta_status,
+                        jsonb_build_object(
+                            'api_version', 'A210',
+                            'semantic_delta_generation_available', false,
+                            'materialized_generation_current', false,
+                            'reason', COALESCE(
+                                semantic_delta_error,
+                                'semantic delta status unavailable'
+                            )
+                        )
+                    ),
                 'lexical_delta_overlay_source', 'existing ii42 delta path',
                 'overlay_status', overlay_status
             ),
@@ -7274,6 +9048,192 @@ BEGIN
                 consistency_policy = 'realtime',
             'foreground_encode_recommended', false
         ),
+        'shared_holder_readiness', jsonb_build_object(
+            'base_generation_ready', generation_ready,
+            'lexical_delta_covered',
+                COALESCE(
+                    (
+                        generation_cache_status
+                        #>>'{shared_holder_effective,lexical_delta_covered}'
+                    )::boolean,
+                    false
+                ),
+            'tombstone_delta_covered',
+                COALESCE(
+                    (
+                        generation_cache_status
+                        #>>'{shared_holder_effective,tombstone_delta_covered}'
+                    )::boolean,
+                    false
+                ),
+            'lexical_delta_publish_due',
+                COALESCE(
+                    (
+                        generation_cache_status
+                        #>>'{shared_holder_effective,lexical_delta_publish_due}'
+                    )::boolean,
+                    false
+                ),
+            'tombstone_delta_publish_due',
+                COALESCE(
+                    (
+                        generation_cache_status
+                        #>>'{shared_holder_effective,tombstone_delta_publish_due}'
+                    )::boolean,
+                    false
+                ),
+            'covered_delta_query_complete',
+                COALESCE(
+                    (
+                        generation_cache_status
+                        #>>'{shared_holder_effective,covered_delta_query_complete}'
+                    )::boolean,
+                    false
+                ),
+            'covered_delta_fold_due',
+                COALESCE(
+                    (
+                        generation_cache_status
+                        #>>'{shared_holder_effective,covered_delta_fold_due}'
+                    )::boolean,
+                    false
+                ),
+            'lexical_tombstone_delta_query_complete',
+                COALESCE(
+                    (
+                        generation_cache_status
+                        #>>'{shared_holder_effective,covered_delta_query_complete}'
+                    )::boolean,
+                    false
+                ),
+            'foreground_delta_offload_wakeups',
+                COALESCE(
+                    (
+                        generation_cache_status
+                        #>>'{maintenance,foreground_delta_offload_wakeups}'
+                    )::int8,
+                    0
+                ),
+            'foreground_delta_local_builds',
+                COALESCE(
+                    (
+                        generation_cache_status
+                        #>>'{maintenance,foreground_delta_local_builds}'
+                    )::int8,
+                    0
+                ),
+            'shared_resident_repair_priority',
+                COALESCE(
+                    (
+                        semantic_maintenance_plan
+                        #>>'{maintenance_priority,shared_resident_repair}'
+                    )::boolean,
+                    false
+                ),
+            'priority_matches_c_worker_comparator',
+                COALESCE(
+                    (
+                        semantic_maintenance_plan
+                        #>>'{maintenance_priority,matches_c_worker_comparator}'
+                    )::boolean,
+                    false
+                ),
+            'priority_matches_sql_due_helper',
+                COALESCE(
+                    (
+                        semantic_maintenance_plan
+                        #>>'{maintenance_priority,matches_sql_due_helper}'
+                    )::boolean,
+                    false
+                ),
+            'semantic_delta_generation_available',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'semantic_delta_generation_available'
+                    )::boolean,
+                    false
+                ),
+            'semantic_delta_materialized',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'materialized_generation_exists'
+                    )::boolean,
+                    false
+                ),
+            'semantic_delta_current',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'materialized_generation_current'
+                    )::boolean,
+                    false
+                ),
+            'semantic_delta_needs_publish',
+                COALESCE(
+                    (semantic_delta_status->>'needs_publish')::boolean,
+                    false
+                ),
+            'shared_resident_holder_available',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'shared_resident_holder_available'
+                    )::boolean,
+                    false
+                ),
+            'semantic_delta_shared_resident_current',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'shared_resident_current'
+                    )::boolean,
+                    false
+                ),
+            'semantic_delta_shared_resident_publish_due',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'shared_resident_publish_due'
+                    )::boolean,
+                    false
+                ),
+            'semantic_delta_query_complete',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'foreground_query_semantic_delta_complete'
+                    )::boolean,
+                    true
+                ),
+            'semantic_delta_foreground_offload_active',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'foreground_query_offloads_semantic_delta'
+                    )::boolean,
+                    false
+                ),
+            'semantic_delta_local_fallback_possible',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'fallback_local_build_possible'
+                    )::boolean,
+                    false
+                ),
+            'avoids_backend_local_semantic_delta_rebuild',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'foreground_avoids_backend_local_semantic_delta_rebuild'
+                    )::boolean,
+                    true
+                ),
+            'semantic_bridge_error',
+                semantic_delta_error
+        ),
         'query_semantics', jsonb_build_object(
             'uses_single_hybrid_query_path', true,
             'text_query_ready', text_query_ready,
@@ -7286,6 +9246,8 @@ BEGIN
             'deployment_status', deployment_status,
             'semantic_debt_status', semantic_debt_status,
             'semantic_maintenance_plan', semantic_maintenance_plan,
+            'semantic_delta_status', semantic_delta_status,
+            'generation_cache_status', generation_cache_status,
             'overlay_status', overlay_status,
             'runtime_status', runtime_status,
             'scoring_status', scoring_status
@@ -7295,7 +9257,9 @@ BEGIN
             'model_options_error', options_error,
             'deployment_status_error', deployment_error,
             'semantic_debt_error', semantic_debt_error,
-            'overlay_error', overlay_error
+            'overlay_error', overlay_error,
+            'semantic_delta_error', semantic_delta_error,
+            'generation_cache_error', generation_cache_error
         )
     );
 END;
@@ -7738,7 +9702,8 @@ CREATE FUNCTION ii42_model_mutable_query_atoms(
     input_query_atoms int4[],
     input_query_weights real[],
     k int4 DEFAULT 100,
-    doc_tids tid[] DEFAULT NULL
+    doc_tids tid[] DEFAULT NULL,
+    allow_local_semantic_delta_fallback boolean DEFAULT NULL
 )
 RETURNS TABLE(
     rank int4,
@@ -7766,8 +9731,18 @@ DECLARE
     generation_table regclass;
     generation_id text;
     query_limit int4;
-    delta_rows int8;
+    overlay_delta_rows int8 := 0;
+    overlay_tombstone_rows int8 := 0;
+    delta_rows int8 := 0;
+    delta_generation_id text;
     delta_generation bytea;
+    delta_metadata jsonb;
+    overlay_signature jsonb;
+    use_materialized_delta boolean := false;
+    use_local_delta_fallback boolean := true;
+    shared_preload_resident boolean := false;
+    materialized_delta_shared_resident boolean := false;
+    load_delta_docs boolean := false;
 BEGIN
     IF k IS NULL OR k <= 0 THEN
         RAISE EXCEPTION 'ii42 mutable model query k must be positive';
@@ -7792,15 +9767,18 @@ BEGIN
     generation_id := config->>'generation_id';
     query_limit := GREATEST(k * 4, k + 16);
 
-    DROP TABLE IF EXISTS pg_temp.ii42_mutable_delta_docs;
-    CREATE TEMP TABLE ii42_mutable_delta_docs (
-        doc_key text PRIMARY KEY,
-        heap_tid tid,
-        delta_doc_ord int4 NOT NULL,
-        atom_ids int4[] NOT NULL,
-        atom_weights real[] NOT NULL,
-        atom_sources int2[] NOT NULL
-    ) ON COMMIT DROP;
+    EXECUTE format(
+        'SELECT '
+        || 'count(*) FILTER (WHERE operation = ''delta'') AS delta_rows, '
+        || 'count(*) FILTER (WHERE operation = ''tombstone'') '
+        || 'AS tombstone_rows '
+        || 'FROM %s WHERE index_oid = $1 AND generation_id = $2',
+        overlay_table
+    )
+    INTO overlay_delta_rows, overlay_tombstone_rows
+    USING index_name::oid, generation_id;
+    overlay_delta_rows := COALESCE(overlay_delta_rows, 0);
+    overlay_tombstone_rows := COALESCE(overlay_tombstone_rows, 0);
 
     DROP TABLE IF EXISTS pg_temp.ii42_mutable_tombstones;
     CREATE TEMP TABLE ii42_mutable_tombstones (
@@ -7809,52 +9787,237 @@ BEGIN
         base_doc_ord int4
     ) ON COMMIT DROP;
 
-    EXECUTE format(
-        'INSERT INTO pg_temp.ii42_mutable_tombstones ('
-        || 'doc_key, heap_tid, base_doc_ord'
-        || ') SELECT doc_key, heap_tid, base_doc_ord '
-        || 'FROM %s '
-        || 'WHERE index_oid = $1 '
-        || 'AND generation_id = $2 '
-        || 'AND operation = ''tombstone''',
-        overlay_table
-    )
-    USING index_name::oid, generation_id;
+    IF overlay_tombstone_rows > 0 THEN
+        EXECUTE format(
+            'INSERT INTO pg_temp.ii42_mutable_tombstones ('
+            || 'doc_key, heap_tid, base_doc_ord'
+            || ') SELECT doc_key, heap_tid, base_doc_ord '
+            || 'FROM %s '
+            || 'WHERE index_oid = $1 '
+            || 'AND generation_id = $2 '
+            || 'AND operation = ''tombstone''',
+            overlay_table
+        )
+        USING index_name::oid, generation_id;
+    END IF;
 
+    delta_generation_id :=
+        ii42_model_mutable_semantic_delta_generation_id(index_name);
     EXECUTE format(
-        'INSERT INTO pg_temp.ii42_mutable_delta_docs ('
-        || 'doc_key, heap_tid, delta_doc_ord, atom_ids, atom_weights, atom_sources'
-        || ') '
-        || 'SELECT doc_key, heap_tid, '
-        || '(row_number() OVER (ORDER BY doc_key) - 1)::int4, '
-        || 'atom_ids, atom_weights, '
-        || 'COALESCE('
-        || 'atom_sources, '
-        || 'array_fill(0::int2, ARRAY[cardinality(atom_ids)])'
-        || ') '
-        || 'FROM %s AS delta '
-        || 'WHERE index_oid = $1 '
-        || 'AND generation_id = $2 '
-        || 'AND operation = ''delta'' '
-        || 'AND atom_ids IS NOT NULL '
-        || 'AND atom_weights IS NOT NULL '
-        || 'AND NOT EXISTS ('
-        || 'SELECT 1 FROM pg_temp.ii42_mutable_tombstones AS tomb '
-        || 'WHERE tomb.doc_key = delta.doc_key)',
-        overlay_table
+        'SELECT metadata FROM %s WHERE generation_id = $1',
+        generation_table
     )
-    USING index_name::oid, generation_id;
-    GET DIAGNOSTICS delta_rows = ROW_COUNT;
+    INTO delta_metadata
+    USING delta_generation_id;
+    use_materialized_delta :=
+        overlay_delta_rows > 0
+        AND COALESCE(delta_metadata->>'role' = 'semantic_delta', false)
+        AND COALESCE(
+            delta_metadata->>'base_generation_id' = generation_id,
+            false
+        );
+    IF use_materialized_delta THEN
+        /*
+         * The full overlay signature serializes atom arrays. Keep it off the
+         * common unpublished/shared-holder-miss path; only verify it when a
+         * materialized delta row could actually be queried.
+         */
+        overlay_signature := ii42_model_mutable_overlay_signature(
+            overlay_table,
+            index_name
+        );
+        use_materialized_delta :=
+            COALESCE(
+                delta_metadata->'overlay_signature' = overlay_signature,
+                false
+            );
+    END IF;
+    shared_preload_resident := ii42_index_shared_preload_resident(index_name);
+    IF allow_local_semantic_delta_fallback IS NULL THEN
+        use_local_delta_fallback :=
+            NOT shared_preload_resident;
+    ELSE
+        use_local_delta_fallback := allow_local_semantic_delta_fallback;
+    END IF;
+
+    IF use_materialized_delta
+        AND NOT use_local_delta_fallback
+        AND ii42_sae_shared_resident_available() THEN
+        materialized_delta_shared_resident :=
+            ii42_sae_generation_shared_resident(
+                generation_table,
+                delta_generation_id,
+                'evidence_atom'
+            );
+    END IF;
+    IF use_materialized_delta
+        AND NOT use_local_delta_fallback
+        AND NOT materialized_delta_shared_resident THEN
+        use_materialized_delta := false;
+    END IF;
+
+    load_delta_docs := overlay_delta_rows > 0
+        AND use_local_delta_fallback
+        AND NOT use_materialized_delta;
+    IF load_delta_docs THEN
+        DROP TABLE IF EXISTS pg_temp.ii42_mutable_delta_docs;
+        CREATE TEMP TABLE ii42_mutable_delta_docs (
+            doc_key text PRIMARY KEY,
+            heap_tid tid,
+            delta_doc_ord int4 NOT NULL,
+            atom_ids int4[] NOT NULL,
+            atom_weights real[] NOT NULL,
+            atom_sources int2[] NOT NULL
+        ) ON COMMIT DROP;
+
+        EXECUTE format(
+            'INSERT INTO pg_temp.ii42_mutable_delta_docs ('
+            || 'doc_key, heap_tid, delta_doc_ord, atom_ids, atom_weights, '
+            || 'atom_sources'
+            || ') '
+            || 'SELECT doc_key, heap_tid, '
+            || '(row_number() OVER (ORDER BY doc_key) - 1)::int4, '
+            || 'atom_ids, atom_weights, '
+            || 'COALESCE('
+            || 'atom_sources, '
+            || 'array_fill(0::int2, ARRAY[cardinality(atom_ids)])'
+            || ') '
+            || 'FROM %s AS delta '
+            || 'WHERE index_oid = $1 '
+            || 'AND generation_id = $2 '
+            || 'AND operation = ''delta'' '
+            || 'AND atom_ids IS NOT NULL '
+            || 'AND atom_weights IS NOT NULL '
+            || 'AND NOT EXISTS ('
+            || 'SELECT 1 FROM pg_temp.ii42_mutable_tombstones AS tomb '
+            || 'WHERE tomb.doc_key = delta.doc_key)',
+            overlay_table
+        )
+        USING index_name::oid, generation_id;
+        GET DIAGNOSTICS delta_rows = ROW_COUNT;
+    ELSE
+        delta_rows := overlay_delta_rows;
+    END IF;
 
     IF delta_rows > 0 THEN
-        delta_generation := ii42_evidence_atom_build_generation_from_table(
-            'pg_temp.ii42_mutable_delta_docs'::regclass,
-            'doc_key'::name,
-            'atom_ids'::name,
-            'atom_weights'::name,
-            query_limit,
-            'atom_sources'::name
-        );
+        DROP TABLE IF EXISTS pg_temp.ii42_mutable_delta_hits;
+        CREATE TEMP TABLE ii42_mutable_delta_hits (
+            hit_ctid tid,
+            doc_ord int4,
+            doc_key text,
+            score float8,
+            selected_terms int4,
+            candidate_docs int4,
+            scored_docs int4,
+            candidate_postings int8,
+            rerank_doc_terms int8,
+            memory_bytes int8
+        ) ON COMMIT DROP;
+
+        IF use_materialized_delta THEN
+            /*
+             * Shared/materialized delta queries should not copy full atom
+             * arrays into backend temp storage. The shared generation already
+             * owns scoring; the backend only maps returned doc ordinals back
+             * to heap identity for the final merge.
+             */
+            EXECUTE format(
+                'WITH delta_map AS MATERIALIZED ('
+                || 'SELECT doc_key, heap_tid, '
+                || '(row_number() OVER (ORDER BY doc_key) - 1)::int4 '
+                || 'AS delta_doc_ord '
+                || 'FROM %s AS delta '
+                || 'WHERE index_oid = $1 '
+                || 'AND generation_id = $2 '
+                || 'AND operation = ''delta'' '
+                || 'AND atom_ids IS NOT NULL '
+                || 'AND atom_weights IS NOT NULL '
+                || 'AND NOT EXISTS ('
+                || 'SELECT 1 FROM pg_temp.ii42_mutable_tombstones AS tomb '
+                || 'WHERE tomb.doc_key = delta.doc_key)'
+                || ') '
+                || 'INSERT INTO pg_temp.ii42_mutable_delta_hits ('
+                || 'hit_ctid, doc_ord, doc_key, score, selected_terms, '
+                || 'candidate_docs, scored_docs, candidate_postings, '
+                || 'rerank_doc_terms, memory_bytes'
+                || ') '
+                || 'SELECT m.heap_tid AS ctid, d.doc_ord, m.doc_key, '
+                || 'd.score, d.selected_terms, d.candidate_docs, '
+                || 'd.scored_docs, d.candidate_postings, '
+                || 'd.rerank_doc_terms, d.memory_bytes '
+                || 'FROM ii42_evidence_atom_query_by_id('
+                || '$3, $4, $5, $6, $7, NULL'
+                || ') AS d '
+                || 'JOIN delta_map AS m ON m.delta_doc_ord = d.doc_ord',
+                overlay_table
+            )
+            USING
+                index_name::oid,
+                generation_id,
+                generation_table,
+                delta_generation_id,
+                input_query_atoms,
+                input_query_weights,
+                query_limit;
+        ELSIF use_local_delta_fallback THEN
+            /*
+             * Keep the foreground query correct with a local fallback, but
+             * make it a shared-holder touch too: background maintenance can
+             * publish the reusable semantic delta generation for the next
+             * backend instead of letting every pooled backend rebuild this
+             * temporary payload independently.
+             */
+            PERFORM ii42_index_touch_maintenance();
+
+            delta_generation := ii42_evidence_atom_build_compact_generation_from_table(
+                'pg_temp.ii42_mutable_delta_docs'::regclass,
+                'doc_key'::name,
+                'atom_ids'::name,
+                'atom_weights'::name,
+                query_limit,
+                'atom_sources'::name
+            );
+
+            INSERT INTO pg_temp.ii42_mutable_delta_hits (
+                hit_ctid,
+                doc_ord,
+                doc_key,
+                score,
+                selected_terms,
+                candidate_docs,
+                scored_docs,
+                candidate_postings,
+                rerank_doc_terms,
+                memory_bytes
+            )
+            SELECT
+                m.heap_tid AS ctid,
+                d.doc_ord,
+                m.doc_key,
+                d.score,
+                d.selected_terms,
+                d.candidate_docs,
+                d.scored_docs,
+                d.candidate_postings,
+                d.rerank_doc_terms,
+                d.memory_bytes
+            FROM ii42_evidence_atom_query(
+                delta_generation,
+                input_query_atoms,
+                input_query_weights,
+                query_limit
+            ) AS d
+            JOIN pg_temp.ii42_mutable_delta_docs AS m
+                ON m.delta_doc_ord = d.doc_ord;
+        ELSE
+            /*
+             * Shared-holder production mode: avoid foreground backend-local
+             * semantic delta rebuilds. The current statement remains a valid
+             * eventual read over base+tombstone state, and the worker is woken
+             * to publish a reusable semantic delta for later pooled backends.
+             */
+            PERFORM ii42_index_touch_maintenance();
+        END IF;
 
         RETURN QUERY
         WITH base_rows AS MATERIALIZED (
@@ -7891,24 +10054,17 @@ BEGIN
         ),
         delta_rows AS MATERIALIZED (
             SELECT
-                m.heap_tid AS ctid,
-                d.doc_ord,
-                m.doc_key,
-                d.score,
-                d.selected_terms,
-                d.candidate_docs,
-                d.scored_docs,
-                d.candidate_postings,
-                d.rerank_doc_terms,
-                d.memory_bytes
-            FROM ii42_evidence_atom_query(
-                delta_generation,
-                input_query_atoms,
-                input_query_weights,
-                query_limit
-            ) AS d
-            JOIN pg_temp.ii42_mutable_delta_docs AS m
-                ON m.delta_doc_ord = d.doc_ord
+                hits.hit_ctid AS ctid,
+                hits.doc_ord,
+                hits.doc_key,
+                hits.score,
+                hits.selected_terms,
+                hits.candidate_docs,
+                hits.scored_docs,
+                hits.candidate_postings,
+                hits.rerank_doc_terms,
+                hits.memory_bytes
+            FROM pg_temp.ii42_mutable_delta_hits AS hits
         ),
         unioned AS (
             SELECT
@@ -8074,12 +10230,16 @@ COMMENT ON FUNCTION ii42_model_mutable_query_atoms(
     int4[],
     real[],
     int4,
-    tid[]
+    tid[],
+    boolean
 ) IS
 $ii42_comment$
 A200b experimental base+delta+tombstone atom query. It reads the immutable
 model-backed base generation and a SQL overlay through one ranking surface.
-This validates mutable semantics before native index-AM semantic debt lands.
+When `allow_local_semantic_delta_fallback` is NULL, shared-preload resident
+indexes automatically avoid foreground backend-local semantic delta rebuilds
+and prefer base-only eventual reads plus worker wakeup until the reusable delta
+generation is published. Passing true keeps standalone/debug fallback behavior.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_query_atoms(
@@ -8087,7 +10247,8 @@ CREATE FUNCTION ii42_model_mutable_query_atoms(
     query_atoms int4[],
     query_weights real[],
     k int4 DEFAULT 100,
-    doc_tids tid[] DEFAULT NULL
+    doc_tids tid[] DEFAULT NULL,
+    allow_local_semantic_delta_fallback boolean DEFAULT NULL
 )
 RETURNS TABLE(
     rank int4,
@@ -8130,7 +10291,8 @@ BEGIN
         query_atoms,
         query_weights,
         k,
-        doc_tids
+        doc_tids,
+        allow_local_semantic_delta_fallback
     );
 END;
 $$;
@@ -8140,11 +10302,15 @@ COMMENT ON FUNCTION ii42_model_mutable_query_atoms(
     int4[],
     real[],
     int4,
-    tid[]
+    tid[],
+    boolean
 ) IS
 $ii42_comment$
 A200c configured mutable atom query. It resolves `semantic_overlay_table` from
 the ii42 index reloptions and then runs the A200b base+delta+tombstone query.
+By default this uses automatic shared-holder policy: shared-preload resident
+indexes avoid foreground local semantic rebuilds, while standalone indexes keep
+the local fallback.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_encode_text(
@@ -8250,7 +10416,8 @@ CREATE FUNCTION ii42_model_mutable_query_text(
     overlay_table regclass,
     query_text text,
     k int4 DEFAULT 100,
-    doc_tids tid[] DEFAULT NULL
+    doc_tids tid[] DEFAULT NULL,
+    allow_local_semantic_delta_fallback boolean DEFAULT NULL
 )
 RETURNS TABLE(
     rank int4,
@@ -8305,7 +10472,8 @@ BEGIN
         query_atoms,
         query_weights,
         k,
-        doc_tids
+        doc_tids,
+        allow_local_semantic_delta_fallback
     );
 END;
 $$;
@@ -8315,19 +10483,23 @@ COMMENT ON FUNCTION ii42_model_mutable_query_text(
     regclass,
     text,
     int4,
-    tid[]
+    tid[],
+    boolean
 ) IS
 $ii42_comment$
 A200b experimental string-to-atoms mutable query. It uses the configured model
 runtime and then queries immutable base generation plus SQL delta/tombstone
-overlay through the same A200b ranking surface.
+overlay through the same A200b ranking surface. The default NULL policy
+automatically disables local semantic fallback for shared-preload resident
+indexes and keeps it for standalone indexes.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_query_text(
     index_name regclass,
     query_text text,
     k int4 DEFAULT 100,
-    doc_tids tid[] DEFAULT NULL
+    doc_tids tid[] DEFAULT NULL,
+    allow_local_semantic_delta_fallback boolean DEFAULT NULL
 )
 RETURNS TABLE(
     rank int4,
@@ -8369,7 +10541,8 @@ BEGIN
         overlay_table,
         query_text,
         k,
-        doc_tids
+        doc_tids,
+        allow_local_semantic_delta_fallback
     );
 END;
 $$;
@@ -8378,12 +10551,15 @@ COMMENT ON FUNCTION ii42_model_mutable_query_text(
     regclass,
     text,
     int4,
-    tid[]
+    tid[],
+    boolean
 ) IS
 $ii42_comment$
 A200c configured mutable text query. It resolves `semantic_overlay_table` from
 the ii42 index reloptions and then runs the A200b base+delta+tombstone text
-query.
+query. The default NULL policy automatically prefers base-only eventual reads
+plus worker wakeup for shared-preload resident indexes until the reusable
+semantic delta generation is available.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_query_text(

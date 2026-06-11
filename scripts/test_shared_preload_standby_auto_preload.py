@@ -250,6 +250,40 @@ def primary_epoch(args: argparse.Namespace, pgdata: Path, port: int) -> int:
     return int(state_value(cache_state(args, pgdata, port), 'cache_epoch'))
 
 
+def verify_standby_maintenance_noops(
+    args: argparse.Namespace,
+    standby_pgdata: Path,
+    standby_port: int,
+) -> str:
+    result = psql(
+        args,
+        standby_pgdata,
+        standby_port,
+        '''
+        SELECT pg_is_in_recovery();
+        SELECT public.ii42_index_try_maintain('docs_bm25_idx');
+        SELECT public.ii42_index_maintain('docs_bm25_idx');
+        SELECT public.ii42_index_refresh('docs_bm25_idx');
+        SELECT count(*) FROM public.ii42_index_maintain_due(10);
+        ''',
+    ).splitlines()
+
+    if result[0] != 't':
+        raise AssertionError(f'standby is not in recovery: {result}')
+    for line in result[1:4]:
+        if 'reason=recovery' not in line:
+            raise AssertionError(
+                'standby maintenance did not no-op with recovery reason: '
+                f'{result}'
+            )
+    if result[4] != '0':
+        raise AssertionError(
+            'standby maintain_due returned maintenance rows: '
+            f'{result}'
+        )
+    return '|'.join(result[1:])
+
+
 def rebuild_on_primary(args: argparse.Namespace, pgdata: Path, port: int) -> int:
     psql(
         args,
@@ -292,6 +326,11 @@ def main() -> None:
             standby_port,
             initial_epoch,
         )
+        standby_noop_state = verify_standby_maintenance_noops(
+            args,
+            standby_pgdata,
+            standby_port,
+        )
         updated_epoch = rebuild_on_primary(args, primary_pgdata, primary_port)
         updated_state = wait_for_standby_resident(
             args,
@@ -300,6 +339,7 @@ def main() -> None:
             updated_epoch,
         )
         print('initial_standby_state=' + initial_state)
+        print('standby_maintenance_noops=' + standby_noop_state)
         print('updated_standby_state=' + updated_state)
         print('shared preload standby auto_preload smoke passed')
     finally:
