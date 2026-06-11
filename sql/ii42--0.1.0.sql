@@ -8921,6 +8921,7 @@ DECLARE
     semantic_delta_error text;
     generation_cache_error text;
     is_model_configured boolean := false;
+    is_generation_configured boolean := false;
     semantic_bridge_configured boolean := false;
     consistency_policy text;
     generation_exists boolean := false;
@@ -8944,6 +8945,10 @@ BEGIN
             (options->>'is_model_configured')::boolean,
             false
         );
+        is_generation_configured := COALESCE(
+            (options->>'is_generation_configured')::boolean,
+            false
+        );
         semantic_bridge_configured :=
             NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL
             OR NULLIF(options->>'semantic_debt_table', '') IS NOT NULL;
@@ -8951,26 +8956,58 @@ BEGIN
         options_error := SQLERRM;
     END;
 
-    BEGIN
-        deployment_status := ii42_model_deployment_status(index_name);
-        index_status := deployment_status->'index_status';
-        runtime_status := deployment_status->'runtime_status';
-        scoring_status := deployment_status->'scoring_status';
-        generation_exists := COALESCE(
-            (index_status->>'generation_exists')::boolean,
-            false
+    IF is_model_configured OR is_generation_configured THEN
+        BEGIN
+            deployment_status := ii42_model_deployment_status(index_name);
+            index_status := deployment_status->'index_status';
+            runtime_status := deployment_status->'runtime_status';
+            scoring_status := deployment_status->'scoring_status';
+            generation_exists := COALESCE(
+                (index_status->>'generation_exists')::boolean,
+                false
+            );
+            generation_ready := COALESCE(
+                (deployment_status->>'generation_ready')::boolean,
+                false
+            );
+            text_query_ready := COALESCE(
+                (deployment_status->>'text_query_ready')::boolean,
+                false
+            );
+        EXCEPTION WHEN others THEN
+            deployment_error := SQLERRM;
+        END;
+    ELSE
+        index_status := jsonb_build_object(
+            'api_version', 'A150',
+            'index_name', index_name::text,
+            'generation_exists', false,
+            'generation_table', NULL,
+            'generation_id', NULL,
+            'reason', 'model_generation_unconfigured'
         );
-        generation_ready := COALESCE(
-            (deployment_status->>'generation_ready')::boolean,
-            false
+        runtime_status := jsonb_build_object(
+            'api_version', 'A170',
+            'runtime_ready', false,
+            'reason', 'model_runtime_unconfigured'
         );
-        text_query_ready := COALESCE(
-            (deployment_status->>'text_query_ready')::boolean,
-            false
+        scoring_status := jsonb_build_object(
+            'api_version', 'A180b',
+            'scoring_ready', false,
+            'reason', 'scoring_profile_unconfigured'
         );
-    EXCEPTION WHEN others THEN
-        deployment_error := SQLERRM;
-    END;
+        deployment_status := jsonb_build_object(
+            'api_version', 'A170',
+            'operation', 'model_deployment_status',
+            'index_name', index_name::text,
+            'generation_ready', false,
+            'text_query_ready', false,
+            'reason', 'model_generation_unconfigured',
+            'index_status', index_status,
+            'runtime_status', runtime_status,
+            'scoring_status', scoring_status
+        );
+    END IF;
 
     IF semantic_bridge_configured THEN
         BEGIN
@@ -9026,6 +9063,7 @@ BEGIN
         'api_version', 'A200f',
         'index_name', index_name::text,
         'is_model_configured', is_model_configured,
+        'is_generation_configured', is_generation_configured,
         'semantic_bridge_configured', semantic_bridge_configured,
         'implementation_stage', 'semantic_native_bridge_compaction_api',
         'contract', ii42_model_mutable_maintenance_contract(),

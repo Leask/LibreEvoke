@@ -3230,6 +3230,10 @@ def run_smoke(
             END IF;
             IF (maintenance_status->>'semantic_bridge_configured')::boolean
                     IS DISTINCT FROM false
+                OR (maintenance_status->>'is_model_configured')::boolean
+                    IS DISTINCT FROM false
+                OR (maintenance_status->>'is_generation_configured')::boolean
+                    IS DISTINCT FROM false
                 OR (
                     maintenance_status
                     #>>'{maintenance,semantic_maintenance_plan,reason}'

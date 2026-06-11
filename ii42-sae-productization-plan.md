@@ -1100,6 +1100,12 @@ Current completed slice:
    scheduler probes aligned with the cheap query/worker path: BM25-only hot
    indexes expose shared-holder lexical readiness without paying model-backed
    overlay/debt status cost.
+53. A210 also keeps pure lexical status off the model deployment path. When an
+   index has neither model nor generation reloptions, mutable maintenance
+   status returns lightweight unconfigured deployment/runtime/scoring objects
+   instead of calling model deployment status. Model-backed indexes still use
+   the full A150/A170/A180 readiness checks, but BM25-only shared-holder
+   dashboards stay cheap and do not parse model checkout state they cannot use.
 
 Next engineering work:
 

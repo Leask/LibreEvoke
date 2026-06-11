@@ -1240,7 +1240,10 @@ The current shared delta implementation is intentionally narrow:
   lexical indexes while still exposing lexical shared-holder readiness, pending
   worker launches, covered-delta state, and fold pressure. This avoids making
   dashboards or external schedulers more expensive than the C worker and SQL
-  due-helper paths they observe;
+  due-helper paths they observe. The same status path now skips full model
+  deployment/readiness checks when neither model nor generation reloptions are
+  configured, so BM25-only indexes do not parse runtime/scoring/model checkout
+  state merely to report shared-holder lexical debt;
 
 The native shared-resident semantic payload work does not reuse the current BM25
 shared-preload entry identity by overloading meta fields. That arena is keyed by
