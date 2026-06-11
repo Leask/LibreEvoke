@@ -3228,6 +3228,16 @@ def run_smoke(
                     'maintenance status did not expose lexical shared readiness: %',
                     maintenance_status;
             END IF;
+            IF (maintenance_status->>'semantic_bridge_configured')::boolean
+                    IS DISTINCT FROM false
+                OR (
+                    maintenance_status
+                    #>>'{maintenance,semantic_maintenance_plan,reason}'
+                ) <> 'semantic_bridge_unconfigured' THEN
+                RAISE EXCEPTION
+                    'lexical status should skip semantic maintenance plan: %',
+                    maintenance_status;
+            END IF;
             before_wakeups := (
                 state#>>'{maintenance,foreground_delta_offload_wakeups}'
             )::int8;

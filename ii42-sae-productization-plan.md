@@ -1093,6 +1093,13 @@ Current completed slice:
    JSON/status planning cost. The smoke covers a pure field-aware lexical index
    maintained through `ii42_index_maintain_due(10)`, which would previously
    risk falling into semantic debt maintenance after the lexical step.
+52. A210 applies the same semantic-bridge gate to operator status.
+   `ii42_model_mutable_maintenance_status(...)` now reports a lightweight
+   `semantic_bridge_unconfigured` maintenance plan for pure lexical indexes
+   instead of calling the full semantic plan. This keeps dashboards and
+   scheduler probes aligned with the cheap query/worker path: BM25-only hot
+   indexes expose shared-holder lexical readiness without paying model-backed
+   overlay/debt status cost.
 
 Next engineering work:
 

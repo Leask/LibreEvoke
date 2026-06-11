@@ -1235,6 +1235,12 @@ The current shared delta implementation is intentionally narrow:
   because the global due helper is ranking all ii42 indexes. This keeps the
   touch/timer path cheap for the common lexical case while preserving semantic
   priority for model-backed indexes;
+- operator status follows the same split. `ii42_model_mutable_maintenance_status`
+  returns a lightweight `semantic_bridge_unconfigured` semantic plan for pure
+  lexical indexes while still exposing lexical shared-holder readiness, pending
+  worker launches, covered-delta state, and fold pressure. This avoids making
+  dashboards or external schedulers more expensive than the C worker and SQL
+  due-helper paths they observe;
 
 The native shared-resident semantic payload work does not reuse the current BM25
 shared-preload entry identity by overloading meta fields. That arena is keyed by

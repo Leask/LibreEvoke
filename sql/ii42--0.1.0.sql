@@ -8921,6 +8921,7 @@ DECLARE
     semantic_delta_error text;
     generation_cache_error text;
     is_model_configured boolean := false;
+    semantic_bridge_configured boolean := false;
     consistency_policy text;
     generation_exists boolean := false;
     generation_ready boolean := false;
@@ -8943,6 +8944,9 @@ BEGIN
             (options->>'is_model_configured')::boolean,
             false
         );
+        semantic_bridge_configured :=
+            NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL
+            OR NULLIF(options->>'semantic_debt_table', '') IS NOT NULL;
     EXCEPTION WHEN others THEN
         options_error := SQLERRM;
     END;
@@ -8968,18 +8972,49 @@ BEGIN
         deployment_error := SQLERRM;
     END;
 
-    BEGIN
-        semantic_maintenance_plan :=
-            ii42_model_semantic_maintenance_plan(index_name);
-        semantic_debt_status := semantic_maintenance_plan->'semantic_debt';
-        overlay_status := semantic_maintenance_plan->'semantic_overlay';
+    IF semantic_bridge_configured THEN
+        BEGIN
+            semantic_maintenance_plan :=
+                ii42_model_semantic_maintenance_plan(index_name);
+            semantic_debt_status := semantic_maintenance_plan->'semantic_debt';
+            overlay_status := semantic_maintenance_plan->'semantic_overlay';
+            semantic_delta_status :=
+                semantic_maintenance_plan->'semantic_delta_generation';
+        EXCEPTION WHEN others THEN
+            semantic_debt_error := SQLERRM;
+            overlay_error := SQLERRM;
+            semantic_delta_error := SQLERRM;
+        END;
+    ELSE
+        semantic_maintenance_plan := jsonb_build_object(
+            'api_version', 'A200e',
+            'operation', 'semantic_maintenance_plan',
+            'index_name', index_name::text,
+            'maintenance_due', false,
+            'urgent_due', false,
+            'compaction_due', false,
+            'reason', 'semantic_bridge_unconfigured',
+            'worker_consumes_semantic_debt', true,
+            'maintenance_priority', jsonb_build_object(
+                'shared_resident_repair', false,
+                'urgent', false,
+                'stale_lexical_debt',
+                    COALESCE((details_json->>'stale')::boolean, false),
+                'hot_shared_preload_candidate', false,
+                'matches_c_worker_comparator', true,
+                'matches_sql_due_helper', true
+            ),
+            'semantic_delta_generation', jsonb_build_object(
+                'api_version', 'A210',
+                'semantic_delta_generation_available', false,
+                'materialized_generation_exists', false,
+                'materialized_generation_current', false,
+                'reason', 'semantic_bridge_unconfigured'
+            )
+        );
         semantic_delta_status :=
             semantic_maintenance_plan->'semantic_delta_generation';
-    EXCEPTION WHEN others THEN
-        semantic_debt_error := SQLERRM;
-        overlay_error := SQLERRM;
-        semantic_delta_error := SQLERRM;
-    END;
+    END IF;
 
     BEGIN
         generation_cache_status := ii42_generation_cache_state_json(index_name);
@@ -8991,6 +9026,7 @@ BEGIN
         'api_version', 'A200f',
         'index_name', index_name::text,
         'is_model_configured', is_model_configured,
+        'semantic_bridge_configured', semantic_bridge_configured,
         'implementation_stage', 'semantic_native_bridge_compaction_api',
         'contract', ii42_model_mutable_maintenance_contract(),
         'consistency', jsonb_build_object(
