@@ -673,7 +673,9 @@ Current implementation:
   shared holder without parsing it. `ii42_model_mutable_semantic_delta_status`
   exposes `shared_resident_holder_available`, `shared_resident_current`, and
   `shared_resident_publish_due`, keeping materialized-generation state
-  separate from shared-holder residency. If a compact semantic delta remains
+  separate from shared-holder residency. Generation-table status/list helpers
+  read the upserted `generation_bytes` metadata instead of detoasting the
+  durable generation bytea just to report size. If a compact semantic delta remains
   current in the durable generation table but is absent from shared memory after
   restart or eviction, preload/auto-preload and maintenance can call
   `ii42_model_mutable_semantic_delta_publish_shared(...)` to republish that row

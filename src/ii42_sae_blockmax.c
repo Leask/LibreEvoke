@@ -6024,7 +6024,11 @@ ii42_sae_generation_upsert(PG_FUNCTION_ARGS)
     relation_name = sae_relation_name(generation_relation);
     query = psprintf(
         "INSERT INTO %s(generation_id, generation, metadata) "
-        "VALUES ($1, $2, COALESCE($3, '{}'::jsonb)) "
+        "VALUES ("
+        "$1, $2, "
+        "COALESCE($3, '{}'::jsonb) "
+        "|| jsonb_build_object('generation_bytes', octet_length($2))"
+        ") "
         "ON CONFLICT (generation_id) DO UPDATE SET "
         "generation = EXCLUDED.generation, "
         "metadata = EXCLUDED.metadata, "
@@ -6297,7 +6301,12 @@ ii42_sae_generation_list(PG_FUNCTION_ARGS)
     generation_relation = PG_GETARG_OID(0);
     relation_name = sae_relation_name(generation_relation);
     query = psprintf(
-        "SELECT generation_id, octet_length(generation)::int8, "
+        "SELECT generation_id, "
+        "CASE "
+        "WHEN metadata->>'generation_bytes' ~ '^[0-9]+$' "
+        "THEN (metadata->>'generation_bytes')::int8 "
+        "ELSE 0::int8 "
+        "END, "
         "metadata, created_at FROM %s ORDER BY generation_id",
         relation_name);
 

@@ -1093,7 +1093,9 @@ Phase 1/2 implementation:
   semantic delta must be compared for exact currentness. Unpublished deltas and
   empty overlays expose a lightweight incomplete signature with a
   `signature_skipped_reason`, so scheduler/status polling does not become a
-  hidden backend-local atom-array scan;
+  hidden backend-local atom-array scan. Generation byte size is recorded in
+  metadata at upsert time and status reads that metadata value instead of
+  detoasting the durable bytea payload;
 - aggregate mutable maintenance and compaction status now reuse
   `ii42_model_semantic_maintenance_plan(...)` sub-status instead of separately
   rescanning debt, overlay, and semantic delta state. Status polling remains a

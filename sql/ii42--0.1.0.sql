@@ -5402,11 +5402,16 @@ BEGIN
             generation_table := (options->>'generation_table')::regclass;
             target_generation_id := options->>'generation_id';
             EXECUTE format(
-                'SELECT octet_length(generation)::int8, metadata '
-                'FROM %s WHERE generation_id = $1',
+                'SELECT metadata, '
+                || 'CASE '
+                || 'WHEN metadata->>''generation_bytes'' ~ ''^[0-9]+$'' '
+                || 'THEN (metadata->>''generation_bytes'')::int8 '
+                || 'ELSE 0::int8 '
+                || 'END '
+                || 'FROM %s WHERE generation_id = $1',
                 generation_table
             )
-            INTO generation_bytes, generation_metadata
+            INTO generation_metadata, generation_bytes
             USING target_generation_id;
             GET DIAGNOSTICS generation_rows = ROW_COUNT;
 
@@ -7417,7 +7422,12 @@ BEGIN
     overlay_tombstone_rows := COALESCE(overlay_tombstone_rows, 0);
 
     EXECUTE format(
-        'SELECT metadata, octet_length(generation)::int8 '
+        'SELECT metadata, '
+        || 'CASE '
+        || 'WHEN metadata->>''generation_bytes'' ~ ''^[0-9]+$'' '
+        || 'THEN (metadata->>''generation_bytes'')::int8 '
+        || 'ELSE 0::int8 '
+        || 'END '
         || 'FROM %s WHERE generation_id = $1',
         generation_table
     )
