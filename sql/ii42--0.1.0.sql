@@ -4128,6 +4128,45 @@ COMMENT ON FUNCTION ii42_evidence_atom_build_compact_generation(
 ) IS
 'Build an EATMH002 compact evidence-atom generation payload without doc or atom metadata. This is the preferred hot query payload shape for shared-resident BM25+SAE generations.';
 
+CREATE FUNCTION ii42_evidence_atom_build_compact_generation_from_docs(
+    impact_head_size int4,
+    doc_keys text[],
+    heap_tids text[],
+    base_doc_ords int4[],
+    source_row_ordinals int4[],
+    source_operations text[],
+    doc_starts int4[],
+    doc_atom_ids int4[],
+    doc_impacts real[]
+)
+RETURNS TABLE(
+    generation bytea,
+    payload_rows int4,
+    native_doc_map jsonb,
+    native_doc_map_records int4,
+    duplicate_doc_keys int4
+)
+AS 'MODULE_PATHNAME', 'ii42_evidence_atom_build_compact_generation_from_docs'
+LANGUAGE C STABLE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_evidence_atom_build_compact_generation_from_docs(
+    int4,
+    text[],
+    text[],
+    int4[],
+    int4[],
+    text[],
+    int4[],
+    int4[],
+    real[]
+) IS
+$ii42_comment$
+Build an EATMH002 compact evidence-atom generation and native doc map in C from
+encoded native-ingestion rows. This is the direct A210 empty-tail payload
+builder bridge: SQL still invokes the encoder, but C owns doc-key deduplication,
+stable ordering, impact-head construction, and compact payload serialization.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_evidence_atom_fold_generation(
     impact_head_size int4,
     base_generation bytea,
@@ -10349,15 +10388,6 @@ DECLARE
     record_atom_ids int4[];
     record_atom_weights real[];
     encoded_records jsonb := '[]'::jsonb;
-    doc_count int4 := 0;
-    atom_count int4 := 0;
-    doc_starts int4[];
-    doc_atom_ids int4[];
-    doc_impacts real[];
-    head_starts int4[];
-    head_doc_ords int4[];
-    head_impacts real[];
-    max_atom_id int4 := -1;
     row_error text;
 BEGIN
     IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
@@ -10453,7 +10483,7 @@ BEGIN
     encoded_docs_raw AS (
         SELECT
             value->>'doc_key' AS doc_key,
-            NULLIF(value->>'heap_tid', '')::tid AS heap_tid,
+            NULLIF(value->>'heap_tid', '') AS heap_tid,
             NULLIF(value->>'base_doc_ord', '')::int4 AS base_doc_ord,
             value->>'operation' AS source_operation,
             NULLIF(value->>'row_ordinal', '')::int4 AS source_row_ordinal,
@@ -10478,8 +10508,11 @@ BEGIN
             AND cardinality(atom_ids) > 0
             AND cardinality(atom_ids) = cardinality(atom_weights)
     ),
-    dedup_docs AS (
-        SELECT DISTINCT ON (doc_key)
+    ordered_input AS (
+        SELECT
+            (row_number() OVER (
+                ORDER BY source_row_ordinal, doc_key
+            ) - 1)::int4 AS input_ord,
             doc_key,
             heap_tid,
             base_doc_ord,
@@ -10488,154 +10521,104 @@ BEGIN
             atom_ids,
             atom_weights
         FROM encoded_docs
-        ORDER BY doc_key, source_row_ordinal DESC
-    ),
-    ordered_docs AS (
-        SELECT
-            (row_number() OVER (ORDER BY doc_key) - 1)::int4 AS doc_ord,
-            doc_key,
-            heap_tid,
-            base_doc_ord,
-            source_operation,
-            source_row_ordinal,
-            atom_ids,
-            atom_weights
-        FROM dedup_docs
     ),
     doc_bounds AS (
         SELECT
-            doc_ord,
-            sum(cardinality(atom_ids)) OVER (ORDER BY doc_ord)::int4
+            input_ord,
+            sum(cardinality(atom_ids)) OVER (ORDER BY input_ord)::int4
                 AS end_pos
-        FROM ordered_docs
+        FROM ordered_input
     ),
     postings AS (
         SELECT
-            docs.doc_ord::int4,
+            docs.input_ord,
             p.ord::int4,
             p.atom_id::int4,
             impacts.impact::real
-        FROM ordered_docs AS docs
+        FROM ordered_input AS docs
         JOIN LATERAL unnest(docs.atom_ids) WITH ORDINALITY
             AS p(atom_id, ord) ON true
         JOIN LATERAL unnest(docs.atom_weights) WITH ORDINALITY
             AS impacts(impact, ord) ON impacts.ord = p.ord
     ),
-    max_atom AS (
-        SELECT COALESCE(max(atom_id), -1)::int4 AS atom_id
-        FROM postings
-    ),
-    heads AS (
-        SELECT atom_id, doc_ord, impact
-        FROM (
-            SELECT
-                atom_id,
-                doc_ord,
-                impact,
-                row_number() OVER (
-                    PARTITION BY atom_id
-                    ORDER BY impact DESC, doc_ord
-                ) AS rank
-            FROM postings
-        ) AS ranked
-        WHERE rank <= impact_head_size
-    ),
-    head_counts AS (
-        SELECT
-            atom.atom_id,
-            COALESCE(count(heads.doc_ord), 0)::int4 AS count
-        FROM max_atom
-        CROSS JOIN generate_series(0, max_atom.atom_id) AS atom(atom_id)
-        LEFT JOIN heads ON heads.atom_id = atom.atom_id
-        GROUP BY atom.atom_id
-    ),
-    head_bounds AS (
-        SELECT
-            atom_id,
-            sum(count) OVER (ORDER BY atom_id)::int4 AS end_pos
-        FROM head_counts
-    ),
-    doc_map AS (
+    builder_input AS (
         SELECT
             COALESCE(
-                jsonb_agg(
-                    jsonb_build_object(
-                        'doc_ord', doc_ord,
-                        'doc_key', doc_key,
-                        'heap_tid', heap_tid,
-                        'base_doc_ord', base_doc_ord,
-                        'source_row_ordinal', source_row_ordinal,
-                        'source_operation', source_operation
-                    )
-                    ORDER BY doc_ord
+                array_agg(doc_key ORDER BY input_ord),
+                ARRAY[]::text[]
+            ) AS doc_keys,
+            COALESCE(
+                array_agg(heap_tid ORDER BY input_ord),
+                ARRAY[]::text[]
+            ) AS heap_tids,
+            COALESCE(
+                array_agg(base_doc_ord ORDER BY input_ord),
+                ARRAY[]::int4[]
+            ) AS base_doc_ords,
+            COALESCE(
+                array_agg(source_row_ordinal ORDER BY input_ord),
+                ARRAY[]::int4[]
+            ) AS source_row_ordinals,
+            COALESCE(
+                array_agg(source_operation ORDER BY input_ord),
+                ARRAY[]::text[]
+            ) AS source_operations,
+            COALESCE(
+                ARRAY[0]::int4[] || array_agg(
+                    end_pos ORDER BY input_ord
                 ),
-                '[]'::jsonb
-            ) AS records,
-            count(*)::int4 AS record_count
-        FROM ordered_docs
+                ARRAY[0]::int4[]
+            ) AS doc_starts,
+            COALESCE(
+                (
+                    SELECT array_agg(atom_id ORDER BY input_ord, ord)
+                    FROM postings
+                ),
+                ARRAY[]::int4[]
+            ) AS doc_atom_ids,
+            COALESCE(
+                (
+                    SELECT array_agg(impact ORDER BY input_ord, ord)
+                    FROM postings
+                ),
+                ARRAY[]::real[]
+            ) AS doc_impacts
+        FROM ordered_input
+        LEFT JOIN doc_bounds USING (input_ord)
     )
     SELECT
-        (SELECT count(*)::int4 FROM ordered_docs),
-        doc_map.records,
-        doc_map.record_count,
-        (SELECT count(*)::int4 FROM ordered_docs),
-        (
-            SELECT ARRAY[0]::int4[] || array_agg(end_pos ORDER BY doc_ord)
-            FROM doc_bounds
-        ),
-        (SELECT array_agg(atom_id ORDER BY doc_ord, ord) FROM postings),
-        (SELECT array_agg(impact ORDER BY doc_ord, ord) FROM postings),
-        (SELECT atom_id FROM max_atom),
-        (
-            SELECT ARRAY[0]::int4[] || array_agg(end_pos ORDER BY atom_id)
-            FROM head_bounds
-        ),
-        (
-            SELECT COALESCE(
-                array_agg(doc_ord ORDER BY atom_id, impact DESC, doc_ord),
-                ARRAY[]::int4[]
-            )
-            FROM heads
-        ),
-        (
-            SELECT COALESCE(
-                array_agg(impact ORDER BY atom_id, impact DESC, doc_ord),
-                ARRAY[]::real[]
-            )
-            FROM heads
-        )
+        builder.generation,
+        CASE
+            WHEN builder.generation IS NULL THEN NULL
+            ELSE ii42_evidence_atom_validate(builder.generation)
+        END,
+        builder.payload_rows,
+        builder.native_doc_map,
+        builder.native_doc_map_records
     INTO
+        generation,
+        generation_validation,
         payload_rows,
         native_doc_map,
-        native_doc_map_records,
-        doc_count,
-        doc_starts,
-        doc_atom_ids,
-        doc_impacts,
-        max_atom_id,
-        head_starts,
-        head_doc_ords,
-        head_impacts
-    FROM doc_map;
+        native_doc_map_records
+    FROM builder_input AS input
+    CROSS JOIN LATERAL ii42_evidence_atom_build_compact_generation_from_docs(
+        impact_head_size,
+        input.doc_keys,
+        input.heap_tids,
+        input.base_doc_ords,
+        input.source_row_ordinals,
+        input.source_operations,
+        input.doc_starts,
+        input.doc_atom_ids,
+        input.doc_impacts
+    ) AS builder;
 
-    IF payload_rows = 0 OR max_atom_id < 0 THEN
+    IF payload_rows = 0 OR generation IS NULL THEN
         RETURN NEXT;
         RETURN;
     END IF;
 
-    atom_count := max_atom_id + 1;
-    generation := ii42_evidence_atom_build_compact_generation(
-        impact_head_size,
-        doc_count,
-        atom_count,
-        doc_starts,
-        doc_atom_ids,
-        doc_impacts,
-        head_starts,
-        head_doc_ords,
-        head_impacts
-    );
-    generation_validation := ii42_evidence_atom_validate(generation);
     RETURN NEXT;
 END;
 $$;
@@ -10648,9 +10631,10 @@ COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_build_payload(
 ) IS
 $ii42_comment$
 Build an A210 EATMH002 payload and native doc map directly from a validated
-native semantic debt batch. This is the temp-table-free CTE plus compact C
-generation builder used by empty-tail planning/apply while C/index-AM posting
-ingestion is still being migrated.
+native semantic debt batch. SQL still owns per-row encoder calls and failure
+reporting, while the encoded-row deduplication, ordering, impact-head build,
+compact serialization, and native doc-map construction are performed by the
+C native-ingestion payload builder.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_payload_plan(
@@ -10977,7 +10961,7 @@ BEGIN
             'native_doc_map_records', native_doc_map_records,
             'uses_sql_temp_tables', false,
             'empty_tail_payload_builder',
-                'sql_cte_c_compact_generation_builder',
+                'c_native_ingestion_compact_generation_builder',
             'heap_scan_required', false,
             'c_index_am_posting_ingestion_attached',
                 COALESCE(
@@ -13844,7 +13828,7 @@ BEGIN
             'tail_store_route', 'c_native_semantic_delta_store',
             'uses_sql_temp_tables', false,
             'empty_tail_payload_builder',
-                'sql_cte_c_compact_generation_builder',
+                'c_native_ingestion_compact_generation_builder',
             'heap_scan_required', false,
             'c_index_am_posting_ingestion_attached', false,
             'next_c_migration_step',

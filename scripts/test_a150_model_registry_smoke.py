@@ -1122,6 +1122,15 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         IF to_regprocedure(
+            'ii42_evidence_atom_build_compact_generation_from_docs'
+            || '(integer,text[],text[],integer[],integer[],text[],'
+            || 'integer[],integer[],real[])'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_evidence_atom_build_compact_generation_from_docs is missing';
+        END IF;
+
+        IF to_regprocedure(
             'ii42_evidence_atom_build_compact_generation_from_table'
             || '(regclass,name,name,name,integer,name)'
         ) IS NULL THEN
@@ -3948,7 +3957,7 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM false
             OR native_payload_plan
                 #>>'{native_execution_profile,empty_tail_payload_builder}'
-                <> 'sql_cte_c_compact_generation_builder' THEN
+                <> 'c_native_ingestion_compact_generation_builder' THEN
             RAISE EXCEPTION
                 'A210 native ingestion payload plan mismatch: %',
                 native_payload_plan;
@@ -5474,7 +5483,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM false
             OR payload_plan
                 #>>'{{native_execution_profile,empty_tail_payload_builder}}'
-                <> 'sql_cte_c_compact_generation_builder' THEN
+                <> 'c_native_ingestion_compact_generation_builder' THEN
             RAISE EXCEPTION
                 'A210 direct native payload readiness mismatch: %',
                 payload_plan;
@@ -5543,7 +5552,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM false
             OR apply_status
                 #>>'{{native_execution_profile,empty_tail_payload_builder}}'
-                <> 'sql_cte_c_compact_generation_builder' THEN
+                <> 'c_native_ingestion_compact_generation_builder' THEN
             RAISE EXCEPTION
                 'A210 direct native empty-tail apply mismatch: %',
                 apply_status;

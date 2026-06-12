@@ -1727,11 +1727,15 @@ same native debt-log snapshot as the SQL control plane without depending on
 volatile timestamps or SQL staging state.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
-the native batch directly, builds an `EATMH002` compact semantic payload,
-validates it, reports payload bytes/checksum, and emits the doc-ordinal map
-needed to translate native delta hits back to `doc_key`/heap identity without a
-SQL overlay. The same temp-table-free builder is used by guarded empty-tail
-native apply, so planning and application share one payload/doc-map contract.
+the native batch directly, hands the encoded doc/atom rows to
+`ii42_evidence_atom_build_compact_generation_from_docs(...)`, validates the
+result, reports payload bytes/checksum, and emits the doc-ordinal map needed to
+translate native delta hits back to `doc_key`/heap identity without a SQL
+overlay. SQL still owns per-row encoder invocation and failure reporting, but
+the empty-tail path now performs doc-key deduplication, stable ordering,
+impact-head construction, compact `EATMH002` serialization, and doc-map
+construction in C. The guarded empty-tail native apply uses the same C builder,
+so planning and application share one payload/doc-map contract.
 The EATMH doc-vector dump helpers, merge payload plan, tombstone-aware merge
 apply, and native-tail fold now close the safe
 append/delete/replace/fold visibility case: SQL can reconstruct existing compact
@@ -1741,8 +1745,10 @@ compact payload in native semantic pages, resolve that batch, fold the converged
 tail into a doc-id-preserving active base generation, clear the retired native
 segments, route worker/manual maintenance through that lifecycle, and query the
 folded active generation from shared resident memory while preserving document
-ids. The next implementation slice is optimization and native C migration, not
-basic tombstone visibility, doc-id correctness, or fold lifecycle correctness.
+ids. Append/merge payload reconstruction is still the SQL CTE bridge plus
+compact C builder; the next implementation slice is direct native semantic
+posting ingestion and append/merge C migration, not basic tombstone visibility,
+doc-id correctness, or fold lifecycle correctness.
 
 ## Non-Goals For A200
 

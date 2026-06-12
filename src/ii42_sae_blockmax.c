@@ -165,6 +165,20 @@ typedef struct SaeFoldHeadCandidate
     float4 impact;
 } SaeFoldHeadCandidate;
 
+typedef struct SaeNativeIngestionDoc
+{
+    char *doc_key;
+    char *heap_tid;
+    int32 base_doc_ord;
+    bool base_doc_ord_is_null;
+    int32 source_row_ordinal;
+    bool source_row_ordinal_is_null;
+    char *source_operation;
+    uint32 input_doc_ord;
+    uint32 start;
+    uint32 end;
+} SaeNativeIngestionDoc;
+
 typedef struct SaeQueryDim
 {
     uint32 global_dim_id;
@@ -1488,6 +1502,56 @@ sae_compare_fold_head_candidate(const void *left_ptr, const void *right_ptr)
         return 1;
     }
     return 0;
+}
+
+static int
+sae_compare_native_ingestion_doc_key_row(
+    const void *left_ptr,
+    const void *right_ptr)
+{
+    const SaeNativeIngestionDoc *left =
+        (const SaeNativeIngestionDoc *) left_ptr;
+    const SaeNativeIngestionDoc *right =
+        (const SaeNativeIngestionDoc *) right_ptr;
+    int key_cmp = strcmp(left->doc_key, right->doc_key);
+
+    if (key_cmp != 0)
+    {
+        return key_cmp;
+    }
+    if (
+        !left->source_row_ordinal_is_null &&
+        !right->source_row_ordinal_is_null &&
+        left->source_row_ordinal != right->source_row_ordinal)
+    {
+        return left->source_row_ordinal > right->source_row_ordinal ? -1 : 1;
+    }
+    if (left->source_row_ordinal_is_null != right->source_row_ordinal_is_null)
+    {
+        return left->source_row_ordinal_is_null ? 1 : -1;
+    }
+    if (left->input_doc_ord < right->input_doc_ord)
+    {
+        return -1;
+    }
+    if (left->input_doc_ord > right->input_doc_ord)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int
+sae_compare_native_ingestion_doc_key(
+    const void *left_ptr,
+    const void *right_ptr)
+{
+    const SaeNativeIngestionDoc *left =
+        (const SaeNativeIngestionDoc *) left_ptr;
+    const SaeNativeIngestionDoc *right =
+        (const SaeNativeIngestionDoc *) right_ptr;
+
+    return strcmp(left->doc_key, right->doc_key);
 }
 
 
@@ -6750,6 +6814,44 @@ sae_stringinfo_to_bytea(StringInfo buf)
     return result;
 }
 
+static void
+sae_append_json_string(StringInfo out, const char *value)
+{
+    const unsigned char *ptr = (const unsigned char *) value;
+
+    appendStringInfoChar(out, '"');
+    while (ptr != NULL && *ptr != '\0')
+    {
+        if (*ptr == '"' || *ptr == '\\')
+        {
+            appendStringInfoChar(out, '\\');
+            appendStringInfoChar(out, (char) *ptr);
+        }
+        else if (*ptr == '\n')
+        {
+            appendStringInfoString(out, "\\n");
+        }
+        else if (*ptr == '\r')
+        {
+            appendStringInfoString(out, "\\r");
+        }
+        else if (*ptr == '\t')
+        {
+            appendStringInfoString(out, "\\t");
+        }
+        else if (*ptr < 0x20)
+        {
+            appendStringInfo(out, "\\u%04x", (unsigned int) *ptr);
+        }
+        else
+        {
+            appendStringInfoChar(out, (char) *ptr);
+        }
+        ptr++;
+    }
+    appendStringInfoChar(out, '"');
+}
+
 PG_FUNCTION_INFO_V1(ii42_evidence_atom_build_generation);
 Datum
 ii42_evidence_atom_build_generation(PG_FUNCTION_ARGS)
@@ -7229,6 +7331,506 @@ ii42_evidence_atom_build_compact_generation(PG_FUNCTION_ARGS)
     result = sae_stringinfo_to_bytea(&buf);
     pfree(buf.data);
     PG_RETURN_BYTEA_P(result);
+}
+
+PG_FUNCTION_INFO_V1(ii42_evidence_atom_build_compact_generation_from_docs);
+Datum
+ii42_evidence_atom_build_compact_generation_from_docs(PG_FUNCTION_ARGS)
+{
+    int32 impact_head_size;
+    ArrayType *doc_keys_array;
+    ArrayType *heap_tids_array;
+    ArrayType *base_doc_ords_array;
+    ArrayType *source_row_ordinals_array;
+    ArrayType *source_operations_array;
+    ArrayType *doc_starts_array;
+    ArrayType *doc_atom_ids_array;
+    ArrayType *doc_impacts_array;
+    Datum *doc_key_datums;
+    Datum *heap_tid_datums;
+    Datum *base_doc_ord_datums;
+    Datum *source_row_ordinal_datums;
+    Datum *source_operation_datums;
+    Datum *doc_start_datums;
+    Datum *doc_atom_id_datums;
+    Datum *doc_impact_datums;
+    bool *doc_key_nulls;
+    bool *heap_tid_nulls;
+    bool *base_doc_ord_nulls;
+    bool *source_row_ordinal_nulls;
+    bool *source_operation_nulls;
+    bool *doc_start_nulls;
+    bool *doc_atom_id_nulls;
+    bool *doc_impact_nulls;
+    int doc_count;
+    int heap_tid_count;
+    int base_doc_ord_count;
+    int source_row_ordinal_count;
+    int source_operation_count;
+    int doc_start_count;
+    int doc_pair_count;
+    int doc_impact_count;
+    uint32 previous_start = 0;
+    uint32 candidate_count = 0;
+    uint32 selected_count = 0;
+    uint32 duplicate_doc_keys = 0;
+    uint32 doc_pair_total = 0;
+    uint32 max_atom_id = 0;
+    uint32 atom_count = 0;
+    uint32 head_candidate_count = 0;
+    uint32 head_pair_count = 0;
+    SaeNativeIngestionDoc *candidates;
+    SaeNativeIngestionDoc *selected_docs;
+    SaeFoldHeadCandidate *head_candidates = NULL;
+    uint32 *head_counts = NULL;
+    uint32 *head_seen = NULL;
+    StringInfoData payload_buf;
+    StringInfoData map_buf;
+    bytea *generation = NULL;
+    Datum map_jsonb;
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+    Datum values[5];
+    bool nulls[5] = {false};
+
+    for (int i = 0; i < 9; i++)
+    {
+        if (PG_ARGISNULL(i))
+        {
+            ereport(ERROR, (errmsg(
+                "compact native ingestion builder arguments are required")));
+        }
+    }
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
+    {
+        ereport(ERROR, (errmsg("set-valued function called in context "
+                               "that cannot accept a set")));
+    }
+    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    impact_head_size = PG_GETARG_INT32(0);
+    if (impact_head_size <= 0)
+    {
+        ereport(ERROR, (errmsg("impact_head_size must be positive")));
+    }
+
+    doc_keys_array = PG_GETARG_ARRAYTYPE_P(1);
+    heap_tids_array = PG_GETARG_ARRAYTYPE_P(2);
+    base_doc_ords_array = PG_GETARG_ARRAYTYPE_P(3);
+    source_row_ordinals_array = PG_GETARG_ARRAYTYPE_P(4);
+    source_operations_array = PG_GETARG_ARRAYTYPE_P(5);
+    doc_starts_array = PG_GETARG_ARRAYTYPE_P(6);
+    doc_atom_ids_array = PG_GETARG_ARRAYTYPE_P(7);
+    doc_impacts_array = PG_GETARG_ARRAYTYPE_P(8);
+
+    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
+    sae_deconstruct_pg_array(
+        doc_keys_array,
+        TEXTOID,
+        &doc_key_datums,
+        &doc_key_nulls,
+        &doc_count);
+    sae_deconstruct_pg_array(
+        heap_tids_array,
+        TEXTOID,
+        &heap_tid_datums,
+        &heap_tid_nulls,
+        &heap_tid_count);
+    sae_deconstruct_pg_array(
+        base_doc_ords_array,
+        INT4OID,
+        &base_doc_ord_datums,
+        &base_doc_ord_nulls,
+        &base_doc_ord_count);
+    sae_deconstruct_pg_array(
+        source_row_ordinals_array,
+        INT4OID,
+        &source_row_ordinal_datums,
+        &source_row_ordinal_nulls,
+        &source_row_ordinal_count);
+    sae_deconstruct_pg_array(
+        source_operations_array,
+        TEXTOID,
+        &source_operation_datums,
+        &source_operation_nulls,
+        &source_operation_count);
+    sae_deconstruct_pg_array(
+        doc_starts_array,
+        INT4OID,
+        &doc_start_datums,
+        &doc_start_nulls,
+        &doc_start_count);
+    sae_deconstruct_pg_array(
+        doc_atom_ids_array,
+        INT4OID,
+        &doc_atom_id_datums,
+        &doc_atom_id_nulls,
+        &doc_pair_count);
+    sae_deconstruct_pg_array(
+        doc_impacts_array,
+        FLOAT4OID,
+        &doc_impact_datums,
+        &doc_impact_nulls,
+        &doc_impact_count);
+
+    if (
+        heap_tid_count != doc_count ||
+        base_doc_ord_count != doc_count ||
+        source_row_ordinal_count != doc_count ||
+        source_operation_count != doc_count)
+    {
+        ereport(ERROR, (errmsg(
+            "native ingestion document metadata array length mismatch")));
+    }
+    if (doc_start_count != doc_count + 1)
+    {
+        ereport(ERROR, (errmsg(
+            "native ingestion doc_starts length must be doc_count + 1")));
+    }
+    if (doc_pair_count != doc_impact_count)
+    {
+        ereport(ERROR, (errmsg(
+            "native ingestion doc_atom_ids and doc_impacts length mismatch")));
+    }
+    for (int i = 0; i < doc_start_count; i++)
+    {
+        previous_start = sae_builder_start(
+            doc_start_datums,
+            doc_start_nulls,
+            i,
+            previous_start,
+            (uint32) doc_pair_count,
+            "native_ingestion_doc_starts");
+    }
+    if (previous_start != (uint32) doc_pair_count)
+    {
+        ereport(ERROR, (errmsg(
+            "native ingestion doc_starts must end at doc pair count")));
+    }
+
+    candidates = palloc0((Size) doc_count * sizeof(*candidates));
+    selected_docs = palloc0((Size) doc_count * sizeof(*selected_docs));
+    for (int i = 0; i < doc_count; i++)
+    {
+        char *doc_key;
+        int32 start;
+        int32 end;
+
+        if (doc_key_nulls != NULL && doc_key_nulls[i])
+        {
+            continue;
+        }
+        doc_key = text_to_cstring(DatumGetTextPP(doc_key_datums[i]));
+        if (doc_key[0] == '\0')
+        {
+            continue;
+        }
+        start = sae_builder_int4(
+            doc_start_datums,
+            doc_start_nulls,
+            i,
+            "native_ingestion_doc_starts");
+        end = sae_builder_int4(
+            doc_start_datums,
+            doc_start_nulls,
+            i + 1,
+            "native_ingestion_doc_starts");
+        if (end <= start)
+        {
+            continue;
+        }
+        candidates[candidate_count].doc_key = doc_key;
+        if (heap_tid_nulls == NULL || !heap_tid_nulls[i])
+        {
+            candidates[candidate_count].heap_tid =
+                text_to_cstring(DatumGetTextPP(heap_tid_datums[i]));
+        }
+        candidates[candidate_count].base_doc_ord_is_null =
+            base_doc_ord_nulls != NULL && base_doc_ord_nulls[i];
+        if (!candidates[candidate_count].base_doc_ord_is_null)
+        {
+            candidates[candidate_count].base_doc_ord =
+                DatumGetInt32(base_doc_ord_datums[i]);
+        }
+        candidates[candidate_count].source_row_ordinal_is_null =
+            source_row_ordinal_nulls != NULL && source_row_ordinal_nulls[i];
+        if (!candidates[candidate_count].source_row_ordinal_is_null)
+        {
+            candidates[candidate_count].source_row_ordinal =
+                DatumGetInt32(source_row_ordinal_datums[i]);
+        }
+        if (source_operation_nulls == NULL || !source_operation_nulls[i])
+        {
+            candidates[candidate_count].source_operation =
+                text_to_cstring(DatumGetTextPP(source_operation_datums[i]));
+        }
+        candidates[candidate_count].input_doc_ord = (uint32) i;
+        candidates[candidate_count].start = (uint32) start;
+        candidates[candidate_count].end = (uint32) end;
+        candidate_count++;
+    }
+    if (candidate_count > 1u)
+    {
+        qsort(
+            candidates,
+            candidate_count,
+            sizeof(*candidates),
+            sae_compare_native_ingestion_doc_key_row);
+    }
+    for (uint32 i = 0; i < candidate_count; i++)
+    {
+        if (
+            i > 0u &&
+            strcmp(candidates[i - 1u].doc_key, candidates[i].doc_key) == 0)
+        {
+            duplicate_doc_keys++;
+            continue;
+        }
+        selected_docs[selected_count++] = candidates[i];
+    }
+    if (selected_count > 1u)
+    {
+        qsort(
+            selected_docs,
+            selected_count,
+            sizeof(*selected_docs),
+            sae_compare_native_ingestion_doc_key);
+    }
+
+    for (uint32 doc_ord = 0; doc_ord < selected_count; doc_ord++)
+    {
+        const SaeNativeIngestionDoc *doc = &selected_docs[doc_ord];
+
+        if (doc->end - doc->start > UINT32_MAX - doc_pair_total)
+        {
+            ereport(ERROR, (errmsg(
+                "native ingestion doc pairs exceed uint32")));
+        }
+        doc_pair_total += doc->end - doc->start;
+        for (uint32 p = doc->start; p < doc->end; p++)
+        {
+            int32 atom_id = sae_builder_int4(
+                doc_atom_id_datums,
+                doc_atom_id_nulls,
+                (int) p,
+                "native_ingestion_doc_atom_ids");
+
+            if (atom_id < 0)
+            {
+                ereport(ERROR, (errmsg(
+                    "native ingestion atom ids must be non-negative")));
+            }
+            if ((uint32) atom_id > max_atom_id)
+            {
+                max_atom_id = (uint32) atom_id;
+            }
+            (void) sae_builder_float4(
+                doc_impact_datums,
+                doc_impact_nulls,
+                (int) p,
+                "native_ingestion_doc_impacts");
+        }
+    }
+
+    initStringInfo(&map_buf);
+    appendStringInfoChar(&map_buf, '[');
+    for (uint32 doc_ord = 0; doc_ord < selected_count; doc_ord++)
+    {
+        const SaeNativeIngestionDoc *doc = &selected_docs[doc_ord];
+
+        if (doc_ord > 0u)
+        {
+            appendStringInfoChar(&map_buf, ',');
+        }
+        appendStringInfo(&map_buf, "{\"doc_ord\":%u,\"doc_key\":", doc_ord);
+        sae_append_json_string(&map_buf, doc->doc_key);
+        appendStringInfoString(&map_buf, ",\"heap_tid\":");
+        if (doc->heap_tid == NULL || doc->heap_tid[0] == '\0')
+        {
+            appendStringInfoString(&map_buf, "null");
+        }
+        else
+        {
+            sae_append_json_string(&map_buf, doc->heap_tid);
+        }
+        appendStringInfoString(&map_buf, ",\"base_doc_ord\":");
+        if (doc->base_doc_ord_is_null)
+        {
+            appendStringInfoString(&map_buf, "null");
+        }
+        else
+        {
+            appendStringInfo(&map_buf, "%d", doc->base_doc_ord);
+        }
+        appendStringInfoString(&map_buf, ",\"source_row_ordinal\":");
+        if (doc->source_row_ordinal_is_null)
+        {
+            appendStringInfoString(&map_buf, "null");
+        }
+        else
+        {
+            appendStringInfo(&map_buf, "%d", doc->source_row_ordinal);
+        }
+        appendStringInfoString(&map_buf, ",\"source_operation\":");
+        if (doc->source_operation == NULL || doc->source_operation[0] == '\0')
+        {
+            appendStringInfoString(&map_buf, "null");
+        }
+        else
+        {
+            sae_append_json_string(&map_buf, doc->source_operation);
+        }
+        appendStringInfoChar(&map_buf, '}');
+    }
+    appendStringInfoChar(&map_buf, ']');
+    map_jsonb = DirectFunctionCall1(jsonb_in, CStringGetDatum(map_buf.data));
+
+    if (selected_count > 0u && doc_pair_total > 0u)
+    {
+        atom_count = max_atom_id + 1u;
+        head_candidates = palloc0(
+            (Size) doc_pair_total * sizeof(*head_candidates));
+        head_counts = palloc0(((Size) atom_count + 1u) * sizeof(*head_counts));
+
+        initStringInfo(&payload_buf);
+        appendBinaryStringInfo(
+            &payload_buf,
+            EATM_EVIDENCE_COMPACT_MAGIC,
+            SBMX_MAGIC_LEN);
+        sae_write_u32(&payload_buf, EATM_EVIDENCE_VERSION);
+        sae_write_u32(&payload_buf, (uint32) impact_head_size);
+        sae_write_u32(&payload_buf, selected_count);
+        sae_write_u32(&payload_buf, atom_count);
+        sae_write_u32(&payload_buf, doc_pair_total);
+
+        for (uint32 doc_ord = 0; doc_ord < selected_count; doc_ord++)
+        {
+            const SaeNativeIngestionDoc *doc = &selected_docs[doc_ord];
+
+            for (uint32 p = doc->start; p < doc->end; p++)
+            {
+                head_candidates[head_candidate_count].atom_id =
+                    (uint32) sae_builder_int4(
+                        doc_atom_id_datums,
+                        doc_atom_id_nulls,
+                        (int) p,
+                        "native_ingestion_doc_atom_ids");
+                head_candidates[head_candidate_count].doc_ord = doc_ord;
+                head_candidates[head_candidate_count].impact =
+                    sae_builder_float4(
+                        doc_impact_datums,
+                        doc_impact_nulls,
+                        (int) p,
+                        "native_ingestion_doc_impacts");
+                head_candidate_count++;
+            }
+        }
+        qsort(
+            head_candidates,
+            head_candidate_count,
+            sizeof(*head_candidates),
+            sae_compare_fold_head_candidate);
+        for (uint32 i = 0; i < head_candidate_count; i++)
+        {
+            uint32 atom_id = head_candidates[i].atom_id;
+
+            if (head_counts[atom_id + 1u] < (uint32) impact_head_size)
+            {
+                head_counts[atom_id + 1u]++;
+                head_pair_count++;
+            }
+        }
+        for (uint32 atom_id = 0; atom_id < atom_count; atom_id++)
+        {
+            head_counts[atom_id + 1u] += head_counts[atom_id];
+        }
+        sae_write_u32(&payload_buf, head_pair_count);
+
+        previous_start = 0;
+        sae_write_u32(&payload_buf, 0u);
+        for (uint32 doc_ord = 0; doc_ord < selected_count; doc_ord++)
+        {
+            const SaeNativeIngestionDoc *doc = &selected_docs[doc_ord];
+
+            previous_start += doc->end - doc->start;
+            sae_write_u32(&payload_buf, previous_start);
+        }
+        for (uint32 doc_ord = 0; doc_ord < selected_count; doc_ord++)
+        {
+            const SaeNativeIngestionDoc *doc = &selected_docs[doc_ord];
+
+            for (uint32 p = doc->start; p < doc->end; p++)
+            {
+                sae_write_u32(
+                    &payload_buf,
+                    (uint32) sae_builder_int4(
+                        doc_atom_id_datums,
+                        doc_atom_id_nulls,
+                        (int) p,
+                        "native_ingestion_doc_atom_ids"));
+                sae_write_f32(
+                    &payload_buf,
+                    sae_builder_float4(
+                        doc_impact_datums,
+                        doc_impact_nulls,
+                        (int) p,
+                        "native_ingestion_doc_impacts"));
+            }
+        }
+        for (uint32 atom_id = 0; atom_id <= atom_count; atom_id++)
+        {
+            sae_write_u32(&payload_buf, head_counts[atom_id]);
+        }
+        head_seen = palloc0((Size) atom_count * sizeof(*head_seen));
+        for (uint32 i = 0; i < head_candidate_count; i++)
+        {
+            uint32 atom_id = head_candidates[i].atom_id;
+
+            if (head_seen[atom_id] >= (uint32) impact_head_size)
+            {
+                continue;
+            }
+            head_seen[atom_id]++;
+            sae_write_u32(&payload_buf, head_candidates[i].doc_ord);
+            sae_write_f32(&payload_buf, head_candidates[i].impact);
+        }
+        generation = sae_stringinfo_to_bytea(&payload_buf);
+        pfree(payload_buf.data);
+    }
+
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    if (generation == NULL)
+    {
+        nulls[0] = true;
+        values[0] = (Datum) 0;
+    }
+    else
+    {
+        values[0] = PointerGetDatum(generation);
+    }
+    values[1] = Int32GetDatum((int32) selected_count);
+    values[2] = map_jsonb;
+    values[3] = Int32GetDatum((int32) selected_count);
+    values[4] = Int32GetDatum((int32) duplicate_doc_keys);
+    tuplestore_putvalues(tupstore, tupdesc, values, nulls);
+
+    pfree(map_buf.data);
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
 }
 
 static bool
