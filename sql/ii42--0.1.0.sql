@@ -9969,6 +9969,7 @@ DECLARE
     record_count int8 := 0;
     stream_consistent boolean := false;
     native_route_enabled boolean := false;
+    native_record_authoritative boolean := false;
 BEGIN
     options := ii42_index_model_options(index_name);
     generation_id := options->>'generation_id';
@@ -10046,6 +10047,7 @@ BEGIN
         (consistency->>'native_semantic_debt_log_records')::int8,
         0
     );
+    native_record_authoritative := native_route_enabled AND stream_consistent;
 
     RETURN jsonb_build_object(
         'api_version', 'A210',
@@ -10058,8 +10060,17 @@ BEGIN
         'native_debt_log_record_stream_consistent', stream_consistent,
         'native_debt_log_record_stream_can_drive_worker',
             native_route_enabled AND stream_consistent AND pending_total > 0,
-        'native_record_stream_is_authoritative', false,
+        'native_record_stream_is_authoritative',
+            native_record_authoritative,
+        'native_record_stream_authority_scope',
+            CASE
+                WHEN native_record_authoritative
+                THEN 'worker_batch_selection'
+                ELSE 'none'
+            END,
         'sql_ledger_authoritative', true,
+        'sql_ledger_authority_scope',
+            'resolve_preflight_repair_and_row_locks',
         'direct_native_semantic_posting_ingestion_attached', false,
         'direct_native_semantic_posting_ingestion_ready', false,
         'direct_native_semantic_empty_tail_apply_attached', true,
@@ -10108,6 +10119,12 @@ BEGIN
         'native_debt_log_record_count', record_count,
         'native_semantic_delta_maintenance_enabled', native_route_enabled,
         'resolve_authority', 'sql_debt_ledger',
+        'native_record_selection_authority',
+            CASE
+                WHEN native_record_authoritative
+                THEN 'native_semantic_debt_log_batch_state'
+                ELSE 'sql_debt_ledger'
+            END,
         'posting_materialization_authority',
             'sql_overlay_to_generation_table_or_native_mirror',
         'next_storage_step', 'direct_native_semantic_posting_ingestion',
@@ -10121,13 +10138,15 @@ COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_plan(regclass) IS
 $ii42_comment$
 Return the A210 direct-native semantic ingestion readiness plan for one
 model-backed ii42 index. The current implementation exposes and validates the
-native debt-log record stream that can drive workers, while explicitly keeping
-the SQL debt ledger authoritative. C/index-AM semantic posting ingestion is not
-attached yet; lifecycle-integrated empty-tail apply, append/merge apply, and
-tail fold helpers are complete and reported separately so callers do not
-confuse the working native page lifecycle with the remaining C/index-AM
-debt-authority handoff, encoder invocation/failure accounting, and final
-posting-storage migration.
+native debt-log record stream that can drive workers. When native semantic
+delta maintenance is enabled and the log is consistent, that record stream is
+the worker batch-selection authority; SQL ledger rows still own resolve
+preflight, repair, and row-lock correctness. C/index-AM semantic posting
+ingestion is not attached yet; lifecycle-integrated empty-tail apply,
+append/merge apply, and tail fold helpers are complete and reported separately
+so callers do not confuse the working native page lifecycle with the remaining
+final posting-storage migration, query-time encoder invocation, and failure
+accounting work.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_batch(
@@ -10394,7 +10413,26 @@ BEGIN
         'row_ordinal_max', row_ordinal_max,
         'all_encode_inputs_present', all_encode_inputs_present,
         'sql_ledger_authoritative', true,
-        'native_record_stream_is_authoritative', false,
+        'sql_ledger_authority_scope',
+            'resolve_preflight_repair_and_row_locks',
+        'native_record_stream_is_authoritative',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'native_record_stream_is_authoritative'
+                )::boolean,
+                false
+            ),
+        'native_record_stream_authority_scope',
+            COALESCE(
+                ingestion_plan->>'native_record_stream_authority_scope',
+                'none'
+            ),
+        'native_record_selection_authority',
+            COALESCE(
+                ingestion_plan->>'native_record_selection_authority',
+                'sql_debt_ledger'
+            ),
         'records', manifest_records
     );
     batch_manifest_sha256 :=
@@ -10484,7 +10522,26 @@ BEGIN
                 false
             ),
         'sql_ledger_authoritative', true,
-        'native_record_stream_is_authoritative', false,
+        'sql_ledger_authority_scope',
+            'resolve_preflight_repair_and_row_locks',
+        'native_record_stream_is_authoritative',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'native_record_stream_is_authoritative'
+                )::boolean,
+                false
+            ),
+        'native_record_stream_authority_scope',
+            COALESCE(
+                ingestion_plan->>'native_record_stream_authority_scope',
+                'none'
+            ),
+        'native_record_selection_authority',
+            COALESCE(
+                ingestion_plan->>'native_record_selection_authority',
+                'sql_debt_ledger'
+            ),
         'current_native_semantic_lifecycle_route',
             ingestion_plan->>'current_native_semantic_lifecycle_route',
         'current_worker_input_source',
@@ -10516,9 +10573,10 @@ $ii42_comment$
 Return a bounded A210 native semantic ingestion batch plan from the validated
 native debt-log record stream. This is the stable data-plane staging contract
 for future direct index-AM semantic posting ingestion: it exposes sorted native
-records and batch statistics, keeps the SQL debt ledger authoritative for the
-general case, and separately reports whether the batch can feed the current
-empty-tail and append/merge lifecycle helpers.
+records and batch statistics, reports native worker-selection authority when
+native semantic delta maintenance is enabled, keeps SQL ledger rows
+authoritative for resolve/repair/row locks, and separately reports whether the
+batch can feed the current empty-tail and append/merge lifecycle helpers.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_encoded_handoff_profile(
@@ -10638,6 +10696,8 @@ DECLARE
     batch_ready boolean := false;
     preflight_ready boolean := false;
     lifecycle_ready boolean := false;
+    native_record_authoritative boolean := false;
+    native_handoff_attached boolean := false;
     final_writer_attached boolean := false;
     handoff_blocker text := 'none';
 BEGIN
@@ -10704,6 +10764,13 @@ BEGIN
         )::boolean,
         false
     );
+    native_record_authoritative := COALESCE(
+        (
+            batch_plan
+            ->>'native_record_stream_is_authoritative'
+        )::boolean,
+        false
+    );
     lifecycle_ready :=
         batch_ready
         AND preflight_ready
@@ -10721,6 +10788,7 @@ BEGIN
             )::boolean,
             false
         );
+    native_handoff_attached := native_record_authoritative;
 
     handoff_blocker := CASE
         WHEN NOT batch_ready
@@ -10730,7 +10798,7 @@ BEGIN
                 preflight->>'blocker',
                 'sql_ledger_preflight_not_ready'
             )
-        WHEN NOT final_writer_attached
+        WHEN NOT native_handoff_attached
             THEN 'native_debt_lifecycle_authority_handoff_not_attached'
         ELSE 'none'
     END;
@@ -10746,14 +10814,34 @@ BEGIN
         'native_debt_log_selection_ready', batch_ready,
         'sql_ledger_preflight_ready', preflight_ready,
         'native_lifecycle_preconditions_ready', lifecycle_ready,
-        'native_debt_lifecycle_authority_handoff_attached', false,
+        'native_debt_lifecycle_authority_handoff_attached',
+            native_handoff_attached,
         'native_debt_lifecycle_authority_handoff_ready',
-            lifecycle_ready AND final_writer_attached,
+            lifecycle_ready AND native_handoff_attached,
         'query_time_encoder_invocation_attached', false,
         'encoder_failure_accounting_attached', false,
         'final_c_index_am_posting_storage_attached', final_writer_attached,
         'sql_ledger_authoritative', true,
-        'native_record_stream_is_authoritative', false,
+        'sql_ledger_authority_scope',
+            'resolve_preflight_repair_and_row_locks',
+        'native_record_stream_is_authoritative',
+            native_record_authoritative,
+        'native_record_stream_authority_scope',
+            COALESCE(
+                batch_plan->>'native_record_stream_authority_scope',
+                'none'
+            ),
+        'native_record_selection_authority',
+            COALESCE(
+                batch_plan->>'native_record_selection_authority',
+                'sql_debt_ledger'
+            ),
+        'remaining_direct_index_am_posting_blocker',
+            CASE
+                WHEN final_writer_attached
+                THEN 'none'
+                ELSE 'final_c_index_am_posting_storage_not_attached'
+            END,
         'current_native_semantic_lifecycle_route',
             batch_plan->>'current_native_semantic_lifecycle_route',
         'current_worker_input_source',
@@ -10770,7 +10858,12 @@ BEGIN
         'handoff_blocker', handoff_blocker,
         'authority_handoff_blockers', jsonb_build_object(
             'sql_ledger_still_authoritative', true,
-            'native_record_stream_not_authoritative', true,
+            'sql_ledger_authority_scope',
+                'resolve_preflight_repair_and_row_locks',
+            'native_record_stream_not_authoritative',
+                NOT native_record_authoritative,
+            'native_record_selection_authority_not_attached',
+                NOT native_handoff_attached,
             'query_time_encoder_invocation_not_attached', true,
             'encoder_failure_accounting_not_attached', true,
             'final_c_index_am_posting_storage_not_attached',
@@ -10794,9 +10887,12 @@ Return the A210 native semantic authority-handoff readiness profile for one
 bounded native debt-log batch. The profile uses the native batch-state reader
 and C/SPI SQL-ledger preflight to prove whether existing lifecycle pieces are
 ready before final C/index-AM semantic posting ingestion is attached. It is a
-non-mutating gate: SQL debt remains authoritative, query-time encoder
-invocation remains outside the index AM, and the final posting writer remains
-explicitly unattached until those pieces land.
+non-mutating gate: SQL debt rows remain authoritative for resolve preflight,
+repair, and row locks; query-time encoder invocation remains outside the index
+AM; and the final posting writer remains explicitly unattached until those
+pieces land. Native debt-log selection authority is reported separately from
+SQL resolve authority so native-only maintenance can be considered attached
+without over-claiming final C/index-AM posting storage.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_resolve_batch_c(

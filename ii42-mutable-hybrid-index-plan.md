@@ -1863,13 +1863,17 @@ the remaining debt-authority handoff as a non-mutating readiness gate. It
 combines the native debt-log batch state with the C/SPI SQL-ledger preflight and
 reports whether native selection, SQL preflight, and native page/fold lifecycle
 preconditions are ready before final C/index-AM posting storage is attached.
-The profile deliberately keeps SQL debt authoritative and marks query-time
-encoder invocation, encoder failure accounting, and final posting storage as
-unattached, so future writer work has a precise blocker surface instead of a
-loose TODO. Aggregate mutable maintenance status now embeds the same profile
-and mirrors the current handoff readiness/blocker in both the delta segment and
-maintenance sections. It defers full SQL-ledger preflight until a model
-generation exists, reporting `model_generation_unavailable` for early indexes.
+When `native_semantic_delta_maintenance=true` and the native debt log is
+consistent, the native debt-log batch state is now reported as the worker
+selection authority. SQL ledger rows still provide resolve preflight, repair,
+and row-lock authority, so the handoff is precise rather than a loose ownership
+flip. The profile still marks query-time encoder invocation, encoder failure
+accounting, and final posting storage as unattached, so future writer work has a
+precise blocker surface instead of a loose TODO. Aggregate mutable maintenance
+status embeds the same profile and mirrors the current handoff
+readiness/blocker in both the delta segment and maintenance sections. It defers
+full SQL-ledger preflight until a model generation exists, reporting
+`model_generation_unavailable` for early indexes.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, hands the encoded doc/atom rows to

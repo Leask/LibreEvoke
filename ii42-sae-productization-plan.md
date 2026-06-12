@@ -1605,13 +1605,15 @@ Current completed slice:
     `ii42_model_semantic_native_ingestion_authority_handoff_plan(...)` combines
     the bounded native debt-log batch state with the C/SPI SQL-ledger preflight
     and reports whether native selection, SQL preflight, and native page/fold
-    lifecycle preconditions are ready. It deliberately leaves
-    `native_debt_lifecycle_authority_handoff_attached=false`,
-    `query_time_encoder_invocation_attached=false`, and
-    `final_c_index_am_posting_storage_attached=false` until the final
-    C/index-AM posting writer lands. This gives the remaining authority handoff
-    a concrete gate without over-claiming completion. Aggregate mutable
-    maintenance status now embeds the same profile and mirrors
+    lifecycle preconditions are ready. With
+    `native_semantic_delta_maintenance=true`, the native debt-log batch state is
+    now the worker selection authority when the log is consistent; SQL ledger
+    rows still own resolve preflight, repair, and row-lock correctness. It
+    deliberately leaves `query_time_encoder_invocation_attached=false` and
+    `final_c_index_am_posting_storage_attached=false` until those product
+    pieces land. This gives the remaining authority handoff a concrete gate
+    without over-claiming final C/index-AM posting writer completion. Aggregate
+    mutable maintenance status now embeds the same profile and mirrors
     handoff-ready/blocker fields in the delta and maintenance sections; it
     defers full SQL-ledger preflight until a model generation exists.
 

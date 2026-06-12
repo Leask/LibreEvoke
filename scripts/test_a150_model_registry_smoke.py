@@ -4808,6 +4808,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         debt_log_consistency jsonb;
         native_ingestion_plan jsonb;
         native_ingestion_batch jsonb;
+        native_authority_handoff_plan jsonb;
         native_payload_plan jsonb;
     BEGIN
         PERFORM ii42_model_semantic_debt_record(
@@ -5360,6 +5361,19 @@ def a200d_semantic_debt_maintain_sql() -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 native_ingestion_plan
+                ->>'native_record_stream_is_authoritative'
+            )::boolean IS DISTINCT FROM true
+            OR native_ingestion_plan->>'native_record_stream_authority_scope'
+                <> 'worker_batch_selection'
+            OR native_ingestion_plan->>'native_record_selection_authority'
+                <> 'native_semantic_debt_log_batch_state'
+            OR (
+                native_ingestion_plan->>'sql_ledger_authoritative'
+            )::boolean IS DISTINCT FROM true
+            OR native_ingestion_plan->>'sql_ledger_authority_scope'
+                <> 'resolve_preflight_repair_and_row_locks'
+            OR (
+                native_ingestion_plan
                 ->>'direct_native_semantic_posting_ingestion_attached'
             )::boolean IS DISTINCT FROM false
             OR (
@@ -5389,6 +5403,19 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 <> 'native_semantic_pages_only'
             OR (
                 native_ingestion_batch
+                ->>'native_record_stream_is_authoritative'
+            )::boolean IS DISTINCT FROM true
+            OR native_ingestion_batch->>'native_record_stream_authority_scope'
+                <> 'worker_batch_selection'
+            OR native_ingestion_batch->>'native_record_selection_authority'
+                <> 'native_semantic_debt_log_batch_state'
+            OR (
+                native_ingestion_batch->>'sql_ledger_authoritative'
+            )::boolean IS DISTINCT FROM true
+            OR native_ingestion_batch->>'sql_ledger_authority_scope'
+                <> 'resolve_preflight_repair_and_row_locks'
+            OR (
+                native_ingestion_batch
                 #>>'{ingestion_plan,native_semantic_page_storage_lifecycle_complete}'
             )::boolean IS DISTINCT FROM true
             OR (
@@ -5414,6 +5441,73 @@ def a200d_semantic_debt_maintain_sql() -> str:
             RAISE EXCEPTION
                 'A210 native route ingestion batch mismatch: %',
                 native_ingestion_batch;
+        END IF;
+
+        IF (
+            native_ingestion_batch
+            #>>'{native_ingestion_batch_manifest,native_record_stream_is_authoritative}'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,native_record_stream_authority_scope}'
+            ) <> 'worker_batch_selection'
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,native_record_selection_authority}'
+            ) <> 'native_semantic_debt_log_batch_state'
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,sql_ledger_authority_scope}'
+            ) <> 'resolve_preflight_repair_and_row_locks' THEN
+            RAISE EXCEPTION
+                'A210 native route batch authority manifest mismatch: %',
+                native_ingestion_batch;
+        END IF;
+
+        SELECT ii42_model_semantic_native_ingestion_authority_handoff_plan(
+            'docs_a150_idx'::regclass,
+            NULL
+        )
+        INTO native_authority_handoff_plan;
+
+        IF (
+            native_authority_handoff_plan
+            ->>'native_debt_lifecycle_authority_handoff_attached'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                native_authority_handoff_plan
+                ->>'native_debt_lifecycle_authority_handoff_ready'
+            )::boolean IS DISTINCT FROM true
+            OR native_authority_handoff_plan->>'handoff_blocker'
+                <> 'none'
+            OR (
+                native_authority_handoff_plan
+                ->>'native_record_stream_is_authoritative'
+            )::boolean IS DISTINCT FROM true
+            OR native_authority_handoff_plan
+                ->>'native_record_stream_authority_scope'
+                <> 'worker_batch_selection'
+            OR native_authority_handoff_plan
+                ->>'native_record_selection_authority'
+                <> 'native_semantic_debt_log_batch_state'
+            OR (
+                native_authority_handoff_plan
+                ->>'final_c_index_am_posting_storage_attached'
+            )::boolean IS DISTINCT FROM false
+            OR native_authority_handoff_plan
+                ->>'remaining_direct_index_am_posting_blocker'
+                <> 'final_c_index_am_posting_storage_not_attached'
+            OR (
+                native_authority_handoff_plan
+                #>>'{authority_handoff_blockers,native_record_stream_not_authoritative}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                #>>'{authority_handoff_blockers,final_c_index_am_posting_storage_not_attached}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 native route authority handoff mismatch: %',
+                native_authority_handoff_plan;
         END IF;
 
         SELECT ii42_model_semantic_native_ingestion_payload_plan(
