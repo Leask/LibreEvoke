@@ -4776,6 +4776,12 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         direct_source text;
         delta_generation_id text;
         native_generation_rows int;
+        dumped_doc_count int;
+        dumped_min_doc_ord int;
+        dumped_max_doc_ord int;
+        dumped_min_atoms int;
+        dumped_min_weights int;
+        dumped_lengths_match boolean;
     BEGIN
         PERFORM ii42_model_semantic_debt_record(
             'a150.semantic_debt'::regclass,
@@ -4953,6 +4959,45 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'A210 direct native materialized status mismatch: %',
                 semantic_delta_status;
+        END IF;
+
+        SELECT
+            count(*)::int,
+            min(doc_ord),
+            max(doc_ord),
+            min(cardinality(atom_ids)),
+            min(cardinality(atom_weights)),
+            bool_and(cardinality(atom_ids) = cardinality(atom_weights))
+        INTO
+            dumped_doc_count,
+            dumped_min_doc_ord,
+            dumped_max_doc_ord,
+            dumped_min_atoms,
+            dumped_min_weights,
+            dumped_lengths_match
+        FROM ii42_evidence_atom_dump_docs(
+            ii42_native_semantic_delta_payload(
+                ii42_index_native_semantic_delta_load(
+                    'docs_direct_a150_idx'::regclass
+                )
+            )
+        );
+
+        IF dumped_doc_count <> 1
+            OR dumped_min_doc_ord <> 0
+            OR dumped_max_doc_ord <> 0
+            OR dumped_min_atoms IS NULL
+            OR dumped_min_atoms <= 0
+            OR dumped_min_weights IS DISTINCT FROM dumped_min_atoms
+            OR dumped_lengths_match IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 native payload doc-vector dump mismatch: %/%/%/%/%/%',
+                dumped_doc_count,
+                dumped_min_doc_ord,
+                dumped_max_doc_ord,
+                dumped_min_atoms,
+                dumped_min_weights,
+                dumped_lengths_match;
         END IF;
 
         SELECT array_agg(doc_key ORDER BY rank)

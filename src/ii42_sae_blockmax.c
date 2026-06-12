@@ -4161,6 +4161,84 @@ sae_query_from_arrays(ArrayType *dims_array, ArrayType *weights_array)
     return query;
 }
 
+static ArrayType *
+sae_int4_array_from_doc_pairs(
+    const SaeDocVectorPair *pairs,
+    uint32 start,
+    uint32 end)
+{
+    Datum *values;
+    uint32 len;
+    ArrayType *array;
+
+    len = end - start;
+    if (len == 0)
+    {
+        return construct_empty_array(INT4OID);
+    }
+    if (len > (uint32) PG_INT32_MAX)
+    {
+        ereport(ERROR, (errmsg("doc vector is too large for SQL array")));
+    }
+
+    values = palloc(sizeof(*values) * (Size) len);
+    for (uint32 i = 0; i < len; i++)
+    {
+        uint32 atom_id = pairs[start + i].global_dim_id;
+
+        if (atom_id > (uint32) PG_INT32_MAX)
+        {
+            ereport(ERROR, (errmsg("atom id is too large for int4[]")));
+        }
+        values[i] = Int32GetDatum((int32) atom_id);
+    }
+    array = construct_array(
+        values,
+        (int) len,
+        INT4OID,
+        4,
+        true,
+        TYPALIGN_INT);
+    pfree(values);
+    return array;
+}
+
+static ArrayType *
+sae_float4_array_from_doc_pairs(
+    const SaeDocVectorPair *pairs,
+    uint32 start,
+    uint32 end)
+{
+    Datum *values;
+    uint32 len;
+    ArrayType *array;
+
+    len = end - start;
+    if (len == 0)
+    {
+        return construct_empty_array(FLOAT4OID);
+    }
+    if (len > (uint32) PG_INT32_MAX)
+    {
+        ereport(ERROR, (errmsg("doc vector is too large for SQL array")));
+    }
+
+    values = palloc(sizeof(*values) * (Size) len);
+    for (uint32 i = 0; i < len; i++)
+    {
+        values[i] = Float4GetDatum(pairs[start + i].impact);
+    }
+    array = construct_array(
+        values,
+        (int) len,
+        FLOAT4OID,
+        4,
+        true,
+        TYPALIGN_INT);
+    pfree(values);
+    return array;
+}
+
 static void
 sae_deconstruct_tid_map(ArrayType *tid_array, SaeTidMap *map)
 {
@@ -10011,6 +10089,7 @@ ii42_sae_candidate_rerank_generation(PG_FUNCTION_ARGS)
 PG_FUNCTION_INFO_V1(ii42_bytea_sha256);
 PG_FUNCTION_INFO_V1(ii42_evidence_atom_query);
 PG_FUNCTION_INFO_V1(ii42_evidence_atom_validate);
+PG_FUNCTION_INFO_V1(ii42_evidence_atom_dump_docs);
 
 Datum
 ii42_bytea_sha256(PG_FUNCTION_ARGS)
@@ -10128,6 +10207,74 @@ ii42_evidence_atom_validate(PG_FUNCTION_ARGS)
     PG_FREE_IF_COPY(raw_generation, 0);
 
     PG_RETURN_TEXT_P(cstring_to_text(result));
+}
+
+Datum
+ii42_evidence_atom_dump_docs(PG_FUNCTION_ARGS)
+{
+    bytea *raw_generation;
+    SaePayload *payload;
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+
+    if (PG_ARGISNULL(0))
+    {
+        ereport(ERROR, (errmsg("generation is required")));
+    }
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
+    {
+        ereport(ERROR, (errmsg("set-valued function called in context "
+                               "that cannot accept a set")));
+    }
+    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
+    raw_generation = PG_GETARG_BYTEA_PP(0);
+    payload = sae_load_evidence_generation(raw_generation);
+    if (payload->doc_vector_starts == NULL || payload->doc_vectors == NULL)
+    {
+        ereport(ERROR, (errmsg("evidence payload has no doc vectors")));
+    }
+
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    for (uint32 doc_ord = 0; doc_ord < payload->doc_count; doc_ord++)
+    {
+        Datum values[3];
+        bool nulls[3] = {false};
+        uint32 start;
+        uint32 end;
+
+        if (doc_ord > (uint32) PG_INT32_MAX)
+        {
+            ereport(ERROR, (errmsg("doc_ord is too large for int4")));
+        }
+        start = payload->doc_vector_starts[doc_ord];
+        end = payload->doc_vector_starts[doc_ord + 1u];
+        values[0] = Int32GetDatum((int32) doc_ord);
+        values[1] = PointerGetDatum(
+            sae_int4_array_from_doc_pairs(payload->doc_vectors, start, end));
+        values[2] = PointerGetDatum(
+            sae_float4_array_from_doc_pairs(payload->doc_vectors, start, end));
+        tuplestore_putvalues(tupstore, tupdesc, values, nulls);
+    }
+
+    PG_FREE_IF_COPY(raw_generation, 0);
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
 }
 
 Datum

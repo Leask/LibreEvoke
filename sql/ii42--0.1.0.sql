@@ -3105,6 +3105,18 @@ LANGUAGE C STABLE PARALLEL SAFE;
 COMMENT ON FUNCTION ii42_evidence_atom_validate(bytea) IS
 'Validate that an EATMH001/EATMH002 evidence-atom payload can be parsed.';
 
+CREATE FUNCTION ii42_evidence_atom_dump_docs(generation bytea)
+RETURNS TABLE(
+    doc_ord int4,
+    atom_ids int4[],
+    atom_weights real[]
+)
+AS 'MODULE_PATHNAME', 'ii42_evidence_atom_dump_docs'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_evidence_atom_dump_docs(bytea) IS
+'Dump EATMH001/EATMH002 document vectors as SQL arrays. This is a read-only bridge used by native semantic append/merge and fold planning.';
+
 CREATE FUNCTION ii42_unified_payload_query(
     payload bytea,
     query_filter text DEFAULT NULL,

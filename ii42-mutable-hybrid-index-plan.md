@@ -1487,7 +1487,10 @@ The current shared delta implementation is intentionally narrow:
   native-publish path, so the capability is part of the normal worker/manual
   lifecycle rather than a standalone debug helper. General append/merge
   ingestion, tombstone handling, and multi-delta semantic fold remain outside
-  this slice.
+  this slice. `ii42_evidence_atom_dump_docs(...)` now exposes the parsed
+  EATMH001/EATMH002 document vectors as SQL arrays, which is the rebuild
+  primitive needed before native append/merge can combine an existing semantic
+  tail with a new encoded batch.
 - the built-in C worker candidate comparator now carries the same shared-holder
   convergence signals as the SQL due helper: semantic shared-resident repair,
   lexical delta publish due, tombstone delta publish due, and covered-delta
@@ -1615,7 +1618,10 @@ validates it, reports payload bytes/checksum, and emits the doc-ordinal map
 needed to translate native delta hits back to `doc_key`/heap identity without a
 SQL overlay. It still keeps direct store disabled because the current native
 page primitive replaces the semantic-delta tail rather than append/merge-folding
-it with existing native semantic state.
+it with existing native semantic state. The EATMH doc-vector dump helper now
+closes the read side of that gap: SQL can reconstruct existing compact semantic
+payload rows deterministically, but the write-side append/merge and tombstone
+fold are still the next implementation slice.
 
 ## Non-Goals For A200
 

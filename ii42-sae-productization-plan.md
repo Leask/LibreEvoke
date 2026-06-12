@@ -1342,6 +1342,11 @@ Current completed slice:
    direct empty-tail apply before falling back to the SQL overlay plus native
    publish bridge, so worker and manual maintenance use the same safe direct
    storage route when the preconditions are met.
+   `ii42_evidence_atom_dump_docs(generation)` now provides the read-side
+   reconstruction primitive for native append/merge: it dumps compact
+   EATMH001/EATMH002 document vectors as SQL arrays so the next storage slice
+   can merge existing native semantic tails with newly encoded batches without
+   depending on the SQL overlay as the source of truth.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also
