@@ -209,6 +209,43 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_debt_log_clear'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
+CREATE FUNCTION ii42_index_native_semantic_tombstone_status(
+    index_name regclass
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_tombstone_status'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_index_native_semantic_tombstone_validate(
+    index_name regclass
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_tombstone_validate'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_index_native_semantic_tombstone_store(
+    index_name regclass,
+    payload bytea,
+    record_count int4 DEFAULT 0
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_tombstone_store'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION ii42_index_native_semantic_tombstone_load(
+    index_name regclass
+)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_tombstone_load'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_index_native_semantic_tombstone_clear(
+    index_name regclass
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_tombstone_clear'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
 COMMENT ON FUNCTION ii42_index_native_semantic_delta_status(regclass) IS
 'Return A200g native index-relation semantic delta page counters.';
 
@@ -256,6 +293,25 @@ COMMENT ON FUNCTION ii42_index_native_semantic_debt_log_load(regclass) IS
 
 COMMENT ON FUNCTION ii42_index_native_semantic_debt_log_clear(regclass) IS
 'Clear the current A210 native semantic debt log metapage pointer.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_tombstone_status(regclass) IS
+'Return the A210 native semantic tombstone page counters.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_tombstone_validate(regclass) IS
+'Validate A210 native semantic tombstone metapage and payload-page structure.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_tombstone_store(
+    regclass,
+    bytea,
+    int4
+) IS
+'Store an opaque A210 native semantic tombstone payload in ii42 index pages.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_tombstone_load(regclass) IS
+'Load the current opaque A210 native semantic tombstone payload from ii42 pages.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_tombstone_clear(regclass) IS
+'Clear the current A210 native semantic tombstone metapage pointer.';
 
 CREATE FUNCTION ii42_bytea_sha256(payload bytea)
 RETURNS text
@@ -937,6 +993,79 @@ AS $$
                     regexp_match(
                         raw_state,
                         'native_semantic_debt_log_bytes=([0-9]+)'
+                    )
+                )[1]::int8
+        ),
+        'native_semantic_tombstone', jsonb_build_object(
+            'pages_attached', true,
+            'present',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_tombstone_present=(true|false)'
+                    )
+                )[1]::boolean,
+            'valid',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_tombstone_valid=(true|false)'
+                    )
+                )[1]::boolean,
+            'validation_reason',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_tombstone_validation_reason=([^,]+)'
+                    )
+                )[1],
+            'validation_checked_pages',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_tombstone_validation_checked_pages=([0-9]+)'
+                    )
+                )[1]::int4,
+            'validation_failed_ordinal',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_tombstone_validation_failed_ordinal=([0-9]+)'
+                    )
+                )[1]::int8,
+            'start_blkno',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_tombstone_start_blkno=([0-9]+)'
+                    )
+                )[1]::int8,
+            'data_pages',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_tombstone_pages=([0-9]+)'
+                    )
+                )[1]::int4,
+            'generation',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_tombstone_generation=([0-9]+)'
+                    )
+                )[1]::int8,
+            'record_count',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_tombstone_records=([0-9]+)'
+                    )
+                )[1]::int8,
+            'bytes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_tombstone_bytes=([0-9]+)'
                     )
                 )[1]::int8
         ),
@@ -8282,6 +8411,12 @@ DECLARE
     native_tombstones jsonb := '[]'::jsonb;
     native_tombstone_records int4 := 0;
     native_tombstones_ready boolean := false;
+    native_tombstone_status text;
+    native_tombstone_validation text;
+    native_tombstone_segment_present boolean := false;
+    native_tombstone_segment_valid boolean := false;
+    native_tombstone_bytes bytea;
+    native_tombstone_source text := 'metadata';
     native_direct_materialized_current boolean := false;
     foreground_semantic_delta_query_source text;
     native_delta_bytes bytea;
@@ -8378,21 +8513,59 @@ BEGIN
                 native_doc_map_records := 0;
                 native_doc_map_ready := false;
             END IF;
-            native_tombstones :=
-                COALESCE(native_delta_metadata->'native_tombstones', '[]'::jsonb);
-            IF jsonb_typeof(native_tombstones) = 'array' THEN
-                native_tombstone_records :=
-                    jsonb_array_length(native_tombstones);
-                native_tombstones_ready :=
-                    native_tombstone_records = 0
-                    OR COALESCE(
-                        native_delta_metadata->>'native_tombstone_format',
-                        ''
-                    ) = 'A210.doc_key_heap_tid_base_doc_ord_v1';
-            ELSE
-                native_tombstones := '[]'::jsonb;
-                native_tombstone_records := 0;
+            native_tombstone_status :=
+                ii42_index_native_semantic_tombstone_status(index_name);
+            native_tombstone_validation :=
+                ii42_index_native_semantic_tombstone_validate(index_name);
+            native_tombstone_segment_present :=
+                native_tombstone_status LIKE '%present=true%';
+            native_tombstone_segment_valid :=
+                native_tombstone_validation LIKE '%valid=true%';
+            IF native_tombstone_segment_present THEN
+                native_tombstone_source := 'native_tombstone_pages';
                 native_tombstones_ready := false;
+                IF native_tombstone_segment_valid THEN
+                    BEGIN
+                        native_tombstone_bytes :=
+                            ii42_index_native_semantic_tombstone_load(
+                                index_name
+                            );
+                        native_tombstones :=
+                            convert_from(native_tombstone_bytes, 'UTF8')::jsonb;
+                        native_tombstones_ready :=
+                            jsonb_typeof(native_tombstones) = 'array';
+                    EXCEPTION WHEN others THEN
+                        native_tombstones := '[]'::jsonb;
+                        native_tombstones_ready := false;
+                    END;
+                END IF;
+            ELSE
+                native_tombstone_source := 'metadata';
+                native_tombstones :=
+                    COALESCE(
+                        native_delta_metadata->'native_tombstones',
+                        '[]'::jsonb
+                    );
+                IF jsonb_typeof(native_tombstones) = 'array' THEN
+                    native_tombstone_records :=
+                        jsonb_array_length(native_tombstones);
+                    native_tombstones_ready :=
+                        native_tombstone_records = 0
+                        OR COALESCE(
+                            native_delta_metadata->>'native_tombstone_format',
+                            ''
+                        ) = 'A210.doc_key_heap_tid_base_doc_ord_v1';
+                ELSE
+                    native_tombstones := '[]'::jsonb;
+                    native_tombstone_records := 0;
+                    native_tombstones_ready := false;
+                END IF;
+            END IF;
+            IF native_tombstones_ready
+                AND jsonb_typeof(native_tombstones) = 'array' THEN
+                native_tombstone_records := jsonb_array_length(native_tombstones);
+            ELSE
+                native_tombstone_records := 0;
             END IF;
             native_semantic_payload_checksum_valid :=
                 native_semantic_expected_payload_sha256 IS NOT NULL
@@ -8596,8 +8769,17 @@ BEGIN
             native_delta_metadata->>'native_doc_map_format',
         'native_tombstone_records', native_tombstone_records,
         'native_tombstone_format',
-            native_delta_metadata->>'native_tombstone_format',
+            CASE
+                WHEN native_tombstone_source = 'native_tombstone_pages'
+                    THEN 'A210.doc_key_heap_tid_base_doc_ord_v1'
+                ELSE native_delta_metadata->>'native_tombstone_format'
+            END,
         'native_tombstones_ready', native_tombstones_ready,
+        'native_tombstone_source', native_tombstone_source,
+        'native_tombstone_status', native_tombstone_status,
+        'native_tombstone_validation', native_tombstone_validation,
+        'native_tombstone_segment_present', native_tombstone_segment_present,
+        'native_tombstone_segment_valid', native_tombstone_segment_valid,
         'native_materialization_source',
             native_delta_metadata->>'materialization_source'
     )
@@ -9977,6 +10159,7 @@ DECLARE
     native_doc_map_records int4 := 0;
     native_tombstones_out jsonb := '[]'::jsonb;
     native_tombstone_records int4 := 0;
+    native_tombstone_status_after text;
     failures jsonb := '[]'::jsonb;
     row_error text;
     merge_blocker text := 'none';
@@ -10475,6 +10658,7 @@ DECLARE
     native_doc_map_records int4 := 0;
     native_tombstones_out jsonb := '[]'::jsonb;
     native_tombstone_records int4 := 0;
+    native_tombstone_status_after text;
     publish_metadata jsonb;
     native_counter_sync jsonb := '{}'::jsonb;
     semantic_delta_status jsonb := '{}'::jsonb;
@@ -10919,6 +11103,17 @@ BEGIN
         ii42_native_semantic_delta_bundle(generation, publish_metadata),
         payload_rows
     );
+    IF native_tombstone_records > 0 THEN
+        native_tombstone_status_after :=
+            ii42_index_native_semantic_tombstone_store(
+                index_name,
+                convert_to(native_tombstones_out::text, 'UTF8'),
+                native_tombstone_records
+            );
+    ELSE
+        native_tombstone_status_after :=
+            ii42_index_native_semantic_tombstone_clear(index_name);
+    END IF;
 
     FOR record_info IN
         SELECT value
@@ -10991,6 +11186,8 @@ BEGIN
         'native_doc_map', native_doc_map_out,
         'native_tombstone_records', native_tombstone_records,
         'native_tombstones', native_tombstones_out,
+        'native_tombstone_storage', 'native_tombstone_pages',
+        'native_tombstone_status_after', native_tombstone_status_after,
         'native_status_before', native_status_before,
         'native_status_after', native_status_after,
         'native_counter_sync', native_counter_sync,
@@ -14920,6 +15117,12 @@ DECLARE
     native_tombstones jsonb := '[]'::jsonb;
     native_tombstone_records int4 := 0;
     native_tombstones_ready boolean := false;
+    native_tombstone_status text;
+    native_tombstone_validation text;
+    native_tombstone_segment_present boolean := false;
+    native_tombstone_segment_valid boolean := false;
+    native_tombstone_bytes bytea;
+    native_tombstone_source text := 'metadata';
     native_direct_delta_current boolean := false;
     effective_delta_rows int8 := 0;
 BEGIN
@@ -15036,24 +15239,63 @@ BEGIN
                     native_doc_map_records := 0;
                     native_doc_map_ready := false;
                 END IF;
-                native_tombstones :=
-                    COALESCE(
-                        native_delta_metadata->'native_tombstones',
-                        '[]'::jsonb
-                    );
-                IF jsonb_typeof(native_tombstones) = 'array' THEN
+                native_tombstone_status :=
+                    ii42_index_native_semantic_tombstone_status(index_name);
+                native_tombstone_validation :=
+                    ii42_index_native_semantic_tombstone_validate(index_name);
+                native_tombstone_segment_present :=
+                    native_tombstone_status LIKE '%present=true%';
+                native_tombstone_segment_valid :=
+                    native_tombstone_validation LIKE '%valid=true%';
+                IF native_tombstone_segment_present THEN
+                    native_tombstone_source := 'native_tombstone_pages';
+                    native_tombstones_ready := false;
+                    IF native_tombstone_segment_valid THEN
+                        BEGIN
+                            native_tombstone_bytes :=
+                                ii42_index_native_semantic_tombstone_load(
+                                    index_name
+                                );
+                            native_tombstones :=
+                                convert_from(
+                                    native_tombstone_bytes,
+                                    'UTF8'
+                                )::jsonb;
+                            native_tombstones_ready :=
+                                jsonb_typeof(native_tombstones) = 'array';
+                        EXCEPTION WHEN others THEN
+                            native_tombstones := '[]'::jsonb;
+                            native_tombstones_ready := false;
+                        END;
+                    END IF;
+                ELSE
+                    native_tombstone_source := 'metadata';
+                    native_tombstones :=
+                        COALESCE(
+                            native_delta_metadata->'native_tombstones',
+                            '[]'::jsonb
+                        );
+                    IF jsonb_typeof(native_tombstones) = 'array' THEN
+                        native_tombstone_records :=
+                            jsonb_array_length(native_tombstones);
+                        native_tombstones_ready :=
+                            native_tombstone_records = 0
+                            OR COALESCE(
+                                native_delta_metadata->>'native_tombstone_format',
+                                ''
+                            ) = 'A210.doc_key_heap_tid_base_doc_ord_v1';
+                    ELSE
+                        native_tombstones := '[]'::jsonb;
+                        native_tombstone_records := 0;
+                        native_tombstones_ready := false;
+                    END IF;
+                END IF;
+                IF native_tombstones_ready
+                    AND jsonb_typeof(native_tombstones) = 'array' THEN
                     native_tombstone_records :=
                         jsonb_array_length(native_tombstones);
-                    native_tombstones_ready :=
-                        native_tombstone_records = 0
-                        OR COALESCE(
-                            native_delta_metadata->>'native_tombstone_format',
-                            ''
-                        ) = 'A210.doc_key_heap_tid_base_doc_ord_v1';
                 ELSE
-                    native_tombstones := '[]'::jsonb;
                     native_tombstone_records := 0;
-                    native_tombstones_ready := false;
                 END IF;
                 native_delta_valid :=
                     native_delta_valid

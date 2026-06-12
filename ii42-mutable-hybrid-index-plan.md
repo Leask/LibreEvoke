@@ -149,6 +149,13 @@ primitive for the future direct ingestion path; the SQL debt ledger remains the
 authoritative source for worker selection, and direct native index-AM semantic
 debt ingestion is still disabled.
 
+A210 now adds a first-class native semantic tombstone page segment. Delete and
+replace tombstones produced by the bounded native append/merge path are stored
+as a separate native page segment, exposed through status/validation/load/clear
+APIs, crash-safe smoke coverage, and `ii42_generation_cache_state_json(...)`.
+Foreground native mutable queries prefer that segment over legacy compact
+payload metadata and fall back to metadata only for older native bundles.
+
 Verified A200e/A200f properties:
 
 - no independent SAE scheduler is introduced;
@@ -234,13 +241,14 @@ observe semantic pressure without querying only the side ledger. Native debt log
 pages add a second native debt surface for opaque encoded debt records, but they
 do not yet replace the SQL ledger for worker ingestion. The next
 product-completeness step is to extend native semantic pages from materialized
-payload fallback, counter mirror, and debt-log storage primitive into native
-index-AM semantic ingestion and deeper fold coverage. A200/A210 status surfaces
-now make that boundary explicit: SQL overlay/debt ledgers are attached, native
-semantic page storage is available
-as a materialized semantic-delta mirror, native semantic debt counters are
-attached as a mirror, and the first direct native index-AM semantic posting
-ingestion slice is intentionally limited to the empty-tail encode-only case.
+payload fallback, counter mirror, debt-log storage, and tombstone storage
+primitives into native index-AM semantic ingestion and deeper fold coverage.
+A200/A210 status surfaces now make that boundary explicit: SQL overlay/debt
+ledgers are attached, native semantic page storage is available as a
+materialized semantic-delta mirror, native semantic tombstones are available as
+a native visibility segment, native semantic debt counters are attached as a
+mirror, and the first direct native index-AM semantic posting ingestion slice is
+intentionally limited to the empty-tail encode-only case.
 The latest slice adds `ii42_model_mutable_semantic_delta_publish_native(...)`,
 `ii42_model_semantic_debt_maintain_native(...)`, and the explicit
 `native_semantic_delta_maintenance` reloption. Together they materialize the
@@ -844,13 +852,14 @@ issue #18 path: lexical/text delta, tombstone delta, raw phrase/boolean
 queries, field-aware queries, masked-query tombstone/wakeup behavior,
 semantic generation-table publication, shared-resident semantic repair,
 compact/spill full-fold publish, and SQL/C worker priority alignment are all
-covered by focused smoke tests. A200g adds the first native semantic payload
-page primitive with store/load/status/clear APIs and rebuild lifecycle smoke.
-Mutable semantic queries can already use native semantic pages in
-fallback/non-hot paths, and the status surface now reports the effective
-foreground semantic delta query source. The remaining design work is making
-native pages the default source where appropriate and extending lightweight
-multi-delta fold beyond payload-complete lexical/tombstone deltas.
+covered by focused smoke tests. A200g/A210 add native semantic payload,
+debt-log, and tombstone page primitives with store/load/status/clear APIs and
+rebuild/crash lifecycle smoke. Mutable semantic queries can already use native
+semantic pages in fallback/non-hot paths, and the status surface now reports
+the effective foreground semantic delta query source plus native tombstone
+segment state. The remaining design work is making native pages the default
+source where appropriate and extending lightweight multi-delta fold beyond
+payload-complete lexical/tombstone deltas into semantic-tail compaction.
 Maintenance status also reports the current fold strategy and the target
 lightweight fold candidate state when shared lexical/tombstone deltas are
 query-covered but threshold policy still wants convergence; payload-complete
@@ -1494,13 +1503,14 @@ The current shared delta implementation is intentionally narrow:
   `ii42_model_semantic_native_ingestion_merge_payload_plan(...)` now uses that
   primitive to build a merged EATMH002 payload from an existing native semantic
   tail plus bounded encode/delete/replace debt. Delete and replace records
-  produce metadata tombstones keyed by doc key, heap TID, and base doc ordinal.
+  produce tombstones keyed by doc key, heap TID, and base doc ordinal.
   `ii42_model_semantic_native_ingestion_apply_merge(...)` stores the rebuilt
-  payload and tombstone metadata back into native pages and resolves the
-  consumed SQL debt rows. Foreground native mutable queries load those
-  tombstones into the same skip table used by SQL overlay tombstones, so
-  deleted or replaced base identities are suppressed before final ranking. The
-  native-route `ii42_model_semantic_debt_maintain(...)` path now tries safe
+  payload in native semantic pages, stores tombstones in a first-class native
+  tombstone page segment, and resolves the consumed SQL debt rows. Foreground
+  native mutable queries load those tombstones into the same skip table used by
+  SQL overlay tombstones, so deleted or replaced base identities are suppressed
+  before final ranking. The native-route `ii42_model_semantic_debt_maintain(...)`
+  path now tries safe
   empty-tail apply first and then tombstone-aware append/merge apply before
   falling back to the SQL overlay plus native-publish bridge.
 - the built-in C worker candidate comparator now carries the same shared-holder
@@ -1603,14 +1613,15 @@ after the issue #18 shared-holder hot path: the bridge is operationally useful
 and tested, but it is still not the final direct native index-AM semantic
 ingestion layout.
 
-A200g has started this transition with native payload pages, native debt counter
-mirrors, native debt-log pages, and tail lifecycle maintenance. The remaining
-native work is narrower now: consume the validated native debt-log record stream
-inside the index-AM semantic posting ingestion path, then fold native semantic
-tails into the base generation instead of preserving them as a separate compact
-payload segment. `ii42_model_semantic_debt_native_log_records(...)` is the
-current SQL-visible staging contract for that first step: it expands the native
-page payload only after proving it still matches the authoritative SQL ledger.
+A200g/A210 have started this transition with native payload pages, native debt
+counter mirrors, native debt-log pages, native tombstone pages, and tail
+lifecycle maintenance. The remaining native work is narrower now: consume the
+validated native debt-log record stream inside the index-AM semantic posting
+ingestion path, then fold native semantic tails into the base generation instead
+of preserving them as a separate compact payload segment.
+`ii42_model_semantic_debt_native_log_records(...)` is the current SQL-visible
+staging contract for that first step: it expands the native page payload only
+after proving it still matches the authoritative SQL ledger.
 The native-only semantic maintenance wrapper now uses that validated record
 stream to choose pending rows and provide encode text, while still locking and
 resolving the matching SQL ledger row. This moves worker input selection and
@@ -1634,12 +1645,12 @@ it with existing native semantic state. The EATMH doc-vector dump helper,
 merge payload plan, and tombstone-aware merge apply now close the safe
 append/delete/replace visibility case: SQL can reconstruct existing compact
 semantic payload rows, combine them with a bounded debt batch deterministically,
-persist delete/replace metadata tombstones, store the rebuilt compact payload
-in native pages, resolve that batch, and route worker/manual maintenance
-through that path. The next implementation slice is not basic tombstone
-visibility; it is native tombstone page storage and a lightweight semantic
-multi-delta fold that can compact these native semantic tails into the base
-generation without heap-backed rebuild.
+persist delete/replace tombstones in native tombstone pages, store the rebuilt
+compact payload in native semantic pages, resolve that batch, and route
+worker/manual maintenance through that path. The next implementation slice is
+not basic tombstone visibility or tombstone storage; it is a lightweight
+semantic multi-delta fold that can compact these native semantic tails into the
+base generation without heap-backed rebuild.
 
 ## Non-Goals For A200
 

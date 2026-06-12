@@ -4784,6 +4784,8 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         dumped_min_atoms int;
         dumped_min_weights int;
         dumped_lengths_match boolean;
+        tombstone_snapshot jsonb;
+        cache_state jsonb;
     BEGIN
         PERFORM ii42_model_semantic_debt_record(
             'a150.semantic_debt'::regclass,
@@ -5307,10 +5309,45 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 maintain_status->'direct_merge_apply'
                 ->>'native_tombstone_records'
-            )::int <> 1 THEN
+            )::int <> 1
+            OR (
+                maintain_status->'direct_merge_apply'
+                ->>'native_tombstone_status_after'
+            ) NOT LIKE '%present=true%' THEN
             RAISE EXCEPTION
                 'A210 direct native delete merge mismatch: %',
                 maintain_status;
+        END IF;
+
+        SELECT convert_from(
+            ii42_index_native_semantic_tombstone_load(
+                'docs_direct_a150_idx'::regclass
+            ),
+            'UTF8'
+        )::jsonb
+        INTO tombstone_snapshot;
+
+        IF jsonb_array_length(tombstone_snapshot) <> 1
+            OR tombstone_snapshot#>>'{{0,doc_key}}' <> 'base_doc_ord:0'
+            OR (tombstone_snapshot#>>'{{0,base_doc_ord}}')::int <> 0 THEN
+            RAISE EXCEPTION
+                'A210 native delete tombstone page snapshot mismatch: %',
+                tombstone_snapshot;
+        END IF;
+
+        SELECT ii42_generation_cache_state_json(
+            'docs_direct_a150_idx'::regclass
+        ) INTO cache_state;
+        IF cache_state #>> '{{native_semantic_tombstone,present}}' <> 'true'
+            OR cache_state #>> '{{native_semantic_tombstone,valid}}'
+                <> 'true'
+            OR (
+                cache_state
+                #>> '{{native_semantic_tombstone,record_count}}'
+            )::int <> 1 THEN
+            RAISE EXCEPTION
+                'A210 native delete tombstone cache state mismatch: %',
+                cache_state;
         END IF;
 
         SELECT array_agg(doc_key ORDER BY rank)
@@ -5357,10 +5394,55 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 maintain_status->'direct_merge_apply'
                 ->>'native_tombstone_records'
-            )::int <> 2 THEN
+            )::int <> 2
+            OR (
+                maintain_status->'direct_merge_apply'
+                ->>'native_tombstone_status_after'
+            ) NOT LIKE '%present=true%' THEN
             RAISE EXCEPTION
                 'A210 direct native replace merge mismatch: %',
                 maintain_status;
+        END IF;
+
+        SELECT convert_from(
+            ii42_index_native_semantic_tombstone_load(
+                'docs_direct_a150_idx'::regclass
+            ),
+            'UTF8'
+        )::jsonb
+        INTO tombstone_snapshot;
+
+        IF jsonb_array_length(tombstone_snapshot) <> 2
+            OR NOT EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(tombstone_snapshot) AS entry(value)
+                WHERE entry.value->>'doc_key' = 'base_doc_ord:0'
+                    AND (entry.value->>'base_doc_ord')::int = 0
+            )
+            OR NOT EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(tombstone_snapshot) AS entry(value)
+                WHERE entry.value->>'doc_key' = 'base_doc_ord:1'
+                    AND (entry.value->>'base_doc_ord')::int = 1
+            ) THEN
+            RAISE EXCEPTION
+                'A210 native replace tombstone page snapshot mismatch: %',
+                tombstone_snapshot;
+        END IF;
+
+        SELECT ii42_generation_cache_state_json(
+            'docs_direct_a150_idx'::regclass
+        ) INTO cache_state;
+        IF cache_state #>> '{{native_semantic_tombstone,present}}' <> 'true'
+            OR cache_state #>> '{{native_semantic_tombstone,valid}}'
+                <> 'true'
+            OR (
+                cache_state
+                #>> '{{native_semantic_tombstone,record_count}}'
+            )::int <> 2 THEN
+            RAISE EXCEPTION
+                'A210 native replace tombstone cache state mismatch: %',
+                cache_state;
         END IF;
 
         SELECT array_agg(doc_key ORDER BY rank)

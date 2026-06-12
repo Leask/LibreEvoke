@@ -396,6 +396,175 @@ def verify_native_debt_log_crash_recovery(
     )
 
 
+def verify_native_tombstone_pages(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        DO $$
+        DECLARE
+            status text;
+            validation text;
+            cache_state jsonb;
+            preload_result text;
+            tombstone_hex text := repeat('51', 13000);
+        BEGIN
+            status := ii42_index_native_semantic_tombstone_status(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=false%' THEN
+                RAISE EXCEPTION
+                    'unexpected initial native tombstone status: %',
+                    status;
+            END IF;
+            validation := ii42_index_native_semantic_tombstone_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF validation NOT LIKE '%present=false%'
+                OR validation NOT LIKE '%valid=true%'
+                OR validation NOT LIKE '%reason=not_present%' THEN
+                RAISE EXCEPTION
+                    'unexpected initial native tombstone validation: %',
+                    validation;
+            END IF;
+
+            status := ii42_index_native_semantic_tombstone_store(
+                'docs_ii42_idx'::regclass,
+                decode(tombstone_hex, 'hex'),
+                17
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%record_count=17%'
+                OR status NOT LIKE '%bytes=13000%' THEN
+                RAISE EXCEPTION
+                    'unexpected stored native tombstone status: %',
+                    status;
+            END IF;
+            validation := ii42_index_native_semantic_tombstone_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF validation NOT LIKE '%present=true%'
+                OR validation NOT LIKE '%valid=true%'
+                OR validation NOT LIKE '%checked_pages=2%' THEN
+                RAISE EXCEPTION
+                    'unexpected stored native tombstone validation: %',
+                    validation;
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_tombstone_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> tombstone_hex THEN
+                RAISE EXCEPTION 'native semantic tombstone changed after load';
+            END IF;
+
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF cache_state #>> '{native_semantic_tombstone,present}'
+                    <> 'true'
+                OR cache_state #>> '{native_semantic_tombstone,valid}'
+                    <> 'true'
+                OR (
+                    cache_state #>> '{native_semantic_tombstone,bytes}'
+                )::int8 <> 13000
+                OR (
+                    cache_state
+                    #>> '{native_semantic_tombstone,validation_checked_pages}'
+                )::int4 <> 2 THEN
+                RAISE EXCEPTION
+                    'native tombstone cache state mismatch: %',
+                    cache_state;
+            END IF;
+
+            SELECT ii42_generation_cache_preload('docs_ii42_idx'::regclass)
+            INTO preload_result;
+            IF preload_result NOT LIKE
+                    '%native_semantic_tombstone_prewarmed_pages=2%' THEN
+                RAISE EXCEPTION
+                    'preload did not warm native tombstone pages: %',
+                    preload_result;
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_tombstone_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+
+def verify_native_tombstone_crash_recovery(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        DO $$
+        DECLARE
+            status text;
+            validation text;
+            cache_state jsonb;
+            tombstone_hex text := repeat('51', 13000);
+        BEGIN
+            IF encode(
+                ii42_index_native_semantic_tombstone_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> tombstone_hex THEN
+                RAISE EXCEPTION
+                    'native semantic tombstone did not survive crash recovery';
+            END IF;
+            status := ii42_index_native_semantic_tombstone_status(
+                'docs_ii42_idx'::regclass
+            );
+            validation := ii42_index_native_semantic_tombstone_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%bytes=13000%'
+                OR validation NOT LIKE '%valid=true%'
+                OR validation NOT LIKE '%checked_pages=2%' THEN
+                RAISE EXCEPTION
+                    'native tombstone crash validation mismatch: %, %',
+                    status,
+                    validation;
+            END IF;
+
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF cache_state #>> '{native_semantic_tombstone,present}'
+                    <> 'true'
+                OR cache_state #>> '{native_semantic_tombstone,valid}'
+                    <> 'true'
+                OR (
+                    cache_state #>> '{native_semantic_tombstone,bytes}'
+                )::int8 <> 13000 THEN
+                RAISE EXCEPTION
+                    'native tombstone crash cache state mismatch: %',
+                    cache_state;
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_tombstone_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+
 def verify_vacuum_preserves_native_payload(
     args: argparse.Namespace,
     pgdata: Path,
@@ -1122,6 +1291,7 @@ def verify_lightweight_fold_preserves_native_payload(
             status text;
             payload_hex text := repeat('ab', 9000);
             debt_log_hex text := repeat('fa', 21000);
+            tombstone_hex text := repeat('51', 13000);
             maintain_result text;
             cache_state jsonb;
         BEGIN
@@ -1152,6 +1322,22 @@ def verify_lightweight_fold_preserves_native_payload(
                     status;
             END IF;
 
+            PERFORM ii42_index_native_semantic_tombstone_store(
+                'docs_ii42_idx'::regclass,
+                decode(tombstone_hex, 'hex'),
+                17
+            );
+            status := ii42_index_native_semantic_tombstone_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%bytes=13000%' THEN
+                RAISE EXCEPTION
+                    'native semantic tombstone invalid before fold: %',
+                    status;
+            END IF;
+
             SELECT ii42_index_try_maintain('docs_ii42_idx'::regclass)
             INTO maintain_result;
             IF maintain_result NOT LIKE '%reason=lightweight_delta_fold%' THEN
@@ -1169,6 +1355,12 @@ def verify_lightweight_fold_preserves_native_payload(
                     '%native_semantic_debt_log_prewarmed_pages=3%' THEN
                 RAISE EXCEPTION
                     'lightweight fold did not prewarm native debt-log pages: %',
+                    maintain_result;
+            END IF;
+            IF maintain_result NOT LIKE
+                    '%native_semantic_tombstone_prewarmed_pages=2%' THEN
+                RAISE EXCEPTION
+                    'lightweight fold did not prewarm native tombstone pages: %',
                     maintain_result;
             END IF;
             IF maintain_result
@@ -1197,6 +1389,20 @@ def verify_lightweight_fold_preserves_native_payload(
                     '%native_semantic_debt_log_preserved=true%' THEN
                 RAISE EXCEPTION
                     'lightweight fold did not report preserved native debt log: %',
+                    maintain_result;
+            END IF;
+            IF maintain_result NOT LIKE
+                    '%native_semantic_tombstone_present_before=true%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_tombstone_present_after=true%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_tombstone_pages_after=2%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_tombstone_bytes_after=13000%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_tombstone_preserved=true%' THEN
+                RAISE EXCEPTION
+                    'lightweight fold did not report preserved native tombstone: %',
                     maintain_result;
             END IF;
 
@@ -1238,6 +1444,25 @@ def verify_lightweight_fold_preserves_native_payload(
                 RAISE EXCEPTION
                     'native semantic debt log changed after lightweight fold';
             END IF;
+            status := ii42_index_native_semantic_tombstone_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%bytes=13000%' THEN
+                RAISE EXCEPTION
+                    'native semantic tombstone invalid after fold: %',
+                    status;
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_tombstone_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> tombstone_hex THEN
+                RAISE EXCEPTION
+                    'native semantic tombstone changed after lightweight fold';
+            END IF;
 
             SELECT ii42_generation_cache_state_json(
                 'docs_ii42_idx'::regclass
@@ -1253,7 +1478,14 @@ def verify_lightweight_fold_preserves_native_payload(
                 OR cache_state #>> '{native_semantic_debt,log_valid}'
                     <> 'true'
                 OR (cache_state #>> '{native_semantic_debt,log_bytes}')::int8
-                    <> 21000 THEN
+                    <> 21000
+                OR cache_state #>> '{native_semantic_tombstone,present}'
+                    <> 'true'
+                OR cache_state #>> '{native_semantic_tombstone,valid}'
+                    <> 'true'
+                OR (
+                    cache_state #>> '{native_semantic_tombstone,bytes}'
+                )::int8 <> 13000 THEN
                 RAISE EXCEPTION
                     'fold did not preserve clean lexical/native state: %',
                     cache_state;
@@ -1546,9 +1778,15 @@ def main() -> int:
         setup_index(args, pgdata, port)
         stored_status = verify_store_and_load(args, pgdata, port)
         debt_log_status = verify_native_debt_log_pages(args, pgdata, port)
+        tombstone_status = verify_native_tombstone_pages(args, pgdata, port)
         crash_restart_cluster(args, pgdata)
         crash_status = verify_crash_recovery(args, pgdata, port)
         debt_log_crash_status = verify_native_debt_log_crash_recovery(
+            args,
+            pgdata,
+            port,
+        )
+        tombstone_crash_status = verify_native_tombstone_crash_recovery(
             args,
             pgdata,
             port,
@@ -1603,8 +1841,10 @@ def main() -> int:
         )
         print('stored_status=' + stored_status)
         print('debt_log_status=' + debt_log_status)
+        print('tombstone_status=' + tombstone_status)
         print('crash_status=' + crash_status)
         print('debt_log_crash_status=' + debt_log_crash_status)
+        print('tombstone_crash_status=' + tombstone_crash_status)
         print('shrink_crash_status=' + shrink_crash_status)
         print('shrink_restore_status=' + shrink_restore_status)
         print('vacuum_status=' + vacuum_status)
