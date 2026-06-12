@@ -5033,8 +5033,20 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             ) <> 'empty_tail_requires_encode_only_full_batch'
             OR (
                 maintenance_plan_status
+                #>>'{{maintenance,native_semantic_debt_fallback_candidate}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance,native_semantic_debt_fallback_source}}'
+            ) <> 'native_semantic_debt_log_records'
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance,current_semantic_materialization_strategy}}'
+            ) <> 'native_semantic_debt_fallback_publish'
+            OR (
+                maintenance_plan_status
                 #>>'{{maintenance,next_semantic_materialization_step}}'
-            ) <> 'resolve_native_semantic_direct_apply_blocker' THEN
+            ) <> 'run_native_semantic_debt_fallback_maintenance' THEN
             RAISE EXCEPTION
                 'A210 blocked empty-tail maintenance status mismatch: %',
                 maintenance_plan_status;
@@ -5133,8 +5145,20 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             ) <> 'empty_tail_requires_full_pending_batch'
             OR (
                 maintenance_plan_status
+                #>>'{{maintenance,native_semantic_debt_fallback_candidate}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance,native_semantic_debt_fallback_source}}'
+            ) <> 'native_semantic_debt_log_records'
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance,current_semantic_materialization_strategy}}'
+            ) <> 'native_semantic_debt_fallback_publish'
+            OR (
+                maintenance_plan_status
                 #>>'{{maintenance,next_semantic_materialization_step}}'
-            ) <> 'resolve_native_semantic_direct_apply_blocker' THEN
+            ) <> 'run_native_semantic_debt_fallback_maintenance' THEN
             RAISE EXCEPTION
                 'A210 limited empty-tail maintenance status mismatch: %',
                 maintenance_plan_status;

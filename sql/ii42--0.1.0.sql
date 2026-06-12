@@ -15012,6 +15012,7 @@ DECLARE
     native_direct_plan_due boolean := false;
     native_direct_plan_mode text := 'none';
     native_direct_plan_blocker text := 'semantic_bridge_unconfigured';
+    native_debt_fallback_candidate boolean := false;
     current_semantic_materialization_strategy text := 'none';
     target_semantic_materialization_strategy text := 'none';
     next_semantic_materialization_step text := 'none';
@@ -15359,6 +15360,24 @@ BEGIN
         #>>'{native_semantic_direct_apply,blocker}',
         'native_semantic_direct_apply_blocked'
     );
+    native_debt_fallback_candidate :=
+        semantic_bridge_configured
+        AND native_direct_route_enabled
+        AND native_direct_record_stream_ready
+        AND NOT native_semantic_repair_or_clear_due
+        AND NOT native_debt_log_repair_due
+        AND NOT native_direct_plan_due
+        AND COALESCE(
+            (semantic_maintenance_plan->>'maintenance_due')::boolean,
+            false
+        )
+        AND native_direct_plan_blocker IN (
+            'empty_tail_requires_encode_only_full_batch',
+            'empty_tail_requires_full_pending_batch',
+            'native_semantic_direct_apply_blocked',
+            'native_semantic_empty_tail_not_ready',
+            'native_semantic_append_merge_not_ready'
+        );
 
     IF NOT semantic_bridge_configured THEN
         native_direct_apply_blocker := 'semantic_bridge_unconfigured';
@@ -15407,6 +15426,8 @@ BEGIN
         THEN 'native_semantic_debt_log_repair'
         WHEN native_direct_apply_candidate
         THEN native_direct_apply_mode
+        WHEN native_debt_fallback_candidate
+        THEN 'native_semantic_debt_fallback_publish'
         WHEN COALESCE(
             (semantic_maintenance_plan->>'maintenance_due')::boolean,
             false
@@ -15421,6 +15442,8 @@ BEGIN
         THEN 'native_semantic_debt_log_repair'
         WHEN native_direct_apply_candidate
         THEN native_direct_apply_mode
+        WHEN native_debt_fallback_candidate
+        THEN 'native_semantic_debt_fallback_publish'
         WHEN COALESCE(
             (semantic_maintenance_plan->>'maintenance_due')::boolean,
             false
@@ -15440,6 +15463,8 @@ BEGIN
         THEN 'repair_native_semantic_debt_log'
         WHEN native_direct_apply_candidate
         THEN 'run_' || native_direct_apply_mode
+        WHEN native_debt_fallback_candidate
+        THEN 'run_native_semantic_debt_fallback_maintenance'
         WHEN COALESCE(
             (semantic_maintenance_plan->>'maintenance_due')::boolean,
             false
@@ -15765,6 +15790,14 @@ BEGIN
                 native_direct_route_enabled,
             'native_semantic_direct_apply_record_stream_ready',
                 native_direct_record_stream_ready,
+            'native_semantic_debt_fallback_candidate',
+                native_debt_fallback_candidate,
+            'native_semantic_debt_fallback_source',
+                CASE
+                    WHEN native_debt_fallback_candidate
+                    THEN 'native_semantic_debt_log_records'
+                    ELSE 'none'
+                END,
             'native_semantic_direct_apply_tail_present',
                 native_direct_tail_present,
             'native_semantic_direct_apply_tail_valid',
@@ -15884,6 +15917,14 @@ BEGIN
                 native_direct_apply_mode,
             'native_semantic_direct_apply_blocker',
                 native_direct_apply_blocker,
+            'native_semantic_debt_fallback_candidate',
+                native_debt_fallback_candidate,
+            'native_semantic_debt_fallback_source',
+                CASE
+                    WHEN native_debt_fallback_candidate
+                    THEN 'native_semantic_debt_log_records'
+                    ELSE 'none'
+                END,
             'current_semantic_materialization_strategy',
                 current_semantic_materialization_strategy,
             'target_semantic_materialization_strategy',

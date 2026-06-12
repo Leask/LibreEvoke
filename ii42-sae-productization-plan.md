@@ -1477,6 +1477,14 @@ Current completed slice:
     direct-apply blocker as the maintenance plan. Smoke coverage includes both
     non-encode debt and encode-only pending batches that exceed the worker
     batch limit.
+69. A210 distinguishes direct-apply blockers from worker progress blockers.
+    Empty-tail replace/delete and over-batch encode debt are not advertised as
+    direct apply, but they are still eligible for native debt-log fallback
+    maintenance: the worker consumes validated native debt records through the
+    SQL bridge encoder path and publishes the result into native semantic pages
+    instead of forcing a generation-table semantic delta. Operator status now
+    reports this as `native_semantic_debt_fallback_publish` with
+    `run_native_semantic_debt_fallback_maintenance`.
 
 Next engineering work:
 
