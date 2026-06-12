@@ -4070,6 +4070,22 @@ def a200c_semantic_debt_sql() -> str:
             OR native_ingestion_plan
                 ->>'native_semantic_encoded_worker_data_plane_scope'
                 <> 'encoded_empty_tail_and_append_merge_native_page_apply'
+            OR (
+                native_ingestion_plan
+                ->>'maintenance_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_plan
+                ->>'maintenance_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_plan
+                ->>'query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_ingestion_plan
+                ->>'query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM false
             OR jsonb_array_length(
                 native_ingestion_plan
                 ->'remaining_native_semantic_index_am_scope'
@@ -4143,6 +4159,22 @@ def a200c_semantic_debt_sql() -> str:
                 <> 'encoded_empty_tail_and_append_merge_native_page_apply'
             OR (
                 native_ingestion_batch
+                ->>'maintenance_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch
+                ->>'maintenance_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch
+                ->>'query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_ingestion_batch
+                ->>'query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_ingestion_batch
                 ->>'direct_native_semantic_tail_fold_lifecycle_attached'
             )::boolean IS DISTINCT FROM true
             OR (
@@ -4176,6 +4208,10 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 native_ingestion_batch
                 #>>'{native_ingestion_batch_manifest,ready}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,maintenance_encoder_failure_accounting_attached}'
             )::boolean IS DISTINCT FROM true
             OR (
                 native_ingestion_batch
@@ -4274,8 +4310,20 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM false
             OR (
                 native_authority_handoff_plan
-                ->>'encoder_failure_accounting_attached'
+                ->>'maintenance_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_authority_handoff_plan
+                ->>'maintenance_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_authority_handoff_plan
+                ->>'query_time_encoder_failure_accounting_attached'
             )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                ->>'encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
             OR (
                 native_authority_handoff_plan
                 ->>'final_c_index_am_posting_storage_attached'
@@ -4297,6 +4345,14 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 native_authority_handoff_plan
                 #>>'{authority_handoff_blockers,sql_ledger_preflight_not_ready}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                #>>'{authority_handoff_blockers,maintenance_encoder_failure_accounting_not_attached}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                #>>'{authority_handoff_blockers,encoder_failure_accounting_not_attached}'
             )::boolean IS DISTINCT FROM false
             OR (
                 native_authority_handoff_plan
@@ -8353,6 +8409,7 @@ def a200e_semantic_hardening_sql() -> str:
         semantic_maintenance_max_rows = 2,
         auto_rebuild_semantic_pending_docs = 2,
         auto_rebuild_semantic_delta_bytes = 128,
+        native_semantic_delta_maintenance = true,
         consistency = 'eventual'
     );
 
@@ -8627,10 +8684,51 @@ def a200e_semantic_hardening_sql() -> str:
             OR (maintain_status->>'encoded_rows')::int <> 0
             OR maintain_status->>'reason' <> 'all_failed'
             OR (
+                maintain_status->>'native_only_semantic_delta'
+            )::boolean IS DISTINCT FROM true
+            OR maintain_status->>'semantic_debt_input_source'
+                <> 'native_semantic_debt_log_batch_state'
+            OR (
+                maintain_status->>'native_semantic_debt_log_records_consumed'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_semantic_debt_log_batch_state_consumed'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_maintenance_batch_state_refreshed_before_apply'
+            )::boolean IS DISTINCT FROM true
+            OR (
                 maintain_status->>'semantic_delta_native_publish_attempted'
             )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION 'A200e failure-safe maintain mismatch: %',
                 maintain_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_a170_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (debt_status->>'failed_tuples')::int <> 1
+            OR (debt_status->>'pending_total_tuples')::int <> 0
+            OR NULLIF(
+                debt_status->>'last_semantic_encode_error',
+                ''
+            ) IS NULL
+            OR (
+                debt_status
+                ->>'native_semantic_debt_counter_mirror_consistent'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                debt_status
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A200e native failure accounting debt mismatch: %',
+                debt_status;
         END IF;
 
         SELECT ii42_model_mutable_overlay_status(

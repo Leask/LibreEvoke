@@ -252,9 +252,12 @@ tombstone visibility, append/merge, delete-all tails, and tail-fold lifecycle
 are now closed. Bounded worker-facing record selection is now native
 debt-log-driven. The next product-completeness step is general native index-AM
 semantic posting ingestion for the debt-authority handoff, query-time encoding,
-encoder failure accounting, and final semantic posting storage. Row matching,
-locked preflight, and the final `encoded`/`cleared` SQL debt-state transition
-are now C/SPI-owned batch helpers, but the SQL ledger remains authoritative.
+query-time failure accounting, and final semantic posting storage.
+Maintenance-time encoder failure accounting already resolves failed debt rows
+through the same guarded C/SPI accounting primitive used by the native
+debt-log-driven worker path. Row matching, locked preflight, and the final
+`encoded`/`cleared`/`failed` SQL debt-state transition are now C/SPI-owned
+batch helpers, but the SQL ledger remains authoritative.
 A200/A210 status surfaces now make that boundary explicit: SQL overlay/debt
 ledgers are attached, native semantic page storage is available as a
 materialized semantic-delta mirror, native semantic tombstones are available as
@@ -330,8 +333,10 @@ apply paths now goes through
 `c_semantic_debt_resolve_batch` SPI updater, so empty-tail and append/merge
 apply no longer loop over consumed debt rows in PL/pgSQL. The remaining
 direct-ingestion gap is query-time encoder execution/failure accounting and
-final index-AM posting-storage integration; this still does not claim that the
-SQL debt ledger has stopped being authoritative. Status surfaces now expose this as
+final index-AM posting-storage integration; maintenance-time failure
+accounting is attached through the current debt worker path, but this still
+does not claim that the SQL debt ledger has stopped being authoritative.
+Status surfaces now expose this as
 `native_semantic_encoded_worker_data_plane_attached`, keeping the completed
 encoded native-page data plane separate from the unfinished direct C/index-AM
 posting ingestion path.
@@ -1715,9 +1720,10 @@ ledger remains authoritative. The native lifecycle now also has a fold-back
 step: once native semantic debt has converged, the native tail and tombstone
 segments can be folded into the active base generation and retired. The main
 remaining A210 engineering gap is therefore narrower than before: move direct
-semantic query-time encoding, encoder failure accounting, and final posting
+semantic query-time encoding/failure accounting and final posting
 storage into a native C/index-AM ingestion path, while preserving the
-SQL-visible contract and worker scheduling that already converged.
+SQL-visible contract, worker scheduling, and maintenance-time failure
+accounting that already converged.
 
 A200g/A210 have started this transition with native payload pages, native debt
 counter mirrors, native debt-log pages, native tombstone pages, tail lifecycle
@@ -1725,8 +1731,8 @@ maintenance, C append/merge builders, delete-all empty compact tails, and
 heap-free native-tail fold into the active base generation. The remaining native
 work is narrower now: consume the validated native debt-log record stream inside
 the index-AM semantic posting ingestion path without routing general record
-encoder invocation, failure accounting, and final posting storage through
-PL/pgSQL.
+query-time encoder invocation/failure accounting and final posting storage
+through PL/pgSQL.
 `ii42_model_semantic_debt_native_log_records(...)` is the current SQL-visible
 staging contract for that first step: it expands the native page payload only
 after proving it still matches the authoritative SQL ledger.
@@ -1867,13 +1873,15 @@ When `native_semantic_delta_maintenance=true` and the native debt log is
 consistent, the native debt-log batch state is now reported as the worker
 selection authority. SQL ledger rows still provide resolve preflight, repair,
 and row-lock authority, so the handoff is precise rather than a loose ownership
-flip. The profile still marks query-time encoder invocation, encoder failure
-accounting, and final posting storage as unattached, so future writer work has a
-precise blocker surface instead of a loose TODO. Aggregate mutable maintenance
-status embeds the same profile and mirrors the current handoff
-readiness/blocker in both the delta segment and maintenance sections. It defers
-full SQL-ledger preflight until a model generation exists, reporting
-`model_generation_unavailable` for early indexes.
+flip. The profile now distinguishes maintenance-time encoder failure accounting,
+which is attached through the debt worker path, from query-time encoder
+invocation/failure accounting, which remains unattached. Final posting storage
+is also still unattached, so future writer work has a precise blocker surface
+instead of a loose TODO. Aggregate mutable maintenance status embeds the same
+profile and mirrors the current handoff readiness/blocker in both the delta
+segment and maintenance sections. It defers full SQL-ledger preflight until a
+model generation exists, reporting `model_generation_unavailable` for early
+indexes.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, hands the encoded doc/atom rows to

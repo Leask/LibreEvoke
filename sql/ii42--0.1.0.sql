@@ -10001,6 +10001,10 @@ BEGIN
             'native_semantic_encoded_worker_data_plane_attached', false,
             'native_semantic_encoded_worker_data_plane_scope',
                 'semantic_bridge_unconfigured',
+            'maintenance_encoder_invocation_attached', false,
+            'maintenance_encoder_failure_accounting_attached', false,
+            'query_time_encoder_invocation_attached', false,
+            'query_time_encoder_failure_accounting_attached', false,
             'direct_native_semantic_tail_fold_lifecycle_attached', false,
             'native_semantic_page_storage_lifecycle_complete', false,
             'lightweight_multi_delta_fold_lifecycle_complete', false,
@@ -10084,6 +10088,10 @@ BEGIN
         'native_semantic_encoded_worker_data_plane_attached', true,
         'native_semantic_encoded_worker_data_plane_scope',
             'encoded_empty_tail_and_append_merge_native_page_apply',
+        'maintenance_encoder_invocation_attached', true,
+        'maintenance_encoder_failure_accounting_attached', true,
+        'query_time_encoder_invocation_attached', false,
+        'query_time_encoder_failure_accounting_attached', false,
         'direct_native_semantic_tail_fold_lifecycle_attached', true,
         'native_semantic_page_storage_lifecycle_complete', true,
         'lightweight_multi_delta_fold_lifecycle_complete', true,
@@ -10141,11 +10149,12 @@ model-backed ii42 index. The current implementation exposes and validates the
 native debt-log record stream that can drive workers. When native semantic
 delta maintenance is enabled and the log is consistent, that record stream is
 the worker batch-selection authority; SQL ledger rows still own resolve
-preflight, repair, and row-lock correctness. C/index-AM semantic posting
+preflight, repair, row-lock correctness, and maintenance-time encoder failure
+accounting. C/index-AM semantic posting
 ingestion is not attached yet; lifecycle-integrated empty-tail apply,
 append/merge apply, and tail fold helpers are complete and reported separately
 so callers do not confuse the working native page lifecycle with the remaining
-final posting-storage migration, query-time encoder invocation, and failure
+final posting-storage migration plus query-time encoder invocation/failure
 accounting work.
 $ii42_comment$;
 
@@ -10221,6 +10230,10 @@ BEGIN
             'native_semantic_encoded_worker_data_plane_attached', false,
             'native_semantic_encoded_worker_data_plane_scope',
                 'semantic_bridge_unconfigured',
+            'maintenance_encoder_invocation_attached', false,
+            'maintenance_encoder_failure_accounting_attached', false,
+            'query_time_encoder_invocation_attached', false,
+            'query_time_encoder_failure_accounting_attached', false,
             'native_semantic_tail_present', false,
             'native_semantic_tail_valid', false,
             'direct_native_semantic_tail_fold_lifecycle_attached', false,
@@ -10243,6 +10256,8 @@ BEGIN
                     'format', 'A210.native_ingestion_batch_manifest.v1',
                     'ready', false,
                     'blocker', 'semantic_bridge_unconfigured',
+                    'maintenance_encoder_failure_accounting_attached',
+                        false,
                     'batch_row_count', 0,
                     'records', '[]'::jsonb
                 ),
@@ -10415,6 +10430,38 @@ BEGIN
         'sql_ledger_authoritative', true,
         'sql_ledger_authority_scope',
             'resolve_preflight_repair_and_row_locks',
+        'maintenance_encoder_invocation_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'maintenance_encoder_invocation_attached'
+                )::boolean,
+                false
+            ),
+        'maintenance_encoder_failure_accounting_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'maintenance_encoder_failure_accounting_attached'
+                )::boolean,
+                false
+            ),
+        'query_time_encoder_invocation_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'query_time_encoder_invocation_attached'
+                )::boolean,
+                false
+            ),
+        'query_time_encoder_failure_accounting_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'query_time_encoder_failure_accounting_attached'
+                )::boolean,
+                false
+            ),
         'native_record_stream_is_authoritative',
             COALESCE(
                 (
@@ -10561,6 +10608,39 @@ BEGIN
         'all_encode_inputs_present', all_encode_inputs_present,
         'ingestion_plan', ingestion_plan,
         'records', records
+    ) || jsonb_build_object(
+        'maintenance_encoder_invocation_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'maintenance_encoder_invocation_attached'
+                )::boolean,
+                false
+            ),
+        'maintenance_encoder_failure_accounting_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'maintenance_encoder_failure_accounting_attached'
+                )::boolean,
+                false
+            ),
+        'query_time_encoder_invocation_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'query_time_encoder_invocation_attached'
+                )::boolean,
+                false
+            ),
+        'query_time_encoder_failure_accounting_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'query_time_encoder_failure_accounting_attached'
+                )::boolean,
+                false
+            )
     );
 END;
 $$;
@@ -10699,6 +10779,8 @@ DECLARE
     native_record_authoritative boolean := false;
     native_handoff_attached boolean := false;
     final_writer_attached boolean := false;
+    maintenance_encoder_invocation_attached boolean := false;
+    maintenance_encoder_failure_accounting_attached boolean := false;
     handoff_blocker text := 'none';
 BEGIN
     IF max_rows IS NOT NULL AND max_rows < 1 THEN
@@ -10723,7 +10805,10 @@ BEGIN
             'native_lifecycle_preconditions_ready', false,
             'native_debt_lifecycle_authority_handoff_attached', false,
             'native_debt_lifecycle_authority_handoff_ready', false,
+            'maintenance_encoder_invocation_attached', false,
+            'maintenance_encoder_failure_accounting_attached', false,
             'query_time_encoder_invocation_attached', false,
+            'query_time_encoder_failure_accounting_attached', false,
             'encoder_failure_accounting_attached', false,
             'final_c_index_am_posting_storage_attached', false,
             'sql_ledger_authoritative', true,
@@ -10768,6 +10853,20 @@ BEGIN
         (
             batch_plan
             ->>'native_record_stream_is_authoritative'
+        )::boolean,
+        false
+    );
+    maintenance_encoder_invocation_attached := COALESCE(
+        (
+            batch_plan
+            ->>'maintenance_encoder_invocation_attached'
+        )::boolean,
+        false
+    );
+    maintenance_encoder_failure_accounting_attached := COALESCE(
+        (
+            batch_plan
+            ->>'maintenance_encoder_failure_accounting_attached'
         )::boolean,
         false
     );
@@ -10818,8 +10917,14 @@ BEGIN
             native_handoff_attached,
         'native_debt_lifecycle_authority_handoff_ready',
             lifecycle_ready AND native_handoff_attached,
+        'maintenance_encoder_invocation_attached',
+            maintenance_encoder_invocation_attached,
+        'maintenance_encoder_failure_accounting_attached',
+            maintenance_encoder_failure_accounting_attached,
         'query_time_encoder_invocation_attached', false,
-        'encoder_failure_accounting_attached', false,
+        'query_time_encoder_failure_accounting_attached', false,
+        'encoder_failure_accounting_attached',
+            maintenance_encoder_failure_accounting_attached,
         'final_c_index_am_posting_storage_attached', final_writer_attached,
         'sql_ledger_authoritative', true,
         'sql_ledger_authority_scope',
@@ -10864,8 +10969,12 @@ BEGIN
                 NOT native_record_authoritative,
             'native_record_selection_authority_not_attached',
                 NOT native_handoff_attached,
+            'maintenance_encoder_failure_accounting_not_attached',
+                NOT maintenance_encoder_failure_accounting_attached,
             'query_time_encoder_invocation_not_attached', true,
-            'encoder_failure_accounting_not_attached', true,
+            'query_time_encoder_failure_accounting_not_attached', true,
+            'encoder_failure_accounting_not_attached',
+                NOT maintenance_encoder_failure_accounting_attached,
             'final_c_index_am_posting_storage_not_attached',
                 NOT final_writer_attached,
             'batch_not_ready', NOT batch_ready,
@@ -18364,7 +18473,12 @@ BEGIN
                     'native_debt_lifecycle_authority_handoff_attached',
                         false,
                     'native_debt_lifecycle_authority_handoff_ready', false,
+                    'maintenance_encoder_invocation_attached', false,
+                    'maintenance_encoder_failure_accounting_attached',
+                        false,
                     'query_time_encoder_invocation_attached', false,
+                    'query_time_encoder_failure_accounting_attached',
+                        false,
                     'encoder_failure_accounting_attached', false,
                     'final_c_index_am_posting_storage_attached', false,
                     'sql_ledger_authoritative', true,
@@ -18426,6 +18540,10 @@ BEGIN
             'native_semantic_encoded_worker_data_plane_attached', false,
             'native_semantic_encoded_worker_data_plane_scope',
                 'semantic_bridge_unconfigured',
+            'maintenance_encoder_invocation_attached', false,
+            'maintenance_encoder_failure_accounting_attached', false,
+            'query_time_encoder_invocation_attached', false,
+            'query_time_encoder_failure_accounting_attached', false,
             'direct_native_semantic_tail_fold_lifecycle_attached', false,
             'native_semantic_c_index_am_posting_ingestion_attached', false,
             'current_native_semantic_lifecycle_route',
@@ -18447,7 +18565,10 @@ BEGIN
             'native_lifecycle_preconditions_ready', false,
             'native_debt_lifecycle_authority_handoff_attached', false,
             'native_debt_lifecycle_authority_handoff_ready', false,
+            'maintenance_encoder_invocation_attached', false,
+            'maintenance_encoder_failure_accounting_attached', false,
             'query_time_encoder_invocation_attached', false,
+            'query_time_encoder_failure_accounting_attached', false,
             'encoder_failure_accounting_attached', false,
             'final_c_index_am_posting_storage_attached', false,
             'sql_ledger_authoritative', true,

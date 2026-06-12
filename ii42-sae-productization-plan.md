@@ -178,8 +178,9 @@ Not implemented yet:
   bridge and now reads native delta/tombstone input through one C tail-payload
   bundle load. Direct native page apply now also resolves consumed SQL debt rows
   through a C/SPI batch updater instead of PL/pgSQL per-row loops. The remaining
-  migration is direct semantic posting ingestion, encoder failure accounting,
-  and base/native/tombstone fold merge execution in C/index-AM code; finish
+  migration is direct semantic posting ingestion, query-time encoder
+  invocation/failure accounting, and base/native/tombstone fold merge execution
+  in C/index-AM code; finish
   native C storage migration and tune production memory/latency behavior.
   Shared-resident EATMH001 folded active bases now return document ids directly
   from resident bytes without forcing backend cache parsing.
@@ -1469,9 +1470,11 @@ Current completed slice:
    apply without invoking the SQL row-by-row encoder. This prevents operators
    and tests from confusing the completed encoded native-page data plane with
    the unfinished C-level posting writer. The remaining scope is now named as
-   native debt lifecycle authority handoff, query-time encoder invocation,
-   encoder failure accounting, and final C/index-AM semantic posting storage;
-   bounded worker-facing record selection is already native-debt-log-driven.
+   native debt lifecycle authority handoff, query-time encoder
+   invocation/failure accounting, and final C/index-AM semantic posting storage;
+   bounded worker-facing record selection is already native-debt-log-driven, and
+   maintenance-time encoder failure accounting is attached through the guarded
+   debt worker path.
 65. A210 extends the same lifecycle/C-primitive split to the lower-level native
    payload planners. `ii42_model_semantic_native_ingestion_payload_plan(...)`
    and `ii42_model_semantic_native_ingestion_merge_payload_plan(...)` now
@@ -1568,8 +1571,8 @@ Current completed slice:
     handing arrays to the compact EATMH002 builders. This reduces duplicated
     PL/pgSQL validation and creates the direct-posting writer handoff boundary,
     while `native_semantic_c_index_am_posting_ingestion_attached` remains false
-    until final semantic posting storage and encoder failure accounting move
-    fully into the index AM/worker path.
+    until final semantic posting storage and query-time encoder
+    invocation/failure accounting move fully into the index AM/worker path.
 75. A210 moves native semantic debt-row preflight/lock accounting into C/SPI.
     `ii42_model_semantic_native_ingestion_resolve_preflight(...)` keeps its
     public API but now delegates row matching, missing-record reporting, and
