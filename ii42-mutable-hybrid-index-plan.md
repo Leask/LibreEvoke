@@ -1424,11 +1424,13 @@ The current shared delta implementation is intentionally narrow:
   native semantic payload pages and lexical/tombstone delta tails, survive
   semantic-payload clear, remain valid through payload-complete lightweight
   lexical/tombstone folds and semantic-tail relocation, and are cleared by
-  refresh/reindex lifecycle. The log body is intentionally opaque at this
-  stage. SQL overlay/debt rows are still authoritative for worker selection and
-  semantic debt maintenance; the native debt log proves the page/lifecycle
-  foundation needed for direct index-AM semantic ingestion without claiming that
-  ingestion is already attached.
+  refresh/reindex lifecycle. The C storage primitive remains opaque, but
+  `ii42_model_semantic_debt_sync_native_counters(...)` now writes a deterministic
+  SQL-ledger snapshot into those pages whenever pending semantic debt changes,
+  and clears it when pending debt reaches zero. SQL overlay/debt rows are still
+  authoritative for worker selection and semantic debt maintenance; the native
+  debt log now follows the real ledger lifecycle without claiming direct
+  index-AM semantic ingestion is already attached.
 - the built-in C worker candidate comparator now carries the same shared-holder
   convergence signals as the SQL due helper: semantic shared-resident repair,
   lexical delta publish due, tombstone delta publish due, and covered-delta

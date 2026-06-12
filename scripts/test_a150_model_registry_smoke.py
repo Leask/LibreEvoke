@@ -3173,6 +3173,7 @@ def a200c_semantic_debt_sql() -> str:
         record_status jsonb;
         resolve_status jsonb;
         debt_status jsonb;
+        debt_log jsonb;
         maintenance_status jsonb;
     BEGIN
         SELECT ii42_model_semantic_debt_status(
@@ -3238,7 +3239,15 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 record_status
                 #>>'{native_counter_sync,native_index_am_counters_attached}'
-            )::boolean IS DISTINCT FROM true THEN
+            )::boolean IS DISTINCT FROM true
+            OR (
+                record_status
+                #>>'{native_counter_sync,native_semantic_debt_log_synced}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                record_status
+                #>>'{native_counter_sync,native_semantic_debt_log_record_count}'
+            )::int <> 1 THEN
             RAISE EXCEPTION 'A200c debt record mismatch: %',
                 record_status;
         END IF;
@@ -3273,6 +3282,50 @@ def a200c_semantic_debt_sql() -> str:
             )::int <> 2 THEN
             RAISE EXCEPTION 'A200c pending debt status mismatch: %',
                 debt_status;
+        END IF;
+
+        IF (
+            debt_status->>'native_semantic_debt_log_present'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                debt_status->>'native_semantic_debt_log_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (debt_status->>'native_semantic_debt_log_bytes')::int8 <= 0
+            OR (
+                debt_status #>>'{native_counter_mirror,log_present}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A200c native debt log pending status mismatch: %',
+                debt_status;
+        END IF;
+
+        SELECT convert_from(
+            ii42_index_native_semantic_debt_log_load(
+                'docs_a150_idx'::regclass
+            ),
+            'UTF8'
+        )::jsonb
+        INTO debt_log;
+
+        IF debt_log->>'api_version' <> 'A210'
+            OR debt_log->>'kind' <> 'semantic_debt_log_snapshot'
+            OR (debt_log->>'pending_total_tuples')::int <> 2
+            OR jsonb_array_length(debt_log->'rows') <> 2
+            OR NOT EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(debt_log->'rows') AS row_info(value)
+                WHERE row_info.value->>'doc_key' = 'doc-new'
+                    AND row_info.value->>'operation' = 'encode'
+            )
+            OR NOT EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(debt_log->'rows') AS row_info(value)
+                WHERE row_info.value->>'doc_key' = 'base_doc_ord:0'
+                    AND row_info.value->>'operation' = 'replace'
+                    AND (row_info.value->>'base_doc_ord')::int = 0
+            ) THEN
+            RAISE EXCEPTION 'A200c native debt log snapshot mismatch: %',
+                debt_log;
         END IF;
 
         SELECT ii42_model_mutable_maintenance_status(
@@ -3369,7 +3422,14 @@ def a200c_semantic_debt_sql() -> str:
             )::int <> 0
             OR (
                 debt_status #>>'{native_counter_mirror,failed_tuples}'
-            )::int <> 1 THEN
+            )::int <> 1
+            OR (
+                debt_status->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM false
+            OR (debt_status->>'native_semantic_debt_log_bytes')::int8 <> 0
+            OR (
+                debt_status #>>'{native_counter_mirror,log_present}'
+            )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION 'A200c resolved debt status mismatch: %',
                 debt_status;
         END IF;

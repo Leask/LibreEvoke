@@ -1280,9 +1280,12 @@ Current completed slice:
    independent from semantic-payload clear, preserves it through
    payload-complete lightweight lexical/tombstone fold and semantic-tail
    relocation, and clears it through refresh and `REINDEX INDEX`. This is still
-   a page/lifecycle foundation for the future direct ingestion path; SQL debt
-   ledgers remain authoritative and
-   `native_semantic_debt_ingestion_attached=false` is intentionally preserved.
+   a page/lifecycle foundation for the future direct ingestion path. A210 now
+   also syncs a deterministic SQL debt-ledger snapshot into the native debt log
+   during normal semantic debt record/resolve/maintain lifecycle and clears the
+   native log when no pending debt remains; SQL debt ledgers remain authoritative
+   and `native_semantic_debt_ingestion_attached=false` is intentionally
+   preserved.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also
