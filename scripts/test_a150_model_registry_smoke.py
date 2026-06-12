@@ -842,6 +842,13 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         IF to_regprocedure(
+            'ii42_model_semantic_debt_resolve_c'
+            || '(regclass,regclass,text,text,text,text,jsonb)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_semantic_debt_resolve_c is missing';
+        END IF;
+
+        IF to_regprocedure(
             'ii42_model_semantic_debt_status(regclass,regclass)'
         ) IS NULL THEN
             RAISE EXCEPTION 'ii42_model_semantic_debt_status is missing';
@@ -4468,6 +4475,7 @@ def a200c_semantic_debt_sql() -> str:
             AND doc_key = 'doc-new';
 
         IF (resolve_status->>'rows_affected')::int <> 0
+            OR resolve_status->>'resolver' <> 'c_semantic_debt_resolve'
             OR resolve_status->>'expected_operation' <> 'replace'
             OR pending_state <> 'pending' THEN
             RAISE EXCEPTION 'A200c guarded resolve mismatch: %, state=%',
@@ -4485,7 +4493,8 @@ def a200c_semantic_debt_sql() -> str:
         )
         INTO resolve_status;
 
-        IF (resolve_status->>'rows_affected')::int <> 1 THEN
+        IF (resolve_status->>'rows_affected')::int <> 1
+            OR resolve_status->>'resolver' <> 'c_semantic_debt_resolve' THEN
             RAISE EXCEPTION 'A200c encoded resolve mismatch: %',
                 resolve_status;
         END IF;
@@ -4500,7 +4509,8 @@ def a200c_semantic_debt_sql() -> str:
         )
         INTO resolve_status;
 
-        IF (resolve_status->>'rows_affected')::int <> 1 THEN
+        IF (resolve_status->>'rows_affected')::int <> 1
+            OR resolve_status->>'resolver' <> 'c_semantic_debt_resolve' THEN
             RAISE EXCEPTION 'A200c failed resolve mismatch: %',
                 resolve_status;
         END IF;

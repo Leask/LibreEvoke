@@ -12795,8 +12795,7 @@ BEGIN
         'source_batch',
             (batch_plan - 'records') || jsonb_build_object(
                 'resolve_preflight', resolve_preflight,
-                'resolve_lock', resolve_lock,
-                'resolve_batch', resolve_batch
+                'resolve_lock', resolve_lock
             )
     );
 
@@ -13250,7 +13249,6 @@ BEGIN
             (batch_plan - 'records') || jsonb_build_object(
                 'resolve_preflight', resolve_preflight,
                 'resolve_lock', resolve_lock,
-                'resolve_batch', resolve_batch,
                 'encoded_input_contract',
                     'A210.native_ingestion_encoded_records.v1'
             )
@@ -14981,7 +14979,6 @@ BEGIN
             (batch_plan - 'records') || jsonb_build_object(
                 'resolve_preflight', resolve_preflight,
                 'resolve_lock', resolve_lock,
-                'resolve_batch', resolve_batch,
                 'encoded_input_contract',
                     'A210.native_ingestion_encoded_records.v1'
             )
@@ -15371,8 +15368,7 @@ BEGIN
         'source_batch',
             (batch_plan - 'records') || jsonb_build_object(
                 'resolve_preflight', resolve_preflight,
-                'resolve_lock', resolve_lock,
-                'resolve_batch', resolve_batch
+                'resolve_lock', resolve_lock
             )
     );
 
@@ -15807,6 +15803,35 @@ Foreground DML hooks can use this as the semantic pending-doc ledger while the
 existing ii42 maintenance workers remain the only scheduler.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_debt_resolve_c(
+    debt_table regclass,
+    index_name regclass,
+    generation_id text,
+    doc_key text,
+    new_state text,
+    error_message text,
+    metadata jsonb
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME',
+    'ii42_model_semantic_debt_resolve_c'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_model_semantic_debt_resolve_c(
+    regclass,
+    regclass,
+    text,
+    text,
+    text,
+    text,
+    jsonb
+) IS
+$ii42_comment$
+C/SPI implementation of the A200d semantic debt state transition. The public
+SQL wrapper validates state and resolves model options, while this helper owns
+the guarded row update, attempt/error accounting, and native counter sync.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_debt_resolve(
     debt_table regclass,
     index_name regclass,
@@ -15822,12 +15847,6 @@ AS $$
 DECLARE
     options jsonb;
     generation_id text;
-    row_count int8;
-    native_counter_sync jsonb;
-    expected_debt_id int8;
-    expected_operation text;
-    expected_input_text_hash text;
-    expected_base_doc_ord int4;
 BEGIN
     IF new_state NOT IN ('encoded', 'failed', 'cleared') THEN
         RAISE EXCEPTION 'unsupported ii42 semantic debt resolved state: %',
@@ -15844,63 +15863,15 @@ BEGIN
             'ii42 model index % is missing generation_id option',
             index_name;
     END IF;
-    expected_debt_id := NULLIF(metadata->>'expected_debt_id', '')::int8;
-    expected_operation := NULLIF(metadata->>'expected_operation', '');
-    expected_input_text_hash :=
-        NULLIF(metadata->>'expected_input_text_hash', '');
-    expected_base_doc_ord :=
-        NULLIF(metadata->>'expected_base_doc_ord', '')::int4;
 
-    EXECUTE format(
-        'UPDATE %s SET '
-        || 'state = $1, '
-        || 'attempt_count = attempt_count + 1, '
-        || 'last_error = CASE WHEN $1 = ''failed'' THEN $2 ELSE NULL END, '
-        || 'metadata = metadata || COALESCE($3, ''{}''::jsonb), '
-        || 'updated_at = now(), '
-        || 'resolved_at = CASE WHEN $1 IN (''encoded'', ''cleared'') '
-        || 'THEN now() ELSE resolved_at END '
-        || 'WHERE index_oid = $4 '
-        || 'AND generation_id = $5 '
-        || 'AND state = ''pending'' '
-        || 'AND ($6 IS NULL OR doc_key = $6) '
-        || 'AND ($7 IS NULL OR debt_id = $7) '
-        || 'AND ($8 IS NULL OR operation = $8) '
-        || 'AND ($9 IS NULL OR input_text_hash IS NOT DISTINCT FROM $9) '
-        || 'AND ($10 IS NULL OR base_doc_ord IS NOT DISTINCT FROM $10)',
-        debt_table
-    )
-    USING
-        new_state,
-        error_message,
-        metadata,
-        index_name::oid,
+    RETURN ii42_model_semantic_debt_resolve_c(
+        debt_table,
+        index_name,
         generation_id,
         doc_key,
-        expected_debt_id,
-        expected_operation,
-        expected_input_text_hash,
-        expected_base_doc_ord;
-    GET DIAGNOSTICS row_count = ROW_COUNT;
-    native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
-        debt_table,
-        index_name
-    );
-
-    RETURN jsonb_build_object(
-        'api_version', 'A200d',
-        'operation', 'semantic_debt_resolve',
-        'index_name', index_name::text,
-        'debt_table', debt_table::text,
-        'generation_id', generation_id,
-        'doc_key', doc_key,
-        'new_state', new_state,
-        'expected_debt_id', expected_debt_id,
-        'expected_operation', expected_operation,
-        'expected_input_text_hash', expected_input_text_hash,
-        'expected_base_doc_ord', expected_base_doc_ord,
-        'rows_affected', row_count,
-        'native_counter_sync', native_counter_sync
+        new_state,
+        error_message,
+        COALESCE(metadata, '{}'::jsonb)
     );
 END;
 $$;
@@ -15916,10 +15887,11 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_resolve(
 $ii42_comment$
 Resolve pending A200c semantic debt rows as encoded, cleared, or failed. This
 is the worker-facing state transition used by A200d/A200e semantic maintenance
-before native semantic query/fold integration lands. Callers may pass
+and native semantic lifecycle apply paths. Callers may pass
 `expected_debt_id`, `expected_operation`, `expected_input_text_hash`, or
 `expected_base_doc_ord` in metadata to make a native/debt-log consumer resolve
-only the exact row it consumed.
+only the exact row it consumed. The guarded update and native counter sync are
+implemented by the C/SPI helper.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_status(

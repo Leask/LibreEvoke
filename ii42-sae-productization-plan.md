@@ -1585,6 +1585,13 @@ Current completed slice:
     same route in `native_execution_profile`, so the remaining product gap is
     semantic encoder invocation/failure handling and final posting storage, not
     row-by-row SQL debt transition.
+77. A210 moves worker-facing single-row debt resolve into C/SPI as well.
+    `ii42_model_semantic_debt_resolve(...)` still validates state and resolves
+    the current generation in SQL, but it now delegates the guarded update,
+    attempt/error accounting, and native counter sync to
+    `ii42_model_semantic_debt_resolve_c(...)`. This keeps fallback maintenance,
+    failed encodes, cleanup, and direct native apply on the same C-owned row
+    transition primitive.
 
 Next engineering work:
 

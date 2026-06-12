@@ -5493,6 +5493,229 @@ ii42_model_semantic_native_ingestion_resolve_batch_c(PG_FUNCTION_ARGS)
     PG_RETURN_POINTER(result);
 }
 
+PG_FUNCTION_INFO_V1(ii42_model_semantic_debt_resolve_c);
+Datum
+ii42_model_semantic_debt_resolve_c(PG_FUNCTION_ARGS)
+{
+    Oid debt_table_oid;
+    Oid index_oid;
+    text *generation_id;
+    text *doc_key = NULL;
+    text *new_state;
+    text *error_message = NULL;
+    Jsonb *metadata;
+    Oid argtypes[7] = {
+        OIDOID,
+        OIDOID,
+        TEXTOID,
+        TEXTOID,
+        TEXTOID,
+        TEXTOID,
+        JSONBOID
+    };
+    Datum values[7];
+    char nulls[7] = {' ', ' ', ' ', ' ', ' ', ' ', ' '};
+    char *debt_table_name;
+    char *query;
+    int spi_result;
+    Datum result_datum;
+    bool isnull = false;
+    Jsonb *result;
+
+    if (PG_ARGISNULL(0) ||
+        PG_ARGISNULL(1) ||
+        PG_ARGISNULL(2) ||
+        PG_ARGISNULL(4) ||
+        PG_ARGISNULL(6))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 semantic debt resolve arguments are required"))
+        );
+    }
+
+    debt_table_oid = PG_GETARG_OID(0);
+    index_oid = PG_GETARG_OID(1);
+    generation_id = PG_GETARG_TEXT_PP(2);
+    if (!PG_ARGISNULL(3))
+    {
+        doc_key = PG_GETARG_TEXT_PP(3);
+    }
+    new_state = PG_GETARG_TEXT_PP(4);
+    if (!PG_ARGISNULL(5))
+    {
+        error_message = PG_GETARG_TEXT_PP(5);
+    }
+    metadata = PG_GETARG_JSONB_P(6);
+
+    debt_table_name = ii42_am_qualified_relation_name(debt_table_oid);
+    query = psprintf(
+        "WITH expected AS ("
+        "    SELECT "
+        "        NULLIF($7->>'expected_debt_id', '')::int8 "
+        "            AS expected_debt_id,"
+        "        NULLIF($7->>'expected_operation', '') "
+        "            AS expected_operation,"
+        "        NULLIF($7->>'expected_input_text_hash', '') "
+        "            AS expected_input_text_hash,"
+        "        NULLIF($7->>'expected_base_doc_ord', '')::int4 "
+        "            AS expected_base_doc_ord"
+        "), updated AS ("
+        "    UPDATE %s AS debt "
+        "    SET "
+        "        state = $5,"
+        "        attempt_count = debt.attempt_count + 1,"
+        "        last_error = CASE "
+        "            WHEN $5 = 'failed' THEN $6 "
+        "            ELSE NULL "
+        "        END,"
+        "        metadata = debt.metadata || COALESCE($7, '{}'::jsonb),"
+        "        updated_at = now(),"
+        "        resolved_at = CASE "
+        "            WHEN $5 IN ('encoded', 'cleared') THEN now() "
+        "            ELSE debt.resolved_at "
+        "        END "
+        "    FROM expected "
+        "    WHERE debt.index_oid = $2 "
+        "    AND debt.generation_id = $3 "
+        "    AND debt.state = 'pending' "
+        "    AND ($4 IS NULL OR debt.doc_key = $4) "
+        "    AND ("
+        "        expected.expected_debt_id IS NULL "
+        "        OR debt.debt_id = expected.expected_debt_id"
+        "    ) "
+        "    AND ("
+        "        expected.expected_operation IS NULL "
+        "        OR debt.operation = expected.expected_operation"
+        "    ) "
+        "    AND ("
+        "        expected.expected_input_text_hash IS NULL "
+        "        OR debt.input_text_hash IS NOT DISTINCT FROM "
+        "            expected.expected_input_text_hash"
+        "    ) "
+        "    AND ("
+        "        expected.expected_base_doc_ord IS NULL "
+        "        OR debt.base_doc_ord IS NOT DISTINCT FROM "
+        "            expected.expected_base_doc_ord"
+        "    ) "
+        "    RETURNING 1"
+        "), stats AS ("
+        "    SELECT count(*)::int4 AS rows_affected FROM updated"
+        "), native_sync AS ("
+        "    SELECT ii42_model_semantic_debt_sync_native_counters("
+        "        $1::regclass,"
+        "        $2::regclass"
+        "    ) AS native_counter_sync"
+        ") "
+        "SELECT jsonb_build_object("
+        "    'api_version', 'A200d',"
+        "    'operation', 'semantic_debt_resolve',"
+        "    'resolver', 'c_semantic_debt_resolve',"
+        "    'index_name', $2::regclass::text,"
+        "    'debt_table', $1::regclass::text,"
+        "    'generation_id', $3,"
+        "    'doc_key', $4,"
+        "    'new_state', $5,"
+        "    'expected_debt_id', expected.expected_debt_id,"
+        "    'expected_operation', expected.expected_operation,"
+        "    'expected_input_text_hash',"
+        "        expected.expected_input_text_hash,"
+        "    'expected_base_doc_ord', expected.expected_base_doc_ord,"
+        "    'rows_affected', stats.rows_affected,"
+        "    'native_counter_sync', native_sync.native_counter_sync"
+        ") "
+        "FROM expected, stats, native_sync",
+        debt_table_name
+    );
+
+    values[0] = ObjectIdGetDatum(debt_table_oid);
+    values[1] = ObjectIdGetDatum(index_oid);
+    values[2] = PointerGetDatum(generation_id);
+    if (doc_key == NULL)
+    {
+        values[3] = (Datum) 0;
+        nulls[3] = 'n';
+    }
+    else
+    {
+        values[3] = PointerGetDatum(doc_key);
+    }
+    values[4] = PointerGetDatum(new_state);
+    if (error_message == NULL)
+    {
+        values[5] = (Datum) 0;
+        nulls[5] = 'n';
+    }
+    else
+    {
+        values[5] = PointerGetDatum(error_message);
+    }
+    values[6] = PointerGetDatum(metadata);
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("SPI_connect failed: %d", spi_result)));
+    }
+
+    spi_result = SPI_execute_with_args(
+        query,
+        7,
+        argtypes,
+        values,
+        nulls,
+        false,
+        0
+    );
+    if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
+    {
+        uint64 processed = SPI_processed;
+
+        SPI_finish();
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 semantic debt resolve failed"),
+                errdetail(
+                    "SPI result %d, processed " UINT64_FORMAT ".",
+                    spi_result,
+                    processed
+                )
+            )
+        );
+    }
+
+    result_datum = SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        1,
+        &isnull
+    );
+    if (isnull)
+    {
+        SPI_finish();
+        ereport(ERROR, (errmsg("ii42 semantic debt resolve returned null")));
+    }
+
+    result = (Jsonb *) PG_DETOAST_DATUM_COPY(result_datum);
+    SPI_finish();
+    pfree(query);
+    pfree(debt_table_name);
+    PG_FREE_IF_COPY(generation_id, 2);
+    if (doc_key != NULL)
+    {
+        PG_FREE_IF_COPY(doc_key, 3);
+    }
+    PG_FREE_IF_COPY(new_state, 4);
+    if (error_message != NULL)
+    {
+        PG_FREE_IF_COPY(error_message, 5);
+    }
+    PG_FREE_IF_COPY(metadata, 6);
+
+    PG_RETURN_POINTER(result);
+}
+
 static bool
 ii42_shared_resident_digest_key(
     Oid generation_relation,

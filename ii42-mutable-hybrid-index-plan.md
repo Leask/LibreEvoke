@@ -1851,13 +1851,18 @@ the final batch `encoded`/`cleared` transition with the same row identity
 contract and returns `resolver = c_semantic_debt_resolve_batch`. SQL still
 extracts model options and remains the authority boundary, but direct native
 page apply no longer performs row-by-row debt transition loops in PL/pgSQL.
+The worker-facing single-row transition also delegates the guarded update and
+native counter sync to `ii42_model_semantic_debt_resolve_c(...)`, so fallback
+maintenance, failed encodes, and cleanup paths share the same C/SPI
+row-accounting primitive. SQL still decides when encoder work failed or which
+rows to consume; it no longer owns the state update itself.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, hands the encoded doc/atom rows to
 `ii42_evidence_atom_build_compact_generation_from_docs(...)`, validates the
 result, reports payload bytes/checksum, and emits the doc-ordinal map needed to
 translate native delta hits back to `doc_key`/heap identity without a SQL
-overlay. SQL still owns per-row encoder invocation and failure reporting, but
+overlay. SQL still owns per-row encoder invocation and failure detection, but
 the empty-tail path now performs doc-key deduplication, stable ordering,
 impact-head construction, compact `EATMH002` serialization, and doc-map
 construction in C. The guarded empty-tail native apply uses the same C builder,
