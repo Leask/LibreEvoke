@@ -110,7 +110,9 @@ application traffic reaches the index. This is an optional deployment hook:
 if a share-capable index is first queried before manual warmup, ii42
 still uses shared publication instead of privately loading one copy per backend.
 Without shared-preload it warms the DSM tier for share-eligible large
-generations.
+generations. For model-backed mutable indexes, the diagnostic string also
+reports native semantic payload and native semantic debt-log pages warmed from
+the index relation.
 
 A simple warmup script can preload selected indexes after deploy or restart:
 

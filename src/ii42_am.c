@@ -845,6 +845,10 @@ static uint32 ii42_am_prewarm_native_semantic_delta_pages(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 );
+static uint32 ii42_am_prewarm_native_semantic_debt_log_pages(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+);
 static void ii42_am_validate_native_semantic_delta(
     Relation indexRelation,
     const ii42_am_meta_page *meta,
@@ -14386,6 +14390,7 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
     bool native_semantic_present_before = false;
     bool native_semantic_present_after = false;
     bool native_semantic_preserved = true;
+    uint32 native_semantic_debt_log_prewarmed_pages = 0;
     text *result = NULL;
     bool eligible;
 
@@ -14519,6 +14524,11 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                         indexRelation,
                         &current_meta
                     );
+                native_semantic_debt_log_prewarmed_pages =
+                    ii42_am_prewarm_native_semantic_debt_log_pages(
+                        indexRelation,
+                        &current_meta
+                    );
                 retired_tail_truncated =
                     ii42_am_try_truncate_retired_tail(
                         indexRelation,
@@ -14547,6 +14557,7 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                     "retired_tail_truncated=%s, "
                     "shared_preload_published=%s, "
                     "native_semantic_prewarmed_pages=%u, "
+                    "native_semantic_debt_log_prewarmed_pages=%u, "
                     "native_semantic_present_before=%s, "
                     "native_semantic_present_after=%s, "
                     "native_semantic_pages_after=%u, "
@@ -14559,6 +14570,7 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                     retired_tail_truncated ? "true" : "false",
                     shared_preload_published ? "true" : "false",
                     native_semantic_prewarmed_pages,
+                    native_semantic_debt_log_prewarmed_pages,
                     native_semantic_present_before ? "true" : "false",
                     native_semantic_present_after ? "true" : "false",
                     native_semantic_pages_after,
@@ -29680,6 +29692,37 @@ ii42_am_native_semantic_debt_log_validation_text(
     return cstring_to_text(state);
 }
 
+static uint32
+ii42_am_prewarm_native_semantic_debt_log_pages(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+)
+{
+    ii42_am_native_semantic_delta_validation_state validation;
+
+    if (indexRelation == NULL || meta == NULL)
+    {
+        return 0;
+    }
+
+    /*
+     * The debt-log pages are maintenance-facing rather than query-facing, but
+     * they still participate in the same native tail lifecycle. Reusing the
+     * validator keeps the preload/fold path conservative: only structurally
+     * valid debt-log pages count as warmed work.
+     */
+    ii42_am_validate_native_semantic_debt_log(
+        indexRelation,
+        meta,
+        &validation
+    );
+    if (!validation.present || !validation.valid)
+    {
+        return 0;
+    }
+    return validation.checked_pages;
+}
+
 PG_FUNCTION_INFO_V1(ii42_index_native_semantic_debt_log_status);
 Datum
 ii42_index_native_semantic_debt_log_status(PG_FUNCTION_ARGS)
@@ -31051,6 +31094,7 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
     bool attempted_semantic_delta = false;
     bool failed_semantic_delta = false;
     uint32 native_semantic_prewarmed_pages = 0;
+    uint32 native_semantic_debt_log_prewarmed_pages = 0;
 
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, AccessShareLock);
@@ -31095,6 +31139,11 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
     ii42_am_read_meta(indexRelation, &meta);
     native_semantic_prewarmed_pages =
         ii42_am_prewarm_native_semantic_delta_pages(indexRelation, &meta);
+    native_semantic_debt_log_prewarmed_pages =
+        ii42_am_prewarm_native_semantic_debt_log_pages(
+            indexRelation,
+            &meta
+        );
     state = psprintf(
         "ii42_generation_cache_preload("
         "index_oid=%u, "
@@ -31108,7 +31157,8 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
         "semantic_delta_attempted=%s, "
         "semantic_delta_published=%s, "
         "semantic_delta_error=%s, "
-        "native_semantic_prewarmed_pages=%u)",
+        "native_semantic_prewarmed_pages=%u, "
+        "native_semantic_debt_log_prewarmed_pages=%u)",
         index_oid,
         (unsigned long long) entry->generation.meta.cache_epoch,
         tier,
@@ -31120,7 +31170,8 @@ ii42_generation_cache_preload(PG_FUNCTION_ARGS)
         attempted_semantic_delta ? "true" : "false",
         published_semantic_delta ? "true" : "false",
         failed_semantic_delta ? "true" : "false",
-        native_semantic_prewarmed_pages
+        native_semantic_prewarmed_pages,
+        native_semantic_debt_log_prewarmed_pages
     );
     result = cstring_to_text(state);
     pfree(state);
@@ -32116,6 +32167,7 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
     bool published_semantic_delta = false;
     bool should_preload = false;
     uint32 native_semantic_prewarmed_pages = 0;
+    uint32 native_semantic_debt_log_prewarmed_pages = 0;
     bool old_preload_publisher_active =
         ii42_am_preload_publisher_active;
 
@@ -32141,6 +32193,11 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
             ii42_am_prewarm_delta_pages(indexRelation, &meta);
             native_semantic_prewarmed_pages =
                 ii42_am_prewarm_native_semantic_delta_pages(
+                    indexRelation,
+                    &meta
+                );
+            native_semantic_debt_log_prewarmed_pages =
+                ii42_am_prewarm_native_semantic_debt_log_pages(
                     indexRelation,
                     &meta
                 );
@@ -32207,6 +32264,14 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
                             &meta
                         );
                 }
+                if (native_semantic_debt_log_prewarmed_pages == 0)
+                {
+                    native_semantic_debt_log_prewarmed_pages =
+                        ii42_am_prewarm_native_semantic_debt_log_pages(
+                            indexRelation,
+                            &meta
+                        );
+                }
             }
         }
     }
@@ -32223,7 +32288,8 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
     index_close(indexRelation, AccessShareLock);
     ii42_am_maintenance_unlock(index_oid);
     if (preloaded || published_delta || published_semantic_delta ||
-        native_semantic_prewarmed_pages > 0)
+        native_semantic_prewarmed_pages > 0 ||
+        native_semantic_debt_log_prewarmed_pages > 0)
     {
         return II42_AM_AUTO_PRELOAD_DONE;
     }

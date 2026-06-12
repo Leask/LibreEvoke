@@ -1285,7 +1285,10 @@ Current completed slice:
    during normal semantic debt record/resolve/maintain lifecycle and clears the
    native log when no pending debt remains; SQL debt ledgers remain authoritative
    and `native_semantic_debt_ingestion_attached=false` is intentionally
-   preserved.
+   preserved. Manual preload, auto-preload, and lightweight fold execution now
+   also validate/prewarm structurally valid native debt-log pages and report
+   `native_semantic_debt_log_prewarmed_pages`, keeping maintenance-facing native
+   pages on the same lifecycle path as native semantic payload pages.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also

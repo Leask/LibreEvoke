@@ -4828,7 +4828,7 @@ COPY (
     FROM public.ii42_index_maintain_due(10)
     WHERE index_oid = 'bm25_it.docs_text_eventual_online_bm25_idx'::regclass
 ) TO STDOUT;
-docs_text_eventual_online_bm25_idx|ii42_maintenance_result(maintained=true, reason=lightweight_delta_fold, mode=lightweight_delta_fold, docs=4, base_rebuilds_before=1, base_rebuilds_after=2, segment_reused=false, retired_tail_truncated=false, shared_preload_published=<bool>, native_semantic_prewarmed_pages=0, native_semantic_present_before=false, native_semantic_present_after=false, native_semantic_pages_after=0, native_semantic_bytes_after=0, native_semantic_preserved=true)
+docs_text_eventual_online_bm25_idx|ii42_maintenance_result(maintained=true, reason=lightweight_delta_fold, mode=lightweight_delta_fold, docs=4, base_rebuilds_before=1, base_rebuilds_after=2, segment_reused=false, retired_tail_truncated=false, shared_preload_published=<bool>, native_semantic_prewarmed_pages=0, native_semantic_debt_log_prewarmed_pages=0, native_semantic_present_before=false, native_semantic_present_after=false, native_semantic_pages_after=0, native_semantic_bytes_after=0, native_semantic_preserved=true)
 COPY (
     SELECT substring(
         public.ii42_generation_cache_state(
@@ -4908,7 +4908,7 @@ COPY (
         'shared_preload_published=<bool>'
     )
 ) TO STDOUT;
-ii42_maintenance_result(maintained=true, reason=lightweight_delta_fold, mode=lightweight_delta_fold, docs=3, base_rebuilds_before=1, base_rebuilds_after=2, segment_reused=false, retired_tail_truncated=false, shared_preload_published=<bool>, native_semantic_prewarmed_pages=0, native_semantic_present_before=false, native_semantic_present_after=false, native_semantic_pages_after=0, native_semantic_bytes_after=0, native_semantic_preserved=true)
+ii42_maintenance_result(maintained=true, reason=lightweight_delta_fold, mode=lightweight_delta_fold, docs=3, base_rebuilds_before=1, base_rebuilds_after=2, segment_reused=false, retired_tail_truncated=false, shared_preload_published=<bool>, native_semantic_prewarmed_pages=0, native_semantic_debt_log_prewarmed_pages=0, native_semantic_present_before=false, native_semantic_present_after=false, native_semantic_pages_after=0, native_semantic_bytes_after=0, native_semantic_preserved=true)
 INSERT INTO docs_text_segment_reuse VALUES
     (4, ARRAY['segment','second']);
 COPY (
@@ -4920,7 +4920,7 @@ COPY (
         'shared_preload_published=<bool>'
     )
 ) TO STDOUT;
-ii42_maintenance_result(maintained=true, reason=lightweight_delta_fold, mode=lightweight_delta_fold, docs=4, base_rebuilds_before=2, base_rebuilds_after=3, segment_reused=true, retired_tail_truncated=true, shared_preload_published=<bool>, native_semantic_prewarmed_pages=0, native_semantic_present_before=false, native_semantic_present_after=false, native_semantic_pages_after=0, native_semantic_bytes_after=0, native_semantic_preserved=true)
+ii42_maintenance_result(maintained=true, reason=lightweight_delta_fold, mode=lightweight_delta_fold, docs=4, base_rebuilds_before=2, base_rebuilds_after=3, segment_reused=true, retired_tail_truncated=true, shared_preload_published=<bool>, native_semantic_prewarmed_pages=0, native_semantic_debt_log_prewarmed_pages=0, native_semantic_present_before=false, native_semantic_present_after=false, native_semantic_pages_after=0, native_semantic_bytes_after=0, native_semantic_preserved=true)
 INSERT INTO docs_text_segment_reuse VALUES
     (5, ARRAY['segment','fresh']);
 COPY (

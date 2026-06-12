@@ -1430,7 +1430,10 @@ The current shared delta implementation is intentionally narrow:
   and clears it when pending debt reaches zero. SQL overlay/debt rows are still
   authoritative for worker selection and semantic debt maintenance; the native
   debt log now follows the real ledger lifecycle without claiming direct
-  index-AM semantic ingestion is already attached.
+  index-AM semantic ingestion is already attached. Manual preload, auto-preload,
+  and lightweight folds now also validate/prewarm structurally valid native
+  debt-log pages, so semantic payload pages and maintenance-facing debt-log pages
+  share the same native tail lifecycle hooks.
 - the built-in C worker candidate comparator now carries the same shared-holder
   convergence signals as the SQL due helper: semantic shared-resident repair,
   lexical delta publish due, tombstone delta publish due, and covered-delta

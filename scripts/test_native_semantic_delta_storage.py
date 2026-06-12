@@ -482,6 +482,12 @@ def verify_preload_warms_native_payload(
                     'preload did not warm native semantic pages: %',
                     preload_result;
             END IF;
+            IF preload_result NOT LIKE
+                    '%native_semantic_debt_log_prewarmed_pages=2%' THEN
+                RAISE EXCEPTION
+                    'preload did not warm native semantic debt-log pages: %',
+                    preload_result;
+            END IF;
             IF encode(
                 ii42_index_native_semantic_delta_load(
                     'docs_ii42_idx'::regclass
@@ -1159,6 +1165,12 @@ def verify_lightweight_fold_preserves_native_payload(
                     'lightweight fold did not prewarm native semantic pages: %',
                     maintain_result;
             END IF;
+            IF maintain_result NOT LIKE
+                    '%native_semantic_debt_log_prewarmed_pages=3%' THEN
+                RAISE EXCEPTION
+                    'lightweight fold did not prewarm native debt-log pages: %',
+                    maintain_result;
+            END IF;
             IF maintain_result
                     NOT LIKE '%native_semantic_present_before=true%'
                 OR maintain_result
@@ -1445,7 +1457,9 @@ def verify_delta_relocation_after_native_tail(
                 OR maintain_result
                     NOT LIKE '%native_semantic_present_after=true%'
                 OR maintain_result
-                    NOT LIKE '%native_semantic_preserved=true%' THEN
+                    NOT LIKE '%native_semantic_preserved=true%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_debt_log_prewarmed_pages=4%' THEN
                 RAISE EXCEPTION
                     'relocation fold did not preserve native semantic state: %',
                     maintain_result;

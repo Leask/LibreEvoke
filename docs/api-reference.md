@@ -463,7 +463,9 @@ available generation-cache tier for the current deployment. In a configured
 shared-preload deployment it can populate the main shared-memory arena before
 application traffic reaches an index; otherwise it warms the DSM tier for
 share-eligible generations or the selected backend-local path for small
-indexes.
+indexes. For model-backed mutable indexes, the diagnostic string also reports
+native semantic payload and native semantic debt-log pages prewarmed from the
+index relation.
 
 `ii42_sae_generation_shared_resident(generation_table, generation_id,
 payload_kind)` is a generation-specific residency probe. It returns `false`
