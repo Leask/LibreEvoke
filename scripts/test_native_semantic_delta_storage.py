@@ -1115,9 +1115,26 @@ def verify_lightweight_fold_preserves_native_payload(
         DECLARE
             status text;
             payload_hex text := repeat('ab', 9000);
+            debt_log_hex text := repeat('fa', 21000);
             maintain_result text;
             cache_state jsonb;
         BEGIN
+            PERFORM ii42_index_native_semantic_debt_log_store(
+                'docs_ii42_idx'::regclass,
+                decode(debt_log_hex, 'hex'),
+                21
+            );
+            status := ii42_index_native_semantic_debt_log_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%bytes=21000%' THEN
+                RAISE EXCEPTION
+                    'native semantic debt log invalid before fold: %',
+                    status;
+            END IF;
+
             status := ii42_index_native_semantic_delta_validate(
                 'docs_ii42_idx'::regclass
             );
@@ -1176,6 +1193,25 @@ def verify_lightweight_fold_preserves_native_payload(
                 RAISE EXCEPTION
                     'native semantic payload changed after lightweight fold';
             END IF;
+            status := ii42_index_native_semantic_debt_log_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%bytes=21000%' THEN
+                RAISE EXCEPTION
+                    'native semantic debt log invalid after fold: %',
+                    status;
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_debt_log_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> debt_log_hex THEN
+                RAISE EXCEPTION
+                    'native semantic debt log changed after lightweight fold';
+            END IF;
 
             SELECT ii42_generation_cache_state_json(
                 'docs_ii42_idx'::regclass
@@ -1185,7 +1221,13 @@ def verify_lightweight_fold_preserves_native_payload(
                 OR cache_state #>> '{native_semantic_delta,present}' <> 'true'
                 OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
                 OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
-                    <> 9000 THEN
+                    <> 9000
+                OR cache_state #>> '{native_semantic_debt,log_present}'
+                    <> 'true'
+                OR cache_state #>> '{native_semantic_debt,log_valid}'
+                    <> 'true'
+                OR (cache_state #>> '{native_semantic_debt,log_bytes}')::int8
+                    <> 21000 THEN
                 RAISE EXCEPTION
                     'fold did not preserve clean lexical/native state: %',
                     cache_state;
@@ -1233,6 +1275,7 @@ def verify_delta_relocation_after_native_tail(
             after_fold_state jsonb;
             status text;
             payload_hex text := repeat('56', 9000);
+            debt_log_hex text := repeat('ef', 25000);
             maintain_result text;
             semantic_start int8;
             semantic_pages int8;
@@ -1349,6 +1392,36 @@ def verify_delta_relocation_after_native_tail(
                     'native semantic republish payload changed before fold';
             END IF;
 
+            PERFORM ii42_index_native_semantic_debt_log_store(
+                'docs_ii42_idx'::regclass,
+                decode(debt_log_hex, 'hex'),
+                25
+            );
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO after_insert_state;
+            IF (after_insert_state #>> '{index,pending_writes}')::int8 <> 12
+                OR (after_insert_state #>> '{index,delta_records}')::int8 <> 12
+                OR after_insert_state #>> '{native_semantic_debt,log_present}'
+                    <> 'true'
+                OR after_insert_state #>> '{native_semantic_debt,log_valid}'
+                    <> 'true'
+                OR (after_insert_state #>> '{native_semantic_debt,log_bytes}')::int8
+                    <> 25000 THEN
+                RAISE EXCEPTION
+                    'native debt log republish disturbed pending lexical delta: %',
+                    after_insert_state;
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_debt_log_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> debt_log_hex THEN
+                RAISE EXCEPTION
+                    'native semantic debt log changed before relocation fold';
+            END IF;
+
             status := ii42_index_native_semantic_delta_validate(
                 'docs_ii42_idx'::regclass
             );
@@ -1399,6 +1472,15 @@ def verify_delta_relocation_after_native_tail(
             ) <> payload_hex THEN
                 RAISE EXCEPTION
                     'native semantic payload changed after relocation fold';
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_debt_log_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> debt_log_hex THEN
+                RAISE EXCEPTION
+                    'native semantic debt log changed after relocation fold';
             END IF;
 
             SELECT count(*)

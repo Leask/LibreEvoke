@@ -1277,9 +1277,11 @@ Current completed slice:
    The regression smoke stores an opaque debt-log body, validates page headers,
    reloads the exact bytes, verifies coexistence with native semantic payload
    pages, preserves the log across normal and immediate-stop restart, keeps it
-   independent from semantic-payload clear, and clears it through refresh and
-   `REINDEX INDEX`. This is still a page/lifecycle foundation for the future
-   direct ingestion path; SQL debt ledgers remain authoritative and
+   independent from semantic-payload clear, preserves it through
+   payload-complete lightweight lexical/tombstone fold and semantic-tail
+   relocation, and clears it through refresh and `REINDEX INDEX`. This is still
+   a page/lifecycle foundation for the future direct ingestion path; SQL debt
+   ledgers remain authoritative and
    `native_semantic_debt_ingestion_attached=false` is intentionally preserved.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
