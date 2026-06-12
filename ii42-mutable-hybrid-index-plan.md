@@ -1670,6 +1670,13 @@ worker source, and a non-mutating data-plane contract. Direct storage is handled
 by the stricter empty-tail apply helper, not by the batch-plan probe itself.
 This keeps the future C ingestion path stable while preserving the current
 SQL-ledger authority boundary for general append/merge cases.
+The batch plan now also emits
+`A210.native_ingestion_batch_manifest.v1`, a stable manifest over row ordinals,
+doc keys, operations, input hashes, byte totals, and native debt-log record
+counts. The manifest is hashed separately from the full debug records so a
+future C/index-AM posting-ingestion path can verify that it is consuming the
+same native debt-log snapshot as the SQL control plane without depending on
+volatile timestamps or PL/pgSQL temp-table state.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, builds an `EATMH002` compact semantic payload,

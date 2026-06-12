@@ -3757,6 +3757,52 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM true
             OR native_ingestion_batch->>'batch_blocker'
                 <> 'direct_native_semantic_posting_ingestion_not_attached'
+            OR native_ingestion_batch->>'batch_manifest_format'
+                <> 'A210.native_ingestion_batch_manifest.v1'
+            OR NULLIF(
+                native_ingestion_batch->>'batch_manifest_sha256',
+                ''
+            ) IS NULL
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,format}'
+            ) <> 'A210.native_ingestion_batch_manifest.v1'
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,ready}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,record_stream_source}'
+            ) <> 'native_semantic_debt_log_records'
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,native_log_record_count}'
+            )::int <> 2
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,batch_row_count}'
+            )::int <> 2
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,row_ordinal_min}'
+            )::int <> 1
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,row_ordinal_max}'
+            )::int <> 2
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,records,0,doc_key}'
+            ) <> 'base_doc_ord:0'
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,records,1,operation}'
+            ) <> 'encode'
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,manifest_sha256}'
+            ) <> native_ingestion_batch->>'batch_manifest_sha256'
             OR (native_ingestion_batch->>'batch_row_count')::int <> 2
             OR (native_ingestion_batch->>'encode_rows')::int <> 1
             OR (native_ingestion_batch->>'replace_rows')::int <> 1
@@ -3788,6 +3834,14 @@ def a200c_semantic_debt_sql() -> str:
         IF (native_ingestion_batch->>'effective_max_rows')::int <> 1
             OR (native_ingestion_batch->>'batch_row_count')::int <> 1
             OR jsonb_array_length(native_ingestion_batch->'records') <> 1
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,batch_row_count}'
+            )::int <> 1
+            OR (
+                native_ingestion_batch
+                #>>'{native_ingestion_batch_manifest,records,0,operation}'
+            ) <> 'replace'
             OR (
                 native_ingestion_batch
                 #>>'{records,0,operation}'

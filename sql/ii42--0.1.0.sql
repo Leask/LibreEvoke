@@ -9391,7 +9391,11 @@ BEGIN
         'native_semantic_debt_log_bytes',
             COALESCE((native_state->>'log_bytes')::int8, 0),
         'native_semantic_debt_log_records',
-            COALESCE((native_state->>'log_records')::int8, 0),
+            COALESCE(
+                (native_state->>'log_record_count')::int8,
+                (native_state->>'log_records')::int8,
+                0
+            ),
         'expected_snapshot', expected_snapshot,
         'loaded_snapshot', loaded_snapshot,
         'native_state', native_state,
@@ -9669,6 +9673,11 @@ DECLARE
     ingestion_plan jsonb;
     effective_max_rows int4;
     records jsonb := '[]'::jsonb;
+    manifest_records jsonb := '[]'::jsonb;
+    batch_manifest jsonb := '{}'::jsonb;
+    batch_manifest_sha256 text;
+    row_ordinal_min int4;
+    row_ordinal_max int4;
     record_count int4 := 0;
     encode_count int4 := 0;
     replace_count int4 := 0;
@@ -9730,6 +9739,17 @@ BEGIN
             'delete_rows', 0,
             'batch_input_bytes', 0,
             'all_encode_inputs_present', true,
+            'batch_manifest_format',
+                'A210.native_ingestion_batch_manifest.v1',
+            'batch_manifest_sha256', NULL,
+            'native_ingestion_batch_manifest',
+                jsonb_build_object(
+                    'format', 'A210.native_ingestion_batch_manifest.v1',
+                    'ready', false,
+                    'blocker', 'semantic_bridge_unconfigured',
+                    'batch_row_count', 0,
+                    'records', '[]'::jsonb
+                ),
             'records', '[]'::jsonb
         );
     END IF;
@@ -9821,6 +9841,24 @@ BEGIN
             )::int4,
             COALESCE(sum(row_info.input_bytes), 0)::int8,
             COALESCE(
+                jsonb_agg(
+                    jsonb_build_object(
+                        'row_ordinal', row_info.row_ordinal,
+                        'doc_key', row_info.doc_key,
+                        'operation', row_info.debt_operation,
+                        'heap_tid', row_info.heap_tid,
+                        'base_doc_ord', row_info.base_doc_ord,
+                        'input_text_hash', row_info.input_text_hash,
+                        'input_bytes', row_info.input_bytes,
+                        'attempt_count', row_info.attempt_count
+                    )
+                    ORDER BY row_info.row_ordinal
+                ),
+                '[]'::jsonb
+            ),
+            min(row_info.row_ordinal)::int4,
+            max(row_info.row_ordinal)::int4,
+            COALESCE(
                 bool_and(
                     CASE
                         WHEN row_info.debt_operation IN ('encode', 'replace')
@@ -9838,6 +9876,9 @@ BEGIN
             replace_count,
             delete_count,
             input_bytes,
+            manifest_records,
+            row_ordinal_min,
+            row_ordinal_max,
             all_encode_inputs_present
         FROM (
             SELECT *
@@ -9880,6 +9921,52 @@ BEGIN
             THEN 'missing_encode_input'
         ELSE 'none'
     END;
+    batch_manifest := jsonb_build_object(
+        'format', 'A210.native_ingestion_batch_manifest.v1',
+        'ready', record_stream_batch_ready,
+        'blocker', empty_tail_batch_blocker,
+        'index_name', index_name::text,
+        'generation_id', generation_id,
+        'requested_max_rows', max_rows,
+        'effective_max_rows', effective_max_rows,
+        'record_stream_source',
+            CASE
+                WHEN stream_available
+                THEN 'native_semantic_debt_log_records'
+                ELSE ingestion_plan->>'current_worker_input_source'
+            END,
+        'native_record_stream_consistent', stream_consistent,
+        'native_record_stream_available', stream_available,
+        'native_log_record_count',
+            COALESCE(
+                (ingestion_plan->>'native_debt_log_record_count')::int8,
+                0
+            ),
+        'pending_total_tuples',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'record_stream_pending_total_tuples'
+                )::int8,
+                0
+            ),
+        'batch_row_count', record_count,
+        'encode_rows', encode_count,
+        'replace_rows', replace_count,
+        'delete_rows', delete_count,
+        'batch_input_bytes', input_bytes,
+        'row_ordinal_min', row_ordinal_min,
+        'row_ordinal_max', row_ordinal_max,
+        'all_encode_inputs_present', all_encode_inputs_present,
+        'sql_ledger_authoritative', true,
+        'native_record_stream_is_authoritative', false,
+        'records', manifest_records
+    );
+    batch_manifest_sha256 :=
+        ii42_bytea_sha256(convert_to(batch_manifest::text, 'UTF8'));
+    batch_manifest := batch_manifest || jsonb_build_object(
+        'manifest_sha256', batch_manifest_sha256
+    );
 
     RETURN jsonb_build_object(
         'api_version', 'A210',
@@ -9957,6 +10044,9 @@ BEGIN
             ingestion_plan->>'semantic_posting_materialization_target',
         'batch_blocker', blocker,
         'batch_row_count', record_count,
+        'batch_manifest_format', 'A210.native_ingestion_batch_manifest.v1',
+        'batch_manifest_sha256', batch_manifest_sha256,
+        'native_ingestion_batch_manifest', batch_manifest,
         'encode_rows', encode_count,
         'replace_rows', replace_count,
         'delete_rows', delete_count,
