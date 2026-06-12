@@ -226,6 +226,176 @@ def verify_crash_recovery(
     )
 
 
+def verify_native_debt_log_pages(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        DO $$
+        DECLARE
+            status text;
+            validation text;
+            cache_state jsonb;
+            semantic_payload_hex text := repeat('ab', 9000);
+            debt_log_hex text := repeat('de', 11000);
+        BEGIN
+            status := ii42_index_native_semantic_debt_log_status(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=false%' THEN
+                RAISE EXCEPTION
+                    'unexpected initial native debt log status: %',
+                    status;
+            END IF;
+            validation := ii42_index_native_semantic_debt_log_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF validation NOT LIKE '%present=false%'
+                OR validation NOT LIKE '%valid=true%'
+                OR validation NOT LIKE '%reason=not_present%' THEN
+                RAISE EXCEPTION
+                    'unexpected initial native debt log validation: %',
+                    validation;
+            END IF;
+
+            status := ii42_index_native_semantic_debt_log_store(
+                'docs_ii42_idx'::regclass,
+                decode(debt_log_hex, 'hex'),
+                13
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%record_count=13%'
+                OR status NOT LIKE '%bytes=11000%' THEN
+                RAISE EXCEPTION
+                    'unexpected stored native debt log status: %',
+                    status;
+            END IF;
+            validation := ii42_index_native_semantic_debt_log_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF validation NOT LIKE '%present=true%'
+                OR validation NOT LIKE '%valid=true%'
+                OR validation NOT LIKE '%checked_pages=2%' THEN
+                RAISE EXCEPTION
+                    'unexpected stored native debt log validation: %',
+                    validation;
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_debt_log_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> debt_log_hex THEN
+                RAISE EXCEPTION 'native semantic debt log changed after load';
+            END IF;
+
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF cache_state #>> '{native_semantic_debt,log_pages_attached}'
+                    <> 'true'
+                OR cache_state #>> '{native_semantic_debt,log_present}'
+                    <> 'true'
+                OR cache_state #>> '{native_semantic_debt,log_valid}'
+                    <> 'true'
+                OR (cache_state #>> '{native_semantic_debt,log_bytes}')::int8
+                    <> 11000
+                OR (
+                    cache_state
+                    #>> '{native_semantic_debt,log_validation_checked_pages}'
+                )::int4 <> 2 THEN
+                RAISE EXCEPTION
+                    'native debt log cache state mismatch: %',
+                    cache_state;
+            END IF;
+
+            IF encode(
+                ii42_index_native_semantic_delta_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> semantic_payload_hex THEN
+                RAISE EXCEPTION
+                    'semantic payload changed after native debt log store';
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_debt_log_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+
+def verify_native_debt_log_crash_recovery(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        DO $$
+        DECLARE
+            status text;
+            validation text;
+            cache_state jsonb;
+            debt_log_hex text := repeat('de', 11000);
+        BEGIN
+            IF encode(
+                ii42_index_native_semantic_debt_log_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> debt_log_hex THEN
+                RAISE EXCEPTION
+                    'native semantic debt log did not survive crash recovery';
+            END IF;
+            status := ii42_index_native_semantic_debt_log_status(
+                'docs_ii42_idx'::regclass
+            );
+            validation := ii42_index_native_semantic_debt_log_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%bytes=11000%'
+                OR validation NOT LIKE '%valid=true%'
+                OR validation NOT LIKE '%checked_pages=2%' THEN
+                RAISE EXCEPTION
+                    'native debt log crash validation mismatch: %, %',
+                    status,
+                    validation;
+            END IF;
+
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF cache_state #>> '{native_semantic_debt,log_present}'
+                    <> 'true'
+                OR cache_state #>> '{native_semantic_debt,log_valid}'
+                    <> 'true'
+                OR (cache_state #>> '{native_semantic_debt,log_bytes}')::int8
+                    <> 11000 THEN
+                RAISE EXCEPTION
+                    'native debt log crash cache state mismatch: %',
+                    cache_state;
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_debt_log_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+
 def verify_vacuum_preserves_native_payload(
     args: argparse.Namespace,
     pgdata: Path,
@@ -391,6 +561,15 @@ def verify_clear_crash_recovery(
             )) <> 0 THEN
                 RAISE EXCEPTION
                     'native semantic payload survived clear crash recovery';
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_debt_log_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> repeat('de', 11000) THEN
+                RAISE EXCEPTION
+                    'semantic clear removed native debt log pages';
             END IF;
             status := ii42_index_native_semantic_delta_validate(
                 'docs_ii42_idx'::regclass
@@ -804,6 +983,12 @@ def verify_restart_and_refresh(
             )) <> 0 THEN
                 RAISE EXCEPTION 'semantic payload remained after refresh';
             END IF;
+            IF length(ii42_index_native_semantic_debt_log_load(
+                'docs_ii42_idx'::regclass
+            )) <> 0 THEN
+                RAISE EXCEPTION
+                    'native semantic debt log remained after refresh';
+            END IF;
             status := ii42_index_native_semantic_delta_validate(
                 'docs_ii42_idx'::regclass
             );
@@ -873,6 +1058,12 @@ def verify_reindex_clears_native_payload(
             )) <> 0 THEN
                 RAISE EXCEPTION
                     'reindex preserved stale native semantic payload';
+            END IF;
+            IF length(ii42_index_native_semantic_debt_log_load(
+                'docs_ii42_idx'::regclass
+            )) <> 0 THEN
+                RAISE EXCEPTION
+                    'reindex preserved stale native semantic debt log';
             END IF;
             status := ii42_index_native_semantic_delta_validate(
                 'docs_ii42_idx'::regclass
@@ -1244,8 +1435,14 @@ def main() -> int:
         init_cluster(args, pgdata, port)
         setup_index(args, pgdata, port)
         stored_status = verify_store_and_load(args, pgdata, port)
+        debt_log_status = verify_native_debt_log_pages(args, pgdata, port)
         crash_restart_cluster(args, pgdata)
         crash_status = verify_crash_recovery(args, pgdata, port)
+        debt_log_crash_status = verify_native_debt_log_crash_recovery(
+            args,
+            pgdata,
+            port,
+        )
         shrink_crash_status = verify_shrink_crash_recovery(
             args,
             pgdata,
@@ -1295,7 +1492,9 @@ def main() -> int:
             port,
         )
         print('stored_status=' + stored_status)
+        print('debt_log_status=' + debt_log_status)
         print('crash_status=' + crash_status)
+        print('debt_log_crash_status=' + debt_log_crash_status)
         print('shrink_crash_status=' + shrink_crash_status)
         print('shrink_restore_status=' + shrink_restore_status)
         print('vacuum_status=' + vacuum_status)

@@ -172,6 +172,43 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_debt_set'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
+CREATE FUNCTION ii42_index_native_semantic_debt_log_status(
+    index_name regclass
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_debt_log_status'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_index_native_semantic_debt_log_validate(
+    index_name regclass
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_debt_log_validate'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_index_native_semantic_debt_log_store(
+    index_name regclass,
+    payload bytea,
+    record_count int4 DEFAULT 0
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_debt_log_store'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION ii42_index_native_semantic_debt_log_load(
+    index_name regclass
+)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_debt_log_load'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_index_native_semantic_debt_log_clear(
+    index_name regclass
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_debt_log_clear'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
 COMMENT ON FUNCTION ii42_index_native_semantic_delta_status(regclass) IS
 'Return A200g native index-relation semantic delta page counters.';
 
@@ -200,6 +237,25 @@ COMMENT ON FUNCTION ii42_index_native_semantic_debt_set(
     int8
 ) IS
 'Update the A210 native semantic debt counter mirror from the SQL debt ledger.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_debt_log_status(regclass) IS
+'Return the A210 native semantic debt log page counters.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_debt_log_validate(regclass) IS
+'Validate A210 native semantic debt log metapage and payload-page structure.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_debt_log_store(
+    regclass,
+    bytea,
+    int4
+) IS
+'Store an opaque A210 native semantic debt record log in ii42 index pages.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_debt_log_load(regclass) IS
+'Load the current opaque A210 native semantic debt record log from ii42 pages.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_debt_log_clear(regclass) IS
+'Clear the current A210 native semantic debt log metapage pointer.';
 
 CREATE FUNCTION ii42_bytea_sha256(payload bytea)
 RETURNS text
@@ -810,6 +866,77 @@ AS $$
                     regexp_match(
                         raw_state,
                         'native_semantic_debt_counter_generation=([0-9]+)'
+                    )
+                )[1]::int8,
+            'log_pages_attached', true,
+            'log_present',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_log_present=(true|false)'
+                    )
+                )[1]::boolean,
+            'log_valid',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_log_valid=(true|false)'
+                    )
+                )[1]::boolean,
+            'log_validation_reason',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_log_validation_reason=([^,]+)'
+                    )
+                )[1],
+            'log_validation_checked_pages',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_log_validation_checked_pages=([0-9]+)'
+                    )
+                )[1]::int4,
+            'log_validation_failed_ordinal',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_log_validation_failed_ordinal=([0-9]+)'
+                    )
+                )[1]::int8,
+            'log_start_blkno',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_log_start_blkno=([0-9]+)'
+                    )
+                )[1]::int8,
+            'log_data_pages',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_log_pages=([0-9]+)'
+                    )
+                )[1]::int4,
+            'log_generation',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_log_generation=([0-9]+)'
+                    )
+                )[1]::int8,
+            'log_record_count',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_log_records=([0-9]+)'
+                    )
+                )[1]::int8,
+            'log_bytes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_log_bytes=([0-9]+)'
                     )
                 )[1]::int8
         ),
@@ -7162,10 +7289,11 @@ AS $$
             'adds_compaction_finalizer', true,
             'adds_physical_semantic_delta', true,
             'adds_native_semantic_delta_pages', true,
+            'adds_native_semantic_debt_log_pages', true,
             'native_semantic_delta_validation', true,
             'native_semantic_delta_query_path', true,
             'native_semantic_page_storage_role',
-                'materialized_semantic_delta_mirror',
+                'materialized_semantic_delta_mirror_and_debt_log',
             'native_semantic_index_am_ingestion_attached', false,
             'native_semantic_debt_counter_mirror_attached', true,
             'native_semantic_debt_ingestion_attached', false,
@@ -7521,7 +7649,7 @@ BEGIN
         'physical_index_am_delta_attached', false,
         'native_semantic_page_storage_available', true,
         'native_semantic_page_storage_role',
-            'materialized_semantic_delta_mirror',
+            'materialized_semantic_delta_mirror_and_debt_log',
         'native_semantic_index_am_ingestion_attached', false,
         'native_semantic_ingestion_source',
             'sql_overlay_to_generation_table_then_native_mirror',
@@ -9131,7 +9259,25 @@ BEGIN
             native_counter_consistent,
         'native_semantic_page_storage_available', true,
         'native_semantic_page_storage_role',
-            'materialized_semantic_delta_mirror',
+            'materialized_semantic_delta_mirror_and_debt_log',
+        'native_semantic_debt_log_pages_available', true,
+        'native_semantic_debt_log_pages_attached',
+            COALESCE(
+                (native_counter_state->>'log_pages_attached')::boolean,
+                false
+            ),
+        'native_semantic_debt_log_present',
+            COALESCE(
+                (native_counter_state->>'log_present')::boolean,
+                false
+            ),
+        'native_semantic_debt_log_valid',
+            COALESCE(
+                (native_counter_state->>'log_valid')::boolean,
+                true
+            ),
+        'native_semantic_debt_log_bytes',
+            COALESCE((native_counter_state->>'log_bytes')::int8, 0),
         'native_semantic_debt_ingestion_attached', false,
         'semantic_debt_ingestion_source',
             'sql_debt_ledger_to_native_counter_mirror_to_overlay_then_native_mirror',
@@ -10525,6 +10671,11 @@ BEGIN
                     'native_semantic_page_storage_available', false,
                     'native_semantic_page_storage_role',
                         'semantic_bridge_unconfigured',
+                    'native_semantic_debt_log_pages_available', true,
+                    'native_semantic_debt_log_pages_attached', false,
+                    'native_semantic_debt_log_present', false,
+                    'native_semantic_debt_log_valid', true,
+                    'native_semantic_debt_log_bytes', 0,
                     'native_semantic_debt_ingestion_attached', false,
                     'semantic_debt_ingestion_source',
                         'semantic_bridge_unconfigured',

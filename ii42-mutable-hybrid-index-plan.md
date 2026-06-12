@@ -142,6 +142,13 @@ or truncates the native semantic tail when a later publish shrinks or clears the
 payload and no reader holds the old segment. This is still a semantic payload
 segment, not yet native index-AM semantic debt ingestion.
 
+A200g now also has a narrow native semantic debt log page primitive. It stores
+opaque debt-log bytes in dedicated index-AM pages with status, validation,
+load/store, clear, and restart-crash recovery coverage. This is a storage
+primitive for the future direct ingestion path; the SQL debt ledger remains the
+authoritative source for worker selection, and direct native index-AM semantic
+debt ingestion is still disabled.
+
 Verified A200e/A200f properties:
 
 - no independent SAE scheduler is introduced;
@@ -223,11 +230,14 @@ current even if the generation-table semantic-delta row has been deleted or
 corrupted, while still comparing against the live SQL overlay signature before
 using the bytes. Native debt counters are now mirrored into the index metapage by
 the SQL ledger record/resolve/maintain paths, so operator and scheduler state can
-observe semantic pressure without querying only the side ledger. The next
+observe semantic pressure without querying only the side ledger. Native debt log
+pages add a second native debt surface for opaque encoded debt records, but they
+do not yet replace the SQL ledger for worker ingestion. The next
 product-completeness step is to extend native semantic pages from materialized
-payload fallback and counter mirror into native index-AM semantic ingestion and
-deeper fold coverage. A200/A210 status surfaces now make that boundary explicit:
-SQL overlay/debt ledgers are attached, native semantic page storage is available
+payload fallback, counter mirror, and debt-log storage primitive into native
+index-AM semantic ingestion and deeper fold coverage. A200/A210 status surfaces
+now make that boundary explicit: SQL overlay/debt ledgers are attached, native
+semantic page storage is available
 as a materialized semantic-delta mirror, native semantic debt counters are
 attached as a mirror, and direct native index-AM semantic posting ingestion
 remains disabled until the next storage slice lands.
@@ -1407,6 +1417,16 @@ The current shared delta implementation is intentionally narrow:
   `ii42_generation_cache_preload(...)` and auto-preload workers now also prewarm
   structurally valid native semantic payload pages alongside the hot base and
   lexical/tombstone delta layers.
+- A200g native semantic debt log pages are now a second durable index-AM
+  semantic storage primitive. They use their own page kind and metapage segment,
+  expose `ii42_index_native_semantic_debt_log_status/validate/store/load/clear`,
+  preserve stored bytes across normal and immediate-stop restart, coexist with
+  native semantic payload pages and lexical/tombstone delta tails, survive
+  semantic-payload clear, and are cleared by refresh/reindex lifecycle. The log
+  body is intentionally opaque at this stage. SQL overlay/debt rows are still
+  authoritative for worker selection and semantic debt maintenance; the native
+  debt log proves the page/lifecycle foundation needed for direct index-AM
+  semantic ingestion without claiming that ingestion is already attached.
 - the built-in C worker candidate comparator now carries the same shared-holder
   convergence signals as the SQL due helper: semantic shared-resident repair,
   lexical delta publish due, tombstone delta publish due, and covered-delta
@@ -1504,10 +1524,11 @@ and tested, but it is still not the final direct native index-AM semantic
 ingestion layout.
 
 A200g has started this transition with native payload pages, native debt counter
-mirrors, and tail lifecycle maintenance. The remaining native work is narrower
-now: extend these pages from materialized payload mirrors into native index-AM
-semantic posting ingestion, then fold native semantic tails into the base
-generation instead of preserving them as a separate compact payload segment.
+mirrors, native debt-log pages, and tail lifecycle maintenance. The remaining
+native work is narrower now: parse and consume native debt-log records inside
+the index-AM semantic posting ingestion path, then fold native semantic tails
+into the base generation instead of preserving them as a separate compact
+payload segment.
 
 ## Non-Goals For A200
 

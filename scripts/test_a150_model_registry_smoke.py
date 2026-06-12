@@ -868,6 +868,26 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         IF to_regprocedure(
+            'ii42_index_native_semantic_debt_log_status(regclass)'
+        ) IS NULL
+            OR to_regprocedure(
+                'ii42_index_native_semantic_debt_log_validate(regclass)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_index_native_semantic_debt_log_store'
+                || '(regclass,bytea,integer)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_index_native_semantic_debt_log_load(regclass)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_index_native_semantic_debt_log_clear(regclass)'
+            ) IS NULL THEN
+            RAISE EXCEPTION
+                'native semantic debt log storage functions are missing';
+        END IF;
+
+        IF to_regprocedure(
             'ii42_model_semantic_maintenance_plan(regclass)'
         ) IS NULL THEN
             RAISE EXCEPTION 'ii42_model_semantic_maintenance_plan is missing';
@@ -1232,7 +1252,7 @@ def smoke_sql(model_path: Path) -> str:
         IF (
             mutable_contract
             #>>'{{a200_scope,native_semantic_page_storage_role}}'
-        ) <> 'materialized_semantic_delta_mirror'
+        ) <> 'materialized_semantic_delta_mirror_and_debt_log'
             OR (
                 mutable_contract
                 #>>'{{a200_scope,native_semantic_index_am_ingestion_attached}}'
@@ -1319,6 +1339,18 @@ def smoke_sql(model_path: Path) -> str:
             mutable_status
             #>>'{{segments,delta_segment,native_semantic_page_storage_available}}'
         )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_status
+                #>>'{{semantic_debt,native_semantic_debt_log_pages_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_status
+                #>>'{{semantic_debt,native_semantic_debt_log_present}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_status
+                #>>'{{semantic_debt,native_semantic_debt_log_valid}}'
+            )::boolean IS DISTINCT FROM true
             OR (
                 mutable_status
                 #>>'{{segments,delta_segment,native_semantic_index_am_ingestion_attached}}'
@@ -2228,7 +2260,7 @@ def a200b_mutable_overlay_sql() -> str:
             status->>'native_semantic_page_storage_available'
         )::boolean IS DISTINCT FROM true
             OR status->>'native_semantic_page_storage_role'
-                <> 'materialized_semantic_delta_mirror'
+                <> 'materialized_semantic_delta_mirror_and_debt_log'
             OR (
                 status->>'native_semantic_index_am_ingestion_attached'
             )::boolean IS DISTINCT FROM false
@@ -3161,13 +3193,23 @@ def a200c_semantic_debt_sql() -> str:
             debt_status->>'native_semantic_page_storage_available'
         )::boolean IS DISTINCT FROM true
             OR debt_status->>'native_semantic_page_storage_role'
-                <> 'materialized_semantic_delta_mirror'
+                <> 'materialized_semantic_delta_mirror_and_debt_log'
             OR (
                 debt_status->>'native_index_am_counters_attached'
             )::boolean IS DISTINCT FROM true
             OR (
                 debt_status->>'native_semantic_debt_counter_mirror_consistent'
             )::boolean IS DISTINCT FROM true
+            OR (
+                debt_status->>'native_semantic_debt_log_pages_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                debt_status->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                debt_status->>'native_semantic_debt_log_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (debt_status->>'native_semantic_debt_log_bytes')::int8 <> 0
             OR (
                 debt_status->>'native_semantic_debt_ingestion_attached'
             )::boolean IS DISTINCT FROM false

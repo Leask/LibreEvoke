@@ -86,6 +86,7 @@
 #define II42_AM_PAGE_DELTA 3
 #define II42_AM_PAGE_GENERATION_DATA 4
 #define II42_AM_PAGE_SEMANTIC_DELTA 5
+#define II42_AM_PAGE_SEMANTIC_DEBT_LOG 6
 
 #define II42_AM_FLAG_STALE UINT16_C(0x0001)
 #define II42_AM_FLAG_CORRUPT UINT16_C(0x0002)
@@ -402,6 +403,11 @@ typedef struct ii42_am_meta_page
     uint32 semantic_debt_failed_tuples;
     uint64 semantic_debt_pending_bytes_estimate;
     uint32 semantic_debt_counter_generation;
+    BlockNumber semantic_debt_log_start_blkno;
+    uint32 semantic_debt_log_data_pages;
+    uint32 semantic_debt_log_generation;
+    uint32 semantic_debt_log_record_count;
+    uint64 semantic_debt_log_bytes_len;
 } ii42_am_meta_page;
 
 typedef struct ii42_am_data_page
@@ -827,6 +833,10 @@ static BlockNumber ii42_am_semantic_delta_end_blkno(
     const ii42_am_meta_page *meta,
     BlockNumber nblocks
 );
+static BlockNumber ii42_am_semantic_debt_log_end_blkno(
+    const ii42_am_meta_page *meta,
+    BlockNumber nblocks
+);
 static void ii42_am_prewarm_delta_pages(
     Relation indexRelation,
     const ii42_am_meta_page *meta
@@ -851,6 +861,11 @@ Datum ii42_index_native_semantic_delta_load(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_clear(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_debt_status(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_debt_set(PG_FUNCTION_ARGS);
+Datum ii42_index_native_semantic_debt_log_status(PG_FUNCTION_ARGS);
+Datum ii42_index_native_semantic_debt_log_validate(PG_FUNCTION_ARGS);
+Datum ii42_index_native_semantic_debt_log_store(PG_FUNCTION_ARGS);
+Datum ii42_index_native_semantic_debt_log_load(PG_FUNCTION_ARGS);
+Datum ii42_index_native_semantic_debt_log_clear(PG_FUNCTION_ARGS);
 Datum ii42_field_aware_query_tokens(PG_FUNCTION_ARGS);
 static void ii42_am_scan_init(
     IndexScanDesc scan,
@@ -10325,7 +10340,7 @@ ii42_am_note_delta_record(
     }
     else
     {
-        meta->delta_bytes_len += (uint64) value_bytes_len;
+    meta->delta_bytes_len += (uint64) value_bytes_len;
     }
     MarkBufferDirty(meta_buffer);
     if (RelationNeedsWAL(indexRelation))
@@ -10579,11 +10594,12 @@ ii42_am_payload_data_pages_required(size_t bytes_len)
 }
 
 static void
-ii42_am_write_semantic_delta_pages_at(
+ii42_am_write_generation_payload_pages_at(
     Relation indexRelation,
     const uint8_t *bytes,
     size_t bytes_len,
     uint32 generation,
+    uint16 page_kind,
     BlockNumber target_start_blkno,
     uint32 *data_pages_out
 )
@@ -10604,7 +10620,7 @@ ii42_am_write_semantic_delta_pages_at(
         memset(&page_header, 0, sizeof(page_header));
         page_header.magic = II42_AM_MAGIC;
         page_header.version = II42_AM_VERSION;
-        page_header.page_kind = II42_AM_PAGE_SEMANTIC_DELTA;
+        page_header.page_kind = page_kind;
         page_header.used_bytes = (uint32) copy_len;
         page_header.generation = generation;
         page_header.ordinal = ordinal++;
@@ -10619,6 +10635,48 @@ ii42_am_write_semantic_delta_pages_at(
         (*data_pages_out)++;
         offset += copy_len;
     }
+}
+
+static void
+ii42_am_write_semantic_delta_pages_at(
+    Relation indexRelation,
+    const uint8_t *bytes,
+    size_t bytes_len,
+    uint32 generation,
+    BlockNumber target_start_blkno,
+    uint32 *data_pages_out
+)
+{
+    ii42_am_write_generation_payload_pages_at(
+        indexRelation,
+        bytes,
+        bytes_len,
+        generation,
+        II42_AM_PAGE_SEMANTIC_DELTA,
+        target_start_blkno,
+        data_pages_out
+    );
+}
+
+static void
+ii42_am_write_semantic_debt_log_pages_at(
+    Relation indexRelation,
+    const uint8_t *bytes,
+    size_t bytes_len,
+    uint32 generation,
+    BlockNumber target_start_blkno,
+    uint32 *data_pages_out
+)
+{
+    ii42_am_write_generation_payload_pages_at(
+        indexRelation,
+        bytes,
+        bytes_len,
+        generation,
+        II42_AM_PAGE_SEMANTIC_DEBT_LOG,
+        target_start_blkno,
+        data_pages_out
+    );
 }
 
 typedef struct ii42_am_generation_stream_writer
@@ -11979,6 +12037,10 @@ ii42_am_try_truncate_retired_tail(
     keep_blocks = Max(
         keep_blocks,
         ii42_am_semantic_delta_end_blkno(meta_inout, nblocks)
+    );
+    keep_blocks = Max(
+        keep_blocks,
+        ii42_am_semantic_debt_log_end_blkno(meta_inout, nblocks)
     );
     keep_blocks = Max(keep_blocks, (BlockNumber) 1);
     if (keep_blocks >= nblocks && !move_empty_delta_start)
@@ -14781,6 +14843,44 @@ ii42_am_semantic_delta_end_blkno(
     return (BlockNumber) end_blkno;
 }
 
+static BlockNumber
+ii42_am_semantic_debt_log_end_blkno(
+    const ii42_am_meta_page *meta,
+    BlockNumber nblocks
+)
+{
+    uint64 end_blkno;
+
+    if (meta == NULL || meta->semantic_debt_log_data_pages == 0)
+    {
+        return 0;
+    }
+    if (meta->storage_version != II42_AM_STORAGE_SEGMENTED ||
+        meta->semantic_debt_log_start_blkno == InvalidBlockNumber ||
+        meta->semantic_debt_log_start_blkno == 0)
+    {
+        return nblocks;
+    }
+    end_blkno = (uint64) meta->semantic_debt_log_start_blkno +
+        (uint64) meta->semantic_debt_log_data_pages;
+    if (end_blkno > (uint64) nblocks)
+    {
+        return nblocks;
+    }
+    return (BlockNumber) end_blkno;
+}
+
+static bool
+ii42_am_segment_overlaps(
+    uint64 lhs_start,
+    uint64 lhs_end,
+    uint64 rhs_start,
+    uint64 rhs_end
+)
+{
+    return lhs_start < rhs_end && rhs_start < lhs_end;
+}
+
 static void
 ii42_am_normalize_meta_storage(
     ii42_am_meta_page *meta,
@@ -14790,6 +14890,7 @@ ii42_am_normalize_meta_storage(
     uint64 end_blkno;
     uint64 delta_end_blkno;
     uint64 semantic_end_blkno;
+    uint64 debt_log_end_blkno;
 
     if (meta == NULL)
     {
@@ -14806,6 +14907,8 @@ ii42_am_normalize_meta_storage(
         (uint64) meta->delta_data_pages;
     semantic_end_blkno = (uint64) meta->semantic_delta_start_blkno +
         (uint64) meta->semantic_delta_data_pages;
+    debt_log_end_blkno = (uint64) meta->semantic_debt_log_start_blkno +
+        (uint64) meta->semantic_debt_log_data_pages;
     if (meta->active_start_blkno == 0 ||
         end_blkno > (uint64) nblocks ||
         meta->delta_start_blkno == 0 ||
@@ -14819,7 +14922,32 @@ ii42_am_normalize_meta_storage(
           ((uint64) meta->semantic_delta_start_blkno < end_blkno &&
            semantic_end_blkno > (uint64) meta->active_start_blkno) ||
           ((uint64) meta->semantic_delta_start_blkno < delta_end_blkno &&
-           semantic_end_blkno > (uint64) meta->delta_start_blkno))))
+           semantic_end_blkno > (uint64) meta->delta_start_blkno))) ||
+        (meta->semantic_debt_log_data_pages > 0 &&
+         (meta->semantic_debt_log_start_blkno == InvalidBlockNumber ||
+          meta->semantic_debt_log_start_blkno == 0 ||
+          debt_log_end_blkno > (uint64) nblocks ||
+          ii42_am_segment_overlaps(
+              (uint64) meta->semantic_debt_log_start_blkno,
+              debt_log_end_blkno,
+              (uint64) meta->active_start_blkno,
+              end_blkno
+          ) ||
+          ii42_am_segment_overlaps(
+              (uint64) meta->semantic_debt_log_start_blkno,
+              debt_log_end_blkno,
+              (uint64) meta->delta_start_blkno,
+              delta_end_blkno
+          ) ||
+          (
+              meta->semantic_delta_data_pages > 0 &&
+              ii42_am_segment_overlaps(
+                  (uint64) meta->semantic_debt_log_start_blkno,
+                  debt_log_end_blkno,
+                  (uint64) meta->semantic_delta_start_blkno,
+                  semantic_end_blkno
+              )
+          ))))
     {
         meta->flags |= II42_AM_FLAG_CORRUPT |
             II42_AM_FLAG_REBUILD_REQUIRED;
@@ -15045,6 +15173,23 @@ ii42_am_payload_health(
                 health_out->rebuild_required = true;
                 health_out->status = "corrupt";
                 health_out->reason = "semantic_delta_out_of_bounds";
+                return;
+            }
+        }
+        if (meta->semantic_debt_log_data_pages > 0)
+        {
+            uint64 debt_log_end =
+                (uint64) meta->semantic_debt_log_start_blkno +
+                (uint64) meta->semantic_debt_log_data_pages;
+
+            if (meta->semantic_debt_log_start_blkno == InvalidBlockNumber ||
+                meta->semantic_debt_log_start_blkno == 0 ||
+                debt_log_end > (uint64) nblocks)
+            {
+                health_out->corrupt = true;
+                health_out->rebuild_required = true;
+                health_out->status = "corrupt";
+                health_out->reason = "semantic_debt_log_out_of_bounds";
                 return;
             }
         }
@@ -28387,6 +28532,7 @@ ii42_am_live_segment_end_blkno(
     BlockNumber active_end;
     BlockNumber delta_end;
     BlockNumber semantic_end;
+    BlockNumber debt_log_end;
 
     if (meta == NULL || !ii42_am_meta_uses_segmented_storage(meta))
     {
@@ -28397,8 +28543,12 @@ ii42_am_live_segment_end_blkno(
         (BlockNumber) meta->active_data_pages;
     delta_end = ii42_am_delta_end_blkno(meta, nblocks);
     semantic_end = ii42_am_semantic_delta_end_blkno(meta, nblocks);
+    debt_log_end = ii42_am_semantic_debt_log_end_blkno(meta, nblocks);
 
-    return Max(Max(active_end, delta_end), Max(semantic_end, (BlockNumber) 1));
+    return Max(
+        Max(active_end, delta_end),
+        Max(Max(semantic_end, debt_log_end), (BlockNumber) 1)
+    );
 }
 
 static bool
@@ -28482,6 +28632,7 @@ ii42_am_update_native_semantic_delta_meta(
 
         recptr = log_newpage_buffer(meta_buffer, false);
         PageSetLSN(meta_page_raw, recptr);
+        XLogFlush(recptr);
     }
     UnlockReleaseBuffer(meta_buffer);
 }
@@ -29044,6 +29195,615 @@ ii42_index_native_semantic_delta_clear(PG_FUNCTION_ARGS)
     PG_RETURN_TEXT_P(result);
 }
 
+static uint32
+ii42_am_next_semantic_debt_log_generation(const ii42_am_meta_page *meta)
+{
+    if (meta == NULL || meta->semantic_debt_log_generation == UINT32_MAX)
+    {
+        return UINT32_MAX;
+    }
+    return meta->semantic_debt_log_generation + 1;
+}
+
+static void
+ii42_am_update_native_semantic_debt_log_meta(
+    Relation indexRelation,
+    BlockNumber start_blkno,
+    uint32 data_pages,
+    uint32 generation,
+    uint32 record_count,
+    uint64 bytes_len
+)
+{
+    Buffer meta_buffer;
+    Page meta_page_raw;
+    ii42_am_meta_page *meta;
+
+    meta_buffer = ReadBufferExtended(
+        indexRelation,
+        MAIN_FORKNUM,
+        0,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+    meta_page_raw = BufferGetPage(meta_buffer);
+    meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
+    if (meta->magic != II42_AM_MAGIC ||
+        meta->version != II42_AM_VERSION ||
+        meta->page_kind != II42_AM_PAGE_META)
+    {
+        UnlockReleaseBuffer(meta_buffer);
+        ereport(ERROR, (errmsg("invalid ii42 index metapage")));
+    }
+
+    meta->semantic_debt_log_start_blkno = start_blkno;
+    meta->semantic_debt_log_data_pages = data_pages;
+    meta->semantic_debt_log_generation = generation;
+    meta->semantic_debt_log_record_count = record_count;
+    meta->semantic_debt_log_bytes_len = bytes_len;
+
+    MarkBufferDirty(meta_buffer);
+    if (RelationNeedsWAL(indexRelation))
+    {
+        XLogRecPtr recptr;
+
+        recptr = log_newpage_buffer(meta_buffer, false);
+        PageSetLSN(meta_page_raw, recptr);
+        XLogFlush(recptr);
+    }
+    UnlockReleaseBuffer(meta_buffer);
+}
+
+static void
+ii42_am_store_native_semantic_debt_log(
+    Relation indexRelation,
+    const uint8_t *bytes,
+    size_t bytes_len,
+    uint32 record_count
+)
+{
+    ii42_am_meta_page meta;
+    uint32 data_pages;
+    uint32 expected_pages;
+    uint32 generation;
+    BlockNumber start_blkno;
+    BlockNumber previous_start_blkno = InvalidBlockNumber;
+    uint32 previous_data_pages = 0;
+    bool reuse_previous_segment = false;
+    bool exclusive_locked = false;
+
+    ii42_am_lock_maintenance(indexRelation);
+    PG_TRY();
+    {
+        ii42_am_read_meta(indexRelation, &meta);
+        if (!ii42_am_meta_uses_segmented_storage(&meta))
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("unsupported ii42 index storage layout"),
+                    errhint("Rebuild the index to use segmented generations.")
+                )
+            );
+        }
+
+        if (bytes_len == 0)
+        {
+            ii42_am_update_native_semantic_debt_log_meta(
+                indexRelation,
+                0,
+                0,
+                ii42_am_next_semantic_debt_log_generation(&meta),
+                0,
+                0
+            );
+            (void) ii42_am_try_truncate_unused_tail(indexRelation);
+        }
+        else
+        {
+            expected_pages = ii42_am_payload_data_pages_required(bytes_len);
+            generation = ii42_am_next_semantic_debt_log_generation(&meta);
+            previous_start_blkno = meta.semantic_debt_log_start_blkno;
+            previous_data_pages = meta.semantic_debt_log_data_pages;
+            if (previous_data_pages >= expected_pages &&
+                previous_start_blkno != InvalidBlockNumber &&
+                previous_start_blkno > 0 &&
+                (uint64) previous_start_blkno +
+                    (uint64) previous_data_pages <=
+                    (uint64) ii42_am_relation_nblocks(indexRelation) &&
+                ConditionalLockRelation(indexRelation, AccessExclusiveLock))
+            {
+                exclusive_locked = true;
+                reuse_previous_segment = true;
+            }
+            start_blkno = reuse_previous_segment
+                ? previous_start_blkno
+                : RelationGetNumberOfBlocks(indexRelation);
+            ii42_am_write_semantic_debt_log_pages_at(
+                indexRelation,
+                bytes,
+                bytes_len,
+                generation,
+                start_blkno,
+                &data_pages
+            );
+            if (data_pages != expected_pages)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 semantic debt log page count mismatch"))
+                );
+            }
+            ii42_am_update_native_semantic_debt_log_meta(
+                indexRelation,
+                start_blkno,
+                data_pages,
+                generation,
+                record_count,
+                (uint64) bytes_len
+            );
+            if (reuse_previous_segment &&
+                previous_data_pages > data_pages &&
+                previous_start_blkno + (BlockNumber) previous_data_pages ==
+                    ii42_am_relation_nblocks(indexRelation))
+            {
+                RelationTruncate(
+                    indexRelation,
+                    previous_start_blkno + (BlockNumber) data_pages
+                );
+            }
+            if (exclusive_locked)
+            {
+                UnlockRelation(indexRelation, AccessExclusiveLock);
+                exclusive_locked = false;
+            }
+        }
+    }
+    PG_CATCH();
+    {
+        if (exclusive_locked)
+        {
+            UnlockRelation(indexRelation, AccessExclusiveLock);
+        }
+        ii42_am_unlock_maintenance(indexRelation);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    ii42_am_unlock_maintenance(indexRelation);
+}
+
+static bytea *
+ii42_am_load_native_semantic_debt_log(Relation indexRelation)
+{
+    ii42_am_meta_page meta;
+    const Size header_size = ii42_am_generation_page_header_size();
+    const Size max_payload = ii42_am_generation_page_max_payload();
+    uint64 remaining;
+    uint64 expected_pages;
+    uint8_t *dest;
+    bytea *result;
+    uint32 page_index;
+
+    ii42_am_read_meta(indexRelation, &meta);
+    if (meta.semantic_debt_log_bytes_len >
+        (uint64) MaxAllocSize - VARHDRSZ)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic debt log is too large")));
+    }
+    if (meta.semantic_debt_log_bytes_len == 0 ||
+        meta.semantic_debt_log_data_pages == 0)
+    {
+        result = (bytea *) palloc(VARHDRSZ);
+        SET_VARSIZE(result, VARHDRSZ);
+        return result;
+    }
+    expected_pages = ((uint64) meta.semantic_debt_log_bytes_len +
+        (uint64) max_payload - 1) / (uint64) max_payload;
+    if (expected_pages != (uint64) meta.semantic_debt_log_data_pages)
+    {
+        ereport(ERROR, (errmsg("ii42 semantic debt log metapage mismatch")));
+    }
+
+    result = (bytea *) palloc(
+        VARHDRSZ + (Size) meta.semantic_debt_log_bytes_len
+    );
+    SET_VARSIZE(
+        result,
+        VARHDRSZ + (Size) meta.semantic_debt_log_bytes_len
+    );
+    dest = (uint8_t *) VARDATA(result);
+    remaining = meta.semantic_debt_log_bytes_len;
+
+    for (page_index = 0; page_index < meta.semantic_debt_log_data_pages;
+         page_index++)
+    {
+        BlockNumber blkno =
+            meta.semantic_debt_log_start_blkno + (BlockNumber) page_index;
+        Buffer buffer;
+        Page page;
+        const char *page_data;
+        ii42_am_generation_data_page *page_header;
+        Size copy_len;
+
+        buffer = ReadBufferExtended(
+            indexRelation,
+            MAIN_FORKNUM,
+            blkno,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(buffer, BUFFER_LOCK_SHARE);
+        page = BufferGetPage(buffer);
+        page_data = (const char *) PageGetContents(page);
+        page_header = (ii42_am_generation_data_page *) page_data;
+        if (page_header->magic != II42_AM_MAGIC ||
+            page_header->version != II42_AM_VERSION ||
+            page_header->page_kind != II42_AM_PAGE_SEMANTIC_DEBT_LOG ||
+            page_header->generation != meta.semantic_debt_log_generation ||
+            page_header->ordinal != page_index ||
+            page_header->used_bytes > max_payload)
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("invalid ii42 semantic debt log page")));
+        }
+        copy_len = (Size) Min(remaining, (uint64) page_header->used_bytes);
+        if (copy_len == 0 ||
+            (page_index + 1 < meta.semantic_debt_log_data_pages &&
+             page_header->used_bytes < max_payload))
+        {
+            UnlockReleaseBuffer(buffer);
+            ereport(ERROR, (errmsg("truncated ii42 semantic debt log")));
+        }
+        memcpy(dest, page_data + header_size, copy_len);
+        UnlockReleaseBuffer(buffer);
+        dest += copy_len;
+        remaining -= (uint64) copy_len;
+    }
+    if (remaining != 0)
+    {
+        ereport(ERROR, (errmsg("truncated ii42 semantic debt log")));
+    }
+    return result;
+}
+
+static text *
+ii42_am_native_semantic_debt_log_status_text(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+)
+{
+    char *state;
+
+    state = psprintf(
+        "ii42_native_semantic_debt_log("
+        "index_oid=%u, "
+        "present=%s, "
+        "start_blkno=%u, "
+        "data_pages=%u, "
+        "generation=%u, "
+        "record_count=%u, "
+        "bytes=%llu)",
+        RelationGetRelid(indexRelation),
+        meta->semantic_debt_log_bytes_len > 0 &&
+            meta->semantic_debt_log_data_pages > 0 ? "true" : "false",
+        meta->semantic_debt_log_start_blkno,
+        meta->semantic_debt_log_data_pages,
+        meta->semantic_debt_log_generation,
+        meta->semantic_debt_log_record_count,
+        (unsigned long long) meta->semantic_debt_log_bytes_len
+    );
+    return cstring_to_text(state);
+}
+
+static void
+ii42_am_validate_native_semantic_debt_log(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    ii42_am_native_semantic_delta_validation_state *state
+)
+{
+    const Size max_payload = ii42_am_generation_page_max_payload();
+    const Size header_size = ii42_am_generation_page_header_size();
+    uint64 expected_pages = 0;
+    BlockNumber nblocks;
+    uint64 end_blkno = 0;
+
+    state->present = false;
+    state->valid = true;
+    state->reason = "ok";
+    state->checked_pages = 0;
+    state->failed_ordinal = UINT32_MAX;
+
+    if (meta == NULL)
+    {
+        state->reason = "missing_meta";
+        state->valid = false;
+        nblocks = 0;
+    }
+    else
+    {
+        state->present = meta->semantic_debt_log_bytes_len > 0 ||
+            meta->semantic_debt_log_data_pages > 0;
+        nblocks = ii42_am_relation_nblocks(indexRelation);
+        if (!state->present)
+        {
+            state->reason = "not_present";
+        }
+        else if (meta->semantic_debt_log_bytes_len == 0 ||
+                 meta->semantic_debt_log_data_pages == 0)
+        {
+            state->reason = "incomplete_meta";
+            state->valid = false;
+        }
+        else if (meta->semantic_debt_log_bytes_len >
+                 (uint64) MaxAllocSize - VARHDRSZ)
+        {
+            state->reason = "bytes_too_large";
+            state->valid = false;
+        }
+        else
+        {
+            expected_pages =
+                ((uint64) meta->semantic_debt_log_bytes_len +
+                 (uint64) max_payload - 1) / (uint64) max_payload;
+            end_blkno = (uint64) meta->semantic_debt_log_start_blkno +
+                (uint64) meta->semantic_debt_log_data_pages;
+            if (expected_pages !=
+                (uint64) meta->semantic_debt_log_data_pages)
+            {
+                state->reason = "page_count_mismatch";
+                state->valid = false;
+            }
+            else if (meta->semantic_debt_log_start_blkno ==
+                        InvalidBlockNumber ||
+                     meta->semantic_debt_log_start_blkno == 0 ||
+                     (uint64) meta->semantic_debt_log_start_blkno >=
+                        (uint64) nblocks ||
+                     end_blkno > (uint64) nblocks)
+            {
+                state->reason = "out_of_bounds";
+                state->valid = false;
+            }
+        }
+    }
+
+    if (state->valid && state->present)
+    {
+        uint64 remaining = meta->semantic_debt_log_bytes_len;
+        uint32 page_index;
+
+        for (page_index = 0; page_index < meta->semantic_debt_log_data_pages;
+             page_index++)
+        {
+            BlockNumber blkno =
+                meta->semantic_debt_log_start_blkno +
+                (BlockNumber) page_index;
+            Buffer buffer;
+            Page page;
+            const char *page_data;
+            ii42_am_generation_data_page *page_header;
+            Size copy_len;
+
+            buffer = ReadBufferExtended(
+                indexRelation,
+                MAIN_FORKNUM,
+                blkno,
+                RBM_NORMAL,
+                NULL
+            );
+            LockBuffer(buffer, BUFFER_LOCK_SHARE);
+            page = BufferGetPage(buffer);
+            page_data = (const char *) PageGetContents(page);
+            page_header = (ii42_am_generation_data_page *) page_data;
+            state->checked_pages++;
+            if (page_header->magic != II42_AM_MAGIC ||
+                page_header->version != II42_AM_VERSION ||
+                page_header->page_kind != II42_AM_PAGE_SEMANTIC_DEBT_LOG ||
+                page_header->generation != meta->semantic_debt_log_generation ||
+                page_header->ordinal != page_index ||
+                page_header->used_bytes > max_payload)
+            {
+                state->reason = "invalid_page_header";
+                state->valid = false;
+                state->failed_ordinal = page_index;
+                UnlockReleaseBuffer(buffer);
+                break;
+            }
+            copy_len = (Size) Min(remaining, (uint64) page_header->used_bytes);
+            if (copy_len == 0 ||
+                (page_index + 1 < meta->semantic_debt_log_data_pages &&
+                 page_header->used_bytes < max_payload) ||
+                page_header->used_bytes < copy_len ||
+                header_size + page_header->used_bytes >
+                    BLCKSZ - SizeOfPageHeaderData)
+            {
+                state->reason = "truncated_payload";
+                state->valid = false;
+                state->failed_ordinal = page_index;
+                UnlockReleaseBuffer(buffer);
+                break;
+            }
+            UnlockReleaseBuffer(buffer);
+            remaining -= (uint64) copy_len;
+        }
+        if (state->valid && remaining != 0)
+        {
+            state->reason = "truncated_payload";
+            state->valid = false;
+        }
+    }
+}
+
+static text *
+ii42_am_native_semantic_debt_log_validation_text(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+)
+{
+    ii42_am_native_semantic_delta_validation_state validation;
+    char *state;
+
+    ii42_am_validate_native_semantic_debt_log(
+        indexRelation,
+        meta,
+        &validation
+    );
+
+    state = psprintf(
+        "ii42_native_semantic_debt_log_validation("
+        "index_oid=%u, "
+        "present=%s, "
+        "valid=%s, "
+        "reason=%s, "
+        "start_blkno=%u, "
+        "data_pages=%u, "
+        "generation=%u, "
+        "record_count=%u, "
+        "bytes=%llu, "
+        "checked_pages=%u, "
+        "failed_ordinal=%u)",
+        RelationGetRelid(indexRelation),
+        validation.present ? "true" : "false",
+        validation.valid ? "true" : "false",
+        validation.reason,
+        meta != NULL ? meta->semantic_debt_log_start_blkno : 0,
+        meta != NULL ? meta->semantic_debt_log_data_pages : 0,
+        meta != NULL ? meta->semantic_debt_log_generation : 0,
+        meta != NULL ? meta->semantic_debt_log_record_count : 0,
+        (unsigned long long) (
+            meta != NULL ? meta->semantic_debt_log_bytes_len : 0
+        ),
+        validation.checked_pages,
+        validation.failed_ordinal
+    );
+    return cstring_to_text(state);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_native_semantic_debt_log_status);
+Datum
+ii42_index_native_semantic_debt_log_status(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ii42_am_meta_page meta;
+    text *result;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    ii42_am_require_index_relation(indexRelation);
+    ii42_am_read_meta(indexRelation, &meta);
+    result = ii42_am_native_semantic_debt_log_status_text(
+        indexRelation,
+        &meta
+    );
+    index_close(indexRelation, AccessShareLock);
+
+    PG_RETURN_TEXT_P(result);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_native_semantic_debt_log_validate);
+Datum
+ii42_index_native_semantic_debt_log_validate(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ii42_am_meta_page meta;
+    text *result;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    ii42_am_require_index_relation(indexRelation);
+    ii42_am_read_meta(indexRelation, &meta);
+    result = ii42_am_native_semantic_debt_log_validation_text(
+        indexRelation,
+        &meta
+    );
+    index_close(indexRelation, AccessShareLock);
+
+    PG_RETURN_TEXT_P(result);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_native_semantic_debt_log_store);
+Datum
+ii42_index_native_semantic_debt_log_store(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    bytea *payload = PG_GETARG_BYTEA_PP(1);
+    int32 record_count_arg = PG_GETARG_INT32(2);
+    Relation indexRelation;
+    ii42_am_meta_page meta;
+    text *result;
+    Size payload_len;
+
+    if (record_count_arg < 0)
+    {
+        ereport(
+            ERROR,
+            (errmsg("semantic debt log record count cannot be negative"))
+        );
+    }
+    payload_len = VARSIZE_ANY_EXHDR(payload);
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, ShareUpdateExclusiveLock);
+    ii42_am_require_index_relation(indexRelation);
+    ii42_am_require_index_owner(indexRelation);
+    ii42_am_store_native_semantic_debt_log(
+        indexRelation,
+        (const uint8_t *) VARDATA_ANY(payload),
+        payload_len,
+        (uint32) record_count_arg
+    );
+    ii42_am_read_meta(indexRelation, &meta);
+    result = ii42_am_native_semantic_debt_log_status_text(
+        indexRelation,
+        &meta
+    );
+    index_close(indexRelation, ShareUpdateExclusiveLock);
+    PG_FREE_IF_COPY(payload, 1);
+
+    PG_RETURN_TEXT_P(result);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_native_semantic_debt_log_load);
+Datum
+ii42_index_native_semantic_debt_log_load(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    bytea *result;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    ii42_am_require_index_relation(indexRelation);
+    result = ii42_am_load_native_semantic_debt_log(indexRelation);
+    index_close(indexRelation, AccessShareLock);
+
+    PG_RETURN_BYTEA_P(result);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_native_semantic_debt_log_clear);
+Datum
+ii42_index_native_semantic_debt_log_clear(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ii42_am_meta_page meta;
+    text *result;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, ShareUpdateExclusiveLock);
+    ii42_am_require_index_relation(indexRelation);
+    ii42_am_require_index_owner(indexRelation);
+    ii42_am_store_native_semantic_debt_log(indexRelation, NULL, 0, 0);
+    ii42_am_read_meta(indexRelation, &meta);
+    result = ii42_am_native_semantic_debt_log_status_text(indexRelation, &meta);
+    index_close(indexRelation, ShareUpdateExclusiveLock);
+
+    PG_RETURN_TEXT_P(result);
+}
+
 static text *
 ii42_am_native_semantic_debt_status_text(
     Relation indexRelation,
@@ -29180,6 +29940,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     ii42_am_meta_page meta;
     ii42_am_payload_health_state health;
     ii42_am_native_semantic_delta_validation_state semantic_delta_validation;
+    ii42_am_native_semantic_delta_validation_state semantic_debt_log_validation;
     ii42_am_generation_descriptor descriptor;
     char path[MAXPGPATH];
     struct stat st;
@@ -29239,6 +30000,11 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         indexRelation,
         &meta,
         &semantic_delta_validation
+    );
+    ii42_am_validate_native_semantic_debt_log(
+        indexRelation,
+        &meta,
+        &semantic_debt_log_validation
     );
 
     dsm_share_eligible = ii42_am_generation_dsm_share_eligible(&meta);
@@ -29448,6 +30214,16 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "native_semantic_debt_failed=%u, "
         "native_semantic_debt_pending_bytes=%llu, "
         "native_semantic_debt_counter_generation=%u, "
+        "native_semantic_debt_log_present=%s, "
+        "native_semantic_debt_log_start_blkno=%u, "
+        "native_semantic_debt_log_pages=%u, "
+        "native_semantic_debt_log_generation=%u, "
+        "native_semantic_debt_log_records=%u, "
+        "native_semantic_debt_log_bytes=%llu, "
+        "native_semantic_debt_log_valid=%s, "
+        "native_semantic_debt_log_validation_reason=%s, "
+        "native_semantic_debt_log_validation_checked_pages=%u, "
+        "native_semantic_debt_log_validation_failed_ordinal=%u, "
         "flags=0x%x, "
         "active_start_blkno=%u, "
         "active_data_pages=%u, "
@@ -29533,6 +30309,17 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         meta.semantic_debt_failed_tuples,
         (unsigned long long) meta.semantic_debt_pending_bytes_estimate,
         meta.semantic_debt_counter_generation,
+        meta.semantic_debt_log_bytes_len > 0 &&
+            meta.semantic_debt_log_data_pages > 0 ? "true" : "false",
+        meta.semantic_debt_log_start_blkno,
+        meta.semantic_debt_log_data_pages,
+        meta.semantic_debt_log_generation,
+        meta.semantic_debt_log_record_count,
+        (unsigned long long) meta.semantic_debt_log_bytes_len,
+        semantic_debt_log_validation.valid ? "true" : "false",
+        semantic_debt_log_validation.reason,
+        semantic_debt_log_validation.checked_pages,
+        semantic_debt_log_validation.failed_ordinal,
         meta.flags,
         meta.active_start_blkno,
         meta.active_data_pages,
