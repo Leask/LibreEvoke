@@ -360,6 +360,13 @@ native-debt batch manifest hash, resolve-lock summary, and resolve-batch summary
 inside the native execution profile. That is the stable replacement boundary for
 moving the remaining encoder/posting writer into C/index-AM code without
 changing worker or operator-facing JSON.
+`ii42_model_semantic_native_posting_writer_apply_from_encoded(...)` now routes
+that same pre-encoded worker stream through the posting-writer seam. It takes
+the normal maintenance lock, derives the bounded native debt-log batch, tries
+the empty-tail and append/merge encoded native page helpers, releases the lock,
+and returns the writer-level handoff contract. The final C/index-AM writer is
+still intentionally marked unattached, but worker input no longer has to bypass
+the posting-writer boundary to exercise native semantic page storage.
 
 Semantic maintenance now also repairs a stale native semantic debt-log snapshot
 before consuming semantic debt. The SQL ledger remains authoritative, but a

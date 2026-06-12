@@ -939,6 +939,9 @@ Datum ii42_index_native_semantic_tombstone_store(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tombstone_load(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tombstone_clear(PG_FUNCTION_ARGS);
 Datum ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS);
+Datum ii42_model_semantic_native_posting_writer_apply_from_encoded(
+    PG_FUNCTION_ARGS
+);
 Datum ii42_field_aware_query_tokens(PG_FUNCTION_ARGS);
 static void ii42_am_scan_init(
     IndexScanDesc scan,
@@ -5749,6 +5752,411 @@ ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS)
         ereport(
             ERROR,
             (errmsg("ii42 native semantic posting writer returned null"))
+        );
+    }
+
+    result_tmp = DatumGetJsonbP(result_datum);
+    result_size = VARSIZE_ANY(result_tmp);
+    result = (Jsonb *) SPI_palloc(result_size);
+    memcpy(result, result_tmp, result_size);
+    SPI_finish();
+
+    PG_RETURN_POINTER(result);
+}
+
+PG_FUNCTION_INFO_V1(ii42_model_semantic_native_posting_writer_apply_from_encoded);
+Datum
+ii42_model_semantic_native_posting_writer_apply_from_encoded(PG_FUNCTION_ARGS)
+{
+    Oid index_oid;
+    Jsonb *encoded_records;
+    int32 max_rows = 0;
+    int32 impact_head_size = 0;
+    bool max_rows_isnull;
+    bool impact_head_size_isnull;
+    Oid argtypes[4] = {OIDOID, JSONBOID, INT4OID, INT4OID};
+    Datum values[4];
+    char nulls[4] = {' ', ' ', ' ', ' '};
+    char *schema_name = NULL;
+    char *query;
+    int spi_result;
+    Datum result_datum;
+    bool isnull = false;
+    Jsonb *result_tmp;
+    Jsonb *result;
+    Size result_size;
+
+    if (PG_ARGISNULL(0))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 encoded native posting writer index is required"))
+        );
+    }
+    if (PG_ARGISNULL(1))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 encoded native posting writer records are required"))
+        );
+    }
+
+    index_oid = PG_GETARG_OID(0);
+    encoded_records = PG_GETARG_JSONB_P(1);
+    max_rows_isnull = PG_ARGISNULL(2);
+    impact_head_size_isnull = PG_ARGISNULL(3);
+
+    if (!max_rows_isnull)
+    {
+        max_rows = PG_GETARG_INT32(2);
+        if (max_rows < 1)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 encoded native posting writer max_rows must "
+                        "be >= 1"))
+            );
+        }
+    }
+    if (!impact_head_size_isnull)
+    {
+        impact_head_size = PG_GETARG_INT32(3);
+        if (impact_head_size < 1)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 encoded native posting writer "
+                        "impact_head_size must be >= 1"))
+            );
+        }
+    }
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("SPI_connect failed: %d", spi_result)));
+    }
+
+    spi_result = SPI_execute(
+        "SELECT n.nspname "
+        "FROM pg_catalog.pg_extension e "
+        "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
+        "WHERE e.extname = 'ii42'",
+        true,
+        1
+    );
+    if (spi_result != SPI_OK_SELECT)
+    {
+        SPI_finish();
+        ereport(ERROR, (errmsg("SPI_execute failed: %d", spi_result)));
+    }
+    if (SPI_processed > 0)
+    {
+        schema_name = SPI_getvalue(
+            SPI_tuptable->vals[0],
+            SPI_tuptable->tupdesc,
+            1
+        );
+    }
+    if (schema_name == NULL)
+    {
+        SPI_finish();
+        ereport(
+            ERROR,
+            (errmsg("ii42 extension schema could not be resolved"))
+        );
+    }
+
+    query = psprintf(
+        "WITH lock_attempt AS ("
+        "    SELECT %s.ii42_index_try_maintenance_lock("
+        "        $1::oid::regclass"
+        "    ) AS locked"
+        "), before_plan AS ("
+        "    SELECT %s.ii42_model_semantic_native_posting_writer_plan("
+        "        $1::oid::regclass, $3"
+        "    ) AS p"
+        "), batch_plan AS ("
+        "    SELECT COALESCE("
+        "        before_plan.p->'batch_plan', '{}'::jsonb"
+        "    ) AS b "
+        "    FROM before_plan"
+        "), empty_apply AS ("
+        "    SELECT CASE "
+        "        WHEN lock_attempt.locked "
+        "            AND COALESCE("
+        "                (batch_plan.b->>'record_stream_batch_ready')"
+        "                ::boolean,"
+        "                false"
+        "            ) "
+        "        THEN %s.ii42_model_semantic_native_ingestion_"
+        "apply_empty_tail_from_encoded("
+        "            $1::oid::regclass, batch_plan.b, $2, $4"
+        "        ) "
+        "        ELSE jsonb_build_object("
+        "            'api_version', 'A210',"
+        "            'operation',"
+        "                'semantic_native_ingestion_apply_empty_tail_"
+        "from_encoded',"
+        "            'applied', false,"
+        "            'apply_blocker',"
+        "                CASE WHEN NOT lock_attempt.locked "
+        "                    THEN 'maintenance_lock_busy' "
+        "                    ELSE COALESCE("
+        "                        batch_plan.b->>'batch_blocker',"
+        "                        before_plan.p->>'writer_blocker',"
+        "                        'batch_not_ready'"
+        "                    ) "
+        "                END,"
+        "            'encoded_input_contract',"
+        "                'A210.native_ingestion_encoded_records.v1'"
+        "        ) "
+        "    END AS e "
+        "    FROM lock_attempt, before_plan, batch_plan"
+        "), merge_apply AS ("
+        "    SELECT CASE "
+        "        WHEN lock_attempt.locked "
+        "            AND COALESCE((empty_apply.e->>'applied')::boolean, false)"
+        "                IS DISTINCT FROM true "
+        "            AND COALESCE("
+        "                (batch_plan.b->>'record_stream_batch_ready')"
+        "                ::boolean,"
+        "                false"
+        "            ) "
+        "        THEN %s.ii42_model_semantic_native_ingestion_"
+        "apply_merge_from_encoded("
+        "            $1::oid::regclass, batch_plan.b, $2, $4"
+        "        ) "
+        "        ELSE jsonb_build_object("
+        "            'api_version', 'A210',"
+        "            'operation',"
+        "                'semantic_native_ingestion_apply_merge_from_encoded',"
+        "            'applied', false,"
+        "            'apply_blocker',"
+        "                CASE "
+        "                    WHEN COALESCE("
+        "                        (empty_apply.e->>'applied')::boolean,"
+        "                        false"
+        "                    ) THEN 'empty_tail_already_applied' "
+        "                    WHEN NOT lock_attempt.locked "
+        "                        THEN 'maintenance_lock_busy' "
+        "                    ELSE COALESCE("
+        "                        empty_apply.e->>'apply_blocker',"
+        "                        batch_plan.b->>'batch_blocker',"
+        "                        before_plan.p->>'writer_blocker',"
+        "                        'batch_not_ready'"
+        "                    ) "
+        "                END,"
+        "            'encoded_input_contract',"
+        "                'A210.native_ingestion_encoded_records.v1'"
+        "        ) "
+        "    END AS m "
+        "    FROM lock_attempt, before_plan, batch_plan, empty_apply"
+        "), unlock_call AS ("
+        "    SELECT %s.ii42_index_maintenance_unlock("
+        "        $1::oid::regclass"
+        "    ) "
+        "    FROM lock_attempt, empty_apply, merge_apply "
+        "    WHERE lock_attempt.locked"
+        "), unlock_result AS ("
+        "    SELECT EXISTS(SELECT 1 FROM unlock_call) AS unlocked"
+        "), after_plan AS ("
+        "    SELECT %s.ii42_model_semantic_native_posting_writer_plan("
+        "        $1::oid::regclass, $3"
+        "    ) AS p "
+        "    FROM unlock_result"
+        ") "
+        "SELECT jsonb_build_object("
+        "    'api_version', 'A210',"
+        "    'operation',"
+        "        'semantic_native_posting_writer_apply_from_encoded',"
+        "    'writer_contract_version',"
+        "        'A210.native_posting_writer_apply_from_encoded.v1',"
+        "    'writer_entrypoint',"
+        "        'c_spi_native_posting_writer_apply_from_encoded',"
+        "    'index_name', $1::oid::regclass::text,"
+        "    'requested_max_rows', $3,"
+        "    'requested_impact_head_size', $4,"
+        "    'encoded_input_contract',"
+        "        'A210.native_ingestion_encoded_records.v1',"
+        "    'encoded_records_input_count',"
+        "        CASE WHEN jsonb_typeof($2) = 'array' "
+        "            THEN jsonb_array_length($2) "
+        "            ELSE 0 "
+        "        END,"
+        "    'applied',"
+        "        COALESCE((empty_apply.e->>'applied')::boolean, false)"
+        "        OR COALESCE((merge_apply.m->>'applied')::boolean, false),"
+        "    'reason', CASE "
+        "        WHEN COALESCE((empty_apply.e->>'applied')::boolean, false)"
+        "            THEN 'native_empty_tail_apply_from_encoded_converged' "
+        "        WHEN COALESCE((merge_apply.m->>'applied')::boolean, false)"
+        "            THEN 'native_append_merge_apply_from_encoded_converged' "
+        "        ELSE COALESCE("
+        "            merge_apply.m->>'apply_blocker',"
+        "            empty_apply.e->>'apply_blocker',"
+        "            before_plan.p->>'writer_blocker',"
+        "            'unknown'"
+        "        ) "
+        "    END,"
+        "    'maintenance_lock_acquired', lock_attempt.locked,"
+        "    'maintenance_lock_released',"
+        "        COALESCE((SELECT unlocked FROM unlock_result), false),"
+        "    'single_call_c_spi_native_posting_writer_attached', true,"
+        "    'single_call_c_spi_native_posting_writer_contract',"
+        "        'A210.native_posting_writer_apply_from_encoded.v1',"
+        "    'single_call_c_index_am_posting_writer_attached', false,"
+        "    'current_orchestration',"
+        "        'c_spi_native_posting_writer_from_encoded_over_c_primitives',"
+        "    'target_orchestration', 'single_c_index_am_posting_writer',"
+        "    'encoded_worker_data_plane_attached', true,"
+        "    'worker_handoff_contract',"
+        "        'A210.encoded_native_page_apply.v1',"
+        "    'direct_empty_tail_apply_used',"
+        "        COALESCE((empty_apply.e->>'applied')::boolean, false),"
+        "    'direct_merge_apply_used',"
+        "        COALESCE((merge_apply.m->>'applied')::boolean, false),"
+        "    'native_record_stream_batch_consumed',"
+        "        COALESCE((empty_apply.e->>'applied')::boolean, false)"
+        "        OR COALESCE((merge_apply.m->>'applied')::boolean, false),"
+        "    'applied_batch_manifest_sha256',"
+        "        COALESCE("
+        "            empty_apply.e->>'batch_manifest_sha256',"
+        "            merge_apply.m->>'batch_manifest_sha256',"
+        "            before_plan.p->>'batch_manifest_sha256'"
+        "        ),"
+        "    'before_batch_manifest_sha256',"
+        "        before_plan.p->>'batch_manifest_sha256',"
+        "    'after_batch_manifest_sha256',"
+        "        after_plan.p->>'batch_manifest_sha256',"
+        "    'semantic_posting_materialization_route', CASE "
+        "        WHEN COALESCE((empty_apply.e->>'applied')::boolean, false)"
+        "            THEN 'native_semantic_empty_tail_apply_from_encoded' "
+        "        WHEN COALESCE((merge_apply.m->>'applied')::boolean, false)"
+        "            THEN 'native_semantic_append_merge_apply_from_encoded' "
+        "        ELSE 'none' "
+        "    END,"
+        "    'writer_ready_after',"
+        "        COALESCE((after_plan.p->>'writer_ready')::boolean, false),"
+        "    'writer_blocker_after',"
+        "        COALESCE(after_plan.p->>'writer_blocker',"
+        "                 'posting_writer_plan_unavailable'),"
+        "    'native_execution_profile', CASE "
+        "        WHEN COALESCE((empty_apply.e->>'applied')::boolean, false)"
+        "            THEN COALESCE("
+        "                empty_apply.e->'native_execution_profile',"
+        "                '{}'::jsonb"
+        "            ) "
+        "        ELSE COALESCE("
+        "            merge_apply.m->'native_execution_profile',"
+        "            '{}'::jsonb"
+        "        ) "
+        "    END,"
+        "    'direct_empty_tail_apply', empty_apply.e,"
+        "    'direct_merge_apply', merge_apply.m,"
+        "    'before_plan', before_plan.p,"
+        "    'after_plan', after_plan.p"
+        ") || jsonb_build_object("
+        "    'sql_ledger_authoritative', true,"
+        "    'sql_ledger_authority_scope',"
+        "        COALESCE("
+        "            before_plan.p->>'sql_ledger_authority_scope',"
+        "            'resolve_preflight_repair_and_row_locks'"
+        "        ),"
+        "    'native_record_stream_is_authoritative',"
+        "        COALESCE("
+        "            (before_plan.p"
+        "             ->>'native_record_stream_is_authoritative')::boolean,"
+        "            false"
+        "        ),"
+        "    'native_record_stream_authority_scope',"
+        "        COALESCE("
+        "            before_plan.p->>'native_record_stream_authority_scope',"
+        "            before_plan.p"
+        "                #>>'{batch_plan,native_record_stream_authority_scope}',"
+        "            'none'"
+        "        ),"
+        "    'native_record_selection_authority',"
+        "        COALESCE("
+        "            before_plan.p->>'native_record_selection_authority',"
+        "            before_plan.p"
+        "                #>>'{batch_plan,native_record_selection_authority}',"
+        "            'sql_debt_ledger'"
+        "        ),"
+        "    'current_worker_input_source',"
+        "        before_plan.p->>'current_worker_input_source',"
+        "    'semantic_posting_materialization_target',"
+        "        before_plan.p->>'semantic_posting_materialization_target'"
+        ") "
+        "FROM lock_attempt, before_plan, empty_apply, merge_apply, after_plan",
+        quote_identifier(schema_name),
+        quote_identifier(schema_name),
+        quote_identifier(schema_name),
+        quote_identifier(schema_name),
+        quote_identifier(schema_name),
+        quote_identifier(schema_name)
+    );
+
+    values[0] = ObjectIdGetDatum(index_oid);
+    values[1] = PointerGetDatum(encoded_records);
+    if (max_rows_isnull)
+    {
+        values[2] = (Datum) 0;
+        nulls[2] = 'n';
+    }
+    else
+    {
+        values[2] = Int32GetDatum(max_rows);
+    }
+    if (impact_head_size_isnull)
+    {
+        values[3] = (Datum) 0;
+        nulls[3] = 'n';
+    }
+    else
+    {
+        values[3] = Int32GetDatum(impact_head_size);
+    }
+
+    spi_result = SPI_execute_with_args(
+        query,
+        4,
+        argtypes,
+        values,
+        nulls,
+        false,
+        0
+    );
+    if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
+    {
+        uint64 processed = SPI_processed;
+
+        SPI_finish();
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 encoded native posting writer failed"),
+                errdetail(
+                    "SPI result %d, processed " UINT64_FORMAT ".",
+                    spi_result,
+                    processed
+                )
+            )
+        );
+    }
+
+    result_datum = SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        1,
+        &isnull
+    );
+    if (isnull)
+    {
+        SPI_finish();
+        ereport(
+            ERROR,
+            (errmsg("ii42 encoded native posting writer returned null"))
         );
     }
 

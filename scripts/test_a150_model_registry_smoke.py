@@ -932,6 +932,10 @@ def smoke_sql(model_path: Path) -> str:
                 || '_from_encoded(regclass,jsonb,jsonb,int4)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_model_semantic_native_posting_writer_apply'
+                || '_from_encoded(regclass,jsonb,int4,int4)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_model_semantic_native_tail_fold_plan(regclass,int4)'
             ) IS NULL
             OR to_regprocedure(
@@ -6417,6 +6421,9 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         encoded_apply_batch jsonb;
         encoded_apply_records jsonb;
         encoded_apply_status jsonb;
+        encoded_writer_batch jsonb;
+        encoded_writer_records jsonb;
+        encoded_writer_status jsonb;
         merge_batch jsonb;
         merge_plan jsonb;
         merge_apply_status jsonb;
@@ -6610,6 +6617,105 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'A210 encoded empty-tail apply wrote delta generation rows: %',
                 native_generation_rows;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_encoded_tail_a150_idx'::regclass,
+            'encoded-writer-doc',
+            'encode',
+            NULL::tid,
+            'encoded writer semantic sparse atoms',
+            NULL,
+            '{{"source": "a210-posting-writer-from-encoded"}}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_native_ingestion_batch(
+            'docs_direct_encoded_tail_a150_idx'::regclass,
+            10
+        )
+        INTO encoded_writer_batch;
+
+        SELECT jsonb_agg(
+            record.value || jsonb_build_object(
+                'atoms', '[811, 812]'::jsonb,
+                'weights', '[1.0, 0.25]'::jsonb
+            )
+            ORDER BY (record.value->>'row_ordinal')::int4
+        )
+        INTO encoded_writer_records
+        FROM jsonb_array_elements(encoded_writer_batch->'records')
+            AS record(value)
+        WHERE record.value->>'operation' <> 'delete';
+
+        SELECT ii42_model_semantic_native_posting_writer_apply_from_encoded(
+            'docs_direct_encoded_tail_a150_idx'::regclass,
+            encoded_writer_records,
+            10,
+            16
+        )
+        INTO encoded_writer_status;
+
+        IF encoded_writer_status->>'api_version' <> 'A210'
+            OR encoded_writer_status->>'operation'
+                <> 'semantic_native_posting_writer_apply_from_encoded'
+            OR (
+                encoded_writer_status->>'applied'
+            )::boolean IS DISTINCT FROM true
+            OR encoded_writer_status->>'reason'
+                <> 'native_append_merge_apply_from_encoded_converged'
+            OR (
+                encoded_writer_status->>'maintenance_lock_acquired'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                encoded_writer_status->>'maintenance_lock_released'
+            )::boolean IS DISTINCT FROM true
+            OR encoded_writer_status->>'writer_entrypoint'
+                <> 'c_spi_native_posting_writer_apply_from_encoded'
+            OR encoded_writer_status->>'encoded_input_contract'
+                <> 'A210.native_ingestion_encoded_records.v1'
+            OR encoded_writer_status->>'worker_handoff_contract'
+                <> 'A210.encoded_native_page_apply.v1'
+            OR (
+                encoded_writer_status
+                ->>'encoded_worker_data_plane_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                encoded_writer_status->>'direct_empty_tail_apply_used'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                encoded_writer_status->>'direct_merge_apply_used'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                encoded_writer_status->>'native_record_stream_batch_consumed'
+            )::boolean IS DISTINCT FROM true
+            OR encoded_writer_status->>'applied_batch_manifest_sha256'
+                <> encoded_writer_batch->>'batch_manifest_sha256'
+            OR encoded_writer_status->>'before_batch_manifest_sha256'
+                <> encoded_writer_batch->>'batch_manifest_sha256'
+            OR encoded_writer_status->>'semantic_posting_materialization_route'
+                <> 'native_semantic_append_merge_apply_from_encoded'
+            OR encoded_writer_status#>>'{{direct_merge_apply,operation}}'
+                <> 'semantic_native_ingestion_apply_merge_from_encoded'
+            OR encoded_writer_status
+                #>>'{{native_execution_profile,worker_handoff_contract}}'
+                <> 'A210.encoded_native_page_apply.v1'
+            OR (
+                encoded_writer_status
+                #>>'{{native_execution_profile,encoded_worker_data_plane_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR NOT EXISTS (
+                SELECT 1
+                FROM jsonb_array_elements(
+                    encoded_writer_status
+                    ->'direct_merge_apply'
+                    ->'native_doc_map'
+                ) AS row(value)
+                WHERE row.value->>'doc_key' = 'encoded-writer-doc'
+            ) THEN
+            RAISE EXCEPTION
+                'A210 posting writer from encoded mismatch: %',
+                encoded_writer_status;
         END IF;
 
         PERFORM ii42_model_semantic_debt_record(

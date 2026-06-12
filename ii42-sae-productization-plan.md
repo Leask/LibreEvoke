@@ -1681,6 +1681,17 @@ Current completed slice:
     bridge and native-only worker cases separately. This gives the future
     C/index-AM writer one stable result contract to preserve while its body
     stops delegating through C/SPI SQL orchestration.
+85. A210 routes pre-encoded worker rows through the posting-writer seam.
+    `ii42_model_semantic_native_posting_writer_apply_from_encoded(...)` now
+    takes the normal maintenance lock, derives the bounded native debt-log
+    batch from the SQL ledger, and applies the batch through the guarded
+    empty-tail or append/merge `*_from_encoded` native page helpers. It reports
+    `A210.native_posting_writer_apply_from_encoded.v1`,
+    `A210.encoded_native_page_apply.v1`, the consumed batch manifest, and the
+    selected native materialization route. This closes the worker-facing
+    encoded data-plane gap without changing the remaining truth:
+    `single_call_c_index_am_posting_writer_attached=false` until the wrapper
+    body is replaced by the final C/index-AM posting writer.
 
 Next engineering work:
 

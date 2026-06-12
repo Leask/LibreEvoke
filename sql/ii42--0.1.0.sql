@@ -11509,6 +11509,33 @@ single_call_c_index_am_posting_writer_attached=false until this C/SPI entrypoint
 is replaced by index-AM writer code.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_posting_writer_apply_from_encoded(
+    index_name regclass,
+    encoded_records jsonb,
+    max_rows int4 DEFAULT NULL,
+    impact_head_size int4 DEFAULT NULL
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME',
+    'ii42_model_semantic_native_posting_writer_apply_from_encoded'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION
+ii42_model_semantic_native_posting_writer_apply_from_encoded(
+    regclass,
+    jsonb,
+    int4,
+    int4
+) IS
+$ii42_comment$
+Run the A210 pre-encoded worker data-plane through the native posting-writer
+entrypoint. The C/SPI wrapper takes the normal maintenance lock, derives the
+bounded native debt-log batch, tries the empty-tail and append/merge
+`*_from_encoded` native page apply helpers, releases the lock, and returns the
+same writer-level handoff contract. This keeps pre-encoded worker rows behind
+the posting-writer seam while the final C/index-AM writer is still unattached.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_native_ingestion_resolve_batch_c(
     debt_table regclass,
     index_name regclass,
