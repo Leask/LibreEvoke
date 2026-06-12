@@ -5674,6 +5674,30 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 encoded_apply_status#>>'{{native_doc_map,0,doc_key}}'
             ) <> 'encoded-tail-doc'
+            OR encoded_apply_status->>'worker_handoff_contract'
+                <> 'A210.encoded_native_page_apply.v1'
+            OR encoded_apply_status->>'batch_manifest_sha256'
+                <> encoded_apply_batch->>'batch_manifest_sha256'
+            OR (
+                encoded_apply_status
+                #>>'{{native_execution_profile,worker_handoff_contract}}'
+            ) <> 'A210.encoded_native_page_apply.v1'
+            OR (
+                encoded_apply_status
+                #>>'{{native_execution_profile,batch_manifest_sha256}}'
+            ) <> encoded_apply_batch->>'batch_manifest_sha256'
+            OR (
+                encoded_apply_status
+                #>>'{{native_execution_profile,encoded_worker_data_plane_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                encoded_apply_status
+                #>>'{{native_execution_profile,resolve_lock_ready}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                encoded_apply_status
+                #>>'{{native_execution_profile,resolve_lock_matched_rows}}'
+            )::int <> 1
             OR (
                 encoded_apply_status
                 #>>'{{native_execution_profile,route}}'
@@ -7008,6 +7032,28 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR merge_apply_status->>'payload_validation' NOT LIKE '%valid=true%'
             OR merge_apply_status#>>'{{native_doc_map,2,doc_key}}'
                 <> 'direct-doc-3'
+            OR merge_apply_status->>'worker_handoff_contract'
+                <> 'A210.encoded_native_page_apply.v1'
+            OR merge_apply_status->>'batch_manifest_sha256'
+                <> merge_batch->>'batch_manifest_sha256'
+            OR merge_apply_status
+                #>>'{{native_execution_profile,worker_handoff_contract}}'
+                <> 'A210.encoded_native_page_apply.v1'
+            OR merge_apply_status
+                #>>'{{native_execution_profile,batch_manifest_sha256}}'
+                <> merge_batch->>'batch_manifest_sha256'
+            OR (
+                merge_apply_status
+                #>>'{{native_execution_profile,encoded_worker_data_plane_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                merge_apply_status
+                #>>'{{native_execution_profile,resolve_lock_ready}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                merge_apply_status
+                #>>'{{native_execution_profile,resolve_lock_matched_rows}}'
+            )::int <> 1
             OR merge_apply_status#>>'{{native_execution_profile,route}}'
                 <> 'plpgsql_native_append_merge_from_encoded'
             OR merge_apply_status#>>'{{native_execution_profile,source}}'

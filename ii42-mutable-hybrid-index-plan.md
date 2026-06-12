@@ -326,6 +326,12 @@ has stopped being authoritative. Status surfaces now expose this as
 `native_semantic_encoded_worker_data_plane_attached`, keeping the completed
 encoded native-page data plane separate from the unfinished direct C/index-AM
 posting ingestion path.
+The encoded empty-tail and append/merge apply results now also expose
+`worker_handoff_contract = A210.encoded_native_page_apply.v1` plus the
+native-debt batch manifest hash and resolve-lock summary inside the native
+execution profile. That is the stable replacement boundary for moving the
+remaining SQL row loop into a C/index-AM posting writer without changing worker
+or operator-facing JSON.
 
 Semantic maintenance now also repairs a stale native semantic debt-log snapshot
 before consuming semantic debt. The SQL ledger remains authoritative, but a
