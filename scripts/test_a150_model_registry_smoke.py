@@ -5898,11 +5898,31 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 apply_status
+                #>>'{{resolve_preflight,locks_requested}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                apply_status
                 #>>'{{resolve_preflight,locks_acquired}}'
-            )::boolean IS DISTINCT FROM true
+            )::boolean IS DISTINCT FROM false
             OR (
                 apply_status
                 #>>'{{resolve_preflight,matched_rows}}'
+            )::int <> 1
+            OR (
+                apply_status
+                #>>'{{resolve_lock,ready}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                apply_status
+                #>>'{{resolve_lock,locks_requested}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                apply_status
+                #>>'{{resolve_lock,locks_acquired}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                apply_status
+                #>>'{{resolve_lock,matched_rows}}'
             )::int <> 1
             OR (
                 apply_status
@@ -6189,11 +6209,31 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 maintain_status
+                #>>'{{direct_merge_apply,resolve_preflight,locks_requested}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintain_status
                 #>>'{{direct_merge_apply,resolve_preflight,locks_acquired}}'
-            )::boolean IS DISTINCT FROM true
+            )::boolean IS DISTINCT FROM false
             OR (
                 maintain_status
                 #>>'{{direct_merge_apply,resolve_preflight,matched_rows}}'
+            )::int <> 1
+            OR (
+                maintain_status
+                #>>'{{direct_merge_apply,resolve_lock,ready}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                #>>'{{direct_merge_apply,resolve_lock,locks_requested}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                #>>'{{direct_merge_apply,resolve_lock,locks_acquired}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                #>>'{{direct_merge_apply,resolve_lock,matched_rows}}'
             )::int <> 1
             OR (
                 maintain_status
@@ -6266,11 +6306,31 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 maintain_status
+                #>>'{{direct_merge_apply,resolve_preflight,locks_requested}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintain_status
                 #>>'{{direct_merge_apply,resolve_preflight,locks_acquired}}'
-            )::boolean IS DISTINCT FROM true
+            )::boolean IS DISTINCT FROM false
             OR (
                 maintain_status
                 #>>'{{direct_merge_apply,resolve_preflight,matched_rows}}'
+            )::int <> 1
+            OR (
+                maintain_status
+                #>>'{{direct_merge_apply,resolve_lock,ready}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                #>>'{{direct_merge_apply,resolve_lock,locks_requested}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                #>>'{{direct_merge_apply,resolve_lock,locks_acquired}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                #>>'{{direct_merge_apply,resolve_lock,matched_rows}}'
             )::int <> 1
             OR (
                 maintain_status

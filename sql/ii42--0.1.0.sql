@@ -10477,7 +10477,8 @@ $ii42_comment$;
 CREATE FUNCTION ii42_model_semantic_native_ingestion_resolve_preflight(
     debt_table regclass,
     index_name regclass,
-    batch_plan jsonb
+    batch_plan jsonb,
+    lock_rows boolean DEFAULT true
 )
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
@@ -10487,6 +10488,10 @@ DECLARE
     options jsonb;
     generation_id text;
     status jsonb := '{}'::jsonb;
+    lock_clause text := CASE
+        WHEN lock_rows THEN 'FOR UPDATE OF debt'
+        ELSE ''
+    END;
 BEGIN
     options := ii42_index_model_options(index_name);
     generation_id := options->>'generation_id';
@@ -10537,7 +10542,7 @@ BEGIN
                     OR debt.base_doc_ord IS NOT DISTINCT FROM
                         records.base_doc_ord
                 )
-            FOR UPDATE OF debt
+            %2$s
         ),
         missing AS (
             SELECT records.*
@@ -10577,6 +10582,7 @@ BEGIN
             'ready',
                 stats.batch_rows > 0
                 AND stats.batch_rows = stats.matched_rows,
+            'locks_requested', $6,
             'blocker',
                 CASE
                     WHEN stats.batch_rows = 0 THEN 'no_batch_records'
@@ -10585,11 +10591,17 @@ BEGIN
                     ELSE 'none'
                 END,
             'missing_records', stats.missing_records,
-            'locks_acquired', stats.batch_rows = stats.matched_rows
+            'locks_acquired',
+                $6
+                AND stats.batch_rows > 0
+                AND stats.batch_rows = stats.matched_rows,
+            'debt_rows_locked',
+                CASE WHEN $6 THEN stats.matched_rows ELSE 0 END
         )
         FROM stats
         $SQL$,
-        debt_table
+        debt_table,
+        lock_clause
     )
     INTO status
     USING
@@ -10597,7 +10609,8 @@ BEGIN
         index_name::oid,
         generation_id,
         index_name::text,
-        debt_table::text;
+        debt_table::text,
+        lock_rows;
 
     RETURN status;
 END;
@@ -10606,14 +10619,17 @@ $$;
 COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_resolve_preflight(
     regclass,
     regclass,
-    jsonb
+    jsonb,
+    boolean
 ) IS
 $ii42_comment$
-Validate and lock the SQL semantic debt rows that a native debt-log batch is
-about to consume. Direct native semantic page writes call this before storing
-pages, so stale or concurrently consumed native batch records fail before the
-index relation is modified. The SQL debt ledger remains authoritative while the
-native debt-log stream supplies deterministic batch ordering.
+Validate, and optionally lock, the SQL semantic debt rows that a native debt-log
+batch is about to consume. Direct native semantic page writes first validate the
+batch without locks before expensive payload building, then lock the matching
+rows immediately before storing pages. Stale or concurrently consumed native
+batch records therefore fail before the index relation is modified, while the
+SQL debt ledger remains authoritative and the native debt-log stream supplies
+deterministic batch ordering.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_build_payload(
@@ -12122,6 +12138,7 @@ DECLARE
     resolve_status jsonb;
     resolve_row_count int4;
     resolve_preflight jsonb := '{}'::jsonb;
+    resolve_lock jsonb := '{}'::jsonb;
 BEGIN
     IF effective_head_size <= 0 THEN
         RAISE EXCEPTION
@@ -12236,7 +12253,8 @@ BEGIN
         ii42_model_semantic_native_ingestion_resolve_preflight(
             debt_table,
             index_name,
-            batch_plan
+            batch_plan,
+            false
         );
     IF COALESCE(
         (resolve_preflight->>'ready')::boolean,
@@ -12323,6 +12341,39 @@ BEGIN
             payload_rows;
     END IF;
 
+    resolve_lock :=
+        ii42_model_semantic_native_ingestion_resolve_preflight(
+            debt_table,
+            index_name,
+            batch_plan,
+            true
+        );
+    IF COALESCE(
+        (resolve_lock->>'ready')::boolean,
+        false
+    ) IS DISTINCT FROM true THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_ingestion_apply_merge',
+            'index_name', index_name::text,
+            'applied', false,
+            'apply_blocker',
+                COALESCE(
+                    resolve_lock->>'blocker',
+                    'semantic_debt_resolve_lock_failed'
+                ),
+            'native_status_before', native_status_before,
+            'native_validation', native_validation,
+            'native_payload_validation', native_payload_validation,
+            'native_payload_checksum_valid', native_payload_checksum_valid,
+            'payload_validation', generation_validation,
+            'payload_rows', payload_rows,
+            'resolve_preflight', resolve_preflight,
+            'resolve_lock', resolve_lock,
+            'batch_plan', batch_plan
+        );
+    END IF;
+
     publish_metadata := jsonb_build_object(
         'role', 'semantic_delta',
         'api_version', 'A210',
@@ -12350,7 +12401,8 @@ BEGIN
             native_metadata->>'native_payload_sha256',
         'source_batch',
             (batch_plan - 'records') || jsonb_build_object(
-                'resolve_preflight', resolve_preflight
+                'resolve_preflight', resolve_preflight,
+                'resolve_lock', resolve_lock
             )
     );
 
@@ -12478,6 +12530,7 @@ BEGIN
         'native_counter_sync', native_counter_sync,
         'semantic_delta_status', semantic_delta_status,
         'resolve_preflight', resolve_preflight,
+        'resolve_lock', resolve_lock,
         'native_execution_profile', jsonb_build_object(
             'route', 'plpgsql_native_append_merge',
             'source', 'native_semantic_tail_plus_native_debt_log',
@@ -13871,6 +13924,7 @@ DECLARE
     resolve_status jsonb;
     resolve_row_count int4;
     resolve_preflight jsonb := '{}'::jsonb;
+    resolve_lock jsonb := '{}'::jsonb;
 BEGIN
     IF effective_head_size <= 0 THEN
         RAISE EXCEPTION
@@ -13957,7 +14011,8 @@ BEGIN
         ii42_model_semantic_native_ingestion_resolve_preflight(
             debt_table,
             index_name,
-            batch_plan
+            batch_plan,
+            false
         );
     IF COALESCE(
         (resolve_preflight->>'ready')::boolean,
@@ -14044,6 +14099,38 @@ BEGIN
             encoded_rows;
     END IF;
 
+    resolve_lock :=
+        ii42_model_semantic_native_ingestion_resolve_preflight(
+            debt_table,
+            index_name,
+            batch_plan,
+            true
+        );
+    IF COALESCE(
+        (resolve_lock->>'ready')::boolean,
+        false
+    ) IS DISTINCT FROM true THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_ingestion_apply_empty_tail',
+            'index_name', index_name::text,
+            'applied', false,
+            'apply_blocker',
+                COALESCE(
+                    resolve_lock->>'blocker',
+                    'semantic_debt_resolve_lock_failed'
+                ),
+            'direct_empty_tail_apply_attached', true,
+            'overlay_status', overlay_status,
+            'native_status_before', native_status_before,
+            'payload_validation', generation_validation,
+            'payload_rows', payload_rows,
+            'resolve_preflight', resolve_preflight,
+            'resolve_lock', resolve_lock,
+            'batch_plan', batch_plan
+        );
+    END IF;
+
     publish_metadata := jsonb_build_object(
         'role', 'semantic_delta',
         'api_version', 'A210',
@@ -14065,7 +14152,8 @@ BEGIN
         'native_bundle_format', 'II42NSB1',
         'source_batch',
             (batch_plan - 'records') || jsonb_build_object(
-                'resolve_preflight', resolve_preflight
+                'resolve_preflight', resolve_preflight,
+                'resolve_lock', resolve_lock
             )
     );
 
@@ -14140,6 +14228,7 @@ BEGIN
         'native_counter_sync', native_counter_sync,
         'semantic_delta_status', semantic_delta_status,
         'resolve_preflight', resolve_preflight,
+        'resolve_lock', resolve_lock,
         'native_execution_profile', jsonb_build_object(
             'route', 'plpgsql_native_empty_tail_apply',
             'source', 'native_semantic_debt_log_batch_state',
