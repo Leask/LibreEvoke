@@ -620,6 +620,7 @@ def smoke_sql(model_path: Path) -> str:
         scoring_status jsonb;
         mutable_contract jsonb;
         mutable_status jsonb;
+        function_def text;
     BEGIN
         SELECT ii42_index_model_options('docs_a150_idx'::regclass)
         INTO opts;
@@ -919,6 +920,19 @@ def smoke_sql(model_path: Path) -> str:
         ) IS NULL THEN
             RAISE EXCEPTION
                 'ii42_model_semantic_debt_maintain_native is missing';
+        END IF;
+
+        SELECT pg_get_functiondef(
+            'ii42_index_maintain_due(integer)'::regprocedure
+        )
+        INTO function_def;
+
+        IF function_def NOT LIKE
+                '%ii42_model_semantic_debt_maintain_internal%'
+            OR function_def NOT LIKE
+                '%native_only_semantic_delta_maintenance%' THEN
+            RAISE EXCEPTION
+                'ii42_index_maintain_due semantic fallback ignores native route';
         END IF;
 
         IF to_regprocedure('ii42_index_touch_maintenance()') IS NULL THEN

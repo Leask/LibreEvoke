@@ -288,7 +288,11 @@ If the repair finds no pending semantic debt, it still reports a successful
 can distinguish useful repair from a true no-op. The C worker comparator and
 SQL `ii42_index_maintain_due(...)` helper both rank native semantic delta
 repair/clear and native debt-log repair in the same native-repair priority
-bucket.
+bucket. The SQL due-helper fallback also calls the same internal semantic
+maintenance implementation as the C worker and passes through the
+`native_semantic_delta_maintenance` route, so fallback execution cannot silently
+materialize a generation-table semantic delta for an index that opted into
+native-only materialization.
 
 ## Consistency Semantics
 

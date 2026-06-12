@@ -1723,7 +1723,14 @@ BEGIN
     FOR candidate IN
         SELECT
             c.oid::regclass AS index_name,
-            semantic_config.configured AS semantic_configured
+            semantic_config.configured AS semantic_configured,
+            COALESCE(
+                (
+                    semantic_plan.plan
+                    #>>'{maintenance_policy,native_only_semantic_delta_maintenance}'
+                )::boolean,
+                false
+            ) AS native_only_semantic_delta_maintenance
         FROM pg_catalog.pg_class c
         JOIN pg_catalog.pg_am am ON am.oid = c.relam
         JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid
@@ -1941,11 +1948,15 @@ BEGIN
         END IF;
 
         EXECUTE format(
-            'SELECT %I.ii42_model_semantic_debt_maintain($1)',
+            'SELECT %I.ii42_model_semantic_debt_maintain_internal('
+            || '$1, NULL::int4, $2'
+            || ')',
             extension_schema
         )
         INTO semantic_attempt
-        USING candidate.index_name;
+        USING
+            candidate.index_name,
+            candidate.native_only_semantic_delta_maintenance;
         IF COALESCE((semantic_attempt->>'maintained')::boolean, false)
            OR COALESCE((semantic_attempt->>'failed_rows')::int4, 0) > 0 THEN
             index_oid := candidate.index_name;
