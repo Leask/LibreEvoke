@@ -2581,6 +2581,7 @@ def a200b_mutable_overlay_sql() -> str:
         native_bad_metadata jsonb;
         native_bad_metadata_bytes bytea;
         native_bad_bundle bytea;
+        touch_result text;
     BEGIN
         SELECT array_agg(doc_key ORDER BY rank)
         INTO base_keys
@@ -3538,6 +3539,24 @@ def a200b_mutable_overlay_sql() -> str:
                 'A210 native-only query changed after fold: expected % actual %',
                 overlay_keys,
                 post_fold_native_only_keys;
+        END IF;
+
+        SELECT ii42_index_try_maintain('docs_a150_idx'::regclass)
+        INTO fold_result;
+
+        IF fold_result NOT LIKE '%reason=no_lexical_rebuild_due%' THEN
+            RAISE EXCEPTION
+                'A210 semantic-only wakeup fell through to rebuild: %',
+                fold_result;
+        END IF;
+
+        SELECT ii42_index_touch_maintenance()
+        INTO touch_result;
+
+        IF touch_result NOT LIKE '%mode=background_wakeup_deferred%' THEN
+            RAISE EXCEPTION
+                'A210 SQL touch should defer worker launch to commit: %',
+                touch_result;
         END IF;
 
         SELECT array_agg(doc_key ORDER BY rank)
