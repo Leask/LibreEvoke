@@ -4234,10 +4234,112 @@ def a200e_semantic_hardening_sql() -> str:
         plan_status jsonb;
         maintain_status jsonb;
         debt_status jsonb;
+        debt_log_consistency jsonb;
         overlay_status jsonb;
         initial_delta_rows int;
         failed_overlay_status jsonb;
+        due_index regclass;
+        due_result text;
     BEGIN
+        PERFORM ii42_index_native_semantic_debt_log_store(
+            'docs_a150_idx'::regclass,
+            convert_to(
+                jsonb_build_object(
+                    'api_version',
+                    'A210',
+                    'kind',
+                    'semantic_debt_log_snapshot',
+                    'index_oid',
+                    '0',
+                    'index_name',
+                    'docs_a150_idx',
+                    'debt_table',
+                    'a150.semantic_debt',
+                    'generation_id',
+                    ii42_model_mutable_semantic_delta_generation_id(
+                        'docs_a150_idx'::regclass
+                    ),
+                    'pending_total_tuples',
+                    0,
+                    'pending_encode_tuples',
+                    0,
+                    'pending_replace_tuples',
+                    0,
+                    'pending_delete_tuples',
+                    0,
+                    'pending_encode_bytes_estimate',
+                    0,
+                    'failed_tuples',
+                    0,
+                    'rows',
+                    '[]'::jsonb
+                )::text,
+                'UTF8'
+            ),
+            0
+        );
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_a170_idx'::regclass,
+            'a210-priority-pending-doc',
+            'encode',
+            NULL::tid,
+            'ordinary semantic pending debt should rank after native repair',
+            NULL,
+            '{"source": "a210-native-repair-priority"}'::jsonb
+        );
+
+        SELECT index_oid, result
+        INTO due_index, due_result
+        FROM ii42_index_maintain_due(1)
+        LIMIT 1;
+
+        IF due_index IS DISTINCT FROM 'docs_a150_idx'::regclass
+            OR due_result IS NULL
+            OR due_result NOT LIKE '%reason=semantic_delta%'
+            OR due_result LIKE '%semantic_delta_no_progress%'
+            OR due_result LIKE '%semantic_delta_error%' THEN
+            RAISE EXCEPTION
+                'A210 native debt-log repair priority mismatch: index=% result=%',
+                due_index,
+                due_result;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_native_log_consistency(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_log_consistency;
+
+        IF (
+            debt_log_consistency
+            ->>'native_semantic_debt_log_snapshot_consistent'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                debt_log_consistency->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 native repair priority left stale log: %',
+                debt_log_consistency;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_resolve(
+            'a150.semantic_debt'::regclass,
+            'docs_a170_idx'::regclass,
+            'a210-priority-pending-doc',
+            'cleared',
+            NULL,
+            '{"source": "a210-native-repair-priority-cleanup"}'::jsonb
+        )
+        INTO maintain_status;
+
+        IF (maintain_status->>'rows_affected')::int <> 1 THEN
+            RAISE EXCEPTION
+                'A210 native repair priority cleanup mismatch: %',
+                maintain_status;
+        END IF;
+
         SELECT ii42_model_mutable_overlay_status(
             'a150.mutable_overlay'::regclass,
             'docs_a150_idx'::regclass
