@@ -10349,6 +10349,8 @@ DECLARE
     failures jsonb := '[]'::jsonb;
     row_error text;
     native_counter_sync jsonb := '{}'::jsonb;
+    native_debt_log_repair_sync jsonb := '{}'::jsonb;
+    native_debt_log_repaired_before_consume boolean := false;
     semantic_debt_input_source text := 'sql_debt_ledger';
 BEGIN
     options := ii42_index_model_options(index_name);
@@ -10393,6 +10395,23 @@ BEGIN
             THEN 'native_semantic_debt_log_records'
         ELSE 'sql_debt_ledger'
     END;
+
+    IF native_only_semantic_delta
+        AND COALESCE(
+            (
+                maintenance_plan
+                #>>'{maintenance_priority,native_semantic_debt_log_repair}'
+            )::boolean,
+            false
+        ) THEN
+        native_debt_log_repair_sync :=
+            ii42_model_semantic_debt_sync_native_counters(
+                debt_table,
+                index_name
+            );
+        native_debt_log_repaired_before_consume := true;
+        maintenance_plan := ii42_model_semantic_maintenance_plan(index_name);
+    END IF;
 
     FOR debt IN
         EXECUTE CASE
@@ -10691,6 +10710,10 @@ BEGIN
         'effective_max_rows', effective_max_rows,
         'native_only_semantic_delta', native_only_semantic_delta,
         'semantic_debt_input_source', semantic_debt_input_source,
+        'native_semantic_debt_log_repaired_before_consume',
+            native_debt_log_repaired_before_consume,
+        'native_semantic_debt_log_repair_sync',
+            native_debt_log_repair_sync,
         'native_semantic_debt_log_records_consumed',
             native_only_semantic_delta AND processed_rows > 0,
         'maintenance_plan', maintenance_plan,
@@ -10759,8 +10782,11 @@ Internal A210 semantic-debt maintenance implementation shared by the default
 generation-table bridge and the native-only semantic page materialization path.
 The native-only mode consumes the validated native semantic debt-log record
 stream for row selection, then locks/resolves the SQL ledger row while SQL
-remains authoritative. This keeps existing C workers on the same lifecycle while
-the direct native semantic ingestion path is introduced in smaller slices.
+remains authoritative. If the native log is stale but structurally repairable,
+native-only maintenance first resynchronizes it from the authoritative SQL
+ledger before consuming records. This keeps existing C workers on the same
+lifecycle while the direct native semantic ingestion path is introduced in
+smaller slices.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_maintain(

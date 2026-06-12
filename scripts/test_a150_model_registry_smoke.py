@@ -3597,6 +3597,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         due_result text;
         opts jsonb;
         plan_status jsonb;
+        debt_log_consistency jsonb;
     BEGIN
         PERFORM ii42_model_semantic_debt_record(
             'a150.semantic_debt'::regclass,
@@ -3801,6 +3802,96 @@ def a200d_semantic_debt_maintain_sql() -> str:
             RAISE EXCEPTION
                 'A210 native semantic maintain lifecycle mismatch: %',
                 semantic_delta_status;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass,
+            'native-maintain-repair-doc',
+            'encode',
+            NULL::tid,
+            'native semantic maintain repairs stale debt log',
+            NULL,
+            '{"source": "a210-native-maintain-repair"}'::jsonb
+        );
+
+        PERFORM ii42_index_native_semantic_debt_log_store(
+            'docs_a150_idx'::regclass,
+            convert_to(
+                jsonb_build_object(
+                    'api_version',
+                    'A210',
+                    'kind',
+                    'semantic_debt_log_snapshot',
+                    'index_oid',
+                    '0',
+                    'index_name',
+                    'docs_a150_idx',
+                    'debt_table',
+                    'a150.semantic_debt',
+                    'generation_id',
+                    semantic_delta_generation_id,
+                    'pending_total_tuples',
+                    0,
+                    'pending_encode_tuples',
+                    0,
+                    'pending_replace_tuples',
+                    0,
+                    'pending_delete_tuples',
+                    0,
+                    'pending_encode_bytes_estimate',
+                    0,
+                    'failed_tuples',
+                    0,
+                    'rows',
+                    '[]'::jsonb
+                )::text,
+                'UTF8'
+            ),
+            0
+        );
+
+        SELECT ii42_model_semantic_debt_native_log_consistency(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_log_consistency;
+
+        IF (
+            debt_log_consistency
+            ->>'native_semantic_debt_log_snapshot_consistent'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 native stale debt log setup mismatch: %',
+                debt_log_consistency;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_maintain_native(
+            'docs_a150_idx'::regclass,
+            10
+        )
+        INTO maintain_status;
+
+        IF (
+            maintain_status
+            ->>'native_semantic_debt_log_repaired_before_consume'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_semantic_debt_log_records_consumed'
+            )::boolean IS DISTINCT FROM true
+            OR (maintain_status->>'encoded_rows')::int <> 1
+            OR (
+                maintain_status
+                #>>'{native_semantic_debt_log_repair_sync,pending_total_tuples}'
+            )::int <> 1
+            OR (
+                maintain_status
+                #>>'{semantic_delta_publish,operation}'
+            ) <> 'semantic_delta_publish_native' THEN
+            RAISE EXCEPTION
+                'A210 native stale debt log repair maintain mismatch: %',
+                maintain_status;
         END IF;
 
         ALTER INDEX docs_a150_idx SET (
