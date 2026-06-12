@@ -6485,6 +6485,8 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         encoded_writer_batch jsonb;
         encoded_writer_records jsonb;
         encoded_writer_status jsonb;
+        encoded_writer_error text;
+        lock_after_encoded_writer_error boolean;
         merge_batch jsonb;
         merge_plan jsonb;
         merge_apply_status jsonb;
@@ -6709,6 +6711,39 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             AS record(value)
         WHERE record.value->>'operation' <> 'delete';
 
+        encoded_writer_error := NULL;
+        BEGIN
+            PERFORM ii42_model_semantic_native_posting_writer_apply_from_encoded(
+                'docs_direct_encoded_tail_a150_idx'::regclass,
+                '[]'::jsonb,
+                10,
+                16
+            );
+            RAISE EXCEPTION
+                'A210 encoded writer should reject missing encoded rows';
+        EXCEPTION WHEN others THEN
+            encoded_writer_error := SQLERRM;
+        END;
+
+        IF encoded_writer_error NOT LIKE
+            'ii42 encoded native%ingestion rows are missing batch rows:%' THEN
+            RAISE EXCEPTION
+                'A210 encoded writer unexpected error path: %',
+                encoded_writer_error;
+        END IF;
+
+        lock_after_encoded_writer_error :=
+            ii42_index_try_maintenance_lock(
+                'docs_direct_encoded_tail_a150_idx'::regclass
+            );
+        IF lock_after_encoded_writer_error IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 encoded writer did not release maintenance lock on error';
+        END IF;
+        PERFORM ii42_index_maintenance_unlock(
+            'docs_direct_encoded_tail_a150_idx'::regclass
+        );
+
         SELECT ii42_model_semantic_native_posting_writer_apply_from_encoded(
             'docs_direct_encoded_tail_a150_idx'::regclass,
             encoded_writer_records,
@@ -6731,6 +6766,8 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 encoded_writer_status->>'maintenance_lock_released'
             )::boolean IS DISTINCT FROM true
+            OR encoded_writer_status->>'maintenance_lock_release_route'
+                <> 'c_wrapper_pg_try_cleanup'
             OR encoded_writer_status->>'writer_entrypoint'
                 <> 'c_spi_native_posting_writer_apply_from_encoded'
             OR encoded_writer_status->>'encoded_input_contract'

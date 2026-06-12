@@ -1981,11 +1981,14 @@ construction and leaves one encoder contract for the future worker/index-AM
 writer path. The writer readiness profile now reports
 `encoder_batch_contract_attached=true` and includes that helper in
 `current_c_primitives_attached`, so this dependency is visible to smoke tests
-instead of being an implied SQL detail. The next implementation slice is direct
-native semantic posting ingestion from the index AM/worker path, not basic
-tombstone visibility, delete-all lifecycle correctness, doc-id correctness,
-fold lifecycle correctness, append/merge visibility semantics, or merge wrapper
-encoder contract drift.
+instead of being an implied SQL detail. The encoded writer entrypoint also owns
+its per-index maintenance lock in the C wrapper now; SQL apply helpers only see
+the lock state and the C `PG_TRY/PG_CATCH` cleanup releases the advisory lock on
+normal return or ERROR. The next implementation slice is direct native semantic
+posting ingestion from the index AM/worker path, not basic tombstone visibility,
+delete-all lifecycle correctness, doc-id correctness, fold lifecycle
+correctness, append/merge visibility semantics, merge wrapper encoder contract
+drift, or encoded-writer maintenance-lock cleanup.
 
 ## Non-Goals For A200
 

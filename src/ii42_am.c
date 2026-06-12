@@ -5774,9 +5774,10 @@ ii42_model_semantic_native_posting_writer_apply_from_encoded(PG_FUNCTION_ARGS)
     int32 impact_head_size = 0;
     bool max_rows_isnull;
     bool impact_head_size_isnull;
-    Oid argtypes[4] = {OIDOID, JSONBOID, INT4OID, INT4OID};
-    Datum values[4];
-    char nulls[4] = {' ', ' ', ' ', ' '};
+    Relation indexRelation;
+    Oid argtypes[5] = {OIDOID, JSONBOID, INT4OID, INT4OID, BOOLOID};
+    Datum values[5];
+    char nulls[5] = {' ', ' ', ' ', ' ', ' '};
     char *schema_name = NULL;
     char *query;
     int spi_result;
@@ -5785,6 +5786,7 @@ ii42_model_semantic_native_posting_writer_apply_from_encoded(PG_FUNCTION_ARGS)
     Jsonb *result_tmp;
     Jsonb *result;
     Size result_size;
+    bool maintenance_locked = false;
 
     if (PG_ARGISNULL(0))
     {
@@ -5831,6 +5833,19 @@ ii42_model_semantic_native_posting_writer_apply_from_encoded(PG_FUNCTION_ARGS)
         }
     }
 
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_owner(indexRelation);
+    }
+    PG_FINALLY();
+    {
+        index_close(indexRelation, AccessShareLock);
+    }
+    PG_END_TRY();
+
     spi_result = SPI_connect();
     if (spi_result != SPI_OK_CONNECT)
     {
@@ -5867,11 +5882,10 @@ ii42_model_semantic_native_posting_writer_apply_from_encoded(PG_FUNCTION_ARGS)
         );
     }
 
+    maintenance_locked = ii42_am_try_maintenance_lock(index_oid);
     query = psprintf(
         "WITH lock_attempt AS ("
-        "    SELECT %s.ii42_index_try_maintenance_lock("
-        "        $1::oid::regclass"
-        "    ) AS locked"
+        "    SELECT $5::boolean AS locked"
         "), before_plan AS ("
         "    SELECT %s.ii42_model_semantic_native_posting_writer_plan("
         "        $1::oid::regclass, $3"
@@ -5952,19 +5966,10 @@ ii42_model_semantic_native_posting_writer_apply_from_encoded(PG_FUNCTION_ARGS)
         "        ) "
         "    END AS m "
         "    FROM lock_attempt, before_plan, batch_plan, empty_apply"
-        "), unlock_call AS ("
-        "    SELECT %s.ii42_index_maintenance_unlock("
-        "        $1::oid::regclass"
-        "    ) "
-        "    FROM lock_attempt, empty_apply, merge_apply "
-        "    WHERE lock_attempt.locked"
-        "), unlock_result AS ("
-        "    SELECT EXISTS(SELECT 1 FROM unlock_call) AS unlocked"
         "), after_plan AS ("
         "    SELECT %s.ii42_model_semantic_native_posting_writer_plan("
         "        $1::oid::regclass, $3"
-        "    ) AS p "
-        "    FROM unlock_result"
+        "    ) AS p"
         ") "
         "SELECT jsonb_build_object("
         "    'api_version', 'A210',"
@@ -6001,7 +6006,9 @@ ii42_model_semantic_native_posting_writer_apply_from_encoded(PG_FUNCTION_ARGS)
         "    END,"
         "    'maintenance_lock_acquired', lock_attempt.locked,"
         "    'maintenance_lock_released',"
-        "        COALESCE((SELECT unlocked FROM unlock_result), false),"
+        "        lock_attempt.locked,"
+        "    'maintenance_lock_release_route',"
+        "        'c_wrapper_pg_try_cleanup',"
         "    'single_call_c_spi_native_posting_writer_attached', true,"
         "    'single_call_c_spi_native_posting_writer_contract',"
         "        'A210.native_posting_writer_apply_from_encoded.v1',"
@@ -6092,8 +6099,6 @@ ii42_model_semantic_native_posting_writer_apply_from_encoded(PG_FUNCTION_ARGS)
         quote_identifier(schema_name),
         quote_identifier(schema_name),
         quote_identifier(schema_name),
-        quote_identifier(schema_name),
-        quote_identifier(schema_name),
         quote_identifier(schema_name)
     );
 
@@ -6117,54 +6122,71 @@ ii42_model_semantic_native_posting_writer_apply_from_encoded(PG_FUNCTION_ARGS)
     {
         values[3] = Int32GetDatum(impact_head_size);
     }
+    values[4] = BoolGetDatum(maintenance_locked);
 
-    spi_result = SPI_execute_with_args(
-        query,
-        4,
-        argtypes,
-        values,
-        nulls,
-        false,
-        0
-    );
-    if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
+    PG_TRY();
     {
-        uint64 processed = SPI_processed;
+        spi_result = SPI_execute_with_args(
+            query,
+            5,
+            argtypes,
+            values,
+            nulls,
+            false,
+            0
+        );
+        if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
+        {
+            uint64 processed = SPI_processed;
 
-        SPI_finish();
-        ereport(
-            ERROR,
-            (
-                errmsg("ii42 encoded native posting writer failed"),
-                errdetail(
-                    "SPI result %d, processed " UINT64_FORMAT ".",
-                    spi_result,
-                    processed
+            ereport(
+                ERROR,
+                (
+                    errmsg("ii42 encoded native posting writer failed"),
+                    errdetail(
+                        "SPI result %d, processed " UINT64_FORMAT ".",
+                        spi_result,
+                        processed
+                    )
                 )
-            )
-        );
-    }
+            );
+        }
 
-    result_datum = SPI_getbinval(
-        SPI_tuptable->vals[0],
-        SPI_tuptable->tupdesc,
-        1,
-        &isnull
-    );
-    if (isnull)
-    {
+        result_datum = SPI_getbinval(
+            SPI_tuptable->vals[0],
+            SPI_tuptable->tupdesc,
+            1,
+            &isnull
+        );
+        if (isnull)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 encoded native posting writer returned null"))
+            );
+        }
+
+        result_tmp = DatumGetJsonbP(result_datum);
+        result_size = VARSIZE_ANY(result_tmp);
+        result = (Jsonb *) SPI_palloc(result_size);
+        memcpy(result, result_tmp, result_size);
+        if (maintenance_locked)
+        {
+            ii42_am_maintenance_unlock(index_oid);
+            maintenance_locked = false;
+        }
         SPI_finish();
-        ereport(
-            ERROR,
-            (errmsg("ii42 encoded native posting writer returned null"))
-        );
     }
-
-    result_tmp = DatumGetJsonbP(result_datum);
-    result_size = VARSIZE_ANY(result_tmp);
-    result = (Jsonb *) SPI_palloc(result_size);
-    memcpy(result, result_tmp, result_size);
-    SPI_finish();
+    PG_CATCH();
+    {
+        if (maintenance_locked)
+        {
+            ii42_am_maintenance_unlock(index_oid);
+        }
+        SPI_finish();
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
 
     PG_RETURN_POINTER(result);
 }
