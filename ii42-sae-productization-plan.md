@@ -1702,6 +1702,14 @@ Current completed slice:
     current SQL encoder/failure accounting behavior intact while removing one
     hidden coupling between per-row encoder loops and native posting payload
     construction.
+87. A210 hardens the ordinary native posting-writer C/SPI wrapper.
+    `ii42_model_semantic_native_posting_writer_apply(...)` now validates that
+    the supplied relation is an owned ii42 index before it starts SPI
+    orchestration, and wraps the C-side SPI work in explicit cleanup. This makes
+    the non-encoded writer seam match the stricter pre-encoded writer path while
+    preserving the current boundary:
+    `single_call_c_index_am_posting_writer_attached=false` until the C/SPI body
+    is replaced by the final index-AM posting writer.
 
 Next engineering work:
 

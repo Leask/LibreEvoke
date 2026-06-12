@@ -5509,6 +5509,7 @@ ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS)
     char nulls[2] = {' ', ' '};
     char *schema_name = NULL;
     char *query;
+    Relation indexRelation;
     int spi_result;
     Datum result_datum;
     bool isnull = false;
@@ -5538,228 +5539,253 @@ ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS)
         }
     }
 
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_owner(indexRelation);
+    }
+    PG_FINALLY();
+    {
+        index_close(indexRelation, AccessShareLock);
+    }
+    PG_END_TRY();
+
     spi_result = SPI_connect();
     if (spi_result != SPI_OK_CONNECT)
     {
         ereport(ERROR, (errmsg("SPI_connect failed: %d", spi_result)));
     }
 
-    spi_result = SPI_execute(
-        "SELECT n.nspname "
-        "FROM pg_catalog.pg_extension e "
-        "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
-        "WHERE e.extname = 'ii42'",
-        true,
-        1
-    );
-    if (spi_result != SPI_OK_SELECT)
+    PG_TRY();
     {
-        SPI_finish();
-        ereport(ERROR, (errmsg("SPI_execute failed: %d", spi_result)));
-    }
-    if (SPI_processed > 0)
-    {
-        schema_name = SPI_getvalue(
-            SPI_tuptable->vals[0],
-            SPI_tuptable->tupdesc,
+        spi_result = SPI_execute(
+            "SELECT n.nspname "
+            "FROM pg_catalog.pg_extension e "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
+            "WHERE e.extname = 'ii42'",
+            true,
             1
         );
-    }
-    if (schema_name == NULL)
-    {
-        SPI_finish();
-        ereport(
-            ERROR,
-            (errmsg("ii42 extension schema could not be resolved"))
+        if (spi_result != SPI_OK_SELECT)
+        {
+            ereport(ERROR, (errmsg("SPI_execute failed: %d", spi_result)));
+        }
+        if (SPI_processed > 0)
+        {
+            schema_name = SPI_getvalue(
+                SPI_tuptable->vals[0],
+                SPI_tuptable->tupdesc,
+                1
+            );
+        }
+        if (schema_name == NULL)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 extension schema could not be resolved"))
+            );
+        }
+
+        query = psprintf(
+            "WITH before_plan AS ("
+            "    SELECT %s.ii42_model_semantic_native_posting_writer_plan("
+            "        $1::oid::regclass, $2"
+            "    ) AS p"
+            "), maintain AS ("
+            "    SELECT CASE "
+            "        WHEN COALESCE("
+            "            (p->>'semantic_bridge_configured')::boolean,"
+            "            false"
+            "        ) "
+            "        THEN %s.ii42_model_semantic_debt_maintain_native("
+            "            $1::oid::regclass, $2"
+            "        ) "
+            "        ELSE '{}'::jsonb "
+            "    END AS m "
+            "    FROM before_plan"
+            "), after_plan AS ("
+            "    SELECT %s.ii42_model_semantic_native_posting_writer_plan("
+            "        $1::oid::regclass, $2"
+            "    ) AS p"
+            ") "
+            "SELECT jsonb_build_object("
+            "    'api_version', 'A210',"
+            "    'operation', 'semantic_native_posting_writer_apply',"
+            "    'writer_contract_version',"
+            "        'A210.native_posting_writer_apply.v1',"
+            "    'writer_entrypoint',"
+            "        'c_spi_native_posting_writer_apply',"
+            "    'index_name', $1::oid::regclass::text,"
+            "    'requested_max_rows', $2,"
+            "    'applied',"
+            "        COALESCE((m->>'maintained')::boolean, false),"
+            "    'reason', CASE "
+            "        WHEN COALESCE("
+            "            (before_plan.p->>'semantic_bridge_configured')"
+            "::boolean,"
+            "            false"
+            "        ) "
+            "        THEN COALESCE(m->>'reason', 'unknown') "
+            "        ELSE before_plan.p->>'writer_blocker' "
+            "    END,"
+            "    'single_call_c_spi_native_posting_writer_attached', true,"
+            "    'single_call_c_spi_native_posting_writer_contract',"
+            "        'A210.native_posting_writer_apply.v1',"
+            "    'single_call_c_index_am_posting_writer_attached', false,"
+            "    'current_orchestration',"
+            "        'c_spi_native_posting_writer_over_c_primitives',"
+            "    'target_orchestration', 'single_c_index_am_posting_writer',"
+            "    'sql_ledger_authoritative', true,"
+            "    'sql_ledger_authority_scope',"
+            "        COALESCE("
+            "            before_plan.p->>'sql_ledger_authority_scope',"
+            "            'resolve_preflight_repair_and_row_locks'"
+            "        ),"
+            "    'sql_ledger_preflight_resolver',"
+            "        before_plan.p#>>'{sql_ledger_preflight,resolver}',"
+            "    'native_record_stream_is_authoritative',"
+            "        COALESCE("
+            "            (before_plan.p"
+            "             ->>'native_record_stream_is_authoritative')"
+            "::boolean,"
+            "            false"
+            "        ),"
+            "    'native_record_stream_authority_scope',"
+            "        COALESCE("
+            "            before_plan.p->>'native_record_stream_authority_scope',"
+            "            before_plan.p"
+            "                #>>'{batch_plan,"
+            "native_record_stream_authority_scope}',"
+            "            'none'"
+            "        ),"
+            "    'native_record_selection_authority',"
+            "        COALESCE("
+            "            before_plan.p->>'native_record_selection_authority',"
+            "            before_plan.p"
+            "                #>>'{batch_plan,"
+            "native_record_selection_authority}',"
+            "            'sql_debt_ledger'"
+            "        ),"
+            "    'native_record_stream_batch_consumed',"
+            "        COALESCE("
+            "            (m"
+            "             ->>'native_semantic_debt_log_batch_state_consumed')"
+            "             ::boolean,"
+            "            false"
+            "        ),"
+            "    'applied_batch_manifest_sha256',"
+            "        COALESCE("
+            "            m"
+            "                #>>'{native_maintenance_batch_state,"
+            "batch_manifest_sha256}',"
+            "            before_plan.p->>'batch_manifest_sha256'"
+            "        ),"
+            "    'before_batch_manifest_sha256',"
+            "        before_plan.p->>'batch_manifest_sha256',"
+            "    'after_batch_manifest_sha256',"
+            "        after_plan.p->>'batch_manifest_sha256',"
+            "    'semantic_posting_materialization_target',"
+            "        COALESCE("
+            "            before_plan.p"
+            "                ->>'semantic_posting_materialization_target',"
+            "            before_plan.p"
+            "                #>>'{batch_plan,"
+            "semantic_posting_materialization_target}',"
+            "            'native_semantic_pages'"
+            "        ),"
+            "    'semantic_posting_materialization_route',"
+            "        COALESCE("
+            "            m->>'semantic_delta_materialization_source',"
+            "            'none'"
+            "        ),"
+            "    'writer_ready_after',"
+            "        COALESCE((after_plan.p->>'writer_ready')::boolean,"
+            " false),"
+            "    'writer_blocker_after',"
+            "        COALESCE("
+            "            after_plan.p->>'writer_blocker',"
+            "            'posting_writer_plan_unavailable'"
+            "        ),"
+            "    'maintenance_lock_acquired',"
+            "        COALESCE((m->>'maintenance_lock_acquired')::boolean,"
+            " false),"
+            "    'native_execution_profile',"
+            "        COALESCE(m->'native_execution_profile', '{}'::jsonb),"
+            "    'maintain_result', m,"
+            "    'before_plan', before_plan.p,"
+            "    'after_plan', after_plan.p"
+            ") "
+            "FROM before_plan, maintain, after_plan",
+            quote_identifier(schema_name),
+            quote_identifier(schema_name),
+            quote_identifier(schema_name)
         );
-    }
 
-    query = psprintf(
-        "WITH before_plan AS ("
-        "    SELECT %s.ii42_model_semantic_native_posting_writer_plan("
-        "        $1::oid::regclass, $2"
-        "    ) AS p"
-        "), maintain AS ("
-        "    SELECT CASE "
-        "        WHEN COALESCE("
-        "            (p->>'semantic_bridge_configured')::boolean,"
-        "            false"
-        "        ) "
-        "        THEN %s.ii42_model_semantic_debt_maintain_native("
-        "            $1::oid::regclass, $2"
-        "        ) "
-        "        ELSE '{}'::jsonb "
-        "    END AS m "
-        "    FROM before_plan"
-        "), after_plan AS ("
-        "    SELECT %s.ii42_model_semantic_native_posting_writer_plan("
-        "        $1::oid::regclass, $2"
-        "    ) AS p"
-        ") "
-        "SELECT jsonb_build_object("
-        "    'api_version', 'A210',"
-        "    'operation', 'semantic_native_posting_writer_apply',"
-        "    'writer_contract_version',"
-        "        'A210.native_posting_writer_apply.v1',"
-        "    'writer_entrypoint',"
-        "        'c_spi_native_posting_writer_apply',"
-        "    'index_name', $1::oid::regclass::text,"
-        "    'requested_max_rows', $2,"
-        "    'applied',"
-        "        COALESCE((m->>'maintained')::boolean, false),"
-        "    'reason', CASE "
-        "        WHEN COALESCE("
-        "            (before_plan.p->>'semantic_bridge_configured')::boolean,"
-        "            false"
-        "        ) "
-        "        THEN COALESCE(m->>'reason', 'unknown') "
-        "        ELSE before_plan.p->>'writer_blocker' "
-        "    END,"
-        "    'single_call_c_spi_native_posting_writer_attached', true,"
-        "    'single_call_c_spi_native_posting_writer_contract',"
-        "        'A210.native_posting_writer_apply.v1',"
-        "    'single_call_c_index_am_posting_writer_attached', false,"
-        "    'current_orchestration',"
-        "        'c_spi_native_posting_writer_over_c_primitives',"
-        "    'target_orchestration', 'single_c_index_am_posting_writer',"
-        "    'sql_ledger_authoritative', true,"
-        "    'sql_ledger_authority_scope',"
-        "        COALESCE("
-        "            before_plan.p->>'sql_ledger_authority_scope',"
-        "            'resolve_preflight_repair_and_row_locks'"
-        "        ),"
-        "    'sql_ledger_preflight_resolver',"
-        "        before_plan.p#>>'{sql_ledger_preflight,resolver}',"
-        "    'native_record_stream_is_authoritative',"
-        "        COALESCE("
-        "            (before_plan.p"
-        "             ->>'native_record_stream_is_authoritative')::boolean,"
-        "            false"
-        "        ),"
-        "    'native_record_stream_authority_scope',"
-        "        COALESCE("
-        "            before_plan.p->>'native_record_stream_authority_scope',"
-        "            before_plan.p"
-        "                #>>'{batch_plan,native_record_stream_authority_scope}',"
-        "            'none'"
-        "        ),"
-        "    'native_record_selection_authority',"
-        "        COALESCE("
-        "            before_plan.p->>'native_record_selection_authority',"
-        "            before_plan.p"
-        "                #>>'{batch_plan,native_record_selection_authority}',"
-        "            'sql_debt_ledger'"
-        "        ),"
-        "    'native_record_stream_batch_consumed',"
-        "        COALESCE("
-        "            (m"
-        "             ->>'native_semantic_debt_log_batch_state_consumed')"
-        "             ::boolean,"
-        "            false"
-        "        ),"
-        "    'applied_batch_manifest_sha256',"
-        "        COALESCE("
-        "            m"
-        "                #>>'{native_maintenance_batch_state,"
-        "batch_manifest_sha256}',"
-        "            before_plan.p->>'batch_manifest_sha256'"
-        "        ),"
-        "    'before_batch_manifest_sha256',"
-        "        before_plan.p->>'batch_manifest_sha256',"
-        "    'after_batch_manifest_sha256',"
-        "        after_plan.p->>'batch_manifest_sha256',"
-        "    'semantic_posting_materialization_target',"
-        "        COALESCE("
-        "            before_plan.p->>'semantic_posting_materialization_target',"
-        "            before_plan.p"
-        "                #>>'{batch_plan,"
-        "semantic_posting_materialization_target}',"
-        "            'native_semantic_pages'"
-        "        ),"
-        "    'semantic_posting_materialization_route',"
-        "        COALESCE("
-        "            m->>'semantic_delta_materialization_source',"
-        "            'none'"
-        "        ),"
-        "    'writer_ready_after',"
-        "        COALESCE((after_plan.p->>'writer_ready')::boolean, false),"
-        "    'writer_blocker_after',"
-        "        COALESCE("
-        "            after_plan.p->>'writer_blocker',"
-        "            'posting_writer_plan_unavailable'"
-        "        ),"
-        "    'maintenance_lock_acquired',"
-        "        COALESCE((m->>'maintenance_lock_acquired')::boolean, false),"
-        "    'native_execution_profile',"
-        "        COALESCE(m->'native_execution_profile', '{}'::jsonb),"
-        "    'maintain_result', m,"
-        "    'before_plan', before_plan.p,"
-        "    'after_plan', after_plan.p"
-        ") "
-        "FROM before_plan, maintain, after_plan",
-        quote_identifier(schema_name),
-        quote_identifier(schema_name),
-        quote_identifier(schema_name)
-    );
+        values[0] = ObjectIdGetDatum(index_oid);
+        if (max_rows_isnull)
+        {
+            values[1] = (Datum) 0;
+            nulls[1] = 'n';
+        }
+        else
+        {
+            values[1] = Int32GetDatum(max_rows);
+        }
 
-    values[0] = ObjectIdGetDatum(index_oid);
-    if (max_rows_isnull)
-    {
-        values[1] = (Datum) 0;
-        nulls[1] = 'n';
-    }
-    else
-    {
-        values[1] = Int32GetDatum(max_rows);
-    }
+        spi_result = SPI_execute_with_args(
+            query,
+            2,
+            argtypes,
+            values,
+            nulls,
+            false,
+            0
+        );
+        if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
+        {
+            uint64 processed = SPI_processed;
 
-    spi_result = SPI_execute_with_args(
-        query,
-        2,
-        argtypes,
-        values,
-        nulls,
-        false,
-        0
-    );
-    if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
-    {
-        uint64 processed = SPI_processed;
-
-        SPI_finish();
-        ereport(
-            ERROR,
-            (
-                errmsg("ii42 native semantic posting writer failed"),
-                errdetail(
-                    "SPI result %d, processed " UINT64_FORMAT ".",
-                    spi_result,
-                    processed
+            ereport(
+                ERROR,
+                (
+                    errmsg("ii42 native semantic posting writer failed"),
+                    errdetail(
+                        "SPI result %d, processed " UINT64_FORMAT ".",
+                        spi_result,
+                        processed
+                    )
                 )
-            )
-        );
-    }
+            );
+        }
 
-    result_datum = SPI_getbinval(
-        SPI_tuptable->vals[0],
-        SPI_tuptable->tupdesc,
-        1,
-        &isnull
-    );
-    if (isnull)
+        result_datum = SPI_getbinval(
+            SPI_tuptable->vals[0],
+            SPI_tuptable->tupdesc,
+            1,
+            &isnull
+        );
+        if (isnull)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 native semantic posting writer returned null"))
+            );
+        }
+
+        result_tmp = DatumGetJsonbP(result_datum);
+        result_size = VARSIZE_ANY(result_tmp);
+        result = (Jsonb *) SPI_palloc(result_size);
+        memcpy(result, result_tmp, result_size);
+        SPI_finish();
+    }
+    PG_CATCH();
     {
         SPI_finish();
-        ereport(
-            ERROR,
-            (errmsg("ii42 native semantic posting writer returned null"))
-        );
+        PG_RE_THROW();
     }
-
-    result_tmp = DatumGetJsonbP(result_datum);
-    result_size = VARSIZE_ANY(result_tmp);
-    result = (Jsonb *) SPI_palloc(result_size);
-    memcpy(result, result_tmp, result_size);
-    SPI_finish();
+    PG_END_TRY();
 
     PG_RETURN_POINTER(result);
 }

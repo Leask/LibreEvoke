@@ -5208,6 +5208,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         native_posting_writer_plan jsonb;
         native_posting_writer_apply jsonb;
         native_payload_plan jsonb;
+        native_posting_writer_guard_error text;
     BEGIN
         PERFORM ii42_model_semantic_debt_record(
             'a150.semantic_debt'::regclass,
@@ -5503,6 +5504,26 @@ def a200d_semantic_debt_maintain_sql() -> str:
             NULL,
             '{"source": "a210-native-maintain"}'::jsonb
         );
+
+        BEGIN
+            PERFORM ii42_model_semantic_native_posting_writer_apply(
+                'docs'::regclass,
+                1
+            );
+            RAISE EXCEPTION
+                'A210 native posting writer accepted a non-index relation';
+        EXCEPTION WHEN others THEN
+            native_posting_writer_guard_error := SQLERRM;
+        END;
+
+        IF native_posting_writer_guard_error NOT IN (
+            'relation is not an ii42 index',
+            '"docs" is not an index'
+        ) THEN
+            RAISE EXCEPTION
+                'A210 native posting writer guard mismatch: %',
+                native_posting_writer_guard_error;
+        END IF;
 
         SELECT ii42_model_semantic_native_posting_writer_apply(
             'docs_a150_idx'::regclass,

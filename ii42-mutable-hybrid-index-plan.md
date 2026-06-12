@@ -354,6 +354,10 @@ maintenance lock as the worker path, delegates to native semantic debt
 maintenance, and returns before/after writer plans. This narrows the remaining
 migration target to replacing that C/SPI body with one C/index-AM writer call,
 not changing worker or operator-facing semantics.
+The ordinary C/SPI entrypoint now also has the same relation-owner guard and
+SPI cleanup boundary as the pre-encoded writer path. Passing a non-ii42 index is
+rejected before SQL orchestration starts, and C wrapper errors do not rely on
+transaction cleanup to unwind SPI state.
 The encoded empty-tail and append/merge apply results now also expose
 `worker_handoff_contract = A210.encoded_native_page_apply.v1` plus the
 native-debt batch manifest hash, resolve-lock summary, and resolve-batch summary
