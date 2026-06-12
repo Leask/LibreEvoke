@@ -1599,6 +1599,18 @@ def smoke_sql(model_path: Path) -> str:
                     #> '{{segments,delta_segment,remaining_native_semantic_index_am_scope}}'
                 )
             ) <> 4
+            OR NOT (
+                (
+                    mutable_status
+                    #> '{{segments,delta_segment,remaining_native_semantic_index_am_scope}}'
+                ) ? 'native debt lifecycle authority handoff'
+            )
+            OR (
+                (
+                    mutable_status
+                    #> '{{segments,delta_segment,remaining_native_semantic_index_am_scope}}'
+                ) ? 'native record selection'
+            )
             OR (
                 mutable_status
                 #>>'{{maintenance,native_semantic_debt_ingestion_attached}}'
@@ -4025,6 +4037,18 @@ def a200c_semantic_debt_sql() -> str:
                 native_ingestion_plan
                 ->'remaining_native_semantic_index_am_scope'
             ) <> 4
+            OR NOT (
+                (
+                    native_ingestion_plan
+                    ->'remaining_native_semantic_index_am_scope'
+                ) ? 'native debt lifecycle authority handoff'
+            )
+            OR (
+                (
+                    native_ingestion_plan
+                    ->'remaining_native_semantic_index_am_scope'
+                ) ? 'native record selection'
+            )
             OR native_ingestion_plan->>'current_native_semantic_lifecycle_route'
                 <> 'sql_debt_ledger_to_generation_table_bridge'
             OR native_ingestion_plan->>'current_worker_input_source'

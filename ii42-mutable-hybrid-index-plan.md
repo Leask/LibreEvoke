@@ -249,9 +249,10 @@ observe semantic pressure without querying only the side ledger. Native debt log
 pages add a second native debt surface for opaque encoded debt records, but they
 do not yet replace the SQL ledger for worker ingestion. Native page storage,
 tombstone visibility, append/merge, delete-all tails, and tail-fold lifecycle
-are now closed. The next product-completeness step is general native index-AM
-semantic posting ingestion for record selection, query-time encoding, and
-encoder failure accounting plus final semantic posting storage. Row matching,
+are now closed. Bounded worker-facing record selection is now native
+debt-log-driven. The next product-completeness step is general native index-AM
+semantic posting ingestion for the debt-authority handoff, query-time encoding,
+encoder failure accounting, and final semantic posting storage. Row matching,
 locked preflight, and the final `encoded`/`cleared` SQL debt-state transition
 are now C/SPI-owned batch helpers, but the SQL ledger remains authoritative.
 A200/A210 status surfaces now make that boundary explicit: SQL overlay/debt
@@ -1817,9 +1818,10 @@ lifecycle orchestration intact while giving the future C/index-AM posting
 writer the same encoded-record validation boundary as the current native-page
 apply helpers.
 `ii42_index_native_semantic_debt_log_batch_state(...)` now owns the bounded
-native record selection for that batch contract. It reads the native debt-log
-payload from index pages, parses the snapshot in C, applies `max_rows`, emits
-full records plus manifest records, and computes operation/input statistics.
+native debt-log record selection for that batch contract. It reads the native
+debt-log payload from index pages, parses the snapshot in C, applies
+`max_rows`, emits full records plus manifest records, and computes
+operation/input statistics.
 `ii42_model_semantic_native_ingestion_batch(...)` now consumes this C batch
 state instead of re-aggregating `ii42_model_semantic_debt_native_log_records`
 in PL/pgSQL. The mutating native-only maintenance fallback now consumes the same

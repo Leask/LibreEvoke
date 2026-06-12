@@ -7977,7 +7977,7 @@ AS $$
                 'general direct index-AM semantic posting ingestion',
             'remaining_native_semantic_index_am_scope',
                 jsonb_build_array(
-                    'native record selection',
+                    'native debt lifecycle authority handoff',
                     'query-time encoder invocation',
                     'query-time encoder failure accounting',
                     'final C/index-AM semantic posting storage'
@@ -7997,10 +7997,11 @@ AS $$
                 )
         ),
         'next_steps', jsonb_build_array(
-            'move general native semantic record selection, encoder '
-                || 'invocation, failure accounting, and final posting '
-                || 'storage from PL/pgSQL orchestration into a C/index-AM '
-                || 'ingestion path'
+            'use the native debt-log batch selection surface as the worker '
+                || 'input contract, then move semantic debt authority, '
+                || 'encoder invocation, failure accounting, and final '
+                || 'posting storage from PL/pgSQL orchestration into a '
+                || 'C/index-AM ingestion path'
         )
     )
 $$;
@@ -10080,7 +10081,7 @@ BEGIN
             'general direct index-AM semantic posting ingestion',
         'remaining_native_semantic_index_am_scope',
             jsonb_build_array(
-                'native record selection',
+                'native debt lifecycle authority handoff',
                 'query-time encoder invocation',
                 'query-time encoder failure accounting',
                 'final C/index-AM semantic posting storage'
@@ -10124,8 +10125,9 @@ native debt-log record stream that can drive workers, while explicitly keeping
 the SQL debt ledger authoritative. C/index-AM semantic posting ingestion is not
 attached yet; lifecycle-integrated empty-tail apply, append/merge apply, and
 tail fold helpers are complete and reported separately so callers do not
-confuse the working native page lifecycle with the remaining C/index-AM record
-selection, encoding, and debt-resolution migration.
+confuse the working native page lifecycle with the remaining C/index-AM
+debt-authority handoff, encoder invocation/failure accounting, and final
+posting-storage migration.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_batch(
