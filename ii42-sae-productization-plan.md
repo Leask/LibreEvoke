@@ -1326,8 +1326,13 @@ Current completed slice:
    `full_rebuild_fallback` cases, with
    `lightweight_multi_delta_fold_blocker` showing whether the blocker is
    counter-only/unrecorded payload, incomplete delta payload, rebuild-required
-   state, or simply not fold-due. Native semantic payload pages now have an
-   explicit lifecycle regression across this path: a lexical/tombstone
+   state, or simply not fold-due. The status now also exposes
+   `lightweight_multi_delta_fold_payload_state` with pending totals, durable
+   delta-record counts, payload completeness, and lexical rebuild-due
+   diagnostics; focused smoke coverage verifies counter-only and incomplete
+   payload states choose heap-backed rebuild instead of lightweight fold.
+   Native semantic payload pages now have an explicit lifecycle regression
+   across this path: a lexical/tombstone
    lightweight fold publishes a clean base generation without clearing,
    truncating, or invalidating the existing native semantic segment, then
    validates/prewarms that segment as part of the fold result. The same

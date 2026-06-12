@@ -10912,7 +10912,14 @@ DECLARE
     text_query_ready boolean := false;
     pending_lexical_total int8 := 0;
     lexical_delta_records int8 := 0;
+    lexical_delta_bytes int8 := 0;
+    lexical_doc_count int8 := 0;
+    lexical_rebuild_threshold int4 := 0;
+    lexical_delta_bytes_threshold int4 := 0;
+    lexical_churn_ratio_threshold float8 := 0.0;
     covered_delta_fold_due boolean := false;
+    lexical_rebuild_due boolean := false;
+    fold_payload_state jsonb;
     native_semantic_repair_or_clear_due boolean := false;
     native_debt_log_repair_due boolean := false;
     lightweight_fold_execution_ready boolean := false;
@@ -11056,6 +11063,16 @@ BEGIN
         COALESCE((details_json->>'pending_deletes')::int8, 0);
     lexical_delta_records :=
         COALESCE((details_json->>'delta_records')::int8, 0);
+    lexical_delta_bytes :=
+        COALESCE((details_json->>'delta_bytes')::int8, 0);
+    lexical_doc_count :=
+        COALESCE((details_json->>'docs')::int8, 0);
+    lexical_rebuild_threshold :=
+        COALESCE((details_json->>'auto_rebuild_threshold')::int4, 0);
+    lexical_delta_bytes_threshold :=
+        COALESCE((details_json->>'auto_rebuild_delta_bytes')::int4, 0);
+    lexical_churn_ratio_threshold :=
+        COALESCE((details_json->>'auto_rebuild_churn_ratio')::float8, 0.0);
     covered_delta_fold_due := COALESCE(
         (
             generation_cache_status
@@ -11067,6 +11084,30 @@ BEGIN
         (details_json->>'rebuild_required')::boolean,
         false
     );
+    lexical_rebuild_due :=
+        COALESCE((details_json->>'stale')::boolean, false)
+        OR rebuild_required
+        OR (
+            pending_lexical_total > 0
+            AND lexical_rebuild_threshold > 0
+            AND pending_lexical_total >= lexical_rebuild_threshold
+        )
+        OR (
+            lexical_delta_bytes > 0
+            AND lexical_delta_bytes_threshold > 0
+            AND lexical_delta_bytes >= lexical_delta_bytes_threshold
+        )
+        OR (
+            pending_lexical_total > 0
+            AND lexical_churn_ratio_threshold > 0.0
+            AND (
+                lexical_doc_count = 0
+                OR (
+                    pending_lexical_total::float8
+                    / lexical_doc_count::float8
+                ) >= lexical_churn_ratio_threshold
+            )
+        );
     native_semantic_repair_or_clear_due := COALESCE(
         (
             semantic_delta_status
@@ -11111,6 +11152,29 @@ BEGIN
         WHEN NOT covered_delta_fold_due THEN 'not_fold_due'
         ELSE 'not_eligible'
     END;
+    fold_payload_state := jsonb_build_object(
+        'pending_total', pending_lexical_total,
+        'pending_writes',
+            COALESCE((details_json->>'pending_writes')::int8, 0),
+        'pending_deletes',
+            COALESCE((details_json->>'pending_deletes')::int8, 0),
+        'delta_records', lexical_delta_records,
+        'delta_bytes', lexical_delta_bytes,
+        'payload_complete',
+            lexical_delta_records > 0
+            AND lexical_delta_records = pending_lexical_total,
+        'counter_only_debt',
+            pending_lexical_total > 0
+            AND lexical_delta_records = 0,
+        'incomplete_delta_payload',
+            lexical_delta_records > 0
+            AND lexical_delta_records <> pending_lexical_total,
+        'covered_delta_fold_due', covered_delta_fold_due,
+        'lexical_rebuild_due', lexical_rebuild_due,
+        'auto_rebuild_threshold', lexical_rebuild_threshold,
+        'auto_rebuild_delta_bytes', lexical_delta_bytes_threshold,
+        'auto_rebuild_churn_ratio', lexical_churn_ratio_threshold
+    );
 
     RETURN jsonb_build_object(
         'api_version', 'A200f',
@@ -11309,6 +11373,8 @@ BEGIN
                 lightweight_fold_execution_ready,
             'lightweight_multi_delta_fold_blocker',
                 lightweight_fold_blocker,
+            'lightweight_multi_delta_fold_payload_state',
+                fold_payload_state,
             'native_semantic_repair_or_clear_due',
                 native_semantic_repair_or_clear_due,
             'native_semantic_debt_log_repair_due',
@@ -11323,7 +11389,7 @@ BEGIN
                     THEN 'native_semantic_debt_log_repair'
                     WHEN lightweight_fold_execution_ready
                     THEN 'lightweight_multi_delta_fold'
-                    WHEN covered_delta_fold_due
+                    WHEN covered_delta_fold_due OR lexical_rebuild_due
                     THEN 'full_rebuild_fallback'
                     ELSE 'none'
                 END,
@@ -11335,6 +11401,8 @@ BEGIN
                     THEN 'native_semantic_debt_log_repair'
                     WHEN covered_delta_fold_due
                     THEN 'lightweight_multi_delta_fold'
+                    WHEN lexical_rebuild_due
+                    THEN 'full_rebuild_fallback'
                     ELSE 'none'
                 END,
             'next_implementation_step',
@@ -11345,6 +11413,8 @@ BEGIN
                     THEN 'repair_native_semantic_debt_log'
                     WHEN lightweight_fold_execution_ready
                     THEN 'extend_lightweight_fold_beyond_payload_complete_deltas'
+                    WHEN lexical_rebuild_due
+                    THEN 'run_heap_backed_online_rebuild'
                     ELSE 'none'
                 END,
             'configured_foreground_debt_bridge', true,
@@ -11406,6 +11476,8 @@ BEGIN
                 lightweight_fold_execution_ready,
             'lightweight_multi_delta_fold_blocker',
                 lightweight_fold_blocker,
+            'lightweight_multi_delta_fold_payload_state',
+                fold_payload_state,
             'native_semantic_repair_or_clear_due',
                 native_semantic_repair_or_clear_due,
             'native_semantic_debt_log_repair_due',
@@ -11418,7 +11490,7 @@ BEGIN
                     THEN 'native_semantic_debt_log_repair'
                     WHEN lightweight_fold_execution_ready
                     THEN 'lightweight_multi_delta_fold'
-                    WHEN covered_delta_fold_due
+                    WHEN covered_delta_fold_due OR lexical_rebuild_due
                     THEN 'full_rebuild_fallback'
                     ELSE 'none'
                 END,
@@ -11430,6 +11502,8 @@ BEGIN
                     THEN 'native_semantic_debt_log_repair'
                     WHEN covered_delta_fold_due
                     THEN 'lightweight_multi_delta_fold'
+                    WHEN lexical_rebuild_due
+                    THEN 'full_rebuild_fallback'
                     ELSE 'none'
                 END,
             'lexical_tombstone_delta_query_complete',

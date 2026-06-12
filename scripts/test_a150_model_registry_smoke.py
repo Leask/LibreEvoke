@@ -3195,6 +3195,139 @@ def a200b_mutable_overlay_sql() -> str:
     '''
 
 
+def a210_lightweight_fold_payload_state_sql() -> str:
+    return '''
+    CREATE TABLE a150.fold_state_counter_only (
+        id int PRIMARY KEY,
+        body text NOT NULL
+    );
+    INSERT INTO a150.fold_state_counter_only VALUES
+        (1, 'base alpha'),
+        (2, 'base beta');
+    CREATE INDEX fold_state_counter_only_idx
+        ON a150.fold_state_counter_only USING ii42 (body)
+        WITH (consistency = 'eventual', auto_rebuild_threshold = 1);
+
+    CREATE TABLE a150.fold_state_incomplete (
+        id int PRIMARY KEY,
+        body text NOT NULL
+    );
+    INSERT INTO a150.fold_state_incomplete VALUES
+        (1, 'base alpha'),
+        (2, 'base beta');
+    CREATE INDEX fold_state_incomplete_idx
+        ON a150.fold_state_incomplete USING ii42 (body)
+        WITH (consistency = 'eventual', auto_rebuild_threshold = 2);
+
+    DO $$
+    DECLARE
+        maintenance_status jsonb;
+        maintain_result text;
+    BEGIN
+        INSERT INTO a150.fold_state_counter_only
+        VALUES (3, repeat('oversized ', 2000));
+
+        SELECT ii42_model_mutable_maintenance_status(
+            'a150.fold_state_counter_only_idx'::regclass
+        )
+        INTO maintenance_status;
+
+        IF (
+            maintenance_status
+            #>>'{maintenance,lightweight_multi_delta_fold_blocker}'
+        ) <> 'counter_only_or_unrecorded_payload'
+            OR (
+                maintenance_status
+                #>>'{maintenance,current_fold_strategy}'
+            ) <> 'full_rebuild_fallback'
+            OR (
+                maintenance_status
+                #>>'{maintenance,target_fold_strategy}'
+            ) <> 'full_rebuild_fallback'
+            OR (
+                maintenance_status
+                #>>'{maintenance,next_implementation_step}'
+            ) <> 'run_heap_backed_online_rebuild'
+            OR (
+                maintenance_status
+                #>>'{maintenance,lightweight_multi_delta_fold_payload_state,counter_only_debt}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{maintenance,lightweight_multi_delta_fold_payload_state,lexical_rebuild_due}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 counter-only fold payload state mismatch: %',
+                maintenance_status;
+        END IF;
+
+        SELECT ii42_index_try_maintain(
+            'a150.fold_state_counter_only_idx'::regclass
+        )
+        INTO maintain_result;
+
+        IF maintain_result LIKE '%reason=lightweight_delta_fold%'
+            OR maintain_result NOT LIKE '%reason=rebuilt%' THEN
+            RAISE EXCEPTION
+                'A210 counter-only debt should use heap rebuild: %',
+                maintain_result;
+        END IF;
+
+        INSERT INTO a150.fold_state_incomplete
+        VALUES (3, 'small delta');
+        INSERT INTO a150.fold_state_incomplete
+        VALUES (4, repeat('oversized ', 2000));
+
+        SELECT ii42_model_mutable_maintenance_status(
+            'a150.fold_state_incomplete_idx'::regclass
+        )
+        INTO maintenance_status;
+
+        IF (
+            maintenance_status
+            #>>'{maintenance,lightweight_multi_delta_fold_blocker}'
+        ) <> 'incomplete_delta_payload'
+            OR (
+                maintenance_status
+                #>>'{maintenance,current_fold_strategy}'
+            ) <> 'full_rebuild_fallback'
+            OR (
+                maintenance_status
+                #>>'{maintenance,target_fold_strategy}'
+            ) <> 'full_rebuild_fallback'
+            OR (
+                maintenance_status
+                #>>'{maintenance,lightweight_multi_delta_fold_payload_state,incomplete_delta_payload}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{maintenance,lightweight_multi_delta_fold_payload_state,pending_total}'
+            )::int <> 2
+            OR (
+                maintenance_status
+                #>>'{maintenance,lightweight_multi_delta_fold_payload_state,delta_records}'
+            )::int <> 1 THEN
+            RAISE EXCEPTION
+                'A210 incomplete fold payload state mismatch: %',
+                maintenance_status;
+        END IF;
+
+        SELECT ii42_index_try_maintain(
+            'a150.fold_state_incomplete_idx'::regclass
+        )
+        INTO maintain_result;
+
+        IF maintain_result LIKE '%reason=lightweight_delta_fold%'
+            OR maintain_result NOT LIKE '%reason=rebuilt%' THEN
+            RAISE EXCEPTION
+                'A210 incomplete delta should use heap rebuild: %',
+                maintain_result;
+        END IF;
+    END;
+    $$;
+    '''
+
+
 def a200c_semantic_debt_sql() -> str:
     return '''
     DO $$
@@ -5179,6 +5312,7 @@ def main() -> None:
             )
             run_psql(args, args.db, a160_generation_sql())
             run_psql(args, args.db, a200b_mutable_overlay_sql())
+            run_psql(args, args.db, a210_lightweight_fold_payload_state_sql())
             run_psql(args, args.db, a200c_semantic_debt_sql())
             run_psql(args, args.db, a200d_semantic_debt_maintain_sql())
             run_psql(args, args.db, a200e_semantic_hardening_sql())

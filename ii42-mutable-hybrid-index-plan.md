@@ -1361,7 +1361,14 @@ The current shared delta implementation is intentionally narrow:
   aggregate maintenance status, so repair of the semantic mirror stays ahead of
   lexical fold convergence. The maintenance and shared-holder readiness surfaces
   now report `native_semantic_repair_or_clear` as the active strategy during that
-  state instead of implying a full rebuild fallback or fold attempt. The native
+  state instead of implying a full rebuild fallback or fold attempt. The same
+  surfaces now expose `lightweight_multi_delta_fold_payload_state`, including
+  pending totals, durable delta-record counts, payload completeness,
+  counter-only debt, incomplete payload state, and whether lexical rebuild is
+  due. Counter-only and incomplete-payload states report
+  `current_fold_strategy = full_rebuild_fallback` plus
+  `next_implementation_step = run_heap_backed_online_rebuild`, making the
+  safe fallback visible instead of looking like no fold work exists. The native
   page smoke now also forces a semantic-tail-first layout, grows lexical delta
   records behind that tail until the delta spans multiple pages, then folds those
   records while preserving the native semantic payload. The same smoke rewrites
