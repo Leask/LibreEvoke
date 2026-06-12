@@ -951,6 +951,20 @@ def verify_lightweight_fold_preserves_native_payload(
                     'lightweight fold did not prewarm native semantic pages: %',
                     maintain_result;
             END IF;
+            IF maintain_result
+                    NOT LIKE '%native_semantic_present_before=true%'
+                OR maintain_result
+                    NOT LIKE '%native_semantic_present_after=true%'
+                OR maintain_result
+                    NOT LIKE '%native_semantic_pages_after=2%'
+                OR maintain_result
+                    NOT LIKE '%native_semantic_bytes_after=9000%'
+                OR maintain_result
+                    NOT LIKE '%native_semantic_preserved=true%' THEN
+                RAISE EXCEPTION
+                    'lightweight fold did not report preserved native semantic state: %',
+                    maintain_result;
+            END IF;
 
             status := ii42_index_native_semantic_delta_validate(
                 'docs_ii42_idx'::regclass

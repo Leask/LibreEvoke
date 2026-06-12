@@ -2142,9 +2142,11 @@ def a200b_mutable_overlay_sql() -> str:
         publish_status jsonb;
         native_only_publish_status jsonb;
         preload_result text;
+        fold_result text;
         materialized_keys text[];
         second_materialized_keys text[];
         native_only_keys text[];
+        post_fold_native_only_keys text[];
         semantic_delta_rows int;
         semantic_delta_generation_id text;
         native_generation_rows int;
@@ -2969,6 +2971,64 @@ def a200b_mutable_overlay_sql() -> str:
                 'A210 native-only semantic delta query mismatch: expected % actual %',
                 overlay_keys,
                 native_only_keys;
+        END IF;
+
+        ALTER INDEX docs_a150_idx SET (auto_rebuild_threshold = 1);
+        INSERT INTO docs (body)
+        VALUES ('native semantic lexical fold marker');
+
+        SELECT ii42_index_try_maintain('docs_a150_idx'::regclass)
+        INTO fold_result;
+
+        IF fold_result NOT LIKE '%reason=lightweight_delta_fold%' THEN
+            RAISE EXCEPTION
+                'A210 expected native semantic lexical fold: %',
+                fold_result;
+        END IF;
+        IF fold_result NOT LIKE '%native_semantic_present_before=true%'
+            OR fold_result NOT LIKE '%native_semantic_present_after=true%'
+            OR fold_result NOT LIKE '%native_semantic_preserved=true%' THEN
+            RAISE EXCEPTION
+                'A210 fold did not preserve native semantic pages: %',
+                fold_result;
+        END IF;
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+
+        IF (
+            semantic_delta_status->>'native_materialized_current'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'generation_table_materialized_current'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'foreground_uses_native_semantic_delta'
+            )::boolean IS DISTINCT FROM true
+            OR semantic_delta_status->>'foreground_semantic_delta_query_source'
+                <> 'native_semantic_delta_pages' THEN
+            RAISE EXCEPTION
+                'A210 native semantic lifecycle changed after fold: %',
+                semantic_delta_status;
+        END IF;
+
+        SELECT array_agg(doc_key ORDER BY rank)
+        INTO post_fold_native_only_keys
+        FROM ii42_model_mutable_query_atoms(
+            'docs_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3
+        );
+
+        IF post_fold_native_only_keys IS DISTINCT FROM overlay_keys THEN
+            RAISE EXCEPTION
+                'A210 native-only query changed after fold: expected % actual %',
+                overlay_keys,
+                post_fold_native_only_keys;
         END IF;
 
         SELECT array_agg(doc_key ORDER BY rank)

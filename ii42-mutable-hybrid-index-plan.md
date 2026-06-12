@@ -251,8 +251,12 @@ validation hook, report the warmed page count in manual preload output, and
 avoid leaving the first foreground native-semantic query to discover cold page
 I/O. Lightweight lexical/tombstone folds now perform the same post-fold native
 semantic validation/prewarm step and expose the warmed native semantic page count
-in the maintenance result, so fold convergence actively preserves the semantic
-tail instead of merely avoiding metadata damage.
+plus before/after preservation diagnostics in the maintenance result, so fold
+convergence actively preserves the semantic tail instead of merely avoiding
+metadata damage. The A150 model-backed smoke now also proves the stricter
+native-only case: after semantic delta materialization deletes the generation-table
+row, a lexical lightweight fold keeps `native_semantic_delta_pages` as the
+foreground mutable query source and returns the same semantic top-k.
 
 ## Consistency Semantics
 
@@ -1308,7 +1312,10 @@ The current shared delta implementation is intentionally narrow:
   pages are also covered by a lifecycle regression here: a payload-complete
   lexical/tombstone lightweight fold must preserve any existing native semantic
   segment, keep it structurally valid, and leave it loadable after the clean base
-  generation is published.
+  generation is published. The model-backed smoke extends that from raw payload
+  preservation to the actual native-only semantic query path: when the
+  generation-table semantic-delta row has been removed, the fold still preserves
+  `native_semantic_delta_pages` as the current foreground semantic source.
 - A200g native semantic payload pages are durable index-AM storage primitives
   and a fallback/non-hot mutable semantic query source. They currently prove
   page layout, metapage lifecycle, normal restart persistence, immediate-stop

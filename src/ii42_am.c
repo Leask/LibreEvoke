@@ -14293,6 +14293,13 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
     size_t folded_docs = 0;
     uint64 start_rebuild_count = 0;
     uint32 native_semantic_prewarmed_pages = 0;
+    uint32 native_semantic_pages_before = 0;
+    uint32 native_semantic_pages_after = 0;
+    uint64 native_semantic_bytes_before = 0;
+    uint64 native_semantic_bytes_after = 0;
+    bool native_semantic_present_before = false;
+    bool native_semantic_present_after = false;
+    bool native_semantic_preserved = true;
     text *result = NULL;
     bool eligible;
 
@@ -14311,6 +14318,11 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
     {
         ii42_am_read_meta(indexRelation, &start_meta);
         ii42_am_payload_health(indexRelation, &start_meta, &health);
+        native_semantic_present_before =
+            start_meta.semantic_delta_bytes_len > 0 &&
+            start_meta.semantic_delta_data_pages > 0;
+        native_semantic_pages_before = start_meta.semantic_delta_data_pages;
+        native_semantic_bytes_before = start_meta.semantic_delta_bytes_len;
         eligible = ii42_am_lightweight_multi_delta_fold_eligible(
             indexRelation,
             &start_meta,
@@ -14400,6 +14412,22 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                 }
                 ii42_am_unschedule_refresh(RelationGetRelid(indexRelation));
                 ii42_am_read_meta(indexRelation, &current_meta);
+                native_semantic_present_after =
+                    current_meta.semantic_delta_bytes_len > 0 &&
+                    current_meta.semantic_delta_data_pages > 0;
+                native_semantic_pages_after =
+                    current_meta.semantic_delta_data_pages;
+                native_semantic_bytes_after =
+                    current_meta.semantic_delta_bytes_len;
+                native_semantic_preserved =
+                    !native_semantic_present_before ||
+                    (
+                        native_semantic_present_after &&
+                        native_semantic_pages_after ==
+                            native_semantic_pages_before &&
+                        native_semantic_bytes_after ==
+                            native_semantic_bytes_before
+                    );
                 native_semantic_prewarmed_pages =
                     ii42_am_prewarm_native_semantic_delta_pages(
                         indexRelation,
@@ -14432,14 +14460,24 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                     "segment_reused=%s, "
                     "retired_tail_truncated=%s, "
                     "shared_preload_published=%s, "
-                    "native_semantic_prewarmed_pages=%u)",
+                    "native_semantic_prewarmed_pages=%u, "
+                    "native_semantic_present_before=%s, "
+                    "native_semantic_present_after=%s, "
+                    "native_semantic_pages_after=%u, "
+                    "native_semantic_bytes_after=%llu, "
+                    "native_semantic_preserved=%s)",
                     folded_docs,
                     (unsigned long long) start_rebuild_count,
                     (unsigned long long) current_meta.rebuild_count,
                     segment_reused ? "true" : "false",
                     retired_tail_truncated ? "true" : "false",
                     shared_preload_published ? "true" : "false",
-                    native_semantic_prewarmed_pages
+                    native_semantic_prewarmed_pages,
+                    native_semantic_present_before ? "true" : "false",
+                    native_semantic_present_after ? "true" : "false",
+                    native_semantic_pages_after,
+                    (unsigned long long) native_semantic_bytes_after,
+                    native_semantic_preserved ? "true" : "false"
                 ));
             }
         }
