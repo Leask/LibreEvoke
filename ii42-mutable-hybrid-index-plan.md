@@ -1527,7 +1527,11 @@ The current shared delta implementation is intentionally narrow:
   payload and first-class tombstone segment through one C native tail-store
   primitive, then resolves the consumed SQL debt rows. This keeps semantic
   delta and tombstone metapage publication under one maintenance lock and one
-  status surface. The empty-tail payload planner/apply path now uses the C
+  status surface. Delete-all batches now publish a valid empty compact EATMH002
+  semantic bundle plus native tombstone pages instead of forcing a fallback or
+  a separate native clear; a later encode can append/merge from that
+  tombstone-only empty tail. The empty-tail payload planner/apply path now uses
+  the C
   native-ingestion builder directly after encoding, while the merge payload
   builder uses SQL for visibility staging and the same C builder for final
   compact payload/doc-map construction. Both paths avoid PL/pgSQL temp tables;
@@ -1752,16 +1756,18 @@ apply, and native-tail fold now close the safe
 append/delete/replace/fold visibility case: SQL can reconstruct existing compact
 semantic payload rows, combine them with a bounded debt batch deterministically,
 persist delete/replace tombstones in native tombstone pages, store the rebuilt
-compact payload in native semantic pages, resolve that batch, fold the converged
-tail into a doc-id-preserving active base generation, clear the retired native
-segments, route worker/manual maintenance through that lifecycle, and query the
-folded active generation from shared resident memory while preserving document
-ids. Append/merge visibility reconstruction is now a C helper boundary fed by
-typed arrays; SQL no longer dumps existing semantic rows or performs
+compact payload in native semantic pages, represent delete-all tails as valid
+empty compact semantic bundles, resolve that batch, fold the converged tail into
+a doc-id-preserving active base generation, clear the retired native segments,
+route worker/manual maintenance through that lifecycle, and query the folded
+active generation from shared resident memory while preserving document ids.
+Append/merge visibility reconstruction is now a C helper boundary fed by typed
+arrays; SQL no longer dumps existing semantic rows or performs
 `NOT EXISTS`/`DISTINCT ON` visibility staging for that path. The next
 implementation slice is direct native semantic posting ingestion from the index
-AM/worker path, not basic tombstone visibility, doc-id correctness, fold
-lifecycle correctness, or append/merge visibility semantics.
+AM/worker path, not basic tombstone visibility, delete-all lifecycle correctness,
+doc-id correctness, fold lifecycle correctness, or append/merge visibility
+semantics.
 
 ## Non-Goals For A200
 

@@ -838,12 +838,20 @@ sae_evidence_resident_view_init(
     resident->head_pair_count = sae_resident_read_u32(
         resident,
         SBMX_MAGIC_LEN + 5u * sizeof(uint32));
-    if (
-        resident->impact_head_size == 0u ||
-        resident->doc_count == 0u ||
-        resident->atom_count == 0u)
+    if (resident->impact_head_size == 0u)
     {
         sae_payload_error("compact evidence resident has empty dimensions");
+    }
+    if (resident->doc_count == 0u || resident->atom_count == 0u)
+    {
+        if (resident->doc_count != 0u ||
+            resident->atom_count != 0u ||
+            resident->doc_pair_count != 0u ||
+            resident->head_pair_count != 0u)
+        {
+            sae_payload_error(
+                "compact evidence resident has partial empty dimensions");
+        }
     }
 
     offset = SBMX_MAGIC_LEN + 6u * sizeof(uint32);
@@ -2503,10 +2511,16 @@ sae_load_evidence_generation_data(const uint8 *data, Size len)
     head_pair_count = sae_read_u32(&cursor);
     if (atom_count == 0u)
     {
-        sae_payload_error("evidence-atom generation must contain atoms");
+        if (!compact_generation ||
+            payload->doc_count != 0u ||
+            doc_pair_count != 0u ||
+            head_pair_count != 0u)
+        {
+            sae_payload_error("evidence-atom generation must contain atoms");
+        }
     }
     payload->dimension_count = atom_count;
-    payload->max_global_dim_id = atom_count - 1u;
+    payload->max_global_dim_id = atom_count == 0u ? 0u : atom_count - 1u;
     payload->doc_vector_pair_count = doc_pair_count;
     payload->impact_head_pair_count = head_pair_count;
 
@@ -3870,7 +3884,10 @@ sae_run_evidence_atom_query_resident(
     uint32 scored_count = 0;
 
     memset(&result, 0, sizeof(result));
-    if (top_k == 0u || resident->impact_head_size == 0u)
+    if (top_k == 0u ||
+        resident->impact_head_size == 0u ||
+        resident->doc_count == 0u ||
+        resident->atom_count == 0u)
     {
         result.rows = palloc0(0);
         return result;
@@ -3946,25 +3963,22 @@ sae_run_evidence_atom_query_palloc(
     const SaeQueryRow *query,
     const SaeTidMap *visible_map)
 {
-    bool *candidate_seen = palloc0((Size) payload->doc_count * sizeof(bool));
-    uint32 *candidate_docs = palloc0((Size) payload->doc_count * sizeof(uint32));
-    double *scores = palloc0((Size) payload->doc_count * sizeof(double));
-    bool *scored_seen = palloc0((Size) payload->doc_count * sizeof(bool));
-    float4 *query_weights = palloc0(
-        ((Size) payload->max_global_dim_id + 1u) * sizeof(float4));
+    bool *candidate_seen;
+    uint32 *candidate_docs;
+    double *scores;
+    bool *scored_seen;
+    float4 *query_weights;
     SaeCandidateResult result;
     uint32 candidate_count = 0;
     uint32 scored_count = 0;
 
     memset(&result, 0, sizeof(result));
-    if (payload->top_k == 0u || payload->impact_head_size == 0u)
+    if (payload->top_k == 0u ||
+        payload->impact_head_size == 0u ||
+        payload->doc_count == 0u ||
+        payload->dimension_count == 0u)
     {
         result.rows = palloc0(0);
-        pfree(query_weights);
-        pfree(scored_seen);
-        pfree(scores);
-        pfree(candidate_docs);
-        pfree(candidate_seen);
         return result;
     }
     if (payload->doc_vector_starts == NULL || payload->impact_head_starts == NULL)
@@ -3972,13 +3986,20 @@ sae_run_evidence_atom_query_palloc(
         sae_payload_error("evidence query requires doc vectors and impact heads");
     }
 
+    candidate_seen = palloc0((Size) payload->doc_count * sizeof(bool));
+    candidate_docs = palloc0((Size) payload->doc_count * sizeof(uint32));
+    scores = palloc0((Size) payload->doc_count * sizeof(double));
+    scored_seen = palloc0((Size) payload->doc_count * sizeof(bool));
+    query_weights = palloc0(
+        ((Size) payload->dimension_count) * sizeof(float4));
+
     result.trace.query_terms = query->dim_count;
     result.trace.selected_terms = query->dim_count;
     for (uint32 i = 0; i < query->dim_count; i++)
     {
         uint32 dim = query->dims[i].global_dim_id;
 
-        if (dim > payload->max_global_dim_id)
+        if (dim >= payload->dimension_count)
         {
             continue;
         }
@@ -4049,7 +4070,10 @@ sae_run_evidence_atom_query(
     {
         return sae_run_evidence_atom_query_palloc(payload, query, visible_map);
     }
-    if (payload->top_k == 0u || payload->impact_head_size == 0u)
+    if (payload->top_k == 0u ||
+        payload->impact_head_size == 0u ||
+        payload->doc_count == 0u ||
+        payload->dimension_count == 0u)
     {
         result.rows = palloc0(0);
         return result;
@@ -4066,7 +4090,7 @@ sae_run_evidence_atom_query(
     {
         uint32 dim = query->dims[i].global_dim_id;
 
-        if (dim > payload->max_global_dim_id)
+        if (dim >= payload->dimension_count)
         {
             continue;
         }
@@ -6937,6 +6961,30 @@ sae_stringinfo_to_bytea(StringInfo buf)
     return result;
 }
 
+static bytea *
+sae_build_empty_compact_evidence_generation(uint32 impact_head_size)
+{
+    StringInfoData buf;
+    bytea *result;
+
+    initStringInfo(&buf);
+    appendBinaryStringInfo(
+        &buf,
+        EATM_EVIDENCE_COMPACT_MAGIC,
+        SBMX_MAGIC_LEN);
+    sae_write_u32(&buf, EATM_EVIDENCE_VERSION);
+    sae_write_u32(&buf, impact_head_size);
+    sae_write_u32(&buf, 0u);
+    sae_write_u32(&buf, 0u);
+    sae_write_u32(&buf, 0u);
+    sae_write_u32(&buf, 0u);
+    sae_write_u32(&buf, 0u);
+    sae_write_u32(&buf, 0u);
+    result = sae_stringinfo_to_bytea(&buf);
+    pfree(buf.data);
+    return result;
+}
+
 static void
 sae_append_json_string(StringInfo out, const char *value)
 {
@@ -7295,10 +7343,16 @@ ii42_evidence_atom_build_compact_generation(PG_FUNCTION_ARGS)
     {
         ereport(ERROR, (errmsg("impact_head_size must be positive")));
     }
-    if (doc_count_arg <= 0 || atom_count_arg <= 0)
+    if (doc_count_arg < 0 || atom_count_arg < 0)
     {
         ereport(ERROR, (errmsg(
-            "doc_count and atom_count must be positive")));
+            "doc_count and atom_count must be non-negative")));
+    }
+    if ((doc_count_arg == 0 || atom_count_arg == 0)
+        && doc_count_arg != atom_count_arg)
+    {
+        ereport(ERROR, (errmsg(
+            "empty compact generations require zero docs and zero atoms")));
     }
 
     doc_starts_array = PG_GETARG_ARRAYTYPE_P(3);
@@ -8935,7 +8989,12 @@ ii42_evidence_atom_merge_compact_generation(PG_FUNCTION_ARGS)
         jsonb_in,
         CStringGetDatum(tombstone_buf.data));
 
-    if (merged_doc_count > 0u && doc_pair_total > 0u)
+    if (merged_doc_count == 0u && tombstone_count > 0u)
+    {
+        generation = sae_build_empty_compact_evidence_generation(
+            (uint32) impact_head_size);
+    }
+    else if (merged_doc_count > 0u && doc_pair_total > 0u)
     {
         atom_count = max_atom_id + 1u;
         head_candidates = palloc0(
@@ -12882,7 +12941,9 @@ ii42_evidence_atom_validate(PG_FUNCTION_ARGS)
     {
         payload = sae_load_evidence_generation(raw_generation);
         doc_count = payload->doc_count;
-        atom_count = payload->max_global_dim_id + 1u;
+        atom_count = payload->dimension_count == 0u
+            ? 0u
+            : payload->max_global_dim_id + 1u;
         impact_head_size = payload->impact_head_size;
     }
     PG_CATCH();

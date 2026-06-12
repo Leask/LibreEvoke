@@ -9016,11 +9016,20 @@ BEGIN
             IF jsonb_typeof(native_doc_map) = 'array' THEN
                 native_doc_map_records := jsonb_array_length(native_doc_map);
                 native_doc_map_ready :=
-                    native_doc_map_records > 0
-                    AND COALESCE(
+                    COALESCE(
                         native_delta_metadata->>'native_doc_map_format',
                         ''
-                    ) = 'A210.doc_ord_doc_key_heap_tid_v1';
+                    ) = 'A210.doc_ord_doc_key_heap_tid_v1'
+                    AND (
+                        native_doc_map_records > 0
+                        OR COALESCE(
+                            (
+                                native_delta_metadata
+                                ->>'native_tombstone_only_tail'
+                            )::boolean,
+                            false
+                        )
+                    );
             ELSE
                 native_doc_map := '[]'::jsonb;
                 native_doc_map_records := 0;
@@ -11621,7 +11630,16 @@ BEGIN
                     ''
                 ) <> 'A210.doc_ord_doc_key_heap_tid_v1'
                 OR jsonb_typeof(native_doc_map) <> 'array'
-                OR jsonb_array_length(native_doc_map) = 0
+                OR (
+                    jsonb_array_length(native_doc_map) = 0
+                    AND COALESCE(
+                        (
+                            native_metadata
+                            ->>'native_tombstone_only_tail'
+                        )::boolean,
+                        false
+                    ) IS DISTINCT FROM true
+                )
                 OR (
                     native_tombstone_rows > 0
                     AND COALESCE(
@@ -11735,14 +11753,12 @@ BEGIN
         false
     ) AS payload;
 
-    IF existing_rows = 0 THEN
-        merge_blocker := 'native_doc_map_unavailable';
-    ELSIF encode_failed_rows > 0 THEN
+    IF encode_failed_rows > 0 THEN
         merge_blocker := 'encode_failed';
     ELSIF encoded_rows = 0 AND delete_rows = 0 AND replace_rows = 0 THEN
         merge_blocker := 'no_encode_records';
-    ELSIF payload_rows = 0 THEN
-        merge_blocker := 'merged_payload_empty_requires_native_clear';
+    ELSIF generation IS NULL THEN
+        merge_blocker := 'merge_generation_missing';
     ELSIF generation_validation NOT LIKE '%valid=true%' THEN
         merge_blocker := 'merge_generation_invalid';
     END IF;
@@ -11816,12 +11832,20 @@ BEGIN
         'payload_validation', generation_validation,
         'native_doc_map_ready',
             native_doc_map_records = payload_rows
-            AND native_doc_map_records > 0,
+            AND (
+                native_doc_map_records > 0
+                OR (
+                    payload_rows = 0
+                    AND native_tombstone_records > 0
+                )
+            ),
         'native_doc_map_records', native_doc_map_records,
         'native_doc_map', native_doc_map_out,
         'native_tombstone_format',
             'A210.doc_key_heap_tid_base_doc_ord_v1',
         'native_tombstone_records', native_tombstone_records,
+        'native_tombstone_only_tail',
+            payload_rows = 0 AND native_tombstone_records > 0,
         'native_tombstones', native_tombstones_out,
         'encode_failed_rows', encode_failed_rows,
         'encode_failures', failures,
@@ -11840,6 +11864,8 @@ BEGIN
             END,
             'native_doc_map_records', native_doc_map_records,
             'native_tombstone_records', native_tombstone_records,
+            'native_tombstone_only_tail',
+                payload_rows = 0 AND native_tombstone_records > 0,
             'uses_sql_temp_tables', false,
             'merge_payload_builder', 'c_native_merge_visibility_compact_builder',
             'heap_scan_required', false,
@@ -11990,7 +12016,16 @@ BEGIN
                     ''
                 ) <> 'A210.doc_ord_doc_key_heap_tid_v1'
                 OR jsonb_typeof(native_doc_map) <> 'array'
-                OR jsonb_array_length(native_doc_map) = 0
+                OR (
+                    jsonb_array_length(native_doc_map) = 0
+                    AND COALESCE(
+                        (
+                            native_metadata
+                            ->>'native_tombstone_only_tail'
+                        )::boolean,
+                        false
+                    ) IS DISTINCT FROM true
+                )
                 OR (
                     native_tombstone_rows > 0
                     AND COALESCE(
@@ -12056,11 +12091,6 @@ BEGIN
         true
     ) AS payload;
 
-    IF existing_rows = 0 THEN
-        RAISE EXCEPTION
-            'ii42 native merge apply found no existing native semantic docs';
-    END IF;
-
     IF encoded_rows = 0 AND delete_rows = 0 AND replace_rows = 0 THEN
         RETURN jsonb_build_object(
             'api_version', 'A210',
@@ -12072,20 +12102,9 @@ BEGIN
             'batch_plan', batch_plan
         );
     END IF;
-    IF payload_rows = 0 THEN
-        RETURN jsonb_build_object(
-            'api_version', 'A210',
-            'operation', 'semantic_native_ingestion_apply_merge',
-            'index_name', index_name::text,
-            'applied', false,
-            'apply_blocker', 'merged_payload_empty_requires_native_clear',
-            'existing_rows', existing_rows,
-            'encoded_rows', encoded_rows,
-            'delete_rows', delete_rows,
-            'replace_rows', replace_rows,
-            'native_status_before', native_status_before,
-            'batch_plan', batch_plan
-        );
+    IF generation IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 native merge apply did not build a payload';
     END IF;
     IF generation_validation NOT LIKE '%valid=true%' THEN
         RAISE EXCEPTION
@@ -12113,6 +12132,8 @@ BEGIN
         'native_doc_map', native_doc_map_out,
         'native_tombstone_format', 'A210.doc_key_heap_tid_base_doc_ord_v1',
         'native_tombstones', native_tombstones_out,
+        'native_tombstone_only_tail',
+            payload_rows = 0 AND native_tombstone_records > 0,
         'index_name', index_name::text,
         'index_oid', index_name::oid,
         'base_generation_id', generation_id,
@@ -12211,6 +12232,8 @@ BEGIN
         'native_doc_map_records', native_doc_map_records,
         'native_doc_map', native_doc_map_out,
         'native_tombstone_records', native_tombstone_records,
+        'native_tombstone_only_tail',
+            payload_rows = 0 AND native_tombstone_records > 0,
         'native_tombstones', native_tombstones_out,
         'native_tombstone_storage', 'native_tombstone_pages',
         'native_tail_store_status_after', native_tail_store_status_after,
@@ -12232,6 +12255,8 @@ BEGIN
             'payload_bytes', octet_length(generation),
             'native_doc_map_records', native_doc_map_records,
             'native_tombstone_records', native_tombstone_records,
+            'native_tombstone_only_tail',
+                payload_rows = 0 AND native_tombstone_records > 0,
             'tail_store_route', 'c_native_semantic_tail_store',
             'uses_sql_temp_tables', false,
             'merge_payload_builder', 'c_native_merge_visibility_compact_builder',
@@ -18208,11 +18233,20 @@ BEGIN
                     native_doc_map_records :=
                         jsonb_array_length(native_doc_map);
                     native_doc_map_ready :=
-                        native_doc_map_records > 0
-                        AND COALESCE(
+                        COALESCE(
                             native_delta_metadata->>'native_doc_map_format',
                             ''
-                        ) = 'A210.doc_ord_doc_key_heap_tid_v1';
+                        ) = 'A210.doc_ord_doc_key_heap_tid_v1'
+                        AND (
+                            native_doc_map_records > 0
+                            OR COALESCE(
+                                (
+                                    native_delta_metadata
+                                    ->>'native_tombstone_only_tail'
+                                )::boolean,
+                                false
+                            )
+                        );
                 ELSE
                     native_doc_map := '[]'::jsonb;
                     native_doc_map_records := 0;

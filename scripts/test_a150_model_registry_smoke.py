@@ -5006,6 +5006,42 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         }}'::jsonb
     );
 
+    CREATE TABLE docs_direct_empty_tail (
+        id serial PRIMARY KEY,
+        body text
+    );
+    INSERT INTO docs_direct_empty_tail (body)
+    VALUES ('empty native tail base alpha');
+
+    CREATE INDEX docs_direct_empty_tail_a150_idx
+    ON docs_direct_empty_tail
+    USING ii42 (body)
+    WITH (
+        model = 'pplx_sae_m150_a150_smoke',
+        model_path = '{escaped_path}',
+        generation_table = 'a150.generations',
+        generation_id = 'direct_empty_tail_generation',
+        atom_space = 'a150_smoke',
+        scoring_profile = 'bm25sae_v1',
+        semantic_overlay_table = 'a150.mutable_overlay',
+        semantic_debt_table = 'a150.semantic_debt',
+        semantic_maintenance_max_rows = 4,
+        native_semantic_delta_maintenance = true,
+        consistency = 'eventual'
+    );
+
+    SELECT ii42_sae_generation_upsert(
+        'a150.generations'::regclass,
+        'direct_empty_tail_generation',
+        {builder_expr},
+        '{{
+            "purpose": "a210-direct-native-delete-all-tail-base",
+            "model_id": "pplx_sae_m150_a150_smoke",
+            "atom_space": "a150_smoke",
+            "scoring_profile": "bm25sae_v1"
+        }}'::jsonb
+    );
+
     CREATE TABLE docs_direct_blocked (
         id serial PRIMARY KEY,
         body text
@@ -5732,6 +5768,179 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'A210 direct native apply should not write delta generation rows: %',
                 native_generation_rows;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_empty_tail_a150_idx'::regclass,
+            'empty-tail-doc',
+            'encode',
+            NULL::tid,
+            'empty tail first semantic sparse atoms',
+            NULL,
+            '{{"source": "a210-direct-native-delete-all-seed"}}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_debt_maintain(
+            'docs_direct_empty_tail_a150_idx'::regclass,
+            10
+        )
+        INTO maintain_status;
+
+        IF maintain_status->>'reason'
+                <> 'native_empty_tail_apply_converged'
+            OR (
+                maintain_status->>'direct_empty_tail_apply_used'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->'direct_empty_tail_apply'
+                ->>'native_doc_map_records'
+            )::int <> 1 THEN
+            RAISE EXCEPTION
+                'A210 delete-all seed did not use empty-tail apply: %',
+                maintain_status;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_empty_tail_a150_idx'::regclass,
+            'empty-tail-doc',
+            'delete',
+            NULL::tid,
+            NULL,
+            NULL,
+            '{{"source": "a210-direct-native-delete-all"}}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_native_ingestion_merge_payload_plan(
+            'docs_direct_empty_tail_a150_idx'::regclass,
+            10,
+            16
+        )
+        INTO merge_plan;
+
+        IF (merge_plan->>'merge_ready')::boolean IS DISTINCT FROM true
+            OR merge_plan->>'merge_blocker' <> 'none'
+            OR (merge_plan->>'existing_rows')::int <> 1
+            OR (merge_plan->>'encoded_rows')::int <> 0
+            OR (merge_plan->>'delete_rows')::int <> 1
+            OR (merge_plan->>'payload_rows')::int <> 0
+            OR (merge_plan->>'native_doc_map_records')::int <> 0
+            OR (merge_plan->>'native_doc_map_ready')::boolean
+                IS DISTINCT FROM true
+            OR (merge_plan->>'native_tombstone_records')::int <> 1
+            OR (merge_plan->>'native_tombstone_only_tail')::boolean
+                IS DISTINCT FROM true
+            OR merge_plan->>'payload_validation' NOT LIKE '%valid=true%'
+            OR merge_plan->>'payload_validation' NOT LIKE '%docs=0%'
+            OR merge_plan->>'payload_validation' NOT LIKE '%atoms=0%' THEN
+            RAISE EXCEPTION
+                'A210 delete-all native merge payload plan mismatch: %',
+                merge_plan;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_maintain(
+            'docs_direct_empty_tail_a150_idx'::regclass,
+            10
+        )
+        INTO maintain_status;
+
+        IF maintain_status->>'reason'
+                <> 'native_encode_merge_apply_converged'
+            OR (
+                maintain_status->>'direct_merge_apply_used'
+            )::boolean IS DISTINCT FROM true
+            OR (maintain_status->>'processed_rows')::int <> 1
+            OR (maintain_status->>'encoded_rows')::int <> 0
+            OR (maintain_status->>'tombstone_rows')::int <> 1
+            OR (
+                maintain_status->'direct_merge_apply'
+                ->>'payload_rows'
+            )::int <> 0
+            OR (
+                maintain_status->'direct_merge_apply'
+                ->>'native_doc_map_records'
+            )::int <> 0
+            OR (
+                maintain_status->'direct_merge_apply'
+                ->>'native_tombstone_records'
+            )::int <> 1
+            OR (
+                maintain_status->'direct_merge_apply'
+                ->>'native_tombstone_only_tail'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                #>>'{{direct_merge_apply,semantic_delta_status,native_direct_materialized_current}}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 delete-all native merge apply mismatch: %',
+                maintain_status;
+        END IF;
+
+        SELECT count(*)::int
+        INTO dumped_doc_count
+        FROM ii42_evidence_atom_dump_docs(
+            ii42_native_semantic_delta_payload(
+                ii42_index_native_semantic_delta_load(
+                    'docs_direct_empty_tail_a150_idx'::regclass
+                )
+            )
+        );
+
+        IF dumped_doc_count <> 0 THEN
+            RAISE EXCEPTION
+                'A210 delete-all native payload should be empty: %',
+                dumped_doc_count;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_empty_tail_a150_idx'::regclass,
+            'empty-tail-doc-2',
+            'encode',
+            NULL::tid,
+            'empty native tail second semantic sparse atoms',
+            NULL,
+            '{{"source": "a210-direct-native-append-after-empty-tail"}}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_debt_maintain(
+            'docs_direct_empty_tail_a150_idx'::regclass,
+            10
+        )
+        INTO maintain_status;
+
+        IF maintain_status->>'reason'
+                <> 'native_encode_merge_apply_converged'
+            OR (
+                maintain_status->>'direct_merge_apply_used'
+            )::boolean IS DISTINCT FROM true
+            OR (maintain_status->>'processed_rows')::int <> 1
+            OR (maintain_status->>'encoded_rows')::int <> 1
+            OR (
+                maintain_status->'direct_merge_apply'
+                ->>'payload_rows'
+            )::int <> 1
+            OR (
+                maintain_status->'direct_merge_apply'
+                ->>'native_doc_map_records'
+            )::int <> 1
+            OR (
+                maintain_status->'direct_merge_apply'
+                ->>'native_tombstone_records'
+            )::int <> 1
+            OR (
+                maintain_status->'direct_merge_apply'
+                ->>'native_tombstone_only_tail'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintain_status
+                #>>'{{direct_merge_apply,semantic_delta_status,native_direct_materialized_current}}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 append after empty native tail mismatch: %',
+                maintain_status;
         END IF;
 
         PERFORM ii42_model_semantic_debt_record(
