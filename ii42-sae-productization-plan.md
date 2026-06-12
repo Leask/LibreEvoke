@@ -1460,9 +1460,12 @@ Current completed slice:
    `native_semantic_c_index_am_posting_ingestion_attached` false, while
    explicitly reporting the lifecycle-integrated helpers that are available:
    empty-tail direct apply, append/merge direct apply, and native tail-fold
-   maintenance. This prevents operators and tests from confusing the working
-   PL/pgSQL control plane that writes native pages with the unfinished C-level
-   storage optimization.
+   maintenance. The same status surfaces now mark
+   `native_semantic_encoded_worker_data_plane_attached = true`, because
+   pre-encoded batches can drive both empty-tail and append/merge native-page
+   apply without invoking the SQL row-by-row encoder. This prevents operators
+   and tests from confusing the completed encoded native-page data plane with
+   the unfinished C-level posting writer.
 65. A210 extends the same lifecycle/C-primitive split to the lower-level native
    payload planners. `ii42_model_semantic_native_ingestion_payload_plan(...)`
    and `ii42_model_semantic_native_ingestion_merge_payload_plan(...)` now
@@ -1588,10 +1591,12 @@ Next engineering work:
      now only an operator/testing override, not a separate default route;
    - replace configured foreground semantic debt SQL bridge rows with native
      index-AM semantic debt records; the worker-facing selection surface now
-     comes from the validated native debt-log stream, but SQL rows still carry
-     resolve state;
-   - move native semantic posting ingestion and the base/native/tombstone fold
-     merge closer to C/index-AM storage primitives instead of the current
+     comes from the validated native debt-log stream, and encoded native-page
+     apply can resolve consumed SQL debt rows, but SQL rows still carry the
+     authoritative lifecycle state;
+   - move native record selection, query-time encoder execution/failure
+     accounting, final semantic posting storage, and the base/native/tombstone
+     fold merge closer to C/index-AM storage primitives instead of the current
      lifecycle-integrated SQL CTE staging bridge;
    - continue hardening native C lifecycle guards around fold/publish paths;
    - compact SQL overlay/debt into native index-AM storage after rebuild/publish
