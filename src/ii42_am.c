@@ -35555,6 +35555,7 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
     text *result;
     bool use_online;
     bool shared_resident = false;
+    bool online_rebuild_due = false;
 
     ii42_init_reloptions();
     if (RecoveryInProgress())
@@ -35626,6 +35627,7 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                     delta_bytes_threshold > 0 &&
                     meta.delta_bytes_len >= (uint64) delta_bytes_threshold
                 );
+            online_rebuild_due = force_full_rebuild;
             ii42_am_shared_preload_index_state(
                 indexRelation,
                 &meta,
@@ -35712,6 +35714,8 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                         &meta,
                         &health
                     );
+                online_rebuild_due =
+                    online_rebuild_due || lexical_due_after_bridge;
                 if (
                     !lexical_due_after_bridge &&
                     (attempted_semantic_delta || failed_semantic_delta)
@@ -35755,12 +35759,25 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                 result = ii42_am_try_lightweight_multi_delta_fold(indexRelation);
             }
         }
-        if (use_online && result == NULL)
+        if (use_online && result == NULL && online_rebuild_due)
         {
             indexInfo = BuildIndexInfo(indexRelation);
             result = ii42_am_online_maintain_relation(
                 indexRelation,
                 indexInfo
+            );
+        }
+        else if (use_online && result == NULL)
+        {
+            /*
+             * Try-maintain may be woken by semantic-only metadata or by stale
+             * scheduler state. Do not turn that into a lexical base rebuild:
+             * full/online rebuild rewrites the relation and can invalidate
+             * native semantic side pages before the semantic path has folded.
+             */
+            result = cstring_to_text(
+                "ii42_maintenance_result(maintained=false, "
+                "reason=no_lexical_rebuild_due, mode=try)"
             );
         }
         else if (!use_online)
@@ -35823,24 +35840,39 @@ Datum
 ii42_touch_maintenance(PG_FUNCTION_ARGS)
 {
     bool can_launch;
+    bool deferred = false;
 
     can_launch = !RecoveryInProgress();
     /*
      * SQL/model-backed mutable queries use this as a non-blocking freshness
-     * hint when they discover an unmaterialized semantic delta. It deliberately
-     * does not run maintenance inline; the same throttled wakeup path used by
-     * foreground BM25 touches decides whether a worker slot is available.
+     * hint when they discover an unmaterialized semantic delta. It must not
+     * launch a worker from inside the current transaction: the worker could see
+     * freshly appended native index pages before the SQL overlay/generation
+     * rows that describe them are committed. Defer the wakeup to the xact
+     * callback, matching relation-level scheduling.
      */
     if (can_launch)
     {
         ii42_am_shared_preload_note_delta_offload();
-        ii42_am_touch_background_maintenance();
+        if (IsTransactionState())
+        {
+            ii42_am_note_pending_background_maintenance();
+            deferred = true;
+        }
+        else
+        {
+            ii42_am_touch_background_maintenance();
+        }
     }
 
     PG_RETURN_TEXT_P(cstring_to_text(
-        can_launch
-            ? "ii42_maintenance_touch(touched=true, mode=background_wakeup)"
-            : "ii42_maintenance_touch(touched=false, reason=recovery)"
+        !can_launch
+            ? "ii42_maintenance_touch(touched=false, reason=recovery)"
+            : deferred
+                ? "ii42_maintenance_touch(touched=true, "
+                  "mode=background_wakeup_deferred)"
+                : "ii42_maintenance_touch(touched=true, "
+                  "mode=background_wakeup)"
     ));
 }
 

@@ -1577,6 +1577,18 @@ def smoke_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM false
             OR (
                 mutable_status
+                #>>'{{native_semantic_posting_writer_plan,operation}}'
+            ) <> 'semantic_native_posting_writer_plan'
+            OR (
+                mutable_status
+                #>>'{{native_semantic_posting_writer_plan,writer_ready}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_status
+                #>>'{{native_semantic_posting_writer_plan,writer_blocker}}'
+            ) <> 'model_generation_unavailable'
+            OR (
+                mutable_status
                 #>>'{{segments,delta_segment,native_semantic_empty_tail_apply_attached}}'
             )::boolean IS DISTINCT FROM true
             OR (
@@ -2564,6 +2576,7 @@ def a200b_mutable_overlay_sql() -> str:
         shared_holder_available boolean;
         cache_rows int;
         foreground_uses_native boolean;
+        foreground_avoids_local_rebuild boolean;
         native_delta_payload bytea;
         native_bad_metadata jsonb;
         native_bad_metadata_bytes bytea;
@@ -3292,6 +3305,14 @@ def a200b_mutable_overlay_sql() -> str:
             OR (
                 semantic_delta_status->>'foreground_semantic_delta_query_source'
             ) = 'native_semantic_delta_pages';
+        foreground_avoids_local_rebuild :=
+            COALESCE(
+                (
+                    semantic_delta_status
+                    ->>'foreground_avoids_backend_local_semantic_delta_rebuild'
+                )::boolean,
+                false
+            );
 
         IF shared_resident_published AND cache_rows IS DISTINCT FROM 0 THEN
             RAISE EXCEPTION
@@ -3299,6 +3320,7 @@ def a200b_mutable_overlay_sql() -> str:
                 cache_rows;
         ELSIF NOT shared_resident_published
             AND NOT foreground_uses_native
+            AND NOT foreground_avoids_local_rebuild
             AND cache_rows < 1 THEN
             RAISE EXCEPTION
                 'A210 semantic delta fallback did not build parsed cache';
@@ -3338,6 +3360,14 @@ def a200b_mutable_overlay_sql() -> str:
             OR (
                 semantic_delta_status->>'foreground_semantic_delta_query_source'
             ) = 'native_semantic_delta_pages';
+        foreground_avoids_local_rebuild :=
+            COALESCE(
+                (
+                    semantic_delta_status
+                    ->>'foreground_avoids_backend_local_semantic_delta_rebuild'
+                )::boolean,
+                false
+            );
 
         IF shared_resident_published AND cache_rows IS DISTINCT FROM 0 THEN
             RAISE EXCEPTION
@@ -3345,6 +3375,7 @@ def a200b_mutable_overlay_sql() -> str:
                 cache_rows;
         ELSIF NOT shared_resident_published
             AND NOT foreground_uses_native
+            AND NOT foreground_avoids_local_rebuild
             AND cache_rows < 1 THEN
             RAISE EXCEPTION
                 'A210 second semantic delta fallback lost parsed cache';
@@ -3692,6 +3723,7 @@ def a200c_semantic_debt_sql() -> str:
         native_ingestion_plan jsonb;
         native_ingestion_batch jsonb;
         native_authority_handoff_plan jsonb;
+        native_posting_writer_plan jsonb;
         native_payload_plan jsonb;
         encoded_batch_records jsonb;
         encoded_handoff_profile jsonb;
@@ -4209,6 +4241,79 @@ def a200c_semantic_debt_sql() -> str:
             RAISE EXCEPTION
                 'A210 native semantic ingestion plan mismatch: %',
                 native_ingestion_plan;
+        END IF;
+
+        SELECT ii42_model_semantic_native_posting_writer_plan(
+            'docs_a150_idx'::regclass,
+            NULL
+        )
+        INTO native_posting_writer_plan;
+
+        IF native_posting_writer_plan->>'api_version' <> 'A210'
+            OR native_posting_writer_plan->>'operation'
+                <> 'semantic_native_posting_writer_plan'
+            OR native_posting_writer_plan->>'writer_contract_version'
+                <> 'A210.native_posting_writer_plan.v1'
+            OR (
+                native_posting_writer_plan
+                ->>'native_debt_log_selection_ready'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_plan->>'sql_ledger_preflight_ready'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_plan
+                ->>'current_c_primitives_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_plan
+                ->>'single_call_c_index_am_posting_writer_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_posting_writer_plan
+                ->>'native_semantic_c_index_am_posting_ingestion_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_posting_writer_plan
+                ->>'direct_native_semantic_posting_ingestion_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (native_posting_writer_plan->>'writer_ready')::boolean
+                IS DISTINCT FROM false
+            OR native_posting_writer_plan->>'writer_blocker'
+                <> 'single_call_c_index_am_posting_writer_not_attached'
+            OR native_posting_writer_plan->>'current_orchestration'
+                <> 'plpgsql_sql_control_plane_over_c_primitives'
+            OR native_posting_writer_plan->>'target_orchestration'
+                <> 'single_c_index_am_posting_writer'
+            OR (
+                native_posting_writer_plan
+                ->>'sql_query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_plan
+                ->>'sql_query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_plan
+                ->>'index_am_query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_posting_writer_plan
+                ->>'index_am_query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_posting_writer_plan#>>'{sql_ledger_preflight,resolver}'
+            ) <> 'c_semantic_debt_resolve_preflight'
+            OR (
+                native_posting_writer_plan
+                #>>'{writer_step_contract,current_page_store}'
+            ) <> 'c_native_semantic_page_store'
+            OR jsonb_array_length(
+                native_posting_writer_plan->'remaining_writer_scope'
+            ) <> 4 THEN
+            RAISE EXCEPTION
+                'A210 native posting writer plan mismatch: %',
+                native_posting_writer_plan;
         END IF;
 
         SELECT ii42_model_semantic_native_ingestion_batch(
@@ -4991,6 +5096,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         native_ingestion_plan jsonb;
         native_ingestion_batch jsonb;
         native_authority_handoff_plan jsonb;
+        native_posting_writer_plan jsonb;
         native_payload_plan jsonb;
     BEGIN
         PERFORM ii42_model_semantic_debt_record(
@@ -5690,6 +5796,42 @@ def a200d_semantic_debt_maintain_sql() -> str:
             RAISE EXCEPTION
                 'A210 native route authority handoff mismatch: %',
                 native_authority_handoff_plan;
+        END IF;
+
+        SELECT ii42_model_semantic_native_posting_writer_plan(
+            'docs_a150_idx'::regclass,
+            NULL
+        )
+        INTO native_posting_writer_plan;
+
+        IF (
+                native_posting_writer_plan
+                ->>'native_record_stream_is_authoritative'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_plan
+                ->>'current_c_primitives_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_plan
+                ->>'single_call_c_index_am_posting_writer_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_posting_writer_plan->>'writer_ready'
+            )::boolean IS DISTINCT FROM false
+            OR native_posting_writer_plan->>'writer_blocker'
+                <> 'single_call_c_index_am_posting_writer_not_attached'
+            OR (
+                native_posting_writer_plan
+                #>>'{sql_ledger_preflight,ready}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_plan
+                #>>'{sql_ledger_preflight,matched_rows}'
+            )::int <> 1 THEN
+            RAISE EXCEPTION
+                'A210 native route posting writer plan mismatch: %',
+                native_posting_writer_plan;
         END IF;
 
         SELECT ii42_model_semantic_native_ingestion_payload_plan(

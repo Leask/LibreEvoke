@@ -586,8 +586,11 @@ Current implementation:
 - `ii42_index_touch_maintenance()` exposes the same non-blocking foreground
   touch path used by text-delta offload. Mutable semantic queries call it before
   a local semantic-delta fallback when no current materialized semantic delta
-  generation is available, so later pooled backends can attach the reusable
-  generation instead of rebuilding it independently;
+  generation is available, but a SQL touch inside an active transaction only
+  records a pending background wakeup. The worker is launched after commit so it
+  cannot observe newly appended native index pages before the authoritative SQL
+  overlay/debt rows are visible; later pooled backends can then attach the
+  reusable generation instead of rebuilding it independently;
 - manual/auto preload also attempts semantic delta publish/delete and shared
   republish as a best-effort bridge. A semantic bridge error is visible in
   preload diagnostics but does not abort base/text/tombstone preload,
@@ -1622,6 +1625,30 @@ Current completed slice:
     completion. Aggregate mutable maintenance status now embeds the same profile
     and mirrors handoff-ready/blocker fields in the delta and maintenance sections; it
     defers full SQL-ledger preflight until a model generation exists.
+80. A210 adds a native posting-writer readiness contract.
+    `ii42_model_semantic_native_posting_writer_plan(...)` is a non-mutating
+    profile over the current bounded native debt-log batch, C/SPI preflight,
+    encoded handoff validator, compact payload builders, native page stores, and
+    query-time encoder status. It reports
+    `current_c_primitives_attached=true` when the existing C primitives are
+    present, but still keeps
+    `single_call_c_index_am_posting_writer_attached=false` and
+    `writer_blocker=single_call_c_index_am_posting_writer_not_attached` until
+    SQL orchestration is replaced by one C/index-AM writer call. Aggregate
+    mutable maintenance status now embeds this writer plan in the top-level,
+    delta, maintenance, and raw sections so operators can distinguish completed
+    native page lifecycle work from the final writer migration.
+81. A210 defers SQL touch-triggered semantic maintenance until commit.
+    `ii42_index_touch_maintenance()` no longer starts a background worker from
+    inside the caller transaction. It still records native/SQL delta offload
+    pressure immediately, but the real worker wakeup is routed through the
+    transaction callback. This prevents a worker from seeing uncommitted native
+    semantic pages before the SQL overlay/generation rows that describe them are
+    visible, and keeps query foreground fallback from racing the background
+    maintainer. The C `try_maintain` path now also separates semantic-only
+    wakeups from lexical online/base rebuilds, so semantic debt pressure does
+    not clear native semantic side pages through an unrelated base-maintenance
+    fallthrough.
 
 Next engineering work:
 

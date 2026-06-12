@@ -11119,6 +11119,333 @@ SQL resolve authority so native-only maintenance can be considered attached
 without over-claiming final C/index-AM posting storage.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_posting_writer_plan(
+    index_name regclass,
+    max_rows int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    debt_table regclass;
+    generation_id text;
+    batch_plan jsonb := '{}'::jsonb;
+    preflight jsonb := '{}'::jsonb;
+    query_encoder_status jsonb := '{}'::jsonb;
+    semantic_bridge_configured boolean := false;
+    batch_ready boolean := false;
+    preflight_ready boolean := false;
+    final_writer_attached boolean := false;
+    sql_query_encoder_attached boolean := false;
+    sql_query_failure_accounting_attached boolean := false;
+    index_am_query_encoder_attached boolean := false;
+    index_am_query_failure_accounting_attached boolean := false;
+    encoded_handoff_validator_attached boolean := false;
+    resolve_preflight_c_attached boolean := false;
+    resolve_batch_c_attached boolean := false;
+    compact_payload_builder_attached boolean := false;
+    merge_payload_builder_attached boolean := false;
+    native_delta_store_attached boolean := false;
+    native_tail_store_attached boolean := false;
+    empty_tail_apply_attached boolean := false;
+    append_merge_apply_attached boolean := false;
+    encoded_worker_data_plane_attached boolean := false;
+    current_c_primitives_attached boolean := false;
+    writer_ready boolean := false;
+    writer_blocker text := 'none';
+    status_error text;
+BEGIN
+    IF max_rows IS NOT NULL AND max_rows < 1 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic posting writer max_rows must be >= 1';
+    END IF;
+
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    semantic_bridge_configured :=
+        NULLIF(options->>'semantic_debt_table', '') IS NOT NULL
+        AND NULLIF(generation_id, '') IS NOT NULL;
+
+    IF semantic_bridge_configured IS DISTINCT FROM true THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_posting_writer_plan',
+            'writer_contract_version',
+                'A210.native_posting_writer_plan.v1',
+            'index_name', index_name::text,
+            'generation_id', generation_id,
+            'requested_max_rows', max_rows,
+            'semantic_bridge_configured', false,
+            'writer_ready', false,
+            'writer_blocker', 'semantic_bridge_unconfigured',
+            'current_c_primitives_attached', false,
+            'single_call_c_index_am_posting_writer_attached', false,
+            'native_semantic_c_index_am_posting_ingestion_attached',
+                false,
+            'direct_native_semantic_posting_ingestion_attached', false,
+            'current_orchestration', 'semantic_bridge_unconfigured',
+            'target_orchestration', 'single_c_index_am_posting_writer',
+            'batch_plan', '{}'::jsonb,
+            'sql_ledger_preflight', '{}'::jsonb
+        );
+    END IF;
+
+    debt_table := (options->>'semantic_debt_table')::regclass;
+    batch_plan := ii42_model_semantic_native_ingestion_batch(
+        index_name,
+        max_rows
+    );
+    batch_ready := COALESCE(
+        (batch_plan->>'record_stream_batch_ready')::boolean,
+        false
+    );
+
+    IF batch_ready THEN
+        preflight := ii42_model_semantic_native_ingestion_resolve_preflight(
+            debt_table,
+            index_name,
+            batch_plan,
+            false
+        );
+        preflight_ready := COALESCE(
+            (preflight->>'ready')::boolean,
+            false
+        );
+    END IF;
+
+    BEGIN
+        query_encoder_status := ii42_model_query_encoder_status(index_name);
+    EXCEPTION WHEN others THEN
+        status_error := SQLERRM;
+        query_encoder_status := jsonb_build_object(
+            'status_error',
+            status_error
+        );
+    END;
+
+    encoded_handoff_validator_attached := to_regprocedure(
+        'ii42_model_semantic_native_ingestion_' ||
+        'encoded_handoff_profile(jsonb,jsonb,boolean)'
+    ) IS NOT NULL;
+    resolve_preflight_c_attached := to_regprocedure(
+        'ii42_model_semantic_native_ingestion_' ||
+        'resolve_preflight_c(regclass,regclass,text,jsonb,boolean)'
+    ) IS NOT NULL;
+    resolve_batch_c_attached := to_regprocedure(
+        'ii42_model_semantic_native_ingestion_' ||
+        'resolve_batch_c(regclass,regclass,text,jsonb,text,jsonb)'
+    ) IS NOT NULL;
+    compact_payload_builder_attached := to_regprocedure(
+        'ii42_evidence_atom_build_compact_generation_from_docs(' ||
+        'integer,text[],text[],integer[],integer[],text[],' ||
+        'integer[],integer[],real[])'
+    ) IS NOT NULL;
+    merge_payload_builder_attached := to_regprocedure(
+        'ii42_evidence_atom_merge_compact_generation(' ||
+        'integer,bytea,integer[],text[],text[],integer[],' ||
+        'text[],text[],integer[],text[],integer[],text[],' ||
+        'text[],text[],integer[],integer[],text[],text[],' ||
+        'text[],integer[],integer[],text[],integer[],' ||
+        'integer[],real[])'
+    ) IS NOT NULL;
+    native_delta_store_attached := to_regprocedure(
+        'ii42_index_native_semantic_delta_store' ||
+        '(regclass,bytea,integer)'
+    ) IS NOT NULL;
+    native_tail_store_attached := to_regprocedure(
+        'ii42_index_native_semantic_tail_store' ||
+        '(regclass,bytea,integer,bytea,integer)'
+    ) IS NOT NULL;
+
+    final_writer_attached := COALESCE(
+        (
+            batch_plan
+            ->>'native_semantic_c_index_am_posting_ingestion_attached'
+        )::boolean,
+        false
+    );
+    sql_query_encoder_attached := COALESCE(
+        (
+            query_encoder_status
+            ->>'sql_query_time_encoder_invocation_attached'
+        )::boolean,
+        false
+    );
+    sql_query_failure_accounting_attached := COALESCE(
+        (
+            query_encoder_status
+            ->>'sql_query_time_encoder_failure_accounting_attached'
+        )::boolean,
+        false
+    );
+    index_am_query_encoder_attached := COALESCE(
+        (
+            query_encoder_status
+            ->>'index_am_query_time_encoder_invocation_attached'
+        )::boolean,
+        false
+    );
+    index_am_query_failure_accounting_attached := COALESCE(
+        (
+            query_encoder_status
+            ->>'index_am_query_time_encoder_failure_accounting_attached'
+        )::boolean,
+        false
+    );
+    empty_tail_apply_attached := COALESCE(
+        (
+            batch_plan
+            ->>'direct_native_semantic_empty_tail_apply_attached'
+        )::boolean,
+        false
+    );
+    append_merge_apply_attached := COALESCE(
+        (
+            batch_plan
+            ->>'direct_native_semantic_append_merge_apply_attached'
+        )::boolean,
+        false
+    );
+    encoded_worker_data_plane_attached := COALESCE(
+        (
+            batch_plan
+            ->>'native_semantic_encoded_worker_data_plane_attached'
+        )::boolean,
+        false
+    );
+    current_c_primitives_attached :=
+        encoded_handoff_validator_attached
+        AND resolve_preflight_c_attached
+        AND resolve_batch_c_attached
+        AND compact_payload_builder_attached
+        AND merge_payload_builder_attached
+        AND native_delta_store_attached
+        AND native_tail_store_attached
+        AND empty_tail_apply_attached
+        AND append_merge_apply_attached
+        AND encoded_worker_data_plane_attached;
+    writer_ready :=
+        batch_ready
+        AND preflight_ready
+        AND current_c_primitives_attached
+        AND final_writer_attached;
+
+    writer_blocker := CASE
+        WHEN NOT batch_ready
+            THEN COALESCE(batch_plan->>'batch_blocker', 'batch_not_ready')
+        WHEN NOT preflight_ready
+            THEN COALESCE(preflight->>'blocker', 'sql_preflight_not_ready')
+        WHEN NOT current_c_primitives_attached
+            THEN 'native_c_primitives_incomplete'
+        WHEN NOT final_writer_attached
+            THEN 'single_call_c_index_am_posting_writer_not_attached'
+        ELSE 'none'
+    END;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_native_posting_writer_plan',
+        'writer_contract_version', 'A210.native_posting_writer_plan.v1',
+        'index_name', index_name::text,
+        'generation_id', generation_id,
+        'requested_max_rows', max_rows,
+        'effective_max_rows', batch_plan->>'effective_max_rows',
+        'semantic_bridge_configured', true,
+        'native_debt_log_selection_ready', batch_ready,
+        'sql_ledger_preflight_ready', preflight_ready,
+        'sql_ledger_authoritative', true,
+        'sql_ledger_authority_scope',
+            'resolve_preflight_repair_and_row_locks',
+        'native_record_stream_is_authoritative',
+            COALESCE(
+                (
+                    batch_plan
+                    ->>'native_record_stream_is_authoritative'
+                )::boolean,
+                false
+            ),
+        'current_c_primitives_attached', current_c_primitives_attached,
+        'encoded_handoff_validator_attached',
+            encoded_handoff_validator_attached,
+        'resolve_preflight_c_attached', resolve_preflight_c_attached,
+        'resolve_batch_c_attached', resolve_batch_c_attached,
+        'compact_payload_builder_attached',
+            compact_payload_builder_attached,
+        'merge_payload_builder_attached', merge_payload_builder_attached,
+        'native_delta_store_attached', native_delta_store_attached,
+        'native_tail_store_attached', native_tail_store_attached,
+        'empty_tail_apply_attached', empty_tail_apply_attached,
+        'append_merge_apply_attached', append_merge_apply_attached,
+        'encoded_worker_data_plane_attached',
+            encoded_worker_data_plane_attached,
+        'sql_query_time_encoder_invocation_attached',
+            sql_query_encoder_attached,
+        'sql_query_time_encoder_failure_accounting_attached',
+            sql_query_failure_accounting_attached,
+        'index_am_query_time_encoder_invocation_attached',
+            index_am_query_encoder_attached,
+        'index_am_query_time_encoder_failure_accounting_attached',
+            index_am_query_failure_accounting_attached,
+        'single_call_c_index_am_posting_writer_attached',
+            final_writer_attached,
+        'native_semantic_c_index_am_posting_ingestion_attached',
+            final_writer_attached,
+        'direct_native_semantic_posting_ingestion_attached',
+            final_writer_attached,
+        'writer_ready', writer_ready,
+        'writer_blocker', writer_blocker,
+        'current_orchestration',
+            'plpgsql_sql_control_plane_over_c_primitives',
+        'target_orchestration', 'single_c_index_am_posting_writer',
+        'writer_step_contract', jsonb_build_object(
+            'current_batch_selection',
+                'native_semantic_debt_log_batch_state',
+            'current_encode_or_handoff',
+                'sql_encoder_or_pre_encoded_worker_records',
+            'current_payload_builder',
+                'c_compact_generation_builders',
+            'current_page_store',
+                'c_native_semantic_page_store',
+            'current_resolve',
+                'c_spi_semantic_debt_batch_resolve',
+            'remaining_step',
+                'single_c_index_am_posting_writer'
+        ),
+        'remaining_writer_scope', jsonb_build_array(
+            'move encoder invocation into worker/index-AM boundary',
+            'move query-time encoder failure accounting into index-AM boundary',
+            'replace SQL orchestration with one C writer call',
+            'store final semantic postings through index-AM writer'
+        ),
+        'batch_manifest_sha256', batch_plan->>'batch_manifest_sha256',
+        'batch_row_count',
+            COALESCE((batch_plan->>'batch_row_count')::int4, 0),
+        'preflight_matched_rows',
+            COALESCE((preflight->>'matched_rows')::int4, 0),
+        'preflight_missing_rows',
+            COALESCE((preflight->>'missing_rows')::int4, 0),
+        'batch_plan', batch_plan,
+        'sql_ledger_preflight', preflight,
+        'query_encoder_status', query_encoder_status,
+        'status_error', status_error
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_posting_writer_plan(
+    regclass,
+    int4
+) IS
+$ii42_comment$
+Return the A210 native semantic posting-writer contract for a bounded debt-log
+batch. This is a non-mutating readiness profile for the remaining direct
+C/index-AM posting writer: it proves the current C primitives are present,
+reports SQL-ledger preflight readiness, and keeps the single-call final writer
+flag false until SQL orchestration is replaced by index-AM writer code.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_native_ingestion_resolve_batch_c(
     debt_table regclass,
     index_name regclass,
@@ -18429,6 +18756,7 @@ DECLARE
     semantic_delta_status jsonb;
     native_ingestion_plan jsonb;
     native_authority_handoff_plan jsonb;
+    native_posting_writer_plan jsonb;
     query_encoder_status jsonb;
     generation_cache_status jsonb;
     detail_error text;
@@ -18439,6 +18767,7 @@ DECLARE
     overlay_error text;
     semantic_delta_error text;
     native_authority_handoff_error text;
+    native_posting_writer_error text;
     generation_cache_error text;
     is_model_configured boolean := false;
     is_generation_configured boolean := false;
@@ -18599,6 +18928,11 @@ BEGIN
                         index_name,
                         NULL
                     );
+                native_posting_writer_plan :=
+                    ii42_model_semantic_native_posting_writer_plan(
+                        index_name,
+                        NULL
+                    );
             ELSE
                 native_authority_handoff_plan := jsonb_build_object(
                     'api_version', 'A210',
@@ -18624,12 +18958,30 @@ BEGIN
                     'native_record_stream_is_authoritative', false,
                     'handoff_blocker', 'model_generation_unavailable'
                 );
+                native_posting_writer_plan := jsonb_build_object(
+                    'api_version', 'A210',
+                    'operation', 'semantic_native_posting_writer_plan',
+                    'writer_contract_version',
+                        'A210.native_posting_writer_plan.v1',
+                    'index_name', index_name::text,
+                    'semantic_bridge_configured', true,
+                    'writer_ready', false,
+                    'writer_blocker', 'model_generation_unavailable',
+                    'current_c_primitives_attached', false,
+                    'single_call_c_index_am_posting_writer_attached',
+                        false,
+                    'native_semantic_c_index_am_posting_ingestion_attached',
+                        false,
+                    'direct_native_semantic_posting_ingestion_attached',
+                        false
+                );
             END IF;
         EXCEPTION WHEN others THEN
             semantic_debt_error := SQLERRM;
             overlay_error := SQLERRM;
             semantic_delta_error := SQLERRM;
             native_authority_handoff_error := SQLERRM;
+            native_posting_writer_error := SQLERRM;
         END;
     ELSE
         semantic_maintenance_plan := jsonb_build_object(
@@ -18713,6 +19065,21 @@ BEGIN
             'sql_ledger_authoritative', true,
             'native_record_stream_is_authoritative', false,
             'handoff_blocker', 'semantic_bridge_unconfigured'
+        );
+        native_posting_writer_plan := jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_posting_writer_plan',
+            'writer_contract_version',
+                'A210.native_posting_writer_plan.v1',
+            'index_name', index_name::text,
+            'semantic_bridge_configured', false,
+            'writer_ready', false,
+            'writer_blocker', 'semantic_bridge_unconfigured',
+            'current_c_primitives_attached', false,
+            'single_call_c_index_am_posting_writer_attached', false,
+            'native_semantic_c_index_am_posting_ingestion_attached',
+                false,
+            'direct_native_semantic_posting_ingestion_attached', false
         );
     END IF;
 
@@ -19131,6 +19498,25 @@ BEGIN
                     'error', native_authority_handoff_error
                 )
             ),
+        'native_semantic_posting_writer_plan',
+            COALESCE(
+                native_posting_writer_plan,
+                jsonb_build_object(
+                    'api_version', 'A210',
+                    'operation', 'semantic_native_posting_writer_plan',
+                    'writer_contract_version',
+                        'A210.native_posting_writer_plan.v1',
+                    'index_name', index_name::text,
+                    'semantic_bridge_configured', semantic_bridge_configured,
+                    'writer_ready', false,
+                    'writer_blocker',
+                        COALESCE(
+                            native_posting_writer_error,
+                            'posting_writer_plan_unavailable'
+                        ),
+                    'error', native_posting_writer_error
+                )
+            ),
         'segments', jsonb_build_object(
             'base_segment', jsonb_build_object(
                 'generation_exists', generation_exists,
@@ -19262,6 +19648,21 @@ BEGIN
                     native_ingestion_plan,
                 'native_semantic_authority_handoff_plan',
                     native_authority_handoff_plan,
+                'native_semantic_posting_writer_plan',
+                    native_posting_writer_plan,
+                'native_semantic_posting_writer_ready',
+                    COALESCE(
+                        (
+                            native_posting_writer_plan
+                            ->>'writer_ready'
+                        )::boolean,
+                        false
+                    ),
+                'native_semantic_posting_writer_blocker',
+                    COALESCE(
+                        native_posting_writer_plan->>'writer_blocker',
+                        'posting_writer_plan_unavailable'
+                    ),
                 'native_debt_lifecycle_authority_handoff_ready',
                     COALESCE(
                         (
@@ -19529,6 +19930,21 @@ BEGIN
                 COALESCE(
                     native_authority_handoff_plan->>'handoff_blocker',
                     'authority_handoff_plan_unavailable'
+                ),
+            'native_semantic_posting_writer_plan',
+                native_posting_writer_plan,
+            'native_semantic_posting_writer_ready',
+                COALESCE(
+                    (
+                        native_posting_writer_plan
+                        ->>'writer_ready'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_posting_writer_blocker',
+                COALESCE(
+                    native_posting_writer_plan->>'writer_blocker',
+                    'posting_writer_plan_unavailable'
                 )
         ),
         'shared_holder_readiness', jsonb_build_object(
@@ -19847,6 +20263,7 @@ BEGIN
             'semantic_debt_status', semantic_debt_status,
             'semantic_maintenance_plan', semantic_maintenance_plan,
             'semantic_delta_status', semantic_delta_status,
+            'native_posting_writer_plan', native_posting_writer_plan,
             'generation_cache_status', generation_cache_status,
             'overlay_status', overlay_status,
             'runtime_status', runtime_status,
@@ -19861,6 +20278,7 @@ BEGIN
             'semantic_debt_error', semantic_debt_error,
             'overlay_error', overlay_error,
             'semantic_delta_error', semantic_delta_error,
+            'native_posting_writer_error', native_posting_writer_error,
             'generation_cache_error', generation_cache_error
         )
     )

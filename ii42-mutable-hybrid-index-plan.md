@@ -340,6 +340,14 @@ Status surfaces now expose this as
 `native_semantic_encoded_worker_data_plane_attached`, keeping the completed
 encoded native-page data plane separate from the unfinished direct C/index-AM
 posting ingestion path.
+`ii42_model_semantic_native_posting_writer_plan(...)` now names that unfinished
+boundary directly. It checks the current native batch, C/SPI preflight,
+encoded-handoff validator, compact payload builders, native page stores, and
+query-time encoder status in one non-mutating contract. The plan can report
+that the present C primitives are attached while still exposing
+`single_call_c_index_am_posting_writer_attached=false`; this gives the final
+C/index-AM writer a stable replacement target without letting lifecycle status
+over-claim completion.
 The encoded empty-tail and append/merge apply results now also expose
 `worker_handoff_contract = A210.encoded_native_page_apply.v1` plus the
 native-debt batch manifest hash, resolve-lock summary, and resolve-batch summary
@@ -363,6 +371,13 @@ per-index maintenance lock as C workers and still honor the
 `native_semantic_delta_maintenance` route. Fallback execution therefore cannot
 race a background worker or silently materialize a generation-table semantic
 delta for an index that opted into native-only materialization.
+Foreground SQL touch is also only a wakeup signal while a transaction is
+active: `ii42_index_touch_maintenance()` records the offload pressure
+immediately but defers the background worker launch until commit. This is
+required for native semantic storage because the page append can be physically
+visible before the SQL overlay/debt rows that describe it are committed; a
+worker launched too early could otherwise treat the native side pages as stale
+or unrelated tail state.
 `ii42_model_semantic_debt_maintain_native(...)` remains only the explicit
 force-native operator/testing entrypoint, and it takes the same lock.
 
@@ -1815,6 +1830,12 @@ counts. The manifest is hashed separately from the full debug records so a
 future C/index-AM posting-ingestion path can verify that it is consuming the
 same native debt-log snapshot as the SQL control plane without depending on
 volatile timestamps or SQL staging state.
+`ii42_model_semantic_native_posting_writer_plan(...)` is the current final
+writer gate on top of that manifest. It keeps SQL orchestration visible as
+`plpgsql_sql_control_plane_over_c_primitives`, records the target
+`single_c_index_am_posting_writer`, and embeds the writer plan in aggregate
+mutable maintenance status so scheduler/operator code can make one decision
+without traversing batch, payload, handoff, and query-encoder plans separately.
 `ii42_model_semantic_native_ingestion_encoded_handoff_profile(...)` now moves
 the pre-encoded worker handoff validation into C as well. Empty-tail and
 append/merge page-apply builders both consume that single profile for
@@ -1864,6 +1885,12 @@ native counter sync to `ii42_model_semantic_debt_resolve_c(...)`, so fallback
 maintenance, failed encodes, and cleanup paths share the same C/SPI
 row-accounting primitive. SQL still decides when encoder work failed or which
 rows to consume; it no longer owns the state update itself.
+The foreground touch path deliberately does not become a foreground semantic
+maintainer. It records pending work and, inside a transaction, arms a
+commit-time wakeup. Worker-side maintenance then reopens the index after
+commit, reloads the current bounded native debt-log batch, and decides whether
+semantic repair, publish, fold, or no-op is valid under the normal per-index
+maintenance lock.
 `ii42_model_semantic_native_ingestion_authority_handoff_plan(...)` now packages
 the remaining debt-authority handoff as a non-mutating readiness gate. It
 combines the native debt-log batch state with the C/SPI SQL-ledger preflight and
