@@ -1598,6 +1598,38 @@ def smoke_sql(model_path: Path) -> str:
                 #>>'{{segments,delta_segment,remaining_native_semantic_index_am_work}}'
             ) <> 'general direct index-AM semantic posting ingestion'
             OR (
+                mutable_status
+                #>>'{{native_semantic_authority_handoff_plan,operation}}'
+            ) <> 'semantic_native_authority_handoff_plan'
+            OR (
+                mutable_status
+                #>>'{{native_semantic_authority_handoff_plan,native_debt_log_selection_ready}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_status
+                #>>'{{native_semantic_authority_handoff_plan,native_debt_lifecycle_authority_handoff_ready}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_status
+                #>>'{{native_semantic_authority_handoff_plan,handoff_blocker}}'
+            ) <> 'model_generation_unavailable'
+            OR (
+                mutable_status
+                #>>'{{segments,delta_segment,native_debt_lifecycle_authority_handoff_ready}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_status
+                #>>'{{segments,delta_segment,native_debt_lifecycle_authority_handoff_blocker}}'
+            ) <> 'model_generation_unavailable'
+            OR (
+                mutable_status
+                #>>'{{maintenance,native_debt_lifecycle_authority_handoff_ready}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_status
+                #>>'{{maintenance,native_debt_lifecycle_authority_handoff_blocker}}'
+            ) <> 'model_generation_unavailable'
+            OR (
                 jsonb_array_length(
                     mutable_status
                     #> '{{segments,delta_segment,remaining_native_semantic_index_am_scope}}'
@@ -4577,6 +4609,56 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION
                 'A210 aggregate native ingestion plan mismatch: %',
+                maintenance_status;
+        END IF;
+
+        IF (
+            maintenance_status
+            #>>'{native_semantic_authority_handoff_plan,native_debt_log_selection_ready}'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{native_semantic_authority_handoff_plan,sql_ledger_preflight_ready}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{native_semantic_authority_handoff_plan,native_lifecycle_preconditions_ready}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{native_semantic_authority_handoff_plan,native_debt_lifecycle_authority_handoff_ready}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_status
+                #>>'{native_semantic_authority_handoff_plan,handoff_blocker}'
+            ) <> 'native_debt_lifecycle_authority_handoff_not_attached'
+            OR (
+                maintenance_status
+                #>>'{native_semantic_authority_handoff_plan,sql_ledger_preflight,resolver}'
+            ) <> 'c_semantic_debt_resolve_preflight'
+            OR (
+                maintenance_status
+                #>>'{native_semantic_authority_handoff_plan,sql_ledger_preflight,matched_rows}'
+            )::int <> 2
+            OR (
+                maintenance_status
+                #>>'{segments,delta_segment,native_debt_lifecycle_authority_handoff_ready}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_status
+                #>>'{segments,delta_segment,native_debt_lifecycle_authority_handoff_blocker}'
+            ) <> 'native_debt_lifecycle_authority_handoff_not_attached'
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_debt_lifecycle_authority_handoff_ready}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_debt_lifecycle_authority_handoff_blocker}'
+            ) <> 'native_debt_lifecycle_authority_handoff_not_attached'
+            THEN
+            RAISE EXCEPTION
+                'A210 aggregate authority handoff mismatch: %',
                 maintenance_status;
         END IF;
 

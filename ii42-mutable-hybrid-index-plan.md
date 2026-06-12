@@ -1866,7 +1866,10 @@ preconditions are ready before final C/index-AM posting storage is attached.
 The profile deliberately keeps SQL debt authoritative and marks query-time
 encoder invocation, encoder failure accounting, and final posting storage as
 unattached, so future writer work has a precise blocker surface instead of a
-loose TODO.
+loose TODO. Aggregate mutable maintenance status now embeds the same profile
+and mirrors the current handoff readiness/blocker in both the delta segment and
+maintenance sections. It defers full SQL-ledger preflight until a model
+generation exists, reporting `model_generation_unavailable` for early indexes.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, hands the encoded doc/atom rows to

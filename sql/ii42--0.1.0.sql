@@ -18108,6 +18108,7 @@ DECLARE
     overlay_status jsonb;
     semantic_delta_status jsonb;
     native_ingestion_plan jsonb;
+    native_authority_handoff_plan jsonb;
     generation_cache_status jsonb;
     detail_error text;
     options_error text;
@@ -18115,6 +18116,7 @@ DECLARE
     semantic_debt_error text;
     overlay_error text;
     semantic_delta_error text;
+    native_authority_handoff_error text;
     generation_cache_error text;
     is_model_configured boolean := false;
     is_generation_configured boolean := false;
@@ -18247,10 +18249,38 @@ BEGIN
                 semantic_maintenance_plan->'semantic_delta_generation';
             native_ingestion_plan :=
                 ii42_model_semantic_native_ingestion_plan(index_name);
+            IF generation_exists THEN
+                native_authority_handoff_plan :=
+                    ii42_model_semantic_native_ingestion_authority_handoff_plan(
+                        index_name,
+                        NULL
+                    );
+            ELSE
+                native_authority_handoff_plan := jsonb_build_object(
+                    'api_version', 'A210',
+                    'operation', 'semantic_native_authority_handoff_plan',
+                    'index_name', index_name::text,
+                    'generation_id', index_status->>'generation_id',
+                    'semantic_bridge_configured', true,
+                    'native_debt_log_selection_ready', false,
+                    'sql_ledger_preflight_ready', false,
+                    'native_lifecycle_preconditions_ready', false,
+                    'native_debt_lifecycle_authority_handoff_attached',
+                        false,
+                    'native_debt_lifecycle_authority_handoff_ready', false,
+                    'query_time_encoder_invocation_attached', false,
+                    'encoder_failure_accounting_attached', false,
+                    'final_c_index_am_posting_storage_attached', false,
+                    'sql_ledger_authoritative', true,
+                    'native_record_stream_is_authoritative', false,
+                    'handoff_blocker', 'model_generation_unavailable'
+                );
+            END IF;
         EXCEPTION WHEN others THEN
             semantic_debt_error := SQLERRM;
             overlay_error := SQLERRM;
             semantic_delta_error := SQLERRM;
+            native_authority_handoff_error := SQLERRM;
         END;
     ELSE
         semantic_maintenance_plan := jsonb_build_object(
@@ -18310,6 +18340,23 @@ BEGIN
             'semantic_posting_materialization_target',
                 'semantic_bridge_unconfigured',
             'next_storage_step', 'configure_semantic_debt_bridge'
+        );
+        native_authority_handoff_plan := jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_authority_handoff_plan',
+            'index_name', index_name::text,
+            'semantic_bridge_configured', false,
+            'native_debt_log_selection_ready', false,
+            'sql_ledger_preflight_ready', false,
+            'native_lifecycle_preconditions_ready', false,
+            'native_debt_lifecycle_authority_handoff_attached', false,
+            'native_debt_lifecycle_authority_handoff_ready', false,
+            'query_time_encoder_invocation_attached', false,
+            'encoder_failure_accounting_attached', false,
+            'final_c_index_am_posting_storage_attached', false,
+            'sql_ledger_authoritative', true,
+            'native_record_stream_is_authoritative', false,
+            'handoff_blocker', 'semantic_bridge_unconfigured'
         );
     END IF;
 
@@ -18711,6 +18758,23 @@ BEGIN
                 )
             ),
         'native_semantic_ingestion_plan', native_ingestion_plan,
+        'native_semantic_authority_handoff_plan',
+            COALESCE(
+                native_authority_handoff_plan,
+                jsonb_build_object(
+                    'api_version', 'A210',
+                    'operation', 'semantic_native_authority_handoff_plan',
+                    'index_name', index_name::text,
+                    'semantic_bridge_configured', semantic_bridge_configured,
+                    'native_debt_lifecycle_authority_handoff_ready', false,
+                    'handoff_blocker',
+                        COALESCE(
+                            native_authority_handoff_error,
+                            'authority_handoff_plan_unavailable'
+                        ),
+                    'error', native_authority_handoff_error
+                )
+            ),
         'segments', jsonb_build_object(
             'base_segment', jsonb_build_object(
                 'generation_exists', generation_exists,
@@ -18840,6 +18904,21 @@ BEGIN
                     ),
                 'native_semantic_ingestion_plan',
                     native_ingestion_plan,
+                'native_semantic_authority_handoff_plan',
+                    native_authority_handoff_plan,
+                'native_debt_lifecycle_authority_handoff_ready',
+                    COALESCE(
+                        (
+                            native_authority_handoff_plan
+                            ->>'native_debt_lifecycle_authority_handoff_ready'
+                        )::boolean,
+                        false
+                    ),
+                'native_debt_lifecycle_authority_handoff_blocker',
+                    COALESCE(
+                        native_authority_handoff_plan->>'handoff_blocker',
+                        'authority_handoff_plan_unavailable'
+                    ),
                 'semantic_delta_generation_bridge',
                     COALESCE(
                         semantic_delta_status,
@@ -19078,6 +19157,23 @@ BEGIN
             'foreground_encode_required',
                 consistency_policy = 'realtime',
             'foreground_encode_recommended', false
+        )
+        || jsonb_build_object(
+            'native_semantic_authority_handoff_plan',
+                native_authority_handoff_plan,
+            'native_debt_lifecycle_authority_handoff_ready',
+                COALESCE(
+                    (
+                        native_authority_handoff_plan
+                        ->>'native_debt_lifecycle_authority_handoff_ready'
+                    )::boolean,
+                    false
+                ),
+            'native_debt_lifecycle_authority_handoff_blocker',
+                COALESCE(
+                    native_authority_handoff_plan->>'handoff_blocker',
+                    'authority_handoff_plan_unavailable'
+                )
         ),
         'shared_holder_readiness', jsonb_build_object(
             'base_generation_ready', generation_ready,

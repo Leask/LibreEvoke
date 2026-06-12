@@ -1610,7 +1610,10 @@ Current completed slice:
     `query_time_encoder_invocation_attached=false`, and
     `final_c_index_am_posting_storage_attached=false` until the final
     C/index-AM posting writer lands. This gives the remaining authority handoff
-    a concrete gate without over-claiming completion.
+    a concrete gate without over-claiming completion. Aggregate mutable
+    maintenance status now embeds the same profile and mirrors
+    handoff-ready/blocker fields in the delta and maintenance sections; it
+    defers full SQL-ledger preflight until a model generation exists.
 
 Next engineering work:
 
