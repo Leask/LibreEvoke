@@ -5047,6 +5047,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         result_keys text[];
         folded_doc_ids text[];
         folded_query_doc_ids text[];
+        folded_metadata jsonb;
         direct_source text;
         delta_generation_id text;
         native_generation_rows int;
@@ -6289,10 +6290,21 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (tail_fold_plan->>'payload_rows')::int <> 5
             OR tail_fold_plan->>'payload_format' <> 'EATMH001'
             OR tail_fold_plan->>'payload_validation' NOT LIKE '%valid=true%'
+            OR tail_fold_plan#>>'{{native_tail_fold_manifest,format}}'
+                <> 'A210.native_tail_fold_manifest.v1'
+            OR (
+                tail_fold_plan#>>'{{native_tail_fold_manifest,payload_rows}}'
+            )::int <> 5
+            OR tail_fold_plan#>>'{{native_tail_fold_manifest,payload_sha256}}'
+                <> tail_fold_plan->>'payload_sha256'
             OR tail_fold_plan#>>'{{native_execution_profile,route}}'
                 <> 'plpgsql_native_tail_fold'
             OR tail_fold_plan#>>'{{native_execution_profile,target}}'
                 <> 'active_base_generation'
+            OR tail_fold_plan#>>'{{native_execution_profile,fold_manifest_format}}'
+                <> 'A210.native_tail_fold_manifest.v1'
+            OR tail_fold_plan#>>'{{native_execution_profile,fold_manifest_sha256}}'
+                IS NULL
             OR (
                 tail_fold_plan
                 #>>'{{native_execution_profile,payload_rows}}'
@@ -6364,6 +6376,25 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::int <> 5
             OR (
                 tail_fold_result->'native_tail_fold_apply'
+                #>>'{{native_tail_fold_manifest,format}}'
+            ) <> 'A210.native_tail_fold_manifest.v1'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                #>>'{{native_tail_fold_manifest,payload_rows}}'
+            )::int <> 5
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                #>>'{{native_tail_fold_manifest,payload_sha256}}'
+            ) <> (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'payload_sha256'
+            )
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                #>>'{{metadata,native_tail_fold_manifest,format}}'
+            ) <> 'A210.native_tail_fold_manifest.v1'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
                 ->>'native_status_after'
             )
                 NOT LIKE '%present=false%'
@@ -6403,6 +6434,14 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 tail_fold_result
+                #>>'{{native_execution_profile,fold_manifest_format}}'
+            ) <> 'A210.native_tail_fold_manifest.v1'
+            OR (
+                tail_fold_result
+                #>>'{{native_execution_profile,fold_manifest_sha256}}'
+            ) IS NULL
+            OR (
+                tail_fold_result
                 #>>'{{native_execution_profile,c_index_am_fold_attached}}'
             )::boolean IS DISTINCT FROM false
             OR (
@@ -6413,6 +6452,20 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'A210 native semantic tail fold apply mismatch: %',
                 tail_fold_result;
+        END IF;
+
+        SELECT metadata
+        INTO folded_metadata
+        FROM a150.generations
+        WHERE generation_id = 'direct_generation';
+
+        IF folded_metadata->'native_tail_fold_manifest'
+            IS DISTINCT FROM tail_fold_result->'native_tail_fold_apply'
+                ->'native_tail_fold_manifest' THEN
+            RAISE EXCEPTION
+                'A210 folded generation manifest mismatch: % / %',
+                folded_metadata,
+                tail_fold_result->'native_tail_fold_apply';
         END IF;
 
         SELECT array_agg(doc_id ORDER BY doc_ord)

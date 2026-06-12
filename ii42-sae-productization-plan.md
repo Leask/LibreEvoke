@@ -174,6 +174,11 @@ Not implemented yet:
   PL/pgSQL, finish native C storage migration, and tune production memory/latency
   behavior. Shared-resident EATMH001 folded active bases now return document ids
   directly from resident bytes without forcing backend cache parsing.
+  Native tail fold plan/apply also emit and persist
+  `A210.native_tail_fold_manifest.v1`, which binds the base generation, native
+  tail, tombstone source, debt-log snapshot, and folded payload hashes. That
+  manifest is the current no-regression contract for the remaining C fold-builder
+  migration.
   Base-generation replacement now clears native semantic delta, debt-log, and
   tombstone tail segments through one C maintenance primitive, so fold cleanup no
   longer performs separate SQL-visible clear calls for each segment.

@@ -11778,6 +11778,7 @@ DECLARE
     payload_rows int4 := 0;
     generation bytea;
     generation_validation text;
+    fold_manifest jsonb := '{}'::jsonb;
     blocker text := 'none';
 BEGIN
     IF effective_head_size <= 0 THEN
@@ -12053,6 +12054,48 @@ BEGIN
                 generation_validation := ii42_evidence_atom_validate(generation);
                 IF generation_validation NOT LIKE '%valid=true%' THEN
                     blocker := 'fold_generation_invalid';
+                ELSE
+                    fold_manifest := jsonb_build_object(
+                        'format', 'A210.native_tail_fold_manifest.v1',
+                        'index_oid', index_name::oid,
+                        'generation_id', generation_id,
+                        'impact_head_size', effective_head_size,
+                        'base_generation_sha256',
+                            ii42_bytea_sha256(base_generation),
+                        'base_generation_bytes', octet_length(base_generation),
+                        'native_bundle_sha256', ii42_bytea_sha256(native_bytes),
+                        'native_payload_sha256',
+                            ii42_bytea_sha256(native_payload),
+                        'native_metadata_payload_sha256',
+                            native_metadata->>'native_payload_sha256',
+                        'native_doc_map_sha256',
+                            ii42_bytea_sha256(
+                                convert_to(native_doc_map::text, 'UTF8')
+                            ),
+                        'native_tombstone_source', native_tombstone_source,
+                        'native_tombstone_sha256',
+                            ii42_bytea_sha256(
+                                convert_to(native_tombstones::text, 'UTF8')
+                            ),
+                        'debt_log_snapshot_sha256',
+                            ii42_bytea_sha256(
+                                convert_to(
+                                    COALESCE(
+                                        debt_log_consistency->'loaded_snapshot',
+                                        'null'::jsonb
+                                    )::text,
+                                    'UTF8'
+                                )
+                            ),
+                        'base_rows', base_rows,
+                        'base_rows_kept', base_rows_kept,
+                        'native_rows', native_rows,
+                        'tombstone_rows', tombstone_rows,
+                        'payload_rows', payload_rows,
+                        'payload_bytes', octet_length(generation),
+                        'payload_sha256', ii42_bytea_sha256(generation),
+                        'payload_validation', generation_validation
+                    );
                 END IF;
             END IF;
         END IF;
@@ -12093,6 +12136,7 @@ BEGIN
         'native_tombstone_source', native_tombstone_source,
         'semantic_debt', debt_status,
         'native_debt_log_consistency', debt_log_consistency,
+        'native_tail_fold_manifest', fold_manifest,
         'native_execution_profile', jsonb_build_object(
             'route', 'plpgsql_native_tail_fold',
             'source', 'native_semantic_tail_plus_tombstones_plus_base_generation',
@@ -12108,6 +12152,15 @@ BEGIN
             END,
             'native_tombstone_source', native_tombstone_source,
             'native_debt_log_consistent', debt_log_consistent,
+            'fold_manifest_format',
+                fold_manifest->>'format',
+            'fold_manifest_sha256',
+                CASE
+                    WHEN fold_manifest = '{}'::jsonb THEN NULL
+                    ELSE ii42_bytea_sha256(
+                        convert_to(fold_manifest::text, 'UTF8')
+                    )
+                END,
             'uses_sql_temp_tables', true,
             'heap_scan_required', false,
             'c_index_am_fold_attached', false,
@@ -12177,6 +12230,7 @@ DECLARE
     payload_rows int4 := 0;
     generation bytea;
     generation_validation text;
+    fold_manifest jsonb := '{}'::jsonb;
     publish_metadata jsonb;
     blocker text := 'none';
     after_delta_status jsonb := '{}'::jsonb;
@@ -12463,6 +12517,48 @@ BEGIN
                 generation_validation := ii42_evidence_atom_validate(generation);
                 IF generation_validation NOT LIKE '%valid=true%' THEN
                     blocker := 'fold_generation_invalid';
+                ELSE
+                    fold_manifest := jsonb_build_object(
+                        'format', 'A210.native_tail_fold_manifest.v1',
+                        'index_oid', index_name::oid,
+                        'generation_id', generation_id,
+                        'impact_head_size', effective_head_size,
+                        'base_generation_sha256',
+                            ii42_bytea_sha256(base_generation),
+                        'base_generation_bytes', octet_length(base_generation),
+                        'native_bundle_sha256', ii42_bytea_sha256(native_bytes),
+                        'native_payload_sha256',
+                            ii42_bytea_sha256(native_payload),
+                        'native_metadata_payload_sha256',
+                            native_metadata->>'native_payload_sha256',
+                        'native_doc_map_sha256',
+                            ii42_bytea_sha256(
+                                convert_to(native_doc_map::text, 'UTF8')
+                            ),
+                        'native_tombstone_source', native_tombstone_source,
+                        'native_tombstone_sha256',
+                            ii42_bytea_sha256(
+                                convert_to(native_tombstones::text, 'UTF8')
+                            ),
+                        'debt_log_snapshot_sha256',
+                            ii42_bytea_sha256(
+                                convert_to(
+                                    COALESCE(
+                                        debt_log_consistency->'loaded_snapshot',
+                                        'null'::jsonb
+                                    )::text,
+                                    'UTF8'
+                                )
+                            ),
+                        'base_rows', base_rows,
+                        'base_rows_kept', base_rows_kept,
+                        'native_rows', native_rows,
+                        'tombstone_rows', tombstone_rows,
+                        'payload_rows', payload_rows,
+                        'payload_bytes', octet_length(generation),
+                        'payload_sha256', ii42_bytea_sha256(generation),
+                        'payload_validation', generation_validation
+                    );
                 END IF;
             END IF;
         END IF;
@@ -12527,6 +12623,7 @@ BEGIN
         'tombstone_rows_folded', tombstone_rows,
         'payload_rows', payload_rows,
         'generation_bytes', octet_length(generation),
+        'native_tail_fold_manifest', fold_manifest,
         'previous_base_metadata', base_metadata,
         'previous_native_metadata', native_metadata
     );
@@ -12588,6 +12685,7 @@ BEGIN
         'native_tombstone_status_after', native_tombstone_status_after,
         'native_debt_log_status_after', native_debt_log_status_after,
         'native_debt_log_consistency_before', debt_log_consistency,
+        'native_tail_fold_manifest', fold_manifest,
         'overlay_rows_deleted', overlay_deleted,
         'debt_rows_deleted', debt_deleted,
         'native_counter_sync', native_counter_sync,
@@ -12604,6 +12702,10 @@ BEGIN
             'payload_bytes', octet_length(generation),
             'native_tombstone_source', native_tombstone_source,
             'native_debt_log_consistent', debt_log_consistent,
+            'fold_manifest_format',
+                fold_manifest->>'format',
+            'fold_manifest_sha256',
+                ii42_bytea_sha256(convert_to(fold_manifest::text, 'UTF8')),
             'uses_sql_temp_tables', true,
             'heap_scan_required', false,
             'tail_clear_route', native_tail_clear_route,

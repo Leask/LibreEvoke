@@ -1531,6 +1531,12 @@ The current shared delta implementation is intentionally narrow:
   active generation with preserved document ids, publish it through the normal
   model generation table, delete consumed overlay/debt rows, clear native
   semantic/tombstone/debt-log segments, and resynchronize native counters.
+  Both plan and apply now emit `A210.native_tail_fold_manifest.v1`, a stable
+  input/output manifest over the base generation hash, native tail bundle/payload
+  hash, native doc-map/tombstone hashes, debt-log snapshot hash, row counts, and
+  folded payload hash. The manifest is also stored in the folded active
+  generation metadata. This is the parity contract for moving the remaining
+  SQL temp-table fold payload builder into C without changing fold semantics.
   Shared-resident EATMH001 folded active bases can now serve by-id evidence
   queries directly from resident bytes, so doc-id-preserving folds no longer
   force backend-local cache parsing just to expose document ids.
