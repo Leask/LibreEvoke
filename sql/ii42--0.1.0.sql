@@ -11027,15 +11027,6 @@ DECLARE
     record_atom_weights real[];
     mutation_records jsonb := '[]'::jsonb;
     encoded_records jsonb := '[]'::jsonb;
-    doc_count int4 := 0;
-    atom_count int4 := 0;
-    doc_starts int4[];
-    doc_atom_ids int4[];
-    doc_impacts real[];
-    head_starts int4[];
-    head_doc_ords int4[];
-    head_impacts real[];
-    max_atom_id int4 := -1;
     row_error text;
 BEGIN
     IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
@@ -11349,57 +11340,50 @@ BEGIN
         JOIN LATERAL unnest(docs.atom_weights) WITH ORDINALITY
             AS impacts(impact, ord) ON impacts.ord = p.ord
     ),
-    max_atom AS (
-        SELECT COALESCE(max(atom_id), -1)::int4 AS atom_id
-        FROM postings
-    ),
-    heads AS (
-        SELECT atom_id, doc_ord, impact
-        FROM (
-            SELECT
-                atom_id,
-                doc_ord,
-                impact,
-                row_number() OVER (
-                    PARTITION BY atom_id
-                    ORDER BY impact DESC, doc_ord
-                ) AS rank
-            FROM postings
-        ) AS ranked
-        WHERE rank <= impact_head_size
-    ),
-    head_counts AS (
-        SELECT
-            atom.atom_id,
-            COALESCE(count(heads.doc_ord), 0)::int4 AS count
-        FROM max_atom
-        CROSS JOIN generate_series(0, max_atom.atom_id) AS atom(atom_id)
-        LEFT JOIN heads ON heads.atom_id = atom.atom_id
-        GROUP BY atom.atom_id
-    ),
-    head_bounds AS (
-        SELECT
-            atom_id,
-            sum(count) OVER (ORDER BY atom_id)::int4 AS end_pos
-        FROM head_counts
-    ),
-    doc_map AS (
+    builder_input AS (
         SELECT
             COALESCE(
-                jsonb_agg(
-                    jsonb_build_object(
-                        'doc_ord', doc_ord,
-                        'doc_key', doc_key,
-                        'heap_tid', heap_tid,
-                        'base_doc_ord', base_doc_ord,
-                        'source_kind', source_kind
-                    )
-                    ORDER BY doc_ord
+                array_agg(doc_key ORDER BY doc_ord),
+                ARRAY[]::text[]
+            ) AS doc_keys,
+            COALESCE(
+                array_agg(heap_tid::text ORDER BY doc_ord),
+                ARRAY[]::text[]
+            ) AS heap_tids,
+            COALESCE(
+                array_agg(base_doc_ord ORDER BY doc_ord),
+                ARRAY[]::int4[]
+            ) AS base_doc_ords,
+            COALESCE(
+                array_agg(NULL::int4 ORDER BY doc_ord),
+                ARRAY[]::int4[]
+            ) AS source_row_ordinals,
+            COALESCE(
+                array_agg(source_kind ORDER BY doc_ord),
+                ARRAY[]::text[]
+            ) AS source_operations,
+            COALESCE(
+                ARRAY[0]::int4[] || array_agg(
+                    end_pos ORDER BY doc_ord
                 ),
-                '[]'::jsonb
-            ) AS records,
-            count(*)::int4 AS record_count
+                ARRAY[0]::int4[]
+            ) AS doc_starts,
+            COALESCE(
+                (
+                    SELECT array_agg(atom_id ORDER BY doc_ord, ord)
+                    FROM postings
+                ),
+                ARRAY[]::int4[]
+            ) AS doc_atom_ids,
+            COALESCE(
+                (
+                    SELECT array_agg(impact ORDER BY doc_ord, ord)
+                    FROM postings
+                ),
+                ARRAY[]::real[]
+            ) AS doc_impacts
         FROM ordered_docs
+        LEFT JOIN doc_bounds USING (doc_ord)
     ),
     tombstone_map AS (
         SELECT
@@ -11422,37 +11406,16 @@ BEGIN
     )
     SELECT
         (SELECT count(*)::int4 FROM existing_docs_before_batch),
-        (SELECT count(*)::int4 FROM ordered_docs),
-        doc_map.records,
-        doc_map.record_count,
+        builder.payload_rows,
+        builder.native_doc_map,
+        builder.native_doc_map_records,
         tombstone_map.records,
         tombstone_map.record_count,
-        (SELECT count(*)::int4 FROM ordered_docs),
-        (
-            SELECT ARRAY[0]::int4[] || array_agg(end_pos ORDER BY doc_ord)
-            FROM doc_bounds
-        ),
-        (SELECT array_agg(atom_id ORDER BY doc_ord, ord) FROM postings),
-        (SELECT array_agg(impact ORDER BY doc_ord, ord) FROM postings),
-        (SELECT atom_id FROM max_atom),
-        (
-            SELECT ARRAY[0]::int4[] || array_agg(end_pos ORDER BY atom_id)
-            FROM head_bounds
-        ),
-        (
-            SELECT COALESCE(
-                array_agg(doc_ord ORDER BY atom_id, impact DESC, doc_ord),
-                ARRAY[]::int4[]
-            )
-            FROM heads
-        ),
-        (
-            SELECT COALESCE(
-                array_agg(impact ORDER BY atom_id, impact DESC, doc_ord),
-                ARRAY[]::real[]
-            )
-            FROM heads
-        )
+        builder.generation,
+        CASE
+            WHEN builder.generation IS NULL THEN NULL
+            ELSE ii42_evidence_atom_validate(builder.generation)
+        END
     INTO
         existing_rows,
         payload_rows,
@@ -11460,34 +11423,27 @@ BEGIN
         merged_doc_map_records,
         merged_tombstones,
         merged_tombstone_records,
-        doc_count,
-        doc_starts,
-        doc_atom_ids,
-        doc_impacts,
-        max_atom_id,
-        head_starts,
-        head_doc_ords,
-        head_impacts
-    FROM doc_map, tombstone_map;
+        generation,
+        generation_validation
+    FROM builder_input AS input
+    CROSS JOIN tombstone_map
+    CROSS JOIN LATERAL ii42_evidence_atom_build_compact_generation_from_docs(
+        impact_head_size,
+        input.doc_keys,
+        input.heap_tids,
+        input.base_doc_ords,
+        input.source_row_ordinals,
+        input.source_operations,
+        input.doc_starts,
+        input.doc_atom_ids,
+        input.doc_impacts
+    ) AS builder;
 
-    IF payload_rows = 0 OR max_atom_id < 0 THEN
+    IF payload_rows = 0 OR generation IS NULL THEN
         RETURN NEXT;
         RETURN;
     END IF;
 
-    atom_count := max_atom_id + 1;
-    generation := ii42_evidence_atom_build_compact_generation(
-        impact_head_size,
-        doc_count,
-        atom_count,
-        doc_starts,
-        doc_atom_ids,
-        doc_impacts,
-        head_starts,
-        head_doc_ords,
-        head_impacts
-    );
-    generation_validation := ii42_evidence_atom_validate(generation);
     RETURN NEXT;
 END;
 $$;
@@ -11504,8 +11460,10 @@ COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_merge_build_payload(
 $ii42_comment$
 Build the A210 native append/merge EATMH002 payload without temporary tables.
 The helper preserves per-record encoder failure reporting for plan mode and
-uses the C compact generation builder after SQL CTE merge staging. It is the
-parity bridge before moving native semantic posting ingestion into index-AM C.
+uses SQL only for existing-tail/tombstone visibility staging. Encoded merged
+docs are handed to the C native-ingestion builder for doc-map construction,
+impact-head rebuild, and compact EATMH002 serialization before direct
+index-AM posting ingestion is attached.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_merge_payload_plan(
@@ -11826,7 +11784,7 @@ BEGIN
             'native_doc_map_records', native_doc_map_records,
             'native_tombstone_records', native_tombstone_records,
             'uses_sql_temp_tables', false,
-            'merge_payload_builder', 'sql_cte_c_compact_generation_builder',
+            'merge_payload_builder', 'sql_visibility_c_native_ingestion_compact_builder',
             'heap_scan_required', false,
             'c_index_am_posting_ingestion_attached',
                 COALESCE(
@@ -12219,7 +12177,7 @@ BEGIN
             'native_tombstone_records', native_tombstone_records,
             'tail_store_route', 'c_native_semantic_tail_store',
             'uses_sql_temp_tables', false,
-            'merge_payload_builder', 'sql_cte_c_compact_generation_builder',
+            'merge_payload_builder', 'sql_visibility_c_native_ingestion_compact_builder',
             'heap_scan_required', false,
             'c_index_am_posting_ingestion_attached', false,
             'next_c_migration_step',

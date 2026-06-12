@@ -1517,16 +1517,22 @@ The current shared delta implementation is intentionally narrow:
   so fold planning can preserve identity without scanning the heap.
   `ii42_model_semantic_native_ingestion_merge_payload_plan(...)` now uses that
   primitive to build a merged EATMH002 payload from an existing native semantic
-  tail plus bounded encode/delete/replace debt. Delete and replace records
-  produce tombstones keyed by doc key, heap TID, and base doc ordinal.
+  tail plus bounded encode/delete/replace debt. SQL still performs the
+  existing-tail/tombstone visibility staging, but final merged doc-map
+  construction, impact-head rebuild, and compact EATMH002 serialization now go
+  through the same C native-ingestion builder used by empty-tail apply. Delete
+  and replace records produce tombstones keyed by doc key, heap TID, and base
+  doc ordinal.
   `ii42_model_semantic_native_ingestion_apply_merge(...)` stores the rebuilt
   payload and first-class tombstone segment through one C native tail-store
   primitive, then resolves the consumed SQL debt rows. This keeps semantic
   delta and tombstone metapage publication under one maintenance lock and one
-  status surface. The empty-tail payload planner/apply path and the merge
-  payload builder now both use deterministic SQL CTEs plus the C EATMH002
-  compact generation-builder bridge instead of PL/pgSQL temp tables, leaving
-  only the final direct index-AM posting ingestion migration.
+  status surface. The empty-tail payload planner/apply path now uses the C
+  native-ingestion builder directly after encoding, while the merge payload
+  builder uses SQL for visibility staging and the same C builder for final
+  compact payload/doc-map construction. Both paths avoid PL/pgSQL temp tables;
+  remaining work is migrating append/merge visibility and final direct
+  index-AM posting ingestion into C.
   Foreground native mutable queries load those tombstones into the same skip
   table used by SQL overlay tombstones, so deleted or replaced base identities
   are suppressed before final ranking. The native-route
@@ -1735,7 +1741,9 @@ overlay. SQL still owns per-row encoder invocation and failure reporting, but
 the empty-tail path now performs doc-key deduplication, stable ordering,
 impact-head construction, compact `EATMH002` serialization, and doc-map
 construction in C. The guarded empty-tail native apply uses the same C builder,
-so planning and application share one payload/doc-map contract.
+so planning and application share one payload/doc-map contract. Append/merge
+now uses that C builder for final compact payload/doc-map construction after
+SQL visibility staging.
 The EATMH doc-vector dump helpers, merge payload plan, tombstone-aware merge
 apply, and native-tail fold now close the safe
 append/delete/replace/fold visibility case: SQL can reconstruct existing compact
@@ -1745,10 +1753,11 @@ compact payload in native semantic pages, resolve that batch, fold the converged
 tail into a doc-id-preserving active base generation, clear the retired native
 segments, route worker/manual maintenance through that lifecycle, and query the
 folded active generation from shared resident memory while preserving document
-ids. Append/merge payload reconstruction is still the SQL CTE bridge plus
-compact C builder; the next implementation slice is direct native semantic
-posting ingestion and append/merge C migration, not basic tombstone visibility,
-doc-id correctness, or fold lifecycle correctness.
+ids. Append/merge visibility reconstruction is still a SQL CTE bridge, but its
+final compact payload/doc-map serialization now uses the C native-ingestion
+builder. The next implementation slice is direct native semantic posting
+ingestion and append/merge visibility C migration, not basic tombstone
+visibility, doc-id correctness, or fold lifecycle correctness.
 
 ## Non-Goals For A200
 

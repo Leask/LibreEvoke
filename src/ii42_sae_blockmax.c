@@ -7689,6 +7689,15 @@ ii42_evidence_atom_build_compact_generation_from_docs(PG_FUNCTION_ARGS)
         {
             sae_append_json_string(&map_buf, doc->source_operation);
         }
+        appendStringInfoString(&map_buf, ",\"source_kind\":");
+        if (doc->source_operation == NULL || doc->source_operation[0] == '\0')
+        {
+            appendStringInfoString(&map_buf, "null");
+        }
+        else
+        {
+            sae_append_json_string(&map_buf, doc->source_operation);
+        }
         appendStringInfoChar(&map_buf, '}');
     }
     appendStringInfoChar(&map_buf, ']');
