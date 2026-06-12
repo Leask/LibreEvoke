@@ -880,6 +880,10 @@ def smoke_sql(model_path: Path) -> str:
                 || '(regclass,jsonb,int4,boolean)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_build_payload_from_encoded'
+                || '(regclass,jsonb,jsonb,integer,boolean)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_model_semantic_native_ingestion_merge_build_payload'
                 || '(regclass,bytea,jsonb,jsonb,jsonb,int4,boolean)'
             ) IS NULL
@@ -3502,6 +3506,8 @@ def a200c_semantic_debt_sql() -> str:
         native_ingestion_plan jsonb;
         native_ingestion_batch jsonb;
         native_payload_plan jsonb;
+        encoded_batch_records jsonb;
+        encoded_payload jsonb;
         maintenance_status jsonb;
         pending_state text;
     BEGIN
@@ -4103,6 +4109,55 @@ def a200c_semantic_debt_sql() -> str:
             RAISE EXCEPTION
                 'A210 native semantic ingestion batch mismatch: %',
                 native_ingestion_batch;
+        END IF;
+
+        SELECT jsonb_agg(
+            record.value || jsonb_build_object(
+                'atoms',
+                    CASE
+                        WHEN record.value->>'operation' = 'replace'
+                        THEN '[501, 502]'::jsonb
+                        ELSE '[601, 602]'::jsonb
+                    END,
+                'weights',
+                    CASE
+                        WHEN record.value->>'operation' = 'replace'
+                        THEN '[1.0, 0.5]'::jsonb
+                        ELSE '[0.75, 0.25]'::jsonb
+                    END
+            )
+            ORDER BY (record.value->>'row_ordinal')::int4
+        )
+        INTO encoded_batch_records
+        FROM jsonb_array_elements(native_ingestion_batch->'records')
+            AS record(value)
+        WHERE record.value->>'operation' <> 'delete';
+
+        SELECT to_jsonb(payload)
+        INTO encoded_payload
+        FROM ii42_model_semantic_native_ingestion_build_payload_from_encoded(
+            'docs_a150_idx'::regclass,
+            native_ingestion_batch,
+            encoded_batch_records,
+            16,
+            false
+        ) AS payload;
+
+        IF encoded_payload->>'generation_validation' NOT LIKE '%valid=true%'
+            OR (encoded_payload->>'encoded_rows')::int <> 2
+            OR (encoded_payload->>'delete_rows')::int <> 0
+            OR (encoded_payload->>'replace_rows')::int <> 1
+            OR (encoded_payload->>'payload_rows')::int <> 2
+            OR (encoded_payload->>'native_doc_map_records')::int <> 2
+            OR (
+                encoded_payload#>>'{native_doc_map,0,doc_key}'
+            ) <> 'base_doc_ord:0'
+            OR (
+                encoded_payload#>>'{native_doc_map,1,doc_key}'
+            ) <> 'doc-new' THEN
+            RAISE EXCEPTION
+                'A210 encoded native ingestion payload mismatch: %',
+                encoded_payload;
         END IF;
 
         SELECT ii42_model_semantic_native_ingestion_batch(

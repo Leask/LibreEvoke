@@ -300,6 +300,15 @@ relation tail, later lexical delta records relocate behind that semantic tail,
 can span multiple delta pages, native semantic repair/republish can rewrite its
 payload while that lexical debt is still pending, and the later fold still
 produces a clean lexical base without corrupting the native semantic payload.
+
+The current A210 slice also splits payload construction into
+`ii42_model_semantic_native_ingestion_build_payload_from_encoded(...)`. The
+existing SQL encoder loop now hands validated atom rows to that helper, and the
+same helper can be called directly by a future C/worker encoder path. This
+narrows the remaining direct-ingestion gap to record selection, encoder
+execution, row-level debt resolution, and index-AM posting storage; it does not
+claim that the SQL debt ledger has stopped being authoritative.
+
 Semantic maintenance now also repairs a stale native semantic debt-log snapshot
 before consuming semantic debt. The SQL ledger remains authoritative, but a
 worker no longer treats valid-but-outdated native debt-log pages as a no-op: the
@@ -310,7 +319,6 @@ If the repair finds no pending semantic debt, it still reports a successful
 can distinguish useful repair from a true no-op. The C worker comparator and
 SQL `ii42_index_maintain_due(...)` helper both rank native semantic delta
 repair/clear and native debt-log repair in the same native-repair priority
-bucket. The SQL due-helper fallback also calls the same internal semantic
 bucket. The SQL due-helper fallback now calls the public semantic maintenance
 wrapper instead of bypassing it, so external scheduler calls take the same
 per-index maintenance lock as C workers and still honor the
