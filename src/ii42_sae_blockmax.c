@@ -10008,7 +10008,128 @@ ii42_sae_candidate_rerank_generation(PG_FUNCTION_ARGS)
     return (Datum) 0;
 }
 
+PG_FUNCTION_INFO_V1(ii42_bytea_sha256);
 PG_FUNCTION_INFO_V1(ii42_evidence_atom_query);
+PG_FUNCTION_INFO_V1(ii42_evidence_atom_validate);
+
+Datum
+ii42_bytea_sha256(PG_FUNCTION_ARGS)
+{
+    bytea *payload;
+    pg_cryptohash_ctx *ctx;
+    uint8 digest[PG_SHA256_DIGEST_LENGTH];
+    char *hex;
+    static const char hex_chars[] = "0123456789abcdef";
+
+    if (PG_ARGISNULL(0))
+    {
+        PG_RETURN_NULL();
+    }
+
+    payload = PG_GETARG_BYTEA_PP(0);
+    ctx = pg_cryptohash_create(PG_SHA256);
+    if (ctx == NULL ||
+        pg_cryptohash_init(ctx) < 0 ||
+        pg_cryptohash_update(
+            ctx,
+            (const uint8 *) VARDATA_ANY(payload),
+            VARSIZE_ANY_EXHDR(payload)) < 0 ||
+        pg_cryptohash_final(ctx, digest, sizeof(digest)) < 0)
+    {
+        const char *detail = ctx == NULL ? NULL : pg_cryptohash_error(ctx);
+
+        if (ctx != NULL)
+        {
+            pg_cryptohash_free(ctx);
+        }
+        PG_FREE_IF_COPY(payload, 0);
+        ereport(
+            ERROR,
+            (
+                errmsg("could not compute ii42 bytea SHA-256"),
+                errdetail("%s", detail == NULL ? "unknown error" : detail)
+            )
+        );
+    }
+    pg_cryptohash_free(ctx);
+
+    hex = palloc(PG_SHA256_DIGEST_STRING_LENGTH);
+    for (int i = 0; i < PG_SHA256_DIGEST_LENGTH; i++)
+    {
+        hex[i * 2] = hex_chars[digest[i] >> 4];
+        hex[i * 2 + 1] = hex_chars[digest[i] & 0x0f];
+    }
+    hex[PG_SHA256_DIGEST_STRING_LENGTH - 1] = '\0';
+    PG_FREE_IF_COPY(payload, 0);
+
+    PG_RETURN_TEXT_P(cstring_to_text(hex));
+}
+
+Datum
+ii42_evidence_atom_validate(PG_FUNCTION_ARGS)
+{
+    bytea *raw_generation;
+    SaePayload *payload = NULL;
+    ErrorData *edata;
+    MemoryContext oldcontext;
+    char *reason = "ok";
+    bool valid = true;
+    bool compact = false;
+    const char *payload_format = "unknown";
+    uint32 doc_count = 0;
+    uint32 atom_count = 0;
+    uint32 impact_head_size = 0;
+    char *result;
+
+    if (PG_ARGISNULL(0))
+    {
+        PG_RETURN_TEXT_P(cstring_to_text(
+            "ii42_evidence_atom_validation(valid=false, "
+            "payload_format=unknown, compact=false, docs=0, atoms=0, "
+            "impact_head_size=0, reason=null_payload)"
+        ));
+    }
+
+    raw_generation = PG_GETARG_BYTEA_PP(0);
+    compact = sae_is_compact_evidence_generation(raw_generation);
+    payload_format = compact ? "EATMH002" : "EATMH001";
+    oldcontext = CurrentMemoryContext;
+
+    PG_TRY();
+    {
+        payload = sae_load_evidence_generation(raw_generation);
+        doc_count = payload->doc_count;
+        atom_count = payload->max_global_dim_id + 1u;
+        impact_head_size = payload->impact_head_size;
+    }
+    PG_CATCH();
+    {
+        MemoryContextSwitchTo(oldcontext);
+        edata = CopyErrorData();
+        FlushErrorState();
+        valid = false;
+        reason = edata->message != NULL ? pstrdup(edata->message) : "error";
+        payload_format = "unknown";
+        FreeErrorData(edata);
+    }
+    PG_END_TRY();
+
+    result = psprintf(
+        "ii42_evidence_atom_validation(valid=%s, payload_format=%s, "
+        "compact=%s, docs=%u, atoms=%u, impact_head_size=%u, reason=%s)",
+        valid ? "true" : "false",
+        payload_format,
+        compact ? "true" : "false",
+        doc_count,
+        atom_count,
+        impact_head_size,
+        reason
+    );
+    PG_FREE_IF_COPY(raw_generation, 0);
+
+    PG_RETURN_TEXT_P(cstring_to_text(result));
+}
+
 Datum
 ii42_evidence_atom_query(PG_FUNCTION_ARGS)
 {
