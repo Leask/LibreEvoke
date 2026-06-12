@@ -1425,6 +1425,17 @@ Current completed slice:
    tombstone, and debt-log side pages, and resynchronizes native semantic debt
    counters. This keeps the native-only route lifecycle-driven instead of
    relying on an operator to call the explicit fold helper.
+64. A210 separates native semantic lifecycle readiness from the remaining
+   C/index-AM posting-writer migration in every public status surface. The
+   mutable maintenance contract, overlay status, native ingestion plan, native
+   ingestion batch plan, and aggregate maintenance status now keep
+   `native_semantic_index_am_ingestion_attached` /
+   `native_semantic_c_index_am_posting_ingestion_attached` false, while
+   explicitly reporting the lifecycle-integrated helpers that are available:
+   empty-tail direct apply, append/merge direct apply, and native tail-fold
+   maintenance. This prevents operators and tests from confusing the working
+   PL/pgSQL control plane that writes native pages with the unfinished C-level
+   storage optimization.
 
 Next engineering work:
 

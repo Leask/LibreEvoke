@@ -7540,6 +7540,11 @@ AS $$
             'native_semantic_page_storage_role',
                 'materialized_semantic_delta_mirror_and_debt_log',
             'native_semantic_index_am_ingestion_attached', false,
+            'native_semantic_empty_tail_apply_attached', true,
+            'native_semantic_append_merge_apply_attached', true,
+            'native_semantic_tail_fold_lifecycle_attached', true,
+            'native_semantic_lifecycle_execution_route',
+                'plpgsql_control_plane_to_native_pages',
             'native_semantic_debt_counter_mirror_attached', true,
             'native_semantic_debt_ingestion_attached', false,
             'native_semantic_delta_default_hot_path',
@@ -7557,8 +7562,9 @@ AS $$
                 )
         ),
         'next_steps', jsonb_build_array(
-            'extend native semantic pages from materialized payload fallback '
-                || 'and counter mirror to native index-AM semantic ingestion'
+            'move lifecycle-integrated native semantic direct apply and tail '
+                || 'fold execution from PL/pgSQL orchestration to C/index-AM '
+                || 'storage primitives'
         )
     )
 $$;
@@ -7896,6 +7902,11 @@ BEGIN
         'native_semantic_page_storage_role',
             'materialized_semantic_delta_mirror_and_debt_log',
         'native_semantic_index_am_ingestion_attached', false,
+        'native_semantic_empty_tail_apply_attached', true,
+        'native_semantic_append_merge_apply_attached', true,
+        'native_semantic_tail_fold_lifecycle_attached', true,
+        'native_semantic_lifecycle_execution_route',
+            'plpgsql_control_plane_to_native_pages',
         'native_semantic_ingestion_source',
             'sql_overlay_to_generation_table_then_native_mirror',
         'delta_rows', COALESCE(stats.delta_rows, 0),
@@ -7912,8 +7923,9 @@ $$;
 COMMENT ON FUNCTION ii42_model_mutable_overlay_status(regclass, regclass) IS
 $ii42_comment$
 Return A200b overlay counters for a model-backed ii42 index. These counters
-represent the SQL overlay and the native semantic page mirror capability, not
-yet direct native index-AM semantic ingestion.
+represent the SQL overlay and the lifecycle-integrated native semantic page
+mirror/apply/fold capability, not yet direct C/index-AM semantic posting
+ingestion.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_semantic_delta_generation_id(
@@ -9484,6 +9496,13 @@ BEGIN
             'direct_native_semantic_posting_ingestion_ready', false,
             'direct_native_semantic_empty_tail_apply_attached', false,
             'direct_native_semantic_empty_tail_apply_ready', false,
+            'direct_native_semantic_append_merge_apply_attached', false,
+            'direct_native_semantic_append_merge_apply_scope',
+                'semantic_bridge_unconfigured',
+            'direct_native_semantic_tail_fold_lifecycle_attached', false,
+            'native_semantic_c_index_am_posting_ingestion_attached', false,
+            'current_native_semantic_lifecycle_route',
+                'semantic_bridge_unconfigured',
             'direct_native_semantic_empty_tail_apply_scope',
                 'semantic_bridge_unconfigured',
             'current_worker_input_source', 'semantic_bridge_unconfigured',
@@ -9541,6 +9560,17 @@ BEGIN
             stream_consistent AND pending_total > 0,
         'direct_native_semantic_empty_tail_apply_scope',
             'empty_tail_encode_only_full_batch',
+        'direct_native_semantic_append_merge_apply_attached', true,
+        'direct_native_semantic_append_merge_apply_scope',
+            'existing_tail_encode_delete_replace_full_batch',
+        'direct_native_semantic_tail_fold_lifecycle_attached', true,
+        'native_semantic_c_index_am_posting_ingestion_attached', false,
+        'current_native_semantic_lifecycle_route',
+            CASE
+                WHEN native_route_enabled
+                THEN 'native_debt_log_to_plpgsql_direct_apply_or_tail_fold'
+                ELSE 'sql_debt_ledger_to_generation_table_bridge'
+            END,
         'current_worker_input_source',
             CASE
                 WHEN native_route_enabled
@@ -9571,9 +9601,10 @@ $ii42_comment$
 Return the A210 direct-native semantic ingestion readiness plan for one
 model-backed ii42 index. The current implementation exposes and validates the
 native debt-log record stream that can drive workers, while explicitly keeping
-the SQL debt ledger authoritative. General native append/merge ingestion is not
-attached yet; the empty-tail encode-only direct apply helper is reported as a
-separate, narrower capability.
+the SQL debt ledger authoritative. C/index-AM semantic posting ingestion is not
+attached yet; lifecycle-integrated empty-tail apply, append/merge apply, and
+tail fold helpers are reported separately so callers do not confuse the working
+PL/pgSQL control plane with the remaining C storage migration.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_batch(
@@ -9604,6 +9635,11 @@ DECLARE
     direct_attached boolean := false;
     blocker text := 'none';
     empty_tail_batch_blocker text := 'none';
+    native_tail_status text;
+    native_tail_validation text;
+    native_tail_present boolean := false;
+    native_tail_valid boolean := false;
+    native_tail_status_error text;
 BEGIN
     IF max_rows IS NOT NULL AND max_rows < 1 THEN
         RAISE EXCEPTION
@@ -9632,6 +9668,12 @@ BEGIN
             'batch_can_feed_direct_ingestion', false,
             'direct_native_semantic_empty_tail_apply_attached', false,
             'batch_can_feed_empty_tail_apply', false,
+            'direct_native_semantic_append_merge_apply_attached', false,
+            'batch_can_feed_append_merge_apply_candidate', false,
+            'native_semantic_tail_present', false,
+            'native_semantic_tail_valid', false,
+            'direct_native_semantic_tail_fold_lifecycle_attached', false,
+            'native_semantic_c_index_am_posting_ingestion_attached', false,
             'empty_tail_apply_batch_blocker',
                 'semantic_bridge_unconfigured',
             'sql_ledger_authoritative', true,
@@ -9683,6 +9725,21 @@ BEGIN
         )::boolean,
         false
     );
+
+    BEGIN
+        native_tail_status := ii42_index_native_semantic_delta_status(
+            index_name
+        );
+        native_tail_validation := ii42_index_native_semantic_delta_validate(
+            index_name
+        );
+        native_tail_present := native_tail_status LIKE '%present=true%';
+        native_tail_valid := native_tail_validation LIKE '%valid=true%';
+    EXCEPTION WHEN others THEN
+        native_tail_status_error := SQLERRM;
+        native_tail_present := false;
+        native_tail_valid := false;
+    END;
 
     IF stream_available THEN
         SELECT
@@ -9804,8 +9861,50 @@ BEGIN
             record_stream_batch_ready
             AND empty_tail_batch_blocker = 'none',
         'empty_tail_apply_batch_blocker', empty_tail_batch_blocker,
+        'direct_native_semantic_append_merge_apply_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'direct_native_semantic_append_merge_apply_attached'
+                )::boolean,
+                false
+            ),
+        'batch_can_feed_append_merge_apply_candidate',
+            record_stream_batch_ready
+            AND native_tail_present
+            AND native_tail_valid
+            AND COALESCE(
+                (
+                    ingestion_plan
+                    ->>'direct_native_semantic_append_merge_apply_attached'
+                )::boolean,
+                false
+            ),
+        'native_semantic_tail_present', native_tail_present,
+        'native_semantic_tail_valid', native_tail_valid,
+        'native_semantic_tail_status', native_tail_status,
+        'native_semantic_tail_validation', native_tail_validation,
+        'native_semantic_tail_status_error', native_tail_status_error,
+        'direct_native_semantic_tail_fold_lifecycle_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'direct_native_semantic_tail_fold_lifecycle_attached'
+                )::boolean,
+                false
+            ),
+        'native_semantic_c_index_am_posting_ingestion_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'native_semantic_c_index_am_posting_ingestion_attached'
+                )::boolean,
+                false
+            ),
         'sql_ledger_authoritative', true,
         'native_record_stream_is_authoritative', false,
+        'current_native_semantic_lifecycle_route',
+            ingestion_plan->>'current_native_semantic_lifecycle_route',
         'current_worker_input_source',
             ingestion_plan->>'current_worker_input_source',
         'semantic_posting_materialization_target',
@@ -9833,7 +9932,7 @@ native debt-log record stream. This is the stable data-plane staging contract
 for future direct index-AM semantic posting ingestion: it exposes sorted native
 records and batch statistics, keeps the SQL debt ledger authoritative for the
 general case, and separately reports whether the batch can feed the current
-empty-tail direct apply helper.
+empty-tail and append/merge lifecycle helpers.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_payload_plan(
@@ -14795,6 +14894,11 @@ BEGIN
             'direct_native_semantic_posting_ingestion_ready', false,
             'direct_native_semantic_empty_tail_apply_attached', false,
             'direct_native_semantic_empty_tail_apply_ready', false,
+            'direct_native_semantic_append_merge_apply_attached', false,
+            'direct_native_semantic_tail_fold_lifecycle_attached', false,
+            'native_semantic_c_index_am_posting_ingestion_attached', false,
+            'current_native_semantic_lifecycle_route',
+                'semantic_bridge_unconfigured',
             'direct_native_semantic_empty_tail_apply_scope',
                 'semantic_bridge_unconfigured',
             'current_worker_input_source', 'semantic_bridge_unconfigured',
@@ -15051,6 +15155,14 @@ BEGIN
                         )::boolean,
                         false
                     ),
+                'native_semantic_c_index_am_posting_ingestion_attached',
+                    COALESCE(
+                        (
+                            native_ingestion_plan
+                            ->>'native_semantic_c_index_am_posting_ingestion_attached'
+                        )::boolean,
+                        false
+                    ),
                 'native_semantic_empty_tail_apply_attached',
                     COALESCE(
                         (
@@ -15066,6 +15178,28 @@ BEGIN
                             ->>'direct_native_semantic_empty_tail_apply_ready'
                         )::boolean,
                         false
+                    ),
+                'native_semantic_append_merge_apply_attached',
+                    COALESCE(
+                        (
+                            native_ingestion_plan
+                            ->>'direct_native_semantic_append_merge_apply_attached'
+                        )::boolean,
+                        false
+                    ),
+                'native_semantic_tail_fold_lifecycle_attached',
+                    COALESCE(
+                        (
+                            native_ingestion_plan
+                            ->>'direct_native_semantic_tail_fold_lifecycle_attached'
+                        )::boolean,
+                        false
+                    ),
+                'native_semantic_lifecycle_execution_route',
+                    COALESCE(
+                        native_ingestion_plan
+                            ->>'current_native_semantic_lifecycle_route',
+                        'semantic_bridge_unconfigured'
                     ),
                 'native_semantic_ingestion_source',
                     COALESCE(
@@ -15115,6 +15249,14 @@ BEGIN
                     (
                         semantic_debt_status
                         ->>'native_semantic_debt_ingestion_attached'
+                )::boolean,
+                false
+            ),
+            'native_semantic_c_index_am_posting_ingestion_attached',
+                COALESCE(
+                    (
+                        native_ingestion_plan
+                        ->>'native_semantic_c_index_am_posting_ingestion_attached'
                     )::boolean,
                     false
                 ),
@@ -15131,8 +15273,30 @@ BEGIN
                     (
                         native_ingestion_plan
                         ->>'direct_native_semantic_empty_tail_apply_ready'
+                )::boolean,
+                false
+            ),
+            'native_semantic_append_merge_apply_attached',
+                COALESCE(
+                    (
+                        native_ingestion_plan
+                        ->>'direct_native_semantic_append_merge_apply_attached'
                     )::boolean,
                     false
+                ),
+            'native_semantic_tail_fold_lifecycle_attached',
+                COALESCE(
+                    (
+                        native_ingestion_plan
+                        ->>'direct_native_semantic_tail_fold_lifecycle_attached'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_lifecycle_execution_route',
+                COALESCE(
+                    native_ingestion_plan
+                        ->>'current_native_semantic_lifecycle_route',
+                    'semantic_bridge_unconfigured'
                 ),
             'semantic_debt_ingestion_source',
                 COALESCE(

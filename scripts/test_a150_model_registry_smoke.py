@@ -1326,6 +1326,22 @@ def smoke_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 mutable_contract
+                #>>'{{a200_scope,native_semantic_empty_tail_apply_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,native_semantic_append_merge_apply_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,native_semantic_tail_fold_lifecycle_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,native_semantic_lifecycle_execution_route}}'
+            ) <> 'plpgsql_control_plane_to_native_pages'
+            OR (
+                mutable_contract
                 #>>'{{a200_scope,native_semantic_debt_ingestion_attached}}'
             )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION
@@ -1418,6 +1434,22 @@ def smoke_sql(model_path: Path) -> str:
                 mutable_status
                 #>>'{{segments,delta_segment,native_semantic_index_am_ingestion_attached}}'
             )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_status
+                #>>'{{segments,delta_segment,native_semantic_c_index_am_posting_ingestion_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_status
+                #>>'{{segments,delta_segment,native_semantic_empty_tail_apply_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_status
+                #>>'{{segments,delta_segment,native_semantic_append_merge_apply_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_status
+                #>>'{{segments,delta_segment,native_semantic_tail_fold_lifecycle_attached}}'
+            )::boolean IS DISTINCT FROM true
             OR (
                 mutable_status
                 #>>'{{maintenance,native_semantic_debt_ingestion_attached}}'
@@ -3644,6 +3676,24 @@ def a200c_semantic_debt_sql() -> str:
                 native_ingestion_plan
                 ->>'direct_native_semantic_posting_ingestion_attached'
             )::boolean IS DISTINCT FROM false
+            OR (
+                native_ingestion_plan
+                ->>'native_semantic_c_index_am_posting_ingestion_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_ingestion_plan
+                ->>'direct_native_semantic_empty_tail_apply_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_plan
+                ->>'direct_native_semantic_append_merge_apply_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_plan
+                ->>'direct_native_semantic_tail_fold_lifecycle_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_ingestion_plan->>'current_native_semantic_lifecycle_route'
+                <> 'sql_debt_ledger_to_generation_table_bridge'
             OR native_ingestion_plan->>'current_worker_input_source'
                 <> 'sql_debt_ledger'
             OR (
@@ -3680,8 +3730,28 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM false
             OR (
                 native_ingestion_batch
+                ->>'native_semantic_c_index_am_posting_ingestion_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_ingestion_batch
                 ->>'batch_can_feed_direct_ingestion'
             )::boolean IS DISTINCT FROM false
+            OR (
+                native_ingestion_batch
+                ->>'direct_native_semantic_append_merge_apply_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch
+                ->>'direct_native_semantic_tail_fold_lifecycle_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch
+                ->>'batch_can_feed_append_merge_apply_candidate'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch
+                ->>'native_semantic_tail_present'
+            )::boolean IS DISTINCT FROM true
             OR native_ingestion_batch->>'batch_blocker'
                 <> 'direct_native_semantic_posting_ingestion_not_attached'
             OR (native_ingestion_batch->>'batch_row_count')::int <> 2
