@@ -1295,7 +1295,10 @@ Current completed slice:
    Semantic debt status now embeds that consistency result, and mutable
    maintenance status treats a native debt-log mismatch as
    `native_semantic_debt_log_repair_due` so lightweight folds do not run across
-   a stale maintenance-facing native log.
+   a stale maintenance-facing native log. The record-stream helper
+   `ii42_model_semantic_debt_native_log_records(...)` now expands that validated
+   native page snapshot into pending encode/replace/delete rows, providing the
+   SQL-visible staging contract for the future direct native ingestion worker.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also
@@ -1366,7 +1369,8 @@ Next engineering work:
      wrapper once the C worker policy is ready for native page materialization
      by default;
    - replace configured foreground semantic debt SQL bridge rows with native
-     index-AM semantic debt records;
+     index-AM semantic debt records, using the validated native debt-log record
+     stream as the next worker-facing input surface;
    - compact SQL overlay/debt into native index-AM storage after rebuild/publish
      finalization is proven;
    - extend the immediate-recovery and VACUUM smoke coverage into a broader

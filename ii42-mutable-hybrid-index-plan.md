@@ -1539,10 +1539,12 @@ ingestion layout.
 
 A200g has started this transition with native payload pages, native debt counter
 mirrors, native debt-log pages, and tail lifecycle maintenance. The remaining
-native work is narrower now: parse and consume native debt-log records inside
-the index-AM semantic posting ingestion path, then fold native semantic tails
-into the base generation instead of preserving them as a separate compact
-payload segment.
+native work is narrower now: consume the validated native debt-log record stream
+inside the index-AM semantic posting ingestion path, then fold native semantic
+tails into the base generation instead of preserving them as a separate compact
+payload segment. `ii42_model_semantic_debt_native_log_records(...)` is the
+current SQL-visible staging contract for that first step: it expands the native
+page payload only after proving it still matches the authoritative SQL ledger.
 
 ## Non-Goals For A200
 

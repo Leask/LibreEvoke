@@ -859,6 +859,10 @@ def smoke_sql(model_path: Path) -> str:
             OR to_regprocedure(
                 'ii42_model_semantic_debt_native_log_consistency'
                 || '(regclass,regclass)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_model_semantic_debt_native_log_records'
+                || '(regclass,regclass)'
             ) IS NULL THEN
             RAISE EXCEPTION
                 'ii42 semantic debt native log snapshot helpers are missing';
@@ -3376,6 +3380,53 @@ def a200c_semantic_debt_sql() -> str:
                 debt_log_consistency;
         END IF;
 
+        IF (
+            SELECT count(*)
+            FROM ii42_model_semantic_debt_native_log_records(
+                'a150.semantic_debt'::regclass,
+                'docs_a150_idx'::regclass
+            )
+        ) <> 2
+            OR COALESCE(
+                (
+                    SELECT array_agg(
+                        row_info.doc_key || ':' || row_info.debt_operation
+                        ORDER BY row_info.row_ordinal
+                    )
+                    FROM ii42_model_semantic_debt_native_log_records(
+                        'a150.semantic_debt'::regclass,
+                        'docs_a150_idx'::regclass
+                    ) AS row_info
+                ),
+                ARRAY[]::text[]
+            ) IS DISTINCT FROM ARRAY[
+                'base_doc_ord:0:replace',
+                'doc-new:encode'
+            ]::text[]
+            OR NOT EXISTS (
+                SELECT 1
+                FROM ii42_model_semantic_debt_native_log_records(
+                    'a150.semantic_debt'::regclass,
+                    'docs_a150_idx'::regclass
+                ) AS row_info
+                WHERE row_info.doc_key = 'doc-new'
+                    AND row_info.debt_operation = 'encode'
+            )
+            OR NOT EXISTS (
+                SELECT 1
+                FROM ii42_model_semantic_debt_native_log_records(
+                    'a150.semantic_debt'::regclass,
+                    'docs_a150_idx'::regclass
+                ) AS row_info
+                WHERE row_info.doc_key = 'base_doc_ord:0'
+                    AND row_info.debt_operation = 'replace'
+                    AND row_info.base_doc_ord = 0
+                    AND row_info.input_bytes > 0
+            ) THEN
+            RAISE EXCEPTION
+                'A200c native debt log record stream mismatch';
+        END IF;
+
         SELECT ii42_model_mutable_maintenance_status(
             'docs_a150_idx'::regclass
         )
@@ -3515,6 +3566,16 @@ def a200c_semantic_debt_sql() -> str:
             RAISE EXCEPTION
                 'A200c resolved native debt log consistency mismatch: %',
                 debt_log_consistency;
+        END IF;
+
+        IF EXISTS (
+            SELECT 1
+            FROM ii42_model_semantic_debt_native_log_records(
+                'a150.semantic_debt'::regclass,
+                'docs_a150_idx'::regclass
+            )
+        ) THEN
+            RAISE EXCEPTION 'A200c resolved native debt log records remained';
         END IF;
     END;
     $$;

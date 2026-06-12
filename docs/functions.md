@@ -110,6 +110,7 @@ generation cache state for connection pools.
 | `ii42_generation_cache_clear` | `()` | `int4` | Clear generation cache. | Cache ops/debugging. |
 | `ii42_model_semantic_debt_native_log_snapshot` | `(debt_table regclass, index_name regclass)` | `jsonb` | Build the deterministic SQL-ledger snapshot expected in native semantic debt-log pages. | Mutable model diagnostics. |
 | `ii42_model_semantic_debt_native_log_consistency` | `(debt_table regclass, index_name regclass)` | `jsonb` | Compare native semantic debt-log pages with the authoritative SQL debt ledger snapshot. | Mutable model diagnostics. |
+| `ii42_model_semantic_debt_native_log_records` | `(debt_table regclass, index_name regclass)` | `TABLE(row_ordinal int4, doc_key text, debt_operation text, heap_tid text, base_doc_ord int4, input_text_hash text, input_bytes int8, attempt_count int4, metadata jsonb, created_at timestamptz, updated_at timestamptz)` | Return pending debt rows from the validated native semantic debt-log page payload. | Mutable model diagnostics / native ingestion staging. |
 
 ## Local Match / Score Helpers
 

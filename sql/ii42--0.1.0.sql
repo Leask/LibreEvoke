@@ -8978,6 +8978,93 @@ operator and regression helper for the native debt-log lifecycle; it does not
 make native index-AM semantic posting ingestion authoritative yet.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_debt_native_log_records(
+    debt_table regclass,
+    index_name regclass
+)
+RETURNS TABLE(
+    row_ordinal int4,
+    doc_key text,
+    debt_operation text,
+    heap_tid text,
+    base_doc_ord int4,
+    input_text_hash text,
+    input_bytes int8,
+    attempt_count int4,
+    metadata jsonb,
+    created_at timestamptz,
+    updated_at timestamptz
+)
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    consistency jsonb;
+    loaded_snapshot jsonb;
+    row_info jsonb;
+BEGIN
+    consistency := ii42_model_semantic_debt_native_log_consistency(
+        debt_table,
+        index_name
+    );
+    IF NOT COALESCE(
+        (
+            consistency
+            ->>'native_semantic_debt_log_snapshot_consistent'
+        )::boolean,
+        false
+    ) THEN
+        RAISE EXCEPTION
+            'ii42 native semantic debt log is not consistent for index %: %',
+            index_name,
+            consistency;
+    END IF;
+
+    loaded_snapshot := consistency->'loaded_snapshot';
+    IF loaded_snapshot IS NULL OR loaded_snapshot = 'null'::jsonb THEN
+        RETURN;
+    END IF;
+    IF loaded_snapshot->>'kind' IS DISTINCT FROM 'semantic_debt_log_snapshot'
+    THEN
+        RAISE EXCEPTION
+            'ii42 native semantic debt log has unsupported payload kind: %',
+            loaded_snapshot->>'kind';
+    END IF;
+
+    row_ordinal := 0;
+    FOR row_info IN
+        SELECT value
+        FROM jsonb_array_elements(
+            COALESCE(loaded_snapshot->'rows', '[]'::jsonb)
+        ) AS rows(value)
+    LOOP
+        row_ordinal := row_ordinal + 1;
+        doc_key := row_info->>'doc_key';
+        debt_operation := row_info->>'operation';
+        heap_tid := row_info->>'heap_tid';
+        base_doc_ord := NULLIF(row_info->>'base_doc_ord', '')::int4;
+        input_text_hash := row_info->>'input_text_hash';
+        input_bytes := COALESCE((row_info->>'input_bytes')::int8, 0);
+        attempt_count := COALESCE((row_info->>'attempt_count')::int4, 0);
+        metadata := COALESCE(row_info->'metadata', '{}'::jsonb);
+        created_at := NULLIF(row_info->>'created_at', '')::timestamptz;
+        updated_at := NULLIF(row_info->>'updated_at', '')::timestamptz;
+        RETURN NEXT;
+    END LOOP;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_debt_native_log_records(
+    regclass,
+    regclass
+) IS
+$ii42_comment$
+Return pending semantic debt records from the native A210 debt-log page payload
+after proving the payload matches the authoritative SQL debt ledger snapshot.
+This exposes a stable native record stream for future direct index-AM semantic
+ingestion while preserving the current SQL-ledger authority boundary.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_debt_sync_native_counters(
     debt_table regclass,
     index_name regclass
