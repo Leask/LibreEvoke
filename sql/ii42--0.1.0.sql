@@ -9441,6 +9441,243 @@ records and batch statistics, but still reports that SQL debt ledgers are
 authoritative and direct semantic posting ingestion is not attached.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_ingestion_payload_plan(
+    index_name regclass,
+    max_rows int4 DEFAULT NULL,
+    impact_head_size int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    batch_plan jsonb;
+    record_info jsonb;
+    encoded jsonb;
+    atom_ids int4[];
+    atom_weights real[];
+    atom_sources int2[];
+    effective_head_size int4 := COALESCE(impact_head_size, 128);
+    encoded_rows int4 := 0;
+    delete_rows int4 := 0;
+    encode_failed_rows int4 := 0;
+    failures jsonb := '[]'::jsonb;
+    row_error text;
+    generation bytea;
+    generation_bytes int4 := 0;
+    generation_sha256 text;
+    generation_validation text;
+    payload_built boolean := false;
+    payload_covers_batch boolean := false;
+    native_tombstone_layout_required boolean := false;
+    payload_build_blocker text := 'none';
+    direct_store_blocker text := 'none';
+BEGIN
+    IF effective_head_size <= 0 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic ingestion impact_head_size must be positive';
+    END IF;
+
+    batch_plan := ii42_model_semantic_native_ingestion_batch(
+        index_name,
+        max_rows
+    );
+
+    IF COALESCE(
+        (batch_plan->>'record_stream_batch_ready')::boolean,
+        false
+    ) IS DISTINCT FROM true THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_ingestion_payload_plan',
+            'index_name', index_name::text,
+            'impact_head_size', effective_head_size,
+            'payload_built', false,
+            'payload_covers_batch', false,
+            'payload_build_blocker', batch_plan->>'batch_blocker',
+            'direct_store_ready', false,
+            'direct_store_blocker', batch_plan->>'batch_blocker',
+            'encoded_rows', 0,
+            'delete_rows', 0,
+            'encode_failed_rows', 0,
+            'native_tombstone_layout_required', false,
+            'batch_plan', batch_plan
+        );
+    END IF;
+
+    DROP TABLE IF EXISTS pg_temp.ii42_native_ingestion_payload_docs;
+    CREATE TEMP TABLE ii42_native_ingestion_payload_docs (
+        doc_key text PRIMARY KEY,
+        atom_ids int4[] NOT NULL,
+        atom_weights real[] NOT NULL,
+        atom_sources int2[] NOT NULL
+    ) ON COMMIT DROP;
+
+    FOR record_info IN
+        SELECT value
+        FROM jsonb_array_elements(
+            COALESCE(batch_plan->'records', '[]'::jsonb)
+        ) AS records(value)
+    LOOP
+        IF record_info->>'operation' = 'delete' THEN
+            delete_rows := delete_rows + 1;
+            CONTINUE;
+        END IF;
+
+        BEGIN
+            encoded := ii42_model_encode_text(
+                index_name,
+                record_info->>'input_text'
+            );
+
+            SELECT array_agg(value::int4 ORDER BY ordinality)
+            INTO atom_ids
+            FROM jsonb_array_elements_text(encoded->'atoms')
+                WITH ORDINALITY AS atom(value, ordinality);
+
+            SELECT array_agg(value::real ORDER BY ordinality)
+            INTO atom_weights
+            FROM jsonb_array_elements_text(encoded->'weights')
+                WITH ORDINALITY AS weight(value, ordinality);
+
+            IF atom_ids IS NULL
+                OR atom_weights IS NULL
+                OR cardinality(atom_ids) = 0
+                OR cardinality(atom_ids) <> cardinality(atom_weights) THEN
+                RAISE EXCEPTION
+                    'ii42 semantic encoder returned invalid atoms for %',
+                    record_info->>'doc_key';
+            END IF;
+
+            atom_sources := array_fill(
+                1::int2,
+                ARRAY[cardinality(atom_ids)]
+            );
+
+            INSERT INTO pg_temp.ii42_native_ingestion_payload_docs (
+                doc_key,
+                atom_ids,
+                atom_weights,
+                atom_sources
+            )
+            VALUES (
+                record_info->>'doc_key',
+                atom_ids,
+                atom_weights,
+                atom_sources
+            )
+            ON CONFLICT (doc_key) DO UPDATE SET
+                atom_ids = EXCLUDED.atom_ids,
+                atom_weights = EXCLUDED.atom_weights,
+                atom_sources = EXCLUDED.atom_sources;
+
+            encoded_rows := encoded_rows + 1;
+        EXCEPTION WHEN others THEN
+            row_error := SQLERRM;
+            encode_failed_rows := encode_failed_rows + 1;
+            failures := failures || jsonb_build_array(
+                jsonb_build_object(
+                    'doc_key', record_info->>'doc_key',
+                    'operation', record_info->>'operation',
+                    'row_ordinal', record_info->>'row_ordinal',
+                    'error', row_error
+                )
+            );
+        END;
+    END LOOP;
+
+    native_tombstone_layout_required := delete_rows > 0;
+
+    IF encode_failed_rows = 0 AND encoded_rows > 0 THEN
+        generation := ii42_evidence_atom_build_compact_generation_from_table(
+            'pg_temp.ii42_native_ingestion_payload_docs'::regclass,
+            'doc_key'::name,
+            'atom_ids'::name,
+            'atom_weights'::name,
+            effective_head_size,
+            'atom_sources'::name
+        );
+        generation_bytes := octet_length(generation);
+        generation_sha256 := ii42_bytea_sha256(generation);
+        generation_validation := ii42_evidence_atom_validate(generation);
+        payload_built := true;
+    END IF;
+
+    payload_covers_batch :=
+        payload_built
+        AND encode_failed_rows = 0
+        AND delete_rows = 0
+        AND encoded_rows = COALESCE((batch_plan->>'batch_row_count')::int4, 0);
+
+    payload_build_blocker := CASE
+        WHEN encode_failed_rows > 0
+            THEN 'encode_failed'
+        WHEN encoded_rows = 0 AND delete_rows > 0
+            THEN 'delete_records_require_native_tombstone_layout'
+        WHEN encoded_rows = 0
+            THEN 'no_encode_records'
+        ELSE 'none'
+    END;
+
+    direct_store_blocker := CASE
+        WHEN payload_build_blocker <> 'none'
+            THEN payload_build_blocker
+        WHEN native_tombstone_layout_required
+            THEN 'delete_records_require_native_tombstone_layout'
+        WHEN NOT payload_covers_batch
+            THEN 'payload_does_not_cover_full_batch'
+        WHEN COALESCE(
+            (batch_plan->>'batch_can_feed_direct_ingestion')::boolean,
+            false
+        ) IS DISTINCT FROM true
+            THEN batch_plan->>'batch_blocker'
+        ELSE 'none'
+    END;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_native_ingestion_payload_plan',
+        'index_name', index_name::text,
+        'generation_id', batch_plan->>'generation_id',
+        'impact_head_size', effective_head_size,
+        'payload_built', payload_built,
+        'payload_covers_batch', payload_covers_batch,
+        'payload_build_blocker', payload_build_blocker,
+        'direct_store_ready',
+            payload_covers_batch
+            AND COALESCE(
+                (batch_plan->>'batch_can_feed_direct_ingestion')::boolean,
+                false
+            ),
+        'direct_store_blocker', direct_store_blocker,
+        'payload_format', CASE WHEN payload_built THEN 'EATMH002' END,
+        'payload_bytes', generation_bytes,
+        'payload_sha256', generation_sha256,
+        'payload_validation', generation_validation,
+        'encoded_rows', encoded_rows,
+        'delete_rows', delete_rows,
+        'encode_failed_rows', encode_failed_rows,
+        'encode_failures', failures,
+        'native_tombstone_layout_required',
+            native_tombstone_layout_required,
+        'batch_plan', batch_plan
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_payload_plan(
+    regclass,
+    int4,
+    int4
+) IS
+$ii42_comment$
+Encode a bounded native semantic ingestion batch into an EATMH002 compact
+payload without mutating persistent index pages. This proves the native
+debt-log stream can drive the encoder and payload builder directly, while
+separately reporting why direct native page store is still unsafe or not
+attached.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_debt_sync_native_counters(
     debt_table regclass,
     index_name regclass

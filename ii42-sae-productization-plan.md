@@ -1317,6 +1317,13 @@ Current completed slice:
    `direct_native_semantic_posting_ingestion_not_attached` blocker. This lets the
    next C storage slice consume one stable batch ABI without making SQL debt rows
    non-authoritative yet.
+   `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows,
+   head_size)` now advances that staging path one step further by encoding the
+   native batch directly into an `EATMH002` compact payload and reporting
+   validation, bytes, and checksum. It deliberately does not store that payload
+   into native pages yet, because the safe product path still needs an
+   append/merge-fold native semantic layout instead of replacing the whole
+   semantic tail with one partial batch.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also

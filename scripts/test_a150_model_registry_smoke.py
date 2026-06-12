@@ -870,6 +870,10 @@ def smoke_sql(model_path: Path) -> str:
             ) IS NULL
             OR to_regprocedure(
                 'ii42_model_semantic_native_ingestion_batch(regclass,int4)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_payload_plan'
+                || '(regclass,int4,int4)'
             ) IS NULL THEN
             RAISE EXCEPTION
                 'ii42 semantic debt native log snapshot helpers are missing';
@@ -3345,6 +3349,7 @@ def a200c_semantic_debt_sql() -> str:
         debt_log_consistency jsonb;
         native_ingestion_plan jsonb;
         native_ingestion_batch jsonb;
+        native_payload_plan jsonb;
         maintenance_status jsonb;
     BEGIN
         SELECT ii42_model_semantic_debt_status(
@@ -3695,6 +3700,48 @@ def a200c_semantic_debt_sql() -> str:
                 native_ingestion_batch;
         END IF;
 
+        SELECT ii42_model_semantic_native_ingestion_payload_plan(
+            'docs_a150_idx'::regclass,
+            10,
+            16
+        )
+        INTO native_payload_plan;
+
+        IF native_payload_plan->>'api_version' <> 'A210'
+            OR native_payload_plan->>'operation'
+                <> 'semantic_native_ingestion_payload_plan'
+            OR (
+                native_payload_plan->>'payload_built'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_payload_plan->>'payload_covers_batch'
+            )::boolean IS DISTINCT FROM true
+            OR native_payload_plan->>'payload_build_blocker' <> 'none'
+            OR (
+                native_payload_plan->>'direct_store_ready'
+            )::boolean IS DISTINCT FROM false
+            OR native_payload_plan->>'direct_store_blocker'
+                <> 'direct_native_semantic_posting_ingestion_not_attached'
+            OR native_payload_plan->>'payload_format' <> 'EATMH002'
+            OR (native_payload_plan->>'payload_bytes')::int <= 0
+            OR NULLIF(native_payload_plan->>'payload_sha256', '') IS NULL
+            OR native_payload_plan->>'payload_validation'
+                NOT LIKE '%valid=true%'
+            OR (native_payload_plan->>'encoded_rows')::int <> 2
+            OR (native_payload_plan->>'delete_rows')::int <> 0
+            OR (native_payload_plan->>'encode_failed_rows')::int <> 0
+            OR (
+                native_payload_plan->>'native_tombstone_layout_required'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_payload_plan
+                #>>'{batch_plan,batch_row_count}'
+            )::int <> 2 THEN
+            RAISE EXCEPTION
+                'A210 native ingestion payload plan mismatch: %',
+                native_payload_plan;
+        END IF;
+
         SELECT ii42_model_mutable_maintenance_status(
             'docs_a150_idx'::regclass
         )
@@ -3887,6 +3934,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         debt_log_consistency jsonb;
         native_ingestion_plan jsonb;
         native_ingestion_batch jsonb;
+        native_payload_plan jsonb;
     BEGIN
         PERFORM ii42_model_semantic_debt_record(
             'a150.semantic_debt'::regclass,
@@ -4421,6 +4469,38 @@ def a200d_semantic_debt_maintain_sql() -> str:
             RAISE EXCEPTION
                 'A210 native route ingestion batch mismatch: %',
                 native_ingestion_batch;
+        END IF;
+
+        SELECT ii42_model_semantic_native_ingestion_payload_plan(
+            'docs_a150_idx'::regclass,
+            NULL,
+            16
+        )
+        INTO native_payload_plan;
+
+        IF native_payload_plan->>'payload_build_blocker' <> 'none'
+            OR (
+                native_payload_plan->>'payload_built'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_payload_plan->>'payload_covers_batch'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_payload_plan->>'direct_store_ready'
+            )::boolean IS DISTINCT FROM false
+            OR native_payload_plan->>'direct_store_blocker'
+                <> 'direct_native_semantic_posting_ingestion_not_attached'
+            OR (native_payload_plan->>'encoded_rows')::int <> 1
+            OR (native_payload_plan->>'payload_bytes')::int <= 0
+            OR native_payload_plan->>'payload_validation'
+                NOT LIKE '%valid=true%'
+            OR (
+                native_payload_plan
+                #>>'{batch_plan,current_worker_input_source}'
+            ) <> 'native_semantic_debt_log_records' THEN
+            RAISE EXCEPTION
+                'A210 native route payload plan mismatch: %',
+                native_payload_plan;
         END IF;
 
         SELECT ii42_model_semantic_debt_maintain(
