@@ -1839,13 +1839,18 @@ volatile timestamps or SQL staging state.
 `ii42_model_semantic_native_posting_writer_plan(...)` is the current final
 writer gate on top of that manifest. It keeps the current C/SPI orchestration
 visible as `c_spi_native_posting_writer_over_c_primitives`, records the target
-`single_c_index_am_posting_writer`, and embeds the writer plan in aggregate
-mutable maintenance status so scheduler/operator code can make one decision
-without traversing batch, payload, handoff, and query-encoder plans separately.
+`single_c_index_am_posting_writer`, exposes native record stream authority,
+current worker input source, lifecycle route, and posting materialization target,
+and embeds the writer plan in aggregate mutable maintenance status so
+scheduler/operator code can make one decision without traversing batch, payload,
+handoff, and query-encoder plans separately.
 The matching mutating entrypoint,
 `ii42_model_semantic_native_posting_writer_apply(...)`, already exercises that
-single-call C/SPI route and returns the same before/after plan contract while
-keeping `single_call_c_index_am_posting_writer_attached=false`.
+single-call C/SPI route, returns the same before/after plan contract, and now
+also reports SQL-ledger authority scope, the C/SPI preflight resolver, native
+stream authority, consumed batch manifest hash, and actual semantic posting
+materialization route at the top level while keeping
+`single_call_c_index_am_posting_writer_attached=false`.
 `ii42_model_semantic_native_ingestion_encoded_handoff_profile(...)` now moves
 the pre-encoded worker handoff validation into C as well. Empty-tail and
 append/merge page-apply builders both consume that single profile for

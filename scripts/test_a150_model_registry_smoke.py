@@ -4312,6 +4312,20 @@ def a200c_semantic_debt_sql() -> str:
                 <> 'c_spi_native_posting_writer_over_c_primitives'
             OR native_posting_writer_plan->>'target_orchestration'
                 <> 'single_c_index_am_posting_writer'
+            OR native_posting_writer_plan
+                ->>'native_record_stream_authority_scope'
+                <> 'none'
+            OR native_posting_writer_plan
+                ->>'native_record_selection_authority'
+                <> 'sql_debt_ledger'
+            OR native_posting_writer_plan
+                ->>'current_native_semantic_lifecycle_route'
+                <> 'sql_debt_ledger_to_generation_table_bridge'
+            OR native_posting_writer_plan->>'current_worker_input_source'
+                <> 'sql_debt_ledger'
+            OR native_posting_writer_plan
+                ->>'semantic_posting_materialization_target'
+                <> 'generation_table_bridge_with_native_mirror'
             OR (
                 native_posting_writer_plan
                 ->>'single_call_c_spi_native_posting_writer_attached'
@@ -5458,6 +5472,47 @@ def a200d_semantic_debt_maintain_sql() -> str:
             OR native_posting_writer_apply->>'target_orchestration'
                 <> 'single_c_index_am_posting_writer'
             OR (
+                native_posting_writer_apply->>'sql_ledger_authoritative'
+            )::boolean IS DISTINCT FROM true
+            OR native_posting_writer_apply->>'sql_ledger_authority_scope'
+                <> 'resolve_preflight_repair_and_row_locks'
+            OR native_posting_writer_apply->>'sql_ledger_preflight_resolver'
+                <> 'c_semantic_debt_resolve_preflight'
+            OR (
+                native_posting_writer_apply
+                ->>'native_record_stream_is_authoritative'
+            )::boolean IS DISTINCT FROM false
+            OR native_posting_writer_apply
+                ->>'native_record_stream_authority_scope'
+                <> 'none'
+            OR native_posting_writer_apply
+                ->>'native_record_selection_authority'
+                <> 'sql_debt_ledger'
+            OR (
+                native_posting_writer_apply
+                ->>'native_record_stream_batch_consumed'
+            )::boolean IS DISTINCT FROM true
+            OR NULLIF(
+                native_posting_writer_apply
+                    ->>'applied_batch_manifest_sha256',
+                ''
+            ) IS NULL
+            OR native_posting_writer_apply
+                ->>'applied_batch_manifest_sha256'
+                <> native_posting_writer_apply
+                    ->>'before_batch_manifest_sha256'
+            OR NULLIF(
+                native_posting_writer_apply
+                    ->>'after_batch_manifest_sha256',
+                ''
+            ) IS NULL
+            OR native_posting_writer_apply
+                ->>'semantic_posting_materialization_target'
+                <> 'generation_table_bridge_with_native_mirror'
+            OR native_posting_writer_apply
+                ->>'semantic_posting_materialization_route'
+                <> 'native_semantic_pages_only'
+            OR (
                 native_posting_writer_apply->>'writer_ready_after'
             )::boolean IS DISTINCT FROM false
             OR native_posting_writer_apply->>'writer_blocker_after'
@@ -5897,6 +5952,20 @@ def a200d_semantic_debt_maintain_sql() -> str:
             OR native_posting_writer_plan
                 ->>'single_call_c_spi_native_posting_writer_contract'
                 <> 'A210.native_posting_writer_apply.v1'
+            OR native_posting_writer_plan
+                ->>'native_record_stream_authority_scope'
+                <> 'worker_batch_selection'
+            OR native_posting_writer_plan
+                ->>'native_record_selection_authority'
+                <> 'native_semantic_debt_log_batch_state'
+            OR native_posting_writer_plan
+                ->>'current_native_semantic_lifecycle_route'
+                <> 'native_debt_log_to_plpgsql_direct_apply_or_tail_fold'
+            OR native_posting_writer_plan->>'current_worker_input_source'
+                <> 'native_semantic_debt_log_batch_state'
+            OR native_posting_writer_plan
+                ->>'semantic_posting_materialization_target'
+                <> 'native_semantic_pages_only'
             OR (
                 native_posting_writer_plan
                 #>>'{sql_ledger_preflight,ready}'

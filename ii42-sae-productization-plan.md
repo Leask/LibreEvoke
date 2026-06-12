@@ -1670,6 +1670,17 @@ Current completed slice:
     a parity helper. The smoke test now asserts these fields for both plan and
     apply, so lifecycle status cannot accidentally regress to the legacy fold
     path without failing validation.
+84. A210 makes the C/SPI posting-writer data-plane handoff observable.
+    `ii42_model_semantic_native_posting_writer_plan(...)` now exposes the
+    native record stream authority, current worker input source, lifecycle
+    route, and semantic posting materialization target at the writer-plan level.
+    `ii42_model_semantic_native_posting_writer_apply(...)` also reports the
+    SQL-ledger authority scope, C/SPI preflight resolver, native stream
+    authority, consumed native debt-log batch manifest, and actual native-only
+    materialization route. The smoke test now asserts the default SQL-ledger
+    bridge and native-only worker cases separately. This gives the future
+    C/index-AM writer one stable result contract to preserve while its body
+    stops delegating through C/SPI SQL orchestration.
 
 Next engineering work:
 

@@ -11452,6 +11452,23 @@ BEGIN
         'sql_ledger_preflight', preflight,
         'query_encoder_status', query_encoder_status,
         'status_error', status_error
+    ) || jsonb_build_object(
+        'native_record_stream_authority_scope',
+            COALESCE(
+                batch_plan->>'native_record_stream_authority_scope',
+                'none'
+            ),
+        'native_record_selection_authority',
+            COALESCE(
+                batch_plan->>'native_record_selection_authority',
+                'sql_debt_ledger'
+            ),
+        'current_native_semantic_lifecycle_route',
+            batch_plan->>'current_native_semantic_lifecycle_route',
+        'current_worker_input_source',
+            batch_plan->>'current_worker_input_source',
+        'semantic_posting_materialization_target',
+            batch_plan->>'semantic_posting_materialization_target'
     );
 END;
 $$;
