@@ -1515,6 +1515,16 @@ Current completed slice:
     worker-facing maintain path consumes native debt-log records, publishes
     native semantic pages, and then resumes direct append/merge once a valid
     native tail exists.
+70. A210 removes the last temp-table payload builder from the empty-tail direct
+    native semantic route. `ii42_model_semantic_native_ingestion_build_payload(...)`
+    now builds an `EATMH002` payload and native doc map directly from the
+    validated native debt-log batch using SQL CTEs plus the compact C generation
+    builder. Both `ii42_model_semantic_native_ingestion_payload_plan(...)` and
+    `ii42_model_semantic_native_ingestion_apply_empty_tail(...)` reuse that
+    helper and report `uses_sql_temp_tables=false` in their native execution
+    profile. This aligns empty-tail apply with append/merge and tail-fold payload
+    construction while leaving the explicit
+    `native_semantic_c_index_am_posting_ingestion_attached=false` boundary intact.
 
 Next engineering work:
 

@@ -876,6 +876,10 @@ def smoke_sql(model_path: Path) -> str:
                 || '(regclass,int4,int4)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_build_payload'
+                || '(regclass,jsonb,int4,boolean)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_model_semantic_native_ingestion_merge_build_payload'
                 || '(regclass,bytea,jsonb,jsonb,jsonb,int4,boolean)'
             ) IS NULL
@@ -3928,7 +3932,14 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 native_payload_plan
                 #>>'{batch_plan,batch_row_count}'
-            )::int <> 2 THEN
+            )::int <> 2
+            OR (
+                native_payload_plan
+                #>>'{native_execution_profile,uses_sql_temp_tables}'
+            )::boolean IS DISTINCT FROM false
+            OR native_payload_plan
+                #>>'{native_execution_profile,empty_tail_payload_builder}'
+                <> 'sql_cte_c_compact_generation_builder' THEN
             RAISE EXCEPTION
                 'A210 native ingestion payload plan mismatch: %',
                 native_payload_plan;
@@ -5447,7 +5458,14 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 payload_plan#>>'{{native_doc_map,0,doc_key}}'
             ) <> 'direct-doc'
             OR payload_plan->>'native_status_before'
-                NOT LIKE '%present=false%' THEN
+                NOT LIKE '%present=false%'
+            OR (
+                payload_plan
+                #>>'{{native_execution_profile,uses_sql_temp_tables}}'
+            )::boolean IS DISTINCT FROM false
+            OR payload_plan
+                #>>'{{native_execution_profile,empty_tail_payload_builder}}'
+                <> 'sql_cte_c_compact_generation_builder' THEN
             RAISE EXCEPTION
                 'A210 direct native payload readiness mismatch: %',
                 payload_plan;
@@ -5509,7 +5527,14 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 apply_status
                 #>>'{{semantic_delta_status,native_direct_materialized_current}}'
-            )::boolean IS DISTINCT FROM true THEN
+            )::boolean IS DISTINCT FROM true
+            OR (
+                apply_status
+                #>>'{{native_execution_profile,uses_sql_temp_tables}}'
+            )::boolean IS DISTINCT FROM false
+            OR apply_status
+                #>>'{{native_execution_profile,empty_tail_payload_builder}}'
+                <> 'sql_cte_c_compact_generation_builder' THEN
             RAISE EXCEPTION
                 'A210 direct native empty-tail apply mismatch: %',
                 apply_status;

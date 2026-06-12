@@ -1523,9 +1523,10 @@ The current shared delta implementation is intentionally narrow:
   payload and first-class tombstone segment through one C native tail-store
   primitive, then resolves the consumed SQL debt rows. This keeps semantic
   delta and tombstone metapage publication under one maintenance lock and one
-  status surface. The merge payload builder now uses a deterministic SQL CTE
-  plus C EATMH002 compact generation-builder bridge instead of PL/pgSQL temp
-  tables, leaving only the final direct index-AM posting ingestion migration.
+  status surface. The empty-tail payload planner/apply path and the merge
+  payload builder now both use deterministic SQL CTEs plus the C EATMH002
+  compact generation-builder bridge instead of PL/pgSQL temp tables, leaving
+  only the final direct index-AM posting ingestion migration.
   Foreground native mutable queries load those tombstones into the same skip
   table used by SQL overlay tombstones, so deleted or replaced base identities
   are suppressed before final ranking. The native-route
@@ -1702,8 +1703,10 @@ then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, builds an `EATMH002` compact semantic payload,
 validates it, reports payload bytes/checksum, and emits the doc-ordinal map
 needed to translate native delta hits back to `doc_key`/heap identity without a
-SQL overlay. The EATMH doc-vector dump helpers, merge payload plan,
-tombstone-aware merge apply, and native-tail fold now close the safe
+SQL overlay. The same temp-table-free builder is used by guarded empty-tail
+native apply, so planning and application share one payload/doc-map contract.
+The EATMH doc-vector dump helpers, merge payload plan, tombstone-aware merge
+apply, and native-tail fold now close the safe
 append/delete/replace/fold visibility case: SQL can reconstruct existing compact
 semantic payload rows, combine them with a bounded debt batch deterministically,
 persist delete/replace tombstones in native tombstone pages, store the rebuilt

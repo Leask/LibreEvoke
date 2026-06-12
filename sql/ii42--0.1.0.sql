@@ -10093,6 +10093,337 @@ general case, and separately reports whether the batch can feed the current
 empty-tail and append/merge lifecycle helpers.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_ingestion_build_payload(
+    index_name regclass,
+    batch_plan jsonb,
+    impact_head_size int4 DEFAULT 128,
+    fail_fast boolean DEFAULT false
+)
+RETURNS TABLE(
+    generation bytea,
+    generation_validation text,
+    encoded_rows int4,
+    encode_failed_rows int4,
+    delete_rows int4,
+    replace_rows int4,
+    payload_rows int4,
+    native_doc_map jsonb,
+    native_doc_map_records int4,
+    failures jsonb
+)
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    record_info jsonb;
+    encoded jsonb;
+    record_atom_ids int4[];
+    record_atom_weights real[];
+    encoded_records jsonb := '[]'::jsonb;
+    doc_count int4 := 0;
+    atom_count int4 := 0;
+    doc_starts int4[];
+    doc_atom_ids int4[];
+    doc_impacts real[];
+    head_starts int4[];
+    head_doc_ords int4[];
+    head_impacts real[];
+    max_atom_id int4 := -1;
+    row_error text;
+BEGIN
+    IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic ingestion impact_head_size must be positive';
+    END IF;
+
+    generation := NULL;
+    generation_validation := NULL;
+    encoded_rows := 0;
+    encode_failed_rows := 0;
+    delete_rows := 0;
+    replace_rows := 0;
+    payload_rows := 0;
+    native_doc_map := '[]'::jsonb;
+    native_doc_map_records := 0;
+    failures := '[]'::jsonb;
+
+    FOR record_info IN
+        SELECT value
+        FROM jsonb_array_elements(
+            COALESCE(batch_plan->'records', '[]'::jsonb)
+        ) AS records(value)
+        ORDER BY (value->>'row_ordinal')::int4
+    LOOP
+        IF record_info->>'operation' = 'delete' THEN
+            delete_rows := delete_rows + 1;
+            CONTINUE;
+        ELSIF record_info->>'operation' = 'replace' THEN
+            replace_rows := replace_rows + 1;
+        END IF;
+
+        BEGIN
+            encoded := ii42_model_encode_text(
+                index_name,
+                record_info->>'input_text'
+            );
+
+            SELECT array_agg(value::int4 ORDER BY ordinality)
+            INTO record_atom_ids
+            FROM jsonb_array_elements_text(encoded->'atoms')
+                WITH ORDINALITY AS atom(value, ordinality);
+
+            SELECT array_agg(value::real ORDER BY ordinality)
+            INTO record_atom_weights
+            FROM jsonb_array_elements_text(encoded->'weights')
+                WITH ORDINALITY AS weight(value, ordinality);
+
+            IF record_atom_ids IS NULL
+                OR record_atom_weights IS NULL
+                OR cardinality(record_atom_ids) = 0
+                OR cardinality(record_atom_ids)
+                    <> cardinality(record_atom_weights) THEN
+                RAISE EXCEPTION
+                    'ii42 semantic encoder returned invalid atoms for %',
+                    record_info->>'doc_key';
+            END IF;
+
+            encoded_records := encoded_records || jsonb_build_array(
+                jsonb_build_object(
+                    'doc_key', record_info->>'doc_key',
+                    'heap_tid', record_info->>'heap_tid',
+                    'base_doc_ord', record_info->>'base_doc_ord',
+                    'operation', record_info->>'operation',
+                    'row_ordinal', record_info->>'row_ordinal',
+                    'atoms', to_jsonb(record_atom_ids),
+                    'weights', to_jsonb(record_atom_weights)
+                )
+            );
+            encoded_rows := encoded_rows + 1;
+        EXCEPTION WHEN others THEN
+            IF fail_fast THEN
+                RAISE;
+            END IF;
+
+            row_error := SQLERRM;
+            encode_failed_rows := encode_failed_rows + 1;
+            failures := failures || jsonb_build_array(
+                jsonb_build_object(
+                    'doc_key', record_info->>'doc_key',
+                    'operation', record_info->>'operation',
+                    'row_ordinal', record_info->>'row_ordinal',
+                    'error', row_error
+                )
+            );
+        END;
+    END LOOP;
+
+    WITH encoded_input AS (
+        SELECT value
+        FROM jsonb_array_elements(encoded_records) AS entry(value)
+    ),
+    encoded_docs_raw AS (
+        SELECT
+            value->>'doc_key' AS doc_key,
+            NULLIF(value->>'heap_tid', '')::tid AS heap_tid,
+            NULLIF(value->>'base_doc_ord', '')::int4 AS base_doc_ord,
+            value->>'operation' AS source_operation,
+            NULLIF(value->>'row_ordinal', '')::int4 AS source_row_ordinal,
+            (
+                SELECT array_agg(atom.value::int4 ORDER BY atom.ordinality)
+                FROM jsonb_array_elements_text(value->'atoms')
+                    WITH ORDINALITY AS atom(value, ordinality)
+            ) AS atom_ids,
+            (
+                SELECT array_agg(weight.value::real ORDER BY weight.ordinality)
+                FROM jsonb_array_elements_text(value->'weights')
+                    WITH ORDINALITY AS weight(value, ordinality)
+            ) AS atom_weights
+        FROM encoded_input
+        WHERE NULLIF(value->>'doc_key', '') IS NOT NULL
+    ),
+    encoded_docs AS (
+        SELECT *
+        FROM encoded_docs_raw
+        WHERE atom_ids IS NOT NULL
+            AND atom_weights IS NOT NULL
+            AND cardinality(atom_ids) > 0
+            AND cardinality(atom_ids) = cardinality(atom_weights)
+    ),
+    dedup_docs AS (
+        SELECT DISTINCT ON (doc_key)
+            doc_key,
+            heap_tid,
+            base_doc_ord,
+            source_operation,
+            source_row_ordinal,
+            atom_ids,
+            atom_weights
+        FROM encoded_docs
+        ORDER BY doc_key, source_row_ordinal DESC
+    ),
+    ordered_docs AS (
+        SELECT
+            (row_number() OVER (ORDER BY doc_key) - 1)::int4 AS doc_ord,
+            doc_key,
+            heap_tid,
+            base_doc_ord,
+            source_operation,
+            source_row_ordinal,
+            atom_ids,
+            atom_weights
+        FROM dedup_docs
+    ),
+    doc_bounds AS (
+        SELECT
+            doc_ord,
+            sum(cardinality(atom_ids)) OVER (ORDER BY doc_ord)::int4
+                AS end_pos
+        FROM ordered_docs
+    ),
+    postings AS (
+        SELECT
+            docs.doc_ord::int4,
+            p.ord::int4,
+            p.atom_id::int4,
+            impacts.impact::real
+        FROM ordered_docs AS docs
+        JOIN LATERAL unnest(docs.atom_ids) WITH ORDINALITY
+            AS p(atom_id, ord) ON true
+        JOIN LATERAL unnest(docs.atom_weights) WITH ORDINALITY
+            AS impacts(impact, ord) ON impacts.ord = p.ord
+    ),
+    max_atom AS (
+        SELECT COALESCE(max(atom_id), -1)::int4 AS atom_id
+        FROM postings
+    ),
+    heads AS (
+        SELECT atom_id, doc_ord, impact
+        FROM (
+            SELECT
+                atom_id,
+                doc_ord,
+                impact,
+                row_number() OVER (
+                    PARTITION BY atom_id
+                    ORDER BY impact DESC, doc_ord
+                ) AS rank
+            FROM postings
+        ) AS ranked
+        WHERE rank <= impact_head_size
+    ),
+    head_counts AS (
+        SELECT
+            atom.atom_id,
+            COALESCE(count(heads.doc_ord), 0)::int4 AS count
+        FROM max_atom
+        CROSS JOIN generate_series(0, max_atom.atom_id) AS atom(atom_id)
+        LEFT JOIN heads ON heads.atom_id = atom.atom_id
+        GROUP BY atom.atom_id
+    ),
+    head_bounds AS (
+        SELECT
+            atom_id,
+            sum(count) OVER (ORDER BY atom_id)::int4 AS end_pos
+        FROM head_counts
+    ),
+    doc_map AS (
+        SELECT
+            COALESCE(
+                jsonb_agg(
+                    jsonb_build_object(
+                        'doc_ord', doc_ord,
+                        'doc_key', doc_key,
+                        'heap_tid', heap_tid,
+                        'base_doc_ord', base_doc_ord,
+                        'source_row_ordinal', source_row_ordinal,
+                        'source_operation', source_operation
+                    )
+                    ORDER BY doc_ord
+                ),
+                '[]'::jsonb
+            ) AS records,
+            count(*)::int4 AS record_count
+        FROM ordered_docs
+    )
+    SELECT
+        (SELECT count(*)::int4 FROM ordered_docs),
+        doc_map.records,
+        doc_map.record_count,
+        (SELECT count(*)::int4 FROM ordered_docs),
+        (
+            SELECT ARRAY[0]::int4[] || array_agg(end_pos ORDER BY doc_ord)
+            FROM doc_bounds
+        ),
+        (SELECT array_agg(atom_id ORDER BY doc_ord, ord) FROM postings),
+        (SELECT array_agg(impact ORDER BY doc_ord, ord) FROM postings),
+        (SELECT atom_id FROM max_atom),
+        (
+            SELECT ARRAY[0]::int4[] || array_agg(end_pos ORDER BY atom_id)
+            FROM head_bounds
+        ),
+        (
+            SELECT COALESCE(
+                array_agg(doc_ord ORDER BY atom_id, impact DESC, doc_ord),
+                ARRAY[]::int4[]
+            )
+            FROM heads
+        ),
+        (
+            SELECT COALESCE(
+                array_agg(impact ORDER BY atom_id, impact DESC, doc_ord),
+                ARRAY[]::real[]
+            )
+            FROM heads
+        )
+    INTO
+        payload_rows,
+        native_doc_map,
+        native_doc_map_records,
+        doc_count,
+        doc_starts,
+        doc_atom_ids,
+        doc_impacts,
+        max_atom_id,
+        head_starts,
+        head_doc_ords,
+        head_impacts
+    FROM doc_map;
+
+    IF payload_rows = 0 OR max_atom_id < 0 THEN
+        RETURN NEXT;
+        RETURN;
+    END IF;
+
+    atom_count := max_atom_id + 1;
+    generation := ii42_evidence_atom_build_compact_generation(
+        impact_head_size,
+        doc_count,
+        atom_count,
+        doc_starts,
+        doc_atom_ids,
+        doc_impacts,
+        head_starts,
+        head_doc_ords,
+        head_impacts
+    );
+    generation_validation := ii42_evidence_atom_validate(generation);
+    RETURN NEXT;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_build_payload(
+    regclass,
+    jsonb,
+    int4,
+    boolean
+) IS
+$ii42_comment$
+Build an A210 EATMH002 payload and native doc map directly from a validated
+native semantic debt batch. This is the temp-table-free CTE plus compact C
+generation builder used by empty-tail planning/apply while C/index-AM posting
+ingestion is still being migrated.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_native_ingestion_payload_plan(
     index_name regclass,
     max_rows int4 DEFAULT NULL,
@@ -10108,17 +10439,12 @@ DECLARE
     batch_plan jsonb;
     overlay_status jsonb := '{}'::jsonb;
     native_status_before text;
-    record_info jsonb;
-    encoded jsonb;
-    atom_ids int4[];
-    atom_weights real[];
-    atom_sources int2[];
     effective_head_size int4 := COALESCE(impact_head_size, 128);
     encoded_rows int4 := 0;
     delete_rows int4 := 0;
+    replace_rows int4 := 0;
     encode_failed_rows int4 := 0;
     failures jsonb := '[]'::jsonb;
-    row_error text;
     generation bytea;
     generation_bytes int4 := 0;
     generation_sha256 text;
@@ -10133,7 +10459,7 @@ DECLARE
     direct_store_blocker text := 'none';
     pending_total int4 := 0;
     batch_rows int4 := 0;
-    replace_rows int4 := 0;
+    payload_rows int4 := 0;
 BEGIN
     IF effective_head_size <= 0 THEN
         RAISE EXCEPTION
@@ -10245,144 +10571,42 @@ BEGIN
         );
     END IF;
 
-    DROP TABLE IF EXISTS pg_temp.ii42_native_ingestion_payload_docs;
-    CREATE TEMP TABLE ii42_native_ingestion_payload_docs (
-        doc_key text PRIMARY KEY,
-        atom_ids int4[] NOT NULL,
-        atom_weights real[] NOT NULL,
-        atom_sources int2[] NOT NULL
-    ) ON COMMIT DROP;
-
-    FOR record_info IN
-        SELECT value
-        FROM jsonb_array_elements(
-            COALESCE(batch_plan->'records', '[]'::jsonb)
-        ) AS records(value)
-    LOOP
-        IF record_info->>'operation' = 'delete' THEN
-            delete_rows := delete_rows + 1;
-            CONTINUE;
-        END IF;
-
-        BEGIN
-            encoded := ii42_model_encode_text(
-                index_name,
-                record_info->>'input_text'
-            );
-
-            SELECT array_agg(value::int4 ORDER BY ordinality)
-            INTO atom_ids
-            FROM jsonb_array_elements_text(encoded->'atoms')
-                WITH ORDINALITY AS atom(value, ordinality);
-
-            SELECT array_agg(value::real ORDER BY ordinality)
-            INTO atom_weights
-            FROM jsonb_array_elements_text(encoded->'weights')
-                WITH ORDINALITY AS weight(value, ordinality);
-
-            IF atom_ids IS NULL
-                OR atom_weights IS NULL
-                OR cardinality(atom_ids) = 0
-                OR cardinality(atom_ids) <> cardinality(atom_weights) THEN
-                RAISE EXCEPTION
-                    'ii42 semantic encoder returned invalid atoms for %',
-                    record_info->>'doc_key';
-            END IF;
-
-            atom_sources := array_fill(
-                1::int2,
-                ARRAY[cardinality(atom_ids)]
-            );
-
-            INSERT INTO pg_temp.ii42_native_ingestion_payload_docs (
-                doc_key,
-                atom_ids,
-                atom_weights,
-                atom_sources
-            )
-            VALUES (
-                record_info->>'doc_key',
-                atom_ids,
-                atom_weights,
-                atom_sources
-            )
-            ON CONFLICT (doc_key) DO UPDATE SET
-                atom_ids = EXCLUDED.atom_ids,
-                atom_weights = EXCLUDED.atom_weights,
-                atom_sources = EXCLUDED.atom_sources;
-
-            encoded_rows := encoded_rows + 1;
-        EXCEPTION WHEN others THEN
-            row_error := SQLERRM;
-            encode_failed_rows := encode_failed_rows + 1;
-            failures := failures || jsonb_build_array(
-                jsonb_build_object(
-                    'doc_key', record_info->>'doc_key',
-                    'operation', record_info->>'operation',
-                    'row_ordinal', record_info->>'row_ordinal',
-                    'error', row_error
-                )
-            );
-        END;
-    END LOOP;
+    SELECT
+        payload.generation,
+        payload.generation_validation,
+        payload.encoded_rows,
+        payload.encode_failed_rows,
+        payload.delete_rows,
+        payload.replace_rows,
+        payload.payload_rows,
+        payload.native_doc_map,
+        payload.native_doc_map_records,
+        payload.failures
+    INTO
+        generation,
+        generation_validation,
+        encoded_rows,
+        encode_failed_rows,
+        delete_rows,
+        replace_rows,
+        payload_rows,
+        native_doc_map,
+        native_doc_map_records,
+        failures
+    FROM ii42_model_semantic_native_ingestion_build_payload(
+        index_name,
+        batch_plan,
+        effective_head_size,
+        false
+    ) AS payload;
 
     native_tombstone_layout_required := delete_rows > 0;
 
-    IF encode_failed_rows = 0 AND encoded_rows > 0 THEN
-        generation := ii42_evidence_atom_build_compact_generation_from_table(
-            'pg_temp.ii42_native_ingestion_payload_docs'::regclass,
-            'doc_key'::name,
-            'atom_ids'::name,
-            'atom_weights'::name,
-            effective_head_size,
-            'atom_sources'::name
-        );
+    IF encode_failed_rows = 0 AND encoded_rows > 0 AND generation IS NOT NULL
+    THEN
         generation_bytes := octet_length(generation);
         generation_sha256 := ii42_bytea_sha256(generation);
-        generation_validation := ii42_evidence_atom_validate(generation);
         payload_built := true;
-
-        SELECT
-            COALESCE(
-                jsonb_agg(
-                    jsonb_build_object(
-                        'doc_ord', doc_map.doc_ord,
-                        'doc_key', doc_map.doc_key,
-                        'heap_tid', doc_map.heap_tid,
-                        'base_doc_ord', doc_map.base_doc_ord,
-                        'source_row_ordinal', doc_map.source_row_ordinal,
-                        'source_operation', doc_map.source_operation
-                    )
-                    ORDER BY doc_map.doc_ord
-                ),
-                '[]'::jsonb
-            ),
-            count(*)::int4
-        INTO native_doc_map, native_doc_map_records
-        FROM (
-            SELECT
-                (
-                    row_number() OVER (ORDER BY payload_doc.doc_key) - 1
-                )::int4 AS doc_ord,
-                payload_doc.doc_key,
-                NULLIF(record_info.value->>'heap_tid', '') AS heap_tid,
-                NULLIF(record_info.value->>'base_doc_ord', '')::int4
-                    AS base_doc_ord,
-                (record_info.value->>'row_ordinal')::int4
-                    AS source_row_ordinal,
-                record_info.value->>'operation' AS source_operation
-            FROM pg_temp.ii42_native_ingestion_payload_docs AS payload_doc
-            LEFT JOIN LATERAL (
-                SELECT value
-                FROM jsonb_array_elements(
-                    COALESCE(batch_plan->'records', '[]'::jsonb)
-                ) AS records(value)
-                WHERE records.value->>'doc_key' = payload_doc.doc_key
-                    AND records.value->>'operation' <> 'delete'
-                ORDER BY (records.value->>'row_ordinal')::int4 DESC
-                LIMIT 1
-            ) AS record_info ON true
-        ) AS doc_map;
     END IF;
 
     native_doc_map_ready :=
@@ -10512,6 +10736,31 @@ BEGIN
         'encode_failures', failures,
         'native_tombstone_layout_required',
             native_tombstone_layout_required,
+        'native_execution_profile', jsonb_build_object(
+            'route', 'plpgsql_native_empty_tail_payload_plan',
+            'source', 'native_semantic_debt_log_records',
+            'target', 'native_semantic_pages',
+            'encoded_rows', encoded_rows,
+            'delete_rows', delete_rows,
+            'replace_rows', replace_rows,
+            'payload_rows', payload_rows,
+            'payload_bytes', generation_bytes,
+            'native_doc_map_records', native_doc_map_records,
+            'uses_sql_temp_tables', false,
+            'empty_tail_payload_builder',
+                'sql_cte_c_compact_generation_builder',
+            'heap_scan_required', false,
+            'c_index_am_posting_ingestion_attached',
+                COALESCE(
+                    (
+                        batch_plan
+                        ->>'native_semantic_c_index_am_posting_ingestion_attached'
+                    )::boolean,
+                    false
+                ),
+            'next_c_migration_step',
+                'direct_native_semantic_posting_ingestion'
+        ),
         'batch_plan', batch_plan
     );
 END;
@@ -10525,10 +10774,10 @@ COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_payload_plan(
 $ii42_comment$
 Encode a bounded native semantic ingestion batch into an EATMH002 compact
 payload without mutating persistent index pages. This proves the native
-debt-log stream can drive the encoder and payload builder directly, while
-separately reporting whether the payload is safe for the current empty-tail
-direct native page apply helper and why general cases still require append,
-merge-fold, or tombstone storage.
+debt-log stream can drive the encoder and compact C generation builder directly
+without backend temp tables, while separately reporting whether the payload is
+safe for the current empty-tail direct native page apply helper and why general
+cases still require append, merge-fold, or tombstone storage.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_merge_build_payload(
@@ -12887,16 +13136,17 @@ DECLARE
     semantic_delta_status jsonb := '{}'::jsonb;
     native_counter_sync jsonb := '{}'::jsonb;
     record_info jsonb;
-    encoded jsonb;
-    atom_ids int4[];
-    atom_weights real[];
-    atom_sources int2[];
     effective_head_size int4 := COALESCE(impact_head_size, 128);
     pending_total int4 := 0;
     batch_rows int4 := 0;
     encoded_rows int4 := 0;
+    encode_failed_rows int4 := 0;
+    delete_rows int4 := 0;
+    replace_rows int4 := 0;
     resolved_rows int4 := 0;
     generation bytea;
+    generation_validation text;
+    payload_rows int4 := 0;
     native_doc_map jsonb := '[]'::jsonb;
     native_doc_map_records int4 := 0;
     publish_metadata jsonb;
@@ -12983,63 +13233,32 @@ BEGIN
         );
     END IF;
 
-    DROP TABLE IF EXISTS pg_temp.ii42_native_ingestion_apply_docs;
-    CREATE TEMP TABLE ii42_native_ingestion_apply_docs (
-        doc_key text PRIMARY KEY,
-        atom_ids int4[] NOT NULL,
-        atom_weights real[] NOT NULL,
-        atom_sources int2[] NOT NULL
-    ) ON COMMIT DROP;
-
-    FOR record_info IN
-        SELECT value
-        FROM jsonb_array_elements(
-            COALESCE(batch_plan->'records', '[]'::jsonb)
-        ) AS records(value)
-        ORDER BY (value->>'row_ordinal')::int4
-    LOOP
-        encoded := ii42_model_encode_text(index_name, record_info->>'input_text');
-
-        SELECT array_agg(value::int4 ORDER BY ordinality)
-        INTO atom_ids
-        FROM jsonb_array_elements_text(encoded->'atoms')
-            WITH ORDINALITY AS atom(value, ordinality);
-
-        SELECT array_agg(value::real ORDER BY ordinality)
-        INTO atom_weights
-        FROM jsonb_array_elements_text(encoded->'weights')
-            WITH ORDINALITY AS weight(value, ordinality);
-
-        IF atom_ids IS NULL
-            OR atom_weights IS NULL
-            OR cardinality(atom_ids) = 0
-            OR cardinality(atom_ids) <> cardinality(atom_weights) THEN
-            RAISE EXCEPTION
-                'ii42 semantic encoder returned invalid atoms for %',
-                record_info->>'doc_key';
-        END IF;
-
-        atom_sources := array_fill(1::int2, ARRAY[cardinality(atom_ids)]);
-
-        INSERT INTO pg_temp.ii42_native_ingestion_apply_docs (
-            doc_key,
-            atom_ids,
-            atom_weights,
-            atom_sources
-        )
-        VALUES (
-            record_info->>'doc_key',
-            atom_ids,
-            atom_weights,
-            atom_sources
-        )
-        ON CONFLICT (doc_key) DO UPDATE SET
-            atom_ids = EXCLUDED.atom_ids,
-            atom_weights = EXCLUDED.atom_weights,
-            atom_sources = EXCLUDED.atom_sources;
-
-        encoded_rows := encoded_rows + 1;
-    END LOOP;
+    SELECT
+        payload.generation,
+        payload.generation_validation,
+        payload.encoded_rows,
+        payload.encode_failed_rows,
+        payload.delete_rows,
+        payload.replace_rows,
+        payload.payload_rows,
+        payload.native_doc_map,
+        payload.native_doc_map_records
+    INTO
+        generation,
+        generation_validation,
+        encoded_rows,
+        encode_failed_rows,
+        delete_rows,
+        replace_rows,
+        payload_rows,
+        native_doc_map,
+        native_doc_map_records
+    FROM ii42_model_semantic_native_ingestion_build_payload(
+        index_name,
+        batch_plan,
+        effective_head_size,
+        true
+    ) AS payload;
 
     IF encoded_rows <> batch_rows THEN
         RAISE EXCEPTION
@@ -13047,57 +13266,28 @@ BEGIN
             encoded_rows,
             batch_rows;
     END IF;
-
-    generation := ii42_evidence_atom_build_compact_generation_from_table(
-        'pg_temp.ii42_native_ingestion_apply_docs'::regclass,
-        'doc_key'::name,
-        'atom_ids'::name,
-        'atom_weights'::name,
-        effective_head_size,
-        'atom_sources'::name
-    );
-
-    SELECT
-        COALESCE(
-            jsonb_agg(
-                jsonb_build_object(
-                    'doc_ord', doc_map.doc_ord,
-                    'doc_key', doc_map.doc_key,
-                    'heap_tid', doc_map.heap_tid,
-                    'base_doc_ord', doc_map.base_doc_ord,
-                    'source_row_ordinal', doc_map.source_row_ordinal,
-                    'source_operation', doc_map.source_operation
-                )
-                ORDER BY doc_map.doc_ord
-            ),
-            '[]'::jsonb
-        ),
-        count(*)::int4
-    INTO native_doc_map, native_doc_map_records
-    FROM (
-        SELECT
-            (
-                row_number() OVER (ORDER BY payload_doc.doc_key) - 1
-            )::int4 AS doc_ord,
-            payload_doc.doc_key,
-            NULLIF(record_info.value->>'heap_tid', '') AS heap_tid,
-            NULLIF(record_info.value->>'base_doc_ord', '')::int4
-                AS base_doc_ord,
-            (record_info.value->>'row_ordinal')::int4
-                AS source_row_ordinal,
-            record_info.value->>'operation' AS source_operation
-        FROM pg_temp.ii42_native_ingestion_apply_docs AS payload_doc
-        LEFT JOIN LATERAL (
-            SELECT value
-            FROM jsonb_array_elements(
-                COALESCE(batch_plan->'records', '[]'::jsonb)
-            ) AS records(value)
-            WHERE records.value->>'doc_key' = payload_doc.doc_key
-                AND records.value->>'operation' = 'encode'
-            ORDER BY (records.value->>'row_ordinal')::int4 DESC
-            LIMIT 1
-        ) AS record_info ON true
-    ) AS doc_map;
+    IF encode_failed_rows > 0 THEN
+        RAISE EXCEPTION
+            'ii42 native apply had % encode failures',
+            encode_failed_rows;
+    END IF;
+    IF delete_rows > 0 OR replace_rows > 0 THEN
+        RAISE EXCEPTION
+            'ii42 empty-tail apply received delete/replace rows: %/%',
+            delete_rows,
+            replace_rows;
+    END IF;
+    IF generation IS NULL OR generation_validation NOT LIKE '%valid=true%' THEN
+        RAISE EXCEPTION
+            'ii42 native apply built invalid payload: %',
+            generation_validation;
+    END IF;
+    IF payload_rows <> encoded_rows THEN
+        RAISE EXCEPTION
+            'ii42 native apply payload has % rows but encoded % rows',
+            payload_rows,
+            encoded_rows;
+    END IF;
 
     IF native_doc_map_records <> encoded_rows THEN
         RAISE EXCEPTION
@@ -13178,13 +13368,31 @@ BEGIN
         'resolved_rows', resolved_rows,
         'payload_bytes', octet_length(generation),
         'payload_sha256', ii42_bytea_sha256(generation),
-        'payload_validation', ii42_evidence_atom_validate(generation),
+        'payload_validation', generation_validation,
         'native_doc_map_records', native_doc_map_records,
         'native_doc_map', native_doc_map,
         'native_status_before', native_status_before,
         'native_status_after', native_status_after,
         'native_counter_sync', native_counter_sync,
         'semantic_delta_status', semantic_delta_status,
+        'native_execution_profile', jsonb_build_object(
+            'route', 'plpgsql_native_empty_tail_apply',
+            'source', 'native_semantic_debt_log_records',
+            'target', 'native_semantic_pages',
+            'encoded_rows', encoded_rows,
+            'resolved_rows', resolved_rows,
+            'payload_rows', payload_rows,
+            'payload_bytes', octet_length(generation),
+            'native_doc_map_records', native_doc_map_records,
+            'tail_store_route', 'c_native_semantic_delta_store',
+            'uses_sql_temp_tables', false,
+            'empty_tail_payload_builder',
+                'sql_cte_c_compact_generation_builder',
+            'heap_scan_required', false,
+            'c_index_am_posting_ingestion_attached', false,
+            'next_c_migration_step',
+                'direct_native_semantic_posting_ingestion'
+        ),
         'metadata', publish_metadata
     );
 END;
@@ -13199,9 +13407,10 @@ $ii42_comment$
 Apply a bounded native semantic ingestion batch directly into native semantic
 pages only when the SQL overlay is empty, the native semantic tail is empty, and
 the whole pending batch contains encode records only. This is the first guarded
-direct native write path; it intentionally refuses partial batches, replace
-records, and delete/tombstone records until native append/merge-fold storage is
-available.
+direct native write path; it now shares the temp-table-free native ingestion
+payload builder with the non-mutating readiness plan. It intentionally refuses
+partial batches, replace records, and delete/tombstone records until native
+append/merge-fold storage is available.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_sync_native_counters(
