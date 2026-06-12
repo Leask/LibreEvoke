@@ -303,11 +303,16 @@ produces a clean lexical base without corrupting the native semantic payload.
 
 The current A210 slice also splits payload construction into
 `ii42_model_semantic_native_ingestion_build_payload_from_encoded(...)`. The
-existing SQL encoder loop now hands validated atom rows to that helper, and the
-same helper can be called directly by a future C/worker encoder path. This
-narrows the remaining direct-ingestion gap to record selection, encoder
-execution, row-level debt resolution, and index-AM posting storage; it does not
-claim that the SQL debt ledger has stopped being authoritative.
+existing SQL encoder loop now hands validated atom rows to that helper. The
+append/merge path has the same boundary through
+`ii42_model_semantic_native_ingestion_merge_build_payload_from_encoded(...)`,
+which validates a pre-encoded batch against the native debt-log manifest before
+rebuilding the merged native payload and tombstone map. A future C/worker
+encoder can therefore hand atom rows to both empty-tail and append/merge native
+storage without rebuilding posting payloads through row-by-row PL/pgSQL
+encoding. This narrows the remaining direct-ingestion gap to record selection,
+encoder execution, row-level debt resolution, and index-AM posting storage; it
+does not claim that the SQL debt ledger has stopped being authoritative.
 
 Semantic maintenance now also repairs a stale native semantic debt-log snapshot
 before consuming semantic debt. The SQL ledger remains authoritative, but a

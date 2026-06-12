@@ -11555,148 +11555,211 @@ safe for the current empty-tail direct native page apply helper and why general
 cases still require append, merge-fold, or tombstone storage.
 $ii42_comment$;
 
-CREATE FUNCTION ii42_model_semantic_native_ingestion_merge_build_payload(
+CREATE FUNCTION
+ii42_model_semantic_native_ingestion_merge_build_payload_from_encoded(
     index_name regclass,
     source_native_payload bytea,
     source_native_doc_map jsonb,
     source_native_tombstones jsonb,
     batch_plan jsonb,
+    encoded_records jsonb,
     impact_head_size int4 DEFAULT 128,
-    fail_fast boolean DEFAULT false
+    allow_partial boolean DEFAULT false
 )
 RETURNS TABLE(
     generation bytea,
     generation_validation text,
     existing_rows int4,
     encoded_rows int4,
-    encode_failed_rows int4,
     delete_rows int4,
     replace_rows int4,
     payload_rows int4,
     merged_doc_map jsonb,
     merged_doc_map_records int4,
     merged_tombstones jsonb,
-    merged_tombstone_records int4,
-    failures jsonb
+    merged_tombstone_records int4
 )
 LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
-    record_info jsonb;
-    encoded jsonb;
-    record_atom_ids int4[];
-    record_atom_weights real[];
-    mutation_records jsonb := '[]'::jsonb;
-    encoded_records jsonb := '[]'::jsonb;
-    row_error text;
+    expected_rows int4 := 0;
+    invalid_rows int4 := 0;
+    unmatched_rows int4 := 0;
+    duplicate_rows int4 := 0;
+    missing_rows int4 := 0;
 BEGIN
     IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
         RAISE EXCEPTION
             'ii42 native semantic merge impact_head_size must be positive';
     END IF;
 
+    WITH batch_records AS (
+        SELECT
+            row_ordinal,
+            doc_key,
+            operation,
+            heap_tid,
+            base_doc_ord
+        FROM jsonb_to_recordset(
+            COALESCE(batch_plan->'records', '[]'::jsonb)
+        ) AS record(
+            row_ordinal int4,
+            doc_key text,
+            operation text,
+            heap_tid text,
+            base_doc_ord int4
+        )
+    ),
+    encoded_raw AS (
+        SELECT
+            entry.ordinality::int4 AS encoded_ord,
+            NULLIF(entry.value->>'doc_key', '') AS doc_key,
+            NULLIF(entry.value->>'heap_tid', '') AS heap_tid,
+            NULLIF(entry.value->>'base_doc_ord', '')::int4 AS base_doc_ord,
+            NULLIF(entry.value->>'operation', '') AS operation,
+            NULLIF(entry.value->>'row_ordinal', '')::int4 AS row_ordinal,
+            (
+                SELECT array_agg(atom.value::int4 ORDER BY atom.ordinality)
+                FROM jsonb_array_elements_text(entry.value->'atoms')
+                    WITH ORDINALITY AS atom(value, ordinality)
+            ) AS atom_ids,
+            (
+                SELECT array_agg(weight.value::real ORDER BY weight.ordinality)
+                FROM jsonb_array_elements_text(entry.value->'weights')
+                    WITH ORDINALITY AS weight(value, ordinality)
+            ) AS atom_weights
+        FROM jsonb_array_elements(
+            COALESCE(encoded_records, '[]'::jsonb)
+        ) WITH ORDINALITY AS entry(value, ordinality)
+    ),
+    encoded_valid AS (
+        SELECT *
+        FROM encoded_raw
+        WHERE doc_key IS NOT NULL
+            AND operation IS NOT NULL
+            AND row_ordinal IS NOT NULL
+            AND atom_ids IS NOT NULL
+            AND atom_weights IS NOT NULL
+            AND cardinality(atom_ids) > 0
+            AND cardinality(atom_ids) = cardinality(atom_weights)
+    ),
+    matched AS (
+        SELECT encoded_valid.*
+        FROM encoded_valid
+        JOIN batch_records
+            ON batch_records.row_ordinal = encoded_valid.row_ordinal
+            AND batch_records.doc_key = encoded_valid.doc_key
+            AND batch_records.operation = encoded_valid.operation
+            AND batch_records.operation <> 'delete'
+    ),
+    duplicate_matches AS (
+        SELECT row_ordinal
+        FROM matched
+        GROUP BY row_ordinal
+        HAVING count(*) > 1
+    ),
+    missing_matches AS (
+        SELECT batch_records.*
+        FROM batch_records
+        WHERE batch_records.operation <> 'delete'
+            AND NOT EXISTS (
+                SELECT 1
+                FROM matched
+                WHERE matched.row_ordinal = batch_records.row_ordinal
+            )
+    ),
+    stats AS (
+        SELECT
+            (
+                SELECT count(*)::int4
+                FROM batch_records
+                WHERE operation <> 'delete'
+            ) AS expected_rows,
+            (
+                SELECT count(*)::int4
+                FROM encoded_raw
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM encoded_valid
+                    WHERE encoded_valid.encoded_ord =
+                        encoded_raw.encoded_ord
+                )
+            ) AS invalid_rows,
+            (
+                SELECT count(*)::int4
+                FROM encoded_valid
+                WHERE NOT EXISTS (
+                    SELECT 1
+                    FROM matched
+                    WHERE matched.encoded_ord =
+                        encoded_valid.encoded_ord
+                )
+            ) AS unmatched_rows,
+            (SELECT count(*)::int4 FROM duplicate_matches)
+                AS duplicate_rows,
+            (SELECT count(*)::int4 FROM missing_matches) AS missing_rows,
+            (
+                SELECT count(*)::int4
+                FROM batch_records
+                WHERE operation = 'delete'
+            ) AS delete_rows,
+            (
+                SELECT count(*)::int4
+                FROM batch_records
+                WHERE operation = 'replace'
+            ) AS replace_rows,
+            (SELECT count(*)::int4 FROM matched) AS encoded_rows
+    )
+    SELECT
+        stats.expected_rows,
+        stats.invalid_rows,
+        stats.unmatched_rows,
+        stats.duplicate_rows,
+        stats.missing_rows,
+        stats.delete_rows,
+        stats.replace_rows,
+        stats.encoded_rows
+    INTO
+        expected_rows,
+        invalid_rows,
+        unmatched_rows,
+        duplicate_rows,
+        missing_rows,
+        delete_rows,
+        replace_rows,
+        encoded_rows
+    FROM stats;
+
+    IF invalid_rows > 0 THEN
+        RAISE EXCEPTION
+            'ii42 encoded native merge ingestion rows are invalid: %',
+            invalid_rows;
+    END IF;
+    IF unmatched_rows > 0 THEN
+        RAISE EXCEPTION
+            'ii42 encoded native merge ingestion rows do not match batch: %',
+            unmatched_rows;
+    END IF;
+    IF duplicate_rows > 0 THEN
+        RAISE EXCEPTION
+            'ii42 encoded native merge ingestion rows contain duplicates: %',
+            duplicate_rows;
+    END IF;
+    IF missing_rows > 0 AND allow_partial IS DISTINCT FROM true THEN
+        RAISE EXCEPTION
+            'ii42 encoded native merge ingestion rows are missing batch rows: %',
+            missing_rows;
+    END IF;
+
     generation := NULL;
     generation_validation := NULL;
     existing_rows := 0;
-    encoded_rows := 0;
-    encode_failed_rows := 0;
-    delete_rows := 0;
-    replace_rows := 0;
     payload_rows := 0;
     merged_doc_map := '[]'::jsonb;
     merged_doc_map_records := 0;
     merged_tombstones := '[]'::jsonb;
     merged_tombstone_records := 0;
-    failures := '[]'::jsonb;
-
-    FOR record_info IN
-        SELECT value
-        FROM jsonb_array_elements(
-            COALESCE(batch_plan->'records', '[]'::jsonb)
-        ) AS records(value)
-        ORDER BY (value->>'row_ordinal')::int4
-    LOOP
-        IF record_info->>'operation' = 'delete' THEN
-            delete_rows := delete_rows + 1;
-            mutation_records := mutation_records || jsonb_build_array(
-                jsonb_build_object(
-                    'doc_key', record_info->>'doc_key',
-                    'heap_tid', record_info->>'heap_tid',
-                    'base_doc_ord', record_info->>'base_doc_ord',
-                    'row_ordinal', record_info->>'row_ordinal',
-                    'operation', 'delete'
-                )
-            );
-            CONTINUE;
-        ELSIF record_info->>'operation' = 'replace' THEN
-            replace_rows := replace_rows + 1;
-            mutation_records := mutation_records || jsonb_build_array(
-                jsonb_build_object(
-                    'doc_key', record_info->>'doc_key',
-                    'heap_tid', record_info->>'heap_tid',
-                    'base_doc_ord', record_info->>'base_doc_ord',
-                    'row_ordinal', record_info->>'row_ordinal',
-                    'operation', 'replace'
-                )
-            );
-        END IF;
-
-        BEGIN
-            encoded := ii42_model_encode_text(
-                index_name,
-                record_info->>'input_text'
-            );
-
-            SELECT array_agg(value::int4 ORDER BY ordinality)
-            INTO record_atom_ids
-            FROM jsonb_array_elements_text(encoded->'atoms')
-                WITH ORDINALITY AS atom(value, ordinality);
-
-            SELECT array_agg(value::real ORDER BY ordinality)
-            INTO record_atom_weights
-            FROM jsonb_array_elements_text(encoded->'weights')
-                WITH ORDINALITY AS weight(value, ordinality);
-
-            IF record_atom_ids IS NULL
-                OR record_atom_weights IS NULL
-                OR cardinality(record_atom_ids) = 0
-                OR cardinality(record_atom_ids)
-                    <> cardinality(record_atom_weights) THEN
-                RAISE EXCEPTION
-                    'ii42 semantic encoder returned invalid atoms for %',
-                    record_info->>'doc_key';
-            END IF;
-
-            encoded_records := encoded_records || jsonb_build_array(
-                jsonb_build_object(
-                    'doc_key', record_info->>'doc_key',
-                    'heap_tid', record_info->>'heap_tid',
-                    'base_doc_ord', record_info->>'base_doc_ord',
-                    'row_ordinal', record_info->>'row_ordinal',
-                    'operation', record_info->>'operation',
-                    'atoms', to_jsonb(record_atom_ids),
-                    'weights', to_jsonb(record_atom_weights)
-                )
-            );
-            encoded_rows := encoded_rows + 1;
-        EXCEPTION WHEN others THEN
-            IF fail_fast THEN
-                RAISE;
-            END IF;
-
-            row_error := SQLERRM;
-            encode_failed_rows := encode_failed_rows + 1;
-            failures := failures || jsonb_build_array(
-                jsonb_build_object(
-                    'doc_key', record_info->>'doc_key',
-                    'operation', record_info->>'operation',
-                    'row_ordinal', record_info->>'row_ordinal',
-                    'error', row_error
-                )
-            );
-        END;
-    END LOOP;
 
     WITH source_docs AS (
         SELECT
@@ -11737,7 +11800,10 @@ BEGIN
     source_tombstones AS (
         SELECT
             COALESCE(
-                array_agg(entry.value->>'doc_key' ORDER BY entry.value->>'doc_key'),
+                array_agg(
+                    entry.value->>'doc_key'
+                    ORDER BY entry.value->>'doc_key'
+                ),
                 ARRAY[]::text[]
             ) AS doc_keys,
             COALESCE(
@@ -11786,62 +11852,56 @@ BEGIN
         ) AS entry(value)
         WHERE NULLIF(entry.value->>'doc_key', '') IS NOT NULL
     ),
+    batch_records AS (
+        SELECT
+            row_ordinal,
+            doc_key,
+            operation,
+            heap_tid,
+            base_doc_ord
+        FROM jsonb_to_recordset(
+            COALESCE(batch_plan->'records', '[]'::jsonb)
+        ) AS record(
+            row_ordinal int4,
+            doc_key text,
+            operation text,
+            heap_tid text,
+            base_doc_ord int4
+        )
+    ),
     mutation_input AS (
         SELECT
             COALESCE(
-                array_agg(
-                    entry.value->>'doc_key'
-                    ORDER BY NULLIF(entry.value->>'row_ordinal', '')::int4
-                ),
+                array_agg(doc_key ORDER BY row_ordinal),
                 ARRAY[]::text[]
             ) AS doc_keys,
             COALESCE(
-                array_agg(
-                    NULLIF(entry.value->>'heap_tid', '')
-                    ORDER BY NULLIF(entry.value->>'row_ordinal', '')::int4
-                ),
+                array_agg(heap_tid ORDER BY row_ordinal),
                 ARRAY[]::text[]
             ) AS heap_tids,
             COALESCE(
-                array_agg(
-                    NULLIF(entry.value->>'base_doc_ord', '')::int4
-                    ORDER BY NULLIF(entry.value->>'row_ordinal', '')::int4
-                ),
+                array_agg(base_doc_ord ORDER BY row_ordinal),
                 ARRAY[]::int4[]
             ) AS base_doc_ords,
             COALESCE(
-                array_agg(
-                    NULLIF(entry.value->>'row_ordinal', '')::int4
-                    ORDER BY NULLIF(entry.value->>'row_ordinal', '')::int4
-                ),
+                array_agg(row_ordinal ORDER BY row_ordinal),
                 ARRAY[]::int4[]
             ) AS row_ordinals,
             COALESCE(
-                array_agg(
-                    entry.value->>'operation'
-                    ORDER BY NULLIF(entry.value->>'row_ordinal', '')::int4
-                ),
+                array_agg(operation ORDER BY row_ordinal),
                 ARRAY[]::text[]
             ) AS operations
-        FROM jsonb_array_elements(mutation_records) AS entry(value)
-        WHERE NULLIF(entry.value->>'doc_key', '') IS NOT NULL
+        FROM batch_records
+        WHERE operation IN ('delete', 'replace')
+            AND doc_key IS NOT NULL
     ),
-    encoded_input AS (
-        SELECT entry.value AS value
-        FROM jsonb_array_elements(encoded_records) AS entry(value)
-    ),
-    encoded_docs_raw AS (
+    encoded_raw AS (
         SELECT
-            row_number() OVER (
-                ORDER BY
-                    NULLIF(value->>'row_ordinal', '')::int4 NULLS LAST,
-                    value->>'doc_key'
-            ) - 1 AS input_doc_ord,
-            value->>'doc_key' AS doc_key,
+            NULLIF(value->>'doc_key', '') AS doc_key,
             NULLIF(value->>'heap_tid', '') AS heap_tid,
             NULLIF(value->>'base_doc_ord', '')::int4 AS base_doc_ord,
+            NULLIF(value->>'operation', '') AS operation,
             NULLIF(value->>'row_ordinal', '')::int4 AS row_ordinal,
-            'new_encode_batch' AS source_kind,
             (
                 SELECT array_agg(atom.value::int4 ORDER BY atom.ordinality)
                 FROM jsonb_array_elements_text(value->'atoms')
@@ -11852,16 +11912,37 @@ BEGIN
                 FROM jsonb_array_elements_text(value->'weights')
                     WITH ORDINALITY AS weight(value, ordinality)
             ) AS atom_weights
-        FROM encoded_input
-        WHERE NULLIF(value->>'doc_key', '') IS NOT NULL
+        FROM jsonb_array_elements(
+            COALESCE(encoded_records, '[]'::jsonb)
+        ) AS entry(value)
     ),
     encoded_docs AS (
-        SELECT *
-        FROM encoded_docs_raw
-        WHERE atom_ids IS NOT NULL
-            AND atom_weights IS NOT NULL
-            AND cardinality(atom_ids) > 0
-            AND cardinality(atom_ids) = cardinality(atom_weights)
+        SELECT
+            row_number() OVER (
+                ORDER BY encoded_raw.row_ordinal, encoded_raw.doc_key
+            ) - 1 AS input_doc_ord,
+            encoded_raw.doc_key,
+            COALESCE(encoded_raw.heap_tid, batch_records.heap_tid)
+                AS heap_tid,
+            COALESCE(
+                encoded_raw.base_doc_ord,
+                batch_records.base_doc_ord
+            ) AS base_doc_ord,
+            encoded_raw.row_ordinal,
+            'new_encode_batch' AS source_kind,
+            encoded_raw.atom_ids,
+            encoded_raw.atom_weights
+        FROM encoded_raw
+        JOIN batch_records
+            ON batch_records.row_ordinal = encoded_raw.row_ordinal
+            AND batch_records.doc_key = encoded_raw.doc_key
+            AND batch_records.operation = encoded_raw.operation
+            AND batch_records.operation <> 'delete'
+        WHERE encoded_raw.atom_ids IS NOT NULL
+            AND encoded_raw.atom_weights IS NOT NULL
+            AND cardinality(encoded_raw.atom_ids) > 0
+            AND cardinality(encoded_raw.atom_ids) =
+                cardinality(encoded_raw.atom_weights)
     ),
     encoded_bounds AS (
         SELECT
@@ -11983,6 +12064,192 @@ BEGIN
         encoded_arrays.atom_ids,
         encoded_arrays.impacts
     ) AS builder;
+
+    IF payload_rows = 0 OR generation IS NULL THEN
+        RETURN NEXT;
+        RETURN;
+    END IF;
+
+    RETURN NEXT;
+END;
+$$;
+
+COMMENT ON FUNCTION
+ii42_model_semantic_native_ingestion_merge_build_payload_from_encoded(
+    regclass,
+    bytea,
+    jsonb,
+    jsonb,
+    jsonb,
+    jsonb,
+    int4,
+    boolean
+) IS
+$ii42_comment$
+Build the A210 native append/merge EATMH002 payload from an existing native
+semantic tail plus pre-encoded semantic atoms. This validates the encoded rows
+against the bounded native debt-log batch and gives a future C/worker encoder
+the same merge data-plane contract as the SQL row-by-row encoder path.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_native_ingestion_merge_build_payload(
+    index_name regclass,
+    source_native_payload bytea,
+    source_native_doc_map jsonb,
+    source_native_tombstones jsonb,
+    batch_plan jsonb,
+    impact_head_size int4 DEFAULT 128,
+    fail_fast boolean DEFAULT false
+)
+RETURNS TABLE(
+    generation bytea,
+    generation_validation text,
+    existing_rows int4,
+    encoded_rows int4,
+    encode_failed_rows int4,
+    delete_rows int4,
+    replace_rows int4,
+    payload_rows int4,
+    merged_doc_map jsonb,
+    merged_doc_map_records int4,
+    merged_tombstones jsonb,
+    merged_tombstone_records int4,
+    failures jsonb
+)
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    record_info jsonb;
+    encoded jsonb;
+    record_atom_ids int4[];
+    record_atom_weights real[];
+    encoded_records jsonb := '[]'::jsonb;
+    row_error text;
+BEGIN
+    IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic merge impact_head_size must be positive';
+    END IF;
+
+    generation := NULL;
+    generation_validation := NULL;
+    existing_rows := 0;
+    encoded_rows := 0;
+    encode_failed_rows := 0;
+    delete_rows := 0;
+    replace_rows := 0;
+    payload_rows := 0;
+    merged_doc_map := '[]'::jsonb;
+    merged_doc_map_records := 0;
+    merged_tombstones := '[]'::jsonb;
+    merged_tombstone_records := 0;
+    failures := '[]'::jsonb;
+
+    FOR record_info IN
+        SELECT value
+        FROM jsonb_array_elements(
+            COALESCE(batch_plan->'records', '[]'::jsonb)
+        ) AS records(value)
+        ORDER BY (value->>'row_ordinal')::int4
+    LOOP
+        IF record_info->>'operation' = 'delete' THEN
+            delete_rows := delete_rows + 1;
+            CONTINUE;
+        ELSIF record_info->>'operation' = 'replace' THEN
+            replace_rows := replace_rows + 1;
+        END IF;
+
+        BEGIN
+            encoded := ii42_model_encode_text(
+                index_name,
+                record_info->>'input_text'
+            );
+
+            SELECT array_agg(value::int4 ORDER BY ordinality)
+            INTO record_atom_ids
+            FROM jsonb_array_elements_text(encoded->'atoms')
+                WITH ORDINALITY AS atom(value, ordinality);
+
+            SELECT array_agg(value::real ORDER BY ordinality)
+            INTO record_atom_weights
+            FROM jsonb_array_elements_text(encoded->'weights')
+                WITH ORDINALITY AS weight(value, ordinality);
+
+            IF record_atom_ids IS NULL
+                OR record_atom_weights IS NULL
+                OR cardinality(record_atom_ids) = 0
+                OR cardinality(record_atom_ids)
+                    <> cardinality(record_atom_weights) THEN
+                RAISE EXCEPTION
+                    'ii42 semantic encoder returned invalid atoms for %',
+                    record_info->>'doc_key';
+            END IF;
+
+            encoded_records := encoded_records || jsonb_build_array(
+                jsonb_build_object(
+                    'doc_key', record_info->>'doc_key',
+                    'heap_tid', record_info->>'heap_tid',
+                    'base_doc_ord', record_info->>'base_doc_ord',
+                    'row_ordinal', record_info->>'row_ordinal',
+                    'operation', record_info->>'operation',
+                    'atoms', to_jsonb(record_atom_ids),
+                    'weights', to_jsonb(record_atom_weights)
+                )
+            );
+            encoded_rows := encoded_rows + 1;
+        EXCEPTION WHEN others THEN
+            IF fail_fast THEN
+                RAISE;
+            END IF;
+
+            row_error := SQLERRM;
+            encode_failed_rows := encode_failed_rows + 1;
+            failures := failures || jsonb_build_array(
+                jsonb_build_object(
+                    'doc_key', record_info->>'doc_key',
+                    'operation', record_info->>'operation',
+                    'row_ordinal', record_info->>'row_ordinal',
+                    'error', row_error
+                )
+            );
+        END;
+    END LOOP;
+
+    SELECT
+        payload.generation,
+        payload.generation_validation,
+        payload.existing_rows,
+        payload.encoded_rows,
+        payload.delete_rows,
+        payload.replace_rows,
+        payload.payload_rows,
+        payload.merged_doc_map,
+        payload.merged_doc_map_records,
+        payload.merged_tombstones,
+        payload.merged_tombstone_records
+    INTO
+        generation,
+        generation_validation,
+        existing_rows,
+        encoded_rows,
+        delete_rows,
+        replace_rows,
+        payload_rows,
+        merged_doc_map,
+        merged_doc_map_records,
+        merged_tombstones,
+        merged_tombstone_records
+    FROM ii42_model_semantic_native_ingestion_merge_build_payload_from_encoded(
+        index_name,
+        source_native_payload,
+        source_native_doc_map,
+        source_native_tombstones,
+        batch_plan,
+        encoded_records,
+        impact_head_size,
+        encode_failed_rows > 0
+    ) AS payload;
 
     IF payload_rows = 0 OR generation IS NULL THEN
         RETURN NEXT;

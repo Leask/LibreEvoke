@@ -888,6 +888,11 @@ def smoke_sql(model_path: Path) -> str:
                 || '(regclass,bytea,jsonb,jsonb,jsonb,int4,boolean)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_merge_build_payload'
+                || '_from_encoded'
+                || '(regclass,bytea,jsonb,jsonb,jsonb,jsonb,int4,boolean)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_model_semantic_native_ingestion_apply_empty_tail'
                 || '(regclass,int4,int4)'
             ) IS NULL
@@ -5495,8 +5500,16 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         maintain_status jsonb;
         apply_status jsonb;
         second_apply_status jsonb;
+        merge_batch jsonb;
         merge_plan jsonb;
         merge_apply_status jsonb;
+        encoded_merge_records jsonb;
+        encoded_merge_payload jsonb;
+        native_bytes bytea;
+        native_payload bytea;
+        native_metadata jsonb;
+        native_doc_map jsonb;
+        native_tombstones jsonb;
         tail_fold_plan jsonb;
         blocked_tail_fold_plan jsonb;
         tail_fold_result jsonb;
@@ -6581,6 +6594,76 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'A210 native merge payload plan mismatch: %',
                 merge_plan;
+        END IF;
+
+        SELECT ii42_model_semantic_native_ingestion_batch(
+            'docs_direct_a150_idx'::regclass,
+            10
+        )
+        INTO merge_batch;
+
+        SELECT ii42_index_native_semantic_delta_load(
+            'docs_direct_a150_idx'::regclass
+        )
+        INTO native_bytes;
+        native_metadata := ii42_native_semantic_delta_metadata(native_bytes);
+        native_payload := ii42_native_semantic_delta_payload(native_bytes);
+        native_doc_map := COALESCE(
+            native_metadata->'native_doc_map',
+            '[]'::jsonb
+        );
+        native_tombstones := COALESCE(
+            native_metadata->'native_tombstones',
+            '[]'::jsonb
+        );
+
+        SELECT jsonb_agg(
+            record.value || jsonb_build_object(
+                'atoms', '[701, 702]'::jsonb,
+                'weights', '[1.0, 0.4]'::jsonb
+            )
+            ORDER BY (record.value->>'row_ordinal')::int4
+        )
+        INTO encoded_merge_records
+        FROM jsonb_array_elements(merge_batch->'records') AS record(value)
+        WHERE record.value->>'operation' <> 'delete';
+
+        SELECT to_jsonb(payload)
+        INTO encoded_merge_payload
+        FROM
+            ii42_model_semantic_native_ingestion_merge_build_payload_from_encoded(
+                'docs_direct_a150_idx'::regclass,
+                native_payload,
+                native_doc_map,
+                native_tombstones,
+                merge_batch,
+                encoded_merge_records,
+                16,
+                false
+            ) AS payload;
+
+        IF encoded_merge_payload->>'generation_validation'
+                NOT LIKE '%valid=true%'
+            OR (encoded_merge_payload->>'existing_rows')::int <> 1
+            OR (encoded_merge_payload->>'encoded_rows')::int <> 1
+            OR (encoded_merge_payload->>'delete_rows')::int <> 0
+            OR (encoded_merge_payload->>'replace_rows')::int <> 0
+            OR (encoded_merge_payload->>'payload_rows')::int <> 2
+            OR (
+                encoded_merge_payload->>'merged_doc_map_records'
+            )::int <> 2
+            OR (
+                encoded_merge_payload->>'merged_tombstone_records'
+            )::int <> 0
+            OR (
+                encoded_merge_payload#>>'{{merged_doc_map,0,doc_key}}'
+            ) <> 'direct-doc'
+            OR (
+                encoded_merge_payload#>>'{{merged_doc_map,1,doc_key}}'
+            ) <> 'direct-doc-2' THEN
+            RAISE EXCEPTION
+                'A210 encoded native merge payload mismatch: %',
+                encoded_merge_payload;
         END IF;
 
         SELECT ii42_model_semantic_native_ingestion_apply_merge(
