@@ -1520,6 +1520,9 @@ The current shared delta implementation is intentionally narrow:
   active generation with preserved document ids, publish it through the normal
   model generation table, delete consumed overlay/debt rows, clear native
   semantic/tombstone/debt-log segments, and resynchronize native counters.
+  Shared-resident EATMH001 folded active bases can now serve by-id evidence
+  queries directly from resident bytes, so doc-id-preserving folds no longer
+  force backend-local cache parsing just to expose document ids.
 - the built-in C worker candidate comparator now carries the same shared-holder
   convergence signals as the SQL due helper: semantic shared-resident repair,
   lexical delta publish due, tombstone delta publish due, and covered-delta
@@ -1655,9 +1658,10 @@ semantic payload rows, combine them with a bounded debt batch deterministically,
 persist delete/replace tombstones in native tombstone pages, store the rebuilt
 compact payload in native semantic pages, resolve that batch, fold the converged
 tail into a doc-id-preserving active base generation, clear the retired native
-segments, and route worker/manual maintenance through that lifecycle. The next
-implementation slice is optimization and native C migration, not basic
-tombstone visibility or fold correctness.
+segments, route worker/manual maintenance through that lifecycle, and query the
+folded active generation from shared resident memory while preserving document
+ids. The next implementation slice is optimization and native C migration, not
+basic tombstone visibility, doc-id correctness, or fold lifecycle correctness.
 
 ## Non-Goals For A200
 

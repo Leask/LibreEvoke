@@ -240,11 +240,14 @@ typedef struct SaeEvidenceResidentPayload
 {
     const uint8 *data;
     Size len;
+    bool compact_generation;
     uint32 impact_head_size;
     uint32 doc_count;
     uint32 atom_count;
     uint32 doc_pair_count;
     uint32 head_pair_count;
+    Size *doc_id_offsets;
+    uint32 *doc_id_lengths;
     Size doc_starts_offset;
     Size doc_vectors_offset;
     Size head_starts_offset;
@@ -656,6 +659,40 @@ sae_resident_doc_impact(
         resident->doc_vectors_offset + (Size) pair_index * 8u + 4u);
 }
 
+static bool
+sae_resident_doc_id_datum(
+    const SaeEvidenceResidentPayload *resident,
+    uint32 doc_ord,
+    Datum *doc_id_datum)
+{
+    uint32 length;
+    Size offset;
+
+    if (doc_ord >= resident->doc_count)
+    {
+        sae_payload_error("evidence resident doc_ord out of range");
+    }
+    if (
+        resident->compact_generation ||
+        resident->doc_id_offsets == NULL ||
+        resident->doc_id_lengths == NULL)
+    {
+        return false;
+    }
+
+    length = resident->doc_id_lengths[doc_ord];
+    if (length == 0u)
+    {
+        return false;
+    }
+    offset = resident->doc_id_offsets[doc_ord];
+    (void) sae_resident_read_bytes(resident, offset, (Size) length);
+    *doc_id_datum = PointerGetDatum(cstring_to_text_with_len(
+        (const char *) resident->data + offset,
+        (int) length));
+    return true;
+}
+
 static uint32
 sae_resident_head_start(
     const SaeEvidenceResidentPayload *resident,
@@ -689,14 +726,24 @@ sae_evidence_resident_view_init(
     Size head_pair_bytes;
     Size expected_len;
     uint32 previous_start;
+    bool compact_generation;
 
     memset(resident, 0, sizeof(*resident));
-    if (!sae_is_compact_evidence_generation_data(data, len))
+    if (data == NULL || len < SBMX_MAGIC_LEN)
+    {
+        return false;
+    }
+    compact_generation =
+        memcmp(data, EATM_EVIDENCE_COMPACT_MAGIC, SBMX_MAGIC_LEN) == 0;
+    if (
+        !compact_generation &&
+        memcmp(data, EATM_EVIDENCE_MAGIC, SBMX_MAGIC_LEN) != 0)
     {
         return false;
     }
     resident->data = data;
     resident->len = len;
+    resident->compact_generation = compact_generation;
     if (len < SBMX_MAGIC_LEN + 6u * sizeof(uint32))
     {
         sae_payload_error("compact evidence resident header is truncated");
@@ -730,6 +777,46 @@ sae_evidence_resident_view_init(
     }
 
     offset = SBMX_MAGIC_LEN + 6u * sizeof(uint32);
+    if (!compact_generation)
+    {
+        resident->doc_id_offsets = palloc0(
+            (Size) resident->doc_count * sizeof(*resident->doc_id_offsets));
+        resident->doc_id_lengths = palloc0(
+            (Size) resident->doc_count * sizeof(*resident->doc_id_lengths));
+        for (uint32 i = 0; i < resident->doc_count; i++)
+        {
+            uint32 length = sae_resident_read_u32(resident, offset);
+
+            offset = sae_resident_add_size(offset, sizeof(uint32));
+            if (length > (uint32) PG_INT32_MAX)
+            {
+                sae_payload_error("evidence resident doc id is too large");
+            }
+            if ((Size) length > resident->len ||
+                offset > resident->len - (Size) length)
+            {
+                sae_payload_error("evidence resident doc id out of range");
+            }
+            resident->doc_id_offsets[i] = offset;
+            resident->doc_id_lengths[i] = length;
+            offset = sae_resident_add_size(offset, (Size) length);
+        }
+        for (uint32 i = 0; i < resident->atom_count; i++)
+        {
+            uint32 length;
+
+            (void) sae_resident_read_bytes(resident, offset, sizeof(uint8));
+            offset = sae_resident_add_size(offset, sizeof(uint8));
+            length = sae_resident_read_u32(resident, offset);
+            offset = sae_resident_add_size(offset, sizeof(uint32));
+            if ((Size) length > resident->len ||
+                offset > resident->len - (Size) length)
+            {
+                sae_payload_error("evidence resident atom name out of range");
+            }
+            offset = sae_resident_add_size(offset, (Size) length);
+        }
+    }
     resident->doc_starts_offset = offset;
     doc_start_bytes = sae_resident_mul_size(
         (Size) resident->doc_count + 1u,
@@ -2019,6 +2106,16 @@ sae_is_compact_evidence_generation_data(const uint8 *data, Size len)
     return data != NULL &&
         len >= SBMX_MAGIC_LEN &&
         memcmp(data, EATM_EVIDENCE_COMPACT_MAGIC, SBMX_MAGIC_LEN) == 0;
+}
+
+static bool
+sae_is_evidence_generation_data(const uint8 *data, Size len)
+{
+    return data != NULL &&
+        len >= SBMX_MAGIC_LEN &&
+        (
+            memcmp(data, EATM_EVIDENCE_MAGIC, SBMX_MAGIC_LEN) == 0 ||
+            memcmp(data, EATM_EVIDENCE_COMPACT_MAGIC, SBMX_MAGIC_LEN) == 0);
 }
 
 static bool
@@ -6182,7 +6279,9 @@ ii42_sae_generation_publish_shared(PG_FUNCTION_ARGS)
         &revision);
     if (
         payload_kind == SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM &&
-        !sae_is_compact_evidence_generation(raw_generation))
+        !sae_is_evidence_generation_data(
+            (const uint8 *) VARDATA_ANY(raw_generation),
+            VARSIZE_ANY_EXHDR(raw_generation)))
     {
         pfree(raw_generation);
         pfree(revision);
@@ -8839,6 +8938,7 @@ sae_emit_candidate_row(
     Tuplestorestate *tupstore,
     TupleDesc tupdesc,
     const SaePayload *payload,
+    const SaeEvidenceResidentPayload *resident,
     const SaeCandidateResult *result,
     const SaeTidMap *tid_map,
     uint32 rank,
@@ -8865,19 +8965,29 @@ sae_emit_candidate_row(
     if (include_doc_id)
     {
         const char *document_id = NULL;
+        Datum document_id_datum;
 
         if (payload != NULL && row->doc_ord < payload->doc_count)
         {
             document_id = payload->docs[row->doc_ord].document_id;
         }
-        if (document_id == NULL || document_id[0] == '\0')
+        if (document_id != NULL && document_id[0] != '\0')
         {
-            nulls[3] = true;
-            values[3] = (Datum) 0;
+            values[3] = CStringGetTextDatum(document_id);
+        }
+        else if (
+            resident != NULL &&
+            sae_resident_doc_id_datum(
+                resident,
+                row->doc_ord,
+                &document_id_datum))
+        {
+            values[3] = document_id_datum;
         }
         else
         {
-            values[3] = CStringGetTextDatum(document_id);
+            nulls[3] = true;
+            values[3] = (Datum) 0;
         }
     }
     values[score_col] = Float8GetDatum(row->score);
@@ -10106,6 +10216,7 @@ ii42_sae_candidate_rerank_generation(PG_FUNCTION_ARGS)
             tupstore,
             tupdesc,
             NULL,
+            NULL,
             &result,
             &tid_map,
             rank,
@@ -10411,6 +10522,7 @@ ii42_evidence_atom_query(PG_FUNCTION_ARGS)
             tupstore,
             tupdesc,
             NULL,
+            NULL,
             &result,
             &tid_map,
             rank,
@@ -10619,6 +10731,7 @@ ii42_sae_candidate_rerank_generation_by_id(PG_FUNCTION_ARGS)
             tupstore,
             tupdesc,
             NULL,
+            NULL,
             &result,
             &tid_map,
             rank,
@@ -10739,6 +10852,7 @@ ii42_evidence_atom_query_by_id(PG_FUNCTION_ARGS)
                         tupstore,
                         tupdesc,
                         NULL,
+                        NULL,
                         &result,
                         &tid_map,
                         rank,
@@ -10758,9 +10872,13 @@ ii42_evidence_atom_query_by_id(PG_FUNCTION_ARGS)
     }
     if (used_shared_resident)
     {
+        pfree(generation_id_cstr);
+        pfree(revision);
         MemoryContextSwitchTo(oldcontext);
         return (Datum) 0;
     }
+    pfree(generation_id_cstr);
+    pfree(revision);
 
     payload = sae_generation_cache_get_payload(
         generation_relation,
@@ -10774,6 +10892,7 @@ ii42_evidence_atom_query_by_id(PG_FUNCTION_ARGS)
         sae_emit_candidate_row(
             tupstore,
             tupdesc,
+            NULL,
             NULL,
             &result,
             &tid_map,
@@ -10806,6 +10925,11 @@ ii42_evidence_atom_query_by_id_with_ids(PG_FUNCTION_ARGS)
     Tuplestorestate *tupstore;
     MemoryContext oldcontext;
     uint64 memory_bytes;
+    char *generation_id_cstr;
+    char *revision;
+    Ii42SharedResidentView shared_view;
+    SaeEvidenceResidentPayload resident_payload;
+    bool used_shared_resident = false;
 
     if (
         PG_ARGISNULL(0)
@@ -10850,12 +10974,6 @@ ii42_evidence_atom_query_by_id_with_ids(PG_FUNCTION_ARGS)
         tid_array = PG_GETARG_ARRAYTYPE_P(5);
     }
 
-    payload = sae_generation_cache_get_payload(
-        generation_relation,
-        generation_id,
-        SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM,
-        &memory_bytes);
-    payload->top_k = (uint32) top_k;
     query = sae_query_from_arrays(dims_array, weights_array);
     sae_deconstruct_tid_map(tid_array, &tid_map);
 
@@ -10865,6 +10983,67 @@ ii42_evidence_atom_query_by_id_with_ids(PG_FUNCTION_ARGS)
     rsinfo->setResult = tupstore;
     rsinfo->setDesc = tupdesc;
 
+    memset(&shared_view, 0, sizeof(shared_view));
+    shared_view.slot = -1;
+    generation_id_cstr = text_to_cstring(generation_id);
+    revision = sae_fetch_generation_revision(generation_relation, generation_id);
+    if (ii42_shared_resident_attach_generation(
+            generation_relation,
+            generation_id_cstr,
+            revision,
+            (uint8) SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM,
+            &shared_view))
+    {
+        PG_TRY();
+        {
+            if (sae_evidence_resident_view_init(
+                    (const uint8 *) shared_view.data,
+                    shared_view.len,
+                    &resident_payload))
+            {
+                used_shared_resident = true;
+                memory_bytes = (uint64) shared_view.len;
+                result = sae_run_evidence_atom_query_resident(
+                    &resident_payload,
+                    &query,
+                    &tid_map,
+                    (uint32) top_k);
+                for (uint32 rank = 0; rank < result.row_count; rank++)
+                {
+                    sae_emit_candidate_row(
+                        tupstore,
+                        tupdesc,
+                        NULL,
+                        &resident_payload,
+                        &result,
+                        &tid_map,
+                        rank,
+                        memory_bytes,
+                        true);
+                }
+                pfree(result.rows);
+            }
+            ii42_shared_resident_release(&shared_view);
+        }
+        PG_CATCH();
+        {
+            ii42_shared_resident_release(&shared_view);
+            PG_RE_THROW();
+        }
+        PG_END_TRY();
+    }
+    if (used_shared_resident)
+    {
+        MemoryContextSwitchTo(oldcontext);
+        return (Datum) 0;
+    }
+
+    payload = sae_generation_cache_get_payload(
+        generation_relation,
+        generation_id,
+        SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM,
+        &memory_bytes);
+    payload->top_k = (uint32) top_k;
     result = sae_run_evidence_atom_query(payload, &query, &tid_map);
     for (uint32 rank = 0; rank < result.row_count; rank++)
     {
@@ -10872,6 +11051,7 @@ ii42_evidence_atom_query_by_id_with_ids(PG_FUNCTION_ARGS)
             tupstore,
             tupdesc,
             payload,
+            NULL,
             &result,
             &tid_map,
             rank,

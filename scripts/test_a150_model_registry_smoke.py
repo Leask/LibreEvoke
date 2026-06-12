@@ -4798,6 +4798,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         semantic_delta_status jsonb;
         result_keys text[];
         folded_doc_ids text[];
+        folded_query_doc_ids text[];
         direct_source text;
         delta_generation_id text;
         native_generation_rows int;
@@ -4809,6 +4810,9 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         dumped_lengths_match boolean;
         tombstone_snapshot jsonb;
         cache_state jsonb;
+        shared_holder_available boolean;
+        shared_resident_published boolean;
+        folded_cache_rows int;
     BEGIN
         PERFORM ii42_model_semantic_debt_record(
             'a150.semantic_debt'::regclass,
@@ -5555,6 +5559,65 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'A210 native semantic tail fold doc ids mismatch: %',
                 folded_doc_ids;
+        END IF;
+
+        SELECT ii42_sae_shared_resident_available()
+        INTO shared_holder_available;
+
+        PERFORM ii42_sae_generation_cache_clear();
+
+        SELECT ii42_sae_generation_publish_shared(
+            'a150.generations'::regclass,
+            'direct_generation',
+            'evidence_atom'
+        )
+        INTO shared_resident_published;
+
+        IF shared_holder_available
+            AND shared_resident_published IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 folded EATMH001 shared-resident publish failed';
+        END IF;
+
+        SELECT array_agg(doc_id ORDER BY rank)
+        INTO folded_query_doc_ids
+        FROM ii42_evidence_atom_query_by_id_with_ids(
+            'a150.generations'::regclass,
+            'direct_generation',
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            8
+        );
+
+        IF array_position(folded_query_doc_ids, 'direct-doc') IS NULL
+            OR array_position(folded_query_doc_ids, 'direct-doc-2') IS NULL
+            OR array_position(folded_query_doc_ids, 'direct-doc-3') IS NULL
+            OR array_position(
+                folded_query_doc_ids,
+                'direct-replace-base-1'
+            ) IS NULL
+        THEN
+            RAISE EXCEPTION
+                'A210 folded EATMH001 with-id query mismatch: %',
+                folded_query_doc_ids;
+        END IF;
+
+        SELECT count(*)
+        INTO folded_cache_rows
+        FROM ii42_sae_generation_cache_state()
+        WHERE relation_oid = 'a150.generations'::regclass::oid
+          AND generation_id = 'direct_generation'
+          AND payload_kind = 'evidence_atom';
+
+        IF shared_resident_published
+            AND folded_cache_rows IS DISTINCT FROM 0 THEN
+            RAISE EXCEPTION
+                'A210 folded EATMH001 shared query rebuilt cache rows=%',
+                folded_cache_rows;
+        ELSIF NOT shared_resident_published
+            AND folded_cache_rows < 1 THEN
+            RAISE EXCEPTION
+                'A210 folded EATMH001 fallback query did not build cache';
         END IF;
 
         SELECT array_agg(doc_key ORDER BY rank)

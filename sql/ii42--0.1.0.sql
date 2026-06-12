@@ -3333,7 +3333,7 @@ COMMENT ON FUNCTION ii42_sae_generation_publish_shared(
     text,
     text
 ) IS
-'Publish a compact SAE/evidence generation table row into the shared resident holder when shared memory is available.';
+'Publish a SAE/evidence generation table row into the shared resident holder when shared memory is available. EATMH001 keeps document ids available for folded active bases; EATMH002 remains the compact hot-delta shape.';
 
 CREATE FUNCTION ii42_sae_shared_resident_available()
 RETURNS boolean
@@ -3810,7 +3810,9 @@ COMMENT ON FUNCTION ii42_evidence_atom_query_by_id_with_ids(
 $ii42_comment$
 Query an EATMH evidence-atom generation by id and return document ids when the
 payload carries them. This path is used by mutable native-tail folds where
-doc_ord can change after active-generation compaction.
+doc_ord can change after active-generation compaction. Shared-resident EATMH001
+payloads return ids directly from the resident byte view; compact EATMH002
+payloads return NULL ids because their native doc map lives outside the payload.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_evidence_atom_build_generation(
