@@ -256,7 +256,10 @@ convergence actively preserves the semantic tail instead of merely avoiding
 metadata damage. The A150 model-backed smoke now also proves the stricter
 native-only case: after semantic delta materialization deletes the generation-table
 row, a lexical lightweight fold keeps `native_semantic_delta_pages` as the
-foreground mutable query source and returns the same semantic top-k.
+foreground mutable query source and returns the same semantic top-k. Fold
+readiness now also treats native semantic repair/clear debt as a first-class
+blocker: status and worker-visible planning do not advertise a lightweight fold
+while the semantic mirror needs repair or deletion.
 
 ## Consistency Semantics
 
@@ -1316,6 +1319,9 @@ The current shared delta implementation is intentionally narrow:
   preservation to the actual native-only semantic query path: when the
   generation-table semantic-delta row has been removed, the fold still preserves
   `native_semantic_delta_pages` as the current foreground semantic source.
+  Native semantic repair/clear debt now blocks lightweight-fold readiness in the
+  aggregate maintenance status, so repair of the semantic mirror stays ahead of
+  lexical fold convergence.
 - A200g native semantic payload pages are durable index-AM storage primitives
   and a fallback/non-hot mutable semantic query source. They currently prove
   page layout, metapage lifecycle, normal restart persistence, immediate-stop

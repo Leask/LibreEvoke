@@ -835,6 +835,11 @@ static uint32 ii42_am_prewarm_native_semantic_delta_pages(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 );
+static void ii42_am_validate_native_semantic_delta(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    ii42_am_native_semantic_delta_validation_state *state
+);
 Datum ii42_generation_cache_clear(PG_FUNCTION_ARGS);
 Datum ii42_generation_cache_state(PG_FUNCTION_ARGS);
 Datum ii42_index_shared_preload_resident(PG_FUNCTION_ARGS);
@@ -14241,6 +14246,7 @@ ii42_am_lightweight_multi_delta_fold_eligible(
 )
 {
     uint64 pending_total;
+    ii42_am_native_semantic_delta_validation_state native_semantic_validation;
 
     if (indexRelation == NULL || meta == NULL || health == NULL)
     {
@@ -14256,6 +14262,24 @@ ii42_am_lightweight_multi_delta_fold_eligible(
         (meta->flags & II42_AM_FLAG_STALE) != 0)
     {
         return false;
+    }
+    if (meta->semantic_delta_bytes_len > 0 ||
+        meta->semantic_delta_data_pages > 0)
+    {
+        ii42_am_validate_native_semantic_delta(
+            indexRelation,
+            meta,
+            &native_semantic_validation
+        );
+        if (!native_semantic_validation.valid)
+        {
+            /*
+             * Lightweight fold is only allowed to carry a structurally valid
+             * native semantic tail. Invalid native mirrors must first converge
+             * through semantic repair/clear or the existing heap-backed path.
+             */
+            return false;
+        }
     }
 
     pending_total = (uint64) meta->pending_write_tuples +

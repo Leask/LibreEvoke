@@ -1258,7 +1258,9 @@ Current completed slice:
    model-backed A150 smoke also covers the native-only case where the
    generation-table semantic-delta row has been deleted: after a lexical
    lightweight fold, foreground mutable queries still use
-   `native_semantic_delta_pages` and return the same semantic top-k.
+   `native_semantic_delta_pages` and return the same semantic top-k. Maintenance
+   status now also marks native semantic repair/clear debt as a lightweight-fold
+   blocker, keeping semantic mirror repair ahead of lexical fold convergence.
 61. A210 now executes the first lightweight multi-delta fold slice.
    `ii42_model_mutable_maintenance_status(...)` reports
    `current_fold_strategy = lightweight_multi_delta_fold`,
@@ -1277,7 +1279,9 @@ Current completed slice:
    truncating, or invalidating the existing native semantic segment, then
    validates/prewarms that segment as part of the fold result. The same
    invariant is now regression-checked through the model-backed native-only
-   semantic query path, not only through raw payload load/validate tests.
+   semantic query path, not only through raw payload load/validate tests. If the
+   native semantic segment is structurally invalid, the C lightweight-fold helper
+   refuses the fold and leaves the existing rebuild/repair path to handle it.
 
 Next engineering work:
 

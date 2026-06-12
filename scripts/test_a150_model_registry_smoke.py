@@ -2745,6 +2745,22 @@ def a200b_mutable_overlay_sql() -> str:
                 'A210 maintenance checksum lifecycle mismatch: %',
                 maintenance_status;
         END IF;
+        IF (
+            maintenance_status
+            #>>'{{maintenance,native_semantic_repair_or_clear_due}}'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{{maintenance,lightweight_multi_delta_fold_execution_ready}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_status
+                #>>'{{maintenance,lightweight_multi_delta_fold_blocker}}'
+            ) <> 'native_semantic_repair_or_clear_due' THEN
+            RAISE EXCEPTION
+                'A210 native repair did not block lightweight fold: %',
+                maintenance_status;
+        END IF;
 
         PERFORM ii42_model_mutable_semantic_delta_publish(
             'docs_a150_idx'::regclass

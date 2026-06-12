@@ -10271,6 +10271,7 @@ DECLARE
     pending_lexical_total int8 := 0;
     lexical_delta_records int8 := 0;
     covered_delta_fold_due boolean := false;
+    native_semantic_repair_or_clear_due boolean := false;
     lightweight_fold_execution_ready boolean := false;
     lightweight_fold_blocker text := 'not_fold_due';
     rebuild_required boolean := false;
@@ -10423,13 +10424,30 @@ BEGIN
         (details_json->>'rebuild_required')::boolean,
         false
     );
+    native_semantic_repair_or_clear_due := COALESCE(
+        (
+            semantic_delta_status
+            ->>'native_semantic_delta_repair_due'
+        )::boolean,
+        false
+    )
+    OR COALESCE(
+        (
+            semantic_delta_status
+            ->>'native_semantic_delta_clear_due'
+        )::boolean,
+        false
+    );
     lightweight_fold_execution_ready :=
         covered_delta_fold_due
         AND NOT rebuild_required
+        AND NOT native_semantic_repair_or_clear_due
         AND lexical_delta_records > 0
         AND lexical_delta_records = pending_lexical_total;
     lightweight_fold_blocker := CASE
         WHEN lightweight_fold_execution_ready THEN 'none'
+        WHEN native_semantic_repair_or_clear_due
+            THEN 'native_semantic_repair_or_clear_due'
         WHEN rebuild_required THEN 'rebuild_required'
         WHEN pending_lexical_total > 0 AND lexical_delta_records = 0 THEN
             'counter_only_or_unrecorded_payload'
@@ -10624,11 +10642,15 @@ BEGIN
                     false
                 ),
             'lightweight_multi_delta_fold_candidate',
-                covered_delta_fold_due AND NOT rebuild_required,
+                covered_delta_fold_due
+                AND NOT rebuild_required
+                AND NOT native_semantic_repair_or_clear_due,
             'lightweight_multi_delta_fold_execution_ready',
                 lightweight_fold_execution_ready,
             'lightweight_multi_delta_fold_blocker',
                 lightweight_fold_blocker,
+            'native_semantic_repair_or_clear_due',
+                native_semantic_repair_or_clear_due,
             'lightweight_multi_delta_fold_requires_payload_complete',
                 true,
             'current_fold_strategy',
@@ -10702,11 +10724,15 @@ BEGIN
             'covered_delta_fold_due',
                 covered_delta_fold_due,
             'lightweight_multi_delta_fold_candidate',
-                covered_delta_fold_due AND NOT rebuild_required,
+                covered_delta_fold_due
+                AND NOT rebuild_required
+                AND NOT native_semantic_repair_or_clear_due,
             'lightweight_multi_delta_fold_execution_ready',
                 lightweight_fold_execution_ready,
             'lightweight_multi_delta_fold_blocker',
                 lightweight_fold_blocker,
+            'native_semantic_repair_or_clear_due',
+                native_semantic_repair_or_clear_due,
             'lexical_tombstone_delta_query_complete',
                 COALESCE(
                     (
