@@ -1408,7 +1408,8 @@ Current completed slice:
    to match the build-start snapshot before publishing. This keeps lexical base
    rebuild/fold lifecycle from racing across semantic side-page drift; changed
    semantic lifecycle state must converge through its own repair/publish path or
-   a later maintenance pass.
+   a later maintenance pass. The observable online-maintenance result is
+   `reason=native_semantic_meta_changed`.
 
 Next engineering work:
 

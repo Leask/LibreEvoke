@@ -12402,6 +12402,7 @@ ii42_am_online_maintain_relation(
     bool maintenance_locked = false;
     bool swap_replacement = true;
     bool meta_unchanged = false;
+    bool native_semantic_unchanged = true;
     bool tail_carried = false;
     bool publish_tail_as_stale = false;
     bool shared_preload_published = false;
@@ -12411,7 +12412,7 @@ ii42_am_online_maintain_relation(
     ii42_am_rebuild_builder builder =
         II42_AM_REBUILD_BUILDER_STANDARD;
     uint16 cache_epoch;
-    text *result;
+    text *result = NULL;
 
     memset(&replacement, 0, sizeof(replacement));
     memset(&tail, 0, sizeof(tail));
@@ -12585,17 +12586,39 @@ ii42_am_online_maintain_relation(
         maintenance_locked = true;
 
         ii42_am_read_meta(indexRelation, &current_meta);
-        meta_unchanged = ii42_am_meta_equal_for_online_swap(
+        native_semantic_unchanged = ii42_am_meta_native_semantic_equal(
             &start_meta,
             &current_meta
         );
-        if (meta_unchanged)
+        if (!native_semantic_unchanged)
+        {
+            /*
+             * A lexical rebuild can carry lexical tail debt, but it must not
+             * publish a new base across concurrent semantic side-page lifecycle
+             * changes. Let semantic maintenance/repair converge first, then
+             * retry from a fresh build snapshot.
+             */
+            swap_replacement = false;
+            result = cstring_to_text(
+                "ii42_maintenance_result(maintained=false, "
+                "reason=native_semantic_meta_changed, mode=online)"
+            );
+        }
+        else
+        {
+            meta_unchanged = ii42_am_meta_equal_for_online_swap(
+                &start_meta,
+                &current_meta
+            );
+        }
+        if (swap_replacement && meta_unchanged)
         {
             /* No tail to preserve. */
             current_meta.pending_write_tuples = 0;
             current_meta.pending_delete_tuples = 0;
         }
-        else if (!start_health.corrupt &&
+        else if (swap_replacement &&
+                 !start_health.corrupt &&
                  ii42_am_meta_has_compatible_delta_tail(
                      &start_meta,
                      &current_meta))
@@ -12622,7 +12645,7 @@ ii42_am_online_maintain_relation(
                 tail.pending_writes > 0 ||
                 tail.pending_deletes > 0;
         }
-        else
+        else if (swap_replacement)
         {
             /*
              * Concurrent writes observed after the build snapshot may not be
