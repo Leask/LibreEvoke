@@ -1692,6 +1692,16 @@ Current completed slice:
     encoded data-plane gap without changing the remaining truth:
     `single_call_c_index_am_posting_writer_attached=false` until the wrapper
     body is replaced by the final C/index-AM posting writer.
+86. A210 makes SQL encoder output an explicit native ingestion contract.
+    `ii42_model_semantic_native_ingestion_encode_batch(...)` now converts a
+    bounded native debt-log batch into
+    `A210.native_ingestion_encoder_batch.v1` and
+    `A210.native_ingestion_encoded_records.v1` rows before any native page
+    payload is built. The existing payload builder now consumes this contract
+    before entering the `_from_encoded` data-plane builder. This keeps the
+    current SQL encoder/failure accounting behavior intact while removing one
+    hidden coupling between per-row encoder loops and native posting payload
+    construction.
 
 Next engineering work:
 

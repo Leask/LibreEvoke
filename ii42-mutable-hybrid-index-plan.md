@@ -1866,6 +1866,15 @@ before building EATMH002 payload arrays. This keeps the SQL error contract and
 lifecycle orchestration intact while giving the future C/index-AM posting
 writer the same encoded-record validation boundary as the current native-page
 apply helpers.
+`ii42_model_semantic_native_ingestion_encode_batch(...)` now exposes the
+preceding SQL encoder output stream as
+`A210.native_ingestion_encoder_batch.v1`. It takes the bounded native debt-log
+batch, invokes the configured encoder, returns encoded rows plus encode-failure
+diagnostics, and lets `ii42_model_semantic_native_ingestion_build_payload(...)`
+enter the same `_from_encoded` payload builder used by worker-provided atoms.
+This keeps SQL responsible for encoder invocation/failure accounting for now,
+but makes the handoff into final C/index-AM posting storage a stable data-plane
+contract instead of an implicit loop inside payload construction.
 `ii42_index_native_semantic_debt_log_batch_state(...)` now owns the bounded
 native debt-log record selection for that batch contract. It reads the native
 debt-log payload from index pages, parses the snapshot in C, applies

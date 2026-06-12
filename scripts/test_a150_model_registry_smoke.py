@@ -887,6 +887,10 @@ def smoke_sql(model_path: Path) -> str:
                 || '(regclass,jsonb,int4,boolean)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_encode_batch'
+                || '(regclass,jsonb,boolean)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_model_semantic_native_ingestion_encoded_handoff_profile'
                 || '(jsonb,jsonb,boolean)'
             ) IS NULL
@@ -3753,6 +3757,7 @@ def a200c_semantic_debt_sql() -> str:
         native_debt_log_batch_state jsonb;
         native_ingestion_plan jsonb;
         native_ingestion_batch jsonb;
+        native_encoded_batch jsonb;
         native_authority_handoff_plan jsonb;
         native_posting_writer_plan jsonb;
         native_payload_plan jsonb;
@@ -4532,6 +4537,54 @@ def a200c_semantic_debt_sql() -> str:
             RAISE EXCEPTION
                 'A210 native semantic ingestion batch mismatch: %',
                 native_ingestion_batch;
+        END IF;
+
+        SELECT ii42_model_semantic_native_ingestion_encode_batch(
+            'docs_a150_idx'::regclass,
+            native_ingestion_batch,
+            true
+        )
+        INTO native_encoded_batch;
+
+        IF native_encoded_batch->>'api_version' <> 'A210'
+            OR native_encoded_batch->>'operation'
+                <> 'semantic_native_ingestion_encode_batch'
+            OR native_encoded_batch->>'encoder_batch_contract'
+                <> 'A210.native_ingestion_encoder_batch.v1'
+            OR native_encoded_batch->>'encoded_input_contract'
+                <> 'A210.native_ingestion_encoded_records.v1'
+            OR native_encoded_batch->>'batch_manifest_sha256'
+                <> native_ingestion_batch->>'batch_manifest_sha256'
+            OR (native_encoded_batch->>'batch_row_count')::int <> 2
+            OR (native_encoded_batch->>'encoded_rows')::int <> 2
+            OR (native_encoded_batch->>'encode_failed_rows')::int <> 0
+            OR (native_encoded_batch->>'delete_rows')::int <> 0
+            OR (native_encoded_batch->>'replace_rows')::int <> 1
+            OR (
+                native_encoded_batch->>'encoded_records_input_count'
+            )::int <> 2
+            OR jsonb_array_length(
+                native_encoded_batch->'encoded_records'
+            ) <> 2
+            OR (
+                native_encoded_batch
+                #>>'{encoded_records,0,doc_key}'
+            ) <> 'base_doc_ord:0'
+            OR (
+                native_encoded_batch
+                #>>'{encoded_records,0,operation}'
+            ) <> 'replace'
+            OR (
+                native_encoded_batch
+                #>>'{encoded_records,1,operation}'
+            ) <> 'encode'
+            OR (
+                native_encoded_batch
+                #>>'{source_batch,encoder_batch_contract}'
+            ) <> 'A210.native_ingestion_encoder_batch.v1' THEN
+            RAISE EXCEPTION
+                'A210 native semantic encoded batch mismatch: %',
+                native_encoded_batch;
         END IF;
 
         SELECT ii42_model_semantic_native_ingestion_authority_handoff_plan(

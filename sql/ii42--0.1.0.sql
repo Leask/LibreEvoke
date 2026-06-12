@@ -11897,24 +11897,12 @@ future C/worker encoder hand atoms to native storage without rebuilding posting
 payloads through the row-by-row PL/pgSQL encoder loop.
 $ii42_comment$;
 
-CREATE FUNCTION ii42_model_semantic_native_ingestion_build_payload(
+CREATE FUNCTION ii42_model_semantic_native_ingestion_encode_batch(
     index_name regclass,
     batch_plan jsonb,
-    impact_head_size int4 DEFAULT 128,
     fail_fast boolean DEFAULT false
 )
-RETURNS TABLE(
-    generation bytea,
-    generation_validation text,
-    encoded_rows int4,
-    encode_failed_rows int4,
-    delete_rows int4,
-    replace_rows int4,
-    payload_rows int4,
-    native_doc_map jsonb,
-    native_doc_map_records int4,
-    failures jsonb
-)
+RETURNS jsonb
 LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
@@ -11924,23 +11912,25 @@ DECLARE
     record_atom_ids int4[];
     record_atom_weights real[];
     encoded_records jsonb := '[]'::jsonb;
+    failures jsonb := '[]'::jsonb;
     row_error text;
+    batch_rows int4 := 0;
+    encoded_rows int4 := 0;
+    encode_failed_rows int4 := 0;
+    delete_rows int4 := 0;
+    replace_rows int4 := 0;
 BEGIN
-    IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
+    IF COALESCE(batch_plan->>'operation', '')
+        <> 'semantic_native_ingestion_batch_plan' THEN
         RAISE EXCEPTION
-            'ii42 native semantic ingestion impact_head_size must be positive';
+            'ii42 native semantic encode batch received invalid batch plan';
     END IF;
-
-    generation := NULL;
-    generation_validation := NULL;
-    encoded_rows := 0;
-    encode_failed_rows := 0;
-    delete_rows := 0;
-    replace_rows := 0;
-    payload_rows := 0;
-    native_doc_map := '[]'::jsonb;
-    native_doc_map_records := 0;
-    failures := '[]'::jsonb;
+    IF COALESCE(batch_plan->>'index_name', '') <> index_name::text THEN
+        RAISE EXCEPTION
+            'ii42 native semantic encode batch index mismatch: % vs %',
+            batch_plan->>'index_name',
+            index_name::text;
+    END IF;
 
     FOR record_info IN
         SELECT value
@@ -11949,6 +11939,8 @@ BEGIN
         ) AS records(value)
         ORDER BY (value->>'row_ordinal')::int4
     LOOP
+        batch_rows := batch_rows + 1;
+
         IF record_info->>'operation' = 'delete' THEN
             delete_rows := delete_rows + 1;
             CONTINUE;
@@ -11989,8 +11981,10 @@ BEGIN
                     'base_doc_ord', record_info->>'base_doc_ord',
                     'operation', record_info->>'operation',
                     'row_ordinal', record_info->>'row_ordinal',
+                    'input_text_hash', record_info->>'input_text_hash',
                     'atoms', to_jsonb(record_atom_ids),
-                    'weights', to_jsonb(record_atom_weights)
+                    'weights', to_jsonb(record_atom_weights),
+                    'runtime', encoded->>'runtime'
                 )
             );
             encoded_rows := encoded_rows + 1;
@@ -12011,6 +12005,113 @@ BEGIN
             );
         END;
     END LOOP;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_native_ingestion_encode_batch',
+        'encoder_batch_contract',
+            'A210.native_ingestion_encoder_batch.v1',
+        'index_name', index_name::text,
+        'generation_id', batch_plan->>'generation_id',
+        'batch_manifest_sha256', batch_plan->>'batch_manifest_sha256',
+        'batch_row_count', batch_rows,
+        'encoded_rows', encoded_rows,
+        'encode_failed_rows', encode_failed_rows,
+        'delete_rows', delete_rows,
+        'replace_rows', replace_rows,
+        'encoded_records_input_count',
+            CASE
+                WHEN jsonb_typeof(encoded_records) = 'array'
+                    THEN jsonb_array_length(encoded_records)
+                ELSE 0
+            END,
+        'failures', failures,
+        'encoded_input_contract',
+            'A210.native_ingestion_encoded_records.v1',
+        'encoded_records', encoded_records,
+        'source_batch',
+            (batch_plan - 'records') || jsonb_build_object(
+                'encoder_batch_contract',
+                    'A210.native_ingestion_encoder_batch.v1'
+            )
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_encode_batch(
+    regclass,
+    jsonb,
+    boolean
+) IS
+$ii42_comment$
+Encode a bounded A210 native semantic ingestion batch into the pre-encoded row
+contract consumed by the empty-tail and append/merge native page helpers. This
+keeps SQL responsible for invoking the configured encoder and reporting encode
+failures, while making the encoder output stream a stable boundary for the
+future C/index-AM posting writer.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_native_ingestion_build_payload(
+    index_name regclass,
+    batch_plan jsonb,
+    impact_head_size int4 DEFAULT 128,
+    fail_fast boolean DEFAULT false
+)
+RETURNS TABLE(
+    generation bytea,
+    generation_validation text,
+    encoded_rows int4,
+    encode_failed_rows int4,
+    delete_rows int4,
+    replace_rows int4,
+    payload_rows int4,
+    native_doc_map jsonb,
+    native_doc_map_records int4,
+    failures jsonb
+)
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    encode_batch jsonb := '{}'::jsonb;
+    encoded_records jsonb := '[]'::jsonb;
+BEGIN
+    IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic ingestion impact_head_size must be positive';
+    END IF;
+
+    generation := NULL;
+    generation_validation := NULL;
+    encoded_rows := 0;
+    encode_failed_rows := 0;
+    delete_rows := 0;
+    replace_rows := 0;
+    payload_rows := 0;
+    native_doc_map := '[]'::jsonb;
+    native_doc_map_records := 0;
+    failures := '[]'::jsonb;
+
+    encode_batch := ii42_model_semantic_native_ingestion_encode_batch(
+        index_name,
+        batch_plan,
+        fail_fast
+    );
+    encoded_records := COALESCE(
+        encode_batch->'encoded_records',
+        '[]'::jsonb
+    );
+    encoded_rows := COALESCE(
+        (encode_batch->>'encoded_rows')::int4,
+        0
+    );
+    encode_failed_rows := COALESCE(
+        (encode_batch->>'encode_failed_rows')::int4,
+        0
+    );
+    delete_rows := COALESCE((encode_batch->>'delete_rows')::int4, 0);
+    replace_rows := COALESCE((encode_batch->>'replace_rows')::int4, 0);
+    failures := COALESCE(encode_batch->'failures', '[]'::jsonb);
 
     SELECT
         payload.generation,
