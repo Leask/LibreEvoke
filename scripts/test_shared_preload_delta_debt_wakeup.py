@@ -4343,6 +4343,9 @@ def run_smoke(
                     #>>'{maintenance,lightweight_multi_delta_fold_blocker}'
                     <> 'none'
                 OR maintenance_status
+                    #>>'{maintenance,next_implementation_step}'
+                    <> 'run_lightweight_multi_delta_fold'
+                OR maintenance_status
                     #>>'{maintenance,target_fold_strategy}'
                     <> 'lightweight_multi_delta_fold' THEN
                 RAISE EXCEPTION

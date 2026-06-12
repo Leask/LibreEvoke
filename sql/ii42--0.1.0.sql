@@ -14994,7 +14994,7 @@ BEGIN
                     WHEN native_debt_log_repair_due
                     THEN 'repair_native_semantic_debt_log'
                     WHEN lightweight_fold_execution_ready
-                    THEN 'extend_lightweight_fold_beyond_payload_complete_deltas'
+                    THEN 'run_lightweight_multi_delta_fold'
                     WHEN lexical_rebuild_due
                     THEN 'run_heap_backed_online_rebuild'
                     ELSE 'none'

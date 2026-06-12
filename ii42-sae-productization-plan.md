@@ -1374,7 +1374,7 @@ Current completed slice:
    `ii42_model_mutable_maintenance_status(...)` reports
    `current_fold_strategy = lightweight_multi_delta_fold`,
    `target_fold_strategy = lightweight_multi_delta_fold`, and
-   `lightweight_multi_delta_fold_execution_ready = true` when shared
+   `next_implementation_step = run_lightweight_multi_delta_fold` when shared
    lexical/tombstone deltas are query-covered, threshold policy says they should
    fold, and every pending counter has a durable delta record. The C worker and
    SQL due helper now try that fold before the heap-backed online rebuild.
