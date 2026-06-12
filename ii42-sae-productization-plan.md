@@ -1310,6 +1310,13 @@ Current completed slice:
    record-stream consistency, current worker input source, SQL-ledger authority,
    materialized semantic target, and the explicit fact that direct native
    semantic posting ingestion is not attached yet.
+   `ii42_model_semantic_native_ingestion_batch(index, max_rows)` now exposes the
+   corresponding bounded data-plane staging surface: deterministic native
+   records, operation counts, input byte totals, input-completeness checks,
+   current materialization target, and the explicit
+   `direct_native_semantic_posting_ingestion_not_attached` blocker. This lets the
+   next C storage slice consume one stable batch ABI without making SQL debt rows
+   non-authoritative yet.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also

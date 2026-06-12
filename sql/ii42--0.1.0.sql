@@ -9210,6 +9210,237 @@ the SQL debt ledger authoritative until direct native semantic posting ingestion
 is attached.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_ingestion_batch(
+    index_name regclass,
+    max_rows int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    debt_table regclass;
+    generation_id text;
+    maintenance_plan jsonb := '{}'::jsonb;
+    ingestion_plan jsonb;
+    effective_max_rows int4;
+    records jsonb := '[]'::jsonb;
+    record_count int4 := 0;
+    encode_count int4 := 0;
+    replace_count int4 := 0;
+    delete_count int4 := 0;
+    input_bytes int8 := 0;
+    all_encode_inputs_present boolean := true;
+    stream_available boolean := false;
+    stream_consistent boolean := false;
+    record_stream_batch_ready boolean := false;
+    direct_attached boolean := false;
+    blocker text := 'none';
+BEGIN
+    IF max_rows IS NOT NULL AND max_rows < 1 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic ingestion batch max_rows must be >= 1';
+    END IF;
+
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+
+    IF NULLIF(options->>'semantic_debt_table', '') IS NULL
+        OR NULLIF(generation_id, '') IS NULL THEN
+        effective_max_rows := COALESCE(max_rows, 32);
+
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_ingestion_batch_plan',
+            'index_name', index_name::text,
+            'generation_id', generation_id,
+            'requested_max_rows', max_rows,
+            'effective_max_rows', effective_max_rows,
+            'semantic_bridge_configured', false,
+            'native_record_stream_consistent', true,
+            'native_record_stream_available', false,
+            'record_stream_batch_ready', false,
+            'direct_native_semantic_posting_ingestion_attached', false,
+            'batch_can_feed_direct_ingestion', false,
+            'sql_ledger_authoritative', true,
+            'batch_blocker', 'semantic_bridge_unconfigured',
+            'batch_row_count', 0,
+            'encode_rows', 0,
+            'replace_rows', 0,
+            'delete_rows', 0,
+            'batch_input_bytes', 0,
+            'all_encode_inputs_present', true,
+            'records', '[]'::jsonb
+        );
+    END IF;
+
+    debt_table := (options->>'semantic_debt_table')::regclass;
+    ingestion_plan := ii42_model_semantic_native_ingestion_plan(index_name);
+
+    BEGIN
+        maintenance_plan := ii42_model_semantic_maintenance_plan(index_name);
+    EXCEPTION WHEN others THEN
+        maintenance_plan := '{}'::jsonb;
+    END;
+
+    effective_max_rows := COALESCE(
+        max_rows,
+        NULLIF((maintenance_plan->>'worker_batch_rows')::int4, 0),
+        32
+    );
+    effective_max_rows := GREATEST(1, effective_max_rows);
+
+    stream_available := COALESCE(
+        (
+            ingestion_plan
+            ->>'native_debt_log_record_stream_available'
+        )::boolean,
+        false
+    );
+    stream_consistent := COALESCE(
+        (
+            ingestion_plan
+            ->>'native_debt_log_record_stream_consistent'
+        )::boolean,
+        false
+    );
+    direct_attached := COALESCE(
+        (
+            ingestion_plan
+            ->>'direct_native_semantic_posting_ingestion_attached'
+        )::boolean,
+        false
+    );
+
+    IF stream_available THEN
+        SELECT
+            COALESCE(
+                jsonb_agg(
+                    jsonb_build_object(
+                        'row_ordinal', row_info.row_ordinal,
+                        'doc_key', row_info.doc_key,
+                        'operation', row_info.debt_operation,
+                        'heap_tid', row_info.heap_tid,
+                        'base_doc_ord', row_info.base_doc_ord,
+                        'input_text_hash', row_info.input_text_hash,
+                        'input_text', row_info.input_text,
+                        'input_bytes', row_info.input_bytes,
+                        'attempt_count', row_info.attempt_count,
+                        'metadata', row_info.metadata,
+                        'created_at', row_info.created_at,
+                        'updated_at', row_info.updated_at
+                    )
+                    ORDER BY row_info.row_ordinal
+                ),
+                '[]'::jsonb
+            ),
+            count(*)::int4,
+            count(*) FILTER (
+                WHERE row_info.debt_operation = 'encode'
+            )::int4,
+            count(*) FILTER (
+                WHERE row_info.debt_operation = 'replace'
+            )::int4,
+            count(*) FILTER (
+                WHERE row_info.debt_operation = 'delete'
+            )::int4,
+            COALESCE(sum(row_info.input_bytes), 0)::int8,
+            COALESCE(
+                bool_and(
+                    CASE
+                        WHEN row_info.debt_operation IN ('encode', 'replace')
+                            THEN COALESCE(row_info.input_text, '') <> ''
+                                AND COALESCE(row_info.input_bytes, 0) > 0
+                        ELSE true
+                    END
+                ),
+                true
+            )
+        INTO
+            records,
+            record_count,
+            encode_count,
+            replace_count,
+            delete_count,
+            input_bytes,
+            all_encode_inputs_present
+        FROM (
+            SELECT *
+            FROM ii42_model_semantic_debt_native_log_records(
+                debt_table,
+                index_name
+            )
+            ORDER BY row_ordinal
+            LIMIT effective_max_rows
+        ) AS row_info;
+    END IF;
+
+    record_stream_batch_ready :=
+        stream_available
+        AND stream_consistent
+        AND record_count > 0
+        AND all_encode_inputs_present;
+
+    blocker := CASE
+        WHEN NOT stream_consistent
+            THEN 'native_record_stream_inconsistent'
+        WHEN NOT stream_available
+            THEN 'no_native_records'
+        WHEN record_count = 0
+            THEN 'no_native_records'
+        WHEN NOT all_encode_inputs_present
+            THEN 'missing_encode_input'
+        WHEN NOT direct_attached
+            THEN 'direct_native_semantic_posting_ingestion_not_attached'
+        ELSE 'none'
+    END;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_native_ingestion_batch_plan',
+        'index_name', index_name::text,
+        'generation_id', generation_id,
+        'requested_max_rows', max_rows,
+        'effective_max_rows', effective_max_rows,
+        'semantic_bridge_configured', true,
+        'native_record_stream_consistent', stream_consistent,
+        'native_record_stream_available', stream_available,
+        'record_stream_batch_ready', record_stream_batch_ready,
+        'direct_native_semantic_posting_ingestion_attached', direct_attached,
+        'batch_can_feed_direct_ingestion',
+            record_stream_batch_ready AND direct_attached,
+        'sql_ledger_authoritative', true,
+        'native_record_stream_is_authoritative', false,
+        'current_worker_input_source',
+            ingestion_plan->>'current_worker_input_source',
+        'semantic_posting_materialization_target',
+            ingestion_plan->>'semantic_posting_materialization_target',
+        'batch_blocker', blocker,
+        'batch_row_count', record_count,
+        'encode_rows', encode_count,
+        'replace_rows', replace_count,
+        'delete_rows', delete_count,
+        'batch_input_bytes', input_bytes,
+        'all_encode_inputs_present', all_encode_inputs_present,
+        'ingestion_plan', ingestion_plan,
+        'records', records
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_batch(
+    regclass,
+    int4
+) IS
+$ii42_comment$
+Return a bounded A210 native semantic ingestion batch plan from the validated
+native debt-log record stream. This is the stable data-plane staging contract
+for future direct index-AM semantic posting ingestion: it exposes sorted native
+records and batch statistics, but still reports that SQL debt ledgers are
+authoritative and direct semantic posting ingestion is not attached.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_debt_sync_native_counters(
     debt_table regclass,
     index_name regclass

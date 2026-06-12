@@ -867,6 +867,9 @@ def smoke_sql(model_path: Path) -> str:
             ) IS NULL
             OR to_regprocedure(
                 'ii42_model_semantic_native_ingestion_plan(regclass)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_batch(regclass,int4)'
             ) IS NULL THEN
             RAISE EXCEPTION
                 'ii42 semantic debt native log snapshot helpers are missing';
@@ -3341,6 +3344,7 @@ def a200c_semantic_debt_sql() -> str:
         debt_log jsonb;
         debt_log_consistency jsonb;
         native_ingestion_plan jsonb;
+        native_ingestion_batch jsonb;
         maintenance_status jsonb;
     BEGIN
         SELECT ii42_model_semantic_debt_status(
@@ -3624,6 +3628,73 @@ def a200c_semantic_debt_sql() -> str:
                 native_ingestion_plan;
         END IF;
 
+        SELECT ii42_model_semantic_native_ingestion_batch(
+            'docs_a150_idx'::regclass,
+            10
+        )
+        INTO native_ingestion_batch;
+
+        IF native_ingestion_batch->>'api_version' <> 'A210'
+            OR native_ingestion_batch->>'operation'
+                <> 'semantic_native_ingestion_batch_plan'
+            OR (
+                native_ingestion_batch
+                ->>'native_record_stream_available'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch
+                ->>'record_stream_batch_ready'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch
+                ->>'direct_native_semantic_posting_ingestion_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_ingestion_batch
+                ->>'batch_can_feed_direct_ingestion'
+            )::boolean IS DISTINCT FROM false
+            OR native_ingestion_batch->>'batch_blocker'
+                <> 'direct_native_semantic_posting_ingestion_not_attached'
+            OR (native_ingestion_batch->>'batch_row_count')::int <> 2
+            OR (native_ingestion_batch->>'encode_rows')::int <> 1
+            OR (native_ingestion_batch->>'replace_rows')::int <> 1
+            OR (native_ingestion_batch->>'delete_rows')::int <> 0
+            OR (native_ingestion_batch->>'batch_input_bytes')::int <= 0
+            OR (
+                native_ingestion_batch->>'all_encode_inputs_present'
+            )::boolean IS DISTINCT FROM true
+            OR jsonb_array_length(native_ingestion_batch->'records') <> 2
+            OR (
+                native_ingestion_batch
+                #>>'{records,0,doc_key}'
+            ) <> 'base_doc_ord:0'
+            OR (
+                native_ingestion_batch
+                #>>'{records,1,doc_key}'
+            ) <> 'doc-new' THEN
+            RAISE EXCEPTION
+                'A210 native semantic ingestion batch mismatch: %',
+                native_ingestion_batch;
+        END IF;
+
+        SELECT ii42_model_semantic_native_ingestion_batch(
+            'docs_a150_idx'::regclass,
+            1
+        )
+        INTO native_ingestion_batch;
+
+        IF (native_ingestion_batch->>'effective_max_rows')::int <> 1
+            OR (native_ingestion_batch->>'batch_row_count')::int <> 1
+            OR jsonb_array_length(native_ingestion_batch->'records') <> 1
+            OR (
+                native_ingestion_batch
+                #>>'{records,0,operation}'
+            ) <> 'replace' THEN
+            RAISE EXCEPTION
+                'A210 limited native ingestion batch mismatch: %',
+                native_ingestion_batch;
+        END IF;
+
         SELECT ii42_model_mutable_maintenance_status(
             'docs_a150_idx'::regclass
         )
@@ -3815,6 +3886,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         plan_status jsonb;
         debt_log_consistency jsonb;
         native_ingestion_plan jsonb;
+        native_ingestion_batch jsonb;
     BEGIN
         PERFORM ii42_model_semantic_debt_record(
             'a150.semantic_debt'::regclass,
@@ -4318,6 +4390,37 @@ def a200d_semantic_debt_maintain_sql() -> str:
             RAISE EXCEPTION
                 'A210 native route ingestion plan mismatch: %',
                 native_ingestion_plan;
+        END IF;
+
+        SELECT ii42_model_semantic_native_ingestion_batch(
+            'docs_a150_idx'::regclass,
+            NULL
+        )
+        INTO native_ingestion_batch;
+
+        IF native_ingestion_batch->>'current_worker_input_source'
+                <> 'native_semantic_debt_log_records'
+            OR native_ingestion_batch->>'semantic_posting_materialization_target'
+                <> 'native_semantic_pages_only'
+            OR (
+                native_ingestion_batch->>'record_stream_batch_ready'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch->>'batch_can_feed_direct_ingestion'
+            )::boolean IS DISTINCT FROM false
+            OR native_ingestion_batch->>'batch_blocker'
+                <> 'direct_native_semantic_posting_ingestion_not_attached'
+            OR (native_ingestion_batch->>'batch_row_count')::int <> 1
+            OR (native_ingestion_batch->>'encode_rows')::int <> 1
+            OR (
+                native_ingestion_batch#>>'{records,0,doc_key}'
+            ) <> 'native-wrapper-doc'
+            OR (
+                native_ingestion_batch#>>'{records,0,input_text}'
+            ) <> 'native semantic public wrapper pages only' THEN
+            RAISE EXCEPTION
+                'A210 native route ingestion batch mismatch: %',
+                native_ingestion_batch;
         END IF;
 
         SELECT ii42_model_semantic_debt_maintain(

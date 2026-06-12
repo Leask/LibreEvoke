@@ -1587,6 +1587,13 @@ stream to choose pending rows and provide encode text, while still locking and
 resolving the matching SQL ledger row. This moves worker input selection and
 encode input onto native pages without claiming direct native semantic posting
 ingestion is authoritative yet.
+`ii42_model_semantic_native_ingestion_batch(index, max_rows)` now packages the
+same validated stream into a deterministic bounded batch: sorted records, row
+counts, operation counts, input-byte totals, input-completeness checks, current
+worker source, and the explicit blocker
+`direct_native_semantic_posting_ingestion_not_attached`. This gives the future
+C ingestion path a stable data-plane contract while preserving the current
+SQL-ledger authority boundary.
 
 ## Non-Goals For A200
 
