@@ -1385,7 +1385,11 @@ The current shared delta implementation is intentionally narrow:
   treats native semantic payload, debt-log, and tombstone metapage fields as part
   of the online publish concurrency contract: heap-backed online swap and
   compatible lexical-tail carry are no longer allowed to publish across native
-  side-page drift. The native
+  side-page drift. The fold result still reports the preservation diagnostics,
+  but they are no longer merely advisory: if a fold would return
+  `native_semantic_preserved=false`, `native_semantic_debt_log_preserved=false`,
+  or `native_semantic_tombstone_preserved=false`, the helper raises an error
+  instead of continuing with a partially broken lifecycle. The native
   page smoke now also forces a semantic-tail-first layout, grows lexical delta
   records behind that tail until the delta spans multiple pages, then folds those
   records while preserving the native semantic payload. The same smoke rewrites

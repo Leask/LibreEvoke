@@ -14752,6 +14752,20 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                         native_semantic_tombstone_bytes_after ==
                             native_semantic_tombstone_bytes_before
                     );
+                if (!native_semantic_preserved ||
+                    !native_semantic_debt_log_preserved ||
+                    !native_semantic_tombstone_preserved)
+                {
+                    ereport(
+                        ERROR,
+                        (
+                            errmsg(
+                                "ii42 lightweight fold failed to preserve "
+                                "native semantic side pages"
+                            )
+                        )
+                    );
+                }
                 native_semantic_prewarmed_pages =
                     ii42_am_prewarm_native_semantic_delta_pages(
                         indexRelation,
