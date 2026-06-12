@@ -4768,6 +4768,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         maintain_status jsonb;
         apply_status jsonb;
         second_apply_status jsonb;
+        merge_plan jsonb;
         payload_plan jsonb;
         overlay_status jsonb;
         debt_status jsonb;
@@ -5051,6 +5052,17 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 native_generation_rows;
         END IF;
 
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_a150_idx'::regclass,
+            'direct-doc-2',
+            'encode',
+            NULL::tid,
+            'second direct semantic sparse atoms',
+            NULL,
+            '{{"source": "a210-direct-native-merge-plan"}}'::jsonb
+        );
+
         SELECT ii42_model_semantic_native_ingestion_apply_empty_tail(
             'docs_direct_a150_idx'::regclass,
             10,
@@ -5066,6 +5078,35 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'A210 direct native second apply should be blocked: %',
                 second_apply_status;
+        END IF;
+
+        SELECT ii42_model_semantic_native_ingestion_merge_payload_plan(
+            'docs_direct_a150_idx'::regclass,
+            10,
+            16
+        )
+        INTO merge_plan;
+
+        IF merge_plan->>'api_version' <> 'A210'
+            OR merge_plan->>'operation'
+                <> 'semantic_native_ingestion_merge_payload_plan'
+            OR (merge_plan->>'merge_payload_built')::boolean
+                IS DISTINCT FROM true
+            OR (merge_plan->>'merge_ready')::boolean IS DISTINCT FROM true
+            OR merge_plan->>'merge_blocker' <> 'none'
+            OR (merge_plan->>'existing_rows')::int <> 1
+            OR (merge_plan->>'encoded_rows')::int <> 1
+            OR (merge_plan->>'payload_rows')::int <> 2
+            OR (merge_plan->>'native_doc_map_records')::int <> 2
+            OR (merge_plan->>'native_doc_map_ready')::boolean
+                IS DISTINCT FROM true
+            OR merge_plan->>'payload_validation' NOT LIKE '%valid=true%'
+            OR merge_plan#>>'{{native_doc_map,0,doc_key}}' <> 'direct-doc'
+            OR merge_plan#>>'{{native_doc_map,1,doc_key}}'
+                <> 'direct-doc-2' THEN
+            RAISE EXCEPTION
+                'A210 native merge payload plan mismatch: %',
+                merge_plan;
         END IF;
     END;
     $$;

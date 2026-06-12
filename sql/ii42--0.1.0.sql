@@ -9914,6 +9914,363 @@ direct native page apply helper and why general cases still require append,
 merge-fold, or tombstone storage.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_ingestion_merge_payload_plan(
+    index_name regclass,
+    max_rows int4 DEFAULT NULL,
+    impact_head_size int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    batch_plan jsonb;
+    record_info jsonb;
+    encoded jsonb;
+    atom_ids int4[];
+    atom_weights real[];
+    atom_sources int2[];
+    effective_head_size int4 := COALESCE(impact_head_size, 128);
+    native_status_before text;
+    native_validation text;
+    native_bytes bytea;
+    native_payload bytea;
+    native_metadata jsonb := '{}'::jsonb;
+    native_doc_map jsonb := '[]'::jsonb;
+    native_payload_validation text;
+    native_payload_checksum_valid boolean := false;
+    existing_rows int4 := 0;
+    encoded_rows int4 := 0;
+    encode_failed_rows int4 := 0;
+    delete_rows int4 := 0;
+    replace_rows int4 := 0;
+    payload_rows int4 := 0;
+    generation bytea;
+    generation_validation text;
+    native_doc_map_out jsonb := '[]'::jsonb;
+    native_doc_map_records int4 := 0;
+    failures jsonb := '[]'::jsonb;
+    row_error text;
+    merge_blocker text := 'none';
+BEGIN
+    IF effective_head_size <= 0 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic merge impact_head_size must be positive';
+    END IF;
+
+    batch_plan := ii42_model_semantic_native_ingestion_batch(
+        index_name,
+        max_rows
+    );
+    native_status_before := ii42_index_native_semantic_delta_status(index_name);
+    native_validation := ii42_index_native_semantic_delta_validate(index_name);
+
+    merge_blocker := CASE
+        WHEN native_status_before NOT LIKE '%present=true%'
+            THEN 'native_semantic_tail_empty'
+        WHEN native_validation NOT LIKE '%valid=true%'
+            THEN 'native_semantic_tail_invalid'
+        WHEN COALESCE(
+            (batch_plan->>'record_stream_batch_ready')::boolean,
+            false
+        ) IS DISTINCT FROM true
+            THEN COALESCE(batch_plan->>'batch_blocker', 'batch_not_ready')
+        WHEN COALESCE((batch_plan->>'delete_rows')::int4, 0) > 0
+            THEN 'delete_records_require_native_tombstone_layout'
+        WHEN COALESCE((batch_plan->>'replace_rows')::int4, 0) > 0
+            THEN 'replace_records_require_native_tombstone_layout'
+        ELSE 'none'
+    END;
+
+    IF merge_blocker = 'none' THEN
+        BEGIN
+            native_bytes := ii42_index_native_semantic_delta_load(index_name);
+            native_metadata :=
+                ii42_native_semantic_delta_metadata(native_bytes);
+            native_payload := ii42_native_semantic_delta_payload(native_bytes);
+            native_payload_validation :=
+                ii42_evidence_atom_validate(native_payload);
+            native_payload_checksum_valid :=
+                native_metadata->>'native_payload_sha256' IS NOT NULL
+                AND native_metadata->>'native_payload_sha256'
+                    = ii42_bytea_sha256(native_payload);
+            native_doc_map :=
+                COALESCE(native_metadata->'native_doc_map', '[]'::jsonb);
+
+            IF COALESCE(native_metadata->>'role', '') <> 'semantic_delta'
+                OR COALESCE(
+                    native_metadata->>'native_doc_map_format',
+                    ''
+                ) <> 'A210.doc_ord_doc_key_heap_tid_v1'
+                OR jsonb_typeof(native_doc_map) <> 'array'
+                OR jsonb_array_length(native_doc_map) = 0
+                OR native_payload_validation NOT LIKE '%valid=true%'
+                OR native_payload_checksum_valid IS DISTINCT FROM true THEN
+                merge_blocker := 'native_semantic_tail_not_mergeable';
+            END IF;
+        EXCEPTION WHEN others THEN
+            merge_blocker := 'native_semantic_tail_load_failed';
+            row_error := SQLERRM;
+            failures := failures || jsonb_build_array(
+                jsonb_build_object('phase', 'load_native_tail', 'error', row_error)
+            );
+        END;
+    END IF;
+
+    IF merge_blocker <> 'none' THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_ingestion_merge_payload_plan',
+            'index_name', index_name::text,
+            'merge_payload_built', false,
+            'merge_ready', false,
+            'merge_blocker', merge_blocker,
+            'native_status_before', native_status_before,
+            'native_validation', native_validation,
+            'native_payload_validation', native_payload_validation,
+            'native_payload_checksum_valid', native_payload_checksum_valid,
+            'existing_rows', 0,
+            'encoded_rows', 0,
+            'payload_rows', 0,
+            'encode_failed_rows', 0,
+            'encode_failures', failures,
+            'batch_plan', batch_plan
+        );
+    END IF;
+
+    DROP TABLE IF EXISTS pg_temp.ii42_native_ingestion_merge_docs;
+    CREATE TEMP TABLE ii42_native_ingestion_merge_docs (
+        doc_key text PRIMARY KEY,
+        heap_tid tid,
+        base_doc_ord int4,
+        source_kind text NOT NULL,
+        atom_ids int4[] NOT NULL,
+        atom_weights real[] NOT NULL,
+        atom_sources int2[] NOT NULL
+    ) ON COMMIT DROP;
+
+    INSERT INTO pg_temp.ii42_native_ingestion_merge_docs (
+        doc_key,
+        heap_tid,
+        base_doc_ord,
+        source_kind,
+        atom_ids,
+        atom_weights,
+        atom_sources
+    )
+    SELECT
+        map_entry.value->>'doc_key',
+        NULLIF(map_entry.value->>'heap_tid', '')::tid,
+        NULLIF(map_entry.value->>'base_doc_ord', '')::int4,
+        'existing_native_tail',
+        dump.atom_ids,
+        dump.atom_weights,
+        array_fill(1::int2, ARRAY[cardinality(dump.atom_ids)])
+    FROM ii42_evidence_atom_dump_docs(native_payload) AS dump
+    JOIN jsonb_array_elements(native_doc_map) AS map_entry(value)
+        ON (map_entry.value->>'doc_ord')::int4 = dump.doc_ord
+    WHERE NULLIF(map_entry.value->>'doc_key', '') IS NOT NULL;
+    GET DIAGNOSTICS existing_rows = ROW_COUNT;
+
+    FOR record_info IN
+        SELECT value
+        FROM jsonb_array_elements(
+            COALESCE(batch_plan->'records', '[]'::jsonb)
+        ) AS records(value)
+        ORDER BY (value->>'row_ordinal')::int4
+    LOOP
+        IF record_info->>'operation' = 'delete' THEN
+            delete_rows := delete_rows + 1;
+            CONTINUE;
+        ELSIF record_info->>'operation' = 'replace' THEN
+            replace_rows := replace_rows + 1;
+            CONTINUE;
+        END IF;
+
+        BEGIN
+            encoded := ii42_model_encode_text(
+                index_name,
+                record_info->>'input_text'
+            );
+
+            SELECT array_agg(value::int4 ORDER BY ordinality)
+            INTO atom_ids
+            FROM jsonb_array_elements_text(encoded->'atoms')
+                WITH ORDINALITY AS atom(value, ordinality);
+
+            SELECT array_agg(value::real ORDER BY ordinality)
+            INTO atom_weights
+            FROM jsonb_array_elements_text(encoded->'weights')
+                WITH ORDINALITY AS weight(value, ordinality);
+
+            IF atom_ids IS NULL
+                OR atom_weights IS NULL
+                OR cardinality(atom_ids) = 0
+                OR cardinality(atom_ids) <> cardinality(atom_weights) THEN
+                RAISE EXCEPTION
+                    'ii42 semantic encoder returned invalid atoms for %',
+                    record_info->>'doc_key';
+            END IF;
+
+            atom_sources := array_fill(
+                1::int2,
+                ARRAY[cardinality(atom_ids)]
+            );
+
+            INSERT INTO pg_temp.ii42_native_ingestion_merge_docs (
+                doc_key,
+                heap_tid,
+                base_doc_ord,
+                source_kind,
+                atom_ids,
+                atom_weights,
+                atom_sources
+            )
+            VALUES (
+                record_info->>'doc_key',
+                NULLIF(record_info->>'heap_tid', '')::tid,
+                NULLIF(record_info->>'base_doc_ord', '')::int4,
+                'new_encode_batch',
+                atom_ids,
+                atom_weights,
+                atom_sources
+            )
+            ON CONFLICT (doc_key) DO UPDATE SET
+                heap_tid = EXCLUDED.heap_tid,
+                base_doc_ord = EXCLUDED.base_doc_ord,
+                source_kind = EXCLUDED.source_kind,
+                atom_ids = EXCLUDED.atom_ids,
+                atom_weights = EXCLUDED.atom_weights,
+                atom_sources = EXCLUDED.atom_sources;
+
+            encoded_rows := encoded_rows + 1;
+        EXCEPTION WHEN others THEN
+            row_error := SQLERRM;
+            encode_failed_rows := encode_failed_rows + 1;
+            failures := failures || jsonb_build_array(
+                jsonb_build_object(
+                    'doc_key', record_info->>'doc_key',
+                    'operation', record_info->>'operation',
+                    'row_ordinal', record_info->>'row_ordinal',
+                    'error', row_error
+                )
+            );
+        END;
+    END LOOP;
+
+    SELECT count(*)::int4
+    INTO payload_rows
+    FROM pg_temp.ii42_native_ingestion_merge_docs;
+
+    IF existing_rows = 0 THEN
+        merge_blocker := 'native_doc_map_unavailable';
+    ELSIF encode_failed_rows > 0 THEN
+        merge_blocker := 'encode_failed';
+    ELSIF delete_rows > 0 THEN
+        merge_blocker := 'delete_records_require_native_tombstone_layout';
+    ELSIF replace_rows > 0 THEN
+        merge_blocker := 'replace_records_require_native_tombstone_layout';
+    ELSIF encoded_rows = 0 THEN
+        merge_blocker := 'no_encode_records';
+    ELSIF payload_rows = 0 THEN
+        merge_blocker := 'merged_payload_empty';
+    ELSE
+        generation := ii42_evidence_atom_build_compact_generation_from_table(
+            'pg_temp.ii42_native_ingestion_merge_docs'::regclass,
+            'doc_key'::name,
+            'atom_ids'::name,
+            'atom_weights'::name,
+            effective_head_size,
+            'atom_sources'::name
+        );
+        generation_validation := ii42_evidence_atom_validate(generation);
+
+        SELECT
+            COALESCE(
+                jsonb_agg(
+                    jsonb_build_object(
+                        'doc_ord', doc_map.doc_ord,
+                        'doc_key', doc_map.doc_key,
+                        'heap_tid', doc_map.heap_tid,
+                        'base_doc_ord', doc_map.base_doc_ord,
+                        'source_kind', doc_map.source_kind
+                    )
+                    ORDER BY doc_map.doc_ord
+                ),
+                '[]'::jsonb
+            ),
+            count(*)::int4
+        INTO native_doc_map_out, native_doc_map_records
+        FROM (
+            SELECT
+                (
+                    row_number() OVER (ORDER BY doc_key) - 1
+                )::int4 AS doc_ord,
+                doc_key,
+                heap_tid,
+                base_doc_ord,
+                source_kind
+            FROM pg_temp.ii42_native_ingestion_merge_docs
+        ) AS doc_map;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_native_ingestion_merge_payload_plan',
+        'index_name', index_name::text,
+        'impact_head_size', effective_head_size,
+        'merge_payload_built',
+            generation IS NOT NULL
+            AND generation_validation LIKE '%valid=true%'
+            AND merge_blocker = 'none',
+        'merge_ready',
+            generation IS NOT NULL
+            AND generation_validation LIKE '%valid=true%'
+            AND merge_blocker = 'none',
+        'merge_blocker', merge_blocker,
+        'native_status_before', native_status_before,
+        'native_validation', native_validation,
+        'native_payload_validation', native_payload_validation,
+        'native_payload_checksum_valid', native_payload_checksum_valid,
+        'existing_rows', existing_rows,
+        'encoded_rows', encoded_rows,
+        'delete_rows', delete_rows,
+        'replace_rows', replace_rows,
+        'payload_rows', payload_rows,
+        'payload_format', CASE WHEN generation IS NOT NULL THEN 'EATMH002' END,
+        'payload_bytes', CASE
+            WHEN generation IS NULL THEN 0
+            ELSE octet_length(generation)
+        END,
+        'payload_sha256', CASE
+            WHEN generation IS NULL THEN NULL
+            ELSE ii42_bytea_sha256(generation)
+        END,
+        'payload_validation', generation_validation,
+        'native_doc_map_ready',
+            native_doc_map_records = payload_rows
+            AND native_doc_map_records > 0,
+        'native_doc_map_records', native_doc_map_records,
+        'native_doc_map', native_doc_map_out,
+        'encode_failed_rows', encode_failed_rows,
+        'encode_failures', failures,
+        'batch_plan', batch_plan
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_merge_payload_plan(
+    regclass,
+    int4,
+    int4
+) IS
+$ii42_comment$
+Build a non-mutating A210 merged semantic payload from an existing native
+EATMH semantic tail plus a bounded encode-only native debt batch. This is the
+read/rebuild half of native append/merge ingestion; delete/replace records
+still require the later tombstone-aware storage slice.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_native_ingestion_apply_empty_tail(
     index_name regclass,
     max_rows int4 DEFAULT NULL,
