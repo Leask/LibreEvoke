@@ -771,7 +771,7 @@ def verify_restart_and_refresh(
         DO $$
         DECLARE
             status text;
-            payload_hex text := repeat('ab', 9000);
+            payload_hex text := repeat('56', 9000);
         BEGIN
             IF encode(
                 ii42_index_native_semantic_delta_load(
@@ -1023,6 +1023,180 @@ def verify_lightweight_fold_preserves_native_payload(
     )
 
 
+def verify_delta_relocation_after_native_tail(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        ALTER INDEX docs_ii42_idx SET (auto_rebuild_threshold = 12);
+
+        DO $$
+        DECLARE
+            before_state jsonb;
+            after_insert_state jsonb;
+            after_fold_state jsonb;
+            status text;
+            payload_hex text := repeat('56', 9000);
+            maintain_result text;
+            semantic_start int8;
+            semantic_pages int8;
+            delta_start int8;
+            delta_pages int8;
+            inserted int;
+            found int;
+        BEGIN
+            PERFORM ii42_index_native_semantic_delta_store(
+                'docs_ii42_idx'::regclass,
+                decode(payload_hex, 'hex'),
+                9
+            );
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO before_state;
+            IF before_state #>> '{native_semantic_delta,present}' <> 'true'
+                OR before_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR (before_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 9000 THEN
+                RAISE EXCEPTION
+                    'native semantic payload was not restored before relocation: %',
+                    before_state;
+            END IF;
+
+            INSERT INTO docs (id, tokens)
+            SELECT
+                11000 + gs,
+                ARRAY[
+                    'native',
+                    'relocate',
+                    'multi',
+                    'delta',
+                    gs::text,
+                    repeat('x', 512)
+                ]
+            FROM generate_series(1, 12) gs;
+            GET DIAGNOSTICS inserted = ROW_COUNT;
+            IF inserted <> 12 THEN
+                RAISE EXCEPTION
+                    'unexpected relocation insert count: %',
+                    inserted;
+            END IF;
+
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO after_insert_state;
+            semantic_start := (
+                after_insert_state
+                #>> '{native_semantic_delta,start_blkno}'
+            )::int8;
+            semantic_pages := (
+                after_insert_state
+                #>> '{native_semantic_delta,data_pages}'
+            )::int8;
+            delta_start := (after_insert_state #>> '{index,delta_start_blkno}')::int8;
+            delta_pages := (after_insert_state #>> '{index,delta_data_pages}')::int8;
+
+            IF (after_insert_state #>> '{index,pending_writes}')::int8 <> 12
+                OR (after_insert_state #>> '{index,delta_records}')::int8 <> 12
+                OR delta_pages < 2 THEN
+                RAISE EXCEPTION
+                    'relocation did not create multi-page lexical delta: %',
+                    after_insert_state;
+            END IF;
+            IF after_insert_state #>> '{native_semantic_delta,present}' <> 'true'
+                OR after_insert_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR (after_insert_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 9000 THEN
+                RAISE EXCEPTION
+                    'native semantic payload invalid after relocation insert: %',
+                    after_insert_state;
+            END IF;
+            IF delta_start <= semantic_start + semantic_pages - 1 THEN
+                RAISE EXCEPTION
+                    'lexical delta did not relocate after native semantic tail: %',
+                    after_insert_state;
+            END IF;
+
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%bytes=9000%' THEN
+                RAISE EXCEPTION
+                    'native semantic payload invalid before relocation fold: %',
+                    status;
+            END IF;
+
+            SELECT ii42_index_try_maintain('docs_ii42_idx'::regclass)
+            INTO maintain_result;
+            IF maintain_result NOT LIKE '%reason=lightweight_delta_fold%' THEN
+                RAISE EXCEPTION
+                    'expected relocation lightweight fold: %',
+                    maintain_result;
+            END IF;
+            IF maintain_result
+                    NOT LIKE '%native_semantic_present_before=true%'
+                OR maintain_result
+                    NOT LIKE '%native_semantic_present_after=true%'
+                OR maintain_result
+                    NOT LIKE '%native_semantic_preserved=true%' THEN
+                RAISE EXCEPTION
+                    'relocation fold did not preserve native semantic state: %',
+                    maintain_result;
+            END IF;
+
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO after_fold_state;
+            IF (after_fold_state #>> '{index,pending_writes}')::int8 <> 0
+                OR (after_fold_state #>> '{index,delta_records}')::int8 <> 0
+                OR after_fold_state #>> '{native_semantic_delta,present}' <> 'true'
+                OR after_fold_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR (after_fold_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 9000 THEN
+                RAISE EXCEPTION
+                    'relocation fold did not leave clean native state: %',
+                    after_fold_state;
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_delta_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> payload_hex THEN
+                RAISE EXCEPTION
+                    'native semantic payload changed after relocation fold';
+            END IF;
+
+            SELECT count(*)
+            INTO found
+            FROM ii42_query_tokens(
+                'docs_ii42_idx'::regclass,
+                ARRAY['relocate'],
+                20,
+                NULL
+            ) h
+            JOIN docs d ON d.ctid = h.ctid
+            WHERE d.id BETWEEN 11001 AND 11012;
+            IF found <> 12 THEN
+                RAISE EXCEPTION
+                    'relocation fold lost appended lexical docs: found %',
+                    found;
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+
 def main() -> int:
     args = parse_args()
     tempdir = Path(tempfile.mkdtemp(prefix='ii42_native_semantic_'))
@@ -1070,6 +1244,11 @@ def main() -> int:
             pgdata,
             port,
         )
+        relocation_fold_status = verify_delta_relocation_after_native_tail(
+            args,
+            pgdata,
+            port,
+        )
         stop_cluster(args, pgdata)
         start_cluster(args, pgdata)
         final_status = verify_restart_and_refresh(args, pgdata, port)
@@ -1087,6 +1266,7 @@ def main() -> int:
         print('clear_crash_status=' + clear_crash_status)
         print('restore_status=' + restore_status)
         print('fold_status=' + fold_status)
+        print('relocation_fold_status=' + relocation_fold_status)
         print('final_status=' + final_status)
         print('reindex_status=' + reindex_status)
         return 0

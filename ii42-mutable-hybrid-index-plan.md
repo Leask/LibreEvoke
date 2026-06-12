@@ -262,7 +262,11 @@ blocker: status and worker-visible planning do not advertise a lightweight fold
 while the semantic mirror needs repair or deletion. The reported
 `current_fold_strategy`, `target_fold_strategy`, and next implementation step all
 point at native semantic repair/clear first, matching the worker comparator
-priority.
+priority. Native storage smoke now also covers the segment-boundary case direct
+ingestion will rely on: after a native semantic segment is appended at the
+relation tail, later lexical delta records relocate behind that semantic tail,
+can span multiple delta pages, and still fold into a clean lexical base without
+corrupting the native semantic payload.
 
 ## Consistency Semantics
 
@@ -1326,7 +1330,10 @@ The current shared delta implementation is intentionally narrow:
   aggregate maintenance status, so repair of the semantic mirror stays ahead of
   lexical fold convergence. The maintenance and shared-holder readiness surfaces
   now report `native_semantic_repair_or_clear` as the active strategy during that
-  state instead of implying a full rebuild fallback or fold attempt.
+  state instead of implying a full rebuild fallback or fold attempt. The native
+  page smoke now also forces a semantic-tail-first layout, grows lexical delta
+  records behind that tail until the delta spans multiple pages, then folds those
+  records while preserving the native semantic payload.
 - A200g native semantic payload pages are durable index-AM storage primitives
   and a fallback/non-hot mutable semantic query source. They currently prove
   page layout, metapage lifecycle, normal restart persistence, immediate-stop

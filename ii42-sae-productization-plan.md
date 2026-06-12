@@ -1263,7 +1263,11 @@ Current completed slice:
    blocker, keeping semantic mirror repair ahead of lexical fold convergence.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
-   state, matching the C worker's priority order.
+   state, matching the C worker's priority order. Native storage smoke now also
+   proves the physical segment boundary needed by direct ingestion: when a
+   native semantic segment sits at the relation tail, later lexical delta growth
+   relocates behind that semantic segment, spans multiple delta pages, and folds
+   without corrupting or clearing the native semantic payload.
 61. A210 now executes the first lightweight multi-delta fold slice.
    `ii42_model_mutable_maintenance_status(...)` reports
    `current_fold_strategy = lightweight_multi_delta_fold`,
@@ -1286,7 +1290,9 @@ Current completed slice:
    native semantic segment is structurally invalid, the C lightweight-fold helper
    refuses the fold and leaves the existing rebuild/repair path to handle it.
    If the native semantic mirror is logically repair/clear due, SQL status keeps
-   the fold strategy pointed at semantic repair before fold convergence.
+   the fold strategy pointed at semantic repair before fold convergence. The
+   native semantic storage smoke additionally checks lexical-delta relocation
+   after a semantic tail and multi-page delta fold preservation.
 
 Next engineering work:
 
