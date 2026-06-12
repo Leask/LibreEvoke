@@ -8264,6 +8264,10 @@ DECLARE
     native_semantic_delta_repair_due boolean := false;
     native_semantic_delta_clear_due boolean := false;
     native_semantic_delta_query_eligible boolean := false;
+    native_doc_map jsonb := '[]'::jsonb;
+    native_doc_map_records int4 := 0;
+    native_doc_map_ready boolean := false;
+    native_direct_materialized_current boolean := false;
     foreground_semantic_delta_query_source text;
     native_delta_bytes bytea;
     native_delta_payload bytea;
@@ -8344,6 +8348,21 @@ BEGIN
                 native_delta_metadata->>'native_payload_sha256';
             native_semantic_payload_sha256 :=
                 ii42_bytea_sha256(native_delta_payload);
+            native_doc_map :=
+                COALESCE(native_delta_metadata->'native_doc_map', '[]'::jsonb);
+            IF jsonb_typeof(native_doc_map) = 'array' THEN
+                native_doc_map_records := jsonb_array_length(native_doc_map);
+                native_doc_map_ready :=
+                    native_doc_map_records > 0
+                    AND COALESCE(
+                        native_delta_metadata->>'native_doc_map_format',
+                        ''
+                    ) = 'A210.doc_ord_doc_key_heap_tid_v1';
+            ELSE
+                native_doc_map := '[]'::jsonb;
+                native_doc_map_records := 0;
+                native_doc_map_ready := false;
+            END IF;
             native_semantic_payload_checksum_valid :=
                 native_semantic_expected_payload_sha256 IS NOT NULL
                 AND native_semantic_expected_payload_sha256 =
@@ -8418,9 +8437,31 @@ BEGIN
     native_materialized_current :=
         native_semantic_delta_valid
         AND native_materialized_exists
-        AND overlay_signature_complete
         AND native_delta_metadata->>'base_generation_id' = generation_id
-        AND native_delta_metadata->'overlay_signature' = overlay_signature;
+        AND (
+            (
+                overlay_delta_rows > 0
+                AND overlay_signature_complete
+                AND native_delta_metadata->'overlay_signature'
+                    = overlay_signature
+            )
+            OR (
+                overlay_delta_rows = 0
+                AND native_doc_map_ready
+                AND COALESCE(
+                    native_delta_metadata->>'materialization_source',
+                    ''
+                ) = 'native_semantic_ingestion_payload_plan'
+            )
+        );
+    native_direct_materialized_current :=
+        native_materialized_current
+        AND overlay_delta_rows = 0
+        AND native_doc_map_ready
+        AND COALESCE(
+            native_delta_metadata->>'materialization_source',
+            ''
+        ) = 'native_semantic_ingestion_payload_plan';
     materialized_current :=
         generation_table_materialized_current OR native_materialized_current;
     shared_preload_resident := ii42_index_shared_preload_resident(index_name);
@@ -8441,7 +8482,8 @@ BEGIN
         );
     native_semantic_delta_clear_due :=
         overlay_delta_rows = 0
-        AND native_semantic_delta_present;
+        AND native_semantic_delta_present
+        AND NOT native_direct_materialized_current;
     native_semantic_delta_query_eligible :=
         materialized_current
         AND native_semantic_delta_present
@@ -8480,6 +8522,8 @@ BEGIN
         OR native_semantic_delta_query_eligible
         OR foreground_query_offloads_semantic_delta;
     foreground_semantic_delta_query_source := CASE
+        WHEN native_semantic_delta_query_eligible THEN
+            'native_semantic_delta_pages'
         WHEN overlay_delta_rows = 0 THEN
             'base_only_no_semantic_delta'
         WHEN materialized_current
@@ -8487,8 +8531,6 @@ BEGIN
             AND shared_resident_holder_available
             AND shared_resident_current THEN
             'shared_resident_semantic_delta'
-        WHEN native_semantic_delta_query_eligible THEN
-            'native_semantic_delta_pages'
         WHEN materialized_current AND NOT shared_preload_resident THEN
             'generation_table_semantic_delta'
         WHEN NOT materialized_current AND NOT shared_preload_resident THEN
@@ -8514,6 +8556,16 @@ BEGIN
             generation_table_materialized_current,
         'native_materialized_exists', native_materialized_exists,
         'native_materialized_current', native_materialized_current,
+        'native_direct_materialized_current',
+            native_direct_materialized_current,
+        'native_doc_map_ready', native_doc_map_ready,
+        'native_doc_map_records', native_doc_map_records,
+        'native_doc_map_format',
+            native_delta_metadata->>'native_doc_map_format',
+        'native_materialization_source',
+            native_delta_metadata->>'materialization_source'
+    )
+    || jsonb_build_object(
         'shared_preload_resident', shared_preload_resident,
         'shared_resident_available', shared_resident_holder_available,
         'shared_resident_holder_available',
@@ -9734,6 +9786,344 @@ payload without mutating persistent index pages. This proves the native
 debt-log stream can drive the encoder and payload builder directly, while
 separately reporting why direct native page store is still unsafe or not
 attached.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_native_ingestion_apply_empty_tail(
+    index_name regclass,
+    max_rows int4 DEFAULT NULL,
+    impact_head_size int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    overlay_table regclass;
+    debt_table regclass;
+    generation_id text;
+    overlay_status jsonb;
+    batch_plan jsonb;
+    native_status_before text;
+    native_status_after text;
+    semantic_delta_status jsonb := '{}'::jsonb;
+    native_counter_sync jsonb := '{}'::jsonb;
+    record_info jsonb;
+    encoded jsonb;
+    atom_ids int4[];
+    atom_weights real[];
+    atom_sources int2[];
+    effective_head_size int4 := COALESCE(impact_head_size, 128);
+    pending_total int4 := 0;
+    batch_rows int4 := 0;
+    encoded_rows int4 := 0;
+    resolved_rows int4 := 0;
+    generation bytea;
+    native_doc_map jsonb := '[]'::jsonb;
+    native_doc_map_records int4 := 0;
+    publish_metadata jsonb;
+    apply_blocker text := 'none';
+BEGIN
+    IF effective_head_size <= 0 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic ingestion impact_head_size must be positive';
+    END IF;
+
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    IF NULLIF(generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NULL
+        OR NULLIF(options->>'semantic_debt_table', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing semantic overlay/debt reloptions',
+            index_name;
+    END IF;
+
+    overlay_table := (options->>'semantic_overlay_table')::regclass;
+    debt_table := (options->>'semantic_debt_table')::regclass;
+    overlay_status := ii42_model_mutable_overlay_status(
+        overlay_table,
+        index_name
+    );
+    native_status_before := ii42_index_native_semantic_delta_status(index_name);
+    batch_plan := ii42_model_semantic_native_ingestion_batch(
+        index_name,
+        max_rows
+    );
+
+    pending_total := COALESCE(
+        (
+            batch_plan
+            #>>'{ingestion_plan,record_stream_pending_total_tuples}'
+        )::int4,
+        0
+    );
+    batch_rows := COALESCE((batch_plan->>'batch_row_count')::int4, 0);
+
+    apply_blocker := CASE
+        WHEN COALESCE((overlay_status->>'delta_rows')::int4, 0) > 0
+            OR COALESCE((overlay_status->>'tombstone_rows')::int4, 0) > 0
+            THEN 'sql_overlay_not_empty'
+        WHEN native_status_before LIKE '%present=true%'
+            THEN 'native_semantic_tail_not_empty'
+        WHEN COALESCE(
+            (batch_plan->>'record_stream_batch_ready')::boolean,
+            false
+        ) IS DISTINCT FROM true
+            THEN COALESCE(batch_plan->>'batch_blocker', 'batch_not_ready')
+        WHEN pending_total = 0 OR batch_rows = 0
+            THEN 'no_native_records'
+        WHEN batch_rows <> pending_total
+            THEN 'partial_batch_not_safe_for_empty_tail_apply'
+        WHEN COALESCE((batch_plan->>'delete_rows')::int4, 0) > 0
+            THEN 'delete_records_require_native_tombstone_layout'
+        WHEN COALESCE((batch_plan->>'replace_rows')::int4, 0) > 0
+            THEN 'replace_records_require_native_tombstone_layout'
+        WHEN COALESCE(
+            (batch_plan->>'all_encode_inputs_present')::boolean,
+            false
+        ) IS DISTINCT FROM true
+            THEN 'missing_encode_input'
+        ELSE 'none'
+    END;
+
+    IF apply_blocker <> 'none' THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_ingestion_apply_empty_tail',
+            'index_name', index_name::text,
+            'applied', false,
+            'apply_blocker', apply_blocker,
+            'direct_empty_tail_apply_attached', true,
+            'overlay_status', overlay_status,
+            'native_status_before', native_status_before,
+            'batch_plan', batch_plan
+        );
+    END IF;
+
+    DROP TABLE IF EXISTS pg_temp.ii42_native_ingestion_apply_docs;
+    CREATE TEMP TABLE ii42_native_ingestion_apply_docs (
+        doc_key text PRIMARY KEY,
+        atom_ids int4[] NOT NULL,
+        atom_weights real[] NOT NULL,
+        atom_sources int2[] NOT NULL
+    ) ON COMMIT DROP;
+
+    FOR record_info IN
+        SELECT value
+        FROM jsonb_array_elements(
+            COALESCE(batch_plan->'records', '[]'::jsonb)
+        ) AS records(value)
+        ORDER BY (value->>'row_ordinal')::int4
+    LOOP
+        encoded := ii42_model_encode_text(index_name, record_info->>'input_text');
+
+        SELECT array_agg(value::int4 ORDER BY ordinality)
+        INTO atom_ids
+        FROM jsonb_array_elements_text(encoded->'atoms')
+            WITH ORDINALITY AS atom(value, ordinality);
+
+        SELECT array_agg(value::real ORDER BY ordinality)
+        INTO atom_weights
+        FROM jsonb_array_elements_text(encoded->'weights')
+            WITH ORDINALITY AS weight(value, ordinality);
+
+        IF atom_ids IS NULL
+            OR atom_weights IS NULL
+            OR cardinality(atom_ids) = 0
+            OR cardinality(atom_ids) <> cardinality(atom_weights) THEN
+            RAISE EXCEPTION
+                'ii42 semantic encoder returned invalid atoms for %',
+                record_info->>'doc_key';
+        END IF;
+
+        atom_sources := array_fill(1::int2, ARRAY[cardinality(atom_ids)]);
+
+        INSERT INTO pg_temp.ii42_native_ingestion_apply_docs (
+            doc_key,
+            atom_ids,
+            atom_weights,
+            atom_sources
+        )
+        VALUES (
+            record_info->>'doc_key',
+            atom_ids,
+            atom_weights,
+            atom_sources
+        )
+        ON CONFLICT (doc_key) DO UPDATE SET
+            atom_ids = EXCLUDED.atom_ids,
+            atom_weights = EXCLUDED.atom_weights,
+            atom_sources = EXCLUDED.atom_sources;
+
+        encoded_rows := encoded_rows + 1;
+    END LOOP;
+
+    IF encoded_rows <> batch_rows THEN
+        RAISE EXCEPTION
+            'ii42 native apply encoded % rows but batch expected % rows',
+            encoded_rows,
+            batch_rows;
+    END IF;
+
+    generation := ii42_evidence_atom_build_compact_generation_from_table(
+        'pg_temp.ii42_native_ingestion_apply_docs'::regclass,
+        'doc_key'::name,
+        'atom_ids'::name,
+        'atom_weights'::name,
+        effective_head_size,
+        'atom_sources'::name
+    );
+
+    SELECT
+        COALESCE(
+            jsonb_agg(
+                jsonb_build_object(
+                    'doc_ord', doc_map.doc_ord,
+                    'doc_key', doc_map.doc_key,
+                    'heap_tid', doc_map.heap_tid,
+                    'base_doc_ord', doc_map.base_doc_ord,
+                    'source_row_ordinal', doc_map.source_row_ordinal,
+                    'source_operation', doc_map.source_operation
+                )
+                ORDER BY doc_map.doc_ord
+            ),
+            '[]'::jsonb
+        ),
+        count(*)::int4
+    INTO native_doc_map, native_doc_map_records
+    FROM (
+        SELECT
+            (
+                row_number() OVER (ORDER BY payload_doc.doc_key) - 1
+            )::int4 AS doc_ord,
+            payload_doc.doc_key,
+            NULLIF(record_info.value->>'heap_tid', '') AS heap_tid,
+            NULLIF(record_info.value->>'base_doc_ord', '')::int4
+                AS base_doc_ord,
+            (record_info.value->>'row_ordinal')::int4
+                AS source_row_ordinal,
+            record_info.value->>'operation' AS source_operation
+        FROM pg_temp.ii42_native_ingestion_apply_docs AS payload_doc
+        LEFT JOIN LATERAL (
+            SELECT value
+            FROM jsonb_array_elements(
+                COALESCE(batch_plan->'records', '[]'::jsonb)
+            ) AS records(value)
+            WHERE records.value->>'doc_key' = payload_doc.doc_key
+                AND records.value->>'operation' = 'encode'
+            ORDER BY (records.value->>'row_ordinal')::int4 DESC
+            LIMIT 1
+        ) AS record_info ON true
+    ) AS doc_map;
+
+    IF native_doc_map_records <> encoded_rows THEN
+        RAISE EXCEPTION
+            'ii42 native apply doc map has % rows but encoded % rows',
+            native_doc_map_records,
+            encoded_rows;
+    END IF;
+
+    publish_metadata := jsonb_build_object(
+        'role', 'semantic_delta',
+        'api_version', 'A210',
+        'builder', 'ii42_model_semantic_native_ingestion_apply_empty_tail',
+        'payload_format', 'EATMH002',
+        'compact_payload', true,
+        'materialization_source', 'native_semantic_ingestion_payload_plan',
+        'native_direct_semantic_ingestion', true,
+        'native_empty_tail_apply', true,
+        'native_doc_map_format', 'A210.doc_ord_doc_key_heap_tid_v1',
+        'native_doc_map', native_doc_map,
+        'index_name', index_name::text,
+        'index_oid', index_name::oid,
+        'base_generation_id', generation_id,
+        'delta_generation_id',
+            ii42_model_mutable_semantic_delta_generation_id(index_name),
+        'impact_head_size', effective_head_size,
+        'generation_bytes', octet_length(generation),
+        'native_bundle_format', 'II42NSB1',
+        'source_batch', batch_plan - 'records'
+    );
+
+    native_status_after := ii42_index_native_semantic_delta_store(
+        index_name,
+        ii42_native_semantic_delta_bundle(generation, publish_metadata),
+        encoded_rows
+    );
+
+    FOR record_info IN
+        SELECT value
+        FROM jsonb_array_elements(
+            COALESCE(batch_plan->'records', '[]'::jsonb)
+        ) AS records(value)
+        ORDER BY (value->>'row_ordinal')::int4
+    LOOP
+        PERFORM ii42_model_semantic_debt_resolve(
+            debt_table,
+            index_name,
+            record_info->>'doc_key',
+            'encoded',
+            NULL,
+            jsonb_build_object(
+                'maintained_by',
+                    'ii42_model_semantic_native_ingestion_apply_empty_tail',
+                'semantic_debt_input_source',
+                    'native_semantic_debt_log_records',
+                'native_empty_tail_apply',
+                    true
+            )
+        );
+        resolved_rows := resolved_rows + 1;
+    END LOOP;
+
+    native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
+        debt_table,
+        index_name
+    );
+    semantic_delta_status := ii42_model_mutable_semantic_delta_status(
+        index_name
+    );
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_native_ingestion_apply_empty_tail',
+        'index_name', index_name::text,
+        'applied', true,
+        'apply_blocker', 'none',
+        'direct_empty_tail_apply_attached', true,
+        'encoded_rows', encoded_rows,
+        'resolved_rows', resolved_rows,
+        'payload_bytes', octet_length(generation),
+        'payload_sha256', ii42_bytea_sha256(generation),
+        'payload_validation', ii42_evidence_atom_validate(generation),
+        'native_doc_map_records', native_doc_map_records,
+        'native_doc_map', native_doc_map,
+        'native_status_before', native_status_before,
+        'native_status_after', native_status_after,
+        'native_counter_sync', native_counter_sync,
+        'semantic_delta_status', semantic_delta_status,
+        'metadata', publish_metadata
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_apply_empty_tail(
+    regclass,
+    int4,
+    int4
+) IS
+$ii42_comment$
+Apply a bounded native semantic ingestion batch directly into native semantic
+pages only when the SQL overlay is empty, the native semantic tail is empty, and
+the whole pending batch contains encode records only. This is the first guarded
+direct native write path; it intentionally refuses partial batches, replace
+records, and delete/tombstone records until native append/merge-fold storage is
+available.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_sync_native_counters(
@@ -13057,6 +13447,11 @@ DECLARE
     generation_table_payload_valid boolean := false;
     generation_table_payload_error text;
     native_delta_current boolean := false;
+    native_doc_map jsonb := '[]'::jsonb;
+    native_doc_map_records int4 := 0;
+    native_doc_map_ready boolean := false;
+    native_direct_delta_current boolean := false;
+    effective_delta_rows int8 := 0;
 BEGIN
     IF k IS NULL OR k <= 0 THEN
         RAISE EXCEPTION 'ii42 mutable model query k must be positive';
@@ -13152,6 +13547,25 @@ BEGIN
                         IS NOT NULL
                     AND (native_delta_metadata->>'native_payload_sha256') =
                         ii42_bytea_sha256(native_delta_payload);
+                native_doc_map :=
+                    COALESCE(
+                        native_delta_metadata->'native_doc_map',
+                        '[]'::jsonb
+                    );
+                IF jsonb_typeof(native_doc_map) = 'array' THEN
+                    native_doc_map_records :=
+                        jsonb_array_length(native_doc_map);
+                    native_doc_map_ready :=
+                        native_doc_map_records > 0
+                        AND COALESCE(
+                            native_delta_metadata->>'native_doc_map_format',
+                            ''
+                        ) = 'A210.doc_ord_doc_key_heap_tid_v1';
+                ELSE
+                    native_doc_map := '[]'::jsonb;
+                    native_doc_map_records := 0;
+                    native_doc_map_ready := false;
+                END IF;
                 native_delta_valid :=
                     native_delta_valid
                     AND native_delta_payload_validation LIKE '%valid=true%'
@@ -13202,17 +13616,38 @@ BEGIN
         AND COALESCE(delta_metadata->'overlay_signature' = overlay_signature,
             false);
     native_delta_current :=
-        overlay_delta_rows > 0
-        AND native_delta_valid
+        native_delta_valid
         AND COALESCE(native_delta_metadata->>'role' = 'semantic_delta', false)
         AND COALESCE(
             native_delta_metadata->>'base_generation_id' = generation_id,
             false
         )
-        AND COALESCE(
-            native_delta_metadata->'overlay_signature' = overlay_signature,
-            false
+        AND (
+            (
+                overlay_delta_rows > 0
+                AND COALESCE(
+                    native_delta_metadata->'overlay_signature'
+                        = overlay_signature,
+                    false
+                )
+            )
+            OR (
+                overlay_delta_rows = 0
+                AND native_doc_map_ready
+                AND COALESCE(
+                    native_delta_metadata->>'materialization_source',
+                    ''
+                ) = 'native_semantic_ingestion_payload_plan'
+            )
         );
+    native_direct_delta_current :=
+        native_delta_current
+        AND overlay_delta_rows = 0
+        AND native_doc_map_ready
+        AND COALESCE(
+            native_delta_metadata->>'materialization_source',
+            ''
+        ) = 'native_semantic_ingestion_payload_plan';
     use_materialized_delta :=
         generation_table_delta_current OR native_delta_current;
     shared_preload_resident := ii42_index_shared_preload_resident(index_name);
@@ -13296,10 +13731,15 @@ BEGIN
         USING index_name::oid, generation_id;
         GET DIAGNOSTICS delta_rows = ROW_COUNT;
     ELSE
-        delta_rows := overlay_delta_rows;
+        delta_rows := CASE
+            WHEN native_direct_delta_current THEN native_doc_map_records
+            ELSE overlay_delta_rows
+        END;
     END IF;
 
-    IF delta_rows > 0 THEN
+    effective_delta_rows := delta_rows;
+
+    IF effective_delta_rows > 0 THEN
         DROP TABLE IF EXISTS pg_temp.ii42_mutable_delta_hits;
         CREATE TEMP TABLE ii42_mutable_delta_hits (
             hit_ctid tid,
@@ -13323,51 +13763,117 @@ BEGIN
              * eventual policy; the backend only maps returned doc ordinals
              * back to heap identity for the final merge.
              */
-            EXECUTE format(
-                'WITH delta_map AS MATERIALIZED ('
-                || 'SELECT doc_key, heap_tid, '
-                || '(row_number() OVER (ORDER BY doc_key) - 1)::int4 '
-                || 'AS delta_doc_ord '
-                || 'FROM %s AS delta '
-                || 'WHERE index_oid = $1 '
-                || 'AND generation_id = $2 '
-                || 'AND operation = ''delta'' '
-                || 'AND atom_ids IS NOT NULL '
-                || 'AND atom_weights IS NOT NULL '
-                || 'AND NOT EXISTS ('
-                || 'SELECT 1 FROM pg_temp.ii42_mutable_tombstones AS tomb '
-                || 'WHERE tomb.doc_key = delta.doc_key)'
-                || ') '
-                || 'INSERT INTO pg_temp.ii42_mutable_delta_hits ('
-                || 'hit_ctid, doc_ord, doc_key, score, selected_terms, '
-                || 'candidate_docs, scored_docs, candidate_postings, '
-                || 'rerank_doc_terms, memory_bytes'
-                || ') '
-                || 'SELECT m.heap_tid AS ctid, d.doc_ord, m.doc_key, '
-                || 'd.score, d.selected_terms, d.candidate_docs, '
-                || 'd.scored_docs, d.candidate_postings, '
-                || 'd.rerank_doc_terms, d.memory_bytes '
-                || 'FROM %s AS d '
-                || 'JOIN delta_map AS m ON m.delta_doc_ord = d.doc_ord',
-                overlay_table,
-                CASE
-                    WHEN use_native_materialized_delta THEN
-                        'ii42_evidence_atom_query($9, $4, $5, $6, NULL)'
-                    ELSE
-                        'ii42_evidence_atom_query_by_id('
-                        || '$7, $8, $4, $5, $6, NULL)'
-                END
-            )
-            USING
-                index_name::oid,
-                generation_id,
-                index_name,
-                input_query_atoms,
-                input_query_weights,
-                query_limit,
-                generation_table,
-                delta_generation_id,
-                native_delta_payload;
+            DROP TABLE IF EXISTS pg_temp.ii42_mutable_delta_map;
+            CREATE TEMP TABLE ii42_mutable_delta_map (
+                delta_doc_ord int4 PRIMARY KEY,
+                doc_key text NOT NULL,
+                heap_tid tid
+            ) ON COMMIT DROP;
+
+            IF native_direct_delta_current THEN
+                INSERT INTO pg_temp.ii42_mutable_delta_map (
+                    delta_doc_ord,
+                    doc_key,
+                    heap_tid
+                )
+                SELECT
+                    (entry.value->>'doc_ord')::int4,
+                    entry.value->>'doc_key',
+                    NULLIF(entry.value->>'heap_tid', '')::tid
+                FROM jsonb_array_elements(native_doc_map) AS entry(value)
+                WHERE entry.value ? 'doc_ord'
+                    AND NULLIF(entry.value->>'doc_key', '') IS NOT NULL;
+            ELSE
+                EXECUTE format(
+                    'INSERT INTO pg_temp.ii42_mutable_delta_map ('
+                    || 'delta_doc_ord, doc_key, heap_tid'
+                    || ') '
+                    || 'SELECT '
+                    || '(row_number() OVER (ORDER BY doc_key) - 1)::int4, '
+                    || 'doc_key, heap_tid '
+                    || 'FROM %s AS delta '
+                    || 'WHERE index_oid = $1 '
+                    || 'AND generation_id = $2 '
+                    || 'AND operation = ''delta'' '
+                    || 'AND atom_ids IS NOT NULL '
+                    || 'AND atom_weights IS NOT NULL '
+                    || 'AND NOT EXISTS ('
+                    || 'SELECT 1 '
+                    || 'FROM pg_temp.ii42_mutable_tombstones AS tomb '
+                    || 'WHERE tomb.doc_key = delta.doc_key)',
+                    overlay_table
+                )
+                USING index_name::oid, generation_id;
+            END IF;
+
+            IF use_native_materialized_delta THEN
+                INSERT INTO pg_temp.ii42_mutable_delta_hits (
+                    hit_ctid,
+                    doc_ord,
+                    doc_key,
+                    score,
+                    selected_terms,
+                    candidate_docs,
+                    scored_docs,
+                    candidate_postings,
+                    rerank_doc_terms,
+                    memory_bytes
+                )
+                SELECT
+                    m.heap_tid AS ctid,
+                    d.doc_ord,
+                    m.doc_key,
+                    d.score,
+                    d.selected_terms,
+                    d.candidate_docs,
+                    d.scored_docs,
+                    d.candidate_postings,
+                    d.rerank_doc_terms,
+                    d.memory_bytes
+                FROM ii42_evidence_atom_query(
+                    native_delta_payload,
+                    input_query_atoms,
+                    input_query_weights,
+                    query_limit,
+                    NULL
+                ) AS d
+                JOIN pg_temp.ii42_mutable_delta_map AS m
+                    ON m.delta_doc_ord = d.doc_ord;
+            ELSE
+                INSERT INTO pg_temp.ii42_mutable_delta_hits (
+                    hit_ctid,
+                    doc_ord,
+                    doc_key,
+                    score,
+                    selected_terms,
+                    candidate_docs,
+                    scored_docs,
+                    candidate_postings,
+                    rerank_doc_terms,
+                    memory_bytes
+                )
+                SELECT
+                    m.heap_tid AS ctid,
+                    d.doc_ord,
+                    m.doc_key,
+                    d.score,
+                    d.selected_terms,
+                    d.candidate_docs,
+                    d.scored_docs,
+                    d.candidate_postings,
+                    d.rerank_doc_terms,
+                    d.memory_bytes
+                FROM ii42_evidence_atom_query_by_id(
+                    generation_table,
+                    delta_generation_id,
+                    input_query_atoms,
+                    input_query_weights,
+                    query_limit,
+                    NULL
+                ) AS d
+                JOIN pg_temp.ii42_mutable_delta_map AS m
+                    ON m.delta_doc_ord = d.doc_ord;
+            END IF;
         ELSIF use_local_delta_fallback THEN
             /*
              * Keep the foreground query correct with a local fallback, but

@@ -874,6 +874,10 @@ def smoke_sql(model_path: Path) -> str:
             OR to_regprocedure(
                 'ii42_model_semantic_native_ingestion_payload_plan'
                 || '(regclass,int4,int4)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_apply_empty_tail'
+                || '(regclass,int4,int4)'
             ) IS NULL THEN
             RAISE EXCEPTION
                 'ii42 semantic debt native log snapshot helpers are missing';
@@ -4711,6 +4715,249 @@ def a200d_semantic_debt_maintain_sql() -> str:
     '''
 
 
+def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
+    escaped_path = str(model_path).replace("'", "''")
+    builder_expr = a160_builder_expr()
+    payload_hex, query_atoms, query_weights, expected_doc_ords = (
+        make_a160_evidence_payload()
+    )
+    del payload_hex
+    del expected_doc_ords
+    atom_sql = ','.join(str(atom) for atom in query_atoms)
+    weight_sql = ','.join(f'{weight:.6f}' for weight in query_weights)
+    return f'''
+    CREATE TABLE docs_direct (
+        id serial PRIMARY KEY,
+        body text
+    );
+    INSERT INTO docs_direct (body) VALUES
+        ('direct base alpha'),
+        ('direct base beta');
+
+    CREATE INDEX docs_direct_a150_idx
+    ON docs_direct
+    USING ii42 (body)
+    WITH (
+        model = 'pplx_sae_m150_a150_smoke',
+        model_path = '{escaped_path}',
+        generation_table = 'a150.generations',
+        generation_id = 'direct_generation',
+        atom_space = 'a150_smoke',
+        scoring_profile = 'bm25sae_v1',
+        semantic_overlay_table = 'a150.mutable_overlay',
+        semantic_debt_table = 'a150.semantic_debt',
+        semantic_maintenance_max_rows = 4,
+        consistency = 'eventual'
+    );
+
+    SELECT ii42_sae_generation_upsert(
+        'a150.generations'::regclass,
+        'direct_generation',
+        {builder_expr},
+        '{{
+            "purpose": "a210-direct-native-empty-tail-base",
+            "model_id": "pplx_sae_m150_a150_smoke",
+            "atom_space": "a150_smoke",
+            "scoring_profile": "bm25sae_v1"
+        }}'::jsonb
+    );
+
+    DO $$
+    DECLARE
+        apply_status jsonb;
+        second_apply_status jsonb;
+        overlay_status jsonb;
+        debt_status jsonb;
+        semantic_delta_status jsonb;
+        result_keys text[];
+        direct_source text;
+        delta_generation_id text;
+        native_generation_rows int;
+    BEGIN
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_a150_idx'::regclass,
+            'direct-doc',
+            'encode',
+            NULL::tid,
+            'semantic sparse atoms',
+            NULL,
+            '{{"source": "a210-direct-native-empty-tail"}}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_native_ingestion_apply_empty_tail(
+            'docs_direct_a150_idx'::regclass,
+            10,
+            16
+        )
+        INTO apply_status;
+
+        IF apply_status->>'api_version' <> 'A210'
+            OR apply_status->>'operation'
+                <> 'semantic_native_ingestion_apply_empty_tail'
+            OR (
+                apply_status->>'applied'
+            )::boolean IS DISTINCT FROM true
+            OR apply_status->>'apply_blocker' <> 'none'
+            OR (
+                apply_status->>'direct_empty_tail_apply_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (apply_status->>'encoded_rows')::int <> 1
+            OR (apply_status->>'resolved_rows')::int <> 1
+            OR apply_status->>'native_status_after' NOT LIKE '%present=true%'
+            OR apply_status->>'payload_validation' NOT LIKE '%valid=true%'
+            OR (
+                apply_status->>'native_doc_map_records'
+            )::int <> 1
+            OR (
+                apply_status#>>'{{native_doc_map,0,doc_key}}'
+            ) <> 'direct-doc'
+            OR (
+                apply_status
+                #>>'{{semantic_delta_status,native_direct_materialized_current}}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 direct native empty-tail apply mismatch: %',
+                apply_status;
+        END IF;
+
+        SELECT ii42_model_mutable_overlay_status(
+            'a150.mutable_overlay'::regclass,
+            'docs_direct_a150_idx'::regclass
+        )
+        INTO overlay_status;
+
+        IF (overlay_status->>'delta_rows')::int <> 0
+            OR (overlay_status->>'tombstone_rows')::int <> 0 THEN
+            RAISE EXCEPTION
+                'A210 direct native apply should not write SQL overlay: %',
+                overlay_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_a150_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (debt_status->>'pending_total_tuples')::int <> 0
+            OR (debt_status->>'encoded_tuples')::int <> 1
+            OR (
+                debt_status->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 direct native apply debt status mismatch: %',
+                debt_status;
+        END IF;
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_direct_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+
+        IF (
+            semantic_delta_status->>'native_materialized_current'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_direct_materialized_current'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'generation_table_materialized_current'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'materialized_generation_current'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_doc_map_ready'
+            )::boolean IS DISTINCT FROM true
+            OR (semantic_delta_status->>'native_doc_map_records')::int <> 1
+            OR semantic_delta_status->>'native_materialization_source'
+                <> 'native_semantic_ingestion_payload_plan'
+            OR (
+                semantic_delta_status->>'foreground_uses_native_semantic_delta'
+            )::boolean IS DISTINCT FROM true
+            OR semantic_delta_status->>'foreground_semantic_delta_query_source'
+                <> 'native_semantic_delta_pages'
+            OR (
+                semantic_delta_status->>'native_semantic_delta_clear_due'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 direct native materialized status mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        SELECT array_agg(doc_key ORDER BY rank)
+        INTO result_keys
+        FROM ii42_model_mutable_query_atoms(
+            'docs_direct_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            4
+        );
+
+        IF result_keys[1] <> 'direct-doc'
+            OR array_position(result_keys, 'direct-doc') IS DISTINCT FROM 1
+        THEN
+            RAISE EXCEPTION
+                'A210 direct native query did not rank direct-doc first: %',
+                result_keys;
+        END IF;
+
+        SELECT source_kind
+        INTO direct_source
+        FROM ii42_model_mutable_query_atoms(
+            'docs_direct_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            4
+        )
+        WHERE doc_key = 'direct-doc';
+
+        IF direct_source <> 'delta' THEN
+            RAISE EXCEPTION
+                'A210 direct native query source mismatch: %',
+                direct_source;
+        END IF;
+
+        SELECT ii42_model_mutable_semantic_delta_generation_id(
+            'docs_direct_a150_idx'::regclass
+        )
+        INTO delta_generation_id;
+
+        SELECT count(*)
+        INTO native_generation_rows
+        FROM a150.generations
+        WHERE generation_id = delta_generation_id;
+
+        IF native_generation_rows <> 0 THEN
+            RAISE EXCEPTION
+                'A210 direct native apply should not write delta generation rows: %',
+                native_generation_rows;
+        END IF;
+
+        SELECT ii42_model_semantic_native_ingestion_apply_empty_tail(
+            'docs_direct_a150_idx'::regclass,
+            10,
+            16
+        )
+        INTO second_apply_status;
+
+        IF (
+            second_apply_status->>'applied'
+        )::boolean IS DISTINCT FROM false
+            OR second_apply_status->>'apply_blocker'
+                <> 'native_semantic_tail_not_empty' THEN
+            RAISE EXCEPTION
+                'A210 direct native second apply should be blocked: %',
+                second_apply_status;
+        END IF;
+    END;
+    $$;
+    '''
+
+
 def a200e_semantic_hardening_sql() -> str:
     return '''
     ALTER INDEX docs_a170_idx SET (
@@ -5613,6 +5860,9 @@ def main() -> None:
             run_psql(args, args.db, a210_lightweight_fold_payload_state_sql())
             run_psql(args, args.db, a200c_semantic_debt_sql())
             run_psql(args, args.db, a200d_semantic_debt_maintain_sql())
+            run_psql(args, args.db, a210_direct_native_empty_tail_apply_sql(
+                model_path,
+            ))
             run_psql(args, args.db, a200e_semantic_hardening_sql())
             run_psql(args, args.db, a200f_mutable_compaction_sql())
             run_psql_expect_error(

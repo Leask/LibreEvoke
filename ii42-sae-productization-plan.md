@@ -117,7 +117,9 @@ Implemented and verified:
   EATMH002 semantic deltas into the index and serve validated fallback/native
   semantic queries; the debt-log path can store, validate, load, and clear
   native debt bytes with restart-crash coverage. SQL debt ledgers remain
-  authoritative, and direct native semantic ingestion is still disabled;
+  authoritative, but A210 now includes a guarded empty-tail encode-only direct
+  native semantic apply path that stores a compact payload and native doc map
+  without a generation-table semantic-delta row;
 - A210 shared-holder convergence for issue #18: shared-preload foreground text
   and field-aware queries avoid backend-local large delta rebuilds, uncovered hot
   debt wakes bounded maintenance, append-only lexical/text deltas and delete
@@ -159,9 +161,11 @@ Not implemented yet:
   native semantic payload/debt-log page primitives. Mutable semantic queries can
   read the native payload in fallback/non-hot paths, while the hot
   shared-preload default still prefers the shared-holder bridge. Native debt log
-  bytes are durable and inspectable, but SQL debt ledgers still drive worker
-  selection until direct native semantic ingestion is implemented. Maintenance
-  status now separates lightweight multi-delta fold pressure from execution
+  bytes are durable and inspectable, and SQL debt ledgers still drive worker
+  selection for the general case. A guarded empty-tail encode-only direct native
+  apply path exists, but append/merge ingestion, delete/replace/tombstone
+  handling, and semantic multi-delta fold are not complete. Maintenance status
+  now separates lightweight multi-delta fold pressure from execution
   readiness, and the first payload-complete lexical/tombstone fold path executes
   without a heap scan. Counter-only, stale, corrupt, or incomplete delta states
   still fall back to the heap-backed online rebuild path, with a
@@ -236,7 +240,7 @@ The exact names can still change. The important shape is:
 | Read-only generation storage | Usable | Product helpers publish/delete model-backed generations from `bytea`, server-local files, and precomputed atom tables |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
 | Cache and preload | Partial | Extend shared generation cache/preload policy to model and SAE generation payloads |
-| Maintenance model | A200f/A210 bridge implemented; A200g native semantic payload and debt-log page primitives added; native semantic debt counter mirror added; payload-complete lightweight fold execution added | Follow `ii42-mutable-hybrid-index-plan.md`: contract/status plus base+delta+tombstone SQL overlay query, configured overlay/debt/threshold reloptions, SQL semantic debt ledger, semantic maintenance plan, direct debt maintain, due-helper integration, C worker semantic-only fallback, configured foreground debt bridge, shared-preload text-delta worker wakeup/offload counters, append-only shared text-delta mini-index publication/attach, shared tombstone negative generation attach, reusable semantic delta generation publish/query bridge, native-only semantic delta page publication, native semantic debt log store/load/status/validate/clear, stale native debt-log repair before shared semantic maintenance consumption, manual preload and auto-preload lexical/tombstone/semantic delta publication for resident hot bases, full rebuild fold/retire smoke, retired-generation finalizer, native semantic payload page store/load/status/clear, semantic-publish mirroring into native pages, native semantic debt counter mirror/status sync, lifecycle counter resync on generation upsert/delete/finalize, native tail reuse/truncation after shrink/clear, finalize-time orphan native tail cleanup, fallback native semantic query, semantic query-source diagnostics, explicit SQL-ledger vs native-counter-mirror vs native-payload-mirror vs native-debt-log vs native-ingestion status fields, lightweight fold execution-ready/blocker diagnostics, and payload-complete lightweight fold execution exist; next step is parsing native debt-log records for direct semantic posting ingestion and extending lightweight fold to counter-only/native semantic tail cases for full BM25+SAE issue #18 closure |
+| Maintenance model | A200f/A210 bridge implemented; A200g native semantic payload and debt-log page primitives added; native semantic debt counter mirror added; payload-complete lightweight fold execution added; guarded empty-tail native semantic direct apply added | Follow `ii42-mutable-hybrid-index-plan.md`: contract/status plus base+delta+tombstone SQL overlay query, configured overlay/debt/threshold reloptions, SQL semantic debt ledger, semantic maintenance plan, direct debt maintain, due-helper integration, C worker semantic-only fallback, configured foreground debt bridge, shared-preload text-delta worker wakeup/offload counters, append-only shared text-delta mini-index publication/attach, shared tombstone negative generation attach, reusable semantic delta generation publish/query bridge, native-only semantic delta page publication, native semantic debt log store/load/status/validate/clear, stale native debt-log repair before shared semantic maintenance consumption, manual preload and auto-preload lexical/tombstone/semantic delta publication for resident hot bases, full rebuild fold/retire smoke, retired-generation finalizer, native semantic payload page store/load/status/clear, semantic-publish mirroring into native pages, native semantic debt counter mirror/status sync, lifecycle counter resync on generation upsert/delete/finalize, native tail reuse/truncation after shrink/clear, finalize-time orphan native tail cleanup, fallback native semantic query, semantic query-source diagnostics, explicit SQL-ledger vs native-counter-mirror vs native-payload-mirror vs native-debt-log vs native-ingestion status fields, lightweight fold execution-ready/blocker diagnostics, payload-complete lightweight fold execution, and empty-tail native semantic apply exist; next step is native append/merge ingestion plus delete/replace/tombstone handling and semantic multi-delta fold for full BM25+SAE issue #18 closure |
 | Regression tests | Usable | A150/A160 smoke and parity suite cover registry, manifest failures, metadata round-trip, table status, publish helpers, direct/resident/product/text parity, and installcheck |
 | Benchmark gate | Partial | Product-path synthetic/JSONL harness exists for BM25/field-aware BM25/SAE fixture latency, generation timing, queue behavior, sizes, and EXPLAIN; official full-corpus quality/cost gate remains open |
 | Packaging | Open | Bundle model runtime dependencies and document server-local model installation |
@@ -1308,23 +1312,29 @@ Current completed slice:
    SQL authority boundary. `ii42_model_semantic_native_ingestion_plan(...)` now
    packages that boundary into one readiness/control-plane surface: native
    record-stream consistency, current worker input source, SQL-ledger authority,
-   materialized semantic target, and the explicit fact that direct native
-   semantic posting ingestion is not attached yet.
+   materialized semantic target, and the explicit fact that only the guarded
+   empty-tail direct native posting apply path is attached.
    `ii42_model_semantic_native_ingestion_batch(index, max_rows)` now exposes the
    corresponding bounded data-plane staging surface: deterministic native
    records, operation counts, input byte totals, input-completeness checks,
-   current materialization target, and the explicit
-   `direct_native_semantic_posting_ingestion_not_attached` blocker. This lets the
-   next C storage slice consume one stable batch ABI without making SQL debt rows
-   non-authoritative yet.
+   current materialization target, and a non-mutating batch ABI. Direct native
+   storage is handled by the stricter empty-tail apply helper, while general
+   append/merge ingestion still keeps SQL debt rows authoritative.
    `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows,
    head_size)` now advances that staging path one step further by encoding the
    native batch directly into an `EATMH002` compact payload and reporting
    validation, bytes, checksum, and the native doc map needed to translate
    payload doc ordinals back to document identity without the SQL overlay. It
-   deliberately does not store that payload into native pages yet, because the
-   safe product path still needs an append/merge-fold native semantic layout
+   deliberately does not store that payload into native pages by itself, because
+   the safe product path still needs an append/merge-fold native semantic layout
    instead of replacing the whole semantic tail with one partial batch.
+   `ii42_model_semantic_native_ingestion_apply_empty_tail(index, max_rows,
+   head_size)` is the first direct store path on top of that plan: it only runs
+   when the native semantic tail and SQL overlay are empty, the batch covers all
+   pending encode records, and there are no delete/replace records. It stores
+   the compact payload and doc map in native pages, resolves the SQL debt rows,
+   and lets foreground query serve the native-only delta without a
+   generation-table semantic-delta row.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also

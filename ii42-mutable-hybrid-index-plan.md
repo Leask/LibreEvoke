@@ -239,8 +239,8 @@ index-AM semantic ingestion and deeper fold coverage. A200/A210 status surfaces
 now make that boundary explicit: SQL overlay/debt ledgers are attached, native
 semantic page storage is available
 as a materialized semantic-delta mirror, native semantic debt counters are
-attached as a mirror, and direct native index-AM semantic posting ingestion
-remains disabled until the next storage slice lands.
+attached as a mirror, and the first direct native index-AM semantic posting
+ingestion slice is intentionally limited to the empty-tail encode-only case.
 The latest slice adds `ii42_model_mutable_semantic_delta_publish_native(...)`,
 `ii42_model_semantic_debt_maintain_native(...)`, and the explicit
 `native_semantic_delta_maintenance` reloption. Together they materialize the
@@ -253,12 +253,16 @@ point. The public manual wrapper,
 `ii42_model_semantic_debt_maintain(...)`, follows the same reloption so manual
 operator repair cannot diverge from the C worker or SQL due-helper route. This
 still leaves SQL overlay/debt ingestion as the upstream source of records;
-direct native semantic posting ingestion remains the next storage
-boundary. Foreground mutable queries now also reuse the same payload that passed
-native page, bundle, checksum, and EATMH validation instead of reloading and
-extracting native bytes again inside the dynamic query. That keeps lifecycle
-status and query execution on the same proven payload surface while native pages
-remain a materialized semantic-delta source. Manual and automatic preload now
+native direct ingestion is only attached for a guarded empty-tail, encode-only,
+full-batch apply path that can build a compact EATMH002 payload plus a native
+doc map, store it in native pages, resolve the SQL debt rows, and let foreground
+query translate native `doc_ord` values back to document keys without a
+generation-table semantic-delta row. Foreground mutable queries now also reuse
+the same payload that passed native page, bundle, checksum, and EATMH validation
+instead of reloading and extracting native bytes again inside the dynamic query.
+That keeps lifecycle status and query execution on the same proven payload
+surface while native pages remain a materialized semantic-delta source. Manual
+and automatic preload now
 also walk the native semantic page segment through the same structural
 validation hook, report the warmed page count in manual preload output, and
 avoid leaving the first foreground native-semantic query to discover cold page
@@ -1470,10 +1474,13 @@ The current shared delta implementation is intentionally narrow:
   readiness boundary in one machine-readable surface: whether the native debt-log
   record stream is present and consistent, whether the current worker route can
   consume it, whether SQL ledger rows are still authoritative, and whether
-  direct native semantic posting ingestion is attached. For now it deliberately
-  reports direct posting ingestion as not attached; the value is that operators,
-  tests, and future C ingestion work can all inspect the same boundary instead
-  of inferring it from several lower-level helpers.
+  direct native semantic posting ingestion is attached. A210 now also exposes
+  `ii42_model_semantic_native_ingestion_apply_empty_tail(...)`, a deliberately
+  narrow direct apply helper for the safe empty-tail encode-only case. It
+  refuses partial batches, delete/replace records, non-empty native semantic
+  tails, and non-empty SQL overlay deltas, then stores a compact native semantic
+  payload and doc map directly in index pages. General append/merge ingestion,
+  tombstone handling, and multi-delta semantic fold remain outside this slice.
 - the built-in C worker candidate comparator now carries the same shared-holder
   convergence signals as the SQL due helper: semantic shared-resident repair,
   lexical delta publish due, tombstone delta publish due, and covered-delta
@@ -1590,10 +1597,10 @@ ingestion is authoritative yet.
 `ii42_model_semantic_native_ingestion_batch(index, max_rows)` now packages the
 same validated stream into a deterministic bounded batch: sorted records, row
 counts, operation counts, input-byte totals, input-completeness checks, current
-worker source, and the explicit blocker
-`direct_native_semantic_posting_ingestion_not_attached`. This gives the future
-C ingestion path a stable data-plane contract while preserving the current
-SQL-ledger authority boundary.
+worker source, and a non-mutating data-plane contract. Direct storage is handled
+by the stricter empty-tail apply helper, not by the batch-plan probe itself.
+This keeps the future C ingestion path stable while preserving the current
+SQL-ledger authority boundary for general append/merge cases.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, builds an `EATMH002` compact semantic payload,
