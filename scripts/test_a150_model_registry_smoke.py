@@ -5894,6 +5894,18 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             ) <> 'direct-doc'
             OR (
                 apply_status
+                #>>'{{resolve_preflight,ready}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                apply_status
+                #>>'{{resolve_preflight,locks_acquired}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                apply_status
+                #>>'{{resolve_preflight,matched_rows}}'
+            )::int <> 1
+            OR (
+                apply_status
                 #>>'{{semantic_delta_status,native_direct_materialized_current}}'
             )::boolean IS DISTINCT FROM true
             OR (
@@ -6173,6 +6185,18 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 maintain_status
+                #>>'{{direct_merge_apply,resolve_preflight,ready}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                #>>'{{direct_merge_apply,resolve_preflight,locks_acquired}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                #>>'{{direct_merge_apply,resolve_preflight,matched_rows}}'
+            )::int <> 1
+            OR (
+                maintain_status
                 #>>'{{direct_merge_apply,semantic_delta_status,native_direct_materialized_current}}'
             )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION
@@ -6236,6 +6260,18 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 maintain_status->'direct_merge_apply'
                 ->>'native_tombstone_only_tail'
             )::boolean IS DISTINCT FROM false
+            OR (
+                maintain_status
+                #>>'{{direct_merge_apply,resolve_preflight,ready}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                #>>'{{direct_merge_apply,resolve_preflight,locks_acquired}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                #>>'{{direct_merge_apply,resolve_preflight,matched_rows}}'
+            )::int <> 1
             OR (
                 maintain_status
                 #>>'{{direct_merge_apply,semantic_delta_status,native_direct_materialized_current}}'
