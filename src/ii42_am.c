@@ -5242,6 +5242,257 @@ ii42_model_semantic_native_ingestion_resolve_preflight_c(PG_FUNCTION_ARGS)
     PG_RETURN_POINTER(result);
 }
 
+PG_FUNCTION_INFO_V1(ii42_model_semantic_native_ingestion_resolve_batch_c);
+Datum
+ii42_model_semantic_native_ingestion_resolve_batch_c(PG_FUNCTION_ARGS)
+{
+    Oid debt_table_oid;
+    Oid index_oid;
+    text *generation_id;
+    Jsonb *batch_plan;
+    text *maintained_by;
+    Jsonb *metadata;
+    Oid argtypes[6] = {
+        JSONBOID,
+        OIDOID,
+        TEXTOID,
+        OIDOID,
+        TEXTOID,
+        JSONBOID
+    };
+    Datum values[6];
+    char *debt_table_name;
+    char *query;
+    int spi_result;
+    Datum result_datum;
+    bool isnull = false;
+    Jsonb *result;
+
+    if (PG_ARGISNULL(0) ||
+        PG_ARGISNULL(1) ||
+        PG_ARGISNULL(2) ||
+        PG_ARGISNULL(3) ||
+        PG_ARGISNULL(4) ||
+        PG_ARGISNULL(5))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 native semantic resolve batch arguments "
+                    "are required"))
+        );
+    }
+
+    debt_table_oid = PG_GETARG_OID(0);
+    index_oid = PG_GETARG_OID(1);
+    generation_id = PG_GETARG_TEXT_PP(2);
+    batch_plan = PG_GETARG_JSONB_P(3);
+    maintained_by = PG_GETARG_TEXT_PP(4);
+    metadata = PG_GETARG_JSONB_P(5);
+
+    debt_table_name = ii42_am_qualified_relation_name(debt_table_oid);
+    query = psprintf(
+        "WITH records AS ("
+        "    SELECT "
+        "        row_ordinal,"
+        "        doc_key,"
+        "        operation,"
+        "        input_text_hash,"
+        "        base_doc_ord "
+        "    FROM jsonb_to_recordset("
+        "        COALESCE($1->'records', '[]'::jsonb)"
+        "    ) AS record("
+        "        row_ordinal int4,"
+        "        doc_key text,"
+        "        operation text,"
+        "        input_text_hash text,"
+        "        base_doc_ord int4"
+        "    )"
+        "), matched AS MATERIALIZED ("
+        "    SELECT "
+        "        debt.ctid AS debt_ctid,"
+        "        records.row_ordinal,"
+        "        records.doc_key,"
+        "        records.operation,"
+        "        records.input_text_hash,"
+        "        records.base_doc_ord,"
+        "        CASE "
+        "            WHEN records.operation = 'delete' THEN 'cleared' "
+        "            ELSE 'encoded' "
+        "        END AS new_state "
+        "    FROM records "
+        "    JOIN %s AS debt "
+        "        ON debt.index_oid = $2 "
+        "        AND debt.generation_id = $3 "
+        "        AND debt.state = 'pending' "
+        "        AND debt.doc_key = records.doc_key "
+        "        AND debt.operation = records.operation "
+        "        AND ("
+        "            records.operation = 'delete' "
+        "            OR debt.input_text_hash IS NOT DISTINCT FROM "
+        "                records.input_text_hash"
+        "        ) "
+        "        AND ("
+        "            records.base_doc_ord IS NULL "
+        "            OR debt.base_doc_ord IS NOT DISTINCT FROM "
+        "                records.base_doc_ord"
+        "        )"
+        "), updated AS ("
+        "    UPDATE %s AS debt "
+        "    SET "
+        "        state = matched.new_state,"
+        "        attempt_count = debt.attempt_count + 1,"
+        "        last_error = NULL,"
+        "        metadata = debt.metadata || ("
+        "            COALESCE($6, '{}'::jsonb) "
+        "            || jsonb_strip_nulls(jsonb_build_object("
+        "                'maintained_by', $5,"
+        "                'semantic_debt_input_source',"
+        "                    'native_semantic_debt_log_batch_state',"
+        "                'expected_operation', matched.operation,"
+        "                'expected_input_text_hash',"
+        "                    CASE "
+        "                        WHEN matched.operation = 'delete' "
+        "                            THEN NULL "
+        "                        ELSE matched.input_text_hash "
+        "                    END,"
+        "                'expected_base_doc_ord', matched.base_doc_ord"
+        "            ))"
+        "        ),"
+        "        updated_at = now(),"
+        "        resolved_at = now() "
+        "    FROM matched "
+        "    WHERE debt.ctid = matched.debt_ctid "
+        "    RETURNING "
+        "        matched.row_ordinal,"
+        "        matched.doc_key,"
+        "        matched.operation,"
+        "        matched.new_state"
+        "), missing AS ("
+        "    SELECT records.* "
+        "    FROM records "
+        "    WHERE NOT EXISTS ("
+        "        SELECT 1 "
+        "        FROM updated "
+        "        WHERE updated.row_ordinal = records.row_ordinal"
+        "    )"
+        "), stats AS ("
+        "    SELECT "
+        "        (SELECT count(*)::int4 FROM records) AS batch_rows,"
+        "        (SELECT count(*)::int4 FROM updated) AS resolved_rows,"
+        "        ("
+        "            SELECT count(*)::int4 "
+        "            FROM updated "
+        "            WHERE new_state = 'encoded'"
+        "        ) AS encoded_rows,"
+        "        ("
+        "            SELECT count(*)::int4 "
+        "            FROM updated "
+        "            WHERE new_state = 'cleared'"
+        "        ) AS cleared_rows,"
+        "        COALESCE(("
+        "            SELECT jsonb_agg("
+        "                to_jsonb(missing) "
+        "                ORDER BY missing.row_ordinal"
+        "            ) "
+        "            FROM missing"
+        "        ), '[]'::jsonb) AS missing_records"
+        ") "
+        "SELECT jsonb_build_object("
+        "    'api_version', 'A210',"
+        "    'operation', 'semantic_native_ingestion_resolve_batch',"
+        "    'resolver', 'c_semantic_debt_resolve_batch',"
+        "    'index_name', $2::regclass::text,"
+        "    'debt_table', $4::regclass::text,"
+        "    'generation_id', $3,"
+        "    'batch_manifest_sha256', $1->>'batch_manifest_sha256',"
+        "    'maintained_by', $5,"
+        "    'batch_row_count', stats.batch_rows,"
+        "    'resolved_rows', stats.resolved_rows,"
+        "    'encoded_rows', stats.encoded_rows,"
+        "    'cleared_rows', stats.cleared_rows,"
+        "    'missing_rows', stats.batch_rows - stats.resolved_rows,"
+        "    'ready',"
+        "        stats.batch_rows > 0 "
+        "        AND stats.batch_rows = stats.resolved_rows,"
+        "    'blocker',"
+        "        CASE "
+        "            WHEN stats.batch_rows = 0 THEN 'no_batch_records' "
+        "            WHEN stats.batch_rows <> stats.resolved_rows "
+        "                THEN 'semantic_debt_rows_not_pending' "
+        "            ELSE 'none' "
+        "        END,"
+        "    'missing_records', stats.missing_records"
+        ") "
+        "FROM stats",
+        debt_table_name,
+        debt_table_name
+    );
+
+    values[0] = PointerGetDatum(batch_plan);
+    values[1] = ObjectIdGetDatum(index_oid);
+    values[2] = PointerGetDatum(generation_id);
+    values[3] = ObjectIdGetDatum(debt_table_oid);
+    values[4] = PointerGetDatum(maintained_by);
+    values[5] = PointerGetDatum(metadata);
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("SPI_connect failed: %d", spi_result)));
+    }
+
+    spi_result = SPI_execute_with_args(
+        query,
+        6,
+        argtypes,
+        values,
+        NULL,
+        false,
+        0
+    );
+    if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
+    {
+        uint64 processed = SPI_processed;
+
+        SPI_finish();
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 native semantic resolve batch failed"),
+                errdetail(
+                    "SPI result %d, processed " UINT64_FORMAT ".",
+                    spi_result,
+                    processed
+                )
+            )
+        );
+    }
+
+    result_datum = SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        1,
+        &isnull
+    );
+    if (isnull)
+    {
+        SPI_finish();
+        ereport(
+            ERROR,
+            (errmsg("ii42 native semantic resolve batch returned null"))
+        );
+    }
+
+    result = (Jsonb *) PG_DETOAST_DATUM_COPY(result_datum);
+    SPI_finish();
+    PG_FREE_IF_COPY(generation_id, 2);
+    PG_FREE_IF_COPY(batch_plan, 3);
+    PG_FREE_IF_COPY(maintained_by, 4);
+    PG_FREE_IF_COPY(metadata, 5);
+
+    PG_RETURN_POINTER(result);
+}
+
 static bool
 ii42_shared_resident_digest_key(
     Oid generation_relation,

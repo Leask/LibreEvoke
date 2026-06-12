@@ -117,9 +117,11 @@ Implemented and verified:
   EATMH002 semantic deltas into the index and serve validated fallback/native
   semantic queries; the debt-log path can store, validate, load, and clear
   native debt bytes with restart-crash coverage. SQL debt ledgers remain
-  authoritative, but A210 now includes a guarded empty-tail encode-only direct
-  native semantic apply path that stores a compact payload and native doc map
-  without a generation-table semantic-delta row;
+  authoritative, but A210 now includes guarded empty-tail and append/merge
+  direct native semantic apply paths plus C/SPI row preflight and batch
+  debt-state resolution. These store compact payloads and native doc/tombstone
+  maps without a generation-table semantic-delta row while keeping the SQL
+  ledger authoritative;
 - A210 shared-holder convergence for issue #18: shared-preload foreground text
   and field-aware queries avoid backend-local large delta rebuilds, uncovered hot
   debt wakes bounded maintenance, append-only lexical/text deltas and delete
@@ -174,12 +176,13 @@ Not implemented yet:
   generation-builder bridge instead of PL/pgSQL temp tables. Tail-fold payload
   construction uses the matching SQL CTE plus C EATMH001 generation-builder
   bridge and now reads native delta/tombstone input through one C tail-payload
-  bundle load. The remaining
-  migration is direct semantic posting ingestion and base/native/tombstone fold
-  merge execution in C/index-AM code; finish native C storage migration and tune
-  production memory/latency behavior. Shared-resident EATMH001 folded active
-  bases now return document ids directly from resident bytes without forcing
-  backend cache parsing.
+  bundle load. Direct native page apply now also resolves consumed SQL debt rows
+  through a C/SPI batch updater instead of PL/pgSQL per-row loops. The remaining
+  migration is direct semantic posting ingestion, encoder failure accounting,
+  and base/native/tombstone fold merge execution in C/index-AM code; finish
+  native C storage migration and tune production memory/latency behavior.
+  Shared-resident EATMH001 folded active bases now return document ids directly
+  from resident bytes without forcing backend cache parsing.
   Native tail fold plan/apply also emit and persist
   `A210.native_tail_fold_manifest.v1`, which binds the base generation, native
   tail, tombstone source, debt-log snapshot, and folded payload hashes. That
@@ -1562,8 +1565,8 @@ Current completed slice:
     handing arrays to the compact EATMH002 builders. This reduces duplicated
     PL/pgSQL validation and creates the direct-posting writer handoff boundary,
     while `native_semantic_c_index_am_posting_ingestion_attached` remains false
-    until final semantic posting storage and row accounting move fully into the
-    index AM/worker path.
+    until final semantic posting storage and encoder failure accounting move
+    fully into the index AM/worker path.
 75. A210 moves native semantic debt-row preflight/lock accounting into C/SPI.
     `ii42_model_semantic_native_ingestion_resolve_preflight(...)` keeps its
     public API but now delegates row matching, missing-record reporting, and
@@ -1572,7 +1575,16 @@ Current completed slice:
     shape stays compatible and carries
     `resolver = c_semantic_debt_resolve_preflight`, giving the future direct
     posting writer a C-owned row-accounting boundary while SQL still owns
-    model-option lookup and the final debt resolve transition.
+    model-option lookup.
+76. A210 moves the final direct-apply debt transition into C/SPI.
+    `ii42_model_semantic_native_ingestion_resolve_batch(...)` keeps a
+    SQL-visible wrapper but delegates the batch `encoded`/`cleared` update to
+    `ii42_model_semantic_native_ingestion_resolve_batch_c(...)`. Empty-tail and
+    append/merge direct page apply now report
+    `resolver = c_semantic_debt_resolve_batch` in `resolve_batch` and expose the
+    same route in `native_execution_profile`, so the remaining product gap is
+    semantic encoder invocation/failure handling and final posting storage, not
+    row-by-row SQL debt transition.
 
 Next engineering work:
 
@@ -1612,10 +1624,10 @@ Next engineering work:
    - replace configured foreground semantic debt SQL bridge rows with native
      index-AM semantic debt records; the worker-facing selection surface now
      comes from the validated native debt-log stream, and encoded native-page
-     apply can resolve consumed SQL debt rows, but SQL rows still carry the
-     authoritative lifecycle state;
-   - move native record selection, query-time encoder execution/failure
-     accounting, final semantic posting storage, and the base/native/tombstone
+     apply can resolve consumed SQL debt rows through C/SPI, but SQL rows still
+     carry the authoritative lifecycle state;
+   - move query-time encoder execution/failure accounting,
+     final semantic posting storage, and the base/native/tombstone
      fold merge closer to C/index-AM storage primitives instead of the current
      lifecycle-integrated SQL CTE staging bridge;
    - continue hardening native C lifecycle guards around fold/publish paths;

@@ -888,6 +888,14 @@ def smoke_sql(model_path: Path) -> str:
                 || '(regclass,regclass,text,jsonb,boolean)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_resolve_batch_c'
+                || '(regclass,regclass,text,jsonb,text,jsonb)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_resolve_batch'
+                || '(regclass,regclass,jsonb,text,jsonb)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_model_semantic_native_ingestion_build_payload_from_encoded'
                 || '(regclass,jsonb,jsonb,integer,boolean)'
             ) IS NULL
@@ -5743,6 +5751,18 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             ) <> 'c_semantic_debt_resolve_preflight'
             OR (
                 encoded_apply_status
+                #>>'{{resolve_batch,resolver}}'
+            ) <> 'c_semantic_debt_resolve_batch'
+            OR (
+                encoded_apply_status
+                #>>'{{resolve_batch,ready}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                encoded_apply_status
+                #>>'{{resolve_batch,resolved_rows}}'
+            )::int <> 1
+            OR (
+                encoded_apply_status
                 #>>'{{native_execution_profile,worker_handoff_contract}}'
             ) <> 'A210.encoded_native_page_apply.v1'
             OR (
@@ -5760,6 +5780,18 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 encoded_apply_status
                 #>>'{{native_execution_profile,resolve_lock_matched_rows}}'
+            )::int <> 1
+            OR (
+                encoded_apply_status
+                #>>'{{native_execution_profile,resolve_route}}'
+            ) <> 'c_semantic_debt_resolve_batch'
+            OR (
+                encoded_apply_status
+                #>>'{{native_execution_profile,resolve_batch_ready}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                encoded_apply_status
+                #>>'{{native_execution_profile,resolve_batch_resolved_rows}}'
             )::int <> 1
             OR (
                 encoded_apply_status
@@ -7124,6 +7156,24 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 merge_apply_status
                 #>>'{{native_execution_profile,resolve_lock_matched_rows}}'
+            )::int <> 1
+            OR merge_apply_status#>>'{{resolve_batch,resolver}}'
+                <> 'c_semantic_debt_resolve_batch'
+            OR (
+                merge_apply_status#>>'{{resolve_batch,ready}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                merge_apply_status#>>'{{resolve_batch,resolved_rows}}'
+            )::int <> 1
+            OR merge_apply_status#>>'{{native_execution_profile,resolve_route}}'
+                <> 'c_semantic_debt_resolve_batch'
+            OR (
+                merge_apply_status
+                #>>'{{native_execution_profile,resolve_batch_ready}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                merge_apply_status
+                #>>'{{native_execution_profile,resolve_batch_resolved_rows}}'
             )::int <> 1
             OR merge_apply_status#>>'{{native_execution_profile,route}}'
                 <> 'plpgsql_native_append_merge_from_encoded'

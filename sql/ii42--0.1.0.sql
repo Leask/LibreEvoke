@@ -10619,6 +10619,87 @@ the row matching, missing-record report, and optional row lock are implemented
 by the C/SPI helper.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_ingestion_resolve_batch_c(
+    debt_table regclass,
+    index_name regclass,
+    generation_id text,
+    batch_plan jsonb,
+    maintained_by text,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME',
+    'ii42_model_semantic_native_ingestion_resolve_batch_c'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_resolve_batch_c(
+    regclass,
+    regclass,
+    text,
+    jsonb,
+    text,
+    jsonb
+) IS
+$ii42_comment$
+C/SPI implementation of the A210 native semantic debt-row batch state
+transition. Direct native page apply paths call this only after payload storage
+has succeeded and the same batch has passed locked preflight, so the SQL debt
+ledger and native debt-log stream remain the authoritative lifecycle controls.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_native_ingestion_resolve_batch(
+    debt_table regclass,
+    index_name regclass,
+    batch_plan jsonb,
+    maintained_by text,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    generation_id text;
+BEGIN
+    IF NULLIF(maintained_by, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 native semantic resolve batch maintained_by is required';
+    END IF;
+
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    IF NULLIF(generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+
+    RETURN ii42_model_semantic_native_ingestion_resolve_batch_c(
+        debt_table,
+        index_name,
+        generation_id,
+        batch_plan,
+        maintained_by,
+        COALESCE(metadata, '{}'::jsonb)
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_resolve_batch(
+    regclass,
+    regclass,
+    jsonb,
+    text,
+    jsonb
+) IS
+$ii42_comment$
+Resolve all SQL semantic debt rows consumed by one A210 native semantic page
+apply batch. This is the public wrapper around the C/SPI batch updater; it keeps
+the API shape close to the existing PL/pgSQL lifecycle functions while avoiding
+per-row resolve calls on the native direct-apply hot path.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_native_ingestion_build_payload_from_encoded(
     index_name regclass,
     batch_plan jsonb,
@@ -12447,8 +12528,7 @@ DECLARE
     native_counter_sync jsonb := '{}'::jsonb;
     semantic_delta_status jsonb := '{}'::jsonb;
     apply_blocker text := 'none';
-    resolve_status jsonb;
-    resolve_row_count int4;
+    resolve_batch jsonb := '{}'::jsonb;
     resolve_preflight jsonb := '{}'::jsonb;
     resolve_lock jsonb := '{}'::jsonb;
 BEGIN
@@ -12682,6 +12762,7 @@ BEGIN
             'payload_rows', payload_rows,
             'resolve_preflight', resolve_preflight,
             'resolve_lock', resolve_lock,
+            'resolve_batch', resolve_batch,
             'batch_plan', batch_plan
         );
     END IF;
@@ -12714,7 +12795,8 @@ BEGIN
         'source_batch',
             (batch_plan - 'records') || jsonb_build_object(
                 'resolve_preflight', resolve_preflight,
-                'resolve_lock', resolve_lock
+                'resolve_lock', resolve_lock,
+                'resolve_batch', resolve_batch
             )
     );
 
@@ -12733,77 +12815,24 @@ BEGIN
     native_tombstone_status_after :=
         ii42_index_native_semantic_tombstone_status(index_name);
 
-    FOR record_info IN
-        SELECT value
-        FROM jsonb_array_elements(
-            COALESCE(batch_plan->'records', '[]'::jsonb)
-        ) AS records(value)
-        ORDER BY (value->>'row_ordinal')::int4
-    LOOP
-        IF record_info->>'operation' IN ('encode', 'replace') THEN
-            resolve_status := ii42_model_semantic_debt_resolve(
-                debt_table,
-                index_name,
-                record_info->>'doc_key',
-                'encoded',
-                NULL,
-                jsonb_build_object(
-                    'maintained_by',
-                        'ii42_model_semantic_native_ingestion_apply_merge',
-                    'semantic_debt_input_source',
-                        'native_semantic_debt_log_batch_state',
-                    'expected_operation', record_info->>'operation',
-                    'expected_input_text_hash',
-                        record_info->>'input_text_hash',
-                    'expected_base_doc_ord',
-                        record_info->>'base_doc_ord',
-                    'native_append_merge_apply',
-                        true
-                )
-            );
-            resolve_row_count := COALESCE(
-                (resolve_status->>'rows_affected')::int4,
-                0
-            );
-            IF resolve_row_count <> 1 THEN
-                RAISE EXCEPTION
-                    'ii42 native merge apply resolved % rows for %',
-                    resolve_row_count,
-                    record_info->>'doc_key';
-            END IF;
-            resolved_rows := resolved_rows + resolve_row_count;
-        ELSIF record_info->>'operation' = 'delete' THEN
-            resolve_status := ii42_model_semantic_debt_resolve(
-                debt_table,
-                index_name,
-                record_info->>'doc_key',
-                'cleared',
-                NULL,
-                jsonb_build_object(
-                    'maintained_by',
-                        'ii42_model_semantic_native_ingestion_apply_merge',
-                    'semantic_debt_input_source',
-                        'native_semantic_debt_log_batch_state',
-                    'expected_operation', record_info->>'operation',
-                    'expected_base_doc_ord',
-                        record_info->>'base_doc_ord',
-                    'native_append_merge_apply',
-                        true
-                )
-            );
-            resolve_row_count := COALESCE(
-                (resolve_status->>'rows_affected')::int4,
-                0
-            );
-            IF resolve_row_count <> 1 THEN
-                RAISE EXCEPTION
-                    'ii42 native merge apply resolved % rows for %',
-                    resolve_row_count,
-                    record_info->>'doc_key';
-            END IF;
-            resolved_rows := resolved_rows + resolve_row_count;
-        END IF;
-    END LOOP;
+    resolve_batch := ii42_model_semantic_native_ingestion_resolve_batch(
+        debt_table,
+        index_name,
+        batch_plan,
+        'ii42_model_semantic_native_ingestion_apply_merge',
+        jsonb_build_object('native_append_merge_apply', true)
+    );
+    resolved_rows := COALESCE((resolve_batch->>'resolved_rows')::int4, 0);
+    IF COALESCE((resolve_batch->>'ready')::boolean, false)
+        IS DISTINCT FROM true
+        OR resolved_rows <> COALESCE(
+            (batch_plan->>'batch_row_count')::int4,
+            0
+        ) THEN
+        RAISE EXCEPTION
+            'ii42 native merge apply batch resolve failed: %',
+            resolve_batch;
+    END IF;
 
     native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
         debt_table,
@@ -12843,6 +12872,7 @@ BEGIN
         'semantic_delta_status', semantic_delta_status,
         'resolve_preflight', resolve_preflight,
         'resolve_lock', resolve_lock,
+        'resolve_batch', resolve_batch,
         'native_execution_profile', jsonb_build_object(
             'route', 'plpgsql_native_append_merge',
             'source', 'native_semantic_tail_plus_native_debt_log',
@@ -12852,6 +12882,11 @@ BEGIN
             'delete_rows', delete_rows,
             'replace_rows', replace_rows,
             'resolved_rows', resolved_rows,
+            'resolve_route', 'c_semantic_debt_resolve_batch',
+            'resolve_batch_ready',
+                COALESCE((resolve_batch->>'ready')::boolean, false),
+            'resolve_batch_resolved_rows',
+                COALESCE((resolve_batch->>'resolved_rows')::int4, 0),
             'payload_rows', payload_rows,
             'payload_bytes', octet_length(generation),
             'native_doc_map_records', native_doc_map_records,
@@ -12930,8 +12965,7 @@ DECLARE
     native_counter_sync jsonb := '{}'::jsonb;
     semantic_delta_status jsonb := '{}'::jsonb;
     apply_blocker text := 'none';
-    resolve_status jsonb;
-    resolve_row_count int4;
+    resolve_batch jsonb := '{}'::jsonb;
     resolve_preflight jsonb := '{}'::jsonb;
     resolve_lock jsonb := '{}'::jsonb;
 BEGIN
@@ -13179,6 +13213,7 @@ BEGIN
             'payload_rows', payload_rows,
             'resolve_preflight', resolve_preflight,
             'resolve_lock', resolve_lock,
+            'resolve_batch', resolve_batch,
             'batch_plan', batch_plan
         );
     END IF;
@@ -13215,6 +13250,7 @@ BEGIN
             (batch_plan - 'records') || jsonb_build_object(
                 'resolve_preflight', resolve_preflight,
                 'resolve_lock', resolve_lock,
+                'resolve_batch', resolve_batch,
                 'encoded_input_contract',
                     'A210.native_ingestion_encoded_records.v1'
             )
@@ -13235,83 +13271,29 @@ BEGIN
     native_tombstone_status_after :=
         ii42_index_native_semantic_tombstone_status(index_name);
 
-    FOR record_info IN
-        SELECT value
-        FROM jsonb_array_elements(
-            COALESCE(batch_plan->'records', '[]'::jsonb)
-        ) AS records(value)
-        ORDER BY (value->>'row_ordinal')::int4
-    LOOP
-        IF record_info->>'operation' IN ('encode', 'replace') THEN
-            resolve_status := ii42_model_semantic_debt_resolve(
-                debt_table,
-                index_name,
-                record_info->>'doc_key',
-                'encoded',
-                NULL,
-                jsonb_build_object(
-                    'maintained_by',
-                        'ii42_model_semantic_native_ingestion'
-                        || '_apply_merge_from_encoded',
-                    'semantic_debt_input_source',
-                        'native_semantic_debt_log_batch_state',
-                    'expected_operation', record_info->>'operation',
-                    'expected_input_text_hash',
-                        record_info->>'input_text_hash',
-                    'expected_base_doc_ord',
-                        record_info->>'base_doc_ord',
-                    'native_append_merge_apply',
-                        true,
-                    'native_append_merge_apply_from_encoded',
-                        true
-                )
-            );
-            resolve_row_count := COALESCE(
-                (resolve_status->>'rows_affected')::int4,
-                0
-            );
-            IF resolve_row_count <> 1 THEN
-                RAISE EXCEPTION
-                    'ii42 encoded native merge apply resolved % rows for %',
-                    resolve_row_count,
-                    record_info->>'doc_key';
-            END IF;
-            resolved_rows := resolved_rows + resolve_row_count;
-        ELSIF record_info->>'operation' = 'delete' THEN
-            resolve_status := ii42_model_semantic_debt_resolve(
-                debt_table,
-                index_name,
-                record_info->>'doc_key',
-                'cleared',
-                NULL,
-                jsonb_build_object(
-                    'maintained_by',
-                        'ii42_model_semantic_native_ingestion'
-                        || '_apply_merge_from_encoded',
-                    'semantic_debt_input_source',
-                        'native_semantic_debt_log_batch_state',
-                    'expected_operation', record_info->>'operation',
-                    'expected_base_doc_ord',
-                        record_info->>'base_doc_ord',
-                    'native_append_merge_apply',
-                        true,
-                    'native_append_merge_apply_from_encoded',
-                        true
-                )
-            );
-            resolve_row_count := COALESCE(
-                (resolve_status->>'rows_affected')::int4,
-                0
-            );
-            IF resolve_row_count <> 1 THEN
-                RAISE EXCEPTION
-                    'ii42 encoded native merge apply resolved % rows for %',
-                    resolve_row_count,
-                    record_info->>'doc_key';
-            END IF;
-            resolved_rows := resolved_rows + resolve_row_count;
-        END IF;
-    END LOOP;
+    resolve_batch := ii42_model_semantic_native_ingestion_resolve_batch(
+        debt_table,
+        index_name,
+        batch_plan,
+        'ii42_model_semantic_native_ingestion_apply_merge_from_encoded',
+        jsonb_build_object(
+            'native_append_merge_apply',
+                true,
+            'native_append_merge_apply_from_encoded',
+                true
+        )
+    );
+    resolved_rows := COALESCE((resolve_batch->>'resolved_rows')::int4, 0);
+    IF COALESCE((resolve_batch->>'ready')::boolean, false)
+        IS DISTINCT FROM true
+        OR resolved_rows <> COALESCE(
+            (batch_plan->>'batch_row_count')::int4,
+            0
+        ) THEN
+        RAISE EXCEPTION
+            'ii42 encoded native merge apply batch resolve failed: %',
+            resolve_batch;
+    END IF;
 
     native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
         debt_table,
@@ -13356,6 +13338,7 @@ BEGIN
         'semantic_delta_status', semantic_delta_status,
         'resolve_preflight', resolve_preflight,
         'resolve_lock', resolve_lock,
+        'resolve_batch', resolve_batch,
         'native_execution_profile', jsonb_build_object(
             'route', 'plpgsql_native_append_merge_from_encoded',
             'worker_handoff_contract',
@@ -13370,6 +13353,11 @@ BEGIN
             'delete_rows', delete_rows,
             'replace_rows', replace_rows,
             'resolved_rows', resolved_rows,
+            'resolve_route', 'c_semantic_debt_resolve_batch',
+            'resolve_batch_ready',
+                COALESCE((resolve_batch->>'ready')::boolean, false),
+            'resolve_batch_resolved_rows',
+                COALESCE((resolve_batch->>'resolved_rows')::int4, 0),
             'payload_rows', payload_rows,
             'payload_bytes', octet_length(generation),
             'native_doc_map_records', native_doc_map_records,
@@ -14759,8 +14747,7 @@ DECLARE
     native_doc_map_records int4 := 0;
     publish_metadata jsonb;
     apply_blocker text := 'none';
-    resolve_status jsonb;
-    resolve_row_count int4;
+    resolve_batch jsonb := '{}'::jsonb;
     resolve_preflight jsonb := '{}'::jsonb;
     resolve_lock jsonb := '{}'::jsonb;
 BEGIN
@@ -14963,6 +14950,7 @@ BEGIN
             'payload_rows', payload_rows,
             'resolve_preflight', resolve_preflight,
             'resolve_lock', resolve_lock,
+            'resolve_batch', resolve_batch,
             'batch_plan', batch_plan
         );
     END IF;
@@ -14993,6 +14981,7 @@ BEGIN
             (batch_plan - 'records') || jsonb_build_object(
                 'resolve_preflight', resolve_preflight,
                 'resolve_lock', resolve_lock,
+                'resolve_batch', resolve_batch,
                 'encoded_input_contract',
                     'A210.native_ingestion_encoded_records.v1'
             )
@@ -15004,46 +14993,26 @@ BEGIN
         encoded_rows
     );
 
-    FOR record_info IN
-        SELECT value
-        FROM jsonb_array_elements(
-            COALESCE(batch_plan->'records', '[]'::jsonb)
-        ) AS records(value)
-        ORDER BY (value->>'row_ordinal')::int4
-    LOOP
-        resolve_status := ii42_model_semantic_debt_resolve(
-            debt_table,
-            index_name,
-            record_info->>'doc_key',
-            'encoded',
-            NULL,
-            jsonb_build_object(
-                'maintained_by',
-                    'ii42_model_semantic_native_ingestion'
-                    || '_apply_empty_tail_from_encoded',
-                'semantic_debt_input_source',
-                    'native_semantic_debt_log_batch_state',
-                'expected_operation', record_info->>'operation',
-                'expected_input_text_hash',
-                    record_info->>'input_text_hash',
-                'native_empty_tail_apply',
-                    true,
-                'native_empty_tail_apply_from_encoded',
-                    true
-            )
-        );
-        resolve_row_count := COALESCE(
-            (resolve_status->>'rows_affected')::int4,
-            0
-        );
-        IF resolve_row_count <> 1 THEN
-            RAISE EXCEPTION
-                'ii42 encoded native empty-tail apply resolved % rows for %',
-                resolve_row_count,
-                record_info->>'doc_key';
-        END IF;
-        resolved_rows := resolved_rows + resolve_row_count;
-    END LOOP;
+    resolve_batch := ii42_model_semantic_native_ingestion_resolve_batch(
+        debt_table,
+        index_name,
+        batch_plan,
+        'ii42_model_semantic_native_ingestion_apply_empty_tail_from_encoded',
+        jsonb_build_object(
+            'native_empty_tail_apply',
+                true,
+            'native_empty_tail_apply_from_encoded',
+                true
+        )
+    );
+    resolved_rows := COALESCE((resolve_batch->>'resolved_rows')::int4, 0);
+    IF COALESCE((resolve_batch->>'ready')::boolean, false)
+        IS DISTINCT FROM true
+        OR resolved_rows <> batch_rows THEN
+        RAISE EXCEPTION
+            'ii42 encoded native empty-tail apply batch resolve failed: %',
+            resolve_batch;
+    END IF;
 
     native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
         debt_table,
@@ -15078,6 +15047,7 @@ BEGIN
         'semantic_delta_status', semantic_delta_status,
         'resolve_preflight', resolve_preflight,
         'resolve_lock', resolve_lock,
+        'resolve_batch', resolve_batch,
         'native_execution_profile', jsonb_build_object(
             'route', 'plpgsql_native_empty_tail_apply_from_encoded',
             'worker_handoff_contract',
@@ -15089,6 +15059,11 @@ BEGIN
                 'A210.native_ingestion_encoded_records.v1',
             'encoded_rows', encoded_rows,
             'resolved_rows', resolved_rows,
+            'resolve_route', 'c_semantic_debt_resolve_batch',
+            'resolve_batch_ready',
+                COALESCE((resolve_batch->>'ready')::boolean, false),
+            'resolve_batch_resolved_rows',
+                COALESCE((resolve_batch->>'resolved_rows')::int4, 0),
             'payload_rows', payload_rows,
             'payload_bytes', octet_length(generation),
             'native_doc_map_records', native_doc_map_records,
@@ -15164,8 +15139,7 @@ DECLARE
     native_doc_map_records int4 := 0;
     publish_metadata jsonb;
     apply_blocker text := 'none';
-    resolve_status jsonb;
-    resolve_row_count int4;
+    resolve_batch jsonb := '{}'::jsonb;
     resolve_preflight jsonb := '{}'::jsonb;
     resolve_lock jsonb := '{}'::jsonb;
 BEGIN
@@ -15370,6 +15344,7 @@ BEGIN
             'payload_rows', payload_rows,
             'resolve_preflight', resolve_preflight,
             'resolve_lock', resolve_lock,
+            'resolve_batch', resolve_batch,
             'batch_plan', batch_plan
         );
     END IF;
@@ -15396,7 +15371,8 @@ BEGIN
         'source_batch',
             (batch_plan - 'records') || jsonb_build_object(
                 'resolve_preflight', resolve_preflight,
-                'resolve_lock', resolve_lock
+                'resolve_lock', resolve_lock,
+                'resolve_batch', resolve_batch
             )
     );
 
@@ -15406,43 +15382,21 @@ BEGIN
         encoded_rows
     );
 
-    FOR record_info IN
-        SELECT value
-        FROM jsonb_array_elements(
-            COALESCE(batch_plan->'records', '[]'::jsonb)
-        ) AS records(value)
-        ORDER BY (value->>'row_ordinal')::int4
-    LOOP
-        resolve_status := ii42_model_semantic_debt_resolve(
-            debt_table,
-            index_name,
-            record_info->>'doc_key',
-            'encoded',
-            NULL,
-            jsonb_build_object(
-                'maintained_by',
-                    'ii42_model_semantic_native_ingestion_apply_empty_tail',
-                'semantic_debt_input_source',
-                    'native_semantic_debt_log_batch_state',
-                'expected_operation', record_info->>'operation',
-                'expected_input_text_hash',
-                    record_info->>'input_text_hash',
-                'native_empty_tail_apply',
-                    true
-            )
-        );
-        resolve_row_count := COALESCE(
-            (resolve_status->>'rows_affected')::int4,
-            0
-        );
-        IF resolve_row_count <> 1 THEN
-            RAISE EXCEPTION
-                'ii42 native empty-tail apply resolved % rows for %',
-                resolve_row_count,
-                record_info->>'doc_key';
-        END IF;
-        resolved_rows := resolved_rows + resolve_row_count;
-    END LOOP;
+    resolve_batch := ii42_model_semantic_native_ingestion_resolve_batch(
+        debt_table,
+        index_name,
+        batch_plan,
+        'ii42_model_semantic_native_ingestion_apply_empty_tail',
+        jsonb_build_object('native_empty_tail_apply', true)
+    );
+    resolved_rows := COALESCE((resolve_batch->>'resolved_rows')::int4, 0);
+    IF COALESCE((resolve_batch->>'ready')::boolean, false)
+        IS DISTINCT FROM true
+        OR resolved_rows <> batch_rows THEN
+        RAISE EXCEPTION
+            'ii42 native empty-tail apply batch resolve failed: %',
+            resolve_batch;
+    END IF;
 
     native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
         debt_table,
@@ -15472,12 +15426,18 @@ BEGIN
         'semantic_delta_status', semantic_delta_status,
         'resolve_preflight', resolve_preflight,
         'resolve_lock', resolve_lock,
+        'resolve_batch', resolve_batch,
         'native_execution_profile', jsonb_build_object(
             'route', 'plpgsql_native_empty_tail_apply',
             'source', 'native_semantic_debt_log_batch_state',
             'target', 'native_semantic_pages',
             'encoded_rows', encoded_rows,
             'resolved_rows', resolved_rows,
+            'resolve_route', 'c_semantic_debt_resolve_batch',
+            'resolve_batch_ready',
+                COALESCE((resolve_batch->>'ready')::boolean, false),
+            'resolve_batch_resolved_rows',
+                COALESCE((resolve_batch->>'resolved_rows')::int4, 0),
             'payload_rows', payload_rows,
             'payload_bytes', octet_length(generation),
             'native_doc_map_records', native_doc_map_records,

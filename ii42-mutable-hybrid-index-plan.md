@@ -159,8 +159,10 @@ native-only semantic maintenance can consume the native debt-log snapshot,
 build empty-tail or append/merge semantic payloads, store first-class tombstone
 pages, and fold a converged native semantic tail into a new EATMH001 active
 generation without going through backend-local query fallback. SQL still owns
-encoder invocation and row-level debt resolution, but manual, SQL scheduler, and
-C worker routes now share the same per-index maintenance lock.
+encoder invocation and failure handling, while direct native page apply uses
+C/SPI helpers for row preflight and final batch debt-state transitions. Manual,
+SQL scheduler, and C worker routes now share the same per-index maintenance
+lock.
 
 Verified A200e/A200f properties:
 
@@ -249,7 +251,9 @@ do not yet replace the SQL ledger for worker ingestion. Native page storage,
 tombstone visibility, append/merge, delete-all tails, and tail-fold lifecycle
 are now closed. The next product-completeness step is general native index-AM
 semantic posting ingestion for record selection, query-time encoding, and
-row-level debt resolve/failure accounting.
+encoder failure accounting plus final semantic posting storage. Row matching,
+locked preflight, and the final `encoded`/`cleared` SQL debt-state transition
+are now C/SPI-owned batch helpers, but the SQL ledger remains authoritative.
 A200/A210 status surfaces now make that boundary explicit: SQL overlay/debt
 ledgers are attached, native semantic page storage is available as a
 materialized semantic-delta mirror, native semantic tombstones are available as
@@ -319,19 +323,23 @@ writer. Append/merge direct apply now has the matching
 accepts a bounded native debt-log batch plus pre-encoded rows, rebuilds the
 merged EATMH002 native tail through the same C compact builder, stores native
 tombstones, resolves SQL debt, and syncs native counters without invoking the
-SQL row-by-row encoder. The remaining direct-ingestion gap is record selection,
-query-time encoder execution/failure accounting, and final index-AM
-posting-storage integration; this still does not claim that the SQL debt ledger
-has stopped being authoritative. Status surfaces now expose this as
+SQL row-by-row encoder. The final debt-row transition for these native page
+apply paths now goes through
+`ii42_model_semantic_native_ingestion_resolve_batch(...)`, backed by the
+`c_semantic_debt_resolve_batch` SPI updater, so empty-tail and append/merge
+apply no longer loop over consumed debt rows in PL/pgSQL. The remaining
+direct-ingestion gap is query-time encoder execution/failure accounting and
+final index-AM posting-storage integration; this still does not claim that the
+SQL debt ledger has stopped being authoritative. Status surfaces now expose this as
 `native_semantic_encoded_worker_data_plane_attached`, keeping the completed
 encoded native-page data plane separate from the unfinished direct C/index-AM
 posting ingestion path.
 The encoded empty-tail and append/merge apply results now also expose
 `worker_handoff_contract = A210.encoded_native_page_apply.v1` plus the
-native-debt batch manifest hash and resolve-lock summary inside the native
-execution profile. That is the stable replacement boundary for moving the
-remaining SQL row loop into a C/index-AM posting writer without changing worker
-or operator-facing JSON.
+native-debt batch manifest hash, resolve-lock summary, and resolve-batch summary
+inside the native execution profile. That is the stable replacement boundary for
+moving the remaining encoder/posting writer into C/index-AM code without
+changing worker or operator-facing JSON.
 
 Semantic maintenance now also repairs a stale native semantic debt-log snapshot
 before consuming semantic debt. The SQL ledger remains authoritative, but a
@@ -1706,10 +1714,9 @@ ledger remains authoritative. The native lifecycle now also has a fold-back
 step: once native semantic debt has converged, the native tail and tombstone
 segments can be folded into the active base generation and retired. The main
 remaining A210 engineering gap is therefore narrower than before: move direct
-semantic record selection, query-time encoding, and row-level debt
-resolve/failure accounting into a native C/index-AM ingestion path, while
-preserving the SQL-visible contract and worker scheduling that already
-converged.
+semantic query-time encoding, encoder failure accounting, and final posting
+storage into a native C/index-AM ingestion path, while preserving the
+SQL-visible contract and worker scheduling that already converged.
 
 A200g/A210 have started this transition with native payload pages, native debt
 counter mirrors, native debt-log pages, native tombstone pages, tail lifecycle
@@ -1717,7 +1724,8 @@ maintenance, C append/merge builders, delete-all empty compact tails, and
 heap-free native-tail fold into the active base generation. The remaining native
 work is narrower now: consume the validated native debt-log record stream inside
 the index-AM semantic posting ingestion path without routing general record
-selection, encoder invocation, and debt-resolution through PL/pgSQL.
+encoder invocation, failure accounting, and final posting storage through
+PL/pgSQL.
 `ii42_model_semantic_debt_native_log_records(...)` is the current SQL-visible
 staging contract for that first step: it expands the native page payload only
 after proving it still matches the authoritative SQL ledger.
@@ -1818,10 +1826,10 @@ in PL/pgSQL. The mutating native-only maintenance fallback now consumes the same
 C-selected batch state, so planning and mutation share the same bounded native
 debt-log snapshot. It still locks/resolves the SQL ledger row and still invokes
 the encoder through the SQL control plane until the direct C/index-AM ingestion
-path owns encoder invocation and row-level debt resolution. The fallback reloads
-that C batch state immediately before row locking/apply, after any direct
-empty-tail, append/merge, or tail-fold attempts, so the mutating SQL fallback
-does not consume a stale pre-attempt snapshot.
+path owns encoder invocation, failure accounting, and final posting storage.
+The fallback reloads that C batch state immediately before row locking/apply,
+after any direct empty-tail, append/merge, or tail-fold attempts, so the
+mutating SQL fallback does not consume a stale pre-attempt snapshot.
 Row resolution is now guarded as well: semantic debt resolve can match optional
 `expected_*` row identity fields, and native direct/fallback consumers pass the
 operation, input hash, base doc ordinal, or exact debt id they consumed before
@@ -1837,9 +1845,12 @@ later guarded resolve remains the final row-accounting transition.
 The row-match and optional `FOR UPDATE` part of that preflight now runs through
 `ii42_model_semantic_native_ingestion_resolve_preflight_c(...)`, a C/SPI helper
 that returns the same JSON contract plus a `c_semantic_debt_resolve_preflight`
-resolver marker. SQL still extracts model options and performs the final
-debt-state transition, but the direct native writer now has a C-owned
-pending/missing/locked row accounting boundary to reuse.
+resolver marker. The follow-up
+`ii42_model_semantic_native_ingestion_resolve_batch_c(...)` helper now performs
+the final batch `encoded`/`cleared` transition with the same row identity
+contract and returns `resolver = c_semantic_debt_resolve_batch`. SQL still
+extracts model options and remains the authority boundary, but direct native
+page apply no longer performs row-by-row debt transition loops in PL/pgSQL.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, hands the encoded doc/atom rows to
