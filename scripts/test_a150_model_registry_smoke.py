@@ -4979,6 +4979,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         merge_plan jsonb;
         merge_apply_status jsonb;
         tail_fold_plan jsonb;
+        blocked_tail_fold_plan jsonb;
         tail_fold_result jsonb;
         maintenance_plan_status jsonb;
         payload_plan jsonb;
@@ -6159,6 +6160,41 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 maintenance_plan_status;
         END IF;
 
+        PERFORM ii42_index_native_semantic_debt_log_store(
+            'docs_direct_a150_idx'::regclass,
+            convert_to(
+                '[{{"doc_key":"stale-fold-debt-log"}}]',
+                'UTF8'
+            ),
+            1
+        );
+        SELECT ii42_model_semantic_native_tail_fold_plan(
+            'docs_direct_a150_idx'::regclass,
+            16
+        )
+        INTO blocked_tail_fold_plan;
+
+        IF (blocked_tail_fold_plan->>'fold_ready')::boolean IS DISTINCT FROM false
+            OR blocked_tail_fold_plan->>'fold_blocker'
+                <> 'native_semantic_debt_log_not_converged'
+            OR (
+                blocked_tail_fold_plan
+                ->'native_debt_log_consistency'
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                blocked_tail_fold_plan
+                #>>'{{native_execution_profile,native_debt_log_consistent}}'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 stale native debt-log fold blocker mismatch: %',
+                blocked_tail_fold_plan;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_sync_configured_native_counters(
+            'docs_direct_a150_idx'::regclass
+        );
+
         SELECT ii42_model_semantic_native_tail_fold_plan(
             'docs_direct_a150_idx'::regclass,
             16
@@ -6189,6 +6225,15 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 tail_fold_plan
                 #>>'{{native_execution_profile,heap_scan_required}}'
             )::boolean IS DISTINCT FROM false
+            OR (
+                tail_fold_plan
+                ->'native_debt_log_consistency'
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                tail_fold_plan
+                #>>'{{native_execution_profile,native_debt_log_consistent}}'
+            )::boolean IS DISTINCT FROM true
             OR (
                 tail_fold_plan
                 #>>'{{native_execution_profile,c_index_am_fold_attached}}'
@@ -6270,6 +6315,16 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 tail_fold_result
                 #>>'{{native_execution_profile,payload_rows}}'
             )::int <> 5
+            OR (
+                tail_fold_result
+                ->'native_tail_fold_apply'
+                ->'native_debt_log_consistency_before'
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                tail_fold_result
+                #>>'{{native_execution_profile,native_debt_log_consistent}}'
+            )::boolean IS DISTINCT FROM true
             OR (
                 tail_fold_result
                 #>>'{{native_execution_profile,c_index_am_fold_attached}}'

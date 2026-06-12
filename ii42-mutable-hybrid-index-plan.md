@@ -1657,6 +1657,12 @@ native-tail clear primitive to drop semantic delta, debt-log, and tombstone
 segments under one maintenance lock. That closes the cleanup side of the native
 lifecycle; the remaining C migration is the merge/build side of direct semantic
 posting ingestion and fold payload construction.
+Native tail-fold planning and apply also gate on the deterministic native
+debt-log snapshot consistency check. A fold is not allowed just because SQL
+semantic debt counters are zero; stale or inconsistent native debt-log pages now
+block the fold until the normal native counter/log sync path clears or repairs
+them. This keeps the semantic delta, tombstone, debt-log, and active-base
+generation lifecycle as one multi-delta contract.
 `ii42_model_semantic_native_ingestion_batch(index, max_rows)` now packages the
 same validated stream into a deterministic bounded batch: sorted records, row
 counts, operation counts, input-byte totals, input-completeness checks, current

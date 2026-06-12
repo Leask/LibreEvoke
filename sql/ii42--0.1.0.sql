@@ -11654,6 +11654,8 @@ DECLARE
     native_tombstone_source text := 'none';
     native_payload_checksum_valid boolean := false;
     debt_status jsonb := '{}'::jsonb;
+    debt_log_consistency jsonb := '{}'::jsonb;
+    debt_log_consistent boolean := true;
     pending_total int8 := 0;
     failed_rows int8 := 0;
     base_rows int4 := 0;
@@ -11683,6 +11685,18 @@ BEGIN
             0
         );
         failed_rows := COALESCE((debt_status->>'failed_tuples')::int8, 0);
+        debt_log_consistency :=
+            ii42_model_semantic_debt_native_log_consistency(
+                debt_table,
+                index_name
+            );
+        debt_log_consistent := COALESCE(
+            (
+                debt_log_consistency
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean,
+            false
+        );
     END IF;
 
     IF blocker = 'none' THEN
@@ -11715,6 +11729,8 @@ BEGIN
             blocker := 'native_semantic_tail_invalid';
         ELSIF pending_total <> 0 OR failed_rows <> 0 THEN
             blocker := 'semantic_debt_not_converged';
+        ELSIF debt_log_consistent IS DISTINCT FROM true THEN
+            blocker := 'native_semantic_debt_log_not_converged';
         ELSE
             BEGIN
                 native_bytes := ii42_index_native_semantic_delta_load(
@@ -11965,6 +11981,7 @@ BEGIN
         'native_tombstone_validation', native_tombstone_validation,
         'native_tombstone_source', native_tombstone_source,
         'semantic_debt', debt_status,
+        'native_debt_log_consistency', debt_log_consistency,
         'native_execution_profile', jsonb_build_object(
             'route', 'plpgsql_native_tail_fold',
             'source', 'native_semantic_tail_plus_tombstones_plus_base_generation',
@@ -11979,6 +11996,7 @@ BEGIN
                 ELSE octet_length(generation)
             END,
             'native_tombstone_source', native_tombstone_source,
+            'native_debt_log_consistent', debt_log_consistent,
             'uses_sql_temp_tables', true,
             'heap_scan_required', false,
             'c_index_am_fold_attached', false,
@@ -12035,6 +12053,8 @@ DECLARE
     native_tombstone_source text := 'none';
     native_payload_checksum_valid boolean := false;
     debt_status jsonb := '{}'::jsonb;
+    debt_log_consistency jsonb := '{}'::jsonb;
+    debt_log_consistent boolean := true;
     pending_total int8 := 0;
     failed_rows int8 := 0;
     base_rows int4 := 0;
@@ -12075,6 +12095,18 @@ BEGIN
             0
         );
         failed_rows := COALESCE((debt_status->>'failed_tuples')::int8, 0);
+        debt_log_consistency :=
+            ii42_model_semantic_debt_native_log_consistency(
+                debt_table,
+                index_name
+            );
+        debt_log_consistent := COALESCE(
+            (
+                debt_log_consistency
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean,
+            false
+        );
     END IF;
 
     IF blocker = 'none' THEN
@@ -12107,6 +12139,8 @@ BEGIN
             blocker := 'native_semantic_tail_invalid';
         ELSIF pending_total <> 0 OR failed_rows <> 0 THEN
             blocker := 'semantic_debt_not_converged';
+        ELSIF debt_log_consistent IS DISTINCT FROM true THEN
+            blocker := 'native_semantic_debt_log_not_converged';
         ELSE
             BEGIN
                 native_bytes := ii42_index_native_semantic_delta_load(
@@ -12340,6 +12374,7 @@ BEGIN
             'native_validation', native_validation,
             'native_tombstone_status_before', native_tombstone_status_before,
             'native_tombstone_validation', native_tombstone_validation,
+            'native_debt_log_consistency', debt_log_consistency,
             'native_execution_profile', jsonb_build_object(
                 'route', 'plpgsql_native_tail_fold',
                 'source',
@@ -12352,6 +12387,7 @@ BEGIN
                 'payload_rows', payload_rows,
                 'payload_bytes', 0,
                 'native_tombstone_source', native_tombstone_source,
+                'native_debt_log_consistent', debt_log_consistent,
                 'uses_sql_temp_tables', true,
                 'heap_scan_required', false,
                 'c_index_am_fold_attached', false,
@@ -12440,6 +12476,7 @@ BEGIN
         'native_tombstone_status_before', native_tombstone_status_before,
         'native_tombstone_status_after', native_tombstone_status_after,
         'native_debt_log_status_after', native_debt_log_status_after,
+        'native_debt_log_consistency_before', debt_log_consistency,
         'overlay_rows_deleted', overlay_deleted,
         'debt_rows_deleted', debt_deleted,
         'native_counter_sync', native_counter_sync,
@@ -12455,6 +12492,7 @@ BEGIN
             'payload_rows', payload_rows,
             'payload_bytes', octet_length(generation),
             'native_tombstone_source', native_tombstone_source,
+            'native_debt_log_consistent', debt_log_consistent,
             'uses_sql_temp_tables', true,
             'heap_scan_required', false,
             'tail_clear_route', native_tail_clear_route,
