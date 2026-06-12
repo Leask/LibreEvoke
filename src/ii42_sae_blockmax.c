@@ -59,6 +59,7 @@
 #define SBMX_RESULT_COLS 14
 #define SBMX_GENERATION_RESULT_COLS 12
 #define SBMX_CANDIDATE_RESULT_COLS 15
+#define SBMX_CANDIDATE_WITH_ID_RESULT_COLS 16
 #define UBMX_RESULT_COLS 18
 #define SBMX_GENERATION_LIST_COLS 4
 #define A150_MODEL_LIST_COLS 6
@@ -8837,15 +8838,18 @@ static void
 sae_emit_candidate_row(
     Tuplestorestate *tupstore,
     TupleDesc tupdesc,
+    const SaePayload *payload,
     const SaeCandidateResult *result,
     const SaeTidMap *tid_map,
     uint32 rank,
-    uint64 memory_bytes)
+    uint64 memory_bytes,
+    bool include_doc_id)
 {
     const SaeScoreRow *row = &result->rows[rank];
-    Datum values[SBMX_CANDIDATE_RESULT_COLS];
-    bool nulls[SBMX_CANDIDATE_RESULT_COLS] = {false};
+    Datum values[SBMX_CANDIDATE_WITH_ID_RESULT_COLS];
+    bool nulls[SBMX_CANDIDATE_WITH_ID_RESULT_COLS] = {false};
     Datum tid_datum;
+    uint32 score_col = include_doc_id ? 4u : 3u;
 
     values[0] = Int32GetDatum((int32) rank + 1);
     if (sae_tid_for_doc_ord(tid_map, row->doc_ord, &tid_datum))
@@ -8858,20 +8862,46 @@ sae_emit_candidate_row(
         values[1] = (Datum) 0;
     }
     values[2] = Int32GetDatum((int32) row->doc_ord);
-    values[3] = Float8GetDatum(row->score);
-    values[4] = Int32GetDatum((int32) result->trace.selected_terms);
-    values[5] = Int32GetDatum((int32) result->trace.candidate_docs);
-    values[6] = Int32GetDatum((int32) result->trace.scored_docs);
-    values[7] = Int64GetDatum(
+    if (include_doc_id)
+    {
+        const char *document_id = NULL;
+
+        if (payload != NULL && row->doc_ord < payload->doc_count)
+        {
+            document_id = payload->docs[row->doc_ord].document_id;
+        }
+        if (document_id == NULL || document_id[0] == '\0')
+        {
+            nulls[3] = true;
+            values[3] = (Datum) 0;
+        }
+        else
+        {
+            values[3] = CStringGetTextDatum(document_id);
+        }
+    }
+    values[score_col] = Float8GetDatum(row->score);
+    values[score_col + 1u] =
+        Int32GetDatum((int32) result->trace.selected_terms);
+    values[score_col + 2u] =
+        Int32GetDatum((int32) result->trace.candidate_docs);
+    values[score_col + 3u] =
+        Int32GetDatum((int32) result->trace.scored_docs);
+    values[score_col + 4u] = Int64GetDatum(
         (int64) result->trace.generator_entry_visits);
-    values[8] = Int64GetDatum(
+    values[score_col + 5u] = Int64GetDatum(
         (int64) result->trace.generator_decoded_postings);
-    values[9] = Int64GetDatum((int64) result->trace.candidate_postings);
-    values[10] = Int64GetDatum((int64) result->trace.rerank_binary_steps);
-    values[11] = Int64GetDatum((int64) result->trace.rerank_slice_hits);
-    values[12] = Int64GetDatum((int64) result->trace.rerank_score_terms);
-    values[13] = Int64GetDatum((int64) result->trace.rerank_doc_terms);
-    values[14] = Int64GetDatum((int64) memory_bytes);
+    values[score_col + 6u] =
+        Int64GetDatum((int64) result->trace.candidate_postings);
+    values[score_col + 7u] =
+        Int64GetDatum((int64) result->trace.rerank_binary_steps);
+    values[score_col + 8u] =
+        Int64GetDatum((int64) result->trace.rerank_slice_hits);
+    values[score_col + 9u] =
+        Int64GetDatum((int64) result->trace.rerank_score_terms);
+    values[score_col + 10u] =
+        Int64GetDatum((int64) result->trace.rerank_doc_terms);
+    values[score_col + 11u] = Int64GetDatum((int64) memory_bytes);
     tuplestore_putvalues(tupstore, tupdesc, values, nulls);
 }
 
@@ -10075,10 +10105,12 @@ ii42_sae_candidate_rerank_generation(PG_FUNCTION_ARGS)
         sae_emit_candidate_row(
             tupstore,
             tupdesc,
+            NULL,
             &result,
             &tid_map,
             rank,
-            memory_bytes);
+            memory_bytes,
+            false);
     }
     pfree(result.rows);
 
@@ -10090,6 +10122,7 @@ PG_FUNCTION_INFO_V1(ii42_bytea_sha256);
 PG_FUNCTION_INFO_V1(ii42_evidence_atom_query);
 PG_FUNCTION_INFO_V1(ii42_evidence_atom_validate);
 PG_FUNCTION_INFO_V1(ii42_evidence_atom_dump_docs);
+PG_FUNCTION_INFO_V1(ii42_evidence_atom_dump_docs_with_ids);
 
 Datum
 ii42_bytea_sha256(PG_FUNCTION_ARGS)
@@ -10209,8 +10242,8 @@ ii42_evidence_atom_validate(PG_FUNCTION_ARGS)
     PG_RETURN_TEXT_P(cstring_to_text(result));
 }
 
-Datum
-ii42_evidence_atom_dump_docs(PG_FUNCTION_ARGS)
+static Datum
+ii42_evidence_atom_dump_docs_internal(FunctionCallInfo fcinfo, bool include_ids)
 {
     bytea *raw_generation;
     SaePayload *payload;
@@ -10253,10 +10286,12 @@ ii42_evidence_atom_dump_docs(PG_FUNCTION_ARGS)
 
     for (uint32 doc_ord = 0; doc_ord < payload->doc_count; doc_ord++)
     {
-        Datum values[3];
-        bool nulls[3] = {false};
+        Datum values[4];
+        bool nulls[4] = {false};
         uint32 start;
         uint32 end;
+        uint32 atom_col = include_ids ? 2u : 1u;
+        uint32 weight_col = include_ids ? 3u : 2u;
 
         if (doc_ord > (uint32) PG_INT32_MAX)
         {
@@ -10265,9 +10300,23 @@ ii42_evidence_atom_dump_docs(PG_FUNCTION_ARGS)
         start = payload->doc_vector_starts[doc_ord];
         end = payload->doc_vector_starts[doc_ord + 1u];
         values[0] = Int32GetDatum((int32) doc_ord);
-        values[1] = PointerGetDatum(
+        if (include_ids)
+        {
+            const char *document_id = payload->docs[doc_ord].document_id;
+
+            if (document_id == NULL || document_id[0] == '\0')
+            {
+                nulls[1] = true;
+                values[1] = (Datum) 0;
+            }
+            else
+            {
+                values[1] = CStringGetTextDatum(document_id);
+            }
+        }
+        values[atom_col] = PointerGetDatum(
             sae_int4_array_from_doc_pairs(payload->doc_vectors, start, end));
-        values[2] = PointerGetDatum(
+        values[weight_col] = PointerGetDatum(
             sae_float4_array_from_doc_pairs(payload->doc_vectors, start, end));
         tuplestore_putvalues(tupstore, tupdesc, values, nulls);
     }
@@ -10275,6 +10324,18 @@ ii42_evidence_atom_dump_docs(PG_FUNCTION_ARGS)
     PG_FREE_IF_COPY(raw_generation, 0);
     MemoryContextSwitchTo(oldcontext);
     return (Datum) 0;
+}
+
+Datum
+ii42_evidence_atom_dump_docs(PG_FUNCTION_ARGS)
+{
+    return ii42_evidence_atom_dump_docs_internal(fcinfo, false);
+}
+
+Datum
+ii42_evidence_atom_dump_docs_with_ids(PG_FUNCTION_ARGS)
+{
+    return ii42_evidence_atom_dump_docs_internal(fcinfo, true);
 }
 
 Datum
@@ -10349,10 +10410,12 @@ ii42_evidence_atom_query(PG_FUNCTION_ARGS)
         sae_emit_candidate_row(
             tupstore,
             tupdesc,
+            NULL,
             &result,
             &tid_map,
             rank,
-            memory_bytes);
+            memory_bytes,
+            false);
     }
     pfree(result.rows);
 
@@ -10555,10 +10618,12 @@ ii42_sae_candidate_rerank_generation_by_id(PG_FUNCTION_ARGS)
         sae_emit_candidate_row(
             tupstore,
             tupdesc,
+            NULL,
             &result,
             &tid_map,
             rank,
-            memory_bytes);
+            memory_bytes,
+            false);
     }
     pfree(result.rows);
 
@@ -10673,10 +10738,12 @@ ii42_evidence_atom_query_by_id(PG_FUNCTION_ARGS)
                     sae_emit_candidate_row(
                         tupstore,
                         tupdesc,
+                        NULL,
                         &result,
                         &tid_map,
                         rank,
-                        memory_bytes);
+                        memory_bytes,
+                        false);
                 }
                 pfree(result.rows);
             }
@@ -10707,10 +10774,109 @@ ii42_evidence_atom_query_by_id(PG_FUNCTION_ARGS)
         sae_emit_candidate_row(
             tupstore,
             tupdesc,
+            NULL,
             &result,
             &tid_map,
             rank,
-            memory_bytes);
+            memory_bytes,
+            false);
+    }
+    pfree(result.rows);
+
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
+}
+
+PG_FUNCTION_INFO_V1(ii42_evidence_atom_query_by_id_with_ids);
+Datum
+ii42_evidence_atom_query_by_id_with_ids(PG_FUNCTION_ARGS)
+{
+    Oid generation_relation;
+    text *generation_id;
+    ArrayType *dims_array;
+    ArrayType *weights_array;
+    int32 top_k;
+    ArrayType *tid_array = NULL;
+    SaePayload *payload;
+    SaeQueryRow query;
+    SaeCandidateResult result;
+    SaeTidMap tid_map;
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+    uint64 memory_bytes;
+
+    if (
+        PG_ARGISNULL(0)
+        || PG_ARGISNULL(1)
+        || PG_ARGISNULL(2)
+        || PG_ARGISNULL(3))
+    {
+        ereport(
+            ERROR,
+            (errmsg(
+                "generation table, generation id, query_atoms, and "
+                "query_weights are required"))
+        );
+    }
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
+    {
+        ereport(ERROR, (errmsg("set-valued function called in context "
+                               "that cannot accept a set")));
+    }
+    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    top_k = PG_GETARG_INT32(4);
+    if (top_k < 0)
+    {
+        ereport(ERROR, (errmsg("k must be non-negative")));
+    }
+
+    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
+    generation_relation = PG_GETARG_OID(0);
+    generation_id = PG_GETARG_TEXT_PP(1);
+    dims_array = PG_GETARG_ARRAYTYPE_P(2);
+    weights_array = PG_GETARG_ARRAYTYPE_P(3);
+    if (!PG_ARGISNULL(5))
+    {
+        tid_array = PG_GETARG_ARRAYTYPE_P(5);
+    }
+
+    payload = sae_generation_cache_get_payload(
+        generation_relation,
+        generation_id,
+        SAE_GENERATION_PAYLOAD_EVIDENCE_ATOM,
+        &memory_bytes);
+    payload->top_k = (uint32) top_k;
+    query = sae_query_from_arrays(dims_array, weights_array);
+    sae_deconstruct_tid_map(tid_array, &tid_map);
+
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    result = sae_run_evidence_atom_query(payload, &query, &tid_map);
+    for (uint32 rank = 0; rank < result.row_count; rank++)
+    {
+        sae_emit_candidate_row(
+            tupstore,
+            tupdesc,
+            payload,
+            &result,
+            &tid_map,
+            rank,
+            memory_bytes,
+            true);
     }
     pfree(result.rows);
 

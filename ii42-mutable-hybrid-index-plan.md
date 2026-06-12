@@ -1494,12 +1494,12 @@ The current shared delta implementation is intentionally narrow:
   tries this safe empty-tail direct apply before falling back to the SQL overlay
   plus native-publish path, so the capability is part of the normal
   worker/manual lifecycle rather than a standalone debug helper. General
-  append/merge ingestion is now attached for bounded native batches, while
-  semantic multi-delta fold into the base generation remains outside this
-  slice. `ii42_evidence_atom_dump_docs(...)` now exposes the parsed
-  EATMH001/EATMH002 document vectors as SQL arrays, which is the rebuild
-  primitive needed before native append/merge can combine an existing semantic
-  tail with new debt records.
+  append/merge ingestion is now attached for bounded native batches, and the
+  native-tail fold path can compact a converged native semantic tail back into
+  the active base generation. `ii42_evidence_atom_dump_docs(...)` exposes the
+  parsed EATMH001/EATMH002 document vectors as SQL arrays, and
+  `ii42_evidence_atom_dump_docs_with_ids(...)` exposes active-base document ids
+  so fold planning can preserve identity without scanning the heap.
   `ii42_model_semantic_native_ingestion_merge_payload_plan(...)` now uses that
   primitive to build a merged EATMH002 payload from an existing native semantic
   tail plus bounded encode/delete/replace debt. Delete and replace records
@@ -1513,6 +1513,13 @@ The current shared delta implementation is intentionally narrow:
   path now tries safe
   empty-tail apply first and then tombstone-aware append/merge apply before
   falling back to the SQL overlay plus native-publish bridge.
+  `ii42_model_semantic_native_tail_fold_plan(...)` and
+  `ii42_model_semantic_native_tail_fold(...)` add the matching heap-free fold
+  step: they refuse pending/failed semantic debt, validate native payload and
+  tombstone pages, suppress replaced base document ids, build a new EATMH001
+  active generation with preserved document ids, publish it through the normal
+  model generation table, delete consumed overlay/debt rows, clear native
+  semantic/tombstone/debt-log segments, and resynchronize native counters.
 - the built-in C worker candidate comparator now carries the same shared-holder
   convergence signals as the SQL due helper: semantic shared-resident repair,
   lexical delta publish due, tombstone delta publish due, and covered-delta
@@ -1606,19 +1613,21 @@ depending on the SQL generation-table bridge as the query source. Semantic debt
 counters are also mirrored into the metapage and resynchronized during
 record/resolve/maintain plus generation upsert/delete/finalize lifecycle
 operations, so debt pressure has a native index-AM status surface while the SQL
-ledger remains authoritative. The next native step is direct semantic posting
-ingestion inside the index-AM storage path instead of feeding native pages from
-the SQL overlay/debt bridge. This is the main remaining A210 engineering gap
-after the issue #18 shared-holder hot path: the bridge is operationally useful
-and tested, but it is still not the final direct native index-AM semantic
-ingestion layout.
+ledger remains authoritative. The native lifecycle now also has a fold-back
+step: once native semantic debt has converged, the native tail and tombstone
+segments can be folded into the active base generation and retired. The main
+remaining A210 engineering gap is therefore narrower than before: move direct
+semantic posting ingestion and fold execution closer to native C/index-AM
+storage, while preserving the SQL-visible contract and worker scheduling that
+already converged.
 
 A200g/A210 have started this transition with native payload pages, native debt
-counter mirrors, native debt-log pages, native tombstone pages, and tail
-lifecycle maintenance. The remaining native work is narrower now: consume the
-validated native debt-log record stream inside the index-AM semantic posting
-ingestion path, then fold native semantic tails into the base generation instead
-of preserving them as a separate compact payload segment.
+counter mirrors, native debt-log pages, native tombstone pages, tail lifecycle
+maintenance, and heap-free native-tail fold into the active base generation. The
+remaining native work is narrower now: consume the validated native debt-log
+record stream inside the index-AM semantic posting ingestion path and move the
+fold implementation toward native C storage primitives instead of PL/pgSQL temp
+tables.
 `ii42_model_semantic_debt_native_log_records(...)` is the current SQL-visible
 staging contract for that first step: it expands the native page payload only
 after proving it still matches the authoritative SQL ledger.
@@ -1639,18 +1648,16 @@ then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, builds an `EATMH002` compact semantic payload,
 validates it, reports payload bytes/checksum, and emits the doc-ordinal map
 needed to translate native delta hits back to `doc_key`/heap identity without a
-SQL overlay. It still keeps direct store disabled because the current native
-page primitive replaces the semantic-delta tail rather than append/merge-folding
-it with existing native semantic state. The EATMH doc-vector dump helper,
-merge payload plan, and tombstone-aware merge apply now close the safe
-append/delete/replace visibility case: SQL can reconstruct existing compact
+SQL overlay. The EATMH doc-vector dump helpers, merge payload plan,
+tombstone-aware merge apply, and native-tail fold now close the safe
+append/delete/replace/fold visibility case: SQL can reconstruct existing compact
 semantic payload rows, combine them with a bounded debt batch deterministically,
 persist delete/replace tombstones in native tombstone pages, store the rebuilt
-compact payload in native semantic pages, resolve that batch, and route
-worker/manual maintenance through that path. The next implementation slice is
-not basic tombstone visibility or tombstone storage; it is a lightweight
-semantic multi-delta fold that can compact these native semantic tails into the
-base generation without heap-backed rebuild.
+compact payload in native semantic pages, resolve that batch, fold the converged
+tail into a doc-id-preserving active base generation, clear the retired native
+segments, and route worker/manual maintenance through that lifecycle. The next
+implementation slice is optimization and native C migration, not basic
+tombstone visibility or fold correctness.
 
 ## Non-Goals For A200
 

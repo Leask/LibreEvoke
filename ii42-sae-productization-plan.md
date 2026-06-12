@@ -156,23 +156,19 @@ Not implemented yet:
   for large corpora;
 - promoted-model tokenizer/output decoding beyond the current tiny fixture and
   deterministic mock contracts;
-- native mutable query/fold integration beyond the A200f/A210 SQL overlay,
-  semantic-debt, generation-table bridge, shared holder convergence, and A200g
-  native semantic payload/debt-log page primitives. Mutable semantic queries can
-  read the native payload in fallback/non-hot paths, while the hot
-  shared-preload default still prefers the shared-holder bridge. Native debt log
-  bytes are durable and inspectable, and SQL debt ledgers still drive worker
-  selection for the general case. A guarded empty-tail encode-only direct native
-  apply path exists, and non-empty native tails can now be rebuilt with bounded
-  encode/delete/replace debt batches. Delete and replace records are represented
-  in a first-class native tombstone page segment, and foreground native queries
-  suppress the matching base identities from that segment. The remaining native
-  lifecycle gap is semantic multi-delta fold into the base generation.
-  Maintenance status now separates lightweight multi-delta fold pressure from
-  execution readiness, and the first payload-complete lexical/tombstone fold
-  path executes without a heap scan. Counter-only, stale, corrupt, or incomplete
-  delta states still fall back to the heap-backed online rebuild path, with a
-  machine-readable blocker reason;
+- native mutable query/fold integration is still SQL-led for some control-plane
+  steps, but the main native lifecycle is now closed: bounded native semantic
+  debt batches can be encoded into native payload pages, delete/replace
+  visibility is stored in first-class native tombstone pages, foreground native
+  queries suppress those identities, and a converged native semantic tail can be
+  folded into the active base generation without scanning the heap. Fold apply
+  clears the consumed native payload/tombstone/debt-log segments and deletes the
+  corresponding SQL overlay/debt rows. Remaining work is implementation
+  hardening and optimization: move more of the fold path out of PL/pgSQL,
+  preserve folded document ids in shared-resident by-id query paths without
+  backend cache parsing, and tune production memory/latency behavior.
+  Counter-only, stale, corrupt, or incomplete delta states still fall back to
+  the heap-backed online rebuild path, with a machine-readable blocker reason;
 - public string-first query API freeze beyond the current
   `ii42_model_search(...)` wrapper;
 - official model promotion and product benchmark gate.
@@ -243,7 +239,7 @@ The exact names can still change. The important shape is:
 | Read-only generation storage | Usable | Product helpers publish/delete model-backed generations from `bytea`, server-local files, and precomputed atom tables |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
 | Cache and preload | Partial | Extend shared generation cache/preload policy to model and SAE generation payloads |
-| Maintenance model | A200f/A210 bridge implemented; A200g native semantic payload and debt-log page primitives added; A210 native semantic tombstone page primitive added; native semantic debt counter mirror added; payload-complete lightweight fold execution added; guarded empty-tail native semantic direct apply added; native append/merge apply now handles encode/delete/replace batches with native tombstone pages | Follow `ii42-mutable-hybrid-index-plan.md`: contract/status plus base+delta+tombstone SQL overlay query, configured overlay/debt/threshold reloptions, SQL semantic debt ledger, semantic maintenance plan, direct debt maintain, due-helper integration, C worker semantic-only fallback, configured foreground debt bridge, shared-preload text-delta worker wakeup/offload counters, append-only shared text-delta mini-index publication/attach, shared tombstone negative generation attach, reusable semantic delta generation publish/query bridge, native-only semantic delta page publication, native semantic debt log store/load/status/validate/clear, native semantic tombstone store/load/status/validate/clear, stale native debt-log repair before shared semantic maintenance consumption, manual preload and auto-preload lexical/tombstone/semantic delta publication for resident hot bases, full rebuild fold/retire smoke, retired-generation finalizer, native semantic payload page store/load/status/clear, semantic-publish mirroring into native pages, native semantic debt counter mirror/status sync, lifecycle counter resync on generation upsert/delete/finalize, native tail reuse/truncation after shrink/clear, finalize-time orphan native tail cleanup, fallback native semantic query, semantic query-source diagnostics, explicit SQL-ledger vs native-counter-mirror vs native-payload-mirror vs native-debt-log vs native-tombstone vs native-ingestion status fields, lightweight fold execution-ready/blocker diagnostics, payload-complete lightweight fold execution, empty-tail native semantic apply, native append/merge apply, and foreground native tombstone suppression exist; next step is semantic multi-delta fold into the base generation for full BM25+SAE issue #18 closure |
+| Maintenance model | A200f/A210 bridge implemented; A200g native semantic payload and debt-log page primitives added; A210 native semantic tombstone page primitive added; native semantic debt counter mirror added; payload-complete lightweight fold execution added; guarded empty-tail native semantic direct apply added; native append/merge apply handles encode/delete/replace batches with native tombstone pages; converged native semantic tails can now fold into the active base generation | Follow `ii42-mutable-hybrid-index-plan.md`: contract/status plus base+delta+tombstone SQL overlay query, configured overlay/debt/threshold reloptions, SQL semantic debt ledger, semantic maintenance plan, direct debt maintain, due-helper integration, C worker semantic-only fallback, configured foreground debt bridge, shared-preload text-delta worker wakeup/offload counters, append-only shared text-delta mini-index publication/attach, shared tombstone negative generation attach, reusable semantic delta generation publish/query bridge, native-only semantic delta page publication, native semantic debt log store/load/status/validate/clear, native semantic tombstone store/load/status/validate/clear, stale native debt-log repair before shared semantic maintenance consumption, manual preload and auto-preload lexical/tombstone/semantic delta publication for resident hot bases, full rebuild fold/retire smoke, retired-generation finalizer, native semantic payload page store/load/status/clear, semantic-publish mirroring into native pages, native semantic debt counter mirror/status sync, lifecycle counter resync on generation upsert/delete/finalize, native tail reuse/truncation after shrink/clear, finalize-time orphan native tail cleanup, fallback native semantic query, semantic query-source diagnostics, explicit SQL-ledger vs native-counter-mirror vs native-payload-mirror vs native-debt-log vs native-tombstone vs native-ingestion status fields, lightweight fold execution-ready/blocker diagnostics, payload-complete lightweight fold execution, empty-tail native semantic apply, native append/merge apply, foreground native tombstone suppression, and semantic native-tail fold into active base generation exist; next step is C-level fold optimization plus shared-resident folded doc-id query support |
 | Regression tests | Usable | A150/A160 smoke and parity suite cover registry, manifest failures, metadata round-trip, table status, publish helpers, direct/resident/product/text parity, and installcheck |
 | Benchmark gate | Partial | Product-path synthetic/JSONL harness exists for BM25/field-aware BM25/SAE fixture latency, generation timing, queue behavior, sizes, and EXPLAIN; official full-corpus quality/cost gate remains open |
 | Packaging | Open | Bundle model runtime dependencies and document server-local model installation |
@@ -1362,8 +1358,9 @@ Current completed slice:
    native-route
    `ii42_model_semantic_debt_maintain(...)` entrypoint now tries this merge
    route after the empty-tail route and before the SQL overlay fallback. The
-   remaining follow-up is semantic multi-delta fold into the base generation,
-   not basic delete/replace visibility or tombstone storage.
+   matching follow-up now exists as native semantic tail fold into the active
+   base generation, so this area is no longer blocked on basic delete/replace
+   visibility, tombstone storage, or fold correctness.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also
@@ -1435,8 +1432,8 @@ Next engineering work:
    - keep the A200/A210 status contract explicit: SQL overlay/debt ledgers are
      attached, native pages are the materialized semantic-delta mirror, native
      tombstone pages are the visibility mirror, native semantic debt counters
-     are a metapage mirror, and direct native index-AM semantic posting
-     ingestion remains disabled until the next storage slice;
+     are a metapage mirror, and native semantic tail fold can retire converged
+     native tails into the active base generation;
    - keep the public semantic debt maintenance wrapper aligned with
      `native_semantic_delta_maintenance`; the explicit native-only wrapper is
      now only an operator/testing override, not a separate default route;
@@ -1444,8 +1441,10 @@ Next engineering work:
      index-AM semantic debt records; the worker-facing selection surface now
      comes from the validated native debt-log stream, but SQL rows still carry
      resolve state;
-   - compact or retire first-class native tombstone segments when semantic
-     multi-delta fold moves native semantic tails into the base generation;
+   - move native semantic posting ingestion and tail-fold execution closer to
+     C/index-AM storage primitives instead of PL/pgSQL temp-table rebuilds;
+   - add a shared-resident by-id query path that returns folded document ids
+     without forcing backend-cache parsing of the active generation;
    - compact SQL overlay/debt into native index-AM storage after rebuild/publish
      finalization is proven;
    - extend the immediate-recovery and VACUUM smoke coverage into a broader

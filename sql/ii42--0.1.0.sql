@@ -3246,6 +3246,19 @@ LANGUAGE C STABLE PARALLEL SAFE;
 COMMENT ON FUNCTION ii42_evidence_atom_dump_docs(bytea) IS
 'Dump EATMH001/EATMH002 document vectors as SQL arrays. This is a read-only bridge used by native semantic append/merge and fold planning.';
 
+CREATE FUNCTION ii42_evidence_atom_dump_docs_with_ids(generation bytea)
+RETURNS TABLE(
+    doc_ord int4,
+    doc_id text,
+    atom_ids int4[],
+    atom_weights real[]
+)
+AS 'MODULE_PATHNAME', 'ii42_evidence_atom_dump_docs_with_ids'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_evidence_atom_dump_docs_with_ids(bytea) IS
+'Dump EATMH001 document ids and vectors as SQL arrays. EATMH002 compact payloads return NULL doc ids because compact tails carry ids in native metadata.';
+
 CREATE FUNCTION ii42_unified_payload_query(
     payload bytea,
     query_filter text DEFAULT NULL,
@@ -3755,6 +3768,49 @@ $ii42_comment$
 Query an EATMH evidence-atom generation by id. Compact EATMH002 generations
 use the shared-resident direct traversal path when available and fall back to
 the parsed backend cache only when necessary.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_evidence_atom_query_by_id_with_ids(
+    generation_table regclass,
+    generation_id text,
+    query_atoms int4[],
+    query_weights real[],
+    k int4 DEFAULT 100,
+    doc_tids tid[] DEFAULT NULL
+)
+RETURNS TABLE(
+    rank int4,
+    ctid tid,
+    doc_ord int4,
+    doc_id text,
+    score float8,
+    selected_terms int4,
+    candidate_docs int4,
+    scored_docs int4,
+    generator_entry_visits int8,
+    generator_decoded_postings int8,
+    candidate_postings int8,
+    rerank_binary_steps int8,
+    rerank_slice_hits int8,
+    rerank_score_terms int8,
+    rerank_doc_terms int8,
+    memory_bytes int8
+)
+AS 'MODULE_PATHNAME', 'ii42_evidence_atom_query_by_id_with_ids'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_evidence_atom_query_by_id_with_ids(
+    regclass,
+    text,
+    int4[],
+    real[],
+    int4,
+    tid[]
+) IS
+$ii42_comment$
+Query an EATMH evidence-atom generation by id and return document ids when the
+payload carries them. This path is used by mutable native-tail folds where
+doc_ord can change after active-generation compaction.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_evidence_atom_build_generation(
@@ -11206,8 +11262,803 @@ $ii42_comment$
 Apply the A210 native semantic append/merge path by rebuilding the existing
 compact native semantic tail with a bounded debt batch, storing the merged
 EATMH002 payload back into native pages, and resolving the consumed debt rows.
-Delete and replace records are preserved as metadata tombstones that suppress
+Delete and replace records are preserved in native tombstone pages that suppress
 base identities during foreground native queries.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_native_tail_fold_plan(
+    index_name regclass,
+    impact_head_size int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    generation_info jsonb;
+    options jsonb;
+    debt_table regclass;
+    generation_table regclass;
+    generation_id text;
+    effective_head_size int4 := COALESCE(impact_head_size, 128);
+    base_generation bytea;
+    base_metadata jsonb := '{}'::jsonb;
+    native_status text;
+    native_validation text;
+    native_tombstone_status text;
+    native_tombstone_validation text;
+    native_bytes bytea;
+    native_metadata jsonb := '{}'::jsonb;
+    native_payload bytea;
+    native_payload_validation text;
+    native_doc_map jsonb := '[]'::jsonb;
+    native_tombstones jsonb := '[]'::jsonb;
+    native_tombstone_source text := 'none';
+    native_payload_checksum_valid boolean := false;
+    debt_status jsonb := '{}'::jsonb;
+    pending_total int8 := 0;
+    failed_rows int8 := 0;
+    base_rows int4 := 0;
+    base_rows_kept int4 := 0;
+    base_doc_id_missing_rows int4 := 0;
+    base_duplicate_doc_ids int4 := 0;
+    native_rows int4 := 0;
+    tombstone_rows int4 := 0;
+    payload_rows int4 := 0;
+    generation bytea;
+    generation_validation text;
+    blocker text := 'none';
+BEGIN
+    IF effective_head_size <= 0 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic tail fold impact_head_size must be positive';
+    END IF;
+
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'semantic_debt_table', '') IS NULL THEN
+        blocker := 'semantic_debt_table_missing';
+    ELSE
+        debt_table := (options->>'semantic_debt_table')::regclass;
+        debt_status := ii42_model_semantic_debt_status(debt_table, index_name);
+        pending_total := COALESCE(
+            (debt_status->>'pending_total_tuples')::int8,
+            0
+        );
+        failed_rows := COALESCE((debt_status->>'failed_tuples')::int8, 0);
+    END IF;
+
+    IF blocker = 'none' THEN
+        generation_info := ii42_model_generation_options(index_name);
+        generation_table := (generation_info->>'generation_table')::regclass;
+        generation_id := generation_info->>'generation_id';
+        EXECUTE format(
+            'SELECT generation, metadata FROM %s WHERE generation_id = $1',
+            generation_table
+        )
+        INTO base_generation, base_metadata
+        USING generation_id;
+
+        IF base_generation IS NULL THEN
+            blocker := 'base_generation_missing';
+        END IF;
+    END IF;
+
+    native_status := ii42_index_native_semantic_delta_status(index_name);
+    native_validation := ii42_index_native_semantic_delta_validate(index_name);
+    native_tombstone_status :=
+        ii42_index_native_semantic_tombstone_status(index_name);
+    native_tombstone_validation :=
+        ii42_index_native_semantic_tombstone_validate(index_name);
+
+    IF blocker = 'none' THEN
+        IF native_status NOT LIKE '%present=true%' THEN
+            blocker := 'native_semantic_tail_empty';
+        ELSIF native_validation NOT LIKE '%valid=true%' THEN
+            blocker := 'native_semantic_tail_invalid';
+        ELSIF pending_total <> 0 OR failed_rows <> 0 THEN
+            blocker := 'semantic_debt_not_converged';
+        ELSE
+            BEGIN
+                native_bytes := ii42_index_native_semantic_delta_load(
+                    index_name
+                );
+                native_metadata := ii42_native_semantic_delta_metadata(
+                    native_bytes
+                );
+                native_payload := ii42_native_semantic_delta_payload(
+                    native_bytes
+                );
+                native_payload_validation :=
+                    ii42_evidence_atom_validate(native_payload);
+                native_payload_checksum_valid :=
+                    native_metadata->>'native_payload_sha256' IS NOT NULL
+                    AND native_metadata->>'native_payload_sha256'
+                        = ii42_bytea_sha256(native_payload);
+                native_doc_map := COALESCE(
+                    native_metadata->'native_doc_map',
+                    '[]'::jsonb
+                );
+                native_tombstones := COALESCE(
+                    native_metadata->'native_tombstones',
+                    '[]'::jsonb
+                );
+                IF COALESCE(native_metadata->>'role', '') <> 'semantic_delta'
+                    OR COALESCE(
+                        native_metadata->>'native_doc_map_format',
+                        ''
+                    ) <> 'A210.doc_ord_doc_key_heap_tid_v1'
+                    OR jsonb_typeof(native_doc_map) <> 'array'
+                    OR jsonb_array_length(native_doc_map) = 0
+                    OR native_payload_validation NOT LIKE '%valid=true%'
+                    OR native_payload_checksum_valid IS DISTINCT FROM true THEN
+                    blocker := 'native_semantic_tail_not_foldable';
+                END IF;
+            EXCEPTION WHEN others THEN
+                blocker := 'native_semantic_tail_load_failed';
+            END;
+        END IF;
+    END IF;
+
+    IF blocker = 'none' THEN
+        IF native_tombstone_status LIKE '%present=true%' THEN
+            IF native_tombstone_validation NOT LIKE '%valid=true%' THEN
+                blocker := 'native_semantic_tombstone_invalid';
+            ELSE
+                BEGIN
+                    native_tombstones := convert_from(
+                        ii42_index_native_semantic_tombstone_load(index_name),
+                        'UTF8'
+                    )::jsonb;
+                    native_tombstone_source := 'native_tombstone_pages';
+                EXCEPTION WHEN others THEN
+                    blocker := 'native_semantic_tombstone_load_failed';
+                END;
+            END IF;
+        ELSE
+            native_tombstone_source := 'native_delta_metadata';
+        END IF;
+    END IF;
+
+    IF blocker = 'none'
+        AND jsonb_typeof(native_tombstones) IS DISTINCT FROM 'array' THEN
+        blocker := 'native_semantic_tombstone_not_array';
+    END IF;
+
+    IF blocker = 'none' THEN
+        DROP TABLE IF EXISTS pg_temp.ii42_native_semantic_tail_fold_docs;
+        CREATE TEMP TABLE ii42_native_semantic_tail_fold_docs (
+            doc_key text PRIMARY KEY,
+            base_doc_ord int4,
+            source_kind text NOT NULL,
+            atom_ids int4[] NOT NULL,
+            atom_weights real[] NOT NULL,
+            atom_sources int2[] NOT NULL
+        ) ON COMMIT DROP;
+
+        DROP TABLE IF EXISTS pg_temp.ii42_native_semantic_tail_fold_tombstones;
+        CREATE TEMP TABLE ii42_native_semantic_tail_fold_tombstones (
+            doc_key text PRIMARY KEY,
+            base_doc_ord int4,
+            source_kind text NOT NULL
+        ) ON COMMIT DROP;
+
+        INSERT INTO pg_temp.ii42_native_semantic_tail_fold_tombstones (
+            doc_key,
+            base_doc_ord,
+            source_kind
+        )
+        SELECT
+            entry.value->>'doc_key',
+            NULLIF(entry.value->>'base_doc_ord', '')::int4,
+            COALESCE(entry.value->>'source_kind', 'native_tombstone')
+        FROM jsonb_array_elements(native_tombstones) AS entry(value)
+        WHERE NULLIF(entry.value->>'doc_key', '') IS NOT NULL;
+
+        INSERT INTO pg_temp.ii42_native_semantic_tail_fold_tombstones (
+            doc_key,
+            base_doc_ord,
+            source_kind
+        )
+        SELECT
+            map_entry.value->>'doc_key',
+            NULLIF(map_entry.value->>'base_doc_ord', '')::int4,
+            'native_tail_replacement'
+        FROM jsonb_array_elements(native_doc_map) AS map_entry(value)
+        WHERE NULLIF(map_entry.value->>'doc_key', '') IS NOT NULL
+            AND NULLIF(map_entry.value->>'base_doc_ord', '') IS NOT NULL
+        ON CONFLICT (doc_key) DO UPDATE SET
+            base_doc_ord = EXCLUDED.base_doc_ord,
+            source_kind = EXCLUDED.source_kind;
+
+        SELECT count(*)::int4
+        INTO tombstone_rows
+        FROM pg_temp.ii42_native_semantic_tail_fold_tombstones;
+
+        SELECT
+            count(*)::int4,
+            count(*) FILTER (
+                WHERE NULLIF(doc_id, '') IS NULL
+            )::int4,
+            (
+                count(*) FILTER (
+                    WHERE NULLIF(doc_id, '') IS NOT NULL
+                )
+                - count(DISTINCT doc_id) FILTER (
+                    WHERE NULLIF(doc_id, '') IS NOT NULL
+                )
+            )::int4
+        INTO base_rows, base_doc_id_missing_rows, base_duplicate_doc_ids
+        FROM ii42_evidence_atom_dump_docs_with_ids(base_generation);
+
+        IF base_doc_id_missing_rows > 0 THEN
+            blocker := 'base_generation_doc_ids_unavailable';
+        ELSIF base_duplicate_doc_ids > 0 THEN
+            blocker := 'base_generation_doc_ids_duplicate';
+        ELSE
+            INSERT INTO pg_temp.ii42_native_semantic_tail_fold_docs (
+                doc_key,
+                base_doc_ord,
+                source_kind,
+                atom_ids,
+                atom_weights,
+                atom_sources
+            )
+            SELECT
+                dump.doc_id,
+                dump.doc_ord,
+                'base_generation',
+                dump.atom_ids,
+                dump.atom_weights,
+                array_fill(1::int2, ARRAY[cardinality(dump.atom_ids)])
+            FROM ii42_evidence_atom_dump_docs_with_ids(base_generation) AS dump
+            WHERE NULLIF(dump.doc_id, '') IS NOT NULL
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM pg_temp.ii42_native_semantic_tail_fold_tombstones
+                        AS tomb
+                    WHERE tomb.doc_key = dump.doc_id
+                        OR tomb.base_doc_ord = dump.doc_ord
+                );
+            GET DIAGNOSTICS base_rows_kept = ROW_COUNT;
+
+            INSERT INTO pg_temp.ii42_native_semantic_tail_fold_docs (
+                doc_key,
+                base_doc_ord,
+                source_kind,
+                atom_ids,
+                atom_weights,
+                atom_sources
+            )
+            SELECT
+                map_entry.value->>'doc_key',
+                NULLIF(map_entry.value->>'base_doc_ord', '')::int4,
+                'native_semantic_tail',
+                dump.atom_ids,
+                dump.atom_weights,
+                array_fill(1::int2, ARRAY[cardinality(dump.atom_ids)])
+            FROM ii42_evidence_atom_dump_docs(native_payload) AS dump
+            JOIN jsonb_array_elements(native_doc_map) AS map_entry(value)
+                ON (map_entry.value->>'doc_ord')::int4 = dump.doc_ord
+            WHERE NULLIF(map_entry.value->>'doc_key', '') IS NOT NULL
+            ON CONFLICT (doc_key) DO UPDATE SET
+                base_doc_ord = EXCLUDED.base_doc_ord,
+                source_kind = EXCLUDED.source_kind,
+                atom_ids = EXCLUDED.atom_ids,
+                atom_weights = EXCLUDED.atom_weights,
+                atom_sources = EXCLUDED.atom_sources;
+            GET DIAGNOSTICS native_rows = ROW_COUNT;
+
+            SELECT count(*)::int4
+            INTO payload_rows
+            FROM pg_temp.ii42_native_semantic_tail_fold_docs;
+
+            IF native_rows = 0 THEN
+                blocker := 'native_doc_map_unavailable';
+            ELSIF payload_rows = 0 THEN
+                blocker := 'fold_payload_empty';
+            ELSE
+                generation := ii42_evidence_atom_build_generation_from_table(
+                    'pg_temp.ii42_native_semantic_tail_fold_docs'::regclass,
+                    'doc_key'::name,
+                    'atom_ids'::name,
+                    'atom_weights'::name,
+                    effective_head_size,
+                    'atom_sources'::name
+                );
+                generation_validation := ii42_evidence_atom_validate(generation);
+                IF generation_validation NOT LIKE '%valid=true%' THEN
+                    blocker := 'fold_generation_invalid';
+                END IF;
+            END IF;
+        END IF;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_native_tail_fold_plan',
+        'index_name', index_name::text,
+        'generation_table', generation_table::text,
+        'generation_id', generation_id,
+        'impact_head_size', effective_head_size,
+        'fold_ready', blocker = 'none',
+        'fold_blocker', blocker,
+        'base_rows', base_rows,
+        'base_rows_kept', base_rows_kept,
+        'base_doc_id_missing_rows', base_doc_id_missing_rows,
+        'base_duplicate_doc_ids', base_duplicate_doc_ids,
+        'native_rows', native_rows,
+        'tombstone_rows', tombstone_rows,
+        'payload_rows', payload_rows,
+        'payload_format', CASE WHEN generation IS NULL THEN NULL ELSE 'EATMH001' END,
+        'payload_bytes', CASE
+            WHEN generation IS NULL THEN 0
+            ELSE octet_length(generation)
+        END,
+        'payload_sha256', CASE
+            WHEN generation IS NULL THEN NULL
+            ELSE ii42_bytea_sha256(generation)
+        END,
+        'payload_validation', generation_validation,
+        'native_status', native_status,
+        'native_validation', native_validation,
+        'native_payload_validation', native_payload_validation,
+        'native_payload_checksum_valid', native_payload_checksum_valid,
+        'native_tombstone_status', native_tombstone_status,
+        'native_tombstone_validation', native_tombstone_validation,
+        'native_tombstone_source', native_tombstone_source,
+        'semantic_debt', debt_status,
+        'base_metadata', base_metadata,
+        'native_metadata', native_metadata
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_tail_fold_plan(
+    regclass,
+    int4
+) IS
+$ii42_comment$
+Plan an A210 native semantic tail fold. The fold is intentionally strict: it
+only becomes ready when semantic debt has converged, native semantic/tombstone
+pages validate, and the base generation exposes stable document ids.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_native_tail_fold(
+    index_name regclass,
+    impact_head_size int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    generation_info jsonb;
+    options jsonb;
+    debt_table regclass;
+    overlay_table regclass;
+    generation_table regclass;
+    generation_id text;
+    effective_head_size int4 := COALESCE(impact_head_size, 128);
+    base_generation bytea;
+    base_metadata jsonb := '{}'::jsonb;
+    native_status_before text;
+    native_status_after text;
+    native_validation text;
+    native_tombstone_status_before text;
+    native_tombstone_status_after text;
+    native_tombstone_validation text;
+    native_debt_log_status_after text;
+    native_bytes bytea;
+    native_metadata jsonb := '{}'::jsonb;
+    native_payload bytea;
+    native_payload_validation text;
+    native_doc_map jsonb := '[]'::jsonb;
+    native_tombstones jsonb := '[]'::jsonb;
+    native_tombstone_source text := 'none';
+    native_payload_checksum_valid boolean := false;
+    debt_status jsonb := '{}'::jsonb;
+    pending_total int8 := 0;
+    failed_rows int8 := 0;
+    base_rows int4 := 0;
+    base_rows_kept int4 := 0;
+    base_doc_id_missing_rows int4 := 0;
+    base_duplicate_doc_ids int4 := 0;
+    native_rows int4 := 0;
+    tombstone_rows int4 := 0;
+    payload_rows int4 := 0;
+    generation bytea;
+    generation_validation text;
+    publish_metadata jsonb;
+    blocker text := 'none';
+    after_delta_status jsonb := '{}'::jsonb;
+    overlay_deleted int8 := 0;
+    debt_deleted int8 := 0;
+    native_counter_sync jsonb := '{}'::jsonb;
+BEGIN
+    IF effective_head_size <= 0 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic tail fold impact_head_size must be positive';
+    END IF;
+
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
+        overlay_table := (options->>'semantic_overlay_table')::regclass;
+    END IF;
+
+    IF NULLIF(options->>'semantic_debt_table', '') IS NULL THEN
+        blocker := 'semantic_debt_table_missing';
+    ELSE
+        debt_table := (options->>'semantic_debt_table')::regclass;
+        debt_status := ii42_model_semantic_debt_status(debt_table, index_name);
+        pending_total := COALESCE(
+            (debt_status->>'pending_total_tuples')::int8,
+            0
+        );
+        failed_rows := COALESCE((debt_status->>'failed_tuples')::int8, 0);
+    END IF;
+
+    IF blocker = 'none' THEN
+        generation_info := ii42_model_generation_options(index_name);
+        generation_table := (generation_info->>'generation_table')::regclass;
+        generation_id := generation_info->>'generation_id';
+        EXECUTE format(
+            'SELECT generation, metadata FROM %s WHERE generation_id = $1',
+            generation_table
+        )
+        INTO base_generation, base_metadata
+        USING generation_id;
+
+        IF base_generation IS NULL THEN
+            blocker := 'base_generation_missing';
+        END IF;
+    END IF;
+
+    native_status_before := ii42_index_native_semantic_delta_status(index_name);
+    native_validation := ii42_index_native_semantic_delta_validate(index_name);
+    native_tombstone_status_before :=
+        ii42_index_native_semantic_tombstone_status(index_name);
+    native_tombstone_validation :=
+        ii42_index_native_semantic_tombstone_validate(index_name);
+
+    IF blocker = 'none' THEN
+        IF native_status_before NOT LIKE '%present=true%' THEN
+            blocker := 'native_semantic_tail_empty';
+        ELSIF native_validation NOT LIKE '%valid=true%' THEN
+            blocker := 'native_semantic_tail_invalid';
+        ELSIF pending_total <> 0 OR failed_rows <> 0 THEN
+            blocker := 'semantic_debt_not_converged';
+        ELSE
+            BEGIN
+                native_bytes := ii42_index_native_semantic_delta_load(
+                    index_name
+                );
+                native_metadata := ii42_native_semantic_delta_metadata(
+                    native_bytes
+                );
+                native_payload := ii42_native_semantic_delta_payload(
+                    native_bytes
+                );
+                native_payload_validation :=
+                    ii42_evidence_atom_validate(native_payload);
+                native_payload_checksum_valid :=
+                    native_metadata->>'native_payload_sha256' IS NOT NULL
+                    AND native_metadata->>'native_payload_sha256'
+                        = ii42_bytea_sha256(native_payload);
+                native_doc_map := COALESCE(
+                    native_metadata->'native_doc_map',
+                    '[]'::jsonb
+                );
+                native_tombstones := COALESCE(
+                    native_metadata->'native_tombstones',
+                    '[]'::jsonb
+                );
+                IF COALESCE(native_metadata->>'role', '') <> 'semantic_delta'
+                    OR COALESCE(
+                        native_metadata->>'native_doc_map_format',
+                        ''
+                    ) <> 'A210.doc_ord_doc_key_heap_tid_v1'
+                    OR jsonb_typeof(native_doc_map) <> 'array'
+                    OR jsonb_array_length(native_doc_map) = 0
+                    OR native_payload_validation NOT LIKE '%valid=true%'
+                    OR native_payload_checksum_valid IS DISTINCT FROM true THEN
+                    blocker := 'native_semantic_tail_not_foldable';
+                END IF;
+            EXCEPTION WHEN others THEN
+                blocker := 'native_semantic_tail_load_failed';
+            END;
+        END IF;
+    END IF;
+
+    IF blocker = 'none' THEN
+        IF native_tombstone_status_before LIKE '%present=true%' THEN
+            IF native_tombstone_validation NOT LIKE '%valid=true%' THEN
+                blocker := 'native_semantic_tombstone_invalid';
+            ELSE
+                BEGIN
+                    native_tombstones := convert_from(
+                        ii42_index_native_semantic_tombstone_load(index_name),
+                        'UTF8'
+                    )::jsonb;
+                    native_tombstone_source := 'native_tombstone_pages';
+                EXCEPTION WHEN others THEN
+                    blocker := 'native_semantic_tombstone_load_failed';
+                END;
+            END IF;
+        ELSE
+            native_tombstone_source := 'native_delta_metadata';
+        END IF;
+    END IF;
+
+    IF blocker = 'none'
+        AND jsonb_typeof(native_tombstones) IS DISTINCT FROM 'array' THEN
+        blocker := 'native_semantic_tombstone_not_array';
+    END IF;
+
+    IF blocker = 'none' THEN
+        DROP TABLE IF EXISTS pg_temp.ii42_native_semantic_tail_fold_docs;
+        CREATE TEMP TABLE ii42_native_semantic_tail_fold_docs (
+            doc_key text PRIMARY KEY,
+            base_doc_ord int4,
+            source_kind text NOT NULL,
+            atom_ids int4[] NOT NULL,
+            atom_weights real[] NOT NULL,
+            atom_sources int2[] NOT NULL
+        ) ON COMMIT DROP;
+
+        DROP TABLE IF EXISTS pg_temp.ii42_native_semantic_tail_fold_tombstones;
+        CREATE TEMP TABLE ii42_native_semantic_tail_fold_tombstones (
+            doc_key text PRIMARY KEY,
+            base_doc_ord int4,
+            source_kind text NOT NULL
+        ) ON COMMIT DROP;
+
+        INSERT INTO pg_temp.ii42_native_semantic_tail_fold_tombstones (
+            doc_key,
+            base_doc_ord,
+            source_kind
+        )
+        SELECT
+            entry.value->>'doc_key',
+            NULLIF(entry.value->>'base_doc_ord', '')::int4,
+            COALESCE(entry.value->>'source_kind', 'native_tombstone')
+        FROM jsonb_array_elements(native_tombstones) AS entry(value)
+        WHERE NULLIF(entry.value->>'doc_key', '') IS NOT NULL;
+
+        INSERT INTO pg_temp.ii42_native_semantic_tail_fold_tombstones (
+            doc_key,
+            base_doc_ord,
+            source_kind
+        )
+        SELECT
+            map_entry.value->>'doc_key',
+            NULLIF(map_entry.value->>'base_doc_ord', '')::int4,
+            'native_tail_replacement'
+        FROM jsonb_array_elements(native_doc_map) AS map_entry(value)
+        WHERE NULLIF(map_entry.value->>'doc_key', '') IS NOT NULL
+            AND NULLIF(map_entry.value->>'base_doc_ord', '') IS NOT NULL
+        ON CONFLICT (doc_key) DO UPDATE SET
+            base_doc_ord = EXCLUDED.base_doc_ord,
+            source_kind = EXCLUDED.source_kind;
+
+        SELECT count(*)::int4
+        INTO tombstone_rows
+        FROM pg_temp.ii42_native_semantic_tail_fold_tombstones;
+
+        SELECT
+            count(*)::int4,
+            count(*) FILTER (
+                WHERE NULLIF(doc_id, '') IS NULL
+            )::int4,
+            (
+                count(*) FILTER (
+                    WHERE NULLIF(doc_id, '') IS NOT NULL
+                )
+                - count(DISTINCT doc_id) FILTER (
+                    WHERE NULLIF(doc_id, '') IS NOT NULL
+                )
+            )::int4
+        INTO base_rows, base_doc_id_missing_rows, base_duplicate_doc_ids
+        FROM ii42_evidence_atom_dump_docs_with_ids(base_generation);
+
+        IF base_doc_id_missing_rows > 0 THEN
+            blocker := 'base_generation_doc_ids_unavailable';
+        ELSIF base_duplicate_doc_ids > 0 THEN
+            blocker := 'base_generation_doc_ids_duplicate';
+        ELSE
+            INSERT INTO pg_temp.ii42_native_semantic_tail_fold_docs (
+                doc_key,
+                base_doc_ord,
+                source_kind,
+                atom_ids,
+                atom_weights,
+                atom_sources
+            )
+            SELECT
+                dump.doc_id,
+                dump.doc_ord,
+                'base_generation',
+                dump.atom_ids,
+                dump.atom_weights,
+                array_fill(1::int2, ARRAY[cardinality(dump.atom_ids)])
+            FROM ii42_evidence_atom_dump_docs_with_ids(base_generation) AS dump
+            WHERE NULLIF(dump.doc_id, '') IS NOT NULL
+                AND NOT EXISTS (
+                    SELECT 1
+                    FROM pg_temp.ii42_native_semantic_tail_fold_tombstones
+                        AS tomb
+                    WHERE tomb.doc_key = dump.doc_id
+                        OR tomb.base_doc_ord = dump.doc_ord
+                );
+            GET DIAGNOSTICS base_rows_kept = ROW_COUNT;
+
+            INSERT INTO pg_temp.ii42_native_semantic_tail_fold_docs (
+                doc_key,
+                base_doc_ord,
+                source_kind,
+                atom_ids,
+                atom_weights,
+                atom_sources
+            )
+            SELECT
+                map_entry.value->>'doc_key',
+                NULLIF(map_entry.value->>'base_doc_ord', '')::int4,
+                'native_semantic_tail',
+                dump.atom_ids,
+                dump.atom_weights,
+                array_fill(1::int2, ARRAY[cardinality(dump.atom_ids)])
+            FROM ii42_evidence_atom_dump_docs(native_payload) AS dump
+            JOIN jsonb_array_elements(native_doc_map) AS map_entry(value)
+                ON (map_entry.value->>'doc_ord')::int4 = dump.doc_ord
+            WHERE NULLIF(map_entry.value->>'doc_key', '') IS NOT NULL
+            ON CONFLICT (doc_key) DO UPDATE SET
+                base_doc_ord = EXCLUDED.base_doc_ord,
+                source_kind = EXCLUDED.source_kind,
+                atom_ids = EXCLUDED.atom_ids,
+                atom_weights = EXCLUDED.atom_weights,
+                atom_sources = EXCLUDED.atom_sources;
+            GET DIAGNOSTICS native_rows = ROW_COUNT;
+
+            SELECT count(*)::int4
+            INTO payload_rows
+            FROM pg_temp.ii42_native_semantic_tail_fold_docs;
+
+            IF native_rows = 0 THEN
+                blocker := 'native_doc_map_unavailable';
+            ELSIF payload_rows = 0 THEN
+                blocker := 'fold_payload_empty';
+            ELSE
+                generation := ii42_evidence_atom_build_generation_from_table(
+                    'pg_temp.ii42_native_semantic_tail_fold_docs'::regclass,
+                    'doc_key'::name,
+                    'atom_ids'::name,
+                    'atom_weights'::name,
+                    effective_head_size,
+                    'atom_sources'::name
+                );
+                generation_validation := ii42_evidence_atom_validate(generation);
+                IF generation_validation NOT LIKE '%valid=true%' THEN
+                    blocker := 'fold_generation_invalid';
+                END IF;
+            END IF;
+        END IF;
+    END IF;
+
+    IF blocker <> 'none' THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_tail_fold',
+            'index_name', index_name::text,
+            'applied', false,
+            'fold_blocker', blocker,
+            'generation_table', generation_table::text,
+            'generation_id', generation_id,
+            'base_rows', base_rows,
+            'native_rows', native_rows,
+            'tombstone_rows', tombstone_rows,
+            'payload_rows', payload_rows,
+            'native_status_before', native_status_before,
+            'native_validation', native_validation,
+            'native_tombstone_status_before', native_tombstone_status_before,
+            'native_tombstone_validation', native_tombstone_validation,
+            'semantic_debt', debt_status
+        );
+    END IF;
+
+    publish_metadata := jsonb_build_object(
+        'role', 'base_generation',
+        'api_version', 'A210',
+        'builder', 'ii42_model_semantic_native_tail_fold',
+        'payload_format', 'EATMH001',
+        'compact_payload', false,
+        'folded_native_semantic_tail', true,
+        'native_tombstone_source', native_tombstone_source,
+        'index_name', index_name::text,
+        'index_oid', index_name::oid,
+        'base_generation_id', generation_id,
+        'impact_head_size', effective_head_size,
+        'base_rows_before', base_rows,
+        'base_rows_kept', base_rows_kept,
+        'native_rows_folded', native_rows,
+        'tombstone_rows_folded', tombstone_rows,
+        'payload_rows', payload_rows,
+        'generation_bytes', octet_length(generation),
+        'previous_base_metadata', base_metadata,
+        'previous_native_metadata', native_metadata
+    );
+
+    PERFORM ii42_model_generation_upsert(
+        index_name,
+        generation,
+        publish_metadata
+    );
+
+    IF overlay_table IS NOT NULL THEN
+        EXECUTE format(
+            'DELETE FROM %s WHERE index_oid = $1 AND generation_id = $2',
+            overlay_table
+        )
+        USING index_name::oid, generation_id;
+        GET DIAGNOSTICS overlay_deleted = ROW_COUNT;
+    END IF;
+    IF debt_table IS NOT NULL THEN
+        EXECUTE format(
+            'DELETE FROM %s WHERE index_oid = $1 AND generation_id = $2',
+            debt_table
+        )
+        USING index_name::oid, generation_id;
+        GET DIAGNOSTICS debt_deleted = ROW_COUNT;
+    END IF;
+
+    native_tombstone_status_after :=
+        ii42_index_native_semantic_tombstone_clear(index_name);
+    native_debt_log_status_after :=
+        ii42_index_native_semantic_debt_log_clear(index_name);
+    native_counter_sync :=
+        ii42_model_semantic_debt_sync_configured_native_counters(index_name);
+    native_status_after := ii42_index_native_semantic_delta_status(index_name);
+    after_delta_status := ii42_model_mutable_semantic_delta_status(index_name);
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_native_tail_fold',
+        'index_name', index_name::text,
+        'applied', true,
+        'fold_blocker', 'none',
+        'generation_table', generation_table::text,
+        'generation_id', generation_id,
+        'impact_head_size', effective_head_size,
+        'base_rows', base_rows,
+        'base_rows_kept', base_rows_kept,
+        'native_rows', native_rows,
+        'tombstone_rows', tombstone_rows,
+        'payload_rows', payload_rows,
+        'payload_format', 'EATMH001',
+        'payload_bytes', octet_length(generation),
+        'payload_sha256', ii42_bytea_sha256(generation),
+        'payload_validation', generation_validation,
+        'native_status_before', native_status_before,
+        'native_status_after', native_status_after,
+        'native_tombstone_status_before', native_tombstone_status_before,
+        'native_tombstone_status_after', native_tombstone_status_after,
+        'native_debt_log_status_after', native_debt_log_status_after,
+        'overlay_rows_deleted', overlay_deleted,
+        'debt_rows_deleted', debt_deleted,
+        'native_counter_sync', native_counter_sync,
+        'semantic_delta_status', after_delta_status,
+        'metadata', publish_metadata
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_tail_fold(
+    regclass,
+    int4
+) IS
+$ii42_comment$
+Fold a converged native semantic tail and native tombstone segment into the
+active model base generation. This is the active-generation compaction step for
+mutable BM25+SAE indexes: after success, foreground queries no longer need the
+native semantic tail or tombstone side pages for the folded generation.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_apply_empty_tail(
@@ -15125,6 +15976,7 @@ DECLARE
     native_tombstone_source text := 'metadata';
     native_direct_delta_current boolean := false;
     effective_delta_rows int8 := 0;
+    base_doc_ids_authoritative boolean := false;
 BEGIN
     IF k IS NULL OR k <= 0 THEN
         RAISE EXCEPTION 'ii42 mutable model query k must be positive';
@@ -15147,6 +15999,13 @@ BEGIN
     config := ii42_model_generation_options(index_name);
     generation_table := (config->>'generation_table')::regclass;
     generation_id := config->>'generation_id';
+    base_doc_ids_authoritative := COALESCE(
+        (
+            config
+            #>>'{generation_metadata,folded_native_semantic_tail}'
+        )::boolean,
+        false
+    );
     allow_native_semantic_hot_fallback := COALESCE(
         (config#>>'{index,allow_native_semantic_hot_fallback}')::boolean,
         false
@@ -15686,7 +16545,13 @@ BEGIN
             SELECT
                 b.ctid,
                 b.doc_ord,
-                format('base_doc_ord:%s', b.doc_ord) AS doc_key,
+                CASE
+                    WHEN base_doc_ids_authoritative THEN COALESCE(
+                        NULLIF(b.doc_id, ''),
+                        format('base_doc_ord:%s', b.doc_ord)
+                    )
+                    ELSE format('base_doc_ord:%s', b.doc_ord)
+                END AS doc_key,
                 b.score,
                 b.selected_terms,
                 b.candidate_docs,
@@ -15694,7 +16559,7 @@ BEGIN
                 b.candidate_postings,
                 b.rerank_doc_terms,
                 b.memory_bytes
-            FROM ii42_evidence_atom_query_by_id(
+            FROM ii42_evidence_atom_query_by_id_with_ids(
                 generation_table,
                 generation_id,
                 input_query_atoms,
@@ -15824,7 +16689,13 @@ BEGIN
             SELECT
                 b.ctid,
                 b.doc_ord,
-                format('base_doc_ord:%s', b.doc_ord) AS doc_key,
+                CASE
+                    WHEN base_doc_ids_authoritative THEN COALESCE(
+                        NULLIF(b.doc_id, ''),
+                        format('base_doc_ord:%s', b.doc_ord)
+                    )
+                    ELSE format('base_doc_ord:%s', b.doc_ord)
+                END AS doc_key,
                 b.score,
                 b.selected_terms,
                 b.candidate_docs,
@@ -15832,7 +16703,7 @@ BEGIN
                 b.candidate_postings,
                 b.rerank_doc_terms,
                 b.memory_bytes
-            FROM ii42_evidence_atom_query_by_id(
+            FROM ii42_evidence_atom_query_by_id_with_ids(
                 generation_table,
                 generation_id,
                 input_query_atoms,

@@ -878,6 +878,12 @@ def smoke_sql(model_path: Path) -> str:
             OR to_regprocedure(
                 'ii42_model_semantic_native_ingestion_apply_empty_tail'
                 || '(regclass,int4,int4)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_model_semantic_native_tail_fold_plan(regclass,int4)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_model_semantic_native_tail_fold(regclass,int4)'
             ) IS NULL THEN
             RAISE EXCEPTION
                 'ii42 semantic debt native log snapshot helpers are missing';
@@ -1062,6 +1068,20 @@ def smoke_sql(model_path: Path) -> str:
         ) IS NULL THEN
             RAISE EXCEPTION
                 'ii42_evidence_atom_build_generation_from_table is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_evidence_atom_dump_docs_with_ids(bytea)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_evidence_atom_dump_docs_with_ids is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_evidence_atom_query_by_id_with_ids'
+            || '(regclass,text,integer[],real[],integer,tid[])'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_evidence_atom_query_by_id_with_ids is missing';
         END IF;
 
         IF to_regprocedure(
@@ -4770,11 +4790,14 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         second_apply_status jsonb;
         merge_plan jsonb;
         merge_apply_status jsonb;
+        tail_fold_plan jsonb;
+        tail_fold_result jsonb;
         payload_plan jsonb;
         overlay_status jsonb;
         debt_status jsonb;
         semantic_delta_status jsonb;
         result_keys text[];
+        folded_doc_ids text[];
         direct_source text;
         delta_generation_id text;
         native_generation_rows int;
@@ -5461,6 +5484,98 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         THEN
             RAISE EXCEPTION
                 'A210 native replace tombstone/query mismatch: %',
+                result_keys;
+        END IF;
+
+        SELECT ii42_model_semantic_native_tail_fold_plan(
+            'docs_direct_a150_idx'::regclass,
+            16
+        )
+        INTO tail_fold_plan;
+
+        IF tail_fold_plan->>'api_version' <> 'A210'
+            OR tail_fold_plan->>'operation'
+                <> 'semantic_native_tail_fold_plan'
+            OR (tail_fold_plan->>'fold_ready')::boolean IS DISTINCT FROM true
+            OR tail_fold_plan->>'fold_blocker' <> 'none'
+            OR (tail_fold_plan->>'base_rows')::int <> 3
+            OR (tail_fold_plan->>'base_rows_kept')::int <> 1
+            OR (tail_fold_plan->>'native_rows')::int <> 4
+            OR (tail_fold_plan->>'tombstone_rows')::int < 2
+            OR (tail_fold_plan->>'payload_rows')::int <> 5
+            OR tail_fold_plan->>'payload_format' <> 'EATMH001'
+            OR tail_fold_plan->>'payload_validation' NOT LIKE '%valid=true%'
+        THEN
+            RAISE EXCEPTION
+                'A210 native semantic tail fold plan mismatch: %',
+                tail_fold_plan;
+        END IF;
+
+        SELECT ii42_model_semantic_native_tail_fold(
+            'docs_direct_a150_idx'::regclass,
+            16
+        )
+        INTO tail_fold_result;
+
+        IF tail_fold_result->>'api_version' <> 'A210'
+            OR tail_fold_result->>'operation' <> 'semantic_native_tail_fold'
+            OR (tail_fold_result->>'applied')::boolean IS DISTINCT FROM true
+            OR tail_fold_result->>'fold_blocker' <> 'none'
+            OR (tail_fold_result->>'base_rows_kept')::int <> 1
+            OR (tail_fold_result->>'native_rows')::int <> 4
+            OR (tail_fold_result->>'payload_rows')::int <> 5
+            OR tail_fold_result->>'native_status_after'
+                NOT LIKE '%present=false%'
+            OR tail_fold_result->>'native_tombstone_status_after'
+                NOT LIKE '%present=false%'
+            OR tail_fold_result->>'native_debt_log_status_after'
+                NOT LIKE '%present=false%'
+            OR (tail_fold_result->>'debt_rows_deleted')::int <= 0
+        THEN
+            RAISE EXCEPTION
+                'A210 native semantic tail fold apply mismatch: %',
+                tail_fold_result;
+        END IF;
+
+        SELECT array_agg(doc_id ORDER BY doc_ord)
+        INTO folded_doc_ids
+        FROM ii42_evidence_atom_dump_docs_with_ids((
+            SELECT generation
+            FROM a150.generations
+            WHERE generation_id = 'direct_generation'
+        ));
+
+        IF array_position(folded_doc_ids, 'direct-doc') IS NULL
+            OR array_position(folded_doc_ids, 'direct-doc-2') IS NULL
+            OR array_position(folded_doc_ids, 'direct-doc-3') IS NULL
+            OR array_position(folded_doc_ids, 'direct-replace-base-1') IS NULL
+            OR array_position(folded_doc_ids, 'doc-c') IS NULL
+            OR array_position(folded_doc_ids, 'doc-a') IS NOT NULL
+            OR array_position(folded_doc_ids, 'doc-b') IS NOT NULL THEN
+            RAISE EXCEPTION
+                'A210 native semantic tail fold doc ids mismatch: %',
+                folded_doc_ids;
+        END IF;
+
+        SELECT array_agg(doc_key ORDER BY rank)
+        INTO result_keys
+        FROM ii42_model_mutable_query_atoms(
+            'docs_direct_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            8
+        );
+
+        IF array_position(result_keys, 'base_doc_ord:0') IS NOT NULL
+            OR array_position(result_keys, 'base_doc_ord:1') IS NOT NULL
+            OR array_position(result_keys, 'direct-doc') IS NULL
+            OR array_position(result_keys, 'direct-doc-2') IS NULL
+            OR array_position(result_keys, 'direct-doc-3') IS NULL
+            OR array_position(result_keys, 'direct-replace-base-1') IS NULL
+        THEN
+            RAISE EXCEPTION
+                'A210 native semantic tail fold query mismatch: %',
                 result_keys;
         END IF;
     END;
