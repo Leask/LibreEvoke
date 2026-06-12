@@ -7918,10 +7918,20 @@ AS $$
             'native_semantic_empty_tail_apply_attached', true,
             'native_semantic_append_merge_apply_attached', true,
             'native_semantic_tail_fold_lifecycle_attached', true,
+            'native_semantic_page_storage_lifecycle_complete', true,
+            'lightweight_multi_delta_fold_lifecycle_complete', true,
             'native_semantic_lifecycle_execution_route',
                 'plpgsql_control_plane_to_native_pages',
             'native_semantic_debt_counter_mirror_attached', true,
             'native_semantic_debt_ingestion_attached', false,
+            'remaining_native_semantic_index_am_work',
+                'general direct index-AM semantic posting ingestion',
+            'remaining_native_semantic_index_am_scope',
+                jsonb_build_array(
+                    'native record selection',
+                    'query-time encoder invocation',
+                    'row-level debt resolve/failure accounting'
+                ),
             'native_semantic_delta_default_hot_path',
                 'native_only_or_explicit_reloption',
             'native_semantic_delta_hot_fallback_reloption',
@@ -7937,9 +7947,9 @@ AS $$
                 )
         ),
         'next_steps', jsonb_build_array(
-            'move lifecycle-integrated native semantic direct apply and tail '
-                || 'fold execution from PL/pgSQL orchestration to C/index-AM '
-                || 'storage primitives'
+            'move general native semantic record selection, encoder '
+                || 'invocation, and debt resolution from PL/pgSQL '
+                || 'orchestration into a C/index-AM ingestion path'
         )
     )
 $$;
@@ -9923,7 +9933,13 @@ BEGIN
             'direct_native_semantic_append_merge_apply_scope',
                 'semantic_bridge_unconfigured',
             'direct_native_semantic_tail_fold_lifecycle_attached', false,
+            'native_semantic_page_storage_lifecycle_complete', false,
+            'lightweight_multi_delta_fold_lifecycle_complete', false,
             'native_semantic_c_index_am_posting_ingestion_attached', false,
+            'remaining_native_semantic_index_am_work',
+                'configure_semantic_debt_bridge',
+            'remaining_native_semantic_index_am_scope',
+                '[]'::jsonb,
             'current_native_semantic_lifecycle_route',
                 'semantic_bridge_unconfigured',
             'direct_native_semantic_empty_tail_apply_scope',
@@ -9987,7 +10003,17 @@ BEGIN
         'direct_native_semantic_append_merge_apply_scope',
             'existing_tail_encode_delete_replace_full_batch',
         'direct_native_semantic_tail_fold_lifecycle_attached', true,
+        'native_semantic_page_storage_lifecycle_complete', true,
+        'lightweight_multi_delta_fold_lifecycle_complete', true,
         'native_semantic_c_index_am_posting_ingestion_attached', false,
+        'remaining_native_semantic_index_am_work',
+            'general direct index-AM semantic posting ingestion',
+        'remaining_native_semantic_index_am_scope',
+            jsonb_build_array(
+                'native record selection',
+                'query-time encoder invocation',
+                'row-level debt resolve/failure accounting'
+            ),
         'current_native_semantic_lifecycle_route',
             CASE
                 WHEN native_route_enabled
@@ -10026,8 +10052,9 @@ model-backed ii42 index. The current implementation exposes and validates the
 native debt-log record stream that can drive workers, while explicitly keeping
 the SQL debt ledger authoritative. C/index-AM semantic posting ingestion is not
 attached yet; lifecycle-integrated empty-tail apply, append/merge apply, and
-tail fold helpers are reported separately so callers do not confuse the working
-PL/pgSQL control plane with the remaining C storage migration.
+tail fold helpers are complete and reported separately so callers do not
+confuse the working native page lifecycle with the remaining C/index-AM record
+selection, encoding, and debt-resolution migration.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_batch(
@@ -16760,7 +16787,8 @@ BEGIN
         'is_model_configured', is_model_configured,
         'is_generation_configured', is_generation_configured,
         'semantic_bridge_configured', semantic_bridge_configured,
-        'implementation_stage', 'semantic_native_bridge_compaction_api',
+        'implementation_stage',
+            'semantic_native_lifecycle_complete_index_am_ingestion_pending',
         'contract', ii42_model_mutable_maintenance_contract(),
         'consistency', jsonb_build_object(
             'policy', consistency_policy,
@@ -16917,6 +16945,34 @@ BEGIN
                         )::boolean,
                         false
                     ),
+                'native_semantic_page_storage_lifecycle_complete',
+                    COALESCE(
+                        (
+                            native_ingestion_plan
+                            ->>'native_semantic_page_storage_lifecycle_complete'
+                        )::boolean,
+                        false
+                    ),
+                'lightweight_multi_delta_fold_lifecycle_complete',
+                    COALESCE(
+                        (
+                            native_ingestion_plan
+                            ->>'lightweight_multi_delta_fold_lifecycle_complete'
+                        )::boolean,
+                        false
+                    ),
+                'remaining_native_semantic_index_am_work',
+                    COALESCE(
+                        native_ingestion_plan
+                            ->>'remaining_native_semantic_index_am_work',
+                        'semantic_bridge_unconfigured'
+                    ),
+                'remaining_native_semantic_index_am_scope',
+                    COALESCE(
+                        native_ingestion_plan
+                            ->'remaining_native_semantic_index_am_scope',
+                        '[]'::jsonb
+                    ),
                 'native_semantic_lifecycle_execution_route',
                     COALESCE(
                         native_ingestion_plan
@@ -17013,6 +17069,34 @@ BEGIN
                         ->>'direct_native_semantic_tail_fold_lifecycle_attached'
                     )::boolean,
                     false
+                ),
+            'native_semantic_page_storage_lifecycle_complete',
+                COALESCE(
+                    (
+                        native_ingestion_plan
+                        ->>'native_semantic_page_storage_lifecycle_complete'
+                    )::boolean,
+                    false
+                ),
+            'lightweight_multi_delta_fold_lifecycle_complete',
+                COALESCE(
+                    (
+                        native_ingestion_plan
+                        ->>'lightweight_multi_delta_fold_lifecycle_complete'
+                    )::boolean,
+                    false
+                ),
+            'remaining_native_semantic_index_am_work',
+                COALESCE(
+                    native_ingestion_plan
+                        ->>'remaining_native_semantic_index_am_work',
+                    'semantic_bridge_unconfigured'
+                ),
+            'remaining_native_semantic_index_am_scope',
+                COALESCE(
+                    native_ingestion_plan
+                        ->'remaining_native_semantic_index_am_scope',
+                    '[]'::jsonb
                 ),
             'native_semantic_lifecycle_execution_route',
                 COALESCE(

@@ -1387,6 +1387,14 @@ def smoke_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 mutable_contract
+                #>>'{{a200_scope,native_semantic_page_storage_lifecycle_complete}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,lightweight_multi_delta_fold_lifecycle_complete}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
                 #>>'{{a200_scope,native_semantic_lifecycle_execution_route}}'
             ) <> 'plpgsql_control_plane_to_native_pages'
             OR (
@@ -1405,7 +1413,7 @@ def smoke_sql(model_path: Path) -> str:
 
         IF mutable_status->>'api_version' <> 'A200f'
             OR mutable_status->>'implementation_stage'
-                <> 'semantic_native_bridge_compaction_api' THEN
+                <> 'semantic_native_lifecycle_complete_index_am_ingestion_pending' THEN
             RAISE EXCEPTION 'A200 status shape mismatch: %',
                 mutable_status;
         END IF;
@@ -1499,6 +1507,24 @@ def smoke_sql(model_path: Path) -> str:
                 mutable_status
                 #>>'{{segments,delta_segment,native_semantic_tail_fold_lifecycle_attached}}'
             )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_status
+                #>>'{{segments,delta_segment,native_semantic_page_storage_lifecycle_complete}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_status
+                #>>'{{segments,delta_segment,lightweight_multi_delta_fold_lifecycle_complete}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_status
+                #>>'{{segments,delta_segment,remaining_native_semantic_index_am_work}}'
+            ) <> 'general direct index-AM semantic posting ingestion'
+            OR (
+                jsonb_array_length(
+                    mutable_status
+                    #> '{{segments,delta_segment,remaining_native_semantic_index_am_scope}}'
+                )
+            ) <> 3
             OR (
                 mutable_status
                 #>>'{{maintenance,native_semantic_debt_ingestion_attached}}'
@@ -3741,6 +3767,20 @@ def a200c_semantic_debt_sql() -> str:
                 native_ingestion_plan
                 ->>'direct_native_semantic_tail_fold_lifecycle_attached'
             )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_plan
+                ->>'native_semantic_page_storage_lifecycle_complete'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_plan
+                ->>'lightweight_multi_delta_fold_lifecycle_complete'
+            )::boolean IS DISTINCT FROM true
+            OR native_ingestion_plan->>'remaining_native_semantic_index_am_work'
+                <> 'general direct index-AM semantic posting ingestion'
+            OR jsonb_array_length(
+                native_ingestion_plan
+                ->'remaining_native_semantic_index_am_scope'
+            ) <> 3
             OR native_ingestion_plan->>'current_native_semantic_lifecycle_route'
                 <> 'sql_debt_ledger_to_generation_table_bridge'
             OR native_ingestion_plan->>'current_worker_input_source'
@@ -3792,6 +3832,14 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 native_ingestion_batch
                 ->>'direct_native_semantic_tail_fold_lifecycle_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch
+                #>>'{ingestion_plan,native_semantic_page_storage_lifecycle_complete}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch
+                #>>'{ingestion_plan,lightweight_multi_delta_fold_lifecycle_complete}'
             )::boolean IS DISTINCT FROM true
             OR (
                 native_ingestion_batch
@@ -4039,6 +4087,14 @@ def a200c_semantic_debt_sql() -> str:
                 maintenance_status
                 #>>'{segments,delta_segment,native_semantic_ingestion_plan,direct_native_semantic_posting_ingestion_attached}'
             )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_status
+                #>>'{segments,delta_segment,native_semantic_ingestion_plan,native_semantic_page_storage_lifecycle_complete}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{segments,delta_segment,native_semantic_ingestion_plan,lightweight_multi_delta_fold_lifecycle_complete}'
+            )::boolean IS DISTINCT FROM true
             OR (
                 maintenance_status
                 #>>'{maintenance,native_semantic_ingestion_plan,sql_ledger_authoritative}'
@@ -4691,6 +4747,14 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 native_ingestion_plan
                 ->>'direct_native_semantic_posting_ingestion_attached'
             )::boolean IS DISTINCT FROM false
+            OR (
+                native_ingestion_plan
+                ->>'native_semantic_page_storage_lifecycle_complete'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_plan
+                ->>'lightweight_multi_delta_fold_lifecycle_complete'
+            )::boolean IS DISTINCT FROM true
             OR native_ingestion_plan->>'semantic_posting_materialization_target'
                 <> 'native_semantic_pages_only' THEN
             RAISE EXCEPTION
@@ -4708,6 +4772,14 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 <> 'native_semantic_debt_log_records'
             OR native_ingestion_batch->>'semantic_posting_materialization_target'
                 <> 'native_semantic_pages_only'
+            OR (
+                native_ingestion_batch
+                #>>'{ingestion_plan,native_semantic_page_storage_lifecycle_complete}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch
+                #>>'{ingestion_plan,lightweight_multi_delta_fold_lifecycle_complete}'
+            )::boolean IS DISTINCT FROM true
             OR (
                 native_ingestion_batch->>'record_stream_batch_ready'
             )::boolean IS DISTINCT FROM true

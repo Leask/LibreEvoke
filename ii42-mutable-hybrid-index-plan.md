@@ -239,16 +239,17 @@ using the bytes. Native debt counters are now mirrored into the index metapage b
 the SQL ledger record/resolve/maintain paths, so operator and scheduler state can
 observe semantic pressure without querying only the side ledger. Native debt log
 pages add a second native debt surface for opaque encoded debt records, but they
-do not yet replace the SQL ledger for worker ingestion. The next
-product-completeness step is to extend native semantic pages from materialized
-payload fallback, counter mirror, debt-log storage, and tombstone storage
-primitives into native index-AM semantic ingestion and deeper fold coverage.
+do not yet replace the SQL ledger for worker ingestion. Native page storage,
+tombstone visibility, append/merge, delete-all tails, and tail-fold lifecycle
+are now closed. The next product-completeness step is general native index-AM
+semantic posting ingestion for record selection, query-time encoding, and
+row-level debt resolve/failure accounting.
 A200/A210 status surfaces now make that boundary explicit: SQL overlay/debt
 ledgers are attached, native semantic page storage is available as a
 materialized semantic-delta mirror, native semantic tombstones are available as
 a native visibility segment, native semantic debt counters are attached as a
-mirror, and the first direct native index-AM semantic posting ingestion slice is
-intentionally limited to the empty-tail encode-only case.
+mirror, lifecycle completion is reported separately, and direct C/index-AM
+posting ingestion is still deliberately reported as pending.
 The latest slice adds `ii42_model_mutable_semantic_delta_publish_native(...)`,
 `ii42_model_semantic_debt_maintain_native(...)`, and the explicit
 `native_semantic_delta_maintenance` reloption. Together they materialize the
@@ -1497,8 +1498,9 @@ The current shared delta implementation is intentionally narrow:
   `ii42_model_semantic_native_ingestion_plan(...)` now exposes the next-step
   readiness boundary in one machine-readable surface: whether the native debt-log
   record stream is present and consistent, whether the current worker route can
-  consume it, whether SQL ledger rows are still authoritative, and whether
-  direct native semantic posting ingestion is attached. A210 now also exposes
+  consume it, whether SQL ledger rows are still authoritative, whether the
+  native storage/fold lifecycle is complete, and whether direct native semantic
+  posting ingestion is attached. A210 now also exposes
   `ii42_model_semantic_native_ingestion_apply_empty_tail(...)`, a deliberately
   narrow direct apply helper for the safe empty-tail encode-only case. It
   refuses partial batches, delete/replace records, non-empty native semantic
@@ -1509,7 +1511,7 @@ The current shared delta implementation is intentionally narrow:
   tries this safe empty-tail direct apply before falling back to the SQL overlay
   plus native-publish path, so the capability is part of the normal
   worker/manual lifecycle rather than a standalone debug helper. General
-  append/merge ingestion is now attached for bounded native batches, and the
+  append/merge lifecycle apply is now attached for bounded native batches, and the
   native-tail fold path can compact a converged native semantic tail back into
   the active base generation. `ii42_evidence_atom_dump_docs(...)` exposes the
   parsed EATMH001/EATMH002 document vectors as SQL arrays, and
@@ -1659,16 +1661,18 @@ ledger remains authoritative. The native lifecycle now also has a fold-back
 step: once native semantic debt has converged, the native tail and tombstone
 segments can be folded into the active base generation and retired. The main
 remaining A210 engineering gap is therefore narrower than before: move direct
-semantic posting ingestion and fold merge execution closer to native C/index-AM
-storage, while preserving the SQL-visible contract and worker scheduling that
-already converged.
+semantic record selection, query-time encoding, and row-level debt
+resolve/failure accounting into a native C/index-AM ingestion path, while
+preserving the SQL-visible contract and worker scheduling that already
+converged.
 
 A200g/A210 have started this transition with native payload pages, native debt
 counter mirrors, native debt-log pages, native tombstone pages, tail lifecycle
-maintenance, and heap-free native-tail fold into the active base generation. The
-remaining native work is narrower now: consume the validated native debt-log
-record stream inside the index-AM semantic posting ingestion path and move the
-base/native/tombstone fold merge implementation into native C storage primitives.
+maintenance, C append/merge builders, delete-all empty compact tails, and
+heap-free native-tail fold into the active base generation. The remaining native
+work is narrower now: consume the validated native debt-log record stream inside
+the index-AM semantic posting ingestion path without routing general record
+selection, encoder invocation, and debt-resolution through PL/pgSQL.
 `ii42_model_semantic_debt_native_log_records(...)` is the current SQL-visible
 staging contract for that first step: it expands the native page payload only
 after proving it still matches the authoritative SQL ledger.
