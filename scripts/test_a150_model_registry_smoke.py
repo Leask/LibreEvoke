@@ -883,6 +883,10 @@ def smoke_sql(model_path: Path) -> str:
                 'ii42_model_semantic_native_tail_fold_plan(regclass,int4)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_model_semantic_native_tail_fold_build_payload'
+                || '(bytea,bytea,jsonb,jsonb,int4)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_model_semantic_native_tail_fold(regclass,int4)'
             ) IS NULL THEN
             RAISE EXCEPTION
@@ -6315,6 +6319,13 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM false
             OR (
                 tail_fold_plan
+                #>>'{{native_execution_profile,uses_sql_temp_tables}}'
+            )::boolean IS DISTINCT FROM false
+            OR tail_fold_plan
+                #>>'{{native_execution_profile,fold_payload_builder}}'
+                <> 'sql_cte_c_generation_builder'
+            OR (
+                tail_fold_plan
                 ->'native_debt_log_consistency'
                 ->>'native_semantic_debt_log_snapshot_consistent'
             )::boolean IS DISTINCT FROM true
@@ -6440,6 +6451,13 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 tail_fold_result
                 #>>'{{native_execution_profile,fold_manifest_sha256}}'
             ) IS NULL
+            OR (
+                tail_fold_result
+                #>>'{{native_execution_profile,uses_sql_temp_tables}}'
+            )::boolean IS DISTINCT FROM false
+            OR tail_fold_result
+                #>>'{{native_execution_profile,fold_payload_builder}}'
+                <> 'sql_cte_c_generation_builder'
             OR (
                 tail_fold_result
                 #>>'{{native_execution_profile,c_index_am_fold_attached}}'

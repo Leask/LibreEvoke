@@ -1535,8 +1535,10 @@ The current shared delta implementation is intentionally narrow:
   input/output manifest over the base generation hash, native tail bundle/payload
   hash, native doc-map/tombstone hashes, debt-log snapshot hash, row counts, and
   folded payload hash. The manifest is also stored in the folded active
-  generation metadata. This is the parity contract for moving the remaining
-  SQL temp-table fold payload builder into C without changing fold semantics.
+  generation metadata. Fold payload construction has moved off PL/pgSQL temp
+  tables onto a deterministic SQL CTE plus C EATMH001 generation-builder bridge;
+  the manifest is the parity contract for moving the remaining base/native/
+  tombstone merge into index-AM C without changing fold semantics.
   Shared-resident EATMH001 folded active bases can now serve by-id evidence
   queries directly from resident bytes, so doc-id-preserving folds no longer
   force backend-local cache parsing just to expose document ids.
@@ -1637,7 +1639,7 @@ ledger remains authoritative. The native lifecycle now also has a fold-back
 step: once native semantic debt has converged, the native tail and tombstone
 segments can be folded into the active base generation and retired. The main
 remaining A210 engineering gap is therefore narrower than before: move direct
-semantic posting ingestion and fold execution closer to native C/index-AM
+semantic posting ingestion and fold merge execution closer to native C/index-AM
 storage, while preserving the SQL-visible contract and worker scheduling that
 already converged.
 
@@ -1646,8 +1648,7 @@ counter mirrors, native debt-log pages, native tombstone pages, tail lifecycle
 maintenance, and heap-free native-tail fold into the active base generation. The
 remaining native work is narrower now: consume the validated native debt-log
 record stream inside the index-AM semantic posting ingestion path and move the
-fold implementation toward native C storage primitives instead of PL/pgSQL temp
-tables.
+base/native/tombstone fold merge implementation into native C storage primitives.
 `ii42_model_semantic_debt_native_log_records(...)` is the current SQL-visible
 staging contract for that first step: it expands the native page payload only
 after proving it still matches the authoritative SQL ledger.
@@ -1658,14 +1659,15 @@ encode input onto native pages without claiming direct native semantic posting
 ingestion is authoritative yet.
 The append/merge and tail-fold SQL surfaces now also return
 `native_execution_profile`, a stable machine-readable profile for rows, bytes,
-temp-table use, route, target, and the next C/index-AM migration step. That
-profile is the observability contract for replacing the remaining PL/pgSQL
-storage loops without changing the surrounding lifecycle API.
+append/merge temp-table use, tail-fold payload builder route, target, and the
+next C/index-AM migration step. That profile is the observability contract for
+replacing the remaining SQL-led storage loops without changing the surrounding
+lifecycle API.
 Base-generation replacement and native tail-fold cleanup now use the same C
 native-tail clear primitive to drop semantic delta, debt-log, and tombstone
 segments under one maintenance lock. That closes the cleanup side of the native
 lifecycle; the remaining C migration is the merge/build side of direct semantic
-posting ingestion and fold payload construction.
+posting ingestion and the base/native/tombstone fold merge.
 Native tail-fold planning and apply also gate on the deterministic native
 debt-log snapshot consistency check. A fold is not allowed just because SQL
 semantic debt counters are zero; stale or inconsistent native debt-log pages now
@@ -1685,7 +1687,7 @@ doc keys, operations, input hashes, byte totals, and native debt-log record
 counts. The manifest is hashed separately from the full debug records so a
 future C/index-AM posting-ingestion path can verify that it is consuming the
 same native debt-log snapshot as the SQL control plane without depending on
-volatile timestamps or PL/pgSQL temp-table state.
+volatile timestamps or SQL staging state.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, builds an `EATMH002` compact semantic payload,
