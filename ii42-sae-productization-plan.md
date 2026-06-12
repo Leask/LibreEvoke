@@ -1611,13 +1611,16 @@ Current completed slice:
     lifecycle preconditions are ready. With
     `native_semantic_delta_maintenance=true`, the native debt-log batch state is
     now the worker selection authority when the log is consistent; SQL ledger
-    rows still own resolve preflight, repair, and row-lock correctness. It
-    deliberately leaves `query_time_encoder_invocation_attached=false` and
-    `final_c_index_am_posting_storage_attached=false` until those product
-    pieces land. This gives the remaining authority handoff a concrete gate
-    without over-claiming final C/index-AM posting writer completion. Aggregate
-    mutable maintenance status now embeds the same profile and mirrors
-    handoff-ready/blocker fields in the delta and maintenance sections; it
+    rows still own resolve preflight, repair, and row-lock correctness. The SQL
+    product helper path now reports query-time encoder invocation and
+    non-mutating failure accounting through `ii42_model_query_text(...)`,
+    `ii42_model_mutable_query_text(...)`, and
+    `ii42_model_try_encode_text(...)`; the profile still leaves the embedded
+    index-AM query encoder and `final_c_index_am_posting_storage_attached=false`
+    until those product pieces land. This gives the remaining authority handoff
+    a concrete gate without over-claiming final C/index-AM posting writer
+    completion. Aggregate mutable maintenance status now embeds the same profile
+    and mirrors handoff-ready/blocker fields in the delta and maintenance sections; it
     defers full SQL-ledger preflight until a model generation exists.
 
 Next engineering work:

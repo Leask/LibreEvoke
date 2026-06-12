@@ -1874,11 +1874,13 @@ consistent, the native debt-log batch state is now reported as the worker
 selection authority. SQL ledger rows still provide resolve preflight, repair,
 and row-lock authority, so the handoff is precise rather than a loose ownership
 flip. The profile now distinguishes maintenance-time encoder failure accounting,
-which is attached through the debt worker path, from query-time encoder
-invocation/failure accounting, which remains unattached. Final posting storage
-is also still unattached, so future writer work has a precise blocker surface
-instead of a loose TODO. Aggregate mutable maintenance status embeds the same
-profile and mirrors the current handoff readiness/blocker in both the delta
+which is attached through the debt worker path, from query-time text encoding,
+which is attached at the SQL product-helper boundary through
+`ii42_model_query_text(...)`, `ii42_model_mutable_query_text(...)`, and
+`ii42_model_try_encode_text(...)`. The embedded index-AM query encoder and final
+posting storage remain unattached, so future writer work has a precise blocker
+surface instead of a loose TODO. Aggregate mutable maintenance status embeds the
+same profile and mirrors the current handoff readiness/blocker in both the delta
 segment and maintenance sections. It defers full SQL-ledger preflight until a
 model generation exists, reporting `model_generation_unavailable` for early
 indexes.

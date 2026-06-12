@@ -1075,6 +1075,16 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'ii42_model_encode_text is missing';
         END IF;
 
+        IF to_regprocedure('ii42_model_try_encode_text(regclass,text)')
+            IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_try_encode_text is missing';
+        END IF;
+
+        IF to_regprocedure('ii42_model_query_encoder_status(regclass)')
+            IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_query_encoder_status is missing';
+        END IF;
+
         IF to_regprocedure('ii42_model_import_plan(text,jsonb)') IS NULL THEN
             RAISE EXCEPTION 'ii42_model_import_plan is missing';
         END IF;
@@ -1593,6 +1603,22 @@ def smoke_sql(model_path: Path) -> str:
                 mutable_status
                 #>>'{{segments,delta_segment,lightweight_multi_delta_fold_lifecycle_complete}}'
             )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_status
+                #>>'{{query_semantics,sql_query_time_encoder_invocation_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_status
+                #>>'{{query_semantics,sql_query_time_encoder_failure_accounting_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_status
+                #>>'{{query_semantics,index_am_query_time_encoder_invocation_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_status
+                #>>'{{query_semantics,index_am_query_time_encoder_failure_accounting_attached}}'
+            )::boolean IS DISTINCT FROM false
             OR (
                 mutable_status
                 #>>'{{segments,delta_segment,remaining_native_semantic_index_am_work}}'
@@ -2234,6 +2260,9 @@ def a160_generation_sql() -> str:
         status jsonb;
         runtime_status jsonb;
         deployment_status jsonb;
+        query_encoder_status jsonb;
+        try_encode_status jsonb;
+        try_encode_failure jsonb;
         built_hex text;
         compact_actual int[];
         compact_metadata_bytes bigint;
@@ -2331,6 +2360,63 @@ def a160_generation_sql() -> str:
         )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'mock text query should be deployment-ready: %',
                 deployment_status;
+        END IF;
+
+        SELECT ii42_model_query_encoder_status('docs_a150_idx'::regclass)
+        INTO query_encoder_status;
+
+        IF (
+            query_encoder_status
+            ->>'sql_query_time_encoder_invocation_attached'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                query_encoder_status
+                ->>'sql_query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                query_encoder_status
+                ->>'index_am_query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                query_encoder_status
+                ->>'index_am_query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                query_encoder_status
+                ->>'query_time_encoder_product_path_ready'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A210 query encoder status mismatch: %',
+                query_encoder_status;
+        END IF;
+
+        SELECT ii42_model_try_encode_text(
+            'docs_a150_idx'::regclass,
+            'semantic sparse atoms'
+        )
+        INTO try_encode_status;
+
+        IF (try_encode_status->>'ok')::boolean IS DISTINCT FROM true
+            OR (try_encode_status->>'atom_count')::int <> 3
+            OR try_encode_status->>'runtime' <> 'mock' THEN
+            RAISE EXCEPTION 'A210 try encode success mismatch: %',
+                try_encode_status;
+        END IF;
+
+        SELECT ii42_model_try_encode_text(
+            'docs_a150_idx'::regclass,
+            ''
+        )
+        INTO try_encode_failure;
+
+        IF (try_encode_failure->>'ok')::boolean IS DISTINCT FROM false
+            OR (
+                try_encode_failure->>'failure_accounted'
+            )::boolean IS DISTINCT FROM true
+            OR try_encode_failure->>'failure_scope'
+                <> 'query_time_non_mutating_encode'
+            OR NULLIF(try_encode_failure->>'encode_error', '') IS NULL THEN
+            RAISE EXCEPTION 'A210 try encode failure mismatch: %',
+                try_encode_failure;
         END IF;
 
         SELECT array_agg(doc_ord ORDER BY rank)
@@ -4081,10 +4167,18 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 native_ingestion_plan
                 ->>'query_time_encoder_invocation_attached'
-            )::boolean IS DISTINCT FROM false
+            )::boolean IS DISTINCT FROM true
             OR (
                 native_ingestion_plan
                 ->>'query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_plan
+                ->>'index_am_query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_ingestion_plan
+                ->>'index_am_query_time_encoder_failure_accounting_attached'
             )::boolean IS DISTINCT FROM false
             OR jsonb_array_length(
                 native_ingestion_plan
@@ -4168,10 +4262,18 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 native_ingestion_batch
                 ->>'query_time_encoder_invocation_attached'
-            )::boolean IS DISTINCT FROM false
+            )::boolean IS DISTINCT FROM true
             OR (
                 native_ingestion_batch
                 ->>'query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch
+                ->>'index_am_query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_ingestion_batch
+                ->>'index_am_query_time_encoder_failure_accounting_attached'
             )::boolean IS DISTINCT FROM false
             OR (
                 native_ingestion_batch
@@ -4307,7 +4409,7 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 native_authority_handoff_plan
                 ->>'query_time_encoder_invocation_attached'
-            )::boolean IS DISTINCT FROM false
+            )::boolean IS DISTINCT FROM true
             OR (
                 native_authority_handoff_plan
                 ->>'maintenance_encoder_invocation_attached'
@@ -4319,6 +4421,14 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 native_authority_handoff_plan
                 ->>'query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_authority_handoff_plan
+                ->>'index_am_query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                ->>'index_am_query_time_encoder_failure_accounting_attached'
             )::boolean IS DISTINCT FROM false
             OR (
                 native_authority_handoff_plan
@@ -4354,6 +4464,22 @@ def a200c_semantic_debt_sql() -> str:
                 native_authority_handoff_plan
                 #>>'{authority_handoff_blockers,encoder_failure_accounting_not_attached}'
             )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                #>>'{authority_handoff_blockers,query_time_encoder_invocation_not_attached}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                #>>'{authority_handoff_blockers,query_time_encoder_failure_accounting_not_attached}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                #>>'{authority_handoff_blockers,index_am_query_time_encoder_invocation_not_attached}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_authority_handoff_plan
+                #>>'{authority_handoff_blockers,index_am_query_time_encoder_failure_accounting_not_attached}'
+            )::boolean IS DISTINCT FROM true
             OR (
                 native_authority_handoff_plan
                 #>>'{authority_handoff_blockers,final_c_index_am_posting_storage_not_attached}'

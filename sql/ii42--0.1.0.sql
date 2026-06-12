@@ -9963,6 +9963,7 @@ DECLARE
     options jsonb;
     debt_table regclass;
     generation_id text;
+    query_encoder_status jsonb := '{}'::jsonb;
     consistency jsonb := '{}'::jsonb;
     consistency_error text;
     pending_total int8 := 0;
@@ -10025,6 +10026,22 @@ BEGIN
     END IF;
 
     debt_table := (options->>'semantic_debt_table')::regclass;
+
+    BEGIN
+        query_encoder_status := ii42_model_query_encoder_status(index_name);
+    EXCEPTION WHEN others THEN
+        query_encoder_status := jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'model_query_encoder_status',
+            'index_name', index_name::text,
+            'sql_query_time_encoder_invocation_attached', false,
+            'sql_query_time_encoder_failure_accounting_attached', false,
+            'index_am_query_time_encoder_invocation_attached', false,
+            'index_am_query_time_encoder_failure_accounting_attached',
+                false,
+            'status_error', SQLERRM
+        );
+    END;
 
     BEGIN
         consistency := ii42_model_semantic_debt_native_log_consistency(
@@ -10090,8 +10107,40 @@ BEGIN
             'encoded_empty_tail_and_append_merge_native_page_apply',
         'maintenance_encoder_invocation_attached', true,
         'maintenance_encoder_failure_accounting_attached', true,
-        'query_time_encoder_invocation_attached', false,
-        'query_time_encoder_failure_accounting_attached', false,
+        'query_time_encoder_invocation_attached',
+            COALESCE(
+                (
+                    query_encoder_status
+                    ->>'sql_query_time_encoder_invocation_attached'
+                )::boolean,
+                false
+            ),
+        'query_time_encoder_failure_accounting_attached',
+            COALESCE(
+                (
+                    query_encoder_status
+                    ->>'sql_query_time_encoder_failure_accounting_attached'
+                )::boolean,
+                false
+            ),
+        'query_time_encoder_invocation_scope',
+            'sql_model_query_text_helper',
+        'index_am_query_time_encoder_invocation_attached',
+            COALESCE(
+                (
+                    query_encoder_status
+                    ->>'index_am_query_time_encoder_invocation_attached'
+                )::boolean,
+                false
+            ),
+        'index_am_query_time_encoder_failure_accounting_attached',
+            COALESCE(
+                (
+                    query_encoder_status
+                    ->>'index_am_query_time_encoder_failure_accounting_attached'
+                )::boolean,
+                false
+            ),
         'direct_native_semantic_tail_fold_lifecycle_attached', true,
         'native_semantic_page_storage_lifecycle_complete', true,
         'lightweight_multi_delta_fold_lifecycle_complete', true,
@@ -10136,6 +10185,7 @@ BEGIN
         'posting_materialization_authority',
             'sql_overlay_to_generation_table_or_native_mirror',
         'next_storage_step', 'direct_native_semantic_posting_ingestion',
+        'query_time_encoder_status', query_encoder_status,
         'consistency', consistency,
         'consistency_error', consistency_error
     );
@@ -10640,6 +10690,22 @@ BEGIN
                     ->>'query_time_encoder_failure_accounting_attached'
                 )::boolean,
                 false
+            ),
+        'index_am_query_time_encoder_invocation_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'index_am_query_time_encoder_invocation_attached'
+                )::boolean,
+                false
+            ),
+        'index_am_query_time_encoder_failure_accounting_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'index_am_query_time_encoder_failure_accounting_attached'
+                )::boolean,
+                false
             )
     );
 END;
@@ -10781,6 +10847,10 @@ DECLARE
     final_writer_attached boolean := false;
     maintenance_encoder_invocation_attached boolean := false;
     maintenance_encoder_failure_accounting_attached boolean := false;
+    query_time_encoder_invocation_attached boolean := false;
+    query_time_encoder_failure_accounting_attached boolean := false;
+    index_am_query_time_encoder_invocation_attached boolean := false;
+    index_am_query_time_encoder_failure_accounting_attached boolean := false;
     handoff_blocker text := 'none';
 BEGIN
     IF max_rows IS NOT NULL AND max_rows < 1 THEN
@@ -10870,6 +10940,34 @@ BEGIN
         )::boolean,
         false
     );
+    query_time_encoder_invocation_attached := COALESCE(
+        (
+            batch_plan
+            ->>'query_time_encoder_invocation_attached'
+        )::boolean,
+        false
+    );
+    query_time_encoder_failure_accounting_attached := COALESCE(
+        (
+            batch_plan
+            ->>'query_time_encoder_failure_accounting_attached'
+        )::boolean,
+        false
+    );
+    index_am_query_time_encoder_invocation_attached := COALESCE(
+        (
+            batch_plan
+            ->>'index_am_query_time_encoder_invocation_attached'
+        )::boolean,
+        false
+    );
+    index_am_query_time_encoder_failure_accounting_attached := COALESCE(
+        (
+            batch_plan
+            ->>'index_am_query_time_encoder_failure_accounting_attached'
+        )::boolean,
+        false
+    );
     lifecycle_ready :=
         batch_ready
         AND preflight_ready
@@ -10921,8 +11019,19 @@ BEGIN
             maintenance_encoder_invocation_attached,
         'maintenance_encoder_failure_accounting_attached',
             maintenance_encoder_failure_accounting_attached,
-        'query_time_encoder_invocation_attached', false,
-        'query_time_encoder_failure_accounting_attached', false,
+        'query_time_encoder_invocation_attached',
+            query_time_encoder_invocation_attached,
+        'query_time_encoder_invocation_scope',
+            COALESCE(
+                batch_plan->>'query_time_encoder_invocation_scope',
+                'sql_model_query_text_helper'
+            ),
+        'query_time_encoder_failure_accounting_attached',
+            query_time_encoder_failure_accounting_attached,
+        'index_am_query_time_encoder_invocation_attached',
+            index_am_query_time_encoder_invocation_attached,
+        'index_am_query_time_encoder_failure_accounting_attached',
+            index_am_query_time_encoder_failure_accounting_attached,
         'encoder_failure_accounting_attached',
             maintenance_encoder_failure_accounting_attached,
         'final_c_index_am_posting_storage_attached', final_writer_attached,
@@ -10971,8 +11080,14 @@ BEGIN
                 NOT native_handoff_attached,
             'maintenance_encoder_failure_accounting_not_attached',
                 NOT maintenance_encoder_failure_accounting_attached,
-            'query_time_encoder_invocation_not_attached', true,
-            'query_time_encoder_failure_accounting_not_attached', true,
+            'query_time_encoder_invocation_not_attached',
+                NOT query_time_encoder_invocation_attached,
+            'query_time_encoder_failure_accounting_not_attached',
+                NOT query_time_encoder_failure_accounting_attached,
+            'index_am_query_time_encoder_invocation_not_attached',
+                NOT index_am_query_time_encoder_invocation_attached,
+            'index_am_query_time_encoder_failure_accounting_not_attached',
+                NOT index_am_query_time_encoder_failure_accounting_attached,
             'encoder_failure_accounting_not_attached',
                 NOT maintenance_encoder_failure_accounting_attached,
             'final_c_index_am_posting_storage_not_attached',
@@ -18314,10 +18429,12 @@ DECLARE
     semantic_delta_status jsonb;
     native_ingestion_plan jsonb;
     native_authority_handoff_plan jsonb;
+    query_encoder_status jsonb;
     generation_cache_status jsonb;
     detail_error text;
     options_error text;
     deployment_error text;
+    query_encoder_error text;
     semantic_debt_error text;
     overlay_error text;
     semantic_delta_error text;
@@ -18412,6 +18529,12 @@ BEGIN
         EXCEPTION WHEN others THEN
             deployment_error := SQLERRM;
         END;
+
+        BEGIN
+            query_encoder_status := ii42_model_query_encoder_status(index_name);
+        EXCEPTION WHEN others THEN
+            query_encoder_error := SQLERRM;
+        END;
     ELSE
         index_status := jsonb_build_object(
             'api_version', 'A150',
@@ -18441,6 +18564,22 @@ BEGIN
             'index_status', index_status,
             'runtime_status', runtime_status,
             'scoring_status', scoring_status
+        );
+        query_encoder_status := jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'model_query_encoder_status',
+            'index_name', index_name::text,
+            'sql_query_time_encoder_invocation_attached', false,
+            'sql_query_time_encoder_failure_accounting_attached', false,
+            'index_am_query_time_encoder_invocation_attached', false,
+            'index_am_query_time_encoder_failure_accounting_attached',
+                false,
+            'query_time_encoder_product_path_ready', false,
+            'text_query_ready', false,
+            'runtime_ready', false,
+            'generation_ready', false,
+            'atom_query_ready', false,
+            'reason', 'model_generation_unconfigured'
         );
     END IF;
 
@@ -19658,6 +19797,46 @@ BEGIN
         'query_semantics', jsonb_build_object(
             'uses_single_hybrid_query_path', true,
             'text_query_ready', text_query_ready,
+            'query_time_encoder_product_path_ready',
+                COALESCE(
+                    (
+                        query_encoder_status
+                        ->>'query_time_encoder_product_path_ready'
+                    )::boolean,
+                    false
+                ),
+            'sql_query_time_encoder_invocation_attached',
+                COALESCE(
+                    (
+                        query_encoder_status
+                        ->>'sql_query_time_encoder_invocation_attached'
+                    )::boolean,
+                    false
+                ),
+            'sql_query_time_encoder_failure_accounting_attached',
+                COALESCE(
+                    (
+                        query_encoder_status
+                        ->>'sql_query_time_encoder_failure_accounting_attached'
+                    )::boolean,
+                    false
+                ),
+            'index_am_query_time_encoder_invocation_attached',
+                COALESCE(
+                    (
+                        query_encoder_status
+                        ->>'index_am_query_time_encoder_invocation_attached'
+                    )::boolean,
+                    false
+                ),
+            'index_am_query_time_encoder_failure_accounting_attached',
+                COALESCE(
+                    (
+                        query_encoder_status
+                        ->>'index_am_query_time_encoder_failure_accounting_attached'
+                    )::boolean,
+                    false
+                ),
             'semantic_pending_rows_are_freshness_debt', true,
             'partial_realtime_hybrid_allowed', false
         ),
@@ -19671,12 +19850,14 @@ BEGIN
             'generation_cache_status', generation_cache_status,
             'overlay_status', overlay_status,
             'runtime_status', runtime_status,
-            'scoring_status', scoring_status
+            'scoring_status', scoring_status,
+            'query_encoder_status', query_encoder_status
         ),
         'errors', jsonb_build_object(
             'index_details_error', detail_error,
             'model_options_error', options_error,
             'deployment_status_error', deployment_error,
+            'query_encoder_error', query_encoder_error,
             'semantic_debt_error', semantic_debt_error,
             'overlay_error', overlay_error,
             'semantic_delta_error', semantic_delta_error,
@@ -21363,6 +21544,166 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_encode_text(regclass, text) IS
 'Encode text into model atom ids and weights through the configured ii42 model runtime.';
+
+CREATE FUNCTION ii42_model_try_encode_text(
+    index_name regclass,
+    input_text text
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    encoded jsonb;
+BEGIN
+    BEGIN
+        encoded := ii42_model_encode_text(index_name, input_text);
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'model_try_encode_text',
+            'index_name', index_name::text,
+            'ok', true,
+            'failure_accounted', false,
+            'failure_scope', 'none',
+            'atom_count', jsonb_array_length(encoded->'atoms'),
+            'weight_count', jsonb_array_length(encoded->'weights'),
+            'runtime', encoded->>'runtime',
+            'model_id', encoded->>'model_id',
+            'encoded', encoded
+        );
+    EXCEPTION WHEN others THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'model_try_encode_text',
+            'index_name', index_name::text,
+            'ok', false,
+            'failure_accounted', true,
+            'failure_scope', 'query_time_non_mutating_encode',
+            'failure_policy', 'return_json_status_without_index_mutation',
+            'encode_error', SQLERRM,
+            'sqlstate', SQLSTATE
+        );
+    END;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_try_encode_text(regclass, text) IS
+$ii42_comment$
+Encode query text through the configured ii42 runtime and return a JSON status
+instead of propagating the exception. This is the A210 query-time failure
+accounting boundary for product helpers: normal query functions still fail fast,
+while status/probe callers can record a non-mutating encoder failure without
+touching semantic debt, native pages, or mutable overlays.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_query_encoder_status(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    deployment_status jsonb := '{}'::jsonb;
+    deployment_error text;
+    has_encode_text boolean;
+    has_try_encode_text boolean;
+    has_query_text boolean;
+    has_mutable_query_text boolean;
+    sql_invocation_attached boolean := false;
+    sql_failure_accounting_attached boolean := false;
+BEGIN
+    has_encode_text :=
+        to_regprocedure(
+            'ii42_model_encode_text(regclass,text)'
+        ) IS NOT NULL;
+    has_try_encode_text :=
+        to_regprocedure(
+            'ii42_model_try_encode_text(regclass,text)'
+        ) IS NOT NULL;
+    has_query_text :=
+        to_regprocedure(
+            'ii42_model_query_text(regclass,text,integer,tid[])'
+        ) IS NOT NULL;
+    has_mutable_query_text :=
+        to_regprocedure(
+            'ii42_model_mutable_query_text(regclass,text,integer,tid[],boolean)'
+        ) IS NOT NULL;
+
+    sql_invocation_attached :=
+        has_encode_text
+        AND has_query_text
+        AND has_mutable_query_text;
+    sql_failure_accounting_attached :=
+        has_try_encode_text
+        AND has_encode_text;
+
+    BEGIN
+        deployment_status := ii42_model_deployment_status(index_name);
+    EXCEPTION WHEN others THEN
+        deployment_error := SQLERRM;
+    END;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'model_query_encoder_status',
+        'index_name', index_name::text,
+        'sql_query_time_encoder_invocation_attached',
+            sql_invocation_attached,
+        'sql_query_time_encoder_invocation_scope',
+            'ii42_model_query_text_and_mutable_query_text',
+        'sql_query_time_encoder_failure_accounting_attached',
+            sql_failure_accounting_attached,
+        'sql_query_time_encoder_failure_accounting_scope',
+            'ii42_model_try_encode_text_non_mutating_status',
+        'index_am_query_time_encoder_invocation_attached', false,
+        'index_am_query_time_encoder_failure_accounting_attached', false,
+        'query_time_encoder_product_path_ready',
+            sql_invocation_attached
+            AND sql_failure_accounting_attached
+            AND COALESCE(
+                (deployment_status->>'text_query_ready')::boolean,
+                false
+            ),
+        'text_query_ready',
+            COALESCE(
+                (deployment_status->>'text_query_ready')::boolean,
+                false
+            ),
+        'runtime_ready',
+            COALESCE(
+                (deployment_status->>'runtime_ready')::boolean,
+                false
+            ),
+        'generation_ready',
+            COALESCE(
+                (deployment_status->>'generation_ready')::boolean,
+                false
+            ),
+        'atom_query_ready',
+            COALESCE(
+                (deployment_status->>'atom_query_ready')::boolean,
+                false
+            ),
+        'dense_runtime_dependency', false,
+        'has_encode_text', has_encode_text,
+        'has_try_encode_text', has_try_encode_text,
+        'has_query_text', has_query_text,
+        'has_mutable_query_text', has_mutable_query_text,
+        'deployment_status', deployment_status,
+        'deployment_error', deployment_error
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_query_encoder_status(regclass) IS
+$ii42_comment$
+Report A210 query-time text-encoder readiness for model-backed ii42 indexes.
+This status intentionally separates the SQL product helper path, which is
+attached through ii42_model_query_text/ii42_model_mutable_query_text, from a
+future index-AM embedded encoder path. It also exposes the non-mutating
+try-encode failure accounting boundary used by status checks and operators.
+$ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_query_text(
     index_name regclass,
