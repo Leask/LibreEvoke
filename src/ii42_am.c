@@ -901,6 +901,7 @@ static void ii42_am_store_native_semantic_tombstone(
     size_t bytes_len,
     uint32 record_count
 );
+static bytea *ii42_am_load_native_semantic_debt_log(Relation indexRelation);
 static bytea *ii42_am_load_native_semantic_tombstone(
     Relation indexRelation
 );
@@ -915,6 +916,7 @@ Datum ii42_index_native_semantic_delta_load(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_clear(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_status(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_sidecar_state(PG_FUNCTION_ARGS);
+Datum ii42_index_native_semantic_debt_log_payload_state(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_payload_load(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_clear(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_store(PG_FUNCTION_ARGS);
@@ -4383,6 +4385,55 @@ ii42_shared_resident_digest_string(
     }
     pg_cryptohash_free(ctx);
     return true;
+}
+
+static char *
+ii42_am_sha256_bytes_hex(const uint8 *bytes, Size bytes_len)
+{
+    pg_cryptohash_ctx *ctx;
+    uint8 digest[PG_SHA256_DIGEST_LENGTH];
+    char *hex;
+    static const char hex_chars[] = "0123456789abcdef";
+
+    if (bytes_len > 0 && bytes == NULL)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 SHA-256 input bytes cannot be NULL"))
+        );
+    }
+
+    ctx = pg_cryptohash_create(PG_SHA256);
+    if (ctx == NULL ||
+        pg_cryptohash_init(ctx) < 0 ||
+        (bytes_len > 0 &&
+         pg_cryptohash_update(ctx, bytes, bytes_len) < 0) ||
+        pg_cryptohash_final(ctx, digest, PG_SHA256_DIGEST_LENGTH) < 0)
+    {
+        const char *detail = ctx == NULL ? NULL : pg_cryptohash_error(ctx);
+
+        if (ctx != NULL)
+        {
+            pg_cryptohash_free(ctx);
+        }
+        ereport(
+            ERROR,
+            (
+                errmsg("could not compute ii42 SHA-256"),
+                errdetail("%s", detail == NULL ? "unknown error" : detail)
+            )
+        );
+    }
+    pg_cryptohash_free(ctx);
+
+    hex = palloc(PG_SHA256_DIGEST_STRING_LENGTH);
+    for (int i = 0; i < PG_SHA256_DIGEST_LENGTH; i++)
+    {
+        hex[i * 2] = hex_chars[digest[i] >> 4];
+        hex[i * 2 + 1] = hex_chars[digest[i] & 0x0f];
+    }
+    hex[PG_SHA256_DIGEST_STRING_LENGTH - 1] = '\0';
+    return hex;
 }
 
 static bool
@@ -30012,6 +30063,128 @@ ii42_index_native_semantic_sidecar_state(PG_FUNCTION_ARGS)
         ii42_am_relation_nblocks(indexRelation)
     );
     index_close(indexRelation, AccessShareLock);
+
+    PG_RETURN_DATUM(DirectFunctionCall1(
+        jsonb_in,
+        CStringGetDatum(json.data)
+    ));
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_native_semantic_debt_log_payload_state);
+Datum
+ii42_index_native_semantic_debt_log_payload_state(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ii42_am_meta_page start_meta;
+    ii42_am_meta_page end_meta;
+    ii42_am_native_semantic_delta_validation_state validation;
+    bytea *payload = NULL;
+    Size payload_len = 0;
+    char *payload_sha256 = NULL;
+    bool payload_loaded = false;
+    StringInfoData json;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    ii42_am_require_index_relation(indexRelation);
+    ii42_am_read_meta(indexRelation, &start_meta);
+    ii42_am_validate_native_semantic_debt_log(
+        indexRelation,
+        &start_meta,
+        &validation
+    );
+
+    if (validation.present && validation.valid)
+    {
+        payload = ii42_am_load_native_semantic_debt_log(indexRelation);
+        payload_len = VARSIZE_ANY_EXHDR(payload);
+        payload_sha256 = ii42_am_sha256_bytes_hex(
+            (const uint8 *) VARDATA_ANY(payload),
+            payload_len
+        );
+        payload_loaded = true;
+
+        ii42_am_read_meta(indexRelation, &end_meta);
+        if (!ii42_am_meta_equal_for_online_swap(&start_meta, &end_meta))
+        {
+            index_close(indexRelation, AccessShareLock);
+            pfree(payload);
+            pfree(payload_sha256);
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "ii42 native semantic debt log changed during "
+                        "payload state load"
+                    )
+                )
+            );
+        }
+    }
+
+    initStringInfo(&json);
+    appendStringInfo(
+        &json,
+        "{"
+        "\"api_version\":\"A210\","
+        "\"operation\":\"native_semantic_debt_log_payload_state\","
+        "\"index_oid\":\"%u\","
+        "\"present\":%s,"
+        "\"valid\":%s,"
+        "\"validation_reason\":\"%s\","
+        "\"validation_checked_pages\":%u,"
+        "\"validation_failed_ordinal\":%u,"
+        "\"start_blkno\":%u,"
+        "\"data_pages\":%u,"
+        "\"generation\":%u,"
+        "\"record_count\":%u,"
+        "\"bytes\":%llu,"
+        "\"payload_loaded\":%s,"
+        "\"payload_bytes\":%zu,"
+        "\"payload_sha256\":",
+        RelationGetRelid(indexRelation),
+        validation.present ? "true" : "false",
+        validation.valid ? "true" : "false",
+        validation.reason,
+        validation.checked_pages,
+        validation.failed_ordinal,
+        start_meta.semantic_debt_log_start_blkno,
+        start_meta.semantic_debt_log_data_pages,
+        start_meta.semantic_debt_log_generation,
+        start_meta.semantic_debt_log_record_count,
+        (unsigned long long) start_meta.semantic_debt_log_bytes_len,
+        payload_loaded ? "true" : "false",
+        payload_len
+    );
+    if (payload_sha256 != NULL)
+    {
+        appendStringInfo(&json, "\"%s\"", payload_sha256);
+    }
+    else
+    {
+        appendStringInfoString(&json, "null");
+    }
+    appendStringInfoString(&json, ",\"loaded_snapshot\":");
+    if (payload_loaded && payload_len > 0)
+    {
+        appendBinaryStringInfo(&json, VARDATA_ANY(payload), payload_len);
+    }
+    else
+    {
+        appendStringInfoString(&json, "null");
+    }
+    appendStringInfoString(&json, "}");
+
+    index_close(indexRelation, AccessShareLock);
+    if (payload != NULL)
+    {
+        pfree(payload);
+    }
+    if (payload_sha256 != NULL)
+    {
+        pfree(payload_sha256);
+    }
 
     PG_RETURN_DATUM(DirectFunctionCall1(
         jsonb_in,

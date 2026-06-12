@@ -167,6 +167,13 @@ RETURNS jsonb
 AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_sidecar_state'
 LANGUAGE C STABLE PARALLEL SAFE;
 
+CREATE FUNCTION ii42_index_native_semantic_debt_log_payload_state(
+    index_name regclass
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_debt_log_payload_state'
+LANGUAGE C STABLE PARALLEL SAFE;
+
 CREATE FUNCTION ii42_index_native_semantic_tail_payload_load(
     index_name regclass
 )
@@ -302,6 +309,10 @@ COMMENT ON FUNCTION ii42_index_native_semantic_tail_status(regclass) IS
 
 COMMENT ON FUNCTION ii42_index_native_semantic_sidecar_state(regclass) IS
 'Return structured A210 native semantic delta, debt-log, and tombstone page state directly from the index metapage and validators.';
+
+COMMENT ON FUNCTION
+ii42_index_native_semantic_debt_log_payload_state(regclass) IS
+'Return structured A210 native semantic debt-log payload state, checksum, and loaded snapshot directly from index pages.';
 
 COMMENT ON FUNCTION ii42_index_native_semantic_tail_payload_load(regclass) IS
 'Load A210 native semantic delta and tombstone tail payloads as one C-level bundle.';
@@ -9743,8 +9754,7 @@ BEGIN
 
     BEGIN
         native_state :=
-            ii42_index_native_semantic_sidecar_state(index_name)
-                ->'semantic_debt_log';
+            ii42_index_native_semantic_debt_log_payload_state(index_name);
         present := COALESCE(
             (native_state->>'present')::boolean,
             (native_state->>'log_present')::boolean,
@@ -9763,15 +9773,7 @@ BEGIN
     END;
 
     IF pending_total > 0 AND present AND valid THEN
-        BEGIN
-            loaded_snapshot := convert_from(
-                ii42_index_native_semantic_debt_log_load(index_name),
-                'UTF8'
-            )::jsonb;
-        EXCEPTION WHEN others THEN
-            load_error := SQLERRM;
-            loaded_snapshot := NULL;
-        END;
+        loaded_snapshot := native_state->'loaded_snapshot';
     END IF;
 
     consistent := CASE
@@ -9803,6 +9805,10 @@ BEGIN
                 (native_state->>'log_records')::int8,
                 0
             ),
+        'native_semantic_debt_log_payload_loaded',
+            COALESCE((native_state->>'payload_loaded')::boolean, false),
+        'native_semantic_debt_log_payload_sha256',
+            native_state->>'payload_sha256',
         'expected_snapshot', expected_snapshot,
         'loaded_snapshot', loaded_snapshot,
         'native_state', native_state,
@@ -9818,8 +9824,8 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_native_log_consistency(
 $ii42_comment$
 Validate that the native semantic debt-log page payload matches the deterministic
 snapshot derived from the authoritative SQL semantic debt ledger. This is an
-operator and regression helper for the native debt-log lifecycle; it reads
-native sidecar metapage/validation state through the C JSON helper but does not
+operator and regression helper for the native debt-log lifecycle; it reads the
+payload, checksum, and loaded snapshot through the C JSON helper but does not
 make native index-AM semantic posting ingestion authoritative yet.
 $ii42_comment$;
 

@@ -1701,6 +1701,15 @@ through the broad `ii42_generation_cache_state_json(...)` regex surface, so the
 remaining direct-ingestion path has a smaller, typed status contract for native
 delta/debt-log/tombstone presence, validity, page counts, bytes, and record
 counts.
+`ii42_index_native_semantic_debt_log_payload_state(...)` adds the matching
+C-level payload identity contract for the debt-log segment. It validates and
+loads the native debt-log pages, checks the metapage did not change during the
+read, returns payload bytes/checksum, and embeds the loaded snapshot as JSONB.
+`ii42_model_semantic_debt_native_log_consistency(...)` now consumes this C
+payload-state helper rather than issuing a separate SQL bytea load. This still
+keeps the SQL ledger authoritative, but it removes another SQL-led payload
+read/parse boundary before the eventual direct C/index-AM semantic posting
+ingestion path.
 `ii42_index_native_semantic_tail_payload_load(...)` now adds the matching
 fold-input read surface. It loads native semantic delta and tombstone payloads
 as one `II42NST1` C bundle, verifies that the ii42 metapage is unchanged across

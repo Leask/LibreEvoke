@@ -938,6 +938,9 @@ def smoke_sql(model_path: Path) -> str:
                 'ii42_index_native_semantic_sidecar_state(regclass)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_index_native_semantic_debt_log_payload_state(regclass)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_index_native_semantic_tail_payload_load(regclass)'
             ) IS NULL
             OR to_regprocedure(
@@ -3482,6 +3485,7 @@ def a200c_semantic_debt_sql() -> str:
         debt_log jsonb;
         debt_log_consistency jsonb;
         native_sidecar_state jsonb;
+        native_debt_log_payload_state jsonb;
         native_ingestion_plan jsonb;
         native_ingestion_batch jsonb;
         native_payload_plan jsonb;
@@ -3651,6 +3655,49 @@ def a200c_semantic_debt_sql() -> str:
                 debt_log;
         END IF;
 
+        SELECT ii42_index_native_semantic_debt_log_payload_state(
+            'docs_a150_idx'::regclass
+        )
+        INTO native_debt_log_payload_state;
+
+        IF native_debt_log_payload_state->>'api_version' <> 'A210'
+            OR native_debt_log_payload_state->>'operation'
+                <> 'native_semantic_debt_log_payload_state'
+            OR (
+                native_debt_log_payload_state->>'present'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_debt_log_payload_state->>'valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_debt_log_payload_state->>'payload_loaded'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_debt_log_payload_state->>'record_count'
+            )::int <> 2
+            OR (
+                native_debt_log_payload_state->>'bytes'
+            )::int <= 0
+            OR (
+                native_debt_log_payload_state->>'payload_bytes'
+            )::int <= 0
+            OR NULLIF(
+                native_debt_log_payload_state->>'payload_sha256',
+                ''
+            ) IS NULL
+            OR (
+                native_debt_log_payload_state
+                #>>'{loaded_snapshot,pending_total_tuples}'
+            )::int <> 2
+            OR (
+                native_debt_log_payload_state
+                #>>'{loaded_snapshot,rows,0,doc_key}'
+            ) <> 'base_doc_ord:0' THEN
+            RAISE EXCEPTION
+                'A210 native debt log payload state mismatch: %',
+                native_debt_log_payload_state;
+        END IF;
+
         SELECT ii42_model_semantic_debt_native_log_consistency(
             'a150.semantic_debt'::regclass,
             'docs_a150_idx'::regclass
@@ -3672,12 +3719,26 @@ def a200c_semantic_debt_sql() -> str:
             )::int <> 2
             OR (
                 debt_log_consistency
+                #>>'{native_state,operation}'
+            ) <> 'native_semantic_debt_log_payload_state'
+            OR (
+                debt_log_consistency
                 #>>'{native_state,record_count}'
             )::int <> 2
             OR (
                 debt_log_consistency
                 #>>'{native_state,bytes}'
-            )::int <= 0 THEN
+            )::int <= 0
+            OR (
+                debt_log_consistency
+                ->>'native_semantic_debt_log_payload_loaded'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                debt_log_consistency
+                ->>'native_semantic_debt_log_payload_sha256'
+            ) IS DISTINCT FROM (
+                native_debt_log_payload_state->>'payload_sha256'
+            ) THEN
             RAISE EXCEPTION
                 'A200c native debt log consistency mismatch: %',
                 debt_log_consistency;
