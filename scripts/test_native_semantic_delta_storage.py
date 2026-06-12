@@ -1185,6 +1185,20 @@ def verify_lightweight_fold_preserves_native_payload(
                     'lightweight fold did not report preserved native semantic state: %',
                     maintain_result;
             END IF;
+            IF maintain_result NOT LIKE
+                    '%native_semantic_debt_log_present_before=true%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_debt_log_present_after=true%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_debt_log_pages_after=3%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_debt_log_bytes_after=21000%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_debt_log_preserved=true%' THEN
+                RAISE EXCEPTION
+                    'lightweight fold did not report preserved native debt log: %',
+                    maintain_result;
+            END IF;
 
             status := ii42_index_native_semantic_delta_validate(
                 'docs_ii42_idx'::regclass

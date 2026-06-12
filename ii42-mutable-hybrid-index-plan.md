@@ -1432,8 +1432,10 @@ The current shared delta implementation is intentionally narrow:
   debt log now follows the real ledger lifecycle without claiming direct
   index-AM semantic ingestion is already attached. Manual preload, auto-preload,
   and lightweight folds now also validate/prewarm structurally valid native
-  debt-log pages, so semantic payload pages and maintenance-facing debt-log pages
-  share the same native tail lifecycle hooks.
+  debt-log pages. Lightweight folds also refuse structurally invalid native
+  debt-log tails and report whether the debt-log segment was preserved, so
+  semantic payload pages and maintenance-facing debt-log pages share the same
+  native tail lifecycle hooks.
   `ii42_model_semantic_debt_native_log_snapshot(...)` and
   `ii42_model_semantic_debt_native_log_consistency(...)` expose the exact
   SQL-ledger snapshot contract and verify that native debt-log bytes match it.

@@ -1287,8 +1287,10 @@ Current completed slice:
    and `native_semantic_debt_ingestion_attached=false` is intentionally
    preserved. Manual preload, auto-preload, and lightweight fold execution now
    also validate/prewarm structurally valid native debt-log pages and report
-   `native_semantic_debt_log_prewarmed_pages`, keeping maintenance-facing native
-   pages on the same lifecycle path as native semantic payload pages. The
+   `native_semantic_debt_log_prewarmed_pages`; lightweight fold additionally
+   refuses structurally invalid native debt-log tails and reports whether the
+   debt-log segment was preserved. This keeps maintenance-facing native pages on
+   the same lifecycle path as native semantic payload pages. The
    SQL-visible snapshot/consistency helpers expose the deterministic ledger
    contract stored in native pages, giving operators and regression tests a
    stable consumer surface before direct native semantic ingestion is promoted.
@@ -1330,8 +1332,9 @@ Current completed slice:
    validates/prewarms that segment as part of the fold result. The same
    invariant is now regression-checked through the model-backed native-only
    semantic query path, not only through raw payload load/validate tests. If the
-   native semantic segment is structurally invalid, the C lightweight-fold helper
-   refuses the fold and leaves the existing rebuild/repair path to handle it.
+   native semantic segment or native semantic debt-log segment is structurally
+   invalid, the C lightweight-fold helper refuses the fold and leaves the
+   existing rebuild/repair path to handle it.
    If the native semantic mirror is logically repair/clear due, SQL status keeps
    the fold strategy pointed at semantic repair before fold convergence. The
    native semantic storage smoke additionally checks lexical-delta relocation
