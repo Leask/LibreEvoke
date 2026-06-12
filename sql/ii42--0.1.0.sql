@@ -14443,6 +14443,395 @@ mutable BM25+SAE indexes: after success, foreground queries no longer need the
 native semantic tail or tombstone side pages for the folded generation.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_ingestion_apply_empty_tail_from_encoded(
+    index_name regclass,
+    batch_plan jsonb,
+    encoded_records jsonb,
+    impact_head_size int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    overlay_table regclass;
+    debt_table regclass;
+    generation_id text;
+    overlay_status jsonb;
+    native_status_before text;
+    native_status_after text;
+    semantic_delta_status jsonb := '{}'::jsonb;
+    native_counter_sync jsonb := '{}'::jsonb;
+    record_info jsonb;
+    effective_head_size int4 := COALESCE(impact_head_size, 128);
+    pending_total int4 := 0;
+    batch_rows int4 := 0;
+    encoded_rows int4 := 0;
+    delete_rows int4 := 0;
+    replace_rows int4 := 0;
+    resolved_rows int4 := 0;
+    generation bytea;
+    generation_validation text;
+    payload_rows int4 := 0;
+    native_doc_map jsonb := '[]'::jsonb;
+    native_doc_map_records int4 := 0;
+    publish_metadata jsonb;
+    apply_blocker text := 'none';
+    resolve_status jsonb;
+    resolve_row_count int4;
+    resolve_preflight jsonb := '{}'::jsonb;
+    resolve_lock jsonb := '{}'::jsonb;
+BEGIN
+    IF effective_head_size <= 0 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic ingestion impact_head_size must be positive';
+    END IF;
+
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    IF NULLIF(generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NULL
+        OR NULLIF(options->>'semantic_debt_table', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing semantic overlay/debt reloptions',
+            index_name;
+    END IF;
+
+    overlay_table := (options->>'semantic_overlay_table')::regclass;
+    debt_table := (options->>'semantic_debt_table')::regclass;
+    overlay_status := ii42_model_mutable_overlay_status(
+        overlay_table,
+        index_name
+    );
+    native_status_before := ii42_index_native_semantic_delta_status(index_name);
+
+    pending_total := COALESCE(
+        (
+            batch_plan
+            #>>'{ingestion_plan,record_stream_pending_total_tuples}'
+        )::int4,
+        0
+    );
+    batch_rows := COALESCE((batch_plan->>'batch_row_count')::int4, 0);
+
+    apply_blocker := CASE
+        WHEN COALESCE(batch_plan->>'operation', '')
+            <> 'semantic_native_ingestion_batch_plan'
+            THEN 'invalid_batch_plan'
+        WHEN COALESCE(batch_plan->>'index_name', '') <> index_name::text
+            THEN 'batch_index_mismatch'
+        WHEN COALESCE((overlay_status->>'delta_rows')::int4, 0) > 0
+            OR COALESCE((overlay_status->>'tombstone_rows')::int4, 0) > 0
+            THEN 'sql_overlay_not_empty'
+        WHEN native_status_before LIKE '%present=true%'
+            THEN 'native_semantic_tail_not_empty'
+        WHEN COALESCE(
+            (batch_plan->>'record_stream_batch_ready')::boolean,
+            false
+        ) IS DISTINCT FROM true
+            THEN COALESCE(batch_plan->>'batch_blocker', 'batch_not_ready')
+        WHEN pending_total = 0 OR batch_rows = 0
+            THEN 'no_native_records'
+        WHEN batch_rows <> pending_total
+            THEN 'partial_batch_not_safe_for_empty_tail_apply'
+        WHEN COALESCE((batch_plan->>'delete_rows')::int4, 0) > 0
+            THEN 'delete_records_require_native_tombstone_layout'
+        WHEN COALESCE((batch_plan->>'replace_rows')::int4, 0) > 0
+            THEN 'replace_records_require_native_tombstone_layout'
+        ELSE 'none'
+    END;
+
+    IF apply_blocker <> 'none' THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation',
+                'semantic_native_ingestion_apply_empty_tail_from_encoded',
+            'index_name', index_name::text,
+            'applied', false,
+            'apply_blocker', apply_blocker,
+            'direct_empty_tail_apply_attached', true,
+            'encoded_input_contract',
+                'A210.native_ingestion_encoded_records.v1',
+            'overlay_status', overlay_status,
+            'native_status_before', native_status_before,
+            'batch_plan', batch_plan
+        );
+    END IF;
+
+    resolve_preflight :=
+        ii42_model_semantic_native_ingestion_resolve_preflight(
+            debt_table,
+            index_name,
+            batch_plan,
+            false
+        );
+    IF COALESCE(
+        (resolve_preflight->>'ready')::boolean,
+        false
+    ) IS DISTINCT FROM true THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation',
+                'semantic_native_ingestion_apply_empty_tail_from_encoded',
+            'index_name', index_name::text,
+            'applied', false,
+            'apply_blocker',
+                COALESCE(
+                    resolve_preflight->>'blocker',
+                    'semantic_debt_resolve_preflight_failed'
+                ),
+            'direct_empty_tail_apply_attached', true,
+            'encoded_input_contract',
+                'A210.native_ingestion_encoded_records.v1',
+            'overlay_status', overlay_status,
+            'native_status_before', native_status_before,
+            'resolve_preflight', resolve_preflight,
+            'batch_plan', batch_plan
+        );
+    END IF;
+
+    SELECT
+        payload.generation,
+        payload.generation_validation,
+        payload.encoded_rows,
+        payload.delete_rows,
+        payload.replace_rows,
+        payload.payload_rows,
+        payload.native_doc_map,
+        payload.native_doc_map_records
+    INTO
+        generation,
+        generation_validation,
+        encoded_rows,
+        delete_rows,
+        replace_rows,
+        payload_rows,
+        native_doc_map,
+        native_doc_map_records
+    FROM ii42_model_semantic_native_ingestion_build_payload_from_encoded(
+        index_name,
+        batch_plan,
+        encoded_records,
+        effective_head_size,
+        false
+    ) AS payload;
+
+    IF encoded_rows <> batch_rows THEN
+        RAISE EXCEPTION
+            'ii42 encoded native apply had % rows but batch expected % rows',
+            encoded_rows,
+            batch_rows;
+    END IF;
+    IF delete_rows > 0 OR replace_rows > 0 THEN
+        RAISE EXCEPTION
+            'ii42 encoded empty-tail apply received delete/replace rows: %/%',
+            delete_rows,
+            replace_rows;
+    END IF;
+    IF generation IS NULL OR generation_validation NOT LIKE '%valid=true%' THEN
+        RAISE EXCEPTION
+            'ii42 encoded native apply built invalid payload: %',
+            generation_validation;
+    END IF;
+    IF payload_rows <> encoded_rows THEN
+        RAISE EXCEPTION
+            'ii42 encoded native apply payload has % rows but encoded % rows',
+            payload_rows,
+            encoded_rows;
+    END IF;
+    IF native_doc_map_records <> encoded_rows THEN
+        RAISE EXCEPTION
+            'ii42 encoded native apply doc map has % rows but encoded % rows',
+            native_doc_map_records,
+            encoded_rows;
+    END IF;
+
+    resolve_lock :=
+        ii42_model_semantic_native_ingestion_resolve_preflight(
+            debt_table,
+            index_name,
+            batch_plan,
+            true
+        );
+    IF COALESCE(
+        (resolve_lock->>'ready')::boolean,
+        false
+    ) IS DISTINCT FROM true THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation',
+                'semantic_native_ingestion_apply_empty_tail_from_encoded',
+            'index_name', index_name::text,
+            'applied', false,
+            'apply_blocker',
+                COALESCE(
+                    resolve_lock->>'blocker',
+                    'semantic_debt_resolve_lock_failed'
+                ),
+            'direct_empty_tail_apply_attached', true,
+            'encoded_input_contract',
+                'A210.native_ingestion_encoded_records.v1',
+            'overlay_status', overlay_status,
+            'native_status_before', native_status_before,
+            'payload_validation', generation_validation,
+            'payload_rows', payload_rows,
+            'resolve_preflight', resolve_preflight,
+            'resolve_lock', resolve_lock,
+            'batch_plan', batch_plan
+        );
+    END IF;
+
+    publish_metadata := jsonb_build_object(
+        'role', 'semantic_delta',
+        'api_version', 'A210',
+        'builder',
+            'ii42_model_semantic_native_ingestion_apply_empty_tail_from_encoded',
+        'payload_format', 'EATMH002',
+        'compact_payload', true,
+        'materialization_source',
+            'native_semantic_ingestion_encoded_records',
+        'native_direct_semantic_ingestion', true,
+        'native_empty_tail_apply', true,
+        'native_empty_tail_apply_from_encoded', true,
+        'native_doc_map_format', 'A210.doc_ord_doc_key_heap_tid_v1',
+        'native_doc_map', native_doc_map,
+        'index_name', index_name::text,
+        'index_oid', index_name::oid,
+        'base_generation_id', generation_id,
+        'delta_generation_id',
+            ii42_model_mutable_semantic_delta_generation_id(index_name),
+        'impact_head_size', effective_head_size,
+        'generation_bytes', octet_length(generation),
+        'native_bundle_format', 'II42NSB1',
+        'source_batch',
+            (batch_plan - 'records') || jsonb_build_object(
+                'resolve_preflight', resolve_preflight,
+                'resolve_lock', resolve_lock,
+                'encoded_input_contract',
+                    'A210.native_ingestion_encoded_records.v1'
+            )
+    );
+
+    native_status_after := ii42_index_native_semantic_delta_store(
+        index_name,
+        ii42_native_semantic_delta_bundle(generation, publish_metadata),
+        encoded_rows
+    );
+
+    FOR record_info IN
+        SELECT value
+        FROM jsonb_array_elements(
+            COALESCE(batch_plan->'records', '[]'::jsonb)
+        ) AS records(value)
+        ORDER BY (value->>'row_ordinal')::int4
+    LOOP
+        resolve_status := ii42_model_semantic_debt_resolve(
+            debt_table,
+            index_name,
+            record_info->>'doc_key',
+            'encoded',
+            NULL,
+            jsonb_build_object(
+                'maintained_by',
+                    'ii42_model_semantic_native_ingestion'
+                    || '_apply_empty_tail_from_encoded',
+                'semantic_debt_input_source',
+                    'native_semantic_debt_log_batch_state',
+                'expected_operation', record_info->>'operation',
+                'expected_input_text_hash',
+                    record_info->>'input_text_hash',
+                'native_empty_tail_apply',
+                    true,
+                'native_empty_tail_apply_from_encoded',
+                    true
+            )
+        );
+        resolve_row_count := COALESCE(
+            (resolve_status->>'rows_affected')::int4,
+            0
+        );
+        IF resolve_row_count <> 1 THEN
+            RAISE EXCEPTION
+                'ii42 encoded native empty-tail apply resolved % rows for %',
+                resolve_row_count,
+                record_info->>'doc_key';
+        END IF;
+        resolved_rows := resolved_rows + resolve_row_count;
+    END LOOP;
+
+    native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
+        debt_table,
+        index_name
+    );
+    semantic_delta_status := ii42_model_mutable_semantic_delta_status(
+        index_name
+    );
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_native_ingestion_apply_empty_tail_from_encoded',
+        'index_name', index_name::text,
+        'applied', true,
+        'apply_blocker', 'none',
+        'direct_empty_tail_apply_attached', true,
+        'encoded_input_contract',
+            'A210.native_ingestion_encoded_records.v1',
+        'encoded_rows', encoded_rows,
+        'resolved_rows', resolved_rows,
+        'payload_bytes', octet_length(generation),
+        'payload_sha256', ii42_bytea_sha256(generation),
+        'payload_validation', generation_validation,
+        'native_doc_map_records', native_doc_map_records,
+        'native_doc_map', native_doc_map,
+        'native_status_before', native_status_before,
+        'native_status_after', native_status_after,
+        'native_counter_sync', native_counter_sync,
+        'semantic_delta_status', semantic_delta_status,
+        'resolve_preflight', resolve_preflight,
+        'resolve_lock', resolve_lock,
+        'native_execution_profile', jsonb_build_object(
+            'route', 'plpgsql_native_empty_tail_apply_from_encoded',
+            'source', 'pre_encoded_native_semantic_debt_log_batch_state',
+            'target', 'native_semantic_pages',
+            'encoded_rows', encoded_rows,
+            'resolved_rows', resolved_rows,
+            'payload_rows', payload_rows,
+            'payload_bytes', octet_length(generation),
+            'native_doc_map_records', native_doc_map_records,
+            'tail_store_route', 'c_native_semantic_delta_store',
+            'uses_sql_temp_tables', false,
+            'empty_tail_payload_builder',
+                'c_native_ingestion_compact_generation_builder',
+            'heap_scan_required', false,
+            'c_index_am_posting_ingestion_attached', false,
+            'next_c_migration_step',
+                'direct_native_semantic_posting_ingestion'
+        ),
+        'metadata', publish_metadata
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION
+ii42_model_semantic_native_ingestion_apply_empty_tail_from_encoded(
+    regclass,
+    jsonb,
+    jsonb,
+    int4
+) IS
+$ii42_comment$
+Apply a bounded empty-tail A210 native semantic ingestion batch from
+pre-encoded atom rows. This is the worker-facing data-plane variant of guarded
+empty-tail native page storage: it validates the encoded rows against the batch
+manifest, stores an EATMH002 native semantic tail, resolves the consumed debt
+rows, and syncs native debt counters without running the SQL row-by-row encoder.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_native_ingestion_apply_empty_tail(
     index_name regclass,
     max_rows int4 DEFAULT NULL,

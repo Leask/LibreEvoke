@@ -307,12 +307,17 @@ existing SQL encoder loop now hands validated atom rows to that helper. The
 append/merge path has the same boundary through
 `ii42_model_semantic_native_ingestion_merge_build_payload_from_encoded(...)`,
 which validates a pre-encoded batch against the native debt-log manifest before
-rebuilding the merged native payload and tombstone map. A future C/worker
-encoder can therefore hand atom rows to both empty-tail and append/merge native
-storage without rebuilding posting payloads through row-by-row PL/pgSQL
-encoding. This narrows the remaining direct-ingestion gap to record selection,
-encoder execution, row-level debt resolution, and index-AM posting storage; it
-does not claim that the SQL debt ledger has stopped being authoritative.
+rebuilding the merged native payload and tombstone map. Empty-tail direct apply
+now also has
+`ii42_model_semantic_native_ingestion_apply_empty_tail_from_encoded(...)`, which
+accepts a pre-encoded full native-debt batch, stores the compact EATMH002 tail
+in native semantic pages, resolves the consumed SQL debt rows, and synchronizes
+native counters without rerunning the SQL row-by-row encoder. A future C/worker
+encoder can therefore hand atom rows directly to the safe empty-tail native page
+writer. The remaining direct-ingestion gap is append/merge apply-from-encoded,
+record selection, encoder execution, and final index-AM posting-storage
+integration; this still does not claim that the SQL debt ledger has stopped
+being authoritative.
 
 Semantic maintenance now also repairs a stale native semantic debt-log snapshot
 before consuming semantic debt. The SQL ledger remains authoritative, but a

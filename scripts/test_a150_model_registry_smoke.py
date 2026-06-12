@@ -897,6 +897,10 @@ def smoke_sql(model_path: Path) -> str:
                 || '(regclass,int4,int4)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_apply_empty_tail'
+                || '_from_encoded(regclass,jsonb,jsonb,int4)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_model_semantic_native_tail_fold_plan(regclass,int4)'
             ) IS NULL
             OR to_regprocedure(
@@ -5423,6 +5427,42 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         }}'::jsonb
     );
 
+    CREATE TABLE docs_direct_encoded_tail (
+        id serial PRIMARY KEY,
+        body text
+    );
+    INSERT INTO docs_direct_encoded_tail (body)
+    VALUES ('encoded native tail base alpha');
+
+    CREATE INDEX docs_direct_encoded_tail_a150_idx
+    ON docs_direct_encoded_tail
+    USING ii42 (body)
+    WITH (
+        model = 'pplx_sae_m150_a150_smoke',
+        model_path = '{escaped_path}',
+        generation_table = 'a150.generations',
+        generation_id = 'direct_encoded_tail_generation',
+        atom_space = 'a150_smoke',
+        scoring_profile = 'bm25sae_v1',
+        semantic_overlay_table = 'a150.mutable_overlay',
+        semantic_debt_table = 'a150.semantic_debt',
+        semantic_maintenance_max_rows = 4,
+        native_semantic_delta_maintenance = true,
+        consistency = 'eventual'
+    );
+
+    SELECT ii42_sae_generation_upsert(
+        'a150.generations'::regclass,
+        'direct_encoded_tail_generation',
+        {builder_expr},
+        '{{
+            "purpose": "a210-direct-native-empty-tail-from-encoded",
+            "model_id": "pplx_sae_m150_a150_smoke",
+            "atom_space": "a150_smoke",
+            "scoring_profile": "bm25sae_v1"
+        }}'::jsonb
+    );
+
     CREATE TABLE docs_direct_blocked (
         id serial PRIMARY KEY,
         body text
@@ -5500,6 +5540,9 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         maintain_status jsonb;
         apply_status jsonb;
         second_apply_status jsonb;
+        encoded_apply_batch jsonb;
+        encoded_apply_records jsonb;
+        encoded_apply_status jsonb;
         merge_batch jsonb;
         merge_plan jsonb;
         merge_apply_status jsonb;
@@ -5537,6 +5580,99 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         shared_resident_published boolean;
         folded_cache_rows int;
     BEGIN
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_encoded_tail_a150_idx'::regclass,
+            'encoded-tail-doc',
+            'encode',
+            NULL::tid,
+            'encoded native tail semantic sparse atoms',
+            NULL,
+            '{{"source": "a210-direct-native-from-encoded"}}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_native_ingestion_batch(
+            'docs_direct_encoded_tail_a150_idx'::regclass,
+            10
+        )
+        INTO encoded_apply_batch;
+
+        SELECT jsonb_agg(
+            record.value || jsonb_build_object(
+                'atoms', '[801, 802]'::jsonb,
+                'weights', '[1.0, 0.3]'::jsonb
+            )
+            ORDER BY (record.value->>'row_ordinal')::int4
+        )
+        INTO encoded_apply_records
+        FROM jsonb_array_elements(encoded_apply_batch->'records')
+            AS record(value)
+        WHERE record.value->>'operation' <> 'delete';
+
+        SELECT ii42_model_semantic_native_ingestion_apply_empty_tail_from_encoded(
+            'docs_direct_encoded_tail_a150_idx'::regclass,
+            encoded_apply_batch,
+            encoded_apply_records,
+            16
+        )
+        INTO encoded_apply_status;
+
+        IF encoded_apply_status->>'api_version' <> 'A210'
+            OR encoded_apply_status->>'operation'
+                <> 'semantic_native_ingestion_apply_empty_tail_from_encoded'
+            OR (
+                encoded_apply_status->>'applied'
+            )::boolean IS DISTINCT FROM true
+            OR encoded_apply_status->>'apply_blocker' <> 'none'
+            OR (
+                encoded_apply_status->>'encoded_rows'
+            )::int <> 1
+            OR (
+                encoded_apply_status->>'resolved_rows'
+            )::int <> 1
+            OR encoded_apply_status->>'payload_validation'
+                NOT LIKE '%valid=true%'
+            OR encoded_apply_status->>'native_status_after'
+                NOT LIKE '%present=true%'
+            OR (
+                encoded_apply_status->>'native_doc_map_records'
+            )::int <> 1
+            OR (
+                encoded_apply_status#>>'{{native_doc_map,0,doc_key}}'
+            ) <> 'encoded-tail-doc'
+            OR (
+                encoded_apply_status
+                #>>'{{native_execution_profile,route}}'
+            ) <> 'plpgsql_native_empty_tail_apply_from_encoded'
+            OR (
+                encoded_apply_status
+                #>>'{{native_execution_profile,tail_store_route}}'
+            ) <> 'c_native_semantic_delta_store'
+            OR (
+                encoded_apply_status
+                #>>'{{native_execution_profile,uses_sql_temp_tables}}'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 encoded empty-tail apply mismatch: %',
+                encoded_apply_status;
+        END IF;
+
+        SELECT ii42_model_mutable_semantic_delta_generation_id(
+            'docs_direct_encoded_tail_a150_idx'::regclass
+        )
+        INTO delta_generation_id;
+
+        SELECT count(*)
+        INTO native_generation_rows
+        FROM a150.generations
+        WHERE generation_id = delta_generation_id;
+
+        IF native_generation_rows <> 0 THEN
+            RAISE EXCEPTION
+                'A210 encoded empty-tail apply wrote delta generation rows: %',
+                native_generation_rows;
+        END IF;
+
         PERFORM ii42_model_semantic_debt_record(
             'a150.semantic_debt'::regclass,
             'docs_direct_blocked_a150_idx'::regclass,
