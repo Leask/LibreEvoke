@@ -6372,6 +6372,20 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR tail_fold_plan
                 #>>'{{native_tail_fold_manifest,native_tail_bundle_sha256}}'
                 IS NULL
+            OR tail_fold_plan
+                #>>'{{native_tail_fold_manifest,base_generation_profile,payload_format}}'
+                <> 'EATMH001'
+            OR (
+                tail_fold_plan
+                #>>'{{native_tail_fold_manifest,base_generation_profile,doc_ids_available}}'
+            )::boolean IS DISTINCT FROM true
+            OR tail_fold_plan
+                #>>'{{native_tail_fold_manifest,native_payload_profile,payload_format}}'
+                <> 'EATMH002'
+            OR (
+                tail_fold_plan
+                #>>'{{native_tail_fold_manifest,native_payload_profile,compact}}'
+            )::boolean IS DISTINCT FROM true
             OR (
                 tail_fold_plan
                 #>>'{{native_tail_fold_manifest,native_tail_bundle_bytes}}'
@@ -6384,6 +6398,15 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 <> 'A210.native_tail_fold_manifest.v1'
             OR tail_fold_plan#>>'{{native_execution_profile,fold_manifest_sha256}}'
                 IS NULL
+            OR tail_fold_plan
+                #>>'{{native_execution_profile,fold_input_profile_route}}'
+                <> 'c_evidence_atom_profile'
+            OR tail_fold_plan
+                #>>'{{native_execution_profile,base_generation_profile,payload_format}}'
+                <> 'EATMH001'
+            OR tail_fold_plan
+                #>>'{{native_execution_profile,native_payload_profile,payload_format}}'
+                <> 'EATMH002'
             OR (
                 tail_fold_plan
                 #>>'{{native_execution_profile,payload_rows}}'
@@ -6492,6 +6515,14 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )
             OR (
                 tail_fold_result->'native_tail_fold_apply'
+                #>>'{{native_tail_fold_manifest,base_generation_profile,payload_format}}'
+            ) <> 'EATMH001'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                #>>'{{native_tail_fold_manifest,native_payload_profile,payload_format}}'
+            ) <> 'EATMH002'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
                 #>>'{{metadata,native_tail_fold_manifest,format}}'
             ) <> 'A210.native_tail_fold_manifest.v1'
             OR (
@@ -6551,6 +6582,15 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 tail_fold_result
                 #>>'{{native_execution_profile,fold_manifest_sha256}}'
             ) IS NULL
+            OR tail_fold_result
+                #>>'{{native_execution_profile,fold_input_profile_route}}'
+                <> 'c_evidence_atom_profile'
+            OR tail_fold_result
+                #>>'{{native_execution_profile,base_generation_profile,payload_format}}'
+                <> 'EATMH001'
+            OR tail_fold_result
+                #>>'{{native_execution_profile,native_payload_profile,payload_format}}'
+                <> 'EATMH002'
             OR (
                 tail_fold_result
                 #>>'{{native_execution_profile,uses_sql_temp_tables}}'

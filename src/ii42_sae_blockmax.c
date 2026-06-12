@@ -1352,6 +1352,15 @@ sae_compare_score_row_doc_ord(const void *left_ptr, const void *right_ptr)
     return 0;
 }
 
+static int
+sae_compare_cstring_ptr(const void *left_ptr, const void *right_ptr)
+{
+    const char *const *left = (const char *const *) left_ptr;
+    const char *const *right = (const char *const *) right_ptr;
+
+    return strcmp(*left, *right);
+}
+
 
 static int
 sae_compare_query_dim_id(const void *left_ptr, const void *right_ptr)
@@ -10232,6 +10241,7 @@ ii42_sae_candidate_rerank_generation(PG_FUNCTION_ARGS)
 PG_FUNCTION_INFO_V1(ii42_bytea_sha256);
 PG_FUNCTION_INFO_V1(ii42_evidence_atom_query);
 PG_FUNCTION_INFO_V1(ii42_evidence_atom_validate);
+PG_FUNCTION_INFO_V1(ii42_evidence_atom_profile);
 PG_FUNCTION_INFO_V1(ii42_evidence_atom_dump_docs);
 PG_FUNCTION_INFO_V1(ii42_evidence_atom_dump_docs_with_ids);
 
@@ -10351,6 +10361,116 @@ ii42_evidence_atom_validate(PG_FUNCTION_ARGS)
     PG_FREE_IF_COPY(raw_generation, 0);
 
     PG_RETURN_TEXT_P(cstring_to_text(result));
+}
+
+Datum
+ii42_evidence_atom_profile(PG_FUNCTION_ARGS)
+{
+    bytea *raw_generation;
+    SaePayload *payload;
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+    bool compact;
+    int32 missing_doc_id_rows = 0;
+    int32 duplicate_doc_id_rows = 0;
+    uint32 present_doc_ids = 0;
+    const char **doc_ids = NULL;
+    Datum values[11];
+    bool nulls[11] = {false};
+
+    if (PG_ARGISNULL(0))
+    {
+        ereport(ERROR, (errmsg("generation is required")));
+    }
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
+    {
+        ereport(ERROR, (errmsg("set-valued function called in context "
+                               "that cannot accept a set")));
+    }
+    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
+    raw_generation = PG_GETARG_BYTEA_PP(0);
+    compact = sae_is_compact_evidence_generation(raw_generation);
+    payload = sae_load_evidence_generation(raw_generation);
+
+    if (payload->doc_count > (uint32) PG_INT32_MAX ||
+        payload->dimension_count > (uint32) PG_INT32_MAX ||
+        payload->doc_vector_pair_count > (uint32) PG_INT32_MAX ||
+        payload->impact_head_pair_count > (uint32) PG_INT32_MAX ||
+        payload->impact_head_size > (uint32) PG_INT32_MAX)
+    {
+        ereport(ERROR, (errmsg("evidence atom profile exceeds int4 range")));
+    }
+
+    if (compact)
+    {
+        missing_doc_id_rows = (int32) payload->doc_count;
+    }
+    else
+    {
+        doc_ids = palloc0((Size) payload->doc_count * sizeof(*doc_ids));
+        for (uint32 i = 0; i < payload->doc_count; i++)
+        {
+            const char *document_id = payload->docs[i].document_id;
+
+            if (document_id == NULL || document_id[0] == '\0')
+            {
+                missing_doc_id_rows++;
+            }
+            else
+            {
+                doc_ids[present_doc_ids++] = document_id;
+            }
+        }
+        if (present_doc_ids > 1u)
+        {
+            qsort(
+                doc_ids,
+                present_doc_ids,
+                sizeof(*doc_ids),
+                sae_compare_cstring_ptr);
+            for (uint32 i = 1; i < present_doc_ids; i++)
+            {
+                if (strcmp(doc_ids[i - 1], doc_ids[i]) == 0)
+                {
+                    duplicate_doc_id_rows++;
+                }
+            }
+        }
+    }
+
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    values[0] = CStringGetTextDatum(compact ? "EATMH002" : "EATMH001");
+    values[1] = BoolGetDatum(compact);
+    values[2] = Int32GetDatum((int32) payload->doc_count);
+    values[3] = Int32GetDatum((int32) payload->dimension_count);
+    values[4] = Int32GetDatum((int32) payload->doc_vector_pair_count);
+    values[5] = Int32GetDatum((int32) payload->impact_head_pair_count);
+    values[6] = Int32GetDatum((int32) payload->impact_head_size);
+    values[7] = BoolGetDatum(!compact);
+    values[8] = Int32GetDatum(missing_doc_id_rows);
+    values[9] = Int32GetDatum(duplicate_doc_id_rows);
+    values[10] = Int32GetDatum((int32) present_doc_ids);
+    tuplestore_putvalues(tupstore, tupdesc, values, nulls);
+
+    PG_FREE_IF_COPY(raw_generation, 0);
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
 }
 
 static Datum

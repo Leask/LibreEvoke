@@ -3469,6 +3469,26 @@ LANGUAGE C STABLE PARALLEL SAFE;
 COMMENT ON FUNCTION ii42_evidence_atom_validate(bytea) IS
 'Validate that an EATMH001/EATMH002 evidence-atom payload can be parsed.';
 
+CREATE FUNCTION ii42_evidence_atom_profile(generation bytea)
+RETURNS TABLE(
+    payload_format text,
+    compact boolean,
+    doc_count int4,
+    atom_count int4,
+    doc_vector_pairs int4,
+    impact_head_pairs int4,
+    impact_head_size int4,
+    doc_ids_available boolean,
+    missing_doc_id_rows int4,
+    duplicate_doc_id_rows int4,
+    present_doc_id_rows int4
+)
+AS 'MODULE_PATHNAME', 'ii42_evidence_atom_profile'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_evidence_atom_profile(bytea) IS
+'Return a C-parser profile for an EATMH001/EATMH002 evidence-atom payload. Tail-fold planning uses this to validate fold input identity before SQL merge remains involved.';
+
 CREATE FUNCTION ii42_evidence_atom_dump_docs(generation bytea)
 RETURNS TABLE(
     doc_ord int4,
@@ -12534,6 +12554,7 @@ DECLARE
     generation_id text;
     effective_head_size int4 := COALESCE(impact_head_size, 128);
     base_generation bytea;
+    base_generation_profile jsonb := '{}'::jsonb;
     base_metadata jsonb := '{}'::jsonb;
     native_status text;
     native_validation text;
@@ -12544,6 +12565,7 @@ DECLARE
     native_bytes bytea;
     native_metadata jsonb := '{}'::jsonb;
     native_payload bytea;
+    native_payload_profile jsonb := '{}'::jsonb;
     native_payload_validation text;
     native_doc_map jsonb := '[]'::jsonb;
     native_tombstones jsonb := '[]'::jsonb;
@@ -12609,6 +12631,10 @@ BEGIN
 
         IF base_generation IS NULL THEN
             blocker := 'base_generation_missing';
+        ELSE
+            SELECT to_jsonb(profile)
+            INTO base_generation_profile
+            FROM ii42_evidence_atom_profile(base_generation) AS profile;
         END IF;
     END IF;
 
@@ -12649,6 +12675,9 @@ BEGIN
                 );
                 native_payload_validation :=
                     ii42_evidence_atom_validate(native_payload);
+                SELECT to_jsonb(profile)
+                INTO native_payload_profile
+                FROM ii42_evidence_atom_profile(native_payload) AS profile;
                 native_payload_checksum_valid :=
                     native_metadata->>'native_payload_sha256' IS NOT NULL
                     AND native_metadata->>'native_payload_sha256'
@@ -12752,6 +12781,7 @@ BEGIN
                 'impact_head_size', effective_head_size,
                 'base_generation_sha256', ii42_bytea_sha256(base_generation),
                 'base_generation_bytes', octet_length(base_generation),
+                'base_generation_profile', base_generation_profile,
                 'native_tail_bundle_sha256',
                     native_tail_payload_metadata
                         ->>'native_tail_bundle_sha256',
@@ -12762,6 +12792,7 @@ BEGIN
                     )::int8,
                 'native_bundle_sha256', ii42_bytea_sha256(native_bytes),
                 'native_payload_sha256', ii42_bytea_sha256(native_payload),
+                'native_payload_profile', native_payload_profile,
                 'native_metadata_payload_sha256',
                     native_metadata->>'native_payload_sha256',
                 'native_doc_map_sha256',
@@ -12860,6 +12891,9 @@ BEGIN
                         convert_to(fold_manifest::text, 'UTF8')
                     )
                 END,
+            'fold_input_profile_route', 'c_evidence_atom_profile',
+            'base_generation_profile', base_generation_profile,
+            'native_payload_profile', native_payload_profile,
             'uses_sql_temp_tables', false,
             'fold_payload_builder', 'sql_cte_c_generation_builder',
             'tail_payload_load_route', 'c_native_semantic_tail_payload_load',
@@ -12869,6 +12903,8 @@ BEGIN
                 'native_c_tail_fold_payload_builder'
         ),
         'base_metadata', base_metadata,
+        'base_generation_profile', base_generation_profile,
+        'native_payload_profile', native_payload_profile,
         'native_metadata', native_metadata
     );
 END;
@@ -12901,6 +12937,7 @@ DECLARE
     generation_id text;
     effective_head_size int4 := COALESCE(impact_head_size, 128);
     base_generation bytea;
+    base_generation_profile jsonb := '{}'::jsonb;
     base_metadata jsonb := '{}'::jsonb;
     native_status_before text;
     native_status_after text;
@@ -12914,6 +12951,7 @@ DECLARE
     native_bytes bytea;
     native_metadata jsonb := '{}'::jsonb;
     native_payload bytea;
+    native_payload_profile jsonb := '{}'::jsonb;
     native_payload_validation text;
     native_doc_map jsonb := '[]'::jsonb;
     native_tombstones jsonb := '[]'::jsonb;
@@ -12990,6 +13028,10 @@ BEGIN
 
         IF base_generation IS NULL THEN
             blocker := 'base_generation_missing';
+        ELSE
+            SELECT to_jsonb(profile)
+            INTO base_generation_profile
+            FROM ii42_evidence_atom_profile(base_generation) AS profile;
         END IF;
     END IF;
 
@@ -13030,6 +13072,9 @@ BEGIN
                 );
                 native_payload_validation :=
                     ii42_evidence_atom_validate(native_payload);
+                SELECT to_jsonb(profile)
+                INTO native_payload_profile
+                FROM ii42_evidence_atom_profile(native_payload) AS profile;
                 native_payload_checksum_valid :=
                     native_metadata->>'native_payload_sha256' IS NOT NULL
                     AND native_metadata->>'native_payload_sha256'
@@ -13133,6 +13178,7 @@ BEGIN
                 'impact_head_size', effective_head_size,
                 'base_generation_sha256', ii42_bytea_sha256(base_generation),
                 'base_generation_bytes', octet_length(base_generation),
+                'base_generation_profile', base_generation_profile,
                 'native_tail_bundle_sha256',
                     native_tail_payload_metadata
                         ->>'native_tail_bundle_sha256',
@@ -13143,6 +13189,7 @@ BEGIN
                     )::int8,
                 'native_bundle_sha256', ii42_bytea_sha256(native_bytes),
                 'native_payload_sha256', ii42_bytea_sha256(native_payload),
+                'native_payload_profile', native_payload_profile,
                 'native_metadata_payload_sha256',
                     native_metadata->>'native_payload_sha256',
                 'native_doc_map_sha256',
@@ -13212,6 +13259,9 @@ BEGIN
                         ->>'native_tail_bundle_sha256',
                 'native_tombstone_source', native_tombstone_source,
                 'native_debt_log_consistent', debt_log_consistent,
+                'fold_input_profile_route', 'c_evidence_atom_profile',
+                'base_generation_profile', base_generation_profile,
+                'native_payload_profile', native_payload_profile,
                 'uses_sql_temp_tables', false,
                 'fold_payload_builder', 'sql_cte_c_generation_builder',
                 'tail_payload_load_route',
@@ -13245,6 +13295,8 @@ BEGIN
         'generation_bytes', octet_length(generation),
         'native_tail_fold_manifest', fold_manifest,
         'previous_base_metadata', base_metadata,
+        'base_generation_profile', base_generation_profile,
+        'native_payload_profile', native_payload_profile,
         'previous_native_metadata', native_metadata
     );
 
@@ -13335,6 +13387,9 @@ BEGIN
                 fold_manifest->>'format',
             'fold_manifest_sha256',
                 ii42_bytea_sha256(convert_to(fold_manifest::text, 'UTF8')),
+            'fold_input_profile_route', 'c_evidence_atom_profile',
+            'base_generation_profile', base_generation_profile,
+            'native_payload_profile', native_payload_profile,
             'uses_sql_temp_tables', false,
             'fold_payload_builder', 'sql_cte_c_generation_builder',
             'tail_payload_load_route', 'c_native_semantic_tail_payload_load',

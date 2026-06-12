@@ -1690,6 +1690,12 @@ Native tail-fold manifests and execution profiles now include the bundle bytes
 and checksum as the fold-input identity, plus the split delta/tombstone payload
 hashes. This is the no-regression contract for moving the remaining fold merge
 implementation into C without changing the surrounding SQL lifecycle surface.
+`ii42_evidence_atom_profile(...)` now adds a C-parser profile for the
+base/native EATMH payload inputs. Tail-fold plan/apply record the base
+generation profile, native compact-tail profile, and the
+`c_evidence_atom_profile` route in the fold manifest and execution profile.
+This shrinks the fold input trust boundary before the full merge/build loop is
+moved into C; it does not yet claim that native C fold building is attached.
 Base-generation replacement and native tail-fold cleanup now use the same C
 native-tail clear primitive to drop semantic delta, debt-log, and tombstone
 segments under one maintenance lock. That closes the cleanup side of the native
