@@ -935,6 +935,9 @@ def smoke_sql(model_path: Path) -> str:
                 'ii42_index_native_semantic_tail_status(regclass)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_index_native_semantic_sidecar_state(regclass)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_index_native_semantic_tail_payload_load(regclass)'
             ) IS NULL
             OR to_regprocedure(
@@ -3478,6 +3481,7 @@ def a200c_semantic_debt_sql() -> str:
         debt_status jsonb;
         debt_log jsonb;
         debt_log_consistency jsonb;
+        native_sidecar_state jsonb;
         native_ingestion_plan jsonb;
         native_ingestion_batch jsonb;
         native_payload_plan jsonb;
@@ -3665,10 +3669,51 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 debt_log_consistency
                 #>>'{loaded_snapshot,pending_total_tuples}'
-            )::int <> 2 THEN
+            )::int <> 2
+            OR (
+                debt_log_consistency
+                #>>'{native_state,record_count}'
+            )::int <> 2
+            OR (
+                debt_log_consistency
+                #>>'{native_state,bytes}'
+            )::int <= 0 THEN
             RAISE EXCEPTION
                 'A200c native debt log consistency mismatch: %',
                 debt_log_consistency;
+        END IF;
+
+        SELECT ii42_index_native_semantic_sidecar_state(
+            'docs_a150_idx'::regclass
+        )
+        INTO native_sidecar_state;
+
+        IF native_sidecar_state->>'api_version' <> 'A210'
+            OR native_sidecar_state->>'operation'
+                <> 'native_semantic_sidecar_state'
+            OR (
+                native_sidecar_state
+                #>>'{semantic_debt_log,present}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_sidecar_state
+                #>>'{semantic_debt_log,valid}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_sidecar_state
+                #>>'{semantic_debt_log,record_count}'
+            )::int <> 2
+            OR (
+                native_sidecar_state
+                #>>'{aggregate,present}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_sidecar_state
+                #>>'{aggregate,valid}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 native semantic sidecar state mismatch: %',
+                native_sidecar_state;
         END IF;
 
         IF (

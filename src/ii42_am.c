@@ -59,6 +59,7 @@
 #include "utils/catcache.h"
 #include "utils/guc.h"
 #include "utils/hsearch.h"
+#include "utils/jsonb.h"
 #include "utils/lsyscache.h"
 #include "utils/memutils.h"
 #include "utils/rel.h"
@@ -913,6 +914,7 @@ Datum ii42_index_native_semantic_delta_store(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_load(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_clear(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_status(PG_FUNCTION_ARGS);
+Datum ii42_index_native_semantic_sidecar_state(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_payload_load(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_clear(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_store(PG_FUNCTION_ARGS);
@@ -29851,6 +29853,170 @@ ii42_am_native_semantic_tail_status_text(
         ii42_am_relation_nblocks(indexRelation)
     );
     return cstring_to_text(state);
+}
+
+static void
+ii42_am_append_native_semantic_sidecar_json(
+    StringInfoData *json,
+    const char *key,
+    const ii42_am_native_semantic_delta_validation_state *validation,
+    BlockNumber start_blkno,
+    uint32 data_pages,
+    uint32 generation,
+    uint32 record_count,
+    uint64 bytes_len
+)
+{
+    appendStringInfo(
+        json,
+        "\"%s\":{"
+        "\"present\":%s,"
+        "\"valid\":%s,"
+        "\"validation_reason\":\"%s\","
+        "\"validation_checked_pages\":%u,"
+        "\"validation_failed_ordinal\":%u,"
+        "\"start_blkno\":%u,"
+        "\"data_pages\":%u,"
+        "\"generation\":%u,"
+        "\"record_count\":%u,"
+        "\"bytes\":%llu"
+        "}",
+        key,
+        validation->present ? "true" : "false",
+        validation->valid ? "true" : "false",
+        validation->reason,
+        validation->checked_pages,
+        validation->failed_ordinal,
+        start_blkno,
+        data_pages,
+        generation,
+        record_count,
+        (unsigned long long) bytes_len
+    );
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_native_semantic_sidecar_state);
+Datum
+ii42_index_native_semantic_sidecar_state(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ii42_am_meta_page meta;
+    ii42_am_native_semantic_delta_validation_state delta_validation;
+    ii42_am_native_semantic_delta_validation_state debt_log_validation;
+    ii42_am_native_semantic_delta_validation_state tombstone_validation;
+    bool aggregate_present;
+    bool aggregate_valid;
+    uint32 aggregate_pages;
+    uint64 aggregate_bytes;
+    uint64 aggregate_records;
+    StringInfoData json;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    ii42_am_require_index_relation(indexRelation);
+    ii42_am_read_meta(indexRelation, &meta);
+    ii42_am_validate_native_semantic_delta(
+        indexRelation,
+        &meta,
+        &delta_validation
+    );
+    ii42_am_validate_native_semantic_debt_log(
+        indexRelation,
+        &meta,
+        &debt_log_validation
+    );
+    ii42_am_validate_native_semantic_tombstone(
+        indexRelation,
+        &meta,
+        &tombstone_validation
+    );
+
+    aggregate_present =
+        delta_validation.present ||
+        debt_log_validation.present ||
+        tombstone_validation.present;
+    aggregate_valid =
+        delta_validation.valid &&
+        debt_log_validation.valid &&
+        tombstone_validation.valid;
+    aggregate_pages =
+        meta.semantic_delta_data_pages +
+        meta.semantic_debt_log_data_pages +
+        meta.semantic_tombstone_data_pages;
+    aggregate_bytes =
+        meta.semantic_delta_bytes_len +
+        meta.semantic_debt_log_bytes_len +
+        meta.semantic_tombstone_bytes_len;
+    aggregate_records =
+        (uint64) meta.semantic_delta_record_count +
+        (uint64) meta.semantic_debt_log_record_count +
+        (uint64) meta.semantic_tombstone_record_count;
+
+    initStringInfo(&json);
+    appendStringInfo(
+        &json,
+        "{"
+        "\"api_version\":\"A210\","
+        "\"operation\":\"native_semantic_sidecar_state\","
+        "\"index_oid\":\"%u\",",
+        RelationGetRelid(indexRelation)
+    );
+    ii42_am_append_native_semantic_sidecar_json(
+        &json,
+        "semantic_delta",
+        &delta_validation,
+        meta.semantic_delta_start_blkno,
+        meta.semantic_delta_data_pages,
+        meta.semantic_delta_generation,
+        meta.semantic_delta_record_count,
+        meta.semantic_delta_bytes_len
+    );
+    appendStringInfoString(&json, ",");
+    ii42_am_append_native_semantic_sidecar_json(
+        &json,
+        "semantic_debt_log",
+        &debt_log_validation,
+        meta.semantic_debt_log_start_blkno,
+        meta.semantic_debt_log_data_pages,
+        meta.semantic_debt_log_generation,
+        meta.semantic_debt_log_record_count,
+        meta.semantic_debt_log_bytes_len
+    );
+    appendStringInfoString(&json, ",");
+    ii42_am_append_native_semantic_sidecar_json(
+        &json,
+        "semantic_tombstone",
+        &tombstone_validation,
+        meta.semantic_tombstone_start_blkno,
+        meta.semantic_tombstone_data_pages,
+        meta.semantic_tombstone_generation,
+        meta.semantic_tombstone_record_count,
+        meta.semantic_tombstone_bytes_len
+    );
+    appendStringInfo(
+        &json,
+        ",\"aggregate\":{"
+        "\"present\":%s,"
+        "\"valid\":%s,"
+        "\"data_pages\":%u,"
+        "\"bytes\":%llu,"
+        "\"record_count\":%llu,"
+        "\"relation_blocks\":%u"
+        "}}",
+        aggregate_present ? "true" : "false",
+        aggregate_valid ? "true" : "false",
+        aggregate_pages,
+        (unsigned long long) aggregate_bytes,
+        (unsigned long long) aggregate_records,
+        ii42_am_relation_nblocks(indexRelation)
+    );
+    index_close(indexRelation, AccessShareLock);
+
+    PG_RETURN_DATUM(DirectFunctionCall1(
+        jsonb_in,
+        CStringGetDatum(json.data)
+    ));
 }
 
 PG_FUNCTION_INFO_V1(ii42_index_native_semantic_tail_status);

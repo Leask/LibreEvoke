@@ -1694,6 +1694,13 @@ state plus aggregate pages, bytes, and records. The semantic delta status JSON
 includes this line, so worker/operator diagnostics no longer need to stitch
 three single-segment C status calls together while the direct C posting
 ingestion path is still being migrated.
+`ii42_index_native_semantic_sidecar_state(...)` now exposes the same native
+sidecar metapage and validator state as structured JSONB directly from C. The
+native debt-log consistency helper consumes this C JSON state instead of going
+through the broad `ii42_generation_cache_state_json(...)` regex surface, so the
+remaining direct-ingestion path has a smaller, typed status contract for native
+delta/debt-log/tombstone presence, validity, page counts, bytes, and record
+counts.
 `ii42_index_native_semantic_tail_payload_load(...)` now adds the matching
 fold-input read surface. It loads native semantic delta and tombstone payloads
 as one `II42NST1` C bundle, verifies that the ii42 metapage is unchanged across
