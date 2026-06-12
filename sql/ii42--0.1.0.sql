@@ -9225,7 +9225,10 @@ BEGIN
         AND COALESCE(
             native_delta_metadata->>'materialization_source',
             ''
-        ) = 'native_semantic_ingestion_payload_plan';
+        ) IN (
+            'native_semantic_ingestion_payload_plan',
+            'native_semantic_ingestion_encoded_records'
+        );
     native_materialized_current :=
         native_semantic_delta_valid
         AND native_materialized_exists
@@ -13128,6 +13131,518 @@ compact native semantic tail with a bounded debt batch, storing the merged
 EATMH002 payload back into native pages, and resolving the consumed debt rows.
 Delete and replace records are preserved in native tombstone pages that suppress
 base identities during foreground native queries.
+$ii42_comment$;
+
+CREATE FUNCTION
+ii42_model_semantic_native_ingestion_apply_merge_from_encoded(
+    index_name regclass,
+    batch_plan jsonb,
+    encoded_records jsonb,
+    impact_head_size int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    debt_table regclass;
+    generation_id text;
+    record_info jsonb;
+    effective_head_size int4 := COALESCE(impact_head_size, 128);
+    native_status_before text;
+    native_status_after text;
+    native_validation text;
+    native_bytes bytea;
+    native_payload bytea;
+    native_metadata jsonb := '{}'::jsonb;
+    native_doc_map jsonb := '[]'::jsonb;
+    native_tombstones jsonb := '[]'::jsonb;
+    native_tombstone_rows int4 := 0;
+    native_payload_validation text;
+    native_payload_checksum_valid boolean := false;
+    existing_rows int4 := 0;
+    encoded_rows int4 := 0;
+    resolved_rows int4 := 0;
+    delete_rows int4 := 0;
+    replace_rows int4 := 0;
+    payload_rows int4 := 0;
+    generation bytea;
+    generation_validation text;
+    native_doc_map_out jsonb := '[]'::jsonb;
+    native_doc_map_records int4 := 0;
+    native_tombstones_out jsonb := '[]'::jsonb;
+    native_tombstone_records int4 := 0;
+    native_tail_store_status_after text;
+    native_tombstone_status_after text;
+    publish_metadata jsonb;
+    native_counter_sync jsonb := '{}'::jsonb;
+    semantic_delta_status jsonb := '{}'::jsonb;
+    apply_blocker text := 'none';
+    resolve_status jsonb;
+    resolve_row_count int4;
+    resolve_preflight jsonb := '{}'::jsonb;
+    resolve_lock jsonb := '{}'::jsonb;
+BEGIN
+    IF effective_head_size <= 0 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic merge impact_head_size must be positive';
+    END IF;
+
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    IF NULLIF(generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'semantic_debt_table', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing semantic debt reloption',
+            index_name;
+    END IF;
+    debt_table := (options->>'semantic_debt_table')::regclass;
+
+    native_status_before := ii42_index_native_semantic_delta_status(index_name);
+    native_validation := ii42_index_native_semantic_delta_validate(index_name);
+
+    apply_blocker := CASE
+        WHEN COALESCE(batch_plan->>'operation', '')
+            <> 'semantic_native_ingestion_batch_plan'
+            THEN 'invalid_batch_plan'
+        WHEN COALESCE(batch_plan->>'index_name', '') <> index_name::text
+            THEN 'batch_index_mismatch'
+        WHEN native_status_before NOT LIKE '%present=true%'
+            THEN 'native_semantic_tail_empty'
+        WHEN native_validation NOT LIKE '%valid=true%'
+            THEN 'native_semantic_tail_invalid'
+        WHEN COALESCE(
+            (batch_plan->>'record_stream_batch_ready')::boolean,
+            false
+        ) IS DISTINCT FROM true
+            THEN COALESCE(batch_plan->>'batch_blocker', 'batch_not_ready')
+        ELSE 'none'
+    END;
+
+    IF apply_blocker = 'none' THEN
+        BEGIN
+            native_bytes := ii42_index_native_semantic_delta_load(index_name);
+            native_metadata :=
+                ii42_native_semantic_delta_metadata(native_bytes);
+            native_payload := ii42_native_semantic_delta_payload(native_bytes);
+            native_payload_validation :=
+                ii42_evidence_atom_validate(native_payload);
+            native_payload_checksum_valid :=
+                native_metadata->>'native_payload_sha256' IS NOT NULL
+                AND native_metadata->>'native_payload_sha256'
+                    = ii42_bytea_sha256(native_payload);
+            native_doc_map :=
+                COALESCE(native_metadata->'native_doc_map', '[]'::jsonb);
+            native_tombstones :=
+                COALESCE(native_metadata->'native_tombstones', '[]'::jsonb);
+            IF jsonb_typeof(native_tombstones) = 'array' THEN
+                native_tombstone_rows := jsonb_array_length(native_tombstones);
+            ELSE
+                native_tombstones := '[]'::jsonb;
+                native_tombstone_rows := 0;
+            END IF;
+
+            IF COALESCE(native_metadata->>'role', '') <> 'semantic_delta'
+                OR COALESCE(
+                    native_metadata->>'native_doc_map_format',
+                    ''
+                ) <> 'A210.doc_ord_doc_key_heap_tid_v1'
+                OR jsonb_typeof(native_doc_map) <> 'array'
+                OR (
+                    jsonb_array_length(native_doc_map) = 0
+                    AND COALESCE(
+                        (
+                            native_metadata
+                            ->>'native_tombstone_only_tail'
+                        )::boolean,
+                        false
+                    ) IS DISTINCT FROM true
+                )
+                OR (
+                    native_tombstone_rows > 0
+                    AND COALESCE(
+                        native_metadata->>'native_tombstone_format',
+                        ''
+                    ) <> 'A210.doc_key_heap_tid_base_doc_ord_v1'
+                )
+                OR native_payload_validation NOT LIKE '%valid=true%'
+                OR native_payload_checksum_valid IS DISTINCT FROM true THEN
+                apply_blocker := 'native_semantic_tail_not_mergeable';
+            END IF;
+        EXCEPTION WHEN others THEN
+            apply_blocker := 'native_semantic_tail_load_failed';
+        END;
+    END IF;
+
+    IF apply_blocker <> 'none' THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation',
+                'semantic_native_ingestion_apply_merge_from_encoded',
+            'index_name', index_name::text,
+            'applied', false,
+            'apply_blocker', apply_blocker,
+            'encoded_input_contract',
+                'A210.native_ingestion_encoded_records.v1',
+            'native_status_before', native_status_before,
+            'native_validation', native_validation,
+            'native_payload_validation', native_payload_validation,
+            'native_payload_checksum_valid', native_payload_checksum_valid,
+            'batch_plan', batch_plan
+        );
+    END IF;
+
+    resolve_preflight :=
+        ii42_model_semantic_native_ingestion_resolve_preflight(
+            debt_table,
+            index_name,
+            batch_plan,
+            false
+        );
+    IF COALESCE(
+        (resolve_preflight->>'ready')::boolean,
+        false
+    ) IS DISTINCT FROM true THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation',
+                'semantic_native_ingestion_apply_merge_from_encoded',
+            'index_name', index_name::text,
+            'applied', false,
+            'apply_blocker',
+                COALESCE(
+                    resolve_preflight->>'blocker',
+                    'semantic_debt_resolve_preflight_failed'
+                ),
+            'encoded_input_contract',
+                'A210.native_ingestion_encoded_records.v1',
+            'native_status_before', native_status_before,
+            'native_validation', native_validation,
+            'native_payload_validation', native_payload_validation,
+            'native_payload_checksum_valid', native_payload_checksum_valid,
+            'resolve_preflight', resolve_preflight,
+            'batch_plan', batch_plan
+        );
+    END IF;
+
+    SELECT
+        payload.generation,
+        payload.generation_validation,
+        payload.existing_rows,
+        payload.encoded_rows,
+        payload.delete_rows,
+        payload.replace_rows,
+        payload.payload_rows,
+        payload.merged_doc_map,
+        payload.merged_doc_map_records,
+        payload.merged_tombstones,
+        payload.merged_tombstone_records
+    INTO
+        generation,
+        generation_validation,
+        existing_rows,
+        encoded_rows,
+        delete_rows,
+        replace_rows,
+        payload_rows,
+        native_doc_map_out,
+        native_doc_map_records,
+        native_tombstones_out,
+        native_tombstone_records
+    FROM ii42_model_semantic_native_ingestion_merge_build_payload_from_encoded(
+        index_name,
+        native_payload,
+        native_doc_map,
+        native_tombstones,
+        batch_plan,
+        encoded_records,
+        effective_head_size,
+        false
+    ) AS payload;
+
+    IF encoded_rows = 0 AND delete_rows = 0 AND replace_rows = 0 THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation',
+                'semantic_native_ingestion_apply_merge_from_encoded',
+            'index_name', index_name::text,
+            'applied', false,
+            'apply_blocker', 'no_pending_records',
+            'encoded_input_contract',
+                'A210.native_ingestion_encoded_records.v1',
+            'native_status_before', native_status_before,
+            'batch_plan', batch_plan
+        );
+    END IF;
+    IF generation IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 encoded native merge apply did not build a payload';
+    END IF;
+    IF generation_validation NOT LIKE '%valid=true%' THEN
+        RAISE EXCEPTION
+            'ii42 encoded native merge apply built invalid payload: %',
+            generation_validation;
+    END IF;
+
+    IF native_doc_map_records <> payload_rows THEN
+        RAISE EXCEPTION
+            'ii42 encoded native merge apply doc map has % rows but payload %',
+            native_doc_map_records,
+            payload_rows;
+    END IF;
+
+    resolve_lock :=
+        ii42_model_semantic_native_ingestion_resolve_preflight(
+            debt_table,
+            index_name,
+            batch_plan,
+            true
+        );
+    IF COALESCE(
+        (resolve_lock->>'ready')::boolean,
+        false
+    ) IS DISTINCT FROM true THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation',
+                'semantic_native_ingestion_apply_merge_from_encoded',
+            'index_name', index_name::text,
+            'applied', false,
+            'apply_blocker',
+                COALESCE(
+                    resolve_lock->>'blocker',
+                    'semantic_debt_resolve_lock_failed'
+                ),
+            'encoded_input_contract',
+                'A210.native_ingestion_encoded_records.v1',
+            'native_status_before', native_status_before,
+            'native_validation', native_validation,
+            'native_payload_validation', native_payload_validation,
+            'native_payload_checksum_valid', native_payload_checksum_valid,
+            'payload_validation', generation_validation,
+            'payload_rows', payload_rows,
+            'resolve_preflight', resolve_preflight,
+            'resolve_lock', resolve_lock,
+            'batch_plan', batch_plan
+        );
+    END IF;
+
+    publish_metadata := jsonb_build_object(
+        'role', 'semantic_delta',
+        'api_version', 'A210',
+        'builder',
+            'ii42_model_semantic_native_ingestion_apply_merge_from_encoded',
+        'payload_format', 'EATMH002',
+        'compact_payload', true,
+        'materialization_source',
+            'native_semantic_ingestion_encoded_records',
+        'native_direct_semantic_ingestion', true,
+        'native_append_merge_apply', true,
+        'native_append_merge_apply_from_encoded', true,
+        'native_doc_map_format', 'A210.doc_ord_doc_key_heap_tid_v1',
+        'native_doc_map', native_doc_map_out,
+        'native_tombstone_format', 'A210.doc_key_heap_tid_base_doc_ord_v1',
+        'native_tombstones', native_tombstones_out,
+        'native_tombstone_only_tail',
+            payload_rows = 0 AND native_tombstone_records > 0,
+        'index_name', index_name::text,
+        'index_oid', index_name::oid,
+        'base_generation_id', generation_id,
+        'delta_generation_id',
+            ii42_model_mutable_semantic_delta_generation_id(index_name),
+        'impact_head_size', effective_head_size,
+        'generation_bytes', octet_length(generation),
+        'native_bundle_format', 'II42NSB1',
+        'previous_native_payload_sha256',
+            native_metadata->>'native_payload_sha256',
+        'source_batch',
+            (batch_plan - 'records') || jsonb_build_object(
+                'resolve_preflight', resolve_preflight,
+                'resolve_lock', resolve_lock,
+                'encoded_input_contract',
+                    'A210.native_ingestion_encoded_records.v1'
+            )
+    );
+
+    native_tail_store_status_after := ii42_index_native_semantic_tail_store(
+        index_name,
+        ii42_native_semantic_delta_bundle(generation, publish_metadata),
+        payload_rows,
+        CASE
+            WHEN native_tombstone_records > 0
+                THEN convert_to(native_tombstones_out::text, 'UTF8')
+            ELSE ''::bytea
+        END,
+        native_tombstone_records
+    );
+    native_status_after := ii42_index_native_semantic_delta_status(index_name);
+    native_tombstone_status_after :=
+        ii42_index_native_semantic_tombstone_status(index_name);
+
+    FOR record_info IN
+        SELECT value
+        FROM jsonb_array_elements(
+            COALESCE(batch_plan->'records', '[]'::jsonb)
+        ) AS records(value)
+        ORDER BY (value->>'row_ordinal')::int4
+    LOOP
+        IF record_info->>'operation' IN ('encode', 'replace') THEN
+            resolve_status := ii42_model_semantic_debt_resolve(
+                debt_table,
+                index_name,
+                record_info->>'doc_key',
+                'encoded',
+                NULL,
+                jsonb_build_object(
+                    'maintained_by',
+                        'ii42_model_semantic_native_ingestion'
+                        || '_apply_merge_from_encoded',
+                    'semantic_debt_input_source',
+                        'native_semantic_debt_log_batch_state',
+                    'expected_operation', record_info->>'operation',
+                    'expected_input_text_hash',
+                        record_info->>'input_text_hash',
+                    'expected_base_doc_ord',
+                        record_info->>'base_doc_ord',
+                    'native_append_merge_apply',
+                        true,
+                    'native_append_merge_apply_from_encoded',
+                        true
+                )
+            );
+            resolve_row_count := COALESCE(
+                (resolve_status->>'rows_affected')::int4,
+                0
+            );
+            IF resolve_row_count <> 1 THEN
+                RAISE EXCEPTION
+                    'ii42 encoded native merge apply resolved % rows for %',
+                    resolve_row_count,
+                    record_info->>'doc_key';
+            END IF;
+            resolved_rows := resolved_rows + resolve_row_count;
+        ELSIF record_info->>'operation' = 'delete' THEN
+            resolve_status := ii42_model_semantic_debt_resolve(
+                debt_table,
+                index_name,
+                record_info->>'doc_key',
+                'cleared',
+                NULL,
+                jsonb_build_object(
+                    'maintained_by',
+                        'ii42_model_semantic_native_ingestion'
+                        || '_apply_merge_from_encoded',
+                    'semantic_debt_input_source',
+                        'native_semantic_debt_log_batch_state',
+                    'expected_operation', record_info->>'operation',
+                    'expected_base_doc_ord',
+                        record_info->>'base_doc_ord',
+                    'native_append_merge_apply',
+                        true,
+                    'native_append_merge_apply_from_encoded',
+                        true
+                )
+            );
+            resolve_row_count := COALESCE(
+                (resolve_status->>'rows_affected')::int4,
+                0
+            );
+            IF resolve_row_count <> 1 THEN
+                RAISE EXCEPTION
+                    'ii42 encoded native merge apply resolved % rows for %',
+                    resolve_row_count,
+                    record_info->>'doc_key';
+            END IF;
+            resolved_rows := resolved_rows + resolve_row_count;
+        END IF;
+    END LOOP;
+
+    native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
+        debt_table,
+        index_name
+    );
+    semantic_delta_status := ii42_model_mutable_semantic_delta_status(
+        index_name
+    );
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_native_ingestion_apply_merge_from_encoded',
+        'index_name', index_name::text,
+        'applied', true,
+        'apply_blocker', 'none',
+        'encoded_input_contract',
+            'A210.native_ingestion_encoded_records.v1',
+        'existing_rows', existing_rows,
+        'encoded_rows', encoded_rows,
+        'delete_rows', delete_rows,
+        'replace_rows', replace_rows,
+        'resolved_rows', resolved_rows,
+        'payload_rows', payload_rows,
+        'payload_bytes', octet_length(generation),
+        'payload_sha256', ii42_bytea_sha256(generation),
+        'payload_validation', generation_validation,
+        'native_doc_map_records', native_doc_map_records,
+        'native_doc_map', native_doc_map_out,
+        'native_tombstone_records', native_tombstone_records,
+        'native_tombstone_only_tail',
+            payload_rows = 0 AND native_tombstone_records > 0,
+        'native_tombstones', native_tombstones_out,
+        'native_tombstone_storage', 'native_tombstone_pages',
+        'native_tail_store_status_after', native_tail_store_status_after,
+        'native_tombstone_status_after', native_tombstone_status_after,
+        'native_status_before', native_status_before,
+        'native_status_after', native_status_after,
+        'native_counter_sync', native_counter_sync,
+        'semantic_delta_status', semantic_delta_status,
+        'resolve_preflight', resolve_preflight,
+        'resolve_lock', resolve_lock,
+        'native_execution_profile', jsonb_build_object(
+            'route', 'plpgsql_native_append_merge_from_encoded',
+            'source', 'pre_encoded_native_semantic_debt_log_batch_state',
+            'target', 'native_semantic_pages',
+            'existing_rows', existing_rows,
+            'encoded_rows', encoded_rows,
+            'delete_rows', delete_rows,
+            'replace_rows', replace_rows,
+            'resolved_rows', resolved_rows,
+            'payload_rows', payload_rows,
+            'payload_bytes', octet_length(generation),
+            'native_doc_map_records', native_doc_map_records,
+            'native_tombstone_records', native_tombstone_records,
+            'native_tombstone_only_tail',
+                payload_rows = 0 AND native_tombstone_records > 0,
+            'tail_store_route', 'c_native_semantic_tail_store',
+            'uses_sql_temp_tables', false,
+            'merge_payload_builder', 'c_native_merge_visibility_compact_builder',
+            'heap_scan_required', false,
+            'c_index_am_posting_ingestion_attached', false,
+            'next_c_migration_step',
+                'direct_native_semantic_posting_ingestion'
+        ),
+        'metadata', publish_metadata
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION
+ii42_model_semantic_native_ingestion_apply_merge_from_encoded(
+    regclass,
+    jsonb,
+    jsonb,
+    int4
+) IS
+$ii42_comment$
+Apply a bounded A210 native semantic append/merge batch from pre-encoded atom
+rows. This is the worker-facing data-plane variant of native append/merge page
+storage: it validates the native tail and encoded rows, writes the merged
+EATMH002 tail plus tombstone pages, resolves the consumed SQL debt rows, and
+syncs native counters without running the SQL row-by-row encoder.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_tail_fold_build_payload(
@@ -19883,7 +20398,10 @@ BEGIN
         AND COALESCE(
             native_delta_metadata->>'materialization_source',
             ''
-        ) = 'native_semantic_ingestion_payload_plan';
+        ) IN (
+            'native_semantic_ingestion_payload_plan',
+            'native_semantic_ingestion_encoded_records'
+        );
     native_delta_current :=
         native_delta_valid
         AND COALESCE(native_delta_metadata->>'role' = 'semantic_delta', false)

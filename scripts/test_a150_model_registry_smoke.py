@@ -901,6 +901,10 @@ def smoke_sql(model_path: Path) -> str:
                 || '_from_encoded(regclass,jsonb,jsonb,int4)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_apply_merge'
+                || '_from_encoded(regclass,jsonb,jsonb,int4)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_model_semantic_native_tail_fold_plan(regclass,int4)'
             ) IS NULL
             OR to_regprocedure(
@@ -6932,6 +6936,149 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             NULL::tid,
             'third direct semantic sparse atoms',
             NULL,
+            '{{"source": "a210-direct-native-merge-from-encoded"}}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_native_ingestion_batch(
+            'docs_direct_a150_idx'::regclass,
+            10
+        )
+        INTO merge_batch;
+
+        SELECT jsonb_agg(
+            record.value || jsonb_build_object(
+                'atoms', '[703, 704]'::jsonb,
+                'weights', '[1.0, 0.35]'::jsonb
+            )
+            ORDER BY (record.value->>'row_ordinal')::int4
+        )
+        INTO encoded_merge_records
+        FROM jsonb_array_elements(merge_batch->'records') AS record(value)
+        WHERE record.value->>'operation' <> 'delete';
+
+        SELECT ii42_model_semantic_native_ingestion_apply_merge_from_encoded(
+            'docs_direct_a150_idx'::regclass,
+            merge_batch,
+            encoded_merge_records,
+            16
+        )
+        INTO merge_apply_status;
+
+        IF merge_apply_status->>'api_version' <> 'A210'
+            OR merge_apply_status->>'operation'
+                <> 'semantic_native_ingestion_apply_merge_from_encoded'
+            OR (merge_apply_status->>'applied')::boolean
+                IS DISTINCT FROM true
+            OR merge_apply_status->>'apply_blocker' <> 'none'
+            OR (merge_apply_status->>'existing_rows')::int <> 2
+            OR (merge_apply_status->>'encoded_rows')::int <> 1
+            OR (merge_apply_status->>'resolved_rows')::int <> 1
+            OR (merge_apply_status->>'payload_rows')::int <> 3
+            OR (merge_apply_status->>'native_doc_map_records')::int <> 3
+            OR merge_apply_status->>'payload_validation' NOT LIKE '%valid=true%'
+            OR merge_apply_status#>>'{{native_doc_map,2,doc_key}}'
+                <> 'direct-doc-3'
+            OR merge_apply_status#>>'{{native_execution_profile,route}}'
+                <> 'plpgsql_native_append_merge_from_encoded'
+            OR merge_apply_status#>>'{{native_execution_profile,source}}'
+                <> 'pre_encoded_native_semantic_debt_log_batch_state'
+            OR merge_apply_status#>>'{{native_execution_profile,target}}'
+                <> 'native_semantic_pages'
+            OR merge_apply_status#>>'{{native_execution_profile,tail_store_route}}'
+                <> 'c_native_semantic_tail_store'
+            OR (
+                merge_apply_status->>'native_tail_store_status_after'
+            ) NOT LIKE '%semantic_delta_present=true%'
+            OR (
+                merge_apply_status->>'native_tail_store_status_after'
+            ) NOT LIKE '%semantic_tombstone_present=false%'
+            OR (
+                merge_apply_status
+                #>>'{{native_execution_profile,resolved_rows}}'
+            )::int <> 1
+            OR (
+                merge_apply_status
+                #>>'{{native_execution_profile,c_index_am_posting_ingestion_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                merge_apply_status
+                #>>'{{native_execution_profile,uses_sql_temp_tables}}'
+            )::boolean IS DISTINCT FROM false
+            OR merge_apply_status
+                #>>'{{native_execution_profile,merge_payload_builder}}'
+                <> 'c_native_merge_visibility_compact_builder'
+            OR (
+                merge_apply_status
+                #>>'{{semantic_delta_status,native_direct_materialized_current}}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 encoded native merge apply mismatch: %',
+                merge_apply_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_a150_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (debt_status->>'pending_total_tuples')::int <> 0
+            OR (debt_status->>'encoded_tuples')::int <> 3
+            OR (
+                debt_status->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 encoded native merge apply debt status mismatch: %',
+                debt_status;
+        END IF;
+
+        SELECT
+            count(*)::int,
+            min(doc_ord),
+            max(doc_ord),
+            min(cardinality(atom_ids)),
+            min(cardinality(atom_weights)),
+            bool_and(cardinality(atom_ids) = cardinality(atom_weights))
+        INTO
+            dumped_doc_count,
+            dumped_min_doc_ord,
+            dumped_max_doc_ord,
+            dumped_min_atoms,
+            dumped_min_weights,
+            dumped_lengths_match
+        FROM ii42_evidence_atom_dump_docs(
+            ii42_native_semantic_delta_payload(
+                ii42_index_native_semantic_delta_load(
+                    'docs_direct_a150_idx'::regclass
+                )
+            )
+        );
+
+        IF dumped_doc_count <> 3
+            OR dumped_min_doc_ord <> 0
+            OR dumped_max_doc_ord <> 2
+            OR dumped_min_atoms IS NULL
+            OR dumped_min_atoms <= 0
+            OR dumped_min_weights IS DISTINCT FROM dumped_min_atoms
+            OR dumped_lengths_match IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 encoded native merge doc-vector dump mismatch: %/%/%/%/%/%',
+                dumped_doc_count,
+                dumped_min_doc_ord,
+                dumped_max_doc_ord,
+                dumped_min_atoms,
+                dumped_min_weights,
+                dumped_lengths_match;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_a150_idx'::regclass,
+            'direct-doc-4',
+            'encode',
+            NULL::tid,
+            'fourth direct semantic sparse atoms',
+            NULL,
             '{{"source": "a210-direct-native-maintain-merge"}}'::jsonb
         );
 
@@ -6961,7 +7108,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 maintain_status->'direct_merge_apply'
                 ->>'native_doc_map_records'
-            )::int <> 3
+            )::int <> 4
             OR maintain_status#>>'{{native_execution_profile,route}}'
                 <> 'plpgsql_native_append_merge'
             OR maintain_status#>>'{{native_execution_profile,tail_store_route}}'
@@ -6969,7 +7116,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 maintain_status
                 #>>'{{native_execution_profile,payload_rows}}'
-            )::int <> 3
+            )::int <> 4
             OR (
                 maintain_status
                 #>>'{{native_execution_profile,uses_sql_temp_tables}}'
@@ -7004,9 +7151,9 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )
         );
 
-        IF dumped_doc_count <> 3
+        IF dumped_doc_count <> 4
             OR dumped_min_doc_ord <> 0
-            OR dumped_max_doc_ord <> 2
+            OR dumped_max_doc_ord <> 3
             OR dumped_min_atoms IS NULL
             OR dumped_min_atoms <= 0
             OR dumped_min_weights IS DISTINCT FROM dumped_min_atoms
@@ -7237,7 +7384,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 maintenance_plan_status
                 #>>'{{native_semantic_tail_fold,native_doc_map_records}}'
-            )::int <> 4
+            )::int <> 5
             OR (
                 maintenance_plan_status
                 #>>'{{native_semantic_tail_fold,semantic_doc_threshold}}'
@@ -7295,16 +7442,16 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR tail_fold_plan->>'fold_blocker' <> 'none'
             OR (tail_fold_plan->>'base_rows')::int <> 3
             OR (tail_fold_plan->>'base_rows_kept')::int <> 1
-            OR (tail_fold_plan->>'native_rows')::int <> 4
-            OR (tail_fold_plan->>'tombstone_rows')::int < 2
-            OR (tail_fold_plan->>'payload_rows')::int <> 5
+            OR (tail_fold_plan->>'native_rows')::int <> 5
+            OR (tail_fold_plan->>'tombstone_rows')::int < 3
+            OR (tail_fold_plan->>'payload_rows')::int <> 6
             OR tail_fold_plan->>'payload_format' <> 'EATMH001'
             OR tail_fold_plan->>'payload_validation' NOT LIKE '%valid=true%'
             OR tail_fold_plan#>>'{{native_tail_fold_manifest,format}}'
                 <> 'A210.native_tail_fold_manifest.v1'
             OR (
                 tail_fold_plan#>>'{{native_tail_fold_manifest,payload_rows}}'
-            )::int <> 5
+            )::int <> 6
             OR tail_fold_plan#>>'{{native_tail_fold_manifest,payload_sha256}}'
                 <> tail_fold_plan->>'payload_sha256'
             OR tail_fold_plan
@@ -7348,7 +7495,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 tail_fold_plan
                 #>>'{{native_execution_profile,payload_rows}}'
-            )::int <> 5
+            )::int <> 6
             OR (
                 tail_fold_plan
                 #>>'{{native_execution_profile,heap_scan_required}}'
@@ -7436,11 +7583,11 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 tail_fold_result->'native_tail_fold_apply'
                 ->>'native_rows'
-            )::int <> 4
+            )::int <> 5
             OR (
                 tail_fold_result->'native_tail_fold_apply'
                 ->>'payload_rows'
-            )::int <> 5
+            )::int <> 6
             OR (
                 tail_fold_result->'native_tail_fold_apply'
                 #>>'{{native_tail_fold_manifest,format}}'
@@ -7448,7 +7595,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 tail_fold_result->'native_tail_fold_apply'
                 #>>'{{native_tail_fold_manifest,payload_rows}}'
-            )::int <> 5
+            )::int <> 6
             OR (
                 tail_fold_result->'native_tail_fold_apply'
                 #>>'{{native_tail_fold_manifest,payload_sha256}}'
@@ -7506,7 +7653,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 tail_fold_result
                 #>>'{{native_execution_profile,payload_rows}}'
-            )::int <> 5
+            )::int <> 6
             OR (
                 tail_fold_result
                 ->'native_tail_fold_apply'
@@ -7580,6 +7727,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         IF array_position(folded_doc_ids, 'direct-doc') IS NULL
             OR array_position(folded_doc_ids, 'direct-doc-2') IS NULL
             OR array_position(folded_doc_ids, 'direct-doc-3') IS NULL
+            OR array_position(folded_doc_ids, 'direct-doc-4') IS NULL
             OR array_position(folded_doc_ids, 'direct-replace-base-1') IS NULL
             OR array_position(folded_doc_ids, 'doc-c') IS NULL
             OR array_position(folded_doc_ids, 'doc-a') IS NOT NULL
@@ -7619,7 +7767,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
 
         IF array_position(folded_query_doc_ids, 'direct-doc') IS NULL
             OR array_position(folded_query_doc_ids, 'direct-doc-2') IS NULL
-            OR array_position(folded_query_doc_ids, 'direct-doc-3') IS NULL
+            OR array_position(folded_query_doc_ids, 'direct-doc-4') IS NULL
             OR array_position(
                 folded_query_doc_ids,
                 'direct-replace-base-1'
@@ -7662,7 +7810,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR array_position(result_keys, 'base_doc_ord:1') IS NOT NULL
             OR array_position(result_keys, 'direct-doc') IS NULL
             OR array_position(result_keys, 'direct-doc-2') IS NULL
-            OR array_position(result_keys, 'direct-doc-3') IS NULL
+            OR array_position(result_keys, 'direct-doc-4') IS NULL
             OR array_position(result_keys, 'direct-replace-base-1') IS NULL
         THEN
             RAISE EXCEPTION

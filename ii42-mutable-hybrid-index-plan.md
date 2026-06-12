@@ -314,10 +314,14 @@ accepts a pre-encoded full native-debt batch, stores the compact EATMH002 tail
 in native semantic pages, resolves the consumed SQL debt rows, and synchronizes
 native counters without rerunning the SQL row-by-row encoder. A future C/worker
 encoder can therefore hand atom rows directly to the safe empty-tail native page
-writer. The remaining direct-ingestion gap is append/merge apply-from-encoded,
-record selection, encoder execution, and final index-AM posting-storage
-integration; this still does not claim that the SQL debt ledger has stopped
-being authoritative.
+writer. Append/merge direct apply now has the matching
+`ii42_model_semantic_native_ingestion_apply_merge_from_encoded(...)` route: it
+accepts a bounded native debt-log batch plus pre-encoded rows, rebuilds the
+merged EATMH002 native tail through the same C compact builder, stores native
+tombstones, resolves SQL debt, and syncs native counters without invoking the
+SQL row-by-row encoder. The remaining direct-ingestion gap is record selection,
+encoder execution, and final index-AM posting-storage integration; this still
+does not claim that the SQL debt ledger has stopped being authoritative.
 
 Semantic maintenance now also repairs a stale native semantic debt-log snapshot
 before consuming semantic debt. The SQL ledger remains authoritative, but a
