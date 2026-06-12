@@ -58,6 +58,7 @@
 #include "utils/builtins.h"
 #include "utils/catcache.h"
 #include "utils/guc.h"
+#include "utils/json.h"
 #include "utils/hsearch.h"
 #include "utils/jsonb.h"
 #include "utils/lsyscache.h"
@@ -917,6 +918,7 @@ Datum ii42_index_native_semantic_delta_clear(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_status(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_sidecar_state(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_debt_log_payload_state(PG_FUNCTION_ARGS);
+Datum ii42_index_native_semantic_debt_log_batch_state(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_payload_load(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_clear(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_store(PG_FUNCTION_ARGS);
@@ -4434,6 +4436,145 @@ ii42_am_sha256_bytes_hex(const uint8 *bytes, Size bytes_len)
     }
     hex[PG_SHA256_DIGEST_STRING_LENGTH - 1] = '\0';
     return hex;
+}
+
+static JsonbValue *
+ii42_am_jsonb_object_get(
+    JsonbValue *object,
+    const char *key,
+    JsonbValue *result)
+{
+    int key_len = strlen(key);
+
+    if (object == NULL || result == NULL)
+    {
+        return NULL;
+    }
+    if (object->type == jbvBinary &&
+        JsonContainerIsObject(object->val.binary.data))
+    {
+        return getKeyJsonValueFromContainer(
+            object->val.binary.data,
+            key,
+            key_len,
+            result
+        );
+    }
+    if (object->type == jbvObject)
+    {
+        int i;
+
+        for (i = 0; i < object->val.object.nPairs; i++)
+        {
+            JsonbPair *pair = &object->val.object.pairs[i];
+
+            if (pair->key.type == jbvString &&
+                pair->key.val.string.len == key_len &&
+                memcmp(pair->key.val.string.val, key, key_len) == 0)
+            {
+                *result = pair->value;
+                return result;
+            }
+        }
+    }
+    return NULL;
+}
+
+static char *
+ii42_am_jsonb_value_to_cstring(JsonbValue *value)
+{
+    Jsonb *jsonb;
+    StringInfoData out;
+    char *result;
+
+    if (value == NULL || value->type == jbvNull)
+    {
+        return NULL;
+    }
+    if (value->type == jbvString)
+    {
+        return pnstrdup(value->val.string.val, value->val.string.len);
+    }
+
+    jsonb = JsonbValueToJsonb(value);
+    initStringInfo(&out);
+    JsonbToCString(&out, &jsonb->root, VARSIZE(jsonb));
+    result = pstrdup(out.data);
+    pfree(out.data);
+    pfree(jsonb);
+    return result;
+}
+
+static int64
+ii42_am_jsonb_value_to_int64(
+    JsonbValue *value,
+    const char *field,
+    int64 fallback)
+{
+    char *raw;
+    char *endptr;
+    long long parsed;
+
+    raw = ii42_am_jsonb_value_to_cstring(value);
+    if (raw == NULL || raw[0] == '\0')
+    {
+        return fallback;
+    }
+
+    errno = 0;
+    parsed = strtoll(raw, &endptr, 10);
+    if (errno != 0 || endptr == raw || *endptr != '\0')
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("invalid ii42 native semantic debt-log integer"),
+                errdetail("Field \"%s\" value \"%s\" is not an integer.",
+                    field,
+                    raw)
+            )
+        );
+    }
+    return (int64) parsed;
+}
+
+static void
+ii42_am_append_jsonb_value(StringInfoData *json, JsonbValue *value)
+{
+    if (value == NULL || value->type == jbvNull)
+    {
+        appendStringInfoString(json, "null");
+    }
+    else if (value->type == jbvString)
+    {
+        escape_json_with_len(
+            json,
+            value->val.string.val,
+            value->val.string.len
+        );
+    }
+    else
+    {
+        Jsonb *jsonb;
+        StringInfoData out;
+
+        jsonb = JsonbValueToJsonb(value);
+        initStringInfo(&out);
+        JsonbToCString(&out, &jsonb->root, VARSIZE(jsonb));
+        appendStringInfoString(json, out.data);
+        pfree(out.data);
+        pfree(jsonb);
+    }
+}
+
+static void
+ii42_am_append_jsonb_field(
+    StringInfoData *json,
+    const char *key,
+    JsonbValue *value)
+{
+    appendStringInfo(json, "\"%s\":", key);
+    ii42_am_append_jsonb_value(json, value);
 }
 
 static bool
@@ -30175,6 +30316,506 @@ ii42_index_native_semantic_debt_log_payload_state(PG_FUNCTION_ARGS)
         appendStringInfoString(&json, "null");
     }
     appendStringInfoString(&json, "}");
+
+    index_close(indexRelation, AccessShareLock);
+    if (payload != NULL)
+    {
+        pfree(payload);
+    }
+    if (payload_sha256 != NULL)
+    {
+        pfree(payload_sha256);
+    }
+
+    PG_RETURN_DATUM(DirectFunctionCall1(
+        jsonb_in,
+        CStringGetDatum(json.data)
+    ));
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_native_semantic_debt_log_batch_state);
+Datum
+ii42_index_native_semantic_debt_log_batch_state(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    int32 max_rows_arg = PG_GETARG_INT32(1);
+    Relation indexRelation;
+    ii42_am_meta_page start_meta;
+    ii42_am_meta_page end_meta;
+    ii42_am_native_semantic_delta_validation_state validation;
+    bytea *payload = NULL;
+    Size payload_len = 0;
+    char *payload_sha256 = NULL;
+    Jsonb *snapshot = NULL;
+    JsonbValue rows_value;
+    JsonbValue *rows = NULL;
+    StringInfoData records_json;
+    StringInfoData manifest_json;
+    StringInfoData json;
+    uint32 selected_rows = 0;
+    uint32 seen_rows = 0;
+    uint32 encode_rows = 0;
+    uint32 replace_rows = 0;
+    uint32 delete_rows = 0;
+    uint32 row_ordinal_min = 0;
+    uint32 row_ordinal_max = 0;
+    uint64 input_bytes_total = 0;
+    bool all_encode_inputs_present = true;
+
+    if (max_rows_arg < 1)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 native semantic debt-log batch max_rows must be >= 1"))
+        );
+    }
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    ii42_am_require_index_relation(indexRelation);
+    ii42_am_read_meta(indexRelation, &start_meta);
+    ii42_am_validate_native_semantic_debt_log(
+        indexRelation,
+        &start_meta,
+        &validation
+    );
+
+    initStringInfo(&records_json);
+    initStringInfo(&manifest_json);
+    appendStringInfoChar(&records_json, '[');
+    appendStringInfoChar(&manifest_json, '[');
+
+    if (validation.present && validation.valid)
+    {
+        char *payload_text;
+
+        payload = ii42_am_load_native_semantic_debt_log(indexRelation);
+        payload_len = VARSIZE_ANY_EXHDR(payload);
+        payload_sha256 = ii42_am_sha256_bytes_hex(
+            (const uint8 *) VARDATA_ANY(payload),
+            payload_len
+        );
+        ii42_am_read_meta(indexRelation, &end_meta);
+        if (!ii42_am_meta_equal_for_online_swap(&start_meta, &end_meta))
+        {
+            index_close(indexRelation, AccessShareLock);
+            pfree(payload);
+            pfree(payload_sha256);
+            ereport(
+                ERROR,
+                (
+                    errmsg(
+                        "ii42 native semantic debt log changed during "
+                        "batch state load"
+                    )
+                )
+            );
+        }
+
+        if (payload_len > 0)
+        {
+            payload_text = pnstrdup(VARDATA_ANY(payload), payload_len);
+            snapshot = DatumGetJsonbP(DirectFunctionCall1(
+                jsonb_in,
+                CStringGetDatum(payload_text)
+            ));
+            rows = getKeyJsonValueFromContainer(
+                &snapshot->root,
+                "rows",
+                4,
+                &rows_value
+            );
+            if (rows != NULL &&
+                rows->type == jbvBinary &&
+                JsonContainerIsArray(rows->val.binary.data))
+            {
+                JsonbIterator *it;
+                JsonbIteratorToken token;
+                JsonbValue elem;
+                bool first = true;
+
+                it = JsonbIteratorInit(rows->val.binary.data);
+                while ((token = JsonbIteratorNext(&it, &elem, true)) !=
+                       WJB_DONE)
+                {
+                    JsonbValue doc_key_v;
+                    JsonbValue operation_v;
+                    JsonbValue heap_tid_v;
+                    JsonbValue base_doc_ord_v;
+                    JsonbValue input_text_hash_v;
+                    JsonbValue input_text_v;
+                    JsonbValue input_bytes_v;
+                    JsonbValue attempt_count_v;
+                    JsonbValue metadata_v;
+                    JsonbValue created_at_v;
+                    JsonbValue updated_at_v;
+                    JsonbValue *doc_key;
+                    JsonbValue *operation_value;
+                    JsonbValue *heap_tid;
+                    JsonbValue *base_doc_ord;
+                    JsonbValue *input_text_hash;
+                    JsonbValue *input_text_value;
+                    JsonbValue *input_bytes_value;
+                    JsonbValue *attempt_count;
+                    JsonbValue *metadata;
+                    JsonbValue *created_at;
+                    JsonbValue *updated_at;
+                    char *operation;
+                    char *input_text;
+                    int64 row_input_bytes;
+                    uint32 row_ordinal;
+
+                    if (token != WJB_ELEM)
+                    {
+                        continue;
+                    }
+                    seen_rows++;
+                    if (selected_rows >= (uint32) max_rows_arg)
+                    {
+                        break;
+                    }
+                    if (elem.type != jbvBinary ||
+                        !JsonContainerIsObject(elem.val.binary.data))
+                    {
+                        ereport(
+                            ERROR,
+                            (
+                                errmsg(
+                                    "invalid ii42 native semantic debt-log row"
+                                ),
+                                errdetail("Row %u is not a JSON object.",
+                                    seen_rows)
+                            )
+                        );
+                    }
+
+                    doc_key = ii42_am_jsonb_object_get(
+                        &elem,
+                        "doc_key",
+                        &doc_key_v
+                    );
+                    operation_value = ii42_am_jsonb_object_get(
+                        &elem,
+                        "operation",
+                        &operation_v
+                    );
+                    heap_tid = ii42_am_jsonb_object_get(
+                        &elem,
+                        "heap_tid",
+                        &heap_tid_v
+                    );
+                    base_doc_ord = ii42_am_jsonb_object_get(
+                        &elem,
+                        "base_doc_ord",
+                        &base_doc_ord_v
+                    );
+                    input_text_hash = ii42_am_jsonb_object_get(
+                        &elem,
+                        "input_text_hash",
+                        &input_text_hash_v
+                    );
+                    input_text_value = ii42_am_jsonb_object_get(
+                        &elem,
+                        "input_text",
+                        &input_text_v
+                    );
+                    input_bytes_value = ii42_am_jsonb_object_get(
+                        &elem,
+                        "input_bytes",
+                        &input_bytes_v
+                    );
+                    attempt_count = ii42_am_jsonb_object_get(
+                        &elem,
+                        "attempt_count",
+                        &attempt_count_v
+                    );
+                    metadata = ii42_am_jsonb_object_get(
+                        &elem,
+                        "metadata",
+                        &metadata_v
+                    );
+                    created_at = ii42_am_jsonb_object_get(
+                        &elem,
+                        "created_at",
+                        &created_at_v
+                    );
+                    updated_at = ii42_am_jsonb_object_get(
+                        &elem,
+                        "updated_at",
+                        &updated_at_v
+                    );
+
+                    operation = ii42_am_jsonb_value_to_cstring(
+                        operation_value
+                    );
+                    input_text = ii42_am_jsonb_value_to_cstring(
+                        input_text_value
+                    );
+                    row_input_bytes = ii42_am_jsonb_value_to_int64(
+                        input_bytes_value,
+                        "input_bytes",
+                        0
+                    );
+                    input_bytes_total += (uint64) Max(row_input_bytes, 0);
+
+                    if (operation != NULL &&
+                        strcmp(operation, "encode") == 0)
+                    {
+                        encode_rows++;
+                    }
+                    else if (operation != NULL &&
+                             strcmp(operation, "replace") == 0)
+                    {
+                        replace_rows++;
+                    }
+                    else if (operation != NULL &&
+                             strcmp(operation, "delete") == 0)
+                    {
+                        delete_rows++;
+                    }
+                    if (operation != NULL &&
+                        (strcmp(operation, "encode") == 0 ||
+                         strcmp(operation, "replace") == 0) &&
+                        (input_text == NULL || input_text[0] == '\0' ||
+                         row_input_bytes <= 0))
+                    {
+                        all_encode_inputs_present = false;
+                    }
+
+                    row_ordinal = seen_rows;
+                    if (row_ordinal_min == 0)
+                    {
+                        row_ordinal_min = row_ordinal;
+                    }
+                    row_ordinal_max = row_ordinal;
+
+                    if (!first)
+                    {
+                        appendStringInfoChar(&records_json, ',');
+                        appendStringInfoChar(&manifest_json, ',');
+                    }
+                    first = false;
+                    appendStringInfo(&records_json, "{\"row_ordinal\":%u,",
+                        row_ordinal);
+                    ii42_am_append_jsonb_field(
+                        &records_json,
+                        "doc_key",
+                        doc_key
+                    );
+                    appendStringInfoChar(&records_json, ',');
+                    ii42_am_append_jsonb_field(
+                        &records_json,
+                        "operation",
+                        operation_value
+                    );
+                    appendStringInfoChar(&records_json, ',');
+                    ii42_am_append_jsonb_field(
+                        &records_json,
+                        "heap_tid",
+                        heap_tid
+                    );
+                    appendStringInfoChar(&records_json, ',');
+                    ii42_am_append_jsonb_field(
+                        &records_json,
+                        "base_doc_ord",
+                        base_doc_ord
+                    );
+                    appendStringInfoChar(&records_json, ',');
+                    ii42_am_append_jsonb_field(
+                        &records_json,
+                        "input_text_hash",
+                        input_text_hash
+                    );
+                    appendStringInfoChar(&records_json, ',');
+                    ii42_am_append_jsonb_field(
+                        &records_json,
+                        "input_text",
+                        input_text_value
+                    );
+                    appendStringInfoChar(&records_json, ',');
+                    ii42_am_append_jsonb_field(
+                        &records_json,
+                        "input_bytes",
+                        input_bytes_value
+                    );
+                    appendStringInfoChar(&records_json, ',');
+                    ii42_am_append_jsonb_field(
+                        &records_json,
+                        "attempt_count",
+                        attempt_count
+                    );
+                    appendStringInfoChar(&records_json, ',');
+                    appendStringInfoString(&records_json, "\"metadata\":");
+                    if (metadata != NULL)
+                    {
+                        ii42_am_append_jsonb_value(&records_json, metadata);
+                    }
+                    else
+                    {
+                        appendStringInfoString(&records_json, "{}");
+                    }
+                    appendStringInfoChar(&records_json, ',');
+                    ii42_am_append_jsonb_field(
+                        &records_json,
+                        "created_at",
+                        created_at
+                    );
+                    appendStringInfoChar(&records_json, ',');
+                    ii42_am_append_jsonb_field(
+                        &records_json,
+                        "updated_at",
+                        updated_at
+                    );
+                    appendStringInfoChar(&records_json, '}');
+
+                    appendStringInfo(
+                        &manifest_json,
+                        "{\"row_ordinal\":%u,",
+                        row_ordinal
+                    );
+                    ii42_am_append_jsonb_field(
+                        &manifest_json,
+                        "doc_key",
+                        doc_key
+                    );
+                    appendStringInfoChar(&manifest_json, ',');
+                    ii42_am_append_jsonb_field(
+                        &manifest_json,
+                        "operation",
+                        operation_value
+                    );
+                    appendStringInfoChar(&manifest_json, ',');
+                    ii42_am_append_jsonb_field(
+                        &manifest_json,
+                        "heap_tid",
+                        heap_tid
+                    );
+                    appendStringInfoChar(&manifest_json, ',');
+                    ii42_am_append_jsonb_field(
+                        &manifest_json,
+                        "base_doc_ord",
+                        base_doc_ord
+                    );
+                    appendStringInfoChar(&manifest_json, ',');
+                    ii42_am_append_jsonb_field(
+                        &manifest_json,
+                        "input_text_hash",
+                        input_text_hash
+                    );
+                    appendStringInfoChar(&manifest_json, ',');
+                    ii42_am_append_jsonb_field(
+                        &manifest_json,
+                        "input_bytes",
+                        input_bytes_value
+                    );
+                    appendStringInfoChar(&manifest_json, ',');
+                    ii42_am_append_jsonb_field(
+                        &manifest_json,
+                        "attempt_count",
+                        attempt_count
+                    );
+                    appendStringInfoChar(&manifest_json, '}');
+                    selected_rows++;
+                }
+            }
+            else
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg(
+                            "invalid ii42 native semantic debt-log snapshot"
+                        ),
+                        errdetail("The loaded snapshot does not contain a rows array.")
+                    )
+                );
+            }
+            pfree(payload_text);
+        }
+    }
+    appendStringInfoChar(&records_json, ']');
+    appendStringInfoChar(&manifest_json, ']');
+
+    initStringInfo(&json);
+    appendStringInfo(
+        &json,
+        "{"
+        "\"api_version\":\"A210\","
+        "\"operation\":\"native_semantic_debt_log_batch_state\","
+        "\"index_oid\":\"%u\","
+        "\"requested_max_rows\":%d,"
+        "\"effective_max_rows\":%d,"
+        "\"present\":%s,"
+        "\"valid\":%s,"
+        "\"validation_reason\":\"%s\","
+        "\"native_record_stream_available\":%s,"
+        "\"native_record_stream_consistent\":%s,"
+        "\"record_stream_source\":\"native_semantic_debt_log_batch_state\","
+        "\"native_log_record_count\":%u,"
+        "\"payload_bytes\":%zu,"
+        "\"payload_sha256\":",
+        RelationGetRelid(indexRelation),
+        max_rows_arg,
+        max_rows_arg,
+        validation.present ? "true" : "false",
+        validation.valid ? "true" : "false",
+        validation.reason,
+        validation.present && validation.valid && selected_rows > 0
+            ? "true"
+            : "false",
+        validation.valid ? "true" : "false",
+        start_meta.semantic_debt_log_record_count,
+        payload_len
+    );
+    if (payload_sha256 != NULL)
+    {
+        appendStringInfo(&json, "\"%s\"", payload_sha256);
+    }
+    else
+    {
+        appendStringInfoString(&json, "null");
+    }
+    appendStringInfo(
+        &json,
+        ",\"batch_row_count\":%u,"
+        "\"encode_rows\":%u,"
+        "\"replace_rows\":%u,"
+        "\"delete_rows\":%u,"
+        "\"batch_input_bytes\":%llu,"
+        "\"row_ordinal_min\":",
+        selected_rows,
+        encode_rows,
+        replace_rows,
+        delete_rows,
+        (unsigned long long) input_bytes_total
+    );
+    if (row_ordinal_min > 0)
+    {
+        appendStringInfo(&json, "%u", row_ordinal_min);
+    }
+    else
+    {
+        appendStringInfoString(&json, "null");
+    }
+    appendStringInfoString(&json, ",\"row_ordinal_max\":");
+    if (row_ordinal_max > 0)
+    {
+        appendStringInfo(&json, "%u", row_ordinal_max);
+    }
+    else
+    {
+        appendStringInfoString(&json, "null");
+    }
+    appendStringInfo(
+        &json,
+        ",\"all_encode_inputs_present\":%s,"
+        "\"records\":%s,"
+        "\"manifest_records\":%s"
+        "}",
+        all_encode_inputs_present ? "true" : "false",
+        records_json.data,
+        manifest_json.data
+    );
 
     index_close(indexRelation, AccessShareLock);
     if (payload != NULL)

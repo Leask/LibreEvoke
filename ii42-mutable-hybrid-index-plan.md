@@ -1755,6 +1755,16 @@ counts. The manifest is hashed separately from the full debug records so a
 future C/index-AM posting-ingestion path can verify that it is consuming the
 same native debt-log snapshot as the SQL control plane without depending on
 volatile timestamps or SQL staging state.
+`ii42_index_native_semantic_debt_log_batch_state(...)` now owns the bounded
+native record selection for that batch contract. It reads the native debt-log
+payload from index pages, parses the snapshot in C, applies `max_rows`, emits
+full records plus manifest records, and computes operation/input statistics.
+`ii42_model_semantic_native_ingestion_batch(...)` now consumes this C batch
+state instead of re-aggregating `ii42_model_semantic_debt_native_log_records`
+in PL/pgSQL. The mutating maintenance fallback still locks/resolves the SQL
+ledger row and still uses the SQL-visible native record stream until the direct
+C/index-AM ingestion path owns encoder invocation and row-level debt
+resolution.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, hands the encoded doc/atom rows to

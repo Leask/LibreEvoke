@@ -941,6 +941,10 @@ def smoke_sql(model_path: Path) -> str:
                 'ii42_index_native_semantic_debt_log_payload_state(regclass)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_index_native_semantic_debt_log_batch_state'
+                || '(regclass,integer)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_index_native_semantic_tail_payload_load(regclass)'
             ) IS NULL
             OR to_regprocedure(
@@ -3486,6 +3490,7 @@ def a200c_semantic_debt_sql() -> str:
         debt_log_consistency jsonb;
         native_sidecar_state jsonb;
         native_debt_log_payload_state jsonb;
+        native_debt_log_batch_state jsonb;
         native_ingestion_plan jsonb;
         native_ingestion_batch jsonb;
         native_payload_plan jsonb;
@@ -3696,6 +3701,64 @@ def a200c_semantic_debt_sql() -> str:
             RAISE EXCEPTION
                 'A210 native debt log payload state mismatch: %',
                 native_debt_log_payload_state;
+        END IF;
+
+        SELECT ii42_index_native_semantic_debt_log_batch_state(
+            'docs_a150_idx'::regclass,
+            10
+        )
+        INTO native_debt_log_batch_state;
+
+        IF native_debt_log_batch_state->>'api_version' <> 'A210'
+            OR native_debt_log_batch_state->>'operation'
+                <> 'native_semantic_debt_log_batch_state'
+            OR (
+                native_debt_log_batch_state
+                ->>'native_record_stream_available'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_debt_log_batch_state
+                ->>'native_record_stream_consistent'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_debt_log_batch_state
+                ->>'record_stream_source'
+            ) <> 'native_semantic_debt_log_batch_state'
+            OR (
+                native_debt_log_batch_state->>'native_log_record_count'
+            )::int <> 2
+            OR (
+                native_debt_log_batch_state->>'batch_row_count'
+            )::int <> 2
+            OR (
+                native_debt_log_batch_state->>'encode_rows'
+            )::int <> 1
+            OR (
+                native_debt_log_batch_state->>'replace_rows'
+            )::int <> 1
+            OR (
+                native_debt_log_batch_state->>'delete_rows'
+            )::int <> 0
+            OR (
+                native_debt_log_batch_state
+                ->>'all_encode_inputs_present'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_debt_log_batch_state->>'payload_sha256'
+            ) IS DISTINCT FROM (
+                native_debt_log_payload_state->>'payload_sha256'
+            )
+            OR (
+                native_debt_log_batch_state
+                #>>'{records,0,doc_key}'
+            ) <> 'base_doc_ord:0'
+            OR (
+                native_debt_log_batch_state
+                #>>'{manifest_records,1,operation}'
+            ) <> 'encode' THEN
+            RAISE EXCEPTION
+                'A210 native debt log batch state mismatch: %',
+                native_debt_log_batch_state;
         END IF;
 
         SELECT ii42_model_semantic_debt_native_log_consistency(
@@ -3974,7 +4037,7 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 native_ingestion_batch
                 #>>'{native_ingestion_batch_manifest,record_stream_source}'
-            ) <> 'native_semantic_debt_log_records'
+            ) <> 'native_semantic_debt_log_batch_state'
             OR (
                 native_ingestion_batch
                 #>>'{native_ingestion_batch_manifest,native_log_record_count}'
@@ -3999,6 +4062,14 @@ def a200c_semantic_debt_sql() -> str:
                 native_ingestion_batch
                 #>>'{native_ingestion_batch_manifest,records,1,operation}'
             ) <> 'encode'
+            OR (
+                native_ingestion_batch
+                #>>'{native_debt_log_batch_state,operation}'
+            ) <> 'native_semantic_debt_log_batch_state'
+            OR (
+                native_ingestion_batch
+                #>>'{native_debt_log_batch_state,batch_row_count}'
+            )::int <> 2
             OR (
                 native_ingestion_batch
                 #>>'{native_ingestion_batch_manifest,manifest_sha256}'

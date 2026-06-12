@@ -174,6 +174,14 @@ RETURNS jsonb
 AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_debt_log_payload_state'
 LANGUAGE C STABLE PARALLEL SAFE;
 
+CREATE FUNCTION ii42_index_native_semantic_debt_log_batch_state(
+    index_name regclass,
+    max_rows int4
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_debt_log_batch_state'
+LANGUAGE C STABLE PARALLEL SAFE;
+
 CREATE FUNCTION ii42_index_native_semantic_tail_payload_load(
     index_name regclass
 )
@@ -313,6 +321,10 @@ COMMENT ON FUNCTION ii42_index_native_semantic_sidecar_state(regclass) IS
 COMMENT ON FUNCTION
 ii42_index_native_semantic_debt_log_payload_state(regclass) IS
 'Return structured A210 native semantic debt-log payload state, checksum, and loaded snapshot directly from index pages.';
+
+COMMENT ON FUNCTION
+ii42_index_native_semantic_debt_log_batch_state(regclass, int4) IS
+'Return a bounded A210 native semantic debt-log batch directly selected and summarized from index pages.';
 
 COMMENT ON FUNCTION ii42_index_native_semantic_tail_payload_load(regclass) IS
 'Load A210 native semantic delta and tombstone tail payloads as one C-level bundle.';
@@ -10102,6 +10114,7 @@ DECLARE
     generation_id text;
     maintenance_plan jsonb := '{}'::jsonb;
     ingestion_plan jsonb;
+    native_batch_state jsonb := '{}'::jsonb;
     effective_max_rows int4;
     records jsonb := '[]'::jsonb;
     manifest_records jsonb := '[]'::jsonb;
@@ -10239,87 +10252,45 @@ BEGIN
     END;
 
     IF stream_available THEN
-        SELECT
-            COALESCE(
-                jsonb_agg(
-                    jsonb_build_object(
-                        'row_ordinal', row_info.row_ordinal,
-                        'doc_key', row_info.doc_key,
-                        'operation', row_info.debt_operation,
-                        'heap_tid', row_info.heap_tid,
-                        'base_doc_ord', row_info.base_doc_ord,
-                        'input_text_hash', row_info.input_text_hash,
-                        'input_text', row_info.input_text,
-                        'input_bytes', row_info.input_bytes,
-                        'attempt_count', row_info.attempt_count,
-                        'metadata', row_info.metadata,
-                        'created_at', row_info.created_at,
-                        'updated_at', row_info.updated_at
-                    )
-                    ORDER BY row_info.row_ordinal
-                ),
-                '[]'::jsonb
-            ),
-            count(*)::int4,
-            count(*) FILTER (
-                WHERE row_info.debt_operation = 'encode'
-            )::int4,
-            count(*) FILTER (
-                WHERE row_info.debt_operation = 'replace'
-            )::int4,
-            count(*) FILTER (
-                WHERE row_info.debt_operation = 'delete'
-            )::int4,
-            COALESCE(sum(row_info.input_bytes), 0)::int8,
-            COALESCE(
-                jsonb_agg(
-                    jsonb_build_object(
-                        'row_ordinal', row_info.row_ordinal,
-                        'doc_key', row_info.doc_key,
-                        'operation', row_info.debt_operation,
-                        'heap_tid', row_info.heap_tid,
-                        'base_doc_ord', row_info.base_doc_ord,
-                        'input_text_hash', row_info.input_text_hash,
-                        'input_bytes', row_info.input_bytes,
-                        'attempt_count', row_info.attempt_count
-                    )
-                    ORDER BY row_info.row_ordinal
-                ),
-                '[]'::jsonb
-            ),
-            min(row_info.row_ordinal)::int4,
-            max(row_info.row_ordinal)::int4,
-            COALESCE(
-                bool_and(
-                    CASE
-                        WHEN row_info.debt_operation IN ('encode', 'replace')
-                            THEN COALESCE(row_info.input_text, '') <> ''
-                                AND COALESCE(row_info.input_bytes, 0) > 0
-                        ELSE true
-                    END
-                ),
-                true
-            )
-        INTO
-            records,
-            record_count,
-            encode_count,
-            replace_count,
-            delete_count,
-            input_bytes,
-            manifest_records,
-            row_ordinal_min,
-            row_ordinal_max,
-            all_encode_inputs_present
-        FROM (
-            SELECT *
-            FROM ii42_model_semantic_debt_native_log_records(
-                debt_table,
-                index_name
-            )
-            ORDER BY row_ordinal
-            LIMIT effective_max_rows
-        ) AS row_info;
+        native_batch_state :=
+            ii42_index_native_semantic_debt_log_batch_state(
+                index_name,
+                effective_max_rows
+            );
+        records := COALESCE(native_batch_state->'records', '[]'::jsonb);
+        manifest_records := COALESCE(
+            native_batch_state->'manifest_records',
+            '[]'::jsonb
+        );
+        record_count := COALESCE(
+            (native_batch_state->>'batch_row_count')::int4,
+            0
+        );
+        encode_count := COALESCE(
+            (native_batch_state->>'encode_rows')::int4,
+            0
+        );
+        replace_count := COALESCE(
+            (native_batch_state->>'replace_rows')::int4,
+            0
+        );
+        delete_count := COALESCE(
+            (native_batch_state->>'delete_rows')::int4,
+            0
+        );
+        input_bytes := COALESCE(
+            (native_batch_state->>'batch_input_bytes')::int8,
+            0
+        );
+        row_ordinal_min := (native_batch_state->>'row_ordinal_min')::int4;
+        row_ordinal_max := (native_batch_state->>'row_ordinal_max')::int4;
+        all_encode_inputs_present := COALESCE(
+            (
+                native_batch_state
+                ->>'all_encode_inputs_present'
+            )::boolean,
+            true
+        );
     END IF;
 
     record_stream_batch_ready :=
@@ -10363,7 +10334,7 @@ BEGIN
         'record_stream_source',
             CASE
                 WHEN stream_available
-                THEN 'native_semantic_debt_log_records'
+                THEN 'native_semantic_debt_log_batch_state'
                 ELSE ingestion_plan->>'current_worker_input_source'
             END,
         'native_record_stream_consistent', stream_consistent,
@@ -10478,6 +10449,7 @@ BEGIN
         'batch_manifest_format', 'A210.native_ingestion_batch_manifest.v1',
         'batch_manifest_sha256', batch_manifest_sha256,
         'native_ingestion_batch_manifest', batch_manifest,
+        'native_debt_log_batch_state', native_batch_state,
         'encode_rows', encode_count,
         'replace_rows', replace_count,
         'delete_rows', delete_count,
