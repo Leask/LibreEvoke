@@ -1444,6 +1444,18 @@ Current completed slice:
    flag directly in their top-level JSON. This makes debugging direct apply and
    merge/fold blockers possible without manually traversing nested batch-plan
    state.
+66. A210 exposes direct native semantic materialization as a first-class
+   maintenance strategy. `ii42_model_mutable_maintenance_status(...)` now keeps
+   lexical/tombstone fold strategy separate from semantic materialization
+   strategy, and reports whether the next semantic worker pass can use
+   `native_semantic_empty_tail_apply` or
+   `native_semantic_append_merge_apply`. The status includes the direct apply
+   candidate flag, mode, blocker, native-route readiness, record-stream
+   readiness, and tail-present/tail-valid state. This matches the worker
+   execution order: native repair/debt-log repair first, direct empty-tail or
+   append/merge apply when eligible, tail fold when thresholds require it, and
+   SQL bridge/rebuild fallbacks only when the native lifecycle cannot safely
+   converge.
 
 Next engineering work:
 

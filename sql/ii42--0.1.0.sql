@@ -14889,6 +14889,19 @@ DECLARE
     lightweight_fold_execution_ready boolean := false;
     lightweight_fold_blocker text := 'not_fold_due';
     rebuild_required boolean := false;
+    native_direct_route_enabled boolean := false;
+    native_direct_record_stream_ready boolean := false;
+    native_direct_empty_tail_attached boolean := false;
+    native_direct_empty_tail_ready boolean := false;
+    native_direct_append_merge_attached boolean := false;
+    native_direct_tail_present boolean := false;
+    native_direct_tail_valid boolean := false;
+    native_direct_apply_candidate boolean := false;
+    native_direct_apply_mode text := 'none';
+    native_direct_apply_blocker text := 'semantic_bridge_unconfigured';
+    current_semantic_materialization_strategy text := 'none';
+    target_semantic_materialization_strategy text := 'none';
+    next_semantic_materialization_step text := 'none';
 BEGIN
     BEGIN
         SELECT *
@@ -15167,6 +15180,142 @@ BEGIN
         'auto_rebuild_delta_bytes', lexical_delta_bytes_threshold,
         'auto_rebuild_churn_ratio', lexical_churn_ratio_threshold
     );
+    native_direct_route_enabled := COALESCE(
+        (
+            native_ingestion_plan
+            ->>'native_semantic_delta_maintenance_enabled'
+        )::boolean,
+        false
+    );
+    native_direct_record_stream_ready := COALESCE(
+        (
+            native_ingestion_plan
+            ->>'native_debt_log_record_stream_can_drive_worker'
+        )::boolean,
+        false
+    );
+    native_direct_empty_tail_attached := COALESCE(
+        (
+            native_ingestion_plan
+            ->>'direct_native_semantic_empty_tail_apply_attached'
+        )::boolean,
+        false
+    );
+    native_direct_empty_tail_ready := COALESCE(
+        (
+            native_ingestion_plan
+            ->>'direct_native_semantic_empty_tail_apply_ready'
+        )::boolean,
+        false
+    );
+    native_direct_append_merge_attached := COALESCE(
+        (
+            native_ingestion_plan
+            ->>'direct_native_semantic_append_merge_apply_attached'
+        )::boolean,
+        false
+    );
+    native_direct_tail_present := COALESCE(
+        (
+            generation_cache_status
+            #>>'{native_semantic_delta,present}'
+        )::boolean,
+        false
+    );
+    native_direct_tail_valid := COALESCE(
+        (
+            generation_cache_status
+            #>>'{native_semantic_delta,valid}'
+        )::boolean,
+        false
+    );
+
+    IF NOT semantic_bridge_configured THEN
+        native_direct_apply_blocker := 'semantic_bridge_unconfigured';
+    ELSIF NOT native_direct_route_enabled THEN
+        native_direct_apply_blocker :=
+            'native_semantic_delta_maintenance_disabled';
+    ELSIF native_semantic_repair_or_clear_due THEN
+        native_direct_apply_blocker := 'native_semantic_repair_or_clear_due';
+    ELSIF native_debt_log_repair_due THEN
+        native_direct_apply_blocker := 'native_semantic_debt_log_repair_due';
+    ELSIF NOT native_direct_record_stream_ready THEN
+        native_direct_apply_blocker := 'no_native_semantic_debt_records';
+    ELSIF native_direct_empty_tail_attached
+        AND native_direct_empty_tail_ready
+        AND NOT native_direct_tail_present
+    THEN
+        native_direct_apply_candidate := true;
+        native_direct_apply_mode := 'native_semantic_empty_tail_apply';
+        native_direct_apply_blocker := 'none';
+    ELSIF native_direct_append_merge_attached
+        AND native_direct_tail_present
+        AND native_direct_tail_valid
+    THEN
+        native_direct_apply_candidate := true;
+        native_direct_apply_mode := 'native_semantic_append_merge_apply';
+        native_direct_apply_blocker := 'none';
+    ELSIF native_direct_tail_present AND NOT native_direct_tail_valid THEN
+        native_direct_apply_blocker := 'native_semantic_tail_invalid';
+    ELSIF NOT native_direct_tail_present THEN
+        native_direct_apply_blocker := 'native_semantic_empty_tail_not_ready';
+    ELSE
+        native_direct_apply_blocker :=
+            'native_semantic_append_merge_not_ready';
+    END IF;
+
+    current_semantic_materialization_strategy := CASE
+        WHEN native_semantic_repair_or_clear_due
+        THEN 'native_semantic_repair_or_clear'
+        WHEN native_debt_log_repair_due
+        THEN 'native_semantic_debt_log_repair'
+        WHEN native_direct_apply_candidate
+        THEN native_direct_apply_mode
+        WHEN COALESCE(
+            (semantic_maintenance_plan->>'maintenance_due')::boolean,
+            false
+        )
+        THEN 'sql_ledger_generation_table_bridge'
+        ELSE 'none'
+    END;
+    target_semantic_materialization_strategy := CASE
+        WHEN native_semantic_repair_or_clear_due
+        THEN 'native_semantic_repair_or_clear'
+        WHEN native_debt_log_repair_due
+        THEN 'native_semantic_debt_log_repair'
+        WHEN native_direct_apply_candidate
+        THEN native_direct_apply_mode
+        WHEN COALESCE(
+            (semantic_maintenance_plan->>'maintenance_due')::boolean,
+            false
+        )
+        THEN
+            CASE
+                WHEN native_direct_route_enabled
+                THEN 'native_semantic_direct_apply'
+                ELSE 'sql_ledger_generation_table_bridge'
+            END
+        ELSE 'none'
+    END;
+    next_semantic_materialization_step := CASE
+        WHEN native_semantic_repair_or_clear_due
+        THEN 'repair_or_clear_native_semantic_delta'
+        WHEN native_debt_log_repair_due
+        THEN 'repair_native_semantic_debt_log'
+        WHEN native_direct_apply_candidate
+        THEN 'run_' || native_direct_apply_mode
+        WHEN COALESCE(
+            (semantic_maintenance_plan->>'maintenance_due')::boolean,
+            false
+        ) AND native_direct_route_enabled
+        THEN 'resolve_native_semantic_direct_apply_blocker'
+        WHEN COALESCE(
+            (semantic_maintenance_plan->>'maintenance_due')::boolean,
+            false
+        )
+        THEN 'run_sql_ledger_generation_table_bridge'
+        ELSE 'none'
+    END;
 
     RETURN jsonb_build_object(
         'api_version', 'A200f',
@@ -15468,6 +15617,28 @@ BEGIN
                 native_semantic_repair_or_clear_due,
             'native_semantic_debt_log_repair_due',
                 native_debt_log_repair_due,
+            'native_semantic_direct_apply_candidate',
+                native_direct_apply_candidate,
+            'native_semantic_direct_apply_mode',
+                native_direct_apply_mode,
+            'native_semantic_direct_apply_blocker',
+                native_direct_apply_blocker,
+            'native_semantic_direct_apply_requires_native_route',
+                true,
+            'native_semantic_direct_apply_route_enabled',
+                native_direct_route_enabled,
+            'native_semantic_direct_apply_record_stream_ready',
+                native_direct_record_stream_ready,
+            'native_semantic_direct_apply_tail_present',
+                native_direct_tail_present,
+            'native_semantic_direct_apply_tail_valid',
+                native_direct_tail_valid,
+            'current_semantic_materialization_strategy',
+                current_semantic_materialization_strategy,
+            'target_semantic_materialization_strategy',
+                target_semantic_materialization_strategy,
+            'next_semantic_materialization_step',
+                next_semantic_materialization_step,
             'lightweight_multi_delta_fold_requires_payload_complete',
                 true,
             'current_fold_strategy',
@@ -15571,6 +15742,18 @@ BEGIN
                 native_semantic_repair_or_clear_due,
             'native_semantic_debt_log_repair_due',
                 native_debt_log_repair_due,
+            'native_semantic_direct_apply_candidate',
+                native_direct_apply_candidate,
+            'native_semantic_direct_apply_mode',
+                native_direct_apply_mode,
+            'native_semantic_direct_apply_blocker',
+                native_direct_apply_blocker,
+            'current_semantic_materialization_strategy',
+                current_semantic_materialization_strategy,
+            'target_semantic_materialization_strategy',
+                target_semantic_materialization_strategy,
+            'next_semantic_materialization_step',
+                next_semantic_materialization_step,
             'current_fold_strategy',
                 CASE
                     WHEN native_semantic_repair_or_clear_due
