@@ -10396,14 +10396,13 @@ BEGIN
         ELSE 'sql_debt_ledger'
     END;
 
-    IF native_only_semantic_delta
-        AND COALESCE(
+    IF COALESCE(
             (
                 maintenance_plan
                 #>>'{maintenance_priority,native_semantic_debt_log_repair}'
             )::boolean,
             false
-        ) THEN
+    ) THEN
         native_debt_log_repair_sync :=
             ii42_model_semantic_debt_sync_native_counters(
                 debt_table,
@@ -10787,10 +10786,11 @@ generation-table bridge and the native-only semantic page materialization path.
 The native-only mode consumes the validated native semantic debt-log record
 stream for row selection, then locks/resolves the SQL ledger row while SQL
 remains authoritative. If the native log is stale but structurally repairable,
-native-only maintenance first resynchronizes it from the authoritative SQL
-ledger before consuming records. This keeps existing C workers on the same
-lifecycle while the direct native semantic ingestion path is introduced in
-smaller slices.
+maintenance first resynchronizes it from the authoritative SQL ledger before
+consuming records. This is reported as maintained even when no semantic rows are
+pending, so the default generation-table bridge and the native-only path both
+converge native debt-log repair debt through the same C worker lifecycle while
+the direct native semantic ingestion path is introduced in smaller slices.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_maintain(

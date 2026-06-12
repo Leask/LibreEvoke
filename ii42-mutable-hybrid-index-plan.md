@@ -278,13 +278,12 @@ relation tail, later lexical delta records relocate behind that semantic tail,
 can span multiple delta pages, native semantic repair/republish can rewrite its
 payload while that lexical debt is still pending, and the later fold still
 produces a clean lexical base without corrupting the native semantic payload.
-Native-only semantic maintenance now also repairs a stale native semantic
-debt-log snapshot before consuming the native record stream. The SQL ledger
-remains authoritative, but a worker that is routed through
-`native_semantic_delta_maintenance` no longer fails just because native debt-log
-pages are valid-but-outdated; it first resynchronizes the native log from the
-ledger, then encodes and publishes the semantic delta into native pages. If the
-repair finds no pending semantic debt, it still reports a successful
+Semantic maintenance now also repairs a stale native semantic debt-log snapshot
+before consuming semantic debt. The SQL ledger remains authoritative, but a
+worker no longer treats valid-but-outdated native debt-log pages as a no-op: the
+default generation-table bridge and the `native_semantic_delta_maintenance`
+route both resynchronize the native log from the ledger before processing debt.
+If the repair finds no pending semantic debt, it still reports a successful
 `native_semantic_debt_log_repaired` maintenance action so workers and operators
 can distinguish useful repair from a true no-op.
 
