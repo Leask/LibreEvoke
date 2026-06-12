@@ -1761,10 +1761,11 @@ payload from index pages, parses the snapshot in C, applies `max_rows`, emits
 full records plus manifest records, and computes operation/input statistics.
 `ii42_model_semantic_native_ingestion_batch(...)` now consumes this C batch
 state instead of re-aggregating `ii42_model_semantic_debt_native_log_records`
-in PL/pgSQL. The mutating maintenance fallback still locks/resolves the SQL
-ledger row and still uses the SQL-visible native record stream until the direct
-C/index-AM ingestion path owns encoder invocation and row-level debt
-resolution.
+in PL/pgSQL. The mutating native-only maintenance fallback now consumes the same
+C-selected batch state, so planning and mutation share the same bounded native
+debt-log snapshot. It still locks/resolves the SQL ledger row and still invokes
+the encoder through the SQL control plane until the direct C/index-AM ingestion
+path owns encoder invocation and row-level debt resolution.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, hands the encoded doc/atom rows to

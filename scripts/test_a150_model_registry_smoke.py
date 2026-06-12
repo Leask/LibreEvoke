@@ -4701,7 +4701,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 maintain_status->>'native_only_semantic_delta'
             )::boolean IS DISTINCT FROM true
             OR maintain_status->>'semantic_debt_input_source'
-                <> 'native_semantic_debt_log_records'
+                <> 'native_semantic_debt_log_batch_state'
             OR (
                 maintain_status->>'native_semantic_debt_log_records_consumed'
             )::boolean IS DISTINCT FROM true
@@ -4915,7 +4915,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         INTO native_ingestion_plan;
 
         IF native_ingestion_plan->>'current_worker_input_source'
-                <> 'native_semantic_debt_log_records'
+                <> 'native_semantic_debt_log_batch_state'
             OR (
                 native_ingestion_plan
                 ->>'native_debt_log_record_stream_can_drive_worker'
@@ -4946,7 +4946,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         INTO native_ingestion_batch;
 
         IF native_ingestion_batch->>'current_worker_input_source'
-                <> 'native_semantic_debt_log_records'
+                <> 'native_semantic_debt_log_batch_state'
             OR native_ingestion_batch->>'semantic_posting_materialization_target'
                 <> 'native_semantic_pages_only'
             OR (
@@ -5011,7 +5011,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
             OR (
                 native_payload_plan
                 #>>'{batch_plan,current_worker_input_source}'
-            ) <> 'native_semantic_debt_log_records' THEN
+            ) <> 'native_semantic_debt_log_batch_state' THEN
             RAISE EXCEPTION
                 'A210 native route payload plan mismatch: %',
                 native_payload_plan;
@@ -5029,7 +5029,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 maintain_status->>'native_only_semantic_delta'
             )::boolean IS DISTINCT FROM true
             OR maintain_status->>'semantic_debt_input_source'
-                <> 'native_semantic_debt_log_records'
+                <> 'native_semantic_debt_log_batch_state'
             OR (
                 maintain_status->>'native_semantic_debt_log_records_consumed'
             )::boolean IS DISTINCT FROM true
@@ -5464,7 +5464,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 maintenance_plan_status
                 #>>'{{maintenance,native_semantic_debt_fallback_source}}'
-            ) <> 'native_semantic_debt_log_records'
+            ) <> 'native_semantic_debt_log_batch_state'
             OR (
                 maintenance_plan_status
                 #>>'{{maintenance,current_semantic_materialization_strategy}}'
@@ -5594,7 +5594,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 maintenance_plan_status
                 #>>'{{maintenance,native_semantic_debt_fallback_source}}'
-            ) <> 'native_semantic_debt_log_records'
+            ) <> 'native_semantic_debt_log_batch_state'
             OR (
                 maintenance_plan_status
                 #>>'{{maintenance,current_semantic_materialization_strategy}}'

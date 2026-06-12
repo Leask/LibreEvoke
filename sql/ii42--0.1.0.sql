@@ -10066,7 +10066,7 @@ BEGIN
         'current_worker_input_source',
             CASE
                 WHEN native_route_enabled
-                THEN 'native_semantic_debt_log_records'
+                THEN 'native_semantic_debt_log_batch_state'
                 ELSE 'sql_debt_ledger'
             END,
         'semantic_posting_materialization_target',
@@ -11064,7 +11064,7 @@ BEGIN
             native_tombstone_layout_required,
         'native_execution_profile', jsonb_build_object(
             'route', 'plpgsql_native_empty_tail_payload_plan',
-            'source', 'native_semantic_debt_log_records',
+            'source', 'native_semantic_debt_log_batch_state',
             'target', 'native_semantic_pages',
             'encoded_rows', encoded_rows,
             'delete_rows', delete_rows,
@@ -12210,7 +12210,7 @@ BEGIN
                     'maintained_by',
                         'ii42_model_semantic_native_ingestion_apply_merge',
                     'semantic_debt_input_source',
-                        'native_semantic_debt_log_records',
+                        'native_semantic_debt_log_batch_state',
                     'native_append_merge_apply',
                         true
                 )
@@ -12227,7 +12227,7 @@ BEGIN
                     'maintained_by',
                         'ii42_model_semantic_native_ingestion_apply_merge',
                     'semantic_debt_input_source',
-                        'native_semantic_debt_log_records',
+                        'native_semantic_debt_log_batch_state',
                     'native_append_merge_apply',
                         true
                 )
@@ -13852,7 +13852,7 @@ BEGIN
                 'maintained_by',
                     'ii42_model_semantic_native_ingestion_apply_empty_tail',
                 'semantic_debt_input_source',
-                    'native_semantic_debt_log_records',
+                    'native_semantic_debt_log_batch_state',
                 'native_empty_tail_apply',
                     true
             )
@@ -13888,7 +13888,7 @@ BEGIN
         'semantic_delta_status', semantic_delta_status,
         'native_execution_profile', jsonb_build_object(
             'route', 'plpgsql_native_empty_tail_apply',
-            'source', 'native_semantic_debt_log_records',
+            'source', 'native_semantic_debt_log_batch_state',
             'target', 'native_semantic_pages',
             'encoded_rows', encoded_rows,
             'resolved_rows', resolved_rows,
@@ -15402,6 +15402,7 @@ DECLARE
     native_debt_log_repair_sync jsonb := '{}'::jsonb;
     native_debt_log_repaired_before_consume boolean := false;
     semantic_debt_input_source text := 'sql_debt_ledger';
+    native_maintenance_batch_state jsonb := '{}'::jsonb;
     direct_empty_tail_plan jsonb := '{}'::jsonb;
     direct_empty_tail_apply jsonb := '{}'::jsonb;
     direct_empty_tail_apply_error text;
@@ -15451,7 +15452,7 @@ BEGIN
 
     semantic_debt_input_source := CASE
         WHEN native_only_semantic_delta
-            THEN 'native_semantic_debt_log_records'
+            THEN 'native_semantic_debt_log_batch_state'
         ELSE 'sql_debt_ledger'
     END;
 
@@ -15469,6 +15470,14 @@ BEGIN
             );
         native_debt_log_repaired_before_consume := true;
         maintenance_plan := ii42_model_semantic_maintenance_plan(index_name);
+    END IF;
+
+    IF native_only_semantic_delta THEN
+        native_maintenance_batch_state :=
+            ii42_index_native_semantic_debt_log_batch_state(
+                index_name,
+                effective_max_rows
+            );
     END IF;
 
     IF native_only_semantic_delta THEN
@@ -15792,12 +15801,27 @@ BEGIN
         EXECUTE CASE
             WHEN native_only_semantic_delta THEN format(
                 'WITH native_records AS ('
-                || 'SELECT row_ordinal, doc_key, debt_operation, '
+                || 'SELECT row_ordinal, doc_key, '
+                || 'operation AS debt_operation, '
                 || 'heap_tid, base_doc_ord, input_text_hash, input_text, '
                 || 'metadata '
-                || 'FROM ii42_model_semantic_debt_native_log_records('
-                || '%L::regclass, $1'
-                || ') ORDER BY row_ordinal LIMIT $4'
+                || 'FROM jsonb_to_recordset('
+                || 'COALESCE($5->''records'', ''[]''::jsonb)'
+                || ') AS nr('
+                || 'row_ordinal int4, '
+                || 'doc_key text, '
+                || 'operation text, '
+                || 'heap_tid text, '
+                || 'base_doc_ord int4, '
+                || 'input_text_hash text, '
+                || 'input_text text, '
+                || 'input_bytes int8, '
+                || 'attempt_count int4, '
+                || 'metadata jsonb, '
+                || 'created_at timestamptz, '
+                || 'updated_at timestamptz'
+                || ') '
+                || 'ORDER BY row_ordinal LIMIT $4'
                 || ') '
                 || 'SELECT d.debt_id, nr.doc_key, '
                 || 'NULLIF(COALESCE(d.heap_tid::text, nr.heap_tid), '''')'
@@ -15818,7 +15842,6 @@ BEGIN
                 || '= COALESCE(nr.input_text_hash, '''')) '
                 || 'ORDER BY nr.row_ordinal '
                 || 'FOR UPDATE OF d SKIP LOCKED',
-                debt_table::text,
                 debt_table
             )
             ELSE format(
@@ -15834,7 +15857,11 @@ BEGIN
                 debt_table
             )
         END
-        USING index_name, index_name::oid, generation_id, effective_max_rows
+        USING index_name,
+              index_name::oid,
+              generation_id,
+              effective_max_rows,
+              native_maintenance_batch_state
     LOOP
         processed_rows := processed_rows + 1;
 
@@ -16095,6 +16122,9 @@ BEGIN
             native_debt_log_repair_sync,
         'native_semantic_debt_log_records_consumed',
             native_only_semantic_delta AND processed_rows > 0,
+        'native_semantic_debt_log_batch_state_consumed',
+            native_only_semantic_delta AND processed_rows > 0,
+        'native_maintenance_batch_state', native_maintenance_batch_state,
         'direct_empty_tail_apply_attempted',
             native_only_semantic_delta
             AND direct_empty_tail_plan <> '{}'::jsonb,
@@ -17158,7 +17188,7 @@ BEGIN
             'native_semantic_debt_fallback_source',
                 CASE
                     WHEN native_debt_fallback_candidate
-                    THEN 'native_semantic_debt_log_records'
+                    THEN 'native_semantic_debt_log_batch_state'
                     ELSE 'none'
                 END,
             'native_semantic_direct_apply_tail_present',
@@ -17285,7 +17315,7 @@ BEGIN
             'native_semantic_debt_fallback_source',
                 CASE
                     WHEN native_debt_fallback_candidate
-                    THEN 'native_semantic_debt_log_records'
+                    THEN 'native_semantic_debt_log_batch_state'
                     ELSE 'none'
                 END,
             'current_semantic_materialization_strategy',
