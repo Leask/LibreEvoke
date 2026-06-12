@@ -126,6 +126,30 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_generation_cache_state'
 LANGUAGE C STABLE PARALLEL SAFE;
 
+CREATE FUNCTION ii42_index_try_maintenance_lock(index_name regclass)
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'ii42_index_try_maintenance_lock'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION ii42_index_maintenance_unlock(index_name regclass)
+RETURNS void
+AS 'MODULE_PATHNAME', 'ii42_index_maintenance_unlock'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_index_try_maintenance_lock(regclass) IS
+$ii42_comment$
+Try to acquire the ii42 per-index maintenance lock used by C background
+workers. SQL maintenance wrappers use this to deduplicate manual or external
+scheduler calls with worker-driven native semantic apply/fold lifecycle work.
+$ii42_comment$;
+
+COMMENT ON FUNCTION ii42_index_maintenance_unlock(regclass) IS
+$ii42_comment$
+Release the ii42 per-index maintenance lock acquired by
+ii42_index_try_maintenance_lock. This is an internal lifecycle coordination
+helper for SQL maintenance wrappers.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_index_native_semantic_delta_status(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_delta_status'
@@ -16623,16 +16647,42 @@ SET search_path FROM CURRENT
 AS $$
 DECLARE
     options jsonb;
+    locked boolean := false;
+    result jsonb;
 BEGIN
     options := ii42_index_model_options(index_name);
 
-    RETURN ii42_model_semantic_debt_maintain_internal(
-        index_name,
-        max_rows,
-        COALESCE(
-            (options->>'native_semantic_delta_maintenance')::boolean,
-            false
-        )
+    locked := ii42_index_try_maintenance_lock(index_name);
+    IF locked IS DISTINCT FROM true THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_debt_maintain',
+            'index_name', index_name::text,
+            'maintained', false,
+            'reason', 'maintenance_lock_busy',
+            'maintenance_lock_acquired', false,
+            'worker_consumes_semantic_debt', true
+        );
+    END IF;
+
+    BEGIN
+        result := ii42_model_semantic_debt_maintain_internal(
+            index_name,
+            max_rows,
+            COALESCE(
+                (options->>'native_semantic_delta_maintenance')::boolean,
+                false
+            )
+        );
+    EXCEPTION WHEN others THEN
+        PERFORM ii42_index_maintenance_unlock(index_name);
+        RAISE;
+    END;
+
+    PERFORM ii42_index_maintenance_unlock(index_name);
+    RETURN result || jsonb_build_object(
+        'maintenance_lock_acquired', true,
+        'maintenance_lock_source', 'ii42_index_try_maintenance_lock'
     );
 END;
 $$;
@@ -16641,8 +16691,9 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_maintain(regclass, int4) IS
 $ii42_comment$
 Process pending A200c semantic debt for one model-backed ii42 index. This is the
 A200e worker-facing semantic maintenance step: it derives batch sizing from the
-configured semantic maintenance plan, locks pending rows with SKIP LOCKED,
-encodes text through the configured model runtime, and resolves debt without
+configured semantic maintenance plan, first takes the same per-index
+maintenance lock used by C workers, locks pending rows with SKIP LOCKED, encodes
+text through the configured model runtime, and resolves debt without
 introducing a separate SAE scheduler. It follows the index
 `native_semantic_delta_maintenance` reloption: the default route writes the
 generation-table bridge and native semantic page mirror, while native mode
@@ -16658,11 +16709,38 @@ RETURNS jsonb
 LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
+DECLARE
+    locked boolean := false;
+    result jsonb;
 BEGIN
-    RETURN ii42_model_semantic_debt_maintain_internal(
-        index_name,
-        max_rows,
-        true
+    locked := ii42_index_try_maintenance_lock(index_name);
+    IF locked IS DISTINCT FROM true THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_debt_maintain_native',
+            'index_name', index_name::text,
+            'maintained', false,
+            'reason', 'maintenance_lock_busy',
+            'maintenance_lock_acquired', false,
+            'worker_consumes_semantic_debt', true
+        );
+    END IF;
+
+    BEGIN
+        result := ii42_model_semantic_debt_maintain_internal(
+            index_name,
+            max_rows,
+            true
+        );
+    EXCEPTION WHEN others THEN
+        PERFORM ii42_index_maintenance_unlock(index_name);
+        RAISE;
+    END;
+
+    PERFORM ii42_index_maintenance_unlock(index_name);
+    RETURN result || jsonb_build_object(
+        'maintenance_lock_acquired', true,
+        'maintenance_lock_source', 'ii42_index_try_maintenance_lock'
     );
 END;
 $$;
@@ -16675,7 +16753,8 @@ $ii42_comment$
 Process pending semantic debt and materialize the resulting semantic delta only
 into native semantic pages. This is an explicit A210 bridge for testing and
 operators when native-only materialization must be forced independent of the
-index reloption.
+index reloption. It takes the same per-index maintenance lock as the default
+semantic maintenance wrapper and C worker path.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_maintenance_status(

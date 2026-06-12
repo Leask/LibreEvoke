@@ -1546,6 +1546,11 @@ The current shared delta implementation is intentionally narrow:
   path now tries safe
   empty-tail apply first and then tombstone-aware append/merge apply before
   falling back to the SQL overlay plus native-publish bridge.
+  The public semantic maintenance wrapper now takes the same per-index
+  maintenance lock as the C worker before it enters the SQL/native lifecycle.
+  Manual calls and external schedulers therefore deduplicate with background
+  workers instead of racing direct native apply, append/merge, or tail-fold
+  publication for the same index.
   `ii42_model_semantic_native_tail_fold_plan(...)` and
   `ii42_model_semantic_native_tail_fold(...)` add the matching heap-free fold
   step: they refuse pending/failed semantic debt, validate native payload and

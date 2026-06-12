@@ -974,6 +974,15 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         IF to_regprocedure(
+            'ii42_index_try_maintenance_lock(regclass)'
+        ) IS NULL
+            OR to_regprocedure(
+                'ii42_index_maintenance_unlock(regclass)'
+            ) IS NULL THEN
+            RAISE EXCEPTION 'ii42 maintenance lock helpers are missing';
+        END IF;
+
+        IF to_regprocedure(
             'ii42_model_semantic_debt_maintain_native(regclass,integer)'
         ) IS NULL THEN
             RAISE EXCEPTION
@@ -4453,6 +4462,11 @@ def a200d_semantic_debt_maintain_sql() -> str:
             OR maintain_status->>'semantic_debt_input_source'
                 <> 'sql_debt_ledger'
             OR (
+                maintain_status->>'maintenance_lock_acquired'
+            )::boolean IS DISTINCT FROM true
+            OR maintain_status->>'maintenance_lock_source'
+                <> 'ii42_index_try_maintenance_lock'
+            OR (
                 maintain_status->>'semantic_delta_native_publish_attempted'
             )::boolean IS DISTINCT FROM true
             OR (
@@ -4491,6 +4505,9 @@ def a200d_semantic_debt_maintain_sql() -> str:
         INTO maintain_status;
 
         IF (maintain_status->>'tombstone_rows')::int <> 1
+            OR (
+                maintain_status->>'maintenance_lock_acquired'
+            )::boolean IS DISTINCT FROM true
             OR (
                 maintain_status->>'semantic_delta_native_publish_attempted'
             )::boolean IS DISTINCT FROM true
@@ -4723,6 +4740,11 @@ def a200d_semantic_debt_maintain_sql() -> str:
         IF maintain_status->>'api_version' <> 'A200e'
             OR maintain_status->>'operation' <> 'semantic_debt_maintain'
             OR (
+                maintain_status->>'maintenance_lock_acquired'
+            )::boolean IS DISTINCT FROM true
+            OR maintain_status->>'maintenance_lock_source'
+                <> 'ii42_index_try_maintenance_lock'
+            OR (
                 maintain_status->>'native_only_semantic_delta'
             )::boolean IS DISTINCT FROM true
             OR maintain_status->>'semantic_debt_input_source'
@@ -4864,6 +4886,11 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 <> 'native_encode_merge_apply_converged'
             OR (maintain_status->>'maintained')::boolean
                 IS DISTINCT FROM true
+            OR (
+                maintain_status->>'maintenance_lock_acquired'
+            )::boolean IS DISTINCT FROM true
+            OR maintain_status->>'maintenance_lock_source'
+                <> 'ii42_index_try_maintenance_lock'
             OR (
                 maintain_status
                 ->>'native_semantic_debt_log_repaired_before_consume'
@@ -5213,6 +5240,11 @@ def a200d_semantic_debt_maintain_sql() -> str:
             OR maintain_status->>'reason'
                 <> 'native_semantic_debt_log_repaired'
             OR (
+                maintain_status->>'maintenance_lock_acquired'
+            )::boolean IS DISTINCT FROM true
+            OR maintain_status->>'maintenance_lock_source'
+                <> 'ii42_index_try_maintenance_lock'
+            OR (
                 maintain_status
                 ->>'native_semantic_debt_log_repaired_before_consume'
             )::boolean IS DISTINCT FROM true
@@ -5532,6 +5564,11 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 maintain_status->>'native_only_semantic_delta'
             )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'maintenance_lock_acquired'
+            )::boolean IS DISTINCT FROM true
+            OR maintain_status->>'maintenance_lock_source'
+                <> 'ii42_index_try_maintenance_lock'
             OR (
                 maintain_status->>'native_semantic_debt_log_records_consumed'
             )::boolean IS DISTINCT FROM true
@@ -7097,6 +7134,11 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 tail_fold_result->>'native_tail_fold_used'
             )::boolean IS DISTINCT FROM true
+            OR (
+                tail_fold_result->>'maintenance_lock_acquired'
+            )::boolean IS DISTINCT FROM true
+            OR tail_fold_result->>'maintenance_lock_source'
+                <> 'ii42_index_try_maintenance_lock'
             OR tail_fold_result->>'semantic_delta_materialization_source'
                 <> 'native_semantic_tail_fold'
             OR (

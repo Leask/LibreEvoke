@@ -821,6 +821,7 @@ static bool ii42_am_cache_entry_matches(
     Relation indexRelation,
     const ii42_am_meta_page *meta
 );
+static void ii42_init_reloptions(void);
 static void ii42_am_cache_build_sorted_vocab(
     ii42_am_cache_entry *entry
 );
@@ -908,6 +909,8 @@ static bytea *ii42_am_load_native_semantic_tombstone(
 );
 Datum ii42_generation_cache_clear(PG_FUNCTION_ARGS);
 Datum ii42_generation_cache_state(PG_FUNCTION_ARGS);
+Datum ii42_index_try_maintenance_lock(PG_FUNCTION_ARGS);
+Datum ii42_index_maintenance_unlock(PG_FUNCTION_ARGS);
 Datum ii42_index_shared_preload_resident(PG_FUNCTION_ARGS);
 Datum ii42_generation_cache_preload(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_status(PG_FUNCTION_ARGS);
@@ -2980,6 +2983,41 @@ ii42_am_maintenance_unlock(Oid index_oid)
         0
     );
     LockRelease(&tag, ExclusiveLock, false);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_try_maintenance_lock);
+Datum
+ii42_index_try_maintenance_lock(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    bool locked;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_owner(indexRelation);
+        locked = ii42_am_try_maintenance_lock(index_oid);
+    }
+    PG_FINALLY();
+    {
+        index_close(indexRelation, AccessShareLock);
+    }
+    PG_END_TRY();
+
+    PG_RETURN_BOOL(locked);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_maintenance_unlock);
+Datum
+ii42_index_maintenance_unlock(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+
+    ii42_am_maintenance_unlock(index_oid);
+    PG_RETURN_VOID();
 }
 
 static void
