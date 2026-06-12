@@ -443,6 +443,22 @@ def a160_builder_expr() -> str:
     '''
 
 
+def a160_compact_builder_expr() -> str:
+    return '''
+        ii42_evidence_atom_build_compact_generation(
+            3,
+            3,
+            3,
+            ARRAY[0, 2, 4, 6]::int4[],
+            ARRAY[0, 1, 0, 1, 0, 2]::int4[],
+            ARRAY[0.35, 1.00, 0.90, 0.20, 0.40, 0.95]::real[],
+            ARRAY[0, 3, 5, 6]::int4[],
+            ARRAY[1, 2, 0, 0, 1, 2]::int4[],
+            ARRAY[0.90, 0.40, 0.35, 1.00, 0.20, 0.95]::real[]
+        )
+    '''
+
+
 def write_a160_generation_file(root: Path) -> Path:
     payload_hex, query_atoms, query_weights, expected_doc_ords = (
         make_a160_evidence_payload()
@@ -633,6 +649,12 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'scoring_profile option not round-tripped: %', opts;
         END IF;
 
+        IF ii42_index_shared_preload_resident('docs_a150_idx'::regclass)
+            IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'non-shared A150 smoke index unexpectedly reports shared holder';
+        END IF;
+
         IF opts->>'semantic_overlay_table' <> 'a150.mutable_overlay' THEN
             RAISE EXCEPTION 'semantic overlay table not round-tripped: %',
                 opts;
@@ -646,6 +668,14 @@ def smoke_sql(model_path: Path) -> str:
             OR (opts->>'auto_rebuild_semantic_pending_docs')::int <> 2
             OR (opts->>'auto_rebuild_semantic_delta_bytes')::int <> 128 THEN
             RAISE EXCEPTION 'semantic maintenance options mismatch: %', opts;
+        END IF;
+
+        IF (
+            opts->>'native_semantic_delta_maintenance'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'native semantic maintenance default mismatch: %',
+                opts;
         END IF;
 
         IF (
@@ -700,28 +730,92 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         IF to_regprocedure(
+            'ii42_model_mutable_semantic_delta_generation_id(regclass)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_mutable_semantic_delta_generation_id is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_overlay_signature(regclass,regclass)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_mutable_overlay_signature is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_semantic_delta_publish(regclass,integer)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_mutable_semantic_delta_publish is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_semantic_delta_publish_native(regclass,integer)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_mutable_semantic_delta_publish_native is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_semantic_delta_status(regclass)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_mutable_semantic_delta_status is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_mutable_semantic_delta_publish_shared(regclass)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_mutable_semantic_delta_publish_shared is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_sae_generation_publish_shared(regclass,text,text)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_sae_generation_publish_shared is missing';
+        END IF;
+
+        IF to_regprocedure('ii42_sae_shared_resident_available()')
+            IS NULL THEN
+            RAISE EXCEPTION 'ii42_sae_shared_resident_available is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_sae_generation_shared_resident(regclass,text,text)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_sae_generation_shared_resident is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_index_shared_preload_resident(regclass)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_index_shared_preload_resident is missing';
+        END IF;
+
+        IF to_regprocedure(
             'ii42_model_mutable_query_atoms'
-            || '(regclass,regclass,integer[],real[],integer,tid[])'
+            || '(regclass,regclass,integer[],real[],integer,tid[],boolean)'
         ) IS NULL THEN
             RAISE EXCEPTION 'ii42_model_mutable_query_atoms is missing';
         END IF;
 
         IF to_regprocedure(
             'ii42_model_mutable_query_text'
-            || '(regclass,regclass,text,integer,tid[])'
+            || '(regclass,regclass,text,integer,tid[],boolean)'
         ) IS NULL THEN
             RAISE EXCEPTION 'ii42_model_mutable_query_text is missing';
         END IF;
 
         IF to_regprocedure(
             'ii42_model_mutable_query_atoms'
-            || '(regclass,integer[],real[],integer,tid[])'
+            || '(regclass,integer[],real[],integer,tid[],boolean)'
         ) IS NULL THEN
             RAISE EXCEPTION 'configured ii42_model_mutable_query_atoms is missing';
         END IF;
 
         IF to_regprocedure(
-            'ii42_model_mutable_query_text(regclass,text,integer,tid[])'
+            'ii42_model_mutable_query_text(regclass,text,integer,tid[],boolean)'
         ) IS NULL THEN
             RAISE EXCEPTION 'configured ii42_model_mutable_query_text is missing';
         END IF;
@@ -762,6 +856,17 @@ def smoke_sql(model_path: Path) -> str:
             'ii42_model_semantic_debt_maintain(regclass,integer)'
         ) IS NULL THEN
             RAISE EXCEPTION 'ii42_model_semantic_debt_maintain is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_model_semantic_debt_maintain_native(regclass,integer)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_semantic_debt_maintain_native is missing';
+        END IF;
+
+        IF to_regprocedure('ii42_index_touch_maintenance()') IS NULL THEN
+            RAISE EXCEPTION 'ii42_index_touch_maintenance is missing';
         END IF;
 
         IF to_regprocedure(
@@ -873,6 +978,23 @@ def smoke_sql(model_path: Path) -> str:
         ) IS NULL THEN
             RAISE EXCEPTION
                 'ii42_evidence_atom_build_generation_from_table is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_evidence_atom_build_compact_generation'
+            || '(integer,integer,integer,integer[],integer[],real[],'
+            || 'integer[],integer[],real[])'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_evidence_atom_build_compact_generation is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_evidence_atom_build_compact_generation_from_table'
+            || '(regclass,name,name,name,integer,name)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_evidence_atom_build_compact_generation_from_table is missing';
         END IF;
 
         IF to_regprocedure(
@@ -1073,6 +1195,36 @@ def smoke_sql(model_path: Path) -> str:
                 mutable_contract;
         END IF;
 
+        IF (
+            mutable_contract
+            #>>'{{hardening,base_generation_delete_clears_semantic_materialization}}'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
+                #>>'{{hardening,base_generation_upsert_invalidates_semantic_materialization}}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A200 generation lifecycle hardening flags are missing: %',
+                mutable_contract;
+        END IF;
+
+        IF (
+            mutable_contract
+            #>>'{{a200_scope,native_semantic_page_storage_role}}'
+        ) <> 'materialized_semantic_delta_mirror'
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,native_semantic_index_am_ingestion_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,native_semantic_debt_ingestion_attached}}'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A200 native semantic scope flags are inconsistent: %',
+                mutable_contract;
+        END IF;
+
         SELECT ii42_model_mutable_maintenance_status(
             'docs_a150_idx'::regclass
         )
@@ -1131,6 +1283,23 @@ def smoke_sql(model_path: Path) -> str:
             mutable_status#>>'{{segments,delta_segment,semantic_delta_overlay_api_available}}'
         )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'A200 overlay API should be available: %',
+                mutable_status;
+        END IF;
+
+        IF (
+            mutable_status
+            #>>'{{segments,delta_segment,native_semantic_page_storage_available}}'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_status
+                #>>'{{segments,delta_segment,native_semantic_index_am_ingestion_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_status
+                #>>'{{maintenance,native_semantic_debt_ingestion_attached}}'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A200 native semantic storage boundary mismatch: %',
                 mutable_status;
         END IF;
 
@@ -1690,6 +1859,7 @@ def a160_generation_sql() -> str:
         make_a160_evidence_payload()
     )
     builder_expr = a160_builder_expr()
+    compact_builder_expr = a160_compact_builder_expr()
     atom_sql = ','.join(str(atom) for atom in query_atoms)
     weight_sql = ','.join(f'{weight:.6f}' for weight in query_weights)
     expected_sql = ','.join(str(doc_ord) for doc_ord in expected_doc_ords)
@@ -1712,6 +1882,9 @@ def a160_generation_sql() -> str:
         runtime_status jsonb;
         deployment_status jsonb;
         built_hex text;
+        compact_actual int[];
+        compact_metadata_bytes bigint;
+        compact_serialized_bytes bigint;
     BEGIN
         SELECT encode({builder_expr}, 'hex')
         INTO built_hex;
@@ -1822,6 +1995,51 @@ def a160_generation_sql() -> str:
         END IF;
 
         SELECT array_agg(doc_ord ORDER BY rank)
+        INTO compact_actual
+        FROM ii42_evidence_atom_query(
+            {compact_builder_expr},
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3
+        );
+
+        IF compact_actual IS DISTINCT FROM expected THEN
+            RAISE EXCEPTION
+                'direct compact A160 query mismatch: expected % actual %',
+                expected, compact_actual;
+        END IF;
+
+        PERFORM ii42_sae_generation_cache_clear();
+        PERFORM ii42_sae_generation_upsert(
+            'a150.generations'::regclass,
+            'smoke_compact_generation',
+            {compact_builder_expr},
+            '{{"purpose": "a160-compact-smoke"}}'::jsonb
+        );
+        PERFORM count(*)
+        FROM ii42_evidence_atom_query_by_id(
+            'a150.generations'::regclass,
+            'smoke_compact_generation',
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3
+        );
+        SELECT metadata_bytes, serialized_bytes
+        INTO compact_metadata_bytes, compact_serialized_bytes
+        FROM ii42_sae_generation_cache_state()
+        WHERE generation_id = 'smoke_compact_generation'
+            AND payload_kind = 'evidence_atom';
+
+        IF compact_metadata_bytes IS DISTINCT FROM 0
+            OR compact_serialized_bytes >= length(decode('{payload_hex}', 'hex'))
+        THEN
+            RAISE EXCEPTION
+                'compact A160 cache sizing mismatch: metadata=% serialized=%',
+                compact_metadata_bytes,
+                compact_serialized_bytes;
+        END IF;
+
+        SELECT array_agg(doc_ord ORDER BY rank)
         INTO by_id_actual
         FROM ii42_evidence_atom_query_by_id(
             'a150.generations'::regclass,
@@ -1882,11 +2100,33 @@ def a200b_mutable_overlay_sql() -> str:
     DECLARE
         base_keys text[];
         overlay_keys text[];
+        shared_holder_base_only_keys text[];
         text_keys text[];
         source_delta text;
         source_replaced text;
         status jsonb;
         delta_status jsonb;
+        semantic_delta_status jsonb;
+        maintenance_status jsonb;
+        plan_status jsonb;
+        maintain_status jsonb;
+        publish_status jsonb;
+        native_only_publish_status jsonb;
+        preload_result text;
+        materialized_keys text[];
+        second_materialized_keys text[];
+        native_only_keys text[];
+        semantic_delta_rows int;
+        semantic_delta_generation_id text;
+        native_generation_rows int;
+        shared_resident_published boolean;
+        shared_holder_available boolean;
+        cache_rows int;
+        foreground_uses_native boolean;
+        native_delta_payload bytea;
+        native_bad_metadata jsonb;
+        native_bad_metadata_bytes bytea;
+        native_bad_bundle bytea;
     BEGIN
         SELECT array_agg(doc_key ORDER BY rank)
         INTO base_keys
@@ -1953,6 +2193,21 @@ def a200b_mutable_overlay_sql() -> str:
             RAISE EXCEPTION 'A200b overlay status mismatch: %', status;
         END IF;
 
+        IF (
+            status->>'native_semantic_page_storage_available'
+        )::boolean IS DISTINCT FROM true
+            OR status->>'native_semantic_page_storage_role'
+                <> 'materialized_semantic_delta_mirror'
+            OR (
+                status->>'native_semantic_index_am_ingestion_attached'
+            )::boolean IS DISTINCT FROM false
+            OR status->>'native_semantic_ingestion_source'
+                <> 'sql_overlay_to_generation_table_then_native_mirror' THEN
+            RAISE EXCEPTION
+                'A200b native semantic storage boundary mismatch: %',
+                status;
+        END IF;
+
         SELECT array_agg(doc_key ORDER BY rank)
         INTO overlay_keys
         FROM ii42_model_mutable_query_atoms(
@@ -2000,6 +2255,691 @@ def a200b_mutable_overlay_sql() -> str:
         IF source_replaced <> 'base_delta' THEN
             RAISE EXCEPTION 'A200b replacement source mismatch: %',
                 source_replaced;
+        END IF;
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+        SELECT ii42_sae_shared_resident_available()
+        INTO shared_holder_available;
+
+        IF (semantic_delta_status->>'needs_publish')::boolean
+                IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'materialized_generation_current'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 semantic delta pre-publish status mismatch: %',
+                semantic_delta_status;
+        END IF;
+        IF (
+            semantic_delta_status->>'shared_resident_available'
+        )::boolean IS DISTINCT FROM shared_holder_available
+            OR (
+                semantic_delta_status->>'shared_resident_holder_available'
+            )::boolean IS DISTINCT FROM shared_holder_available THEN
+            RAISE EXCEPTION
+                'A210 semantic delta holder availability mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        SELECT ii42_model_mutable_maintenance_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO status;
+
+        IF (
+            status#>>'{{shared_holder_readiness,semantic_delta_needs_publish}}'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                status#>>'{{shared_holder_readiness,semantic_delta_current}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                status
+                #>>'{{shared_holder_readiness,avoids_backend_local_semantic_delta_rebuild}}'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 shared holder pre-publish readiness mismatch: %',
+                status;
+        END IF;
+
+        PERFORM ii42_sae_generation_cache_clear();
+
+        SELECT array_agg(doc_key ORDER BY rank)
+        INTO shared_holder_base_only_keys
+        FROM ii42_model_mutable_query_atoms(
+            'docs_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3,
+            NULL::tid[],
+            false
+        );
+
+        IF shared_holder_base_only_keys IS DISTINCT FROM ARRAY[
+            'base_doc_ord:0',
+            'base_doc_ord:2'
+        ]::text[] THEN
+            RAISE EXCEPTION
+                'A210 fallback-off base-only keys mismatch: %',
+                shared_holder_base_only_keys;
+        END IF;
+
+        IF EXISTS (
+            SELECT 1
+            FROM ii42_sae_generation_cache_state()
+            WHERE relation_oid = 'a150.generations'::regclass::oid
+              AND generation_id =
+                ii42_model_mutable_semantic_delta_generation_id(
+                    'docs_a150_idx'::regclass
+                )
+              AND payload_kind = 'evidence_atom'
+        ) THEN
+            RAISE EXCEPTION
+                'A210 fallback-off query unexpectedly loaded semantic delta cache';
+        END IF;
+
+        SELECT ii42_model_semantic_maintenance_plan(
+            'docs_a150_idx'::regclass
+        )
+        INTO plan_status;
+
+        IF (plan_status->>'maintenance_due')::boolean
+                IS DISTINCT FROM true
+            OR plan_status->>'reason' NOT IN (
+                'semantic_delta_generation_publish_due',
+                'semantic_compaction_due'
+            ) THEN
+            RAISE EXCEPTION
+                'A210 semantic delta plan mismatch: %',
+                plan_status;
+        END IF;
+
+        SELECT ii42_generation_cache_preload('docs_a150_idx'::regclass)
+        INTO preload_result;
+
+        IF preload_result NOT LIKE '%semantic_delta_attempted=true%'
+            OR preload_result NOT LIKE '%semantic_delta_published=true%'
+            OR preload_result NOT LIKE '%semantic_delta_error=false%' THEN
+            RAISE EXCEPTION
+                'A210 preload semantic delta publish mismatch: %',
+                preload_result;
+        END IF;
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+
+        IF (
+            semantic_delta_status->>'materialized_generation_current'
+        )::boolean IS DISTINCT FROM true
+            OR (semantic_delta_status->>'needs_publish')::boolean
+                IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 semantic delta post-preload status mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        SELECT ii42_model_mutable_maintenance_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO status;
+
+        IF (
+            status#>>'{{shared_holder_readiness,semantic_delta_current}}'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                status
+                #>>'{{shared_holder_readiness,avoids_backend_local_semantic_delta_rebuild}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                status#>>'{{shared_holder_readiness,semantic_delta_needs_publish}}'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 shared holder post-preload readiness mismatch: %',
+                status;
+        END IF;
+
+        PERFORM ii42_sae_generation_delete(
+            'a150.generations'::regclass,
+            ii42_model_mutable_semantic_delta_generation_id(
+                'docs_a150_idx'::regclass
+            )
+        );
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+        IF (
+            semantic_delta_status->>'materialized_generation_current'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'generation_table_materialized_current'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'native_materialized_current'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'needs_publish'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 native-only semantic delta status mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        SELECT array_agg(doc_key ORDER BY rank)
+        INTO materialized_keys
+        FROM ii42_model_mutable_query_atoms(
+            'docs_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3,
+            NULL::tid[],
+            true
+        );
+
+        IF materialized_keys IS DISTINCT FROM overlay_keys THEN
+            RAISE EXCEPTION
+                'A210 native-only semantic delta query mismatch: expected % actual %',
+                overlay_keys,
+                materialized_keys;
+        END IF;
+
+        PERFORM ii42_model_mutable_semantic_delta_publish(
+            'docs_a150_idx'::regclass
+        );
+
+        SELECT count(*)::int
+        INTO semantic_delta_rows
+        FROM ii42_sae_generation_list('a150.generations'::regclass)
+        WHERE generation_id =
+            ii42_model_mutable_semantic_delta_generation_id(
+                'docs_a150_idx'::regclass
+            )
+          AND metadata->>'role' = 'semantic_delta'
+          AND metadata->'overlay_signature'
+                = ii42_model_mutable_overlay_signature(
+                    'a150.mutable_overlay'::regclass,
+                    'docs_a150_idx'::regclass
+                );
+
+        IF semantic_delta_rows <> 1 THEN
+            RAISE EXCEPTION
+                'A210 semantic delta generation was not published correctly';
+        END IF;
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+
+        IF (
+            semantic_delta_status->>'materialized_generation_current'
+        )::boolean IS DISTINCT FROM true
+            OR (semantic_delta_status->>'needs_publish')::boolean
+                IS DISTINCT FROM false
+            OR semantic_delta_status->>'payload_format' <> 'EATMH002'
+            OR (semantic_delta_status->>'compact_payload')::boolean
+                IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 semantic delta post-publish status mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        PERFORM ii42_index_native_semantic_delta_store(
+            'docs_a150_idx'::regclass,
+            convert_to('II42NSB1abcdefghijklmnopqrstuvwx', 'UTF8'),
+            1
+        );
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+        IF (
+            semantic_delta_status->>'materialized_generation_current'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'generation_table_materialized_current'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_semantic_page_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_semantic_bundle_valid'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'native_semantic_delta_valid'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'native_semantic_delta_repair_due'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'needs_publish'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 malformed native semantic bundle status mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        PERFORM ii42_model_mutable_semantic_delta_publish(
+            'docs_a150_idx'::regclass
+        );
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+        IF (
+            semantic_delta_status->>'native_semantic_delta_valid'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_semantic_bundle_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_semantic_delta_repair_due'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'needs_publish'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 native semantic bundle repair mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        PERFORM ii42_index_native_semantic_delta_store(
+            'docs_a150_idx'::regclass,
+            ii42_native_semantic_delta_bundle(
+                convert_to('not-an-eatmh-payload', 'UTF8'),
+                semantic_delta_status->'generation_metadata'
+            ),
+            1
+        );
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+        IF (
+            semantic_delta_status->>'materialized_generation_current'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'generation_table_materialized_current'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_semantic_page_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_semantic_bundle_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_semantic_payload_valid'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'native_semantic_delta_valid'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'native_semantic_delta_repair_due'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'needs_publish'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 invalid native semantic payload status mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        PERFORM ii42_model_mutable_semantic_delta_publish(
+            'docs_a150_idx'::regclass
+        );
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+        IF (
+            semantic_delta_status->>'native_semantic_delta_valid'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_semantic_payload_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status
+                ->>'native_semantic_payload_checksum_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_semantic_delta_repair_due'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'needs_publish'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 native semantic payload repair mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        native_delta_payload := ii42_native_semantic_delta_payload(
+            ii42_index_native_semantic_delta_load(
+                'docs_a150_idx'::regclass
+            )
+        );
+        native_bad_metadata :=
+            (semantic_delta_status->'generation_metadata')
+            || jsonb_build_object(
+                'native_payload_sha256',
+                    repeat('0', 64),
+                'native_payload_bytes',
+                    octet_length(native_delta_payload)
+            );
+        native_bad_metadata_bytes := convert_to(
+            native_bad_metadata::text,
+            'UTF8'
+        );
+        native_bad_bundle := convert_to(
+            'II42NSB1'
+            || lpad(octet_length(native_bad_metadata_bytes)::text, 12, '0')
+            || lpad(octet_length(native_delta_payload)::text, 12, '0'),
+            'UTF8'
+        ) || native_bad_metadata_bytes || native_delta_payload;
+
+        PERFORM ii42_index_native_semantic_delta_store(
+            'docs_a150_idx'::regclass,
+            native_bad_bundle,
+            1
+        );
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+        IF (
+            semantic_delta_status->>'materialized_generation_current'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'generation_table_materialized_current'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_semantic_page_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_semantic_bundle_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_semantic_payload_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status
+                ->>'native_semantic_payload_checksum_valid'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'native_semantic_delta_valid'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'native_semantic_delta_repair_due'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'needs_publish'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 native semantic checksum status mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        SELECT ii42_model_mutable_maintenance_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO maintenance_status;
+        IF (
+            maintenance_status
+            #>>'{{native_semantic_lifecycle,payload_checksum_valid}}'
+        )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_status
+                #>>'{{native_semantic_lifecycle,repair_due}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{{native_semantic_lifecycle,generation_table_current}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{{native_semantic_lifecycle,native_current}}'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 maintenance checksum lifecycle mismatch: %',
+                maintenance_status;
+        END IF;
+
+        PERFORM ii42_model_mutable_semantic_delta_publish(
+            'docs_a150_idx'::regclass
+        );
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+        IF (
+            semantic_delta_status->>'native_semantic_delta_valid'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status
+                ->>'native_semantic_payload_checksum_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_semantic_delta_repair_due'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'needs_publish'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 native semantic checksum repair mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        SELECT ii42_model_mutable_semantic_delta_generation_id(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_generation_id;
+
+        SELECT ii42_sae_generation_publish_shared(
+            'a150.generations'::regclass,
+            semantic_delta_generation_id,
+            'evidence_atom'
+        )
+        INTO shared_resident_published;
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+
+        IF (
+            semantic_delta_status->>'shared_resident_current'
+        )::boolean IS DISTINCT FROM shared_resident_published THEN
+            RAISE EXCEPTION
+                'A210 semantic delta shared-resident status mismatch: %',
+                semantic_delta_status;
+        END IF;
+        IF (
+            semantic_delta_status->>'shared_resident_available'
+        )::boolean IS DISTINCT FROM shared_holder_available
+            OR (
+                semantic_delta_status->>'shared_resident_publish_due'
+            )::boolean IS DISTINCT FROM (
+                shared_holder_available AND NOT shared_resident_published
+            ) THEN
+            RAISE EXCEPTION
+                'A210 semantic delta shared-resident due mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        PERFORM ii42_sae_generation_cache_clear();
+
+        SELECT array_agg(doc_key ORDER BY rank)
+        INTO materialized_keys
+        FROM ii42_model_mutable_query_atoms(
+            'docs_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3
+        );
+
+        IF materialized_keys IS DISTINCT FROM overlay_keys THEN
+            RAISE EXCEPTION
+                'A210 materialized semantic delta query mismatch: expected % actual %',
+                overlay_keys,
+                materialized_keys;
+        END IF;
+
+        SELECT count(*)
+        INTO cache_rows
+        FROM ii42_sae_generation_cache_state()
+        WHERE relation_oid = 'a150.generations'::regclass::oid
+          AND generation_id = semantic_delta_generation_id
+          AND payload_kind = 'evidence_atom';
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+        foreground_uses_native :=
+            (semantic_delta_status->>'foreground_uses_native_semantic_delta')
+                ::boolean
+            OR (
+                semantic_delta_status->>'foreground_semantic_delta_query_source'
+            ) = 'native_semantic_delta_pages';
+
+        IF shared_resident_published AND cache_rows IS DISTINCT FROM 0 THEN
+            RAISE EXCEPTION
+                'A210 materialized semantic delta rebuilt parsed cache rows=%',
+                cache_rows;
+        ELSIF NOT shared_resident_published
+            AND NOT foreground_uses_native
+            AND cache_rows < 1 THEN
+            RAISE EXCEPTION
+                'A210 semantic delta fallback did not build parsed cache';
+        END IF;
+
+        SELECT array_agg(doc_key ORDER BY rank)
+        INTO second_materialized_keys
+        FROM ii42_model_mutable_query_atoms(
+            'docs_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3
+        );
+
+        IF second_materialized_keys IS DISTINCT FROM overlay_keys THEN
+            RAISE EXCEPTION
+                'A210 second materialized semantic delta query mismatch: expected % actual %',
+                overlay_keys,
+                second_materialized_keys;
+        END IF;
+
+        SELECT count(*)
+        INTO cache_rows
+        FROM ii42_sae_generation_cache_state()
+        WHERE relation_oid = 'a150.generations'::regclass::oid
+          AND generation_id = semantic_delta_generation_id
+          AND payload_kind = 'evidence_atom';
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+        foreground_uses_native :=
+            (semantic_delta_status->>'foreground_uses_native_semantic_delta')
+                ::boolean
+            OR (
+                semantic_delta_status->>'foreground_semantic_delta_query_source'
+            ) = 'native_semantic_delta_pages';
+
+        IF shared_resident_published AND cache_rows IS DISTINCT FROM 0 THEN
+            RAISE EXCEPTION
+                'A210 second materialized semantic delta rebuilt parsed cache rows=%',
+                cache_rows;
+        ELSIF NOT shared_resident_published
+            AND NOT foreground_uses_native
+            AND cache_rows < 1 THEN
+            RAISE EXCEPTION
+                'A210 second semantic delta fallback lost parsed cache';
+        END IF;
+
+        SELECT ii42_model_mutable_semantic_delta_publish_native(
+            'docs_a150_idx'::regclass
+        )
+        INTO native_only_publish_status;
+
+        IF (
+            native_only_publish_status->>'published'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                native_only_publish_status->>'native_only_materialization'
+            )::boolean IS DISTINCT FROM true
+            OR native_only_publish_status->>'native_semantic_status'
+                NOT LIKE '%present=true%' THEN
+            RAISE EXCEPTION
+                'A210 native-only semantic publish mismatch: %',
+                native_only_publish_status;
+        END IF;
+
+        SELECT count(*)
+        INTO native_generation_rows
+        FROM a150.generations
+        WHERE generation_id = semantic_delta_generation_id;
+
+        IF native_generation_rows IS DISTINCT FROM 0 THEN
+            RAISE EXCEPTION
+                'A210 native-only publish left generation-table rows: %',
+                native_generation_rows;
+        END IF;
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+
+        IF (
+            semantic_delta_status->>'native_materialized_current'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'generation_table_materialized_current'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'materialized_generation_current'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'foreground_uses_native_semantic_delta'
+            )::boolean IS DISTINCT FROM true
+            OR semantic_delta_status->>'foreground_semantic_delta_query_source'
+                <> 'native_semantic_delta_pages' THEN
+            RAISE EXCEPTION
+                'A210 native-only semantic lifecycle mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        SELECT array_agg(doc_key ORDER BY rank)
+        INTO native_only_keys
+        FROM ii42_model_mutable_query_atoms(
+            'docs_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            3
+        );
+
+        IF native_only_keys IS DISTINCT FROM overlay_keys THEN
+            RAISE EXCEPTION
+                'A210 native-only semantic delta query mismatch: expected % actual %',
+                overlay_keys,
+                native_only_keys;
         END IF;
 
         SELECT array_agg(doc_key ORDER BY rank)
@@ -2057,6 +2997,21 @@ def a200c_semantic_debt_sql() -> str:
                 IS DISTINCT FROM true
             OR (debt_status->>'pending_total_tuples')::int <> 0 THEN
             RAISE EXCEPTION 'A200c initial debt status mismatch: %',
+                debt_status;
+        END IF;
+
+        IF (
+            debt_status->>'native_semantic_page_storage_available'
+        )::boolean IS DISTINCT FROM true
+            OR debt_status->>'native_semantic_page_storage_role'
+                <> 'materialized_semantic_delta_mirror'
+            OR (
+                debt_status->>'native_semantic_debt_ingestion_attached'
+            )::boolean IS DISTINCT FROM false
+            OR debt_status->>'semantic_debt_ingestion_source'
+                <> 'sql_debt_ledger_to_overlay_then_native_mirror' THEN
+            RAISE EXCEPTION
+                'A200c native semantic debt boundary mismatch: %',
                 debt_status;
         END IF;
 
@@ -2124,6 +3079,23 @@ def a200c_semantic_debt_sql() -> str:
                 maintenance_status;
         END IF;
 
+        IF (
+            maintenance_status
+            #>>'{semantic_debt,native_semantic_debt_ingestion_attached}'
+        )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_semantic_debt_ingestion_attached}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_semantic_page_storage_available}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A200c aggregate semantic ingestion boundary mismatch: %',
+                maintenance_status;
+        END IF;
+
         SELECT ii42_model_semantic_debt_resolve(
             'a150.semantic_debt'::regclass,
             'docs_a150_idx'::regclass,
@@ -2181,7 +3153,12 @@ def a200d_semantic_debt_maintain_sql() -> str:
         maintain_status jsonb;
         debt_status jsonb;
         overlay_status jsonb;
+        semantic_delta_status jsonb;
+        semantic_delta_generation_id text;
+        native_generation_rows int;
         due_result text;
+        opts jsonb;
+        plan_status jsonb;
     BEGIN
         PERFORM ii42_model_semantic_debt_record(
             'a150.semantic_debt'::regclass,
@@ -2205,7 +3182,13 @@ def a200d_semantic_debt_maintain_sql() -> str:
             OR (maintain_status->>'maintained')::boolean
                 IS DISTINCT FROM true
             OR (maintain_status->>'encoded_rows')::int <> 1
-            OR (maintain_status->>'failed_rows')::int <> 0 THEN
+            OR (maintain_status->>'failed_rows')::int <> 0
+            OR (
+                maintain_status->>'semantic_delta_native_publish_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'native_semantic_delta_present_after_publish'
+            )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'A200e direct maintain mismatch: %',
                 maintain_status;
         END IF;
@@ -2238,7 +3221,13 @@ def a200d_semantic_debt_maintain_sql() -> str:
         )
         INTO maintain_status;
 
-        IF (maintain_status->>'tombstone_rows')::int <> 1 THEN
+        IF (maintain_status->>'tombstone_rows')::int <> 1
+            OR (
+                maintain_status->>'semantic_delta_native_publish_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'native_semantic_delta_present_after_publish'
+            )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'A200e delete maintain mismatch: %',
                 maintain_status;
         END IF;
@@ -2275,8 +3264,10 @@ def a200d_semantic_debt_maintain_sql() -> str:
         LIMIT 1;
 
         IF due_result IS NULL
-            OR due_result NOT LIKE '%semantic_debt_maintain%'
-            OR due_result NOT LIKE '%"encoded_rows": 1%' THEN
+            OR (
+                due_result NOT LIKE '%semantic_debt_maintain%'
+                AND due_result NOT LIKE '%reason=semantic_delta%'
+            ) THEN
             RAISE EXCEPTION 'A200e due maintain mismatch: %', due_result;
         END IF;
 
@@ -2288,6 +3279,163 @@ def a200d_semantic_debt_maintain_sql() -> str:
 
         IF (debt_status->>'pending_total_tuples')::int <> 0 THEN
             RAISE EXCEPTION 'A200e due debt did not converge: %', debt_status;
+        END IF;
+
+        SELECT ii42_model_mutable_semantic_delta_generation_id(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_generation_id;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass,
+            'native-maintain-doc',
+            'encode',
+            NULL::tid,
+            'native semantic maintain pages only',
+            NULL,
+            '{"source": "a210-native-maintain"}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_debt_maintain_native(
+            'docs_a150_idx'::regclass,
+            10
+        )
+        INTO maintain_status;
+
+        IF maintain_status->>'api_version' <> 'A200e'
+            OR maintain_status->>'operation' <> 'semantic_debt_maintain'
+            OR (
+                maintain_status->>'native_only_semantic_delta'
+            )::boolean IS DISTINCT FROM true
+            OR (maintain_status->>'encoded_rows')::int <> 1
+            OR (
+                maintain_status
+                #>>'{semantic_delta_publish,operation}'
+            ) <> 'semantic_delta_publish_native'
+            OR (
+                maintain_status
+                #>>'{semantic_delta_publish,native_only_materialization}'
+            )::boolean IS DISTINCT FROM true
+            OR maintain_status->>'semantic_delta_materialization_source'
+                <> 'native_semantic_pages_only'
+            OR (
+                maintain_status->>'native_semantic_delta_present_after_publish'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A210 native semantic maintain mismatch: %',
+                maintain_status;
+        END IF;
+
+        SELECT count(*)
+        INTO native_generation_rows
+        FROM a150.generations
+        WHERE generation_id = semantic_delta_generation_id;
+
+        IF native_generation_rows IS DISTINCT FROM 0 THEN
+            RAISE EXCEPTION
+                'A210 native semantic maintain left generation rows: %',
+                native_generation_rows;
+        END IF;
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+
+        IF (
+            semantic_delta_status->>'native_materialized_current'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'generation_table_materialized_current'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'foreground_uses_native_semantic_delta'
+            )::boolean IS DISTINCT FROM true
+            OR semantic_delta_status->>'foreground_semantic_delta_query_source'
+                <> 'native_semantic_delta_pages' THEN
+            RAISE EXCEPTION
+                'A210 native semantic maintain lifecycle mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        ALTER INDEX docs_a150_idx SET (
+            native_semantic_delta_maintenance = true
+        );
+
+        SELECT ii42_index_model_options('docs_a150_idx'::regclass)
+        INTO opts;
+        SELECT ii42_model_semantic_maintenance_plan(
+            'docs_a150_idx'::regclass
+        )
+        INTO plan_status;
+
+        IF (
+            opts->>'native_semantic_delta_maintenance'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                plan_status
+                #>>'{maintenance_policy,native_only_semantic_delta_maintenance}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                plan_status
+                #>>'{maintenance_policy,default_worker_route}'
+            ) <> 'native_semantic_pages_only' THEN
+            RAISE EXCEPTION
+                'A210 native semantic maintenance policy mismatch: opts=% plan=%',
+                opts,
+                plan_status;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass,
+            'native-due-doc',
+            'encode',
+            NULL::tid,
+            'native semantic due helper pages only',
+            NULL,
+            '{"source": "a210-native-due"}'::jsonb
+        );
+
+        SELECT result
+        INTO due_result
+        FROM ii42_index_maintain_due(10)
+        WHERE index_oid = 'docs_a150_idx'::regclass
+        LIMIT 1;
+
+        IF due_result IS NULL
+            OR due_result NOT LIKE '%semantic_delta%' THEN
+            RAISE EXCEPTION
+                'A210 native semantic due helper did not maintain: %',
+                due_result;
+        END IF;
+
+        SELECT count(*)
+        INTO native_generation_rows
+        FROM a150.generations
+        WHERE generation_id = semantic_delta_generation_id;
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+
+        IF native_generation_rows IS DISTINCT FROM 0
+            OR (
+                semantic_delta_status->>'native_materialized_current'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status
+                ->>'generation_table_materialized_current'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status
+                ->>'foreground_uses_native_semantic_delta'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 native semantic due helper lifecycle mismatch: rows=% status=%',
+                native_generation_rows,
+                semantic_delta_status;
         END IF;
     END;
     $$;
@@ -2378,7 +3526,13 @@ def a200e_semantic_hardening_sql() -> str:
         IF maintain_status->>'api_version' <> 'A200e'
             OR (maintain_status->>'effective_max_rows')::int <> 2
             OR (maintain_status->>'encoded_rows')::int <> 2
-            OR (maintain_status->>'failed_rows')::int <> 0 THEN
+            OR (maintain_status->>'failed_rows')::int <> 0
+            OR (
+                maintain_status->>'semantic_delta_native_publish_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'native_semantic_delta_present_after_publish'
+            )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'A200e derived batch maintain mismatch: %',
                 maintain_status;
         END IF;
@@ -2397,7 +3551,13 @@ def a200e_semantic_hardening_sql() -> str:
         SELECT ii42_model_semantic_debt_maintain('docs_a150_idx'::regclass)
         INTO maintain_status;
 
-        IF (maintain_status->>'tombstone_rows')::int <> 1 THEN
+        IF (maintain_status->>'tombstone_rows')::int <> 1
+            OR (
+                maintain_status->>'semantic_delta_native_publish_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'native_semantic_delta_present_after_publish'
+            )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'A200e delete tombstone mismatch: %',
                 maintain_status;
         END IF;
@@ -2430,7 +3590,10 @@ def a200e_semantic_hardening_sql() -> str:
 
         IF (maintain_status->>'failed_rows')::int <> 1
             OR (maintain_status->>'encoded_rows')::int <> 0
-            OR maintain_status->>'reason' <> 'all_failed' THEN
+            OR maintain_status->>'reason' <> 'all_failed'
+            OR (
+                maintain_status->>'semantic_delta_native_publish_attempted'
+            )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION 'A200e failure-safe maintain mismatch: %',
                 maintain_status;
         END IF;
@@ -2508,6 +3671,8 @@ def a200f_mutable_compaction_sql() -> str:
         active_overlay_after int;
         retired_overlay_count int;
         retired_debt_count int;
+        native_status text;
+        semantic_delta_status jsonb;
     BEGIN
         SELECT ii42_model_mutable_overlay_status(
             'a150.mutable_overlay'::regclass,
@@ -2556,6 +3721,12 @@ def a200f_mutable_compaction_sql() -> str:
         IF plan_status->>'api_version' <> 'A200f'
             OR (
                 plan_status->>'configured_foreground_debt_bridge'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                plan_status->>'native_index_am_semantic_pages_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                plan_status->>'finalize_clears_orphan_native_semantic_tail'
             )::boolean IS DISTINCT FROM true
             OR (
                 plan_status->>'retired_generation_finalizer_available'
@@ -2636,18 +3807,141 @@ def a200f_mutable_compaction_sql() -> str:
             RAISE EXCEPTION 'A200f finalizer removed active overlay rows: %',
                 plan_status;
         END IF;
+
+        PERFORM ii42_model_mutable_semantic_delta_publish(
+            'docs_a150_idx'::regclass
+        );
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO native_status;
+        IF native_status NOT LIKE '%present=true%' THEN
+            RAISE EXCEPTION
+                'A200g native semantic tail was not present before finalize: %',
+                native_status;
+        END IF;
+
+        ALTER INDEX docs_a150_idx SET (
+            generation_id = 'a200f_empty_active_generation'
+        );
+
+        SELECT ii42_model_mutable_compaction_finalize(
+            'docs_a150_idx'::regclass,
+            'a200f_retired_generation',
+            '{"source": "a200g-native-finalize-smoke"}'::jsonb
+        )
+        INTO finalize_status;
+
+        IF (
+            finalize_status->>'native_semantic_tail_cleared'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                COALESCE(
+                    finalize_status
+                    #>>'{semantic_delta_finalize,native_semantic_status}',
+                    ''
+                )
+            ) NOT LIKE '%present=false%' THEN
+            RAISE EXCEPTION
+                'A200g finalizer did not clear orphan native semantic tail: %',
+                finalize_status;
+        END IF;
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+        IF (
+            semantic_delta_status->>'native_semantic_delta_present'
+        )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'native_semantic_delta_clear_due'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A200g native semantic tail remained after finalize: %',
+                semantic_delta_status;
+        END IF;
+
+        ALTER INDEX docs_a150_idx SET (generation_id = 'smoke_generation');
+        PERFORM ii42_model_mutable_semantic_delta_publish(
+            'docs_a150_idx'::regclass
+        );
     END;
     $$;
     '''
 
 
 def a160_generation_delete_sql() -> str:
-    return '''
+    builder_expr = a160_builder_expr()
+    return f'''
     DO $$
     DECLARE
         deleted boolean;
         status jsonb;
+        semantic_delta_generation_id text;
+        semantic_delta_rows int;
+        native_status text;
     BEGIN
+        semantic_delta_generation_id :=
+            ii42_model_mutable_semantic_delta_generation_id(
+                'docs_a150_idx'::regclass
+            );
+        PERFORM ii42_model_mutable_semantic_delta_publish(
+            'docs_a150_idx'::regclass
+        );
+        SELECT count(*)::int
+        INTO semantic_delta_rows
+        FROM ii42_sae_generation_list('a150.generations'::regclass)
+        WHERE generation_id = semantic_delta_generation_id
+          AND metadata->>'role' = 'semantic_delta';
+
+        IF semantic_delta_rows <> 1 THEN
+            RAISE EXCEPTION
+                'expected semantic delta generation before delete: rows=%',
+                semantic_delta_rows;
+        END IF;
+
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO native_status;
+        IF native_status NOT LIKE '%present=true%' THEN
+            RAISE EXCEPTION
+                'expected native semantic tail before delete: %',
+                native_status;
+        END IF;
+
+        PERFORM ii42_model_generation_upsert(
+            'docs_a150_idx'::regclass,
+            {builder_expr},
+            '{{"purpose": "a160-upsert-invalidates-semantic-delta"}}'::jsonb
+        );
+
+        SELECT count(*)::int
+        INTO semantic_delta_rows
+        FROM ii42_sae_generation_list('a150.generations'::regclass)
+        WHERE generation_id = semantic_delta_generation_id;
+
+        IF semantic_delta_rows <> 0 THEN
+            RAISE EXCEPTION
+                'base upsert should invalidate semantic delta generation: rows=%',
+                semantic_delta_rows;
+        END IF;
+
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO native_status;
+        IF native_status NOT LIKE '%present=false%' THEN
+            RAISE EXCEPTION
+                'base upsert should clear native semantic tail: %',
+                native_status;
+        END IF;
+
+        PERFORM ii42_model_mutable_semantic_delta_publish(
+            'docs_a150_idx'::regclass
+        );
+
         SELECT ii42_model_generation_delete('docs_a150_idx'::regclass)
         INTO deleted;
 
@@ -2665,6 +3959,27 @@ def a160_generation_delete_sql() -> str:
         IF (status->>'is_compatible')::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION 'deleted generation should be incompatible: %',
                 status;
+        END IF;
+
+        SELECT count(*)::int
+        INTO semantic_delta_rows
+        FROM ii42_sae_generation_list('a150.generations'::regclass)
+        WHERE generation_id = semantic_delta_generation_id;
+
+        IF semantic_delta_rows <> 0 THEN
+            RAISE EXCEPTION
+                'semantic delta generation should be deleted: rows=%',
+                semantic_delta_rows;
+        END IF;
+
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO native_status;
+        IF native_status NOT LIKE '%present=false%' THEN
+            RAISE EXCEPTION
+                'native semantic tail should be cleared after delete: %',
+                native_status;
         END IF;
     END;
     $$;

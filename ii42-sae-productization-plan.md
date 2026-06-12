@@ -148,10 +148,15 @@ Not implemented yet:
   for large corpora;
 - promoted-model tokenizer/output decoding beyond the current tiny fixture and
   deterministic mock contracts;
-- native physical mutable model-backed maintenance implementation beyond the
-  A200f/A210 SQL overlay, semantic-debt, generation-table bridge, and shared
-  holder convergence. Native semantic pages inside the index relation and
-  lightweight multi-delta fold without full base rebuild still remain open;
+- native mutable query/fold integration beyond the A200f/A210 SQL overlay,
+  semantic-debt, generation-table bridge, shared holder convergence, and A200g
+  native semantic payload page primitive. Mutable semantic queries can read the
+  native payload in fallback/non-hot paths, while the hot shared-preload default
+  still prefers the shared-holder bridge. Maintenance status now separates
+  lightweight multi-delta fold pressure from execution readiness, and the first
+  payload-complete lexical/tombstone fold path executes without a heap scan.
+  Counter-only, stale, corrupt, or incomplete delta states still fall back to the
+  heap-backed online rebuild path, with a machine-readable blocker reason;
 - public string-first query API freeze beyond the current
   `ii42_model_search(...)` wrapper;
 - official model promotion and product benchmark gate.
@@ -222,7 +227,7 @@ The exact names can still change. The important shape is:
 | Read-only generation storage | Usable | Product helpers publish/delete model-backed generations from `bytea`, server-local files, and precomputed atom tables |
 | Main index integration | Open | Wire model-backed generations into `CREATE INDEX USING ii42` instead of sidecar-only calls |
 | Cache and preload | Partial | Extend shared generation cache/preload policy to model and SAE generation payloads |
-| Maintenance model | A200f bridge implemented; A210 lexical/tombstone shared delta, semantic delta generation bridge, and full rebuild fold verified | Follow `ii42-mutable-hybrid-index-plan.md`: contract/status plus base+delta+tombstone SQL overlay query, configured overlay/debt/threshold reloptions, SQL semantic debt ledger, semantic maintenance plan, direct debt maintain, due-helper integration, C worker semantic-only fallback, configured foreground debt bridge, shared-preload text-delta worker wakeup/offload counters, append-only shared text-delta mini-index publication/attach, shared tombstone negative generation attach, reusable semantic delta generation publish/query bridge, manual preload and auto-preload lexical/tombstone/semantic delta publication for resident hot bases, full rebuild fold/retire smoke, and retired-generation finalizer exist; next step is native shared-memory semantic delta storage and lightweight multi-delta fold for full BM25+SAE issue #18 closure |
+| Maintenance model | A200f/A210 bridge implemented; A200g native semantic payload page primitive and fallback query source added; payload-complete lightweight fold execution added | Follow `ii42-mutable-hybrid-index-plan.md`: contract/status plus base+delta+tombstone SQL overlay query, configured overlay/debt/threshold reloptions, SQL semantic debt ledger, semantic maintenance plan, direct debt maintain, due-helper integration, C worker semantic-only fallback, configured foreground debt bridge, shared-preload text-delta worker wakeup/offload counters, append-only shared text-delta mini-index publication/attach, shared tombstone negative generation attach, reusable semantic delta generation publish/query bridge, native-only semantic delta page publication, manual preload and auto-preload lexical/tombstone/semantic delta publication for resident hot bases, full rebuild fold/retire smoke, retired-generation finalizer, native semantic payload page store/load/status/clear, semantic-publish mirroring into native pages, native tail reuse/truncation after shrink/clear, finalize-time orphan native tail cleanup, fallback native semantic query, semantic query-source diagnostics, explicit SQL-ledger vs native-mirror vs native-ingestion status fields, lightweight fold execution-ready/blocker diagnostics, and payload-complete lightweight fold execution exist; next step is extending native pages from materialized mirrors into semantic debt ingestion and extending lightweight fold to counter-only/native semantic tail cases for full BM25+SAE issue #18 closure |
 | Regression tests | Usable | A150/A160 smoke and parity suite cover registry, manifest failures, metadata round-trip, table status, publish helpers, direct/resident/product/text parity, and installcheck |
 | Benchmark gate | Partial | Product-path synthetic/JSONL harness exists for BM25/field-aware BM25/SAE fixture latency, generation timing, queue behavior, sizes, and EXPLAIN; official full-corpus quality/cost gate remains open |
 | Packaging | Open | Bundle model runtime dependencies and document server-local model installation |
@@ -1143,6 +1148,126 @@ Current completed slice:
    all maintenance entrypoints as `reason=recovery`. This verifies that standby
    readers can benefit from shared base+delta residency without running
    primary-side rebuild work.
+60. A200g introduces native semantic delta page storage inside the ii42 index
+   relation. The first slice adds metapage semantic segment fields, a dedicated
+   `II42_AM_PAGE_SEMANTIC_DELTA` page kind, SQL-visible
+   `ii42_index_native_semantic_delta_status/store/load/clear(...)`, restart
+   persistence, immediate-stop store/shrink/clear crash recovery smoke coverage,
+   `VACUUM (INDEX_CLEANUP ON)` preservation coverage, full-refresh and
+   `REINDEX INDEX` clearing, and `ii42_generation_cache_state(...)` native
+   semantic counters.
+   A210 semantic delta publish now mirrors compact EATMH002 delta bytes into
+   those native pages as a self-describing native bundle with payload bytes plus
+   base generation / overlay-signature metadata,
+   and delete/no-delta maintenance clears the native pointer. The native page
+   writer also reuses the previous semantic segment when a non-blocking fence
+   proves it is safe, and truncates the unused tail after shrink or clear.
+   Mutable semantic queries can read the native payload when local fallback is
+   allowed, when the shared resident path is not active, or when a hot
+   shared-preload index explicitly sets
+   `allow_native_semantic_hot_fallback = true`. The hot shared-preload default
+   still avoids backend-local semantic parses and prefers base eventual reads
+   plus worker wakeup until shared resident semantic delta is available, except
+   when the generation-table materialization is no longer current and the
+   native bundle can prove currentness by itself. Generation-table currentness
+   now requires the compact semantic payload bytea to pass the same
+   `ii42_evidence_atom_validate(...)` parser check used for native payloads, so
+   a metadata-current but corrupt generation-table row no longer blocks a valid
+   native mirror from serving the foreground semantic delta. In that native-only
+   current case, native pages become the default semantic source because they
+   are the only durable current materialization, and maintenance no longer
+   reports shared-resident publish due because there is no current
+   generation-table row to publish.
+   `ii42_index_native_semantic_delta_validate(...)` checks the native metapage
+   and payload-page headers; status/query fallback requires that validation to
+   pass before treating native pages as query-eligible. Native bundle metadata is
+   also decoded defensively and checked against the live overlay signature, so
+   native pages can prove currentness even if the generation-table semantic
+   delta row is missing. The native bundle now records a SHA-256 digest of the
+   embedded payload, and the embedded EATMH payload is parser-validated before
+   native pages become query-eligible. A malformed native bundle, checksum
+   mismatch, or invalid embedded payload is no longer allowed to break
+   status/query inspection; it is surfaced as invalid native mirror debt with
+   `native_semantic_bundle_valid = false`,
+   `native_semantic_payload_checksum_valid = false`, or
+   `native_semantic_payload_valid = false`, then repaired by the same semantic
+   publish path when the generation-table materialization is current.
+   `ii42_model_mutable_maintenance_status(...)` now exposes the same native
+   mirror health as `native_semantic_lifecycle`, so workers and operators can
+   see page, bundle, checksum, payload, query-eligibility, and repair/clear
+   state without parsing the raw semantic-delta status object.
+   `ii42_generation_cache_state(...)` and
+   `ii42_generation_cache_state_json(...)` now expose native semantic
+   present/valid/reason/page-count diagnostics, so operators and the maintenance
+   scheduler can distinguish a missing native mirror from invalid native page
+   storage. Semantic maintenance now also repairs current materialized
+   generations whose native page mirror is missing/invalid, and clears native
+   orphan pages after the overlay/generation is retired. Native mirror
+   repair/clear is now an explicit maintenance priority in both the SQL due
+   helper and C worker comparator, immediately after semantic shared-resident
+   repair and before ordinary lexical/tombstone fold or rebuild work. The
+   shared-preload lifecycle smoke covers missing native pages, malformed native
+   bundles, and orphan native pages so all three native mirror maintenance modes
+   are regression-checked. The aggregate mutable maintenance status now also
+   mirrors native semantic query policy fields, including query source,
+   native-query use, shared-resident publish due, foreground offload, and
+   generation-table/native currentness, so operators can diagnose why a
+   model-backed index is using native pages or waiting for shared-resident repair.
+   `ii42_model_mutable_compaction_plan(...)` now marks native index-AM semantic
+   pages as attached and reports finalize-time orphan-tail cleanup support.
+   `ii42_model_mutable_compaction_finalize(...)` uses the same semantic-delta
+   publish/delete path to clear native semantic pages when retired generation
+   cleanup leaves the active generation with no semantic overlay, so compaction
+   handoff no longer leaves a stale native tail for a later maintenance cycle.
+   `ii42_model_generation_delete(...)` now applies the same lifecycle rule for
+   direct/operator cleanup: deleting the base generation also deletes the
+   deterministic semantic-delta generation and clears native semantic tail pages.
+   `ii42_model_generation_upsert(...)` invalidates the same semantic
+   materialization after publishing a replacement base generation, so file,
+   table, and job-based generation builders cannot leave a stale semantic delta
+   attached to the new base payload.
+   Semantic debt maintenance now also exposes native mirror convergence as
+   top-level result fields: publish attempted, native tail present/cleared after
+   publish, native status text, and the chosen materialization source.
+   `ii42_model_mutable_semantic_delta_publish_native(...)` now provides a
+   native-first materialization path: it builds the same compact EATMH002 delta,
+   stores it in native semantic pages, deletes the reusable generation-table
+   semantic delta row, and verifies that foreground mutable queries can use the
+   native pages as the current semantic source. The explicit
+   `ii42_model_semantic_debt_maintain_native(...)` wrapper now drives the same
+   native-only materialization from pending semantic debt, proving the
+   maintenance lifecycle. The `native_semantic_delta_maintenance` reloption now
+   lets the normal C worker/due-helper entrypoint opt in to the same native-only
+   materialization route while keeping the default hot shared-resident bridge
+   unchanged. This is still fed by the SQL overlay/debt bridge, so direct native
+   semantic debt ingestion remains the next storage step. Native mutable query
+   execution now consumes the already validated native payload captured during
+   query planning, rather than reloading/extracting native bytes inside the
+   dynamic SQL call. That closes the lifecycle gap between status validation and
+   native-only foreground semantic scoring. Manual
+   `ii42_generation_cache_preload(...)` and auto-preload now also prewarm valid
+   native semantic page segments, and the manual preload result reports
+   `native_semantic_prewarmed_pages`. Lightweight lexical/tombstone folds now
+   run that same native semantic validation/prewarm step after publishing the
+   clean folded base, and the fold maintenance result reports the warmed native
+   semantic page count.
+61. A210 now executes the first lightweight multi-delta fold slice.
+   `ii42_model_mutable_maintenance_status(...)` reports
+   `current_fold_strategy = lightweight_multi_delta_fold`,
+   `target_fold_strategy = lightweight_multi_delta_fold`, and
+   `lightweight_multi_delta_fold_execution_ready = true` when shared
+   lexical/tombstone deltas are query-covered, threshold policy says they should
+   fold, and every pending counter has a durable delta record. The C worker and
+   SQL due helper now try that fold before the heap-backed online rebuild.
+   Counter-only, corrupt/stale, or incomplete delta states remain explicit
+   `full_rebuild_fallback` cases, with
+   `lightweight_multi_delta_fold_blocker` showing whether the blocker is
+   counter-only/unrecorded payload, incomplete delta payload, rebuild-required
+   state, or simply not fold-due. Native semantic payload pages now have an
+   explicit lifecycle regression across this path: a lexical/tombstone
+   lightweight fold publishes a clean base generation without clearing,
+   truncating, or invalidating the existing native semantic segment, then
+   validates/prewarms that segment as part of the fold result.
 
 Next engineering work:
 
@@ -1170,11 +1295,20 @@ Next engineering work:
    - publish transaction with previous generation preserved on failure;
    - retention policy for staging atom tables and build artifacts after
      large-corpus operational testing.
-6. Implement native semantic page storage after A200f:
-   - move configured foreground semantic debt from SQL bridge into index-AM pages;
+6. Complete native semantic page storage after A200g:
+   - keep the A200/A210 status contract explicit: SQL overlay/debt ledgers are
+     attached, native pages are the materialized semantic-delta mirror, and
+     direct native index-AM semantic ingestion/counters remain disabled until the
+     next storage slice;
+   - promote or replace the explicit native-only semantic debt maintenance
+     wrapper once the C worker policy is ready for native page materialization
+     by default;
+   - replace configured foreground semantic debt SQL bridge rows with native
+     index-AM semantic debt records;
    - compact SQL overlay/debt into native index-AM storage after rebuild/publish
      finalization is proven;
-   - add crash, WAL, VACUUM, and large-corpus latency tests.
+   - extend the immediate-recovery and VACUUM smoke coverage into a broader
+     crash/WAL matrix and large-corpus latency tests.
 7. Finalize promoted scoring artifact constants once the model line nominates a
    checkpoint:
    - learned BM25/SAE normalization constants;
@@ -1199,8 +1333,8 @@ Near-term recommended order:
    contract.
 2. Add a native batch runtime ABI or external-scale controlled scheduler on top
    of the A190d job lock/batch-control path.
-3. Replace the A200f SQL bridge/finalizer with native semantic page storage once
-   the index-AM layout is frozen.
+3. Replace the A200f SQL bridge/finalizer with the A200g native semantic page
+   primitive once query/fold integration is complete.
 4. Fill A180b scoring artifact constants from the promoted model and verify
    benchmark-scorer parity.
 

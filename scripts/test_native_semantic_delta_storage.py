@@ -1,0 +1,1088 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Verify native ii42 semantic delta page storage.'
+    )
+    parser.add_argument(
+        '--bindir',
+        default='/opt/homebrew/opt/postgresql@18/bin',
+        help='PostgreSQL bin directory containing initdb, pg_ctl, and psql.',
+    )
+    parser.add_argument('--keep', action='store_true')
+    return parser.parse_args()
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(('127.0.0.1', 0))
+        return int(sock.getsockname()[1])
+
+
+def run(
+    cmd: list[str],
+    *,
+    input_sql: str | None = None,
+    check: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    result = subprocess.run(
+        cmd,
+        input=input_sql,
+        text=True,
+        cwd=REPO_ROOT,
+        check=False,
+        capture_output=True,
+    )
+    if check and result.returncode != 0:
+        if result.stdout:
+            print(result.stdout, file=sys.stderr)
+        if result.stderr:
+            print(result.stderr, file=sys.stderr)
+        result.check_returncode()
+    return result
+
+
+def psql_cmd(args: argparse.Namespace, pgdata: Path, port: int) -> list[str]:
+    return [
+        str(Path(args.bindir) / 'psql'),
+        '-X',
+        '-Atq',
+        '-h',
+        str(pgdata),
+        '-p',
+        str(port),
+        '-d',
+        'postgres',
+        '-v',
+        'ON_ERROR_STOP=1',
+    ]
+
+
+def psql(args: argparse.Namespace, pgdata: Path, port: int, sql: str) -> str:
+    result = run(psql_cmd(args, pgdata, port), input_sql=sql)
+    return result.stdout.strip()
+
+
+def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
+    bindir = Path(args.bindir)
+
+    run([
+        str(bindir / 'initdb'),
+        '-D',
+        str(pgdata),
+        '-A',
+        'trust',
+        '-U',
+        os.environ.get('USER', 'postgres'),
+    ])
+    with (pgdata / 'postgresql.conf').open('a', encoding='utf-8') as conf:
+        conf.write("\nlisten_addresses = ''\n")
+        conf.write(f"unix_socket_directories = '{pgdata}'\n")
+        conf.write(f'port = {port}\n')
+        conf.write("shared_preload_libraries = 'ii42'\n")
+        conf.write("ii42.shared_generation_cache_size = '64MB'\n")
+
+    run([
+        str(bindir / 'pg_ctl'),
+        '-D',
+        str(pgdata),
+        '-l',
+        str(pgdata / 'postgres.log'),
+        '-w',
+        'start',
+    ])
+
+
+def stop_cluster(
+    args: argparse.Namespace,
+    pgdata: Path,
+    *,
+    mode: str = 'fast',
+) -> None:
+    subprocess.run(
+        [
+            str(Path(args.bindir) / 'pg_ctl'),
+            '-D',
+            str(pgdata),
+            '-m',
+            mode,
+            '-w',
+            'stop',
+        ],
+        text=True,
+        cwd=REPO_ROOT,
+        check=False,
+        capture_output=True,
+    )
+
+
+def start_cluster(args: argparse.Namespace, pgdata: Path) -> None:
+    run([
+        str(Path(args.bindir) / 'pg_ctl'),
+        '-D',
+        str(pgdata),
+        '-l',
+        str(pgdata / 'postgres.log'),
+        '-w',
+        'start',
+    ])
+
+
+def crash_restart_cluster(args: argparse.Namespace, pgdata: Path) -> None:
+    stop_cluster(args, pgdata, mode='immediate')
+    start_cluster(args, pgdata)
+
+
+def setup_index(args: argparse.Namespace, pgdata: Path, port: int) -> None:
+    psql(
+        args,
+        pgdata,
+        port,
+        '''
+        CREATE EXTENSION ii42;
+        CREATE TABLE docs (
+            id int primary key,
+            tokens text[] not null
+        );
+        INSERT INTO docs
+        SELECT gs, ARRAY['native', 'semantic', gs::text]
+        FROM generate_series(1, 128) gs;
+        CREATE INDEX docs_ii42_idx
+            ON docs USING ii42 (tokens)
+            WITH (consistency = 'eventual');
+        ''',
+    )
+
+
+def verify_crash_recovery(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        DO $$
+        DECLARE
+            status text;
+            cache_state jsonb;
+            payload_hex text := repeat('ab', 9000);
+        BEGIN
+            IF encode(
+                ii42_index_native_semantic_delta_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> payload_hex THEN
+                RAISE EXCEPTION
+                    'semantic payload did not survive crash recovery';
+            END IF;
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%bytes=9000%'
+                OR status NOT LIKE '%checked_pages=2%' THEN
+                RAISE EXCEPTION
+                    'semantic validation did not survive crash recovery: %',
+                    status;
+            END IF;
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF cache_state #>> '{native_semantic_delta,present}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,validation_reason}'
+                    <> 'ok'
+                OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 9000 THEN
+                RAISE EXCEPTION
+                    'semantic cache state did not survive crash recovery: %',
+                    cache_state;
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+
+def verify_vacuum_preserves_native_payload(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        INSERT INTO docs
+        VALUES (90001, ARRAY['native', 'vacuum', 'gone']);
+        DELETE FROM docs
+        WHERE id = 90001;
+        VACUUM (INDEX_CLEANUP ON) docs;
+
+        DO $$
+        DECLARE
+            status text;
+            cache_state jsonb;
+            payload_hex text := repeat('ab', 9000);
+        BEGIN
+            IF encode(
+                ii42_index_native_semantic_delta_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> payload_hex THEN
+                RAISE EXCEPTION
+                    'semantic payload changed after vacuum';
+            END IF;
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%bytes=9000%'
+                OR status NOT LIKE '%checked_pages=2%' THEN
+                RAISE EXCEPTION
+                    'semantic validation failed after vacuum: %',
+                    status;
+            END IF;
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF cache_state #>> '{native_semantic_delta,present}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,validation_reason}'
+                    <> 'ok'
+                OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 9000 THEN
+                RAISE EXCEPTION
+                    'semantic cache state changed after vacuum: %',
+                    cache_state;
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+
+def verify_preload_warms_native_payload(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        DO $$
+        DECLARE
+            preload_result text;
+            payload_hex text := repeat('ab', 9000);
+        BEGIN
+            SELECT ii42_generation_cache_preload('docs_ii42_idx'::regclass)
+            INTO preload_result;
+            IF preload_result NOT LIKE '%native_semantic_prewarmed_pages=2%' THEN
+                RAISE EXCEPTION
+                    'preload did not warm native semantic pages: %',
+                    preload_result;
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_delta_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> payload_hex THEN
+                RAISE EXCEPTION
+                    'semantic payload changed after preload';
+            END IF;
+        END;
+        $$;
+        SELECT ii42_generation_cache_preload('docs_ii42_idx'::regclass);
+        ''',
+    )
+
+
+def verify_clear_crash_recovery(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    cleared_status = psql(
+        args,
+        pgdata,
+        port,
+        '''
+        DO $$
+        DECLARE
+            status text;
+            cache_state jsonb;
+        BEGIN
+            PERFORM ii42_index_native_semantic_delta_clear(
+                'docs_ii42_idx'::regclass
+            );
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=false%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%reason=not_present%' THEN
+                RAISE EXCEPTION
+                    'native semantic clear validation failed: %',
+                    status;
+            END IF;
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF cache_state #>> '{native_semantic_delta,present}' <> 'false'
+                OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 0 THEN
+                RAISE EXCEPTION
+                    'native semantic clear cache state mismatch: %',
+                    cache_state;
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+    crash_restart_cluster(args, pgdata)
+    psql(
+        args,
+        pgdata,
+        port,
+        '''
+        DO $$
+        DECLARE
+            status text;
+            cache_state jsonb;
+        BEGIN
+            IF length(ii42_index_native_semantic_delta_load(
+                'docs_ii42_idx'::regclass
+            )) <> 0 THEN
+                RAISE EXCEPTION
+                    'native semantic payload survived clear crash recovery';
+            END IF;
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=false%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%reason=not_present%' THEN
+                RAISE EXCEPTION
+                    'native semantic clear did not survive crash recovery: %',
+                    status;
+            END IF;
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF cache_state #>> '{native_semantic_delta,present}' <> 'false'
+                OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 0 THEN
+                RAISE EXCEPTION
+                    'native semantic clear crash cache state mismatch: %',
+                    cache_state;
+            END IF;
+        END;
+        $$;
+        ''',
+    )
+    return cleared_status
+
+
+def verify_shrink_crash_recovery(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    shrink_status = psql(
+        args,
+        pgdata,
+        port,
+        '''
+        DO $$
+        DECLARE
+            status text;
+            cache_state jsonb;
+            payload_hex text := repeat('34', 1000);
+        BEGIN
+            PERFORM ii42_index_native_semantic_delta_store(
+                'docs_ii42_idx'::regclass,
+                decode(payload_hex, 'hex'),
+                4
+            );
+            IF encode(
+                ii42_index_native_semantic_delta_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> payload_hex THEN
+                RAISE EXCEPTION
+                    'native semantic shrink payload changed before crash';
+            END IF;
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%bytes=1000%'
+                OR status NOT LIKE '%checked_pages=1%' THEN
+                RAISE EXCEPTION
+                    'native semantic shrink validation failed: %',
+                    status;
+            END IF;
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF cache_state #>> '{native_semantic_delta,present}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 1000 THEN
+                RAISE EXCEPTION
+                    'native semantic shrink cache state mismatch: %',
+                    cache_state;
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+    crash_restart_cluster(args, pgdata)
+    psql(
+        args,
+        pgdata,
+        port,
+        '''
+        DO $$
+        DECLARE
+            status text;
+            cache_state jsonb;
+            payload_hex text := repeat('34', 1000);
+        BEGIN
+            IF encode(
+                ii42_index_native_semantic_delta_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> payload_hex THEN
+                RAISE EXCEPTION
+                    'native semantic shrink payload changed after crash';
+            END IF;
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%bytes=1000%'
+                OR status NOT LIKE '%checked_pages=1%' THEN
+                RAISE EXCEPTION
+                    'native semantic shrink did not survive crash recovery: %',
+                    status;
+            END IF;
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF cache_state #>> '{native_semantic_delta,present}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 1000 THEN
+                RAISE EXCEPTION
+                    'native semantic shrink crash cache state mismatch: %',
+                    cache_state;
+            END IF;
+        END;
+        $$;
+        ''',
+    )
+    return shrink_status
+
+
+def restore_large_native_payload(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        DO $$
+        DECLARE
+            status text;
+            payload_hex text := repeat('ab', 9000);
+        BEGIN
+            PERFORM ii42_index_native_semantic_delta_store(
+                'docs_ii42_idx'::regclass,
+                decode(payload_hex, 'hex'),
+                7
+            );
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%bytes=9000%' THEN
+                RAISE EXCEPTION
+                    'native semantic large payload restore failed: %',
+                    status;
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+
+def verify_store_and_load(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        DO $$
+        DECLARE
+            status text;
+            cache_state jsonb;
+            payload_hex text := repeat('ab', 9000);
+            large_pages int8;
+            small_pages int8;
+            cleared_pages int8;
+        BEGIN
+            status := ii42_index_native_semantic_delta_status(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=false%' THEN
+                RAISE EXCEPTION 'unexpected initial status: %', status;
+            END IF;
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=false%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%reason=not_present%' THEN
+                RAISE EXCEPTION
+                    'unexpected initial validation status: %',
+                    status;
+            END IF;
+
+            status := ii42_index_native_semantic_delta_store(
+                'docs_ii42_idx'::regclass,
+                decode(payload_hex, 'hex'),
+                7
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%record_count=7%'
+                OR status NOT LIKE '%bytes=9000%' THEN
+                RAISE EXCEPTION 'unexpected stored status: %', status;
+            END IF;
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%checked_pages=2%' THEN
+                RAISE EXCEPTION
+                    'unexpected stored validation status: %',
+                    status;
+            END IF;
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF cache_state #>> '{native_semantic_delta,present}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,validation_reason}'
+                    <> 'ok'
+                OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 9000
+                OR (
+                    cache_state
+                    #>> '{native_semantic_delta,validation_checked_pages}'
+                )::int4 <> 2 THEN
+                RAISE EXCEPTION
+                    'unexpected stored cache state: %',
+                    cache_state;
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_delta_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> payload_hex THEN
+                RAISE EXCEPTION 'semantic payload changed after load';
+            END IF;
+            SELECT pg_relation_size('docs_ii42_idx'::regclass) / 8192
+            INTO large_pages;
+
+            payload_hex := repeat('cd', 1000);
+            status := ii42_index_native_semantic_delta_store(
+                'docs_ii42_idx'::regclass,
+                decode(payload_hex, 'hex'),
+                3
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%record_count=3%'
+                OR status NOT LIKE '%bytes=1000%' THEN
+                RAISE EXCEPTION 'unexpected resized status: %', status;
+            END IF;
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%checked_pages=1%' THEN
+                RAISE EXCEPTION
+                    'unexpected resized validation status: %',
+                    status;
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_delta_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> payload_hex THEN
+                RAISE EXCEPTION 'semantic payload changed after resize';
+            END IF;
+            SELECT pg_relation_size('docs_ii42_idx'::regclass) / 8192
+            INTO small_pages;
+            IF small_pages >= large_pages THEN
+                RAISE EXCEPTION
+                    'semantic tail was not truncated after smaller rewrite: large=% small=%',
+                    large_pages,
+                    small_pages;
+            END IF;
+
+            status := ii42_index_native_semantic_delta_clear(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=false%' THEN
+                RAISE EXCEPTION 'unexpected cleared status: %', status;
+            END IF;
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=false%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%reason=not_present%' THEN
+                RAISE EXCEPTION
+                    'unexpected cleared validation status: %',
+                    status;
+            END IF;
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF cache_state #>> '{native_semantic_delta,present}' <> 'false'
+                OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,validation_reason}'
+                    <> 'not_present'
+                OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 0 THEN
+                RAISE EXCEPTION
+                    'unexpected cleared cache state: %',
+                    cache_state;
+            END IF;
+            SELECT pg_relation_size('docs_ii42_idx'::regclass) / 8192
+            INTO cleared_pages;
+            IF cleared_pages >= small_pages THEN
+                RAISE EXCEPTION
+                    'semantic tail was not truncated after clear: small=% cleared=%',
+                    small_pages,
+                    cleared_pages;
+            END IF;
+
+            payload_hex := repeat('ab', 9000);
+            status := ii42_index_native_semantic_delta_store(
+                'docs_ii42_idx'::regclass,
+                decode(payload_hex, 'hex'),
+                7
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%record_count=7%'
+                OR status NOT LIKE '%bytes=9000%' THEN
+                RAISE EXCEPTION 'unexpected restored status: %', status;
+            END IF;
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%' THEN
+                RAISE EXCEPTION
+                    'unexpected restored validation status: %',
+                    status;
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+
+def verify_restart_and_refresh(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        DO $$
+        DECLARE
+            status text;
+            payload_hex text := repeat('ab', 9000);
+        BEGIN
+            IF encode(
+                ii42_index_native_semantic_delta_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> payload_hex THEN
+                RAISE EXCEPTION 'semantic payload did not survive restart';
+            END IF;
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%' THEN
+                RAISE EXCEPTION
+                    'semantic validation did not survive restart: %',
+                    status;
+            END IF;
+
+            PERFORM ii42_index_refresh('docs_ii42_idx'::regclass);
+            status := ii42_index_native_semantic_delta_status(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=false%' THEN
+                RAISE EXCEPTION 'refresh did not clear semantic delta: %',
+                    status;
+            END IF;
+            IF length(ii42_index_native_semantic_delta_load(
+                'docs_ii42_idx'::regclass
+            )) <> 0 THEN
+                RAISE EXCEPTION 'semantic payload remained after refresh';
+            END IF;
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=false%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%reason=not_present%' THEN
+                RAISE EXCEPTION
+                    'refresh did not clear semantic validation: %',
+                    status;
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+
+def verify_reindex_clears_native_payload(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        DO $$
+        DECLARE
+            status text;
+        BEGIN
+            PERFORM ii42_index_native_semantic_delta_store(
+                'docs_ii42_idx'::regclass,
+                decode(repeat('ef', 4096), 'hex'),
+                11
+            );
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%bytes=4096%' THEN
+                RAISE EXCEPTION
+                    'native semantic payload was not restored before reindex: %',
+                    status;
+            END IF;
+        END;
+        $$;
+        REINDEX INDEX docs_ii42_idx;
+        DO $$
+        DECLARE
+            status text;
+            cache_state jsonb;
+        BEGIN
+            status := ii42_index_native_semantic_delta_status(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=false%' THEN
+                RAISE EXCEPTION
+                    'reindex preserved stale native semantic status: %',
+                    status;
+            END IF;
+            IF length(ii42_index_native_semantic_delta_load(
+                'docs_ii42_idx'::regclass
+            )) <> 0 THEN
+                RAISE EXCEPTION
+                    'reindex preserved stale native semantic payload';
+            END IF;
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=false%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%reason=not_present%' THEN
+                RAISE EXCEPTION
+                    'reindex did not reset native semantic validation: %',
+                    status;
+            END IF;
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF cache_state #>> '{native_semantic_delta,present}' <> 'false'
+                OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,validation_reason}'
+                    <> 'not_present'
+                OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 0 THEN
+                RAISE EXCEPTION
+                    'reindex did not reset native semantic cache state: %',
+                    cache_state;
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+
+def verify_lightweight_fold_preserves_native_payload(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        ALTER INDEX docs_ii42_idx SET (auto_rebuild_threshold = 1);
+        INSERT INTO docs
+        VALUES (10001, ARRAY['native', 'fold', 'preserve']);
+
+        DO $$
+        DECLARE
+            status text;
+            payload_hex text := repeat('ab', 9000);
+            maintain_result text;
+            cache_state jsonb;
+        BEGIN
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%bytes=9000%' THEN
+                RAISE EXCEPTION
+                    'native semantic payload invalid before fold: %',
+                    status;
+            END IF;
+
+            SELECT ii42_index_try_maintain('docs_ii42_idx'::regclass)
+            INTO maintain_result;
+            IF maintain_result NOT LIKE '%reason=lightweight_delta_fold%' THEN
+                RAISE EXCEPTION
+                    'expected lightweight fold to consume lexical delta: %',
+                    maintain_result;
+            END IF;
+            IF maintain_result
+                    NOT LIKE '%native_semantic_prewarmed_pages=2%' THEN
+                RAISE EXCEPTION
+                    'lightweight fold did not prewarm native semantic pages: %',
+                    maintain_result;
+            END IF;
+
+            status := ii42_index_native_semantic_delta_validate(
+                'docs_ii42_idx'::regclass
+            );
+            IF status NOT LIKE '%present=true%'
+                OR status NOT LIKE '%valid=true%'
+                OR status NOT LIKE '%bytes=9000%' THEN
+                RAISE EXCEPTION
+                    'native semantic payload invalid after fold: %',
+                    status;
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_delta_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> payload_hex THEN
+                RAISE EXCEPTION
+                    'native semantic payload changed after lightweight fold';
+            END IF;
+
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF (cache_state #>> '{index,pending_writes}')::int8 <> 0
+                OR (cache_state #>> '{index,delta_records}')::int8 <> 0
+                OR cache_state #>> '{native_semantic_delta,present}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 9000 THEN
+                RAISE EXCEPTION
+                    'fold did not preserve clean lexical/native state: %',
+                    cache_state;
+            END IF;
+
+            IF NOT EXISTS (
+                SELECT 1
+                FROM ii42_query_tokens(
+                    'docs_ii42_idx'::regclass,
+                    ARRAY['preserve'],
+                    5,
+                    NULL
+                ) h
+                JOIN docs d ON d.ctid = h.ctid
+                WHERE d.id = 10001
+            ) THEN
+                RAISE EXCEPTION
+                    'lightweight fold lost appended lexical document';
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+
+def main() -> int:
+    args = parse_args()
+    tempdir = Path(tempfile.mkdtemp(prefix='ii42_native_semantic_'))
+    pgdata = tempdir / 'pgdata'
+    port = free_port()
+
+    try:
+        init_cluster(args, pgdata, port)
+        setup_index(args, pgdata, port)
+        stored_status = verify_store_and_load(args, pgdata, port)
+        crash_restart_cluster(args, pgdata)
+        crash_status = verify_crash_recovery(args, pgdata, port)
+        shrink_crash_status = verify_shrink_crash_recovery(
+            args,
+            pgdata,
+            port,
+        )
+        shrink_restore_status = restore_large_native_payload(
+            args,
+            pgdata,
+            port,
+        )
+        vacuum_status = verify_vacuum_preserves_native_payload(
+            args,
+            pgdata,
+            port,
+        )
+        preload_status = verify_preload_warms_native_payload(
+            args,
+            pgdata,
+            port,
+        )
+        clear_crash_status = verify_clear_crash_recovery(
+            args,
+            pgdata,
+            port,
+        )
+        restore_status = restore_large_native_payload(
+            args,
+            pgdata,
+            port,
+        )
+        fold_status = verify_lightweight_fold_preserves_native_payload(
+            args,
+            pgdata,
+            port,
+        )
+        stop_cluster(args, pgdata)
+        start_cluster(args, pgdata)
+        final_status = verify_restart_and_refresh(args, pgdata, port)
+        reindex_status = verify_reindex_clears_native_payload(
+            args,
+            pgdata,
+            port,
+        )
+        print('stored_status=' + stored_status)
+        print('crash_status=' + crash_status)
+        print('shrink_crash_status=' + shrink_crash_status)
+        print('shrink_restore_status=' + shrink_restore_status)
+        print('vacuum_status=' + vacuum_status)
+        print('preload_status=' + preload_status)
+        print('clear_crash_status=' + clear_crash_status)
+        print('restore_status=' + restore_status)
+        print('fold_status=' + fold_status)
+        print('final_status=' + final_status)
+        print('reindex_status=' + reindex_status)
+        return 0
+    finally:
+        stop_cluster(args, pgdata)
+        if args.keep:
+            print(f'kept {tempdir}')
+        else:
+            shutil.rmtree(tempdir, ignore_errors=True)
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

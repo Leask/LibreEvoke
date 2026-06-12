@@ -1114,6 +1114,7 @@ def run_shared_semantic_delta_resident_miss_smoke(
             status jsonb;
             plan jsonb;
             explicit_publish jsonb;
+            native_status text;
             due_count int;
         BEGIN
             IF public.ii42_index_shared_preload_resident(
@@ -1141,6 +1142,33 @@ def run_shared_semantic_delta_resident_miss_smoke(
                 RAISE EXCEPTION
                     'cold semantic delta should not be shared-publish due: %',
                     status;
+            END IF;
+            IF status->>'foreground_semantic_delta_query_source'
+                    <> 'native_semantic_delta_pages'
+                OR (
+                    status->>'foreground_uses_native_semantic_delta'
+                )::boolean IS DISTINCT FROM true THEN
+                RAISE EXCEPTION
+                    'cold semantic delta should prefer native pages: %',
+                    status;
+            END IF;
+            IF (status->>'native_semantic_delta_valid')::boolean
+                    IS DISTINCT FROM true
+                OR status->>'native_semantic_validation'
+                    NOT LIKE '%valid=true%' THEN
+                RAISE EXCEPTION
+                    'cold semantic native pages should validate: %',
+                    status;
+            END IF;
+            SELECT public.ii42_index_native_semantic_delta_status(
+                'cold_model_docs_idx'::regclass
+            )
+            INTO native_status;
+            IF native_status NOT LIKE '%present=true%'
+                OR native_status NOT LIKE '%record_count=1%' THEN
+                RAISE EXCEPTION
+                    'cold semantic publish did not write native pages: %',
+                    native_status;
             END IF;
             SELECT public.ii42_model_semantic_maintenance_plan(
                 'cold_model_docs_idx'::regclass
@@ -1240,6 +1268,12 @@ def run_shared_semantic_delta_resident_miss_smoke(
                     'unpublished semantic delta status should skip full overlay signature: %',
                     status;
             END IF;
+            IF status->>'foreground_semantic_delta_query_source'
+                    <> 'base_eventual_worker_wakeup' THEN
+                RAISE EXCEPTION
+                    'unpublished hot semantic delta should be offloaded: %',
+                    status;
+            END IF;
 
             SELECT public.ii42_generation_cache_state(
                 'model_docs_idx'::regclass
@@ -1336,6 +1370,14 @@ def run_shared_semantic_delta_resident_miss_smoke(
         DECLARE
             delta_generation_id text;
             status jsonb;
+            hot_status jsonb;
+            maintenance_status jsonb;
+            plan jsonb;
+            default_hot_query_keys text[];
+            default_hot_query_sources text[];
+            native_status text;
+            native_query_keys text[];
+            native_query_sources text[];
             published_query_keys text[];
             published_query_sources text[];
         BEGIN
@@ -1362,6 +1404,23 @@ def run_shared_semantic_delta_resident_miss_smoke(
                     'current semantic delta status should use full overlay signature: %',
                     status;
             END IF;
+            IF status->>'foreground_semantic_delta_query_source'
+                    <> 'shared_resident_semantic_delta'
+                OR (
+                    status->>'foreground_uses_native_semantic_delta'
+                )::boolean IS DISTINCT FROM false THEN
+                RAISE EXCEPTION
+                    'hot published semantic delta should prefer shared resident: %',
+                    status;
+            END IF;
+            IF (status->>'native_semantic_delta_valid')::boolean
+                    IS DISTINCT FROM true
+                OR status->>'native_semantic_validation'
+                    NOT LIKE '%valid=true%' THEN
+                RAISE EXCEPTION
+                    'hot semantic native pages should validate: %',
+                    status;
+            END IF;
             IF COALESCE((status->>'generation_bytes')::int8, 0) <= 0
                 OR status#>>'{{generation_metadata,generation_bytes}}'
                     IS DISTINCT FROM status->>'generation_bytes' THEN
@@ -1369,6 +1428,290 @@ def run_shared_semantic_delta_resident_miss_smoke(
                     'semantic delta status should use upserted generation_bytes metadata: %',
                     status;
             END IF;
+            SELECT public.ii42_index_native_semantic_delta_status(
+                'model_docs_idx'::regclass
+            )
+            INTO native_status;
+            IF native_status NOT LIKE '%present=true%'
+                OR native_status NOT LIKE '%record_count=1%' THEN
+                RAISE EXCEPTION
+                    'semantic publish did not write native pages: %',
+                    native_status;
+            END IF;
+            PERFORM public.ii42_sae_generation_upsert(
+                'a210.generations'::regclass,
+                delta_generation_id,
+                decode('00', 'hex'),
+                metadata || '{{"purpose": "native-query-fallback-smoke"}}'::jsonb
+            )
+            FROM a210.generations
+            WHERE generation_id = delta_generation_id;
+            PERFORM public.ii42_sae_generation_cache_clear();
+
+            SELECT public.ii42_model_mutable_semantic_delta_status(
+                'model_docs_idx'::regclass
+            )
+            INTO hot_status;
+            IF (hot_status->>'allow_native_semantic_hot_fallback')::boolean
+                    IS DISTINCT FROM false
+                OR hot_status->>'foreground_semantic_delta_query_source'
+                    <> 'native_semantic_delta_pages'
+                OR (
+                    hot_status->>'foreground_uses_native_semantic_delta'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    hot_status->>'generation_table_materialized_current'
+                )::boolean IS DISTINCT FROM false
+                OR (
+                    hot_status->>'generation_table_payload_valid'
+                )::boolean IS DISTINCT FROM false THEN
+                RAISE EXCEPTION
+                    'invalid generation payload should default to native pages: %',
+                    hot_status;
+            END IF;
+            IF (hot_status->>'native_semantic_delta_valid')::boolean
+                    IS DISTINCT FROM true THEN
+                RAISE EXCEPTION
+                    'hot default should still validate native pages: %',
+                    hot_status;
+            END IF;
+            SELECT
+                array_agg(doc_key ORDER BY rank),
+                array_agg(source_kind ORDER BY rank)
+            INTO default_hot_query_keys, default_hot_query_sources
+            FROM public.ii42_model_mutable_query_atoms(
+                'model_docs_idx'::regclass,
+                'a210.mutable_overlay'::regclass,
+                ARRAY[0, 1, 2]::int4[],
+                ARRAY[1.0, 0.5, 0.25]::real[],
+                5
+            );
+            IF COALESCE(
+                default_hot_query_keys @> ARRAY['semantic-doc']::text[],
+                false
+            ) IS DISTINCT FROM true THEN
+                RAISE EXCEPTION
+                    'hot default missed native semantic pages after invalid generation payload: keys=% sources=%',
+                    default_hot_query_keys,
+                    default_hot_query_sources;
+            END IF;
+            IF to_regclass('pg_temp.ii42_mutable_delta_docs') IS NOT NULL THEN
+                RAISE EXCEPTION
+                    'hot default copied semantic atom rows locally';
+            END IF;
+
+            EXECUTE 'ALTER INDEX model_docs_idx SET '
+                || '(allow_native_semantic_hot_fallback = true)';
+            SELECT public.ii42_model_mutable_semantic_delta_status(
+                'model_docs_idx'::regclass
+            )
+            INTO hot_status;
+            IF (hot_status->>'allow_native_semantic_hot_fallback')::boolean
+                    IS DISTINCT FROM true
+                OR hot_status->>'foreground_semantic_delta_query_source'
+                    <> 'native_semantic_delta_pages'
+                OR (
+                    hot_status->>'foreground_uses_native_semantic_delta'
+                )::boolean IS DISTINCT FROM true THEN
+                RAISE EXCEPTION
+                    'hot native fallback opt-in should use native pages: %',
+                    hot_status;
+            END IF;
+            IF (hot_status->>'native_semantic_delta_valid')::boolean
+                    IS DISTINCT FROM true THEN
+                RAISE EXCEPTION
+                    'hot native fallback opt-in should validate native pages: %',
+                    hot_status;
+            END IF;
+            SELECT
+                array_agg(doc_key ORDER BY rank),
+                array_agg(source_kind ORDER BY rank)
+            INTO default_hot_query_keys, default_hot_query_sources
+            FROM public.ii42_model_mutable_query_atoms(
+                'model_docs_idx'::regclass,
+                'a210.mutable_overlay'::regclass,
+                ARRAY[0, 1, 2]::int4[],
+                ARRAY[1.0, 0.5, 0.25]::real[],
+                5
+            );
+            IF NOT COALESCE(
+                default_hot_query_keys @> ARRAY['semantic-doc']::text[],
+                false
+            ) THEN
+                RAISE EXCEPTION
+                    'hot native fallback opt-in missed delta doc: keys=% sources=%',
+                    default_hot_query_keys,
+                    default_hot_query_sources;
+            END IF;
+            IF to_regclass('pg_temp.ii42_mutable_delta_docs') IS NOT NULL THEN
+                RAISE EXCEPTION
+                    'hot native fallback opt-in copied atom rows locally';
+            END IF;
+            EXECUTE 'ALTER INDEX model_docs_idx SET '
+                || '(allow_native_semantic_hot_fallback = false)';
+
+            SELECT
+                array_agg(doc_key ORDER BY rank),
+                array_agg(source_kind ORDER BY rank)
+            INTO native_query_keys, native_query_sources
+            FROM public.ii42_model_mutable_query_atoms(
+                'model_docs_idx'::regclass,
+                'a210.mutable_overlay'::regclass,
+                ARRAY[0, 1, 2]::int4[],
+                ARRAY[1.0, 0.5, 0.25]::real[],
+                5,
+                NULL::tid[],
+                true
+            );
+            IF NOT native_query_keys @> ARRAY['semantic-doc']::text[] THEN
+                RAISE EXCEPTION
+                    'native semantic page query missed delta doc: keys=% sources=%',
+                    native_query_keys,
+                    native_query_sources;
+            END IF;
+            PERFORM public.ii42_sae_generation_delete(
+                'a210.generations'::regclass,
+                delta_generation_id
+            );
+            PERFORM public.ii42_sae_generation_cache_clear();
+            SELECT public.ii42_model_mutable_semantic_delta_status(
+                'model_docs_idx'::regclass
+            )
+            INTO hot_status;
+            IF (
+                hot_status->>'materialized_generation_current'
+            )::boolean IS DISTINCT FROM true
+                OR (
+                    hot_status->>'generation_table_materialized_current'
+                )::boolean IS DISTINCT FROM false
+                OR (
+                    hot_status->>'native_materialized_current'
+                )::boolean IS DISTINCT FROM true
+                OR hot_status#>>'{{native_semantic_metadata,role}}'
+                    <> 'semantic_delta' THEN
+                RAISE EXCEPTION
+                    'native bundle should prove currentness without generation row: %',
+                    hot_status;
+            END IF;
+            IF (
+                hot_status->>'shared_resident_publish_due'
+            )::boolean IS DISTINCT FROM false
+                OR (
+                    hot_status
+                    ->>'foreground_query_offloads_until_shared_resident'
+                )::boolean IS DISTINCT FROM false THEN
+                RAISE EXCEPTION
+                    'native-only current pages should not request shared publish: %',
+                    hot_status;
+            END IF;
+            IF hot_status->>'foreground_semantic_delta_query_source'
+                    <> 'native_semantic_delta_pages'
+                OR (
+                    hot_status->>'native_semantic_delta_query_eligible'
+                )::boolean IS DISTINCT FROM true THEN
+                RAISE EXCEPTION
+                    'native-only current pages should be default semantic source: %',
+                    hot_status;
+            END IF;
+            SELECT public.ii42_model_mutable_maintenance_status(
+                'model_docs_idx'::regclass
+            )
+            INTO maintenance_status;
+            IF maintenance_status
+                    #>>'{{native_semantic_lifecycle,query_source}}'
+                    <> 'native_semantic_delta_pages'
+                OR (
+                    maintenance_status
+                    #>>'{{native_semantic_lifecycle,uses_native_query}}'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    maintenance_status
+                    #>>'{{native_semantic_lifecycle,generation_table_current}}'
+                )::boolean IS DISTINCT FROM false
+                OR (
+                    maintenance_status
+                    #>>'{{native_semantic_lifecycle,native_current}}'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    maintenance_status
+                    #>>'{{native_semantic_lifecycle,query_complete}}'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    maintenance_status
+                    #>>'{{native_semantic_lifecycle,shared_resident_publish_due}}'
+                )::boolean IS DISTINCT FROM false
+                OR (
+                    maintenance_status
+                    #>>'{{native_semantic_lifecycle,foreground_offload_active}}'
+                )::boolean IS DISTINCT FROM false THEN
+                RAISE EXCEPTION
+                    'native-only current lifecycle status mismatch: %',
+                    maintenance_status;
+            END IF;
+            SELECT
+                array_agg(doc_key ORDER BY rank),
+                array_agg(source_kind ORDER BY rank)
+            INTO native_query_keys, native_query_sources
+            FROM public.ii42_model_mutable_query_atoms(
+                'model_docs_idx'::regclass,
+                'a210.mutable_overlay'::regclass,
+                ARRAY[0, 1, 2]::int4[],
+                ARRAY[1.0, 0.5, 0.25]::real[],
+                5
+            );
+            IF NOT native_query_keys @> ARRAY['semantic-doc']::text[] THEN
+                RAISE EXCEPTION
+                    'default native-only semantic page query missed delta doc: keys=% sources=% status=%',
+                    native_query_keys,
+                    native_query_sources,
+                    hot_status;
+            END IF;
+            IF to_regclass('pg_temp.ii42_mutable_delta_docs') IS NOT NULL THEN
+                RAISE EXCEPTION
+                    'default native-only semantic page query copied atom rows locally';
+            END IF;
+            SELECT public.ii42_model_semantic_maintenance_plan(
+                'model_docs_idx'::regclass
+            )
+            INTO plan;
+            IF (
+                plan #>>'{{maintenance_priority,shared_resident_repair}}'
+            )::boolean IS DISTINCT FROM false
+                OR (
+                    plan->>'maintenance_due'
+                )::boolean IS DISTINCT FROM false
+                OR plan->>'reason' <> 'no_pending' THEN
+                RAISE EXCEPTION
+                    'native-only current pages should not be shared-repair due: %',
+                    plan;
+            END IF;
+            SELECT
+                array_agg(doc_key ORDER BY rank),
+                array_agg(source_kind ORDER BY rank)
+            INTO native_query_keys, native_query_sources
+            FROM public.ii42_model_mutable_query_atoms(
+                'model_docs_idx'::regclass,
+                'a210.mutable_overlay'::regclass,
+                ARRAY[0, 1, 2]::int4[],
+                ARRAY[1.0, 0.5, 0.25]::real[],
+                5,
+                NULL::tid[],
+                true
+            );
+            IF NOT native_query_keys @> ARRAY['semantic-doc']::text[] THEN
+                RAISE EXCEPTION
+                    'native-only semantic page query missed delta doc: keys=% sources=% status=%',
+                    native_query_keys,
+                    native_query_sources,
+                    hot_status;
+            END IF;
+            IF to_regclass('pg_temp.ii42_mutable_delta_docs') IS NOT NULL THEN
+                RAISE EXCEPTION
+                    'native-only semantic page query copied atom rows locally';
+            END IF;
+            PERFORM public.ii42_model_mutable_semantic_delta_publish(
+                'model_docs_idx'::regclass
+            );
             IF (
                 status->>'shared_resident_current'
             )::boolean IS DISTINCT FROM true THEN
@@ -1608,9 +1951,11 @@ def run_shared_semantic_delta_delete_due_smoke(
         DO $$
         DECLARE
             status jsonb;
+            native_status text;
             plan jsonb;
             maintain_result text;
             delta_generation_id text;
+            native_validation text;
             picked_index regclass;
         BEGIN
             PERFORM public.ii42_model_mutable_delta_upsert(
@@ -1641,6 +1986,15 @@ def run_shared_semantic_delta_delete_due_smoke(
                 'model_docs_idx'::regclass
             )
             INTO status;
+            SELECT public.ii42_index_native_semantic_delta_status(
+                'model_docs_idx'::regclass
+            )
+            INTO native_status;
+            IF native_status NOT LIKE '%present=true%' THEN
+                RAISE EXCEPTION
+                    'semantic delete-due setup has no native payload: %',
+                    native_status;
+            END IF;
             IF (
                 status->>'materialized_generation_exists'
             )::boolean IS DISTINCT FROM true
@@ -1648,7 +2002,10 @@ def run_shared_semantic_delta_delete_due_smoke(
                     status->>'safe_to_delete_materialized_delta'
                 )::boolean IS DISTINCT FROM true
                 OR (
-                    status->>'shared_resident_current'
+                    status->>'materialized_generation_current'
+                )::boolean IS DISTINCT FROM false
+                OR (
+                    status->>'native_semantic_delta_clear_due'
                 )::boolean IS DISTINCT FROM true THEN
                 RAISE EXCEPTION
                     'semantic delta delete-due setup mismatch: %',
@@ -1708,6 +2065,301 @@ def run_shared_semantic_delta_delete_due_smoke(
             ) IS DISTINCT FROM false THEN
                 RAISE EXCEPTION
                     'semantic delete-due generation remained shared resident';
+            END IF;
+            SELECT public.ii42_index_native_semantic_delta_status(
+                'model_docs_idx'::regclass
+            )
+            INTO native_status;
+            IF native_status NOT LIKE '%present=false%' THEN
+                RAISE EXCEPTION
+                    'semantic delete-due native payload remained: %',
+                    native_status;
+            END IF;
+
+            PERFORM public.ii42_index_native_semantic_delta_store(
+                'model_docs_idx'::regclass,
+                decode('aa', 'hex'),
+                1
+            );
+            SELECT public.ii42_model_mutable_semantic_delta_status(
+                'model_docs_idx'::regclass
+            )
+            INTO status;
+            IF (
+                status->>'materialized_generation_exists'
+            )::boolean IS DISTINCT FROM false
+                OR (
+                    status->>'native_semantic_delta_clear_due'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    status->>'safe_to_delete_materialized_delta'
+                )::boolean IS DISTINCT FROM true THEN
+                RAISE EXCEPTION
+                    'semantic native orphan clear due status mismatch: %',
+                    status;
+            END IF;
+            SELECT public.ii42_model_semantic_maintenance_plan(
+                'model_docs_idx'::regclass
+            )
+            INTO plan;
+            IF (plan->>'maintenance_due')::boolean IS DISTINCT FROM true
+                OR plan->>'reason'
+                    <> 'semantic_delta_generation_delete_due' THEN
+                RAISE EXCEPTION
+                    'semantic native orphan clear plan mismatch: %',
+                    plan;
+            END IF;
+            IF (
+                plan
+                #>>'{{maintenance_priority,native_semantic_repair_or_clear}}'
+            )::boolean IS DISTINCT FROM true THEN
+                RAISE EXCEPTION
+                    'semantic native orphan clear priority mismatch: %',
+                    plan;
+            END IF;
+            SELECT public.ii42_index_try_maintain(
+                'model_docs_idx'::regclass
+            )
+            INTO maintain_result;
+            IF maintain_result IS NULL
+                OR maintain_result NOT LIKE '%reason=semantic_delta%' THEN
+                RAISE EXCEPTION
+                    'semantic native orphan clear maintain result mismatch: %',
+                    maintain_result;
+            END IF;
+            SELECT public.ii42_index_native_semantic_delta_status(
+                'model_docs_idx'::regclass
+            )
+            INTO native_status;
+            IF native_status NOT LIKE '%present=false%' THEN
+                RAISE EXCEPTION
+                    'semantic native orphan payload remained: %',
+                    native_status;
+            END IF;
+
+            PERFORM public.ii42_model_mutable_delta_upsert(
+                'a210.mutable_overlay'::regclass,
+                'model_docs_idx'::regclass,
+                'semantic-repair-due-doc',
+                ARRAY[0, 1, 2]::int4[],
+                ARRAY[1.0, 0.5, 0.25]::real[],
+                NULL::tid,
+                ARRAY[1, 1, 1]::int2[],
+                '{"purpose": "native-repair-due-smoke"}'::jsonb
+            );
+            PERFORM public.ii42_model_mutable_semantic_delta_publish(
+                'model_docs_idx'::regclass
+            );
+            PERFORM public.ii42_index_native_semantic_delta_clear(
+                'model_docs_idx'::regclass
+            );
+            SELECT public.ii42_model_mutable_semantic_delta_status(
+                'model_docs_idx'::regclass
+            )
+            INTO status;
+            IF (
+                status->>'materialized_generation_current'
+            )::boolean IS DISTINCT FROM true
+                OR (
+                    status->>'native_semantic_delta_repair_due'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    status->>'needs_publish'
+                )::boolean IS DISTINCT FROM true THEN
+                RAISE EXCEPTION
+                    'semantic native repair due status mismatch: %',
+                    status;
+            END IF;
+            SELECT public.ii42_model_semantic_maintenance_plan(
+                'model_docs_idx'::regclass
+            )
+            INTO plan;
+            IF (plan->>'maintenance_due')::boolean IS DISTINCT FROM true
+                OR plan->>'reason'
+                    <> 'semantic_delta_generation_publish_due' THEN
+                RAISE EXCEPTION
+                    'semantic native repair plan mismatch: %',
+                    plan;
+            END IF;
+            IF (
+                plan
+                #>>'{{maintenance_priority,native_semantic_repair_or_clear}}'
+            )::boolean IS DISTINCT FROM true THEN
+                RAISE EXCEPTION
+                    'semantic native repair priority mismatch: %',
+                    plan;
+            END IF;
+            SELECT public.ii42_index_try_maintain(
+                'model_docs_idx'::regclass
+            )
+            INTO maintain_result;
+            IF maintain_result IS NULL
+                OR maintain_result NOT LIKE '%reason=semantic_delta%' THEN
+                RAISE EXCEPTION
+                    'semantic native repair maintain result mismatch: %',
+                    maintain_result;
+            END IF;
+            SELECT public.ii42_model_mutable_semantic_delta_status(
+                'model_docs_idx'::regclass
+            )
+            INTO status;
+            SELECT public.ii42_index_native_semantic_delta_validate(
+                'model_docs_idx'::regclass
+            )
+            INTO native_validation;
+            IF (
+                status->>'native_semantic_delta_repair_due'
+            )::boolean IS DISTINCT FROM false
+                OR (
+                    status->>'native_semantic_delta_valid'
+                )::boolean IS DISTINCT FROM true
+                OR native_validation NOT LIKE '%valid=true%' THEN
+                RAISE EXCEPTION
+                    'semantic native repair did not republish valid pages: status=% validation=%',
+                    status,
+                    native_validation;
+            END IF;
+
+            PERFORM public.ii42_index_native_semantic_delta_store(
+                'model_docs_idx'::regclass,
+                decode('baadf00d', 'hex'),
+                1
+            );
+            SELECT public.ii42_model_mutable_semantic_delta_status(
+                'model_docs_idx'::regclass
+            )
+            INTO status;
+            IF (
+                status->>'generation_table_materialized_current'
+            )::boolean IS DISTINCT FROM true
+                OR (
+                    status->>'native_semantic_delta_present'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    status->>'native_semantic_delta_valid'
+                )::boolean IS DISTINCT FROM false
+                OR (
+                    status->>'native_semantic_payload_valid'
+                )::boolean IS DISTINCT FROM false
+                OR (
+                    status->>'native_semantic_payload_checksum_valid'
+                )::boolean IS DISTINCT FROM false
+                OR (
+                    status->>'native_semantic_delta_repair_due'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    status->>'needs_publish'
+                )::boolean IS DISTINCT FROM true THEN
+                RAISE EXCEPTION
+                    'semantic invalid native mirror repair status mismatch: %',
+                    status;
+            END IF;
+            SELECT public.ii42_model_semantic_maintenance_plan(
+                'model_docs_idx'::regclass
+            )
+            INTO plan;
+            IF (plan->>'maintenance_due')::boolean IS DISTINCT FROM true
+                OR plan->>'reason'
+                    <> 'semantic_delta_generation_publish_due'
+                OR (
+                    plan
+                    #>>'{{maintenance_priority,native_semantic_repair_or_clear}}'
+                )::boolean IS DISTINCT FROM true THEN
+                RAISE EXCEPTION
+                    'semantic invalid native mirror repair plan mismatch: %',
+                    plan;
+            END IF;
+            SELECT public.ii42_index_try_maintain(
+                'model_docs_idx'::regclass
+            )
+            INTO maintain_result;
+            IF maintain_result IS NULL
+                OR maintain_result NOT LIKE '%reason=semantic_delta%' THEN
+                RAISE EXCEPTION
+                    'semantic invalid native mirror repair result mismatch: %',
+                    maintain_result;
+            END IF;
+            SELECT public.ii42_model_mutable_semantic_delta_status(
+                'model_docs_idx'::regclass
+            )
+            INTO status;
+            SELECT public.ii42_index_native_semantic_delta_validate(
+                'model_docs_idx'::regclass
+            )
+            INTO native_validation;
+            IF (
+                status->>'native_semantic_delta_repair_due'
+            )::boolean IS DISTINCT FROM false
+                OR (
+                    status->>'native_semantic_delta_valid'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    status->>'native_semantic_payload_checksum_valid'
+                )::boolean IS DISTINCT FROM true
+                OR native_validation NOT LIKE '%valid=true%' THEN
+                RAISE EXCEPTION
+                    'semantic invalid native mirror was not repaired: status=% validation=%',
+                    status,
+                    native_validation;
+            END IF;
+
+            PERFORM public.ii42_index_native_semantic_delta_store(
+                'model_docs_idx'::regclass,
+                convert_to('II42NSB1not_numeric_header_value', 'UTF8'),
+                1
+            );
+            SELECT public.ii42_model_mutable_semantic_delta_status(
+                'model_docs_idx'::regclass
+            )
+            INTO status;
+            IF (
+                status->>'generation_table_materialized_current'
+            )::boolean IS DISTINCT FROM true
+                OR (
+                    status->>'native_semantic_bundle_valid'
+                )::boolean IS DISTINCT FROM false
+                OR (
+                    status->>'native_semantic_delta_repair_due'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    status->>'needs_publish'
+                )::boolean IS DISTINCT FROM true THEN
+                RAISE EXCEPTION
+                    'semantic malformed native bundle repair status mismatch: %',
+                    status;
+            END IF;
+            SELECT public.ii42_index_try_maintain(
+                'model_docs_idx'::regclass
+            )
+            INTO maintain_result;
+            IF maintain_result IS NULL
+                OR maintain_result NOT LIKE '%reason=semantic_delta%' THEN
+                RAISE EXCEPTION
+                    'semantic malformed native bundle repair result mismatch: %',
+                    maintain_result;
+            END IF;
+            SELECT public.ii42_model_mutable_semantic_delta_status(
+                'model_docs_idx'::regclass
+            )
+            INTO status;
+            SELECT public.ii42_index_native_semantic_delta_validate(
+                'model_docs_idx'::regclass
+            )
+            INTO native_validation;
+            IF (
+                status->>'native_semantic_delta_repair_due'
+            )::boolean IS DISTINCT FROM false
+                OR (
+                    status->>'native_semantic_delta_valid'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    status->>'native_semantic_bundle_valid'
+                )::boolean IS DISTINCT FROM true
+                OR native_validation NOT LIKE '%valid=true%' THEN
+                RAISE EXCEPTION
+                    'semantic malformed native bundle was not repaired: status=% validation=%',
+                    status,
+                    native_validation;
             END IF;
         END;
         $$;
@@ -2190,6 +2842,13 @@ def run_shared_semantic_delta_republish_after_restart_smoke(
             END IF;
             IF NOT (
                 plan #> '{{maintenance_priority,ordering}}'
+            ) ? 'native_semantic_repair_or_clear' THEN
+                RAISE EXCEPTION
+                    'semantic maintenance priority lost native semantic repair ordering: %',
+                    plan;
+            END IF;
+            IF NOT (
+                plan #> '{{maintenance_priority,ordering}}'
             ) ? 'semantic_delta_publish_or_delete' THEN
                 RAISE EXCEPTION
                     'semantic maintenance priority lost semantic_delta_publish_or_delete ordering: %',
@@ -2427,6 +3086,7 @@ def run_field_aware_shared_delta_smoke(
             publish_due_after_scheduler boolean;
             maintain_result text;
             tombstone_result text;
+            maintenance_status jsonb;
         BEGIN
             SELECT public.ii42_generation_cache_state_json(
                 'field_docs_idx'::regclass
@@ -2469,6 +3129,17 @@ def run_field_aware_shared_delta_smoke(
                 RAISE EXCEPTION
                     'field-aware counter-only setup mismatch: %',
                     state;
+            END IF;
+            SELECT public.ii42_model_mutable_maintenance_status(
+                'field_docs_idx'::regclass
+            )
+            INTO maintenance_status;
+            IF maintenance_status
+                    #>>'{maintenance,lightweight_multi_delta_fold_blocker}'
+                    <> 'counter_only_or_unrecorded_payload' THEN
+                RAISE EXCEPTION
+                    'counter-only debt should not be lightweight-fold ready: %',
+                    maintenance_status;
             END IF;
             before_wakeups := (
                 state#>>'{maintenance,foreground_delta_offload_wakeups}'
@@ -3319,6 +3990,11 @@ def run_smoke(
                     'covered lexical delta fold did not maintain: %',
                     maintain_result;
             END IF;
+            IF maintain_result NOT LIKE '%reason=lightweight_delta_fold%' THEN
+                RAISE EXCEPTION
+                    'covered lexical delta did not use lightweight fold: %',
+                    maintain_result;
+            END IF;
             EXECUTE
                 'ALTER INDEX docs_bm25_idx '
                 || 'SET (auto_rebuild_threshold = 1000000)';
@@ -3356,7 +4032,7 @@ def run_smoke(
     final_rebuilds, _, _, _, _ = parse_state(final_state)
     if final_mode == 'clean' and final_rebuilds <= base_rebuilds:
         raise AssertionError(
-            'insert did not trigger shared-preload maintenance rebuild: '
+            'insert did not converge through shared-preload maintenance: '
             f'base_state={base_state}; post_insert_state={post_insert_state}; '
             f'final_state={final_state}'
         )
@@ -3648,19 +4324,50 @@ def run_smoke(
                     'maintenance status should expose thresholded fold pressure: %',
                     maintenance_status;
             END IF;
+            IF (
+                    maintenance_status
+                    #>>'{shared_holder_readiness,lightweight_multi_delta_fold_candidate}'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    maintenance_status
+                    #>>'{maintenance,lightweight_multi_delta_fold_candidate}'
+                )::boolean IS DISTINCT FROM true
+                OR maintenance_status
+                    #>>'{maintenance,current_fold_strategy}'
+                    <> 'lightweight_multi_delta_fold'
+                OR (
+                        maintenance_status
+                        #>>'{maintenance,lightweight_multi_delta_fold_execution_ready}'
+                    )::boolean IS DISTINCT FROM true
+                OR maintenance_status
+                    #>>'{maintenance,lightweight_multi_delta_fold_blocker}'
+                    <> 'none'
+                OR maintenance_status
+                    #>>'{maintenance,target_fold_strategy}'
+                    <> 'lightweight_multi_delta_fold' THEN
+                RAISE EXCEPTION
+                    'maintenance status should expose lightweight fold candidate: %',
+                    maintenance_status;
+            END IF;
         END;
         $$;
         DO $$
         DECLARE
-            due_count int;
+            maintain_result text;
         BEGIN
-            SELECT count(*)
-            INTO due_count
+            SELECT result
+            INTO maintain_result
             FROM public.ii42_index_maintain_due(1)
-            WHERE index_oid = 'docs_bm25_idx'::regclass;
-            IF due_count IS DISTINCT FROM 1 THEN
+            WHERE index_oid = 'docs_bm25_idx'::regclass
+            LIMIT 1;
+            IF maintain_result IS NULL THEN
                 RAISE EXCEPTION
                     'covered fold-due index was not selected by maintain_due';
+            END IF;
+            IF maintain_result NOT LIKE '%reason=lightweight_delta_fold%' THEN
+                RAISE EXCEPTION
+                    'covered fold-due index did not use lightweight fold: %',
+                    maintain_result;
             END IF;
         END;
         $$;
@@ -3674,7 +4381,7 @@ def run_smoke(
     folded_rebuilds, _, _, _, _ = parse_state(folded_state)
     if folded_rebuilds <= base_rebuilds:
         raise AssertionError(
-            'forced full fold did not advance the base generation: '
+            'lightweight fold did not advance the base generation: '
             f'base_state={base_state}; folded_state={folded_state}'
         )
     fresh_result_id = token_result_id(args, pgdata, port, 'fresh')
@@ -3682,14 +4389,14 @@ def run_smoke(
     folded_doomed_result_ids = token_result_ids(args, pgdata, port, 'doomed')
     if fresh_result_id != '5001' or fresh2_result_id != '5002':
         raise AssertionError(
-            'full fold lost appended rows: '
+            'lightweight fold lost appended rows: '
             f'fresh={fresh_result_id!r}; fresh2={fresh2_result_id!r}; '
             f'folded_state={folded_state}; '
             f'folded_cache_state={folded_cache_state}'
         )
     if '5003' in folded_doomed_result_ids:
         raise AssertionError(
-            'full fold resurrected deleted row: '
+            'lightweight fold resurrected deleted row: '
             f'result_ids={folded_doomed_result_ids!r}; '
             f'folded_state={folded_state}; '
             f'folded_cache_state={folded_cache_state}'

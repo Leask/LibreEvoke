@@ -126,6 +126,186 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_generation_cache_state'
 LANGUAGE C STABLE PARALLEL SAFE;
 
+CREATE FUNCTION ii42_index_native_semantic_delta_status(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_delta_status'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_index_native_semantic_delta_validate(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_delta_validate'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_index_native_semantic_delta_store(
+    index_name regclass,
+    payload bytea,
+    record_count int4 DEFAULT 0
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_delta_store'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+CREATE FUNCTION ii42_index_native_semantic_delta_load(index_name regclass)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_delta_load'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_index_native_semantic_delta_clear(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_delta_clear'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_index_native_semantic_delta_status(regclass) IS
+'Return A200g native index-relation semantic delta page counters.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_delta_validate(regclass) IS
+'Validate A200g native semantic delta metapage and payload-page structure.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_delta_store(regclass, bytea, int4)
+IS
+'Store one A200g native semantic delta payload in ii42 index pages.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_delta_load(regclass) IS
+'Load the current A200g native semantic delta payload from ii42 index pages.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_delta_clear(regclass) IS
+'Clear the current A200g native semantic delta metapage pointer.';
+
+CREATE FUNCTION ii42_bytea_sha256(payload bytea)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_bytea_sha256'
+LANGUAGE C IMMUTABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_bytea_sha256(bytea) IS
+'Return a lowercase SHA-256 hex digest for native payload integrity checks.';
+
+CREATE FUNCTION ii42_native_semantic_delta_bundle(
+    payload bytea,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS bytea
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    metadata_with_checksum jsonb;
+    metadata_bytes bytea;
+    payload_len int4;
+    metadata_len int4;
+BEGIN
+    IF payload IS NULL THEN
+        RAISE EXCEPTION 'ii42 native semantic payload must not be null';
+    END IF;
+
+    payload_len := octet_length(payload);
+    metadata_with_checksum := COALESCE(metadata, '{}'::jsonb)
+        || jsonb_build_object(
+            'native_payload_sha256', ii42_bytea_sha256(payload),
+            'native_payload_bytes', payload_len
+        );
+    metadata_bytes := convert_to(metadata_with_checksum::text, 'UTF8');
+    metadata_len := octet_length(metadata_bytes);
+
+    RETURN convert_to(
+        'II42NSB1'
+        || lpad(metadata_len::text, 12, '0')
+        || lpad(payload_len::text, 12, '0'),
+        'UTF8'
+    ) || metadata_bytes || payload;
+END;
+$$;
+
+CREATE FUNCTION ii42_native_semantic_delta_metadata(native_bytes bytea)
+RETURNS jsonb
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    metadata_len_text text;
+    payload_len_text text;
+    metadata_len int4;
+    payload_len int4;
+BEGIN
+    IF native_bytes IS NULL THEN
+        RETURN '{}'::jsonb;
+    END IF;
+    IF octet_length(native_bytes) < 32
+        OR substring(native_bytes FROM 1 FOR 8)
+            <> convert_to('II42NSB1', 'UTF8') THEN
+        RETURN '{}'::jsonb;
+    END IF;
+
+    metadata_len_text :=
+        convert_from(substring(native_bytes FROM 9 FOR 12), 'UTF8');
+    payload_len_text :=
+        convert_from(substring(native_bytes FROM 21 FOR 12), 'UTF8');
+    IF metadata_len_text !~ '^[0-9]{12}$'
+        OR payload_len_text !~ '^[0-9]{12}$' THEN
+        RAISE EXCEPTION 'invalid ii42 native semantic bundle header';
+    END IF;
+    metadata_len := metadata_len_text::int4;
+    payload_len := payload_len_text::int4;
+    IF octet_length(native_bytes) <> 32 + metadata_len + payload_len THEN
+        RAISE EXCEPTION 'invalid ii42 native semantic bundle length';
+    END IF;
+    IF metadata_len = 0 THEN
+        RETURN '{}'::jsonb;
+    END IF;
+
+    RETURN convert_from(
+        substring(native_bytes FROM 33 FOR metadata_len),
+        'UTF8'
+    )::jsonb;
+END;
+$$;
+
+CREATE FUNCTION ii42_native_semantic_delta_payload(native_bytes bytea)
+RETURNS bytea
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    metadata_len_text text;
+    payload_len_text text;
+    metadata_len int4;
+    payload_len int4;
+BEGIN
+    IF native_bytes IS NULL THEN
+        RETURN ''::bytea;
+    END IF;
+    IF octet_length(native_bytes) < 32
+        OR substring(native_bytes FROM 1 FOR 8)
+            <> convert_to('II42NSB1', 'UTF8') THEN
+        RETURN native_bytes;
+    END IF;
+
+    metadata_len_text :=
+        convert_from(substring(native_bytes FROM 9 FOR 12), 'UTF8');
+    payload_len_text :=
+        convert_from(substring(native_bytes FROM 21 FOR 12), 'UTF8');
+    IF metadata_len_text !~ '^[0-9]{12}$'
+        OR payload_len_text !~ '^[0-9]{12}$' THEN
+        RAISE EXCEPTION 'invalid ii42 native semantic bundle header';
+    END IF;
+    metadata_len := metadata_len_text::int4;
+    payload_len := payload_len_text::int4;
+    IF octet_length(native_bytes) <> 32 + metadata_len + payload_len THEN
+        RAISE EXCEPTION 'invalid ii42 native semantic bundle length';
+    END IF;
+
+    RETURN substring(native_bytes FROM 33 + metadata_len FOR payload_len);
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_native_semantic_delta_bundle(bytea, jsonb) IS
+'Pack native semantic delta payload bytes with currentness metadata.';
+
+COMMENT ON FUNCTION ii42_native_semantic_delta_metadata(bytea) IS
+'Return metadata from an A210 native semantic delta bundle, or empty JSON for raw payload bytes.';
+
+COMMENT ON FUNCTION ii42_native_semantic_delta_payload(bytea) IS
+'Return query payload bytes from a native semantic delta bundle or raw payload.';
+
 CREATE FUNCTION ii42_generation_cache_state_json(index_name regclass)
 RETURNS jsonb
 LANGUAGE sql STABLE PARALLEL SAFE
@@ -479,6 +659,78 @@ AS $$
                     )[1]::int8 = 0
                 )
         ),
+        'native_semantic_delta', jsonb_build_object(
+            'present',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_delta_present=(true|false)'
+                    )
+                )[1]::boolean,
+            'valid',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_delta_valid=(true|false)'
+                    )
+                )[1]::boolean,
+            'validation_reason',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_delta_validation_reason=([^,]+)'
+                    )
+                )[1],
+            'validation_checked_pages',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_delta_validation_checked_pages=([0-9]+)'
+                    )
+                )[1]::int4,
+            'validation_failed_ordinal',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_delta_validation_failed_ordinal=([0-9]+)'
+                    )
+                )[1]::int8,
+            'start_blkno',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_delta_start_blkno=([0-9]+)'
+                    )
+                )[1]::int8,
+            'data_pages',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_delta_pages=([0-9]+)'
+                    )
+                )[1]::int4,
+            'generation',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_delta_generation=([0-9]+)'
+                    )
+                )[1]::int8,
+            'record_count',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_delta_records=([0-9]+)'
+                    )
+                )[1]::int8,
+            'bytes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_delta_bytes=([0-9]+)'
+                    )
+                )[1]::int8
+        ),
         'shared_holder_effective', jsonb_build_object(
             'base_resident',
                 (
@@ -792,7 +1044,7 @@ AS $$
 $$;
 
 COMMENT ON FUNCTION ii42_generation_cache_state_json(regclass) IS
-'Return structured generation/shared-preload state for operator checks and schedulers. The legacy text state remains available for compatibility.';
+'Return structured generation/shared-preload/native-semantic state for operator checks and schedulers. The legacy text state remains available for compatibility.';
 
 CREATE FUNCTION ii42_index_shared_preload_resident(index_name regclass)
 RETURNS boolean
@@ -1353,6 +1605,22 @@ BEGIN
                   #>>'{semantic_delta_generation,shared_resident_publish_due}'
               )::boolean,
               false
+          ) DESC,
+          (
+              COALESCE(
+                  (
+                      semantic_plan.plan
+                      #>>'{semantic_delta_generation,native_semantic_delta_repair_due}'
+                  )::boolean,
+                  false
+              )
+              OR COALESCE(
+                  (
+                      semantic_plan.plan
+                      #>>'{semantic_delta_generation,native_semantic_delta_clear_due}'
+                  )::boolean,
+                  false
+              )
           ) DESC,
           COALESCE(
               (
@@ -2601,6 +2869,14 @@ COMMENT ON FUNCTION ii42_evidence_atom_query(
     tid[]
 ) IS
 'Experimental read-only EATMH001 evidence-atom payload query with impact-head candidate generation and exact doc-row rerank.';
+
+CREATE FUNCTION ii42_evidence_atom_validate(generation bytea)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_evidence_atom_validate'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+COMMENT ON FUNCTION ii42_evidence_atom_validate(bytea) IS
+'Validate that an EATMH001/EATMH002 evidence-atom payload can be parsed.';
 
 CREATE FUNCTION ii42_unified_payload_query(
     payload bytea,
@@ -4881,7 +5157,17 @@ AS $$
                 AS auto_rebuild_semantic_pending_docs,
             (SELECT value::int4 FROM kv
              WHERE key = 'auto_rebuild_semantic_delta_bytes' LIMIT 1)
-                AS auto_rebuild_semantic_delta_bytes
+                AS auto_rebuild_semantic_delta_bytes,
+            COALESCE(
+                (SELECT value::boolean FROM kv
+                 WHERE key = 'allow_native_semantic_hot_fallback' LIMIT 1),
+                false
+            ) AS allow_native_semantic_hot_fallback,
+            COALESCE(
+                (SELECT value::boolean FROM kv
+                 WHERE key = 'native_semantic_delta_maintenance' LIMIT 1),
+                false
+            ) AS native_semantic_delta_maintenance
     )
     SELECT jsonb_build_object(
         'index_name', $1::text,
@@ -4902,6 +5188,10 @@ AS $$
             (SELECT auto_rebuild_semantic_pending_docs FROM resolved),
         'auto_rebuild_semantic_delta_bytes',
             (SELECT auto_rebuild_semantic_delta_bytes FROM resolved),
+        'allow_native_semantic_hot_fallback',
+            (SELECT allow_native_semantic_hot_fallback FROM resolved),
+        'native_semantic_delta_maintenance',
+            (SELECT native_semantic_delta_maintenance FROM resolved),
         'a150_model', (SELECT model FROM resolved),
         'a150_model_path', (SELECT model_path FROM resolved),
         'a150_generation_table', (SELECT generation_table FROM resolved),
@@ -4935,7 +5225,9 @@ AS $$
                     'semantic_debt_table',
                     'semantic_maintenance_max_rows',
                     'auto_rebuild_semantic_pending_docs',
-                    'auto_rebuild_semantic_delta_bytes'
+                    'auto_rebuild_semantic_delta_bytes',
+                    'allow_native_semantic_hot_fallback',
+                    'native_semantic_delta_maintenance'
                 )
             )
     )
@@ -5100,6 +5392,7 @@ DECLARE
     options jsonb;
     generation_table regclass;
     target_generation_id text;
+    semantic_delta_generation_id text;
     publish_metadata jsonb;
 BEGIN
     options := ii42_index_model_options(index_name);
@@ -5148,6 +5441,16 @@ BEGIN
         generation,
         publish_metadata
     );
+
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
+        semantic_delta_generation_id :=
+            ii42_model_mutable_semantic_delta_generation_id(index_name);
+        PERFORM ii42_sae_generation_delete(
+            generation_table,
+            semantic_delta_generation_id
+        );
+        PERFORM ii42_index_native_semantic_delta_clear(index_name);
+    END IF;
 END;
 $$;
 
@@ -5156,7 +5459,11 @@ COMMENT ON FUNCTION ii42_model_generation_upsert(
     bytea,
     jsonb
 ) IS
-'Publish a model-backed generation payload using compatibility metadata from an ii42 index.';
+$ii42_comment$
+Publish a model-backed generation payload using compatibility metadata from an
+ii42 index. Replacing the base generation invalidates any materialized semantic
+delta generation and native semantic tail attached to the previous base payload.
+$ii42_comment$;
 
 CREATE FUNCTION ii42_model_generation_upsert_file(
     index_name regclass,
@@ -5391,6 +5698,9 @@ SET search_path FROM CURRENT
 AS $$
 DECLARE
     options jsonb;
+    generation_table regclass;
+    generation_id text;
+    semantic_delta_generation_id text;
 BEGIN
     options := ii42_index_model_options(index_name);
     IF NULLIF(options->>'generation_table', '') IS NULL THEN
@@ -5403,15 +5713,31 @@ BEGIN
             index_name;
     END IF;
 
-    RETURN ii42_sae_generation_delete(
-        (options->>'generation_table')::regclass,
-        options->>'generation_id'
-    );
+    generation_table := (options->>'generation_table')::regclass;
+    generation_id := options->>'generation_id';
+
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
+        semantic_delta_generation_id :=
+            ii42_model_mutable_semantic_delta_generation_id(index_name);
+        PERFORM ii42_sae_generation_delete(
+            generation_table,
+            semantic_delta_generation_id
+        );
+        PERFORM ii42_index_native_semantic_delta_clear(index_name);
+    END IF;
+
+    RETURN ii42_sae_generation_delete(generation_table, generation_id);
 END;
 $$;
 
 COMMENT ON FUNCTION ii42_model_generation_delete(regclass) IS
-'Delete the resident generation payload attached to an ii42 model-backed index.';
+$ii42_comment$
+Delete the resident generation payload attached to an ii42 model-backed index.
+When the index also has a mutable semantic bridge, the deterministic semantic
+delta generation and native semantic tail are cleared in the same lifecycle
+operation so stale semantic materialization cannot survive base generation
+deletion.
+$ii42_comment$;
 
 CREATE FUNCTION ii42_model_index_status(
     index_name regclass
@@ -6727,6 +7053,8 @@ AS $$
             'failed_encode_keeps_previous_generation_queryable', true,
             'delete_uses_tombstone_until_compaction', true,
             'vacuum_safe_overlay_contract', true,
+            'base_generation_delete_clears_semantic_materialization', true,
+            'base_generation_upsert_invalidates_semantic_materialization', true,
             'large_corpus_threshold_plan_available', true
         ),
         'a200_scope', jsonb_build_object(
@@ -6741,10 +7069,31 @@ AS $$
             'adds_wal_vacuum_failure_safety_checks', true,
             'adds_configured_foreground_debt_bridge', true,
             'adds_compaction_finalizer', true,
-            'adds_physical_semantic_delta', false
+            'adds_physical_semantic_delta', true,
+            'adds_native_semantic_delta_pages', true,
+            'native_semantic_delta_validation', true,
+            'native_semantic_delta_query_path', true,
+            'native_semantic_page_storage_role',
+                'materialized_semantic_delta_mirror',
+            'native_semantic_index_am_ingestion_attached', false,
+            'native_semantic_debt_ingestion_attached', false,
+            'native_semantic_delta_default_hot_path',
+                'native_only_or_explicit_reloption',
+            'native_semantic_delta_hot_fallback_reloption',
+                'allow_native_semantic_hot_fallback',
+            'native_semantic_delta_maintenance_reloption',
+                'native_semantic_delta_maintenance',
+            'native_semantic_delta_maintenance_default', false,
+            'native_semantic_delta_hot_default_exceptions',
+                jsonb_build_array(
+                    'generation_table_missing',
+                    'generation_table_stale',
+                    'generation_table_payload_invalid'
+                )
         ),
         'next_steps', jsonb_build_array(
-            'A200g native semantic page storage'
+            'extend native semantic pages from materialized payload fallback to '
+                || 'native index-AM semantic ingestion'
         )
     )
 $$;
@@ -6754,7 +7103,9 @@ $ii42_comment$
 Return the A200f mutable BM25+SAE maintenance contract. A200f hardens the
 worker-facing SQL overlay/debt path and adds the configured foreground debt
 bridge plus retired-generation compaction finalizer while preserving the single
-ii42 maintenance lifecycle. Native physical page storage remains later work.
+ii42 maintenance lifecycle. A200g adds native semantic payload pages as a
+validated fallback/native-only semantic source while the remaining native work
+is index-AM semantic ingestion and deeper fold integration.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_overlay_create_table(
@@ -7076,13 +7427,19 @@ BEGIN
         'generation_id', generation_id,
         'semantic_delta_overlay_attached', true,
         'physical_index_am_delta_attached', false,
+        'native_semantic_page_storage_available', true,
+        'native_semantic_page_storage_role',
+            'materialized_semantic_delta_mirror',
+        'native_semantic_index_am_ingestion_attached', false,
+        'native_semantic_ingestion_source',
+            'sql_overlay_to_generation_table_then_native_mirror',
         'delta_rows', COALESCE(stats.delta_rows, 0),
         'tombstone_rows', COALESCE(stats.tombstone_rows, 0),
         'delta_postings', COALESCE(stats.delta_postings, 0),
         'semantic_delta_bytes', COALESCE(stats.semantic_delta_bytes, 0),
         'latest_update', stats.latest_update,
         'query_uses_base_plus_delta_overlay', true,
-        'next_implementation_step', 'native_semantic_page_storage'
+        'next_implementation_step', 'native_semantic_index_am_ingestion'
     );
 END;
 $$;
@@ -7090,7 +7447,8 @@ $$;
 COMMENT ON FUNCTION ii42_model_mutable_overlay_status(regclass, regclass) IS
 $ii42_comment$
 Return A200b overlay counters for a model-backed ii42 index. These counters
-represent the SQL prototype overlay, not yet native index-AM semantic debt.
+represent the SQL overlay and the native semantic page mirror capability, not
+yet direct native index-AM semantic ingestion.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_semantic_delta_generation_id(
@@ -7221,6 +7579,7 @@ DECLARE
     shared_resident_holder_available boolean := false;
     shared_resident_published boolean := false;
     publish_metadata jsonb;
+    native_semantic_status text;
 BEGIN
     options := ii42_index_model_options(index_name);
     IF NULLIF(options->>'semantic_overlay_table', '') IS NULL THEN
@@ -7255,6 +7614,8 @@ BEGIN
             generation_table,
             delta_generation_id
         );
+        native_semantic_status :=
+            ii42_index_native_semantic_delta_clear(index_name);
         RETURN jsonb_build_object(
             'api_version', 'A210',
             'operation', 'semantic_delta_publish',
@@ -7265,7 +7626,8 @@ BEGIN
             'generation_table', generation_table::text,
             'base_generation_id', generation_id,
             'delta_generation_id', delta_generation_id,
-            'overlay_signature', overlay_signature
+            'overlay_signature', overlay_signature,
+            'native_semantic_status', native_semantic_status
         );
     END IF;
 
@@ -7306,6 +7668,8 @@ BEGIN
             generation_table,
             delta_generation_id
         );
+        native_semantic_status :=
+            ii42_index_native_semantic_delta_clear(index_name);
         RETURN jsonb_build_object(
             'api_version', 'A210',
             'operation', 'semantic_delta_publish',
@@ -7316,7 +7680,8 @@ BEGIN
             'generation_table', generation_table::text,
             'base_generation_id', generation_id,
             'delta_generation_id', delta_generation_id,
-            'overlay_signature', overlay_signature
+            'overlay_signature', overlay_signature,
+            'native_semantic_status', native_semantic_status
         );
     END IF;
 
@@ -7340,6 +7705,8 @@ BEGIN
         'base_generation_id', generation_id,
         'delta_generation_id', delta_generation_id,
         'impact_head_size', effective_head_size,
+        'generation_bytes', octet_length(generation),
+        'native_bundle_format', 'II42NSB1',
         'overlay_signature', overlay_signature
     );
 
@@ -7348,6 +7715,14 @@ BEGIN
         delta_generation_id,
         generation,
         publish_metadata
+    );
+    native_semantic_status := ii42_index_native_semantic_delta_store(
+        index_name,
+        ii42_native_semantic_delta_bundle(generation, publish_metadata),
+        CASE
+            WHEN delta_rows > 2147483647 THEN 2147483647
+            ELSE delta_rows::int4
+        END
     );
     shared_resident_holder_available := ii42_sae_shared_resident_available();
     IF shared_resident_holder_available
@@ -7383,6 +7758,7 @@ BEGIN
         'delta_rows', delta_rows,
         'generation_bytes', octet_length(generation),
         'overlay_signature', overlay_signature,
+        'native_semantic_status', native_semantic_status,
         'metadata', publish_metadata
     );
 END;
@@ -7394,8 +7770,208 @@ COMMENT ON FUNCTION ii42_model_mutable_semantic_delta_publish(
 ) IS
 $ii42_comment$
 Materialize the current A200 SQL semantic overlay into a reusable A210 semantic
-delta generation. Foreground mutable queries can attach this generation by id
-instead of rebuilding a bytea payload per backend/query.
+delta generation and mirror the compact bytes into A200g native semantic pages.
+Foreground mutable queries still attach the generation by id until the native
+query/fold integration replaces the bridge.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_semantic_delta_publish_native(
+    index_name regclass,
+    impact_head_size int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    overlay_table regclass;
+    generation_table regclass;
+    generation_id text;
+    delta_generation_id text;
+    effective_head_size int4;
+    overlay_signature jsonb;
+    delta_rows int8;
+    generation bytea;
+    deleted_old boolean := false;
+    publish_metadata jsonb;
+    native_semantic_status text;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing semantic_overlay_table option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'generation_table', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_table option',
+            index_name;
+    END IF;
+
+    overlay_table := (options->>'semantic_overlay_table')::regclass;
+    generation_table := (options->>'generation_table')::regclass;
+    generation_id := options->>'generation_id';
+    delta_generation_id :=
+        ii42_model_mutable_semantic_delta_generation_id(index_name);
+    effective_head_size := COALESCE(impact_head_size, 128);
+    IF effective_head_size <= 0 THEN
+        RAISE EXCEPTION 'ii42 semantic delta impact_head_size must be positive';
+    END IF;
+
+    overlay_signature := ii42_model_mutable_overlay_signature(
+        overlay_table,
+        index_name
+    );
+    delta_rows := (overlay_signature->>'delta_rows')::int8;
+
+    IF delta_rows = 0 THEN
+        deleted_old := ii42_sae_generation_delete(
+            generation_table,
+            delta_generation_id
+        );
+        native_semantic_status :=
+            ii42_index_native_semantic_delta_clear(index_name);
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_delta_publish_native',
+            'published', false,
+            'reason', 'no_semantic_delta_rows',
+            'deleted_old_generation', deleted_old,
+            'native_only_materialization', true,
+            'index_name', index_name::text,
+            'generation_table', generation_table::text,
+            'base_generation_id', generation_id,
+            'delta_generation_id', delta_generation_id,
+            'overlay_signature', overlay_signature,
+            'native_semantic_status', native_semantic_status
+        );
+    END IF;
+
+    DROP TABLE IF EXISTS pg_temp.ii42_mutable_delta_publish_docs;
+    CREATE TEMP TABLE ii42_mutable_delta_publish_docs (
+        doc_key text PRIMARY KEY,
+        atom_ids int4[] NOT NULL,
+        atom_weights real[] NOT NULL,
+        atom_sources int2[] NOT NULL
+    ) ON COMMIT DROP;
+
+    EXECUTE format(
+        'INSERT INTO pg_temp.ii42_mutable_delta_publish_docs ('
+        || 'doc_key, atom_ids, atom_weights, atom_sources'
+        || ') SELECT doc_key, atom_ids, atom_weights, '
+        || 'COALESCE(atom_sources, '
+        || 'array_fill(0::int2, ARRAY[cardinality(atom_ids)])) '
+        || 'FROM %s AS delta '
+        || 'WHERE index_oid = $1 '
+        || 'AND generation_id = $2 '
+        || 'AND operation = ''delta'' '
+        || 'AND atom_ids IS NOT NULL '
+        || 'AND atom_weights IS NOT NULL '
+        || 'AND NOT EXISTS ('
+        || 'SELECT 1 FROM %s AS tomb '
+        || 'WHERE tomb.index_oid = delta.index_oid '
+        || 'AND tomb.generation_id = delta.generation_id '
+        || 'AND tomb.operation = ''tombstone'' '
+        || 'AND tomb.doc_key = delta.doc_key)',
+        overlay_table,
+        overlay_table
+    )
+    USING index_name::oid, generation_id;
+    GET DIAGNOSTICS delta_rows = ROW_COUNT;
+
+    IF delta_rows = 0 THEN
+        deleted_old := ii42_sae_generation_delete(
+            generation_table,
+            delta_generation_id
+        );
+        native_semantic_status :=
+            ii42_index_native_semantic_delta_clear(index_name);
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_delta_publish_native',
+            'published', false,
+            'reason', 'all_delta_rows_tombstoned',
+            'deleted_old_generation', deleted_old,
+            'native_only_materialization', true,
+            'index_name', index_name::text,
+            'generation_table', generation_table::text,
+            'base_generation_id', generation_id,
+            'delta_generation_id', delta_generation_id,
+            'overlay_signature', overlay_signature,
+            'native_semantic_status', native_semantic_status
+        );
+    END IF;
+
+    generation := ii42_evidence_atom_build_compact_generation_from_table(
+        'pg_temp.ii42_mutable_delta_publish_docs'::regclass,
+        'doc_key'::name,
+        'atom_ids'::name,
+        'atom_weights'::name,
+        effective_head_size,
+        'atom_sources'::name
+    );
+    publish_metadata := jsonb_build_object(
+        'role', 'semantic_delta',
+        'api_version', 'A210',
+        'builder', 'ii42_evidence_atom_build_compact_generation_from_table',
+        'payload_format', 'EATMH002',
+        'compact_payload', true,
+        'materialization_source', 'native_semantic_delta_pages',
+        'native_only_materialization', true,
+        'index_name', index_name::text,
+        'index_oid', index_name::oid,
+        'generation_table', generation_table::text,
+        'base_generation_id', generation_id,
+        'delta_generation_id', delta_generation_id,
+        'impact_head_size', effective_head_size,
+        'generation_bytes', octet_length(generation),
+        'native_bundle_format', 'II42NSB1',
+        'overlay_signature', overlay_signature
+    );
+
+    native_semantic_status := ii42_index_native_semantic_delta_store(
+        index_name,
+        ii42_native_semantic_delta_bundle(generation, publish_metadata),
+        CASE
+            WHEN delta_rows > 2147483647 THEN 2147483647
+            ELSE delta_rows::int4
+        END
+    );
+    deleted_old := ii42_sae_generation_delete(
+        generation_table,
+        delta_generation_id
+    );
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_delta_publish_native',
+        'published', true,
+        'native_only_materialization', true,
+        'generation_table_generation_deleted', deleted_old,
+        'reason', 'native_semantic_delta_published',
+        'index_name', index_name::text,
+        'generation_table', generation_table::text,
+        'base_generation_id', generation_id,
+        'delta_generation_id', delta_generation_id,
+        'delta_rows', delta_rows,
+        'generation_bytes', octet_length(generation),
+        'overlay_signature', overlay_signature,
+        'native_semantic_status', native_semantic_status,
+        'metadata', publish_metadata
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_semantic_delta_publish_native(
+    regclass,
+    int4
+) IS
+$ii42_comment$
+Materialize the current A200 SQL semantic overlay directly into native semantic
+delta pages and remove the reusable generation-table semantic delta row. This is
+the A210 native-first materialization slice: it proves native pages can be the
+current semantic-delta source before direct native semantic debt ingestion lands.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_semantic_delta_status(
@@ -7414,9 +7990,18 @@ DECLARE
     overlay_signature jsonb;
     overlay_tombstone_rows int8 := 0;
     delta_metadata jsonb;
+    delta_generation bytea;
+    native_delta_metadata jsonb := '{}'::jsonb;
     generation_bytes int8;
     materialized_exists boolean := false;
     materialized_current boolean := false;
+    generation_table_materialized_exists boolean := false;
+    generation_table_materialized_current boolean := false;
+    generation_table_payload_validation text;
+    generation_table_payload_valid boolean := false;
+    generation_table_payload_error text;
+    native_materialized_exists boolean := false;
+    native_materialized_current boolean := false;
     shared_preload_resident boolean := false;
     shared_resident_holder_available boolean := false;
     shared_resident_current boolean := false;
@@ -7425,6 +8010,25 @@ DECLARE
     foreground_query_semantic_delta_complete boolean := false;
     foreground_query_offloads_semantic_delta boolean := false;
     foreground_avoids_backend_local_semantic_delta_rebuild boolean := true;
+    allow_native_semantic_hot_fallback boolean := false;
+    native_semantic_status text;
+    native_semantic_validation text;
+    native_semantic_delta_present boolean := false;
+    native_semantic_page_valid boolean := false;
+    native_semantic_delta_valid boolean := false;
+    native_semantic_bundle_valid boolean := true;
+    native_semantic_bundle_error text;
+    native_semantic_payload_validation text;
+    native_semantic_payload_valid boolean := true;
+    native_semantic_payload_sha256 text;
+    native_semantic_expected_payload_sha256 text;
+    native_semantic_payload_checksum_valid boolean := true;
+    native_semantic_delta_repair_due boolean := false;
+    native_semantic_delta_clear_due boolean := false;
+    native_semantic_delta_query_eligible boolean := false;
+    foreground_semantic_delta_query_source text;
+    native_delta_bytes bytea;
+    native_delta_payload bytea;
 BEGIN
     options := ii42_index_model_options(index_name);
     IF NULLIF(options->>'semantic_overlay_table', '') IS NULL
@@ -7442,6 +8046,10 @@ BEGIN
     overlay_table := (options->>'semantic_overlay_table')::regclass;
     generation_table := (options->>'generation_table')::regclass;
     generation_id := options->>'generation_id';
+    allow_native_semantic_hot_fallback := COALESCE(
+        (options->>'allow_native_semantic_hot_fallback')::boolean,
+        false
+    );
     delta_generation_id :=
         ii42_model_mutable_semantic_delta_generation_id(index_name);
 
@@ -7459,7 +8067,7 @@ BEGIN
     overlay_tombstone_rows := COALESCE(overlay_tombstone_rows, 0);
 
     EXECUTE format(
-        'SELECT metadata, '
+        'SELECT metadata, generation, '
         || 'CASE '
         || 'WHEN metadata->>''generation_bytes'' ~ ''^[0-9]+$'' '
         || 'THEN (metadata->>''generation_bytes'')::int8 '
@@ -7468,15 +8076,76 @@ BEGIN
         || 'FROM %s WHERE generation_id = $1',
         generation_table
     )
-    INTO delta_metadata, generation_bytes
+    INTO delta_metadata, delta_generation, generation_bytes
     USING delta_generation_id;
 
-    materialized_exists := delta_metadata IS NOT NULL;
+    native_semantic_status :=
+        ii42_index_native_semantic_delta_status(index_name);
+    native_semantic_validation :=
+        ii42_index_native_semantic_delta_validate(index_name);
+    native_semantic_delta_present :=
+        native_semantic_status LIKE '%present=true%';
+    native_semantic_page_valid :=
+        native_semantic_validation LIKE '%valid=true%';
+    native_semantic_delta_valid := native_semantic_page_valid;
+    IF native_semantic_delta_present AND native_semantic_page_valid THEN
+        native_semantic_payload_valid := false;
+        BEGIN
+            native_delta_bytes := ii42_index_native_semantic_delta_load(
+                index_name
+            );
+            native_delta_metadata :=
+                ii42_native_semantic_delta_metadata(native_delta_bytes);
+            native_delta_payload :=
+                ii42_native_semantic_delta_payload(native_delta_bytes);
+            native_semantic_payload_validation :=
+                ii42_evidence_atom_validate(native_delta_payload);
+            native_semantic_payload_valid :=
+                native_semantic_payload_validation LIKE '%valid=true%';
+            native_semantic_expected_payload_sha256 :=
+                native_delta_metadata->>'native_payload_sha256';
+            native_semantic_payload_sha256 :=
+                ii42_bytea_sha256(native_delta_payload);
+            native_semantic_payload_checksum_valid :=
+                native_semantic_expected_payload_sha256 IS NOT NULL
+                AND native_semantic_expected_payload_sha256 =
+                    native_semantic_payload_sha256;
+            native_semantic_delta_valid :=
+                native_semantic_delta_valid
+                AND native_semantic_payload_valid
+                AND native_semantic_payload_checksum_valid;
+        EXCEPTION WHEN others THEN
+            native_semantic_bundle_valid := false;
+            native_semantic_bundle_error := SQLERRM;
+            native_semantic_delta_valid := false;
+            native_semantic_payload_valid := false;
+            native_semantic_payload_checksum_valid := false;
+            native_delta_metadata := '{}'::jsonb;
+        END;
+    END IF;
+
+    generation_table_materialized_exists := delta_metadata IS NOT NULL;
+    IF generation_table_materialized_exists THEN
+        BEGIN
+            generation_table_payload_validation :=
+                ii42_evidence_atom_validate(delta_generation);
+            generation_table_payload_valid :=
+                generation_table_payload_validation LIKE '%valid=true%';
+        EXCEPTION WHEN others THEN
+            generation_table_payload_validation := NULL;
+            generation_table_payload_valid := false;
+            generation_table_payload_error := SQLERRM;
+        END;
+    END IF;
+    native_materialized_exists :=
+        COALESCE(native_delta_metadata->>'role', '') = 'semantic_delta';
+    materialized_exists :=
+        generation_table_materialized_exists OR native_materialized_exists;
     IF materialized_exists AND overlay_delta_rows > 0 THEN
         /*
          * The full overlay signature serializes atom arrays. Status callers
-         * only need that cost when an existing materialized semantic delta may
-         * be current and needs an exact identity comparison.
+         * only need that cost when a generation-table row or native semantic
+         * bundle may be current and needs an exact identity comparison.
          */
         overlay_signature := ii42_model_mutable_overlay_signature(
             overlay_table,
@@ -7501,21 +8170,50 @@ BEGIN
                 END
         );
     END IF;
-    materialized_current :=
-        materialized_exists
+    generation_table_materialized_current :=
+        generation_table_materialized_exists
+        AND generation_table_payload_valid
         AND overlay_signature_complete
         AND delta_metadata->>'role' = 'semantic_delta'
         AND delta_metadata->>'base_generation_id' = generation_id
         AND delta_metadata->'overlay_signature' = overlay_signature;
+    native_materialized_current :=
+        native_semantic_delta_valid
+        AND native_materialized_exists
+        AND overlay_signature_complete
+        AND native_delta_metadata->>'base_generation_id' = generation_id
+        AND native_delta_metadata->'overlay_signature' = overlay_signature;
+    materialized_current :=
+        generation_table_materialized_current OR native_materialized_current;
     shared_preload_resident := ii42_index_shared_preload_resident(index_name);
     shared_resident_holder_available := ii42_sae_shared_resident_available();
-    IF materialized_exists THEN
+    IF generation_table_materialized_current THEN
         shared_resident_current := ii42_sae_generation_shared_resident(
             generation_table,
             delta_generation_id,
             'evidence_atom'
         );
     END IF;
+    native_semantic_delta_repair_due :=
+        overlay_delta_rows > 0
+        AND generation_table_materialized_current
+        AND (
+            NOT native_semantic_delta_present
+            OR NOT native_semantic_delta_valid
+        );
+    native_semantic_delta_clear_due :=
+        overlay_delta_rows = 0
+        AND native_semantic_delta_present;
+    native_semantic_delta_query_eligible :=
+        materialized_current
+        AND native_semantic_delta_present
+        AND native_semantic_delta_valid
+        AND (
+            NOT shared_preload_resident
+            OR NOT shared_resident_holder_available
+            OR NOT generation_table_materialized_current
+            OR allow_native_semantic_hot_fallback
+        );
     foreground_query_semantic_delta_complete :=
         overlay_delta_rows = 0
         OR (
@@ -7524,6 +8222,7 @@ BEGIN
                 NOT shared_preload_resident
                 OR NOT shared_resident_holder_available
                 OR shared_resident_current
+                OR native_semantic_delta_query_eligible
             )
         );
     foreground_query_offloads_semantic_delta :=
@@ -7534,50 +8233,111 @@ BEGIN
             OR (
                 shared_resident_holder_available
                 AND NOT shared_resident_current
+                AND NOT native_semantic_delta_query_eligible
             )
         );
     foreground_avoids_backend_local_semantic_delta_rebuild :=
         overlay_delta_rows = 0
         OR shared_resident_current
+        OR native_semantic_delta_query_eligible
         OR foreground_query_offloads_semantic_delta;
+    foreground_semantic_delta_query_source := CASE
+        WHEN overlay_delta_rows = 0 THEN
+            'base_only_no_semantic_delta'
+        WHEN materialized_current
+            AND shared_preload_resident
+            AND shared_resident_holder_available
+            AND shared_resident_current THEN
+            'shared_resident_semantic_delta'
+        WHEN native_semantic_delta_query_eligible THEN
+            'native_semantic_delta_pages'
+        WHEN materialized_current AND NOT shared_preload_resident THEN
+            'generation_table_semantic_delta'
+        WHEN NOT materialized_current AND NOT shared_preload_resident THEN
+            'local_build_and_worker_wakeup'
+        WHEN foreground_query_offloads_semantic_delta THEN
+            'base_eventual_worker_wakeup'
+        ELSE
+            'base_only_semantic_delta_unavailable'
+    END;
 
     RETURN jsonb_build_object(
         'api_version', 'A210',
         'index_name', index_name::text,
         'generation_table', generation_table::text,
         'base_generation_id', generation_id,
-        'delta_generation_id', delta_generation_id,
+            'delta_generation_id', delta_generation_id,
         'semantic_delta_generation_available', true,
         'materialized_generation_exists', materialized_exists,
         'materialized_generation_current', materialized_current,
+        'generation_table_materialized_exists',
+            generation_table_materialized_exists,
+        'generation_table_materialized_current',
+            generation_table_materialized_current,
+        'native_materialized_exists', native_materialized_exists,
+        'native_materialized_current', native_materialized_current,
         'shared_preload_resident', shared_preload_resident,
         'shared_resident_available', shared_resident_holder_available,
         'shared_resident_holder_available',
             shared_resident_holder_available,
         'shared_resident_current', shared_resident_current,
         'shared_resident_publish_due',
-            materialized_current
+            generation_table_materialized_current
             AND shared_preload_resident
             AND shared_resident_holder_available
             AND NOT shared_resident_current,
         'needs_publish',
             ((overlay_signature->>'delta_rows')::int8 > 0)
-            AND NOT materialized_current,
+            AND (
+                NOT materialized_current
+                OR native_semantic_delta_repair_due
+            ),
         'safe_to_delete_materialized_delta',
             ((overlay_signature->>'delta_rows')::int8 = 0)
-            AND materialized_exists,
+            AND (
+                materialized_exists
+                OR native_semantic_delta_clear_due
+            ),
         'generation_bytes', COALESCE(generation_bytes, 0),
+        'native_generation_bytes',
+            COALESCE((native_delta_metadata->>'generation_bytes')::int8, 0),
         'payload_format', COALESCE(
             delta_metadata->>'payload_format',
+            native_delta_metadata->>'payload_format',
             'unknown'
         ),
         'compact_payload', COALESCE(
             (delta_metadata->>'compact_payload')::boolean,
+            (native_delta_metadata->>'compact_payload')::boolean,
             false
         ),
         'overlay_signature', overlay_signature,
         'overlay_signature_complete', overlay_signature_complete,
         'generation_metadata', COALESCE(delta_metadata, '{}'::jsonb),
+        'native_semantic_metadata', native_delta_metadata,
+        'native_semantic_status', native_semantic_status,
+        'native_semantic_validation', native_semantic_validation,
+        'native_semantic_delta_present', native_semantic_delta_present,
+        'native_semantic_page_valid', native_semantic_page_valid,
+        'native_semantic_delta_valid', native_semantic_delta_valid,
+        'native_semantic_bundle_valid', native_semantic_bundle_valid,
+        'native_semantic_bundle_error', native_semantic_bundle_error,
+        'native_semantic_payload_valid', native_semantic_payload_valid,
+        'native_semantic_payload_validation',
+            native_semantic_payload_validation,
+        'native_semantic_delta_repair_due',
+            native_semantic_delta_repair_due,
+        'native_semantic_delta_clear_due',
+            native_semantic_delta_clear_due,
+        'native_semantic_delta_query_eligible',
+            native_semantic_delta_query_eligible,
+        'allow_native_semantic_hot_fallback',
+            allow_native_semantic_hot_fallback,
+        'foreground_semantic_delta_query_source',
+            foreground_semantic_delta_query_source,
+        'foreground_uses_native_semantic_delta',
+            foreground_semantic_delta_query_source =
+                'native_semantic_delta_pages',
         'foreground_query_semantic_delta_complete',
             foreground_query_semantic_delta_complete,
         'foreground_query_offloads_semantic_delta',
@@ -7589,14 +8349,29 @@ BEGIN
             AND (
                 NOT shared_resident_holder_available
                 OR shared_resident_current
+                OR native_semantic_delta_query_eligible
             ),
         'foreground_query_offloads_until_shared_resident',
-            materialized_current
+            generation_table_materialized_current
             AND shared_preload_resident
             AND shared_resident_holder_available
             AND NOT shared_resident_current,
         'fallback_local_build_possible',
             NOT materialized_current
+    )
+    || jsonb_build_object(
+        'generation_table_payload_valid',
+            generation_table_payload_valid,
+        'generation_table_payload_validation',
+            generation_table_payload_validation,
+        'generation_table_payload_error',
+            generation_table_payload_error,
+        'native_semantic_payload_sha256',
+            native_semantic_payload_sha256,
+        'native_semantic_expected_payload_sha256',
+            native_semantic_expected_payload_sha256,
+        'native_semantic_payload_checksum_valid',
+            native_semantic_payload_checksum_valid
     );
 END;
 $$;
@@ -7610,10 +8385,16 @@ semantic delta. When a shared resident holder is available,
 `query_prefers_materialized_semantic_delta` only becomes true after the current
 semantic delta is resident too; otherwise shared-preload foreground queries
 prefer base eventual reads plus worker wakeup over backend-local payload
-parsing. The status path is counts-first: it computes the full atom-array
+parsing. A200g also mirrors published compact semantic deltas into native index
+pages and exposes low-level native page counters plus the effective foreground
+semantic delta query source. Native pages must pass metapage/page-header
+validation before status marks them query-eligible. Generation-table semantic
+payloads must also parse as evidence-atom payloads before they count as current,
+so a metadata-current but corrupt bridge row can no longer suppress a valid
+native mirror. The status path is counts-first: it computes the full atom-array
 overlay signature only when an existing materialized generation needs an exact
 currentness comparison.
-$ii42_comment$;
+	$ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_semantic_delta_publish_shared(
     index_name regclass
@@ -7984,7 +8765,7 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_resolve(
 $ii42_comment$
 Resolve pending A200c semantic debt rows as encoded, cleared, or failed. This
 is the worker-facing state transition used by A200d/A200e semantic maintenance
-before native semantic page storage lands.
+before native semantic query/fold integration lands.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_status(
@@ -8042,6 +8823,12 @@ BEGIN
         'generation_id', generation_id,
         'debt_ledger_attached', true,
         'native_index_am_counters_attached', false,
+        'native_semantic_page_storage_available', true,
+        'native_semantic_page_storage_role',
+            'materialized_semantic_delta_mirror',
+        'native_semantic_debt_ingestion_attached', false,
+        'semantic_debt_ingestion_source',
+            'sql_debt_ledger_to_overlay_then_native_mirror',
         'pending_encode_tuples', COALESCE(stats.pending_encode_rows, 0),
         'pending_replace_tuples', COALESCE(stats.pending_replace_rows, 0),
         'pending_delete_tuples', COALESCE(stats.pending_delete_rows, 0),
@@ -8056,7 +8843,7 @@ BEGIN
             OR COALESCE(stats.failed_rows, 0) > 0,
         'latest_update', stats.latest_update,
         'last_semantic_encode_error', stats.latest_error,
-        'next_implementation_step', 'native_semantic_page_storage'
+        'next_implementation_step', 'native_semantic_index_am_ingestion'
     );
 END;
 $$;
@@ -8100,6 +8887,7 @@ DECLARE
     semantic_doc_threshold int4;
     semantic_delta_threshold int4;
     worker_max_rows int4;
+    native_only_semantic_delta_maintenance boolean := false;
     maintenance_due boolean;
     materialized_delta_needs_publish boolean := false;
     materialized_delta_needs_delete boolean := false;
@@ -8139,6 +8927,10 @@ BEGIN
     worker_max_rows := COALESCE(
         NULLIF((options->>'semantic_maintenance_max_rows')::int4, 0),
         32
+    );
+    native_only_semantic_delta_maintenance := COALESCE(
+        (options->>'native_semantic_delta_maintenance')::boolean,
+        false
     );
 
     IF NULLIF(options->>'semantic_debt_table', '') IS NOT NULL THEN
@@ -8271,6 +9063,21 @@ BEGIN
         'maintenance_priority', jsonb_build_object(
             'shared_resident_repair',
                 materialized_delta_shared_publish_due,
+            'native_semantic_repair_or_clear',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'native_semantic_delta_repair_due'
+                    )::boolean,
+                    false
+                )
+                OR COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'native_semantic_delta_clear_due'
+                    )::boolean,
+                    false
+                ),
             'urgent', urgent_due,
             'stale_lexical_debt',
                 COALESCE((details_json->>'stale')::boolean, false),
@@ -8285,6 +9092,7 @@ BEGIN
             'ordering',
                 ARRAY[
                     'shared_resident_repair',
+                    'native_semantic_repair_or_clear',
                     'lexical_delta_publish_due',
                     'tombstone_delta_publish_due',
                     'covered_delta_fold_due',
@@ -8305,6 +9113,20 @@ BEGIN
         ),
         'worker_batch_rows',
             GREATEST(1, LEAST(worker_max_rows, GREATEST(pending_total, 1))::int4),
+        'maintenance_policy', jsonb_build_object(
+            'native_only_semantic_delta_maintenance',
+                native_only_semantic_delta_maintenance,
+            'native_semantic_delta_maintenance_reloption',
+                'native_semantic_delta_maintenance',
+            'default_worker_route',
+                CASE
+                    WHEN native_only_semantic_delta_maintenance
+                        THEN 'native_semantic_pages_only'
+                    ELSE 'generation_table_bridge'
+                END,
+            'default_preserves_hot_shared_resident_policy',
+                NOT native_only_semantic_delta_maintenance
+        ),
         'thresholds', jsonb_build_object(
             'semantic_maintenance_max_rows', worker_max_rows,
             'auto_rebuild_semantic_pending_docs', semantic_doc_threshold,
@@ -8354,7 +9176,11 @@ BEGIN
             'vacuum_safe_overlay_contract', true,
             'failed_encode_keeps_previous_generation_queryable', true,
             'delete_uses_tombstone_until_compaction', true,
-            'native_index_am_semantic_pages_attached', false
+            'native_index_am_semantic_pages_attached', true,
+            'native_semantic_delta_maintenance_enabled',
+                native_only_semantic_delta_maintenance,
+            'native_semantic_missing_pages_trigger_republish', true,
+            'native_semantic_orphan_pages_trigger_clear', true
         ),
         'raw', jsonb_build_object(
             'index_details', details_json,
@@ -8458,12 +9284,15 @@ DECLARE
     delta_rows int8 := 0;
     tombstone_rows int8 := 0;
     active_generation_id text;
+    semantic_delta_status jsonb;
+    native_semantic_clear_due boolean := false;
 BEGIN
     options := ii42_index_model_options(index_name);
     active_generation_id := options->>'generation_id';
     maintenance_plan := ii42_model_semantic_maintenance_plan(index_name);
     debt_status := maintenance_plan->'semantic_debt';
     overlay_status := maintenance_plan->'semantic_overlay';
+    semantic_delta_status := maintenance_plan->'semantic_delta_generation';
     pending_total := COALESCE(
         (debt_status->>'pending_total_tuples')::int8,
         0
@@ -8474,6 +9303,10 @@ BEGIN
         (overlay_status->>'tombstone_rows')::int8,
         0
     );
+    native_semantic_clear_due := COALESCE(
+        (semantic_delta_status->>'native_semantic_delta_clear_due')::boolean,
+        false
+    );
 
     RETURN jsonb_build_object(
         'api_version', 'A200f',
@@ -8481,9 +9314,11 @@ BEGIN
         'index_name', index_name::text,
         'active_generation_id', active_generation_id,
         'physical_storage_state', 'sql_overlay_native_bridge',
-        'native_index_am_semantic_pages_attached', false,
+        'native_index_am_semantic_pages_attached', true,
         'configured_foreground_debt_bridge', true,
         'retired_generation_finalizer_available', true,
+        'native_semantic_tail_clear_due', native_semantic_clear_due,
+        'finalize_clears_orphan_native_semantic_tail', true,
         'requires_new_generation_publish',
             delta_rows > 0 OR tombstone_rows > 0,
         'can_compact_active_generation_in_sql',
@@ -8504,10 +9339,12 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_compaction_plan(regclass) IS
 $ii42_comment$
-Return the A200f compaction plan for mutable model-backed indexes. Active
+Return the A200f/A200g compaction plan for mutable model-backed indexes. Active
 generation compaction still requires publishing a rebuilt generation; this
-function exposes whether the SQL overlay/debt state is ready for that step and
-whether retired generation rows can be finalized.
+function exposes whether the SQL overlay/debt state is ready for that step,
+whether retired generation rows can be finalized, and whether finalize can clear
+an orphan native semantic tail after the active generation has no semantic
+delta overlay.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_compaction_finalize(
@@ -8526,6 +9363,10 @@ DECLARE
     active_generation_id text;
     overlay_deleted int8 := 0;
     debt_deleted int8 := 0;
+    semantic_delta_status jsonb := '{}'::jsonb;
+    semantic_delta_finalize jsonb := '{}'::jsonb;
+    semantic_delta_finalize_error text;
+    native_semantic_tail_cleared boolean := false;
 BEGIN
     options := ii42_index_model_options(index_name);
     active_generation_id := options->>'generation_id';
@@ -8569,6 +9410,42 @@ BEGIN
         GET DIAGNOSTICS debt_deleted = ROW_COUNT;
     END IF;
 
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL
+        AND NULLIF(options->>'generation_table', '') IS NOT NULL THEN
+        BEGIN
+            semantic_delta_status :=
+                ii42_model_mutable_semantic_delta_status(index_name);
+            IF COALESCE(
+                (
+                    semantic_delta_status
+                    ->>'safe_to_delete_materialized_delta'
+                )::boolean,
+                false
+            ) THEN
+                /*
+                 * Use the single semantic-delta publish/delete path for native
+                 * tail cleanup. That keeps generation-table deletion, native
+                 * page clearing, and status semantics in one place.
+                 */
+                semantic_delta_finalize :=
+                    ii42_model_mutable_semantic_delta_publish(index_name);
+                native_semantic_tail_cleared :=
+                    COALESCE(
+                        semantic_delta_finalize->>'native_semantic_status',
+                        ''
+                    ) LIKE '%present=false%';
+            END IF;
+        EXCEPTION WHEN others THEN
+            semantic_delta_finalize_error := SQLERRM;
+            semantic_delta_finalize := jsonb_build_object(
+                'api_version', 'A210',
+                'operation', 'semantic_delta_finalize',
+                'cleared', false,
+                'error', semantic_delta_finalize_error
+            );
+        END;
+    END IF;
+
     RETURN jsonb_build_object(
         'api_version', 'A200f',
         'operation', 'mutable_compaction_finalize',
@@ -8579,6 +9456,9 @@ BEGIN
         'debt_table', debt_table::text,
         'overlay_rows_deleted', overlay_deleted,
         'debt_rows_deleted', debt_deleted,
+        'native_semantic_tail_cleared', native_semantic_tail_cleared,
+        'semantic_delta_finalize', semantic_delta_finalize,
+        'semantic_delta_finalize_error', semantic_delta_finalize_error,
         'metadata', COALESCE(metadata, '{}'::jsonb),
         'active_generation_preserved', true
     );
@@ -8593,12 +9473,15 @@ COMMENT ON FUNCTION ii42_model_mutable_compaction_finalize(
 $ii42_comment$
 Finalize A200f SQL overlay/debt rows for retired semantic generations after an
 operator or worker has published a rebuilt active generation. The helper refuses
-to clear rows for the current active generation.
+to clear rows for the current active generation. A200g also lets the finalizer
+clear an orphan native semantic tail through the existing semantic-delta
+publish/delete path when the active generation has no semantic overlay left.
 $ii42_comment$;
 
-CREATE FUNCTION ii42_model_semantic_debt_maintain(
+CREATE FUNCTION ii42_model_semantic_debt_maintain_internal(
     index_name regclass,
-    max_rows int4 DEFAULT NULL
+    max_rows int4 DEFAULT NULL,
+    native_only_semantic_delta boolean DEFAULT false
 )
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
@@ -8639,6 +9522,7 @@ BEGIN
             'encoded_rows', 0,
             'tombstone_rows', 0,
             'failed_rows', 0,
+            'native_only_semantic_delta', native_only_semantic_delta,
             'worker_consumes_semantic_debt', true
         );
     END IF;
@@ -8824,9 +9708,17 @@ BEGIN
                 )::boolean,
                 false
             ) THEN
-            semantic_delta_publish :=
-                ii42_model_mutable_semantic_delta_publish(index_name);
-        ELSIF COALESCE(
+            IF native_only_semantic_delta THEN
+                semantic_delta_publish :=
+                    ii42_model_mutable_semantic_delta_publish_native(
+                        index_name
+                    );
+            ELSE
+                semantic_delta_publish :=
+                    ii42_model_mutable_semantic_delta_publish(index_name);
+            END IF;
+        ELSIF NOT native_only_semantic_delta
+            AND COALESCE(
             (
                 maintenance_plan
                 #>>'{semantic_delta_generation,shared_resident_publish_due}'
@@ -8840,7 +9732,12 @@ BEGIN
         semantic_delta_error := SQLERRM;
         semantic_delta_publish := jsonb_build_object(
             'api_version', 'A210',
-            'operation', 'semantic_delta_publish',
+            'operation',
+                CASE
+                    WHEN native_only_semantic_delta
+                        THEN 'semantic_delta_publish_native'
+                    ELSE 'semantic_delta_publish'
+                END,
             'published', false,
             'reason', 'semantic_delta_publish_failed',
             'error', semantic_delta_error,
@@ -8893,10 +9790,87 @@ BEGIN
         'failed_rows', failed_rows,
         'failures', failures,
         'effective_max_rows', effective_max_rows,
+        'native_only_semantic_delta', native_only_semantic_delta,
         'maintenance_plan', maintenance_plan,
         'semantic_delta_publish', semantic_delta_publish,
+        'semantic_delta_native_status',
+            NULLIF(semantic_delta_publish->>'native_semantic_status', ''),
+        'semantic_delta_native_publish_attempted',
+            semantic_delta_publish ? 'native_semantic_status',
+        'native_semantic_delta_present_after_publish',
+            COALESCE(
+                (semantic_delta_publish->>'native_semantic_status')
+                    LIKE '%present=true%',
+                false
+            ),
+        'native_semantic_delta_cleared_after_publish',
+            COALESCE(
+                (semantic_delta_publish->>'native_semantic_status')
+                    LIKE '%present=false%',
+                false
+            ),
+        'semantic_delta_materialization_source',
+            CASE
+                WHEN semantic_delta_publish->>'operation'
+                        = 'semantic_delta_publish_native'
+                    AND COALESCE(
+                        (semantic_delta_publish->>'published')::boolean,
+                        false
+                    )
+                    THEN 'native_semantic_pages_only'
+                WHEN COALESCE(
+                    (semantic_delta_publish->>'shared_resident_published')
+                        ::boolean,
+                    false
+                ) THEN 'shared_resident_and_native_pages'
+                WHEN COALESCE(
+                    (semantic_delta_publish->>'published')::boolean,
+                    false
+                ) AND semantic_delta_publish ? 'native_semantic_status'
+                    THEN 'generation_table_and_native_pages'
+                WHEN COALESCE(
+                    (
+                        semantic_delta_publish
+                        ->>'deleted_old_generation'
+                    )::boolean,
+                    false
+                ) THEN 'semantic_delta_cleared'
+                WHEN semantic_delta_publish->>'operation'
+                        = 'semantic_delta_publish_shared'
+                    THEN 'shared_resident_only'
+                ELSE 'none'
+            END,
         'semantic_delta_error', semantic_delta_error,
         'worker_consumes_semantic_debt', true
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_debt_maintain_internal(
+    regclass,
+    int4,
+    boolean
+) IS
+$ii42_comment$
+Internal A210 semantic-debt maintenance implementation shared by the default
+generation-table bridge and the native-only semantic page materialization path.
+The native-only mode is intentionally explicit so existing C workers keep the
+same hot shared-resident semantics until direct native semantic ingestion lands.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_debt_maintain(
+    index_name regclass,
+    max_rows int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+BEGIN
+    RETURN ii42_model_semantic_debt_maintain_internal(
+        index_name,
+        max_rows,
+        false
     );
 END;
 $$;
@@ -8907,8 +9881,37 @@ Process pending A200c semantic debt for one model-backed ii42 index. This is the
 A200e worker-facing semantic maintenance step: it derives batch sizing from the
 configured semantic maintenance plan, locks pending rows with SKIP LOCKED,
 encodes text through the configured model runtime, writes semantic
-delta/tombstone rows to the configured overlay, and resolves debt without
-introducing a separate SAE scheduler.
+delta/tombstone rows to the configured overlay, publishes or clears the reusable
+semantic delta generation plus native semantic page mirror, and resolves debt
+without introducing a separate SAE scheduler.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_debt_maintain_native(
+    index_name regclass,
+    max_rows int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+BEGIN
+    RETURN ii42_model_semantic_debt_maintain_internal(
+        index_name,
+        max_rows,
+        true
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_debt_maintain_native(
+    regclass,
+    int4
+) IS
+$ii42_comment$
+Process pending semantic debt and materialize the resulting semantic delta only
+into native semantic pages. This is an explicit A210 bridge for testing and
+operators; default workers still use ii42_model_semantic_debt_maintain until
+native index-AM semantic ingestion becomes the primary mutable path.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_maintenance_status(
@@ -8945,6 +9948,12 @@ DECLARE
     generation_exists boolean := false;
     generation_ready boolean := false;
     text_query_ready boolean := false;
+    pending_lexical_total int8 := 0;
+    lexical_delta_records int8 := 0;
+    covered_delta_fold_due boolean := false;
+    lightweight_fold_execution_ready boolean := false;
+    lightweight_fold_blocker text := 'not_fold_due';
+    rebuild_required boolean := false;
 BEGIN
     BEGIN
         SELECT *
@@ -9052,6 +10061,7 @@ BEGIN
             'worker_consumes_semantic_debt', true,
             'maintenance_priority', jsonb_build_object(
                 'shared_resident_repair', false,
+                'native_semantic_repair_or_clear', false,
                 'urgent', false,
                 'stale_lexical_debt',
                     COALESCE((details_json->>'stale')::boolean, false),
@@ -9075,6 +10085,39 @@ BEGIN
         generation_cache_status := ii42_generation_cache_state_json(index_name);
     EXCEPTION WHEN others THEN
         generation_cache_error := SQLERRM;
+    END;
+
+    pending_lexical_total :=
+        COALESCE((details_json->>'pending_writes')::int8, 0) +
+        COALESCE((details_json->>'pending_deletes')::int8, 0);
+    lexical_delta_records :=
+        COALESCE((details_json->>'delta_records')::int8, 0);
+    covered_delta_fold_due := COALESCE(
+        (
+            generation_cache_status
+            #>>'{shared_holder_effective,covered_delta_fold_due}'
+        )::boolean,
+        false
+    );
+    rebuild_required := COALESCE(
+        (details_json->>'rebuild_required')::boolean,
+        false
+    );
+    lightweight_fold_execution_ready :=
+        covered_delta_fold_due
+        AND NOT rebuild_required
+        AND lexical_delta_records > 0
+        AND lexical_delta_records = pending_lexical_total;
+    lightweight_fold_blocker := CASE
+        WHEN lightweight_fold_execution_ready THEN 'none'
+        WHEN rebuild_required THEN 'rebuild_required'
+        WHEN pending_lexical_total > 0 AND lexical_delta_records = 0 THEN
+            'counter_only_or_unrecorded_payload'
+        WHEN lexical_delta_records > 0
+            AND lexical_delta_records <> pending_lexical_total THEN
+            'incomplete_delta_payload'
+        WHEN NOT covered_delta_fold_due THEN 'not_fold_due'
+        ELSE 'not_eligible'
     END;
 
     RETURN jsonb_build_object(
@@ -9141,6 +10184,12 @@ BEGIN
                     'source', 'A200e_unconfigured_debt_ledger',
                     'debt_ledger_attached', false,
                     'native_index_am_counters_attached', false,
+                    'native_semantic_page_storage_available', false,
+                    'native_semantic_page_storage_role',
+                        'semantic_bridge_unconfigured',
+                    'native_semantic_debt_ingestion_attached', false,
+                    'semantic_debt_ingestion_source',
+                        'semantic_bridge_unconfigured',
                     'pending_encode_tuples', 0,
                     'pending_replace_tuples', 0,
                     'pending_delete_tuples', 0,
@@ -9166,6 +10215,34 @@ BEGIN
                 'semantic_delta_overlay_api_available', true,
                 'semantic_delta_overlay_attached',
                     overlay_status IS NOT NULL,
+                'native_semantic_page_storage_available',
+                    COALESCE(
+                        (
+                            overlay_status
+                            ->>'native_semantic_page_storage_available'
+                        )::boolean,
+                        false
+                    ),
+                'native_semantic_page_storage_role',
+                    COALESCE(
+                        overlay_status
+                            ->>'native_semantic_page_storage_role',
+                        'semantic_bridge_unconfigured'
+                    ),
+                'native_semantic_index_am_ingestion_attached',
+                    COALESCE(
+                        (
+                            overlay_status
+                            ->>'native_semantic_index_am_ingestion_attached'
+                        )::boolean,
+                        false
+                    ),
+                'native_semantic_ingestion_source',
+                    COALESCE(
+                        overlay_status
+                            ->>'native_semantic_ingestion_source',
+                        'semantic_bridge_unconfigured'
+                    ),
                 'semantic_delta_generation_bridge',
                     COALESCE(
                         semantic_delta_status,
@@ -9193,6 +10270,27 @@ BEGIN
             'uses_existing_ii42_workers', true,
             'separate_sae_scheduler', false,
             'worker_ready_for_semantic_debt', true,
+            'native_semantic_page_storage_available',
+                COALESCE(
+                    (
+                        semantic_debt_status
+                        ->>'native_semantic_page_storage_available'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_debt_ingestion_attached',
+                COALESCE(
+                    (
+                        semantic_debt_status
+                        ->>'native_semantic_debt_ingestion_attached'
+                    )::boolean,
+                    false
+                ),
+            'semantic_debt_ingestion_source',
+                COALESCE(
+                    semantic_debt_status->>'semantic_debt_ingestion_source',
+                    'semantic_bridge_unconfigured'
+                ),
             'semantic_maintenance_plan',
                 semantic_maintenance_plan,
             'semantic_maintenance_due',
@@ -9205,8 +10303,34 @@ BEGIN
                     (semantic_maintenance_plan->>'compaction_due')::boolean,
                     false
                 ),
+            'lightweight_multi_delta_fold_candidate',
+                covered_delta_fold_due AND NOT rebuild_required,
+            'lightweight_multi_delta_fold_execution_ready',
+                lightweight_fold_execution_ready,
+            'lightweight_multi_delta_fold_blocker',
+                lightweight_fold_blocker,
+            'lightweight_multi_delta_fold_requires_payload_complete',
+                true,
+            'current_fold_strategy',
+                CASE
+                    WHEN lightweight_fold_execution_ready
+                    THEN 'lightweight_multi_delta_fold'
+                    WHEN covered_delta_fold_due
+                    THEN 'full_rebuild_fallback'
+                    ELSE 'none'
+                END,
+            'target_fold_strategy',
+                CASE
+                    WHEN covered_delta_fold_due
+                    THEN 'lightweight_multi_delta_fold'
+                    ELSE 'none'
+                END,
             'next_implementation_step',
-                'A200g_native_semantic_page_storage',
+                CASE
+                    WHEN lightweight_fold_execution_ready
+                    THEN 'extend_lightweight_fold_beyond_payload_complete_deltas'
+                    ELSE 'none'
+                END,
             'configured_foreground_debt_bridge', true,
             'retired_generation_finalizer_available', true,
             'foreground_encode_required',
@@ -9256,13 +10380,13 @@ BEGIN
                     false
                 ),
             'covered_delta_fold_due',
-                COALESCE(
-                    (
-                        generation_cache_status
-                        #>>'{shared_holder_effective,covered_delta_fold_due}'
-                    )::boolean,
-                    false
-                ),
+                covered_delta_fold_due,
+            'lightweight_multi_delta_fold_candidate',
+                covered_delta_fold_due AND NOT rebuild_required,
+            'lightweight_multi_delta_fold_execution_ready',
+                lightweight_fold_execution_ready,
+            'lightweight_multi_delta_fold_blocker',
+                lightweight_fold_blocker,
             'lexical_tombstone_delta_query_complete',
                 COALESCE(
                     (
@@ -9300,6 +10424,14 @@ BEGIN
                     (
                         semantic_maintenance_plan
                         #>>'{maintenance_priority,shared_resident_repair}'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_repair_or_clear_priority',
+                COALESCE(
+                    (
+                        semantic_maintenance_plan
+                        #>>'{maintenance_priority,native_semantic_repair_or_clear}'
                     )::boolean,
                     false
                 ),
@@ -9434,6 +10566,195 @@ BEGIN
             'semantic_delta_error', semantic_delta_error,
             'generation_cache_error', generation_cache_error
         )
+    )
+    || jsonb_build_object(
+        'native_semantic_lifecycle', jsonb_build_object(
+            'present',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'native_semantic_delta_present'
+                    )::boolean,
+                    false
+                ),
+            'page_valid',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'native_semantic_page_valid'
+                    )::boolean,
+                    false
+                ),
+            'bundle_valid',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'native_semantic_bundle_valid'
+                    )::boolean,
+                    false
+                ),
+            'payload_checksum_valid',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'native_semantic_payload_checksum_valid'
+                    )::boolean,
+                    false
+                ),
+            'payload_valid',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'native_semantic_payload_valid'
+                    )::boolean,
+                    false
+                ),
+            'query_eligible',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'native_semantic_delta_query_eligible'
+                    )::boolean,
+                    false
+                ),
+            'repair_due',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'native_semantic_delta_repair_due'
+                    )::boolean,
+                    false
+                ),
+            'clear_due',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'native_semantic_delta_clear_due'
+                    )::boolean,
+                    false
+                ),
+            'generation_table_current',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'generation_table_materialized_current'
+                    )::boolean,
+                    false
+                ),
+            'generation_table_payload_valid',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'generation_table_payload_valid'
+                    )::boolean,
+                    false
+                ),
+            'materialized_current',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'materialized_generation_current'
+                    )::boolean,
+                    false
+                ),
+            'native_current',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'native_materialized_current'
+                    )::boolean,
+                    false
+                ),
+            'query_source',
+                semantic_delta_status->>'foreground_semantic_delta_query_source',
+            'uses_native_query',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'foreground_uses_native_semantic_delta'
+                    )::boolean,
+                    false
+                ),
+            'query_complete',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'foreground_query_semantic_delta_complete'
+                    )::boolean,
+                    true
+                ),
+            'foreground_offload_active',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'foreground_query_offloads_semantic_delta'
+                    )::boolean,
+                    false
+                ),
+            'avoids_backend_local_rebuild',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'foreground_avoids_backend_local_semantic_delta_rebuild'
+                    )::boolean,
+                    true
+                ),
+            'shared_preload_resident',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'shared_preload_resident'
+                    )::boolean,
+                    false
+                ),
+            'shared_resident_available',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'shared_resident_holder_available'
+                    )::boolean,
+                    false
+                ),
+            'shared_resident_current',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'shared_resident_current'
+                    )::boolean,
+                    false
+                ),
+            'shared_resident_publish_due',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'shared_resident_publish_due'
+                    )::boolean,
+                    false
+                ),
+            'hot_fallback_allowed',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'allow_native_semantic_hot_fallback'
+                    )::boolean,
+                    false
+                ),
+            'repair_or_clear_due',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'native_semantic_delta_repair_due'
+                    )::boolean,
+                    false
+                )
+                OR COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'native_semantic_delta_clear_due'
+                    )::boolean,
+                    false
+                )
+        )
     );
 END;
 $$;
@@ -9443,9 +10764,10 @@ $ii42_comment$
 Return A200f mutable BM25+SAE maintenance status for an ii42 index. The current
 implementation combines existing lexical debt, model deployment readiness, SQL
 overlay prototype availability, optional semantic-debt ledger counters, and
-worker-facing semantic debt processing with a threshold and hardening plan before
-native semantic page storage lands. A200f also exposes the configured DML debt
-bridge and retired-generation compaction finalizer.
+worker-facing semantic debt processing with a threshold and hardening plan while
+A200g native semantic pages are still being wired into query/fold paths. A200f
+also exposes the configured DML debt bridge and retired-generation compaction
+finalizer.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_deployment_status(
@@ -9912,10 +11234,27 @@ DECLARE
     delta_metadata jsonb;
     overlay_signature jsonb;
     use_materialized_delta boolean := false;
+    use_native_materialized_delta boolean := false;
     use_local_delta_fallback boolean := true;
     shared_preload_resident boolean := false;
+    shared_resident_holder_available boolean := false;
     materialized_delta_shared_resident boolean := false;
+    allow_native_semantic_hot_fallback boolean := false;
     load_delta_docs boolean := false;
+    native_delta_status text;
+    native_delta_validation text;
+    native_delta_metadata jsonb := '{}'::jsonb;
+    native_delta_valid boolean := false;
+    native_delta_page_valid boolean := false;
+    native_delta_payload_validation text;
+    native_delta_payload_checksum_valid boolean := false;
+    native_delta_bytes bytea;
+    native_delta_payload bytea;
+    generation_table_delta_current boolean := false;
+    generation_table_payload_validation text;
+    generation_table_payload_valid boolean := false;
+    generation_table_payload_error text;
+    native_delta_current boolean := false;
 BEGIN
     IF k IS NULL OR k <= 0 THEN
         RAISE EXCEPTION 'ii42 mutable model query k must be positive';
@@ -9938,6 +11277,10 @@ BEGIN
     config := ii42_model_generation_options(index_name);
     generation_table := (config->>'generation_table')::regclass;
     generation_id := config->>'generation_id';
+    allow_native_semantic_hot_fallback := COALESCE(
+        (config#>>'{index,allow_native_semantic_hot_fallback}')::boolean,
+        false
+    );
     query_limit := GREATEST(k * 4, k + 16);
 
     EXECUTE format(
@@ -9977,35 +11320,101 @@ BEGIN
     delta_generation_id :=
         ii42_model_mutable_semantic_delta_generation_id(index_name);
     EXECUTE format(
-        'SELECT metadata FROM %s WHERE generation_id = $1',
+        'SELECT metadata, generation FROM %s WHERE generation_id = $1',
         generation_table
     )
-    INTO delta_metadata
+    INTO delta_metadata, delta_generation
     USING delta_generation_id;
-    use_materialized_delta :=
-        overlay_delta_rows > 0
-        AND COALESCE(delta_metadata->>'role' = 'semantic_delta', false)
-        AND COALESCE(
-            delta_metadata->>'base_generation_id' = generation_id,
-            false
-        );
-    IF use_materialized_delta THEN
+
+    native_delta_status := ii42_index_native_semantic_delta_status(index_name);
+    IF native_delta_status LIKE '%present=true%' THEN
+        native_delta_validation :=
+            ii42_index_native_semantic_delta_validate(index_name);
+        native_delta_page_valid := native_delta_validation LIKE '%valid=true%';
+        native_delta_valid := native_delta_page_valid;
+        IF native_delta_page_valid THEN
+            BEGIN
+                native_delta_bytes := ii42_index_native_semantic_delta_load(
+                    index_name
+                );
+                native_delta_metadata := ii42_native_semantic_delta_metadata(
+                    native_delta_bytes
+                );
+                native_delta_payload := ii42_native_semantic_delta_payload(
+                    native_delta_bytes
+                );
+                native_delta_payload_validation :=
+                    ii42_evidence_atom_validate(native_delta_payload);
+                native_delta_payload_checksum_valid :=
+                    (native_delta_metadata->>'native_payload_sha256')
+                        IS NOT NULL
+                    AND (native_delta_metadata->>'native_payload_sha256') =
+                        ii42_bytea_sha256(native_delta_payload);
+                native_delta_valid :=
+                    native_delta_valid
+                    AND native_delta_payload_validation LIKE '%valid=true%'
+                    AND native_delta_payload_checksum_valid;
+            EXCEPTION WHEN others THEN
+                native_delta_valid := false;
+                native_delta_metadata := '{}'::jsonb;
+            END;
+        END IF;
+    END IF;
+    IF delta_metadata IS NOT NULL THEN
+        BEGIN
+            generation_table_payload_validation :=
+                ii42_evidence_atom_validate(delta_generation);
+            generation_table_payload_valid :=
+                generation_table_payload_validation LIKE '%valid=true%';
+        EXCEPTION WHEN others THEN
+            generation_table_payload_validation := NULL;
+            generation_table_payload_valid := false;
+            generation_table_payload_error := SQLERRM;
+        END;
+    END IF;
+
+    IF overlay_delta_rows > 0
+        AND (
+            delta_metadata IS NOT NULL
+            OR COALESCE(native_delta_metadata->>'role', '') = 'semantic_delta'
+        ) THEN
         /*
          * The full overlay signature serializes atom arrays. Keep it off the
          * common unpublished/shared-holder-miss path; only verify it when a
-         * materialized delta row could actually be queried.
+         * materialized delta row or native bundle could actually be queried.
          */
         overlay_signature := ii42_model_mutable_overlay_signature(
             overlay_table,
             index_name
         );
-        use_materialized_delta :=
-            COALESCE(
-                delta_metadata->'overlay_signature' = overlay_signature,
-                false
-            );
     END IF;
+
+    generation_table_delta_current :=
+        overlay_delta_rows > 0
+        AND generation_table_payload_valid
+        AND COALESCE(delta_metadata->>'role' = 'semantic_delta', false)
+        AND COALESCE(
+            delta_metadata->>'base_generation_id' = generation_id,
+            false
+        )
+        AND COALESCE(delta_metadata->'overlay_signature' = overlay_signature,
+            false);
+    native_delta_current :=
+        overlay_delta_rows > 0
+        AND native_delta_valid
+        AND COALESCE(native_delta_metadata->>'role' = 'semantic_delta', false)
+        AND COALESCE(
+            native_delta_metadata->>'base_generation_id' = generation_id,
+            false
+        )
+        AND COALESCE(
+            native_delta_metadata->'overlay_signature' = overlay_signature,
+            false
+        );
+    use_materialized_delta :=
+        generation_table_delta_current OR native_delta_current;
     shared_preload_resident := ii42_index_shared_preload_resident(index_name);
+    shared_resident_holder_available := ii42_sae_shared_resident_available();
     IF allow_local_semantic_delta_fallback IS NULL THEN
         use_local_delta_fallback :=
             NOT shared_preload_resident;
@@ -10015,7 +11424,8 @@ BEGIN
 
     IF use_materialized_delta
         AND NOT use_local_delta_fallback
-        AND ii42_sae_shared_resident_available() THEN
+        AND shared_resident_holder_available
+        AND generation_table_delta_current THEN
         materialized_delta_shared_resident :=
             ii42_sae_generation_shared_resident(
                 generation_table,
@@ -10023,9 +11433,24 @@ BEGIN
                 'evidence_atom'
             );
     END IF;
+    IF use_materialized_delta THEN
+        use_native_materialized_delta :=
+            native_delta_current
+            AND (
+                use_local_delta_fallback
+                OR NOT shared_preload_resident
+                OR NOT shared_resident_holder_available
+                OR NOT generation_table_delta_current
+                OR (
+                    allow_native_semantic_hot_fallback
+                    AND NOT materialized_delta_shared_resident
+                )
+            );
+    END IF;
     IF use_materialized_delta
         AND NOT use_local_delta_fallback
-        AND NOT materialized_delta_shared_resident THEN
+        AND NOT materialized_delta_shared_resident
+        AND NOT use_native_materialized_delta THEN
         use_materialized_delta := false;
     END IF;
 
@@ -10091,8 +11516,10 @@ BEGIN
             /*
              * Shared/materialized delta queries should not copy full atom
              * arrays into backend temp storage. The shared generation already
-             * owns scoring; the backend only maps returned doc ordinals back
-             * to heap identity for the final merge.
+             * owns scoring. A200g can also source the same compact bytes from
+             * native index pages when doing so does not violate shared-holder
+             * eventual policy; the backend only maps returned doc ordinals
+             * back to heap identity for the final merge.
              */
             EXECUTE format(
                 'WITH delta_map AS MATERIALIZED ('
@@ -10118,20 +11545,27 @@ BEGIN
                 || 'd.score, d.selected_terms, d.candidate_docs, '
                 || 'd.scored_docs, d.candidate_postings, '
                 || 'd.rerank_doc_terms, d.memory_bytes '
-                || 'FROM ii42_evidence_atom_query_by_id('
-                || '$3, $4, $5, $6, $7, NULL'
-                || ') AS d '
+                || 'FROM %s AS d '
                 || 'JOIN delta_map AS m ON m.delta_doc_ord = d.doc_ord',
-                overlay_table
+                overlay_table,
+                CASE
+                    WHEN use_native_materialized_delta THEN
+                        'ii42_evidence_atom_query($9, $4, $5, $6, NULL)'
+                    ELSE
+                        'ii42_evidence_atom_query_by_id('
+                        || '$7, $8, $4, $5, $6, NULL)'
+                END
             )
             USING
                 index_name::oid,
                 generation_id,
-                generation_table,
-                delta_generation_id,
+                index_name,
                 input_query_atoms,
                 input_query_weights,
-                query_limit;
+                query_limit,
+                generation_table,
+                delta_generation_id,
+                native_delta_payload;
         ELSIF use_local_delta_fallback THEN
             /*
              * Keep the foreground query correct with a local fallback, but
@@ -10412,7 +11846,9 @@ model-backed base generation and a SQL overlay through one ranking surface.
 When `allow_local_semantic_delta_fallback` is NULL, shared-preload resident
 indexes automatically avoid foreground backend-local semantic delta rebuilds
 and prefer base-only eventual reads plus worker wakeup until the reusable delta
-generation is published. Passing true keeps standalone/debug fallback behavior.
+generation is published. Published semantic deltas can also be read from A200g
+native index pages in fallback/non-hot paths. Passing true keeps
+standalone/debug fallback behavior.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_query_atoms(
