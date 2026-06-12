@@ -285,7 +285,10 @@ default generation-table bridge and the `native_semantic_delta_maintenance`
 route both resynchronize the native log from the ledger before processing debt.
 If the repair finds no pending semantic debt, it still reports a successful
 `native_semantic_debt_log_repaired` maintenance action so workers and operators
-can distinguish useful repair from a true no-op.
+can distinguish useful repair from a true no-op. The C worker comparator and
+SQL `ii42_index_maintain_due(...)` helper both rank native semantic delta
+repair/clear and native debt-log repair in the same native-repair priority
+bucket.
 
 ## Consistency Semantics
 

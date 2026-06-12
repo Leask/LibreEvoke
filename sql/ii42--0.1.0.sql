@@ -1830,6 +1830,13 @@ BEGIN
                   )::boolean,
                   false
               )
+              OR COALESCE(
+                  (
+                      semantic_plan.plan
+                      #>>'{maintenance_priority,native_semantic_debt_log_repair}'
+                  )::boolean,
+                  false
+              )
           ) DESC,
           COALESCE(
               (
