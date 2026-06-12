@@ -1250,9 +1250,10 @@ Current completed slice:
    `ii42_model_semantic_debt_maintain_native(...)` wrapper now drives the same
    native-only materialization from pending semantic debt, proving the
    maintenance lifecycle. The `native_semantic_delta_maintenance` reloption now
-   lets the normal C worker/due-helper entrypoint opt in to the same native-only
-   materialization route while keeping the default hot shared-resident bridge
-   unchanged. This is still fed by the SQL overlay/debt bridge, so direct native
+   lets the normal C worker, SQL due-helper, and public manual
+   `ii42_model_semantic_debt_maintain(...)` entrypoint opt in to the same
+   native-only materialization route while keeping the default hot
+   shared-resident bridge unchanged. This is still fed by the SQL overlay/debt bridge, so direct native
    semantic debt ingestion remains the next storage step. Native mutable query
    execution now consumes the already validated native payload captured during
    query planning, rather than reloading/extracting native bytes inside the
@@ -1372,9 +1373,9 @@ Next engineering work:
      attached, native pages are the materialized semantic-delta mirror, native
      semantic debt counters are a metapage mirror, and direct native index-AM
      semantic posting ingestion remains disabled until the next storage slice;
-   - promote or replace the explicit native-only semantic debt maintenance
-     wrapper once the C worker policy is ready for native page materialization
-     by default;
+   - keep the public semantic debt maintenance wrapper aligned with
+     `native_semantic_delta_maintenance`; the explicit native-only wrapper is
+     now only an operator/testing override, not a separate default route;
    - replace configured foreground semantic debt SQL bridge rows with native
      index-AM semantic debt records; the worker-facing selection surface now
      comes from the validated native debt-log stream, but SQL rows still carry

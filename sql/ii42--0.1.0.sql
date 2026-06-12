@@ -10819,11 +10819,18 @@ RETURNS jsonb
 LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
+DECLARE
+    options jsonb;
 BEGIN
+    options := ii42_index_model_options(index_name);
+
     RETURN ii42_model_semantic_debt_maintain_internal(
         index_name,
         max_rows,
-        false
+        COALESCE(
+            (options->>'native_semantic_delta_maintenance')::boolean,
+            false
+        )
     );
 END;
 $$;
@@ -10833,10 +10840,12 @@ $ii42_comment$
 Process pending A200c semantic debt for one model-backed ii42 index. This is the
 A200e worker-facing semantic maintenance step: it derives batch sizing from the
 configured semantic maintenance plan, locks pending rows with SKIP LOCKED,
-encodes text through the configured model runtime, writes semantic
-delta/tombstone rows to the configured overlay, publishes or clears the reusable
-semantic delta generation plus native semantic page mirror, and resolves debt
-without introducing a separate SAE scheduler.
+encodes text through the configured model runtime, and resolves debt without
+introducing a separate SAE scheduler. It follows the index
+`native_semantic_delta_maintenance` reloption: the default route writes the
+generation-table bridge and native semantic page mirror, while native mode
+materializes only native semantic pages and skips the reusable generation-table
+row.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_maintain_native(
@@ -10863,8 +10872,8 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_maintain_native(
 $ii42_comment$
 Process pending semantic debt and materialize the resulting semantic delta only
 into native semantic pages. This is an explicit A210 bridge for testing and
-operators; default workers still use ii42_model_semantic_debt_maintain until
-native index-AM semantic ingestion becomes the primary mutable path.
+operators when native-only materialization must be forced independent of the
+index reloption.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_maintenance_status(

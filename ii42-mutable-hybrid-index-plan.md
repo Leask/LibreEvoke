@@ -249,8 +249,11 @@ generation-table semantic delta row, and prove that debt maintenance can leave
 native pages as the only current foreground semantic source. The default worker
 route remains the generation-table bridge, but an index can now opt in to
 native-only semantic materialization through the same maintenance worker entry
-point. This still leaves SQL overlay/debt ingestion as the upstream source of
-records; direct native semantic posting ingestion remains the next storage
+point. The public manual wrapper,
+`ii42_model_semantic_debt_maintain(...)`, follows the same reloption so manual
+operator repair cannot diverge from the C worker or SQL due-helper route. This
+still leaves SQL overlay/debt ingestion as the upstream source of records;
+direct native semantic posting ingestion remains the next storage
 boundary. Foreground mutable queries now also reuse the same payload that passed
 native page, bundle, checksum, and EATMH validation instead of reloading and
 extracting native bytes again inside the dynamic query. That keeps lifecycle
@@ -292,7 +295,9 @@ bucket. The SQL due-helper fallback also calls the same internal semantic
 maintenance implementation as the C worker and passes through the
 `native_semantic_delta_maintenance` route, so fallback execution cannot silently
 materialize a generation-table semantic delta for an index that opted into
-native-only materialization.
+native-only materialization. The same route check is now used by the public
+manual maintenance wrapper; `ii42_model_semantic_debt_maintain_native(...)`
+remains only the explicit force-native operator/testing entrypoint.
 
 ## Consistency Semantics
 

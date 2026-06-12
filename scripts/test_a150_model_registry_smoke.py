@@ -4087,6 +4087,54 @@ def a200d_semantic_debt_maintain_sql() -> str:
         PERFORM ii42_model_semantic_debt_record(
             'a150.semantic_debt'::regclass,
             'docs_a150_idx'::regclass,
+            'native-wrapper-doc',
+            'encode',
+            NULL::tid,
+            'native semantic public wrapper pages only',
+            NULL,
+            '{"source": "a210-native-wrapper"}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_debt_maintain(
+            'docs_a150_idx'::regclass,
+            10
+        )
+        INTO maintain_status;
+
+        IF (
+            maintain_status->>'native_only_semantic_delta'
+        )::boolean IS DISTINCT FROM true
+            OR maintain_status->>'semantic_debt_input_source'
+                <> 'native_semantic_debt_log_records'
+            OR (
+                maintain_status->>'native_semantic_debt_log_records_consumed'
+            )::boolean IS DISTINCT FROM true
+            OR (maintain_status->>'encoded_rows')::int <> 1
+            OR (
+                maintain_status
+                #>>'{semantic_delta_publish,operation}'
+            ) <> 'semantic_delta_publish_native'
+            OR maintain_status->>'semantic_delta_materialization_source'
+                <> 'native_semantic_pages_only' THEN
+            RAISE EXCEPTION
+                'A210 native semantic public wrapper route mismatch: %',
+                maintain_status;
+        END IF;
+
+        SELECT count(*)
+        INTO native_generation_rows
+        FROM a150.generations
+        WHERE generation_id = semantic_delta_generation_id;
+
+        IF native_generation_rows IS DISTINCT FROM 0 THEN
+            RAISE EXCEPTION
+                'A210 native semantic public wrapper left generation rows: %',
+                native_generation_rows;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass,
             'native-due-doc',
             'encode',
             NULL::tid,
