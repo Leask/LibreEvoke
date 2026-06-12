@@ -4902,6 +4902,42 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         }}'::jsonb
     );
 
+    CREATE TABLE docs_direct_limited (
+        id serial PRIMARY KEY,
+        body text
+    );
+    INSERT INTO docs_direct_limited (body)
+    VALUES ('limited base alpha');
+
+    CREATE INDEX docs_direct_limited_a150_idx
+    ON docs_direct_limited
+    USING ii42 (body)
+    WITH (
+        model = 'pplx_sae_m150_a150_smoke',
+        model_path = '{escaped_path}',
+        generation_table = 'a150.generations',
+        generation_id = 'direct_limited_generation',
+        atom_space = 'a150_smoke',
+        scoring_profile = 'bm25sae_v1',
+        semantic_overlay_table = 'a150.mutable_overlay',
+        semantic_debt_table = 'a150.semantic_debt',
+        semantic_maintenance_max_rows = 1,
+        native_semantic_delta_maintenance = true,
+        consistency = 'eventual'
+    );
+
+    SELECT ii42_sae_generation_upsert(
+        'a150.generations'::regclass,
+        'direct_limited_generation',
+        {builder_expr},
+        '{{
+            "purpose": "a210-direct-native-empty-tail-batch-limited",
+            "model_id": "pplx_sae_m150_a150_smoke",
+            "atom_space": "a150_smoke",
+            "scoring_profile": "bm25sae_v1"
+        }}'::jsonb
+    );
+
     DO $$
     DECLARE
         maintain_status jsonb;
@@ -5017,6 +5053,122 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         IF (blocked_resolve_status->>'rows_affected')::int <> 1 THEN
             RAISE EXCEPTION
                 'A210 blocked direct apply cleanup mismatch: %',
+                blocked_resolve_status;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_limited_a150_idx'::regclass,
+            'limited-doc-1',
+            'encode',
+            NULL::tid,
+            'limited semantic sparse atoms one',
+            NULL,
+            '{{"source": "a210-direct-native-batch-limit"}}'::jsonb
+        );
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_limited_a150_idx'::regclass,
+            'limited-doc-2',
+            'encode',
+            NULL::tid,
+            'limited semantic sparse atoms two',
+            NULL,
+            '{{"source": "a210-direct-native-batch-limit"}}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_maintenance_plan(
+            'docs_direct_limited_a150_idx'::regclass
+        )
+        INTO maintenance_plan_status;
+
+        IF maintenance_plan_status->>'reason'
+                = 'native_semantic_direct_apply_due'
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance_priority,native_semantic_direct_apply}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_direct_apply,due}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_direct_apply,mode}}'
+            ) <> 'none'
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_direct_apply,blocker}}'
+            ) <> 'empty_tail_requires_full_pending_batch'
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_direct_apply,pending_encode_tuples}}'
+            )::int <> 2
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_direct_apply,worker_batch_rows}}'
+            )::int <> 1 THEN
+            RAISE EXCEPTION
+                'A210 limited empty-tail direct apply mismatch: %',
+                maintenance_plan_status;
+        END IF;
+
+        SELECT ii42_model_mutable_maintenance_status(
+            'docs_direct_limited_a150_idx'::regclass
+        )
+        INTO maintenance_plan_status;
+
+        IF (
+            maintenance_plan_status
+            #>>'{{maintenance,native_semantic_direct_apply_candidate}}'
+        )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance,native_semantic_direct_apply_mode}}'
+            ) <> 'none'
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance,native_semantic_direct_apply_blocker}}'
+            ) <> 'empty_tail_requires_full_pending_batch'
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance,next_semantic_materialization_step}}'
+            ) <> 'resolve_native_semantic_direct_apply_blocker' THEN
+            RAISE EXCEPTION
+                'A210 limited empty-tail maintenance status mismatch: %',
+                maintenance_plan_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_resolve(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_limited_a150_idx'::regclass,
+            'limited-doc-1',
+            'cleared',
+            NULL,
+            '{{"source": "a210-direct-native-limited-cleanup"}}'::jsonb
+        )
+        INTO blocked_resolve_status;
+
+        IF (blocked_resolve_status->>'rows_affected')::int <> 1 THEN
+            RAISE EXCEPTION
+                'A210 limited direct apply cleanup mismatch: %',
+                blocked_resolve_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_resolve(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_limited_a150_idx'::regclass,
+            'limited-doc-2',
+            'cleared',
+            NULL,
+            '{{"source": "a210-direct-native-limited-cleanup"}}'::jsonb
+        )
+        INTO blocked_resolve_status;
+
+        IF (blocked_resolve_status->>'rows_affected')::int <> 1 THEN
+            RAISE EXCEPTION
+                'A210 limited direct apply cleanup mismatch: %',
                 blocked_resolve_status;
         END IF;
 

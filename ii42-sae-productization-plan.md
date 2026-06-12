@@ -1474,7 +1474,9 @@ Current completed slice:
     maintenance route and exposes an explicit blocker. Append/merge direct
     apply remains available only after a valid native semantic tail exists.
     `ii42_model_mutable_maintenance_status(...)` now reports the same
-    direct-apply blocker as the maintenance plan.
+    direct-apply blocker as the maintenance plan. Smoke coverage includes both
+    non-encode debt and encode-only pending batches that exceed the worker
+    batch limit.
 
 Next engineering work:
 
