@@ -221,12 +221,16 @@ model-backed indexes on the reusable semantic-delta path. Native-bundle
 metadata now also lets foreground mutable queries prove that native pages are
 current even if the generation-table semantic-delta row has been deleted or
 corrupted, while still comparing against the live SQL overlay signature before
-using the bytes. The next product-completeness step is to extend native semantic
-pages from materialized payload fallback into native index-AM semantic ingestion
-and deeper fold coverage. A200/A210 status surfaces now make that boundary
-explicit: SQL overlay/debt ledgers are attached, native semantic page storage is
-available as a materialized semantic-delta mirror, and direct native index-AM
-semantic ingestion/counters remain disabled until the next storage slice lands.
+using the bytes. Native debt counters are now mirrored into the index metapage by
+the SQL ledger record/resolve/maintain paths, so operator and scheduler state can
+observe semantic pressure without querying only the side ledger. The next
+product-completeness step is to extend native semantic pages from materialized
+payload fallback and counter mirror into native index-AM semantic ingestion and
+deeper fold coverage. A200/A210 status surfaces now make that boundary explicit:
+SQL overlay/debt ledgers are attached, native semantic page storage is available
+as a materialized semantic-delta mirror, native semantic debt counters are
+attached as a mirror, and direct native index-AM semantic posting ingestion
+remains disabled until the next storage slice lands.
 The latest slice adds `ii42_model_mutable_semantic_delta_publish_native(...)`,
 `ii42_model_semantic_debt_maintain_native(...)`, and the explicit
 `native_semantic_delta_maintenance` reloption. Together they materialize the
@@ -236,7 +240,7 @@ native pages as the only current foreground semantic source. The default worker
 route remains the generation-table bridge, but an index can now opt in to
 native-only semantic materialization through the same maintenance worker entry
 point. This still leaves SQL overlay/debt ingestion as the upstream source of
-records; direct native semantic debt ingestion remains the next storage
+records; direct native semantic posting ingestion remains the next storage
 boundary. Foreground mutable queries now also reuse the same payload that passed
 native page, bundle, checksum, and EATMH validation instead of reloading and
 extracting native bytes again inside the dynamic query. That keeps lifecycle
@@ -1456,18 +1460,20 @@ resident raw-byte API with:
 
 Native semantic delta pages are now stored in the index itself, so model-backed
 foreground queries can compose base + semantic-delta native state without
-depending on the SQL generation-table bridge as the query source. The next
-native step is direct semantic debt ingestion/counters inside the index-AM
-storage path instead of feeding native pages from the SQL overlay/debt bridge.
-This is the main remaining A210 engineering gap after the issue #18
-shared-holder hot path: the bridge is operationally useful and tested, but it is
-still not the final direct native index-AM semantic ingestion layout.
+depending on the SQL generation-table bridge as the query source. Semantic debt
+counters are also mirrored into the metapage, so debt pressure has a native
+index-AM status surface even while the SQL ledger remains authoritative. The next
+native step is direct semantic posting ingestion inside the index-AM storage path
+instead of feeding native pages from the SQL overlay/debt bridge. This is the
+main remaining A210 engineering gap after the issue #18 shared-holder hot path:
+the bridge is operationally useful and tested, but it is still not the final
+direct native index-AM semantic ingestion layout.
 
-A200g has started this transition with native payload pages and tail lifecycle
-maintenance. The remaining native work is narrower now: extend these pages from
-materialized payload mirrors into native index-AM semantic debt ingestion, then
-fold native semantic tails into the base generation instead of preserving them
-as a separate compact payload segment.
+A200g has started this transition with native payload pages, native debt counter
+mirrors, and tail lifecycle maintenance. The remaining native work is narrower
+now: extend these pages from materialized payload mirrors into native index-AM
+semantic posting ingestion, then fold native semantic tails into the base
+generation instead of preserving them as a separate compact payload segment.
 
 ## Non-Goals For A200
 

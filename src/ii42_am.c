@@ -396,6 +396,12 @@ typedef struct ii42_am_meta_page
     uint32 semantic_delta_generation;
     uint32 semantic_delta_record_count;
     uint64 semantic_delta_bytes_len;
+    uint32 semantic_debt_pending_encode_tuples;
+    uint32 semantic_debt_pending_replace_tuples;
+    uint32 semantic_debt_pending_delete_tuples;
+    uint32 semantic_debt_failed_tuples;
+    uint64 semantic_debt_pending_bytes_estimate;
+    uint32 semantic_debt_counter_generation;
 } ii42_am_meta_page;
 
 typedef struct ii42_am_data_page
@@ -838,6 +844,8 @@ Datum ii42_index_native_semantic_delta_validate(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_store(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_load(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_clear(PG_FUNCTION_ARGS);
+Datum ii42_index_native_semantic_debt_status(PG_FUNCTION_ARGS);
+Datum ii42_index_native_semantic_debt_set(PG_FUNCTION_ARGS);
 Datum ii42_field_aware_query_tokens(PG_FUNCTION_ARGS);
 static void ii42_am_scan_init(
     IndexScanDesc scan,
@@ -28974,6 +28982,133 @@ ii42_index_native_semantic_delta_clear(PG_FUNCTION_ARGS)
     PG_RETURN_TEXT_P(result);
 }
 
+static text *
+ii42_am_native_semantic_debt_status_text(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+)
+{
+    uint64 pending_total;
+    char *state;
+
+    pending_total =
+        (uint64) meta->semantic_debt_pending_encode_tuples +
+        (uint64) meta->semantic_debt_pending_replace_tuples +
+        (uint64) meta->semantic_debt_pending_delete_tuples;
+    state = psprintf(
+        "ii42_native_semantic_debt_counters("
+        "index_oid=%u, "
+        "attached=true, "
+        "pending_encode=%u, "
+        "pending_replace=%u, "
+        "pending_delete=%u, "
+        "pending_total=%llu, "
+        "failed=%u, "
+        "pending_bytes=%llu, "
+        "generation=%u)",
+        RelationGetRelid(indexRelation),
+        meta->semantic_debt_pending_encode_tuples,
+        meta->semantic_debt_pending_replace_tuples,
+        meta->semantic_debt_pending_delete_tuples,
+        (unsigned long long) pending_total,
+        meta->semantic_debt_failed_tuples,
+        (unsigned long long) meta->semantic_debt_pending_bytes_estimate,
+        meta->semantic_debt_counter_generation
+    );
+    return cstring_to_text(state);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_native_semantic_debt_status);
+Datum
+ii42_index_native_semantic_debt_status(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ii42_am_meta_page meta;
+    text *result;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    ii42_am_require_index_relation(indexRelation);
+    ii42_am_read_meta(indexRelation, &meta);
+    result = ii42_am_native_semantic_debt_status_text(indexRelation, &meta);
+    index_close(indexRelation, AccessShareLock);
+
+    PG_RETURN_TEXT_P(result);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_native_semantic_debt_set);
+Datum
+ii42_index_native_semantic_debt_set(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    int32 pending_encode = PG_GETARG_INT32(1);
+    int32 pending_replace = PG_GETARG_INT32(2);
+    int32 pending_delete = PG_GETARG_INT32(3);
+    int32 failed = PG_GETARG_INT32(4);
+    int64 pending_bytes = PG_GETARG_INT64(5);
+    Relation indexRelation;
+    Buffer meta_buffer;
+    Page meta_page_raw;
+    ii42_am_meta_page *meta;
+    text *result;
+
+    if (pending_encode < 0 || pending_replace < 0 || pending_delete < 0 ||
+        failed < 0 || pending_bytes < 0)
+    {
+        ereport(ERROR, (errmsg("native semantic debt counters cannot be negative")));
+    }
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, ShareUpdateExclusiveLock);
+    ii42_am_require_index_relation(indexRelation);
+    ii42_am_require_index_owner(indexRelation);
+
+    meta_buffer = ReadBufferExtended(
+        indexRelation,
+        MAIN_FORKNUM,
+        0,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+    meta_page_raw = BufferGetPage(meta_buffer);
+    meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
+    if (meta->magic != II42_AM_MAGIC ||
+        meta->version != II42_AM_VERSION ||
+        meta->page_kind != II42_AM_PAGE_META)
+    {
+        UnlockReleaseBuffer(meta_buffer);
+        index_close(indexRelation, ShareUpdateExclusiveLock);
+        ereport(ERROR, (errmsg("invalid ii42 index metapage")));
+    }
+
+    meta->semantic_debt_pending_encode_tuples = (uint32) pending_encode;
+    meta->semantic_debt_pending_replace_tuples = (uint32) pending_replace;
+    meta->semantic_debt_pending_delete_tuples = (uint32) pending_delete;
+    meta->semantic_debt_failed_tuples = (uint32) failed;
+    meta->semantic_debt_pending_bytes_estimate = (uint64) pending_bytes;
+    meta->semantic_debt_counter_generation++;
+    if (meta->semantic_debt_counter_generation == 0)
+    {
+        meta->semantic_debt_counter_generation = 1;
+    }
+
+    MarkBufferDirty(meta_buffer);
+    if (RelationNeedsWAL(indexRelation))
+    {
+        XLogRecPtr recptr;
+
+        recptr = log_newpage_buffer(meta_buffer, false);
+        PageSetLSN(meta_page_raw, recptr);
+    }
+    result = ii42_am_native_semantic_debt_status_text(indexRelation, meta);
+    UnlockReleaseBuffer(meta_buffer);
+    index_close(indexRelation, ShareUpdateExclusiveLock);
+
+    PG_RETURN_TEXT_P(result);
+}
+
 PG_FUNCTION_INFO_V1(ii42_generation_cache_state);
 Datum
 ii42_generation_cache_state(PG_FUNCTION_ARGS)
@@ -29244,6 +29379,13 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "native_semantic_delta_validation_reason=%s, "
         "native_semantic_delta_validation_checked_pages=%u, "
         "native_semantic_delta_validation_failed_ordinal=%u, "
+        "native_semantic_debt_pending_encode=%u, "
+        "native_semantic_debt_pending_replace=%u, "
+        "native_semantic_debt_pending_delete=%u, "
+        "native_semantic_debt_pending_total=%llu, "
+        "native_semantic_debt_failed=%u, "
+        "native_semantic_debt_pending_bytes=%llu, "
+        "native_semantic_debt_counter_generation=%u, "
         "flags=0x%x, "
         "active_start_blkno=%u, "
         "active_data_pages=%u, "
@@ -29318,6 +29460,17 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         semantic_delta_validation.reason,
         semantic_delta_validation.checked_pages,
         semantic_delta_validation.failed_ordinal,
+        meta.semantic_debt_pending_encode_tuples,
+        meta.semantic_debt_pending_replace_tuples,
+        meta.semantic_debt_pending_delete_tuples,
+        (unsigned long long) (
+            (uint64) meta.semantic_debt_pending_encode_tuples +
+            (uint64) meta.semantic_debt_pending_replace_tuples +
+            (uint64) meta.semantic_debt_pending_delete_tuples
+        ),
+        meta.semantic_debt_failed_tuples,
+        (unsigned long long) meta.semantic_debt_pending_bytes_estimate,
+        meta.semantic_debt_counter_generation,
         meta.flags,
         meta.active_start_blkno,
         meta.active_data_pages,

@@ -847,6 +847,27 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         IF to_regprocedure(
+            'ii42_model_semantic_debt_sync_native_counters(regclass,regclass)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_semantic_debt_sync_native_counters is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_index_native_semantic_debt_status(regclass)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_index_native_semantic_debt_status is missing';
+        END IF;
+
+        IF to_regprocedure(
+            'ii42_index_native_semantic_debt_set'
+            || '(regclass,integer,integer,integer,integer,bigint)'
+        ) IS NULL THEN
+            RAISE EXCEPTION 'ii42_index_native_semantic_debt_set is missing';
+        END IF;
+
+        IF to_regprocedure(
             'ii42_model_semantic_maintenance_plan(regclass)'
         ) IS NULL THEN
             RAISE EXCEPTION 'ii42_model_semantic_maintenance_plan is missing';
@@ -1218,6 +1239,10 @@ def smoke_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM false
             OR (
                 mutable_contract
+                #>>'{{a200_scope,native_semantic_debt_counter_mirror_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
                 #>>'{{a200_scope,native_semantic_debt_ingestion_attached}}'
             )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION
@@ -1253,8 +1278,12 @@ def smoke_sql(model_path: Path) -> str:
 
         IF (
             mutable_status#>>'{{semantic_debt,native_index_am_counters_attached}}'
-        )::boolean IS DISTINCT FROM false THEN
-            RAISE EXCEPTION 'A200 semantic debt counters should be placeholder: %',
+        )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_status
+                #>>'{{semantic_debt,native_semantic_debt_counter_mirror_consistent}}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A210 semantic debt counter mirror mismatch: %',
                 mutable_status;
         END IF;
 
@@ -3006,10 +3035,16 @@ def a200c_semantic_debt_sql() -> str:
             OR debt_status->>'native_semantic_page_storage_role'
                 <> 'materialized_semantic_delta_mirror'
             OR (
+                debt_status->>'native_index_am_counters_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                debt_status->>'native_semantic_debt_counter_mirror_consistent'
+            )::boolean IS DISTINCT FROM true
+            OR (
                 debt_status->>'native_semantic_debt_ingestion_attached'
             )::boolean IS DISTINCT FROM false
             OR debt_status->>'semantic_debt_ingestion_source'
-                <> 'sql_debt_ledger_to_overlay_then_native_mirror' THEN
+                <> 'sql_debt_ledger_to_native_counter_mirror_to_overlay_then_native_mirror' THEN
             RAISE EXCEPTION
                 'A200c native semantic debt boundary mismatch: %',
                 debt_status;
@@ -3029,7 +3064,11 @@ def a200c_semantic_debt_sql() -> str:
 
         IF record_status->>'operation' <> 'semantic_debt_record'
             OR record_status->>'state' <> 'pending'
-            OR (record_status->>'input_bytes')::int <= 0 THEN
+            OR (record_status->>'input_bytes')::int <= 0
+            OR (
+                record_status
+                #>>'{native_counter_sync,native_index_am_counters_attached}'
+            )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'A200c debt record mismatch: %',
                 record_status;
         END IF;
@@ -3055,7 +3094,13 @@ def a200c_semantic_debt_sql() -> str:
             OR (debt_status->>'pending_encode_tuples')::int <> 1
             OR (debt_status->>'pending_replace_tuples')::int <> 1
             OR (debt_status->>'semantic_stale')::boolean
-                IS DISTINCT FROM true THEN
+                IS DISTINCT FROM true
+            OR (
+                debt_status->>'native_semantic_debt_counter_mirror_consistent'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                debt_status #>>'{native_counter_mirror,pending_total_tuples}'
+            )::int <> 2 THEN
             RAISE EXCEPTION 'A200c pending debt status mismatch: %',
                 debt_status;
         END IF;
@@ -3087,6 +3132,14 @@ def a200c_semantic_debt_sql() -> str:
                 maintenance_status
                 #>>'{maintenance,native_semantic_debt_ingestion_attached}'
             )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_status
+                #>>'{semantic_debt,native_index_am_counters_attached}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{semantic_debt,native_semantic_debt_counter_mirror_consistent}'
+            )::boolean IS DISTINCT FROM true
             OR (
                 maintenance_status
                 #>>'{maintenance,native_semantic_page_storage_available}'
@@ -3137,7 +3190,16 @@ def a200c_semantic_debt_sql() -> str:
             OR (debt_status->>'failed_tuples')::int <> 1
             OR debt_status->>'last_semantic_encode_error' <> 'encoder failed'
             OR (debt_status->>'semantic_stale')::boolean
-                IS DISTINCT FROM true THEN
+                IS DISTINCT FROM true
+            OR (
+                debt_status->>'native_semantic_debt_counter_mirror_consistent'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                debt_status #>>'{native_counter_mirror,pending_total_tuples}'
+            )::int <> 0
+            OR (
+                debt_status #>>'{native_counter_mirror,failed_tuples}'
+            )::int <> 1 THEN
             RAISE EXCEPTION 'A200c resolved debt status mismatch: %',
                 debt_status;
         END IF;

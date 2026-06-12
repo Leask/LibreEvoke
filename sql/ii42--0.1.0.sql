@@ -155,6 +155,23 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_delta_clear'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
+CREATE FUNCTION ii42_index_native_semantic_debt_status(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_debt_status'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_index_native_semantic_debt_set(
+    index_name regclass,
+    pending_encode int4,
+    pending_replace int4,
+    pending_delete int4,
+    failed int4,
+    pending_bytes int8
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_debt_set'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
 COMMENT ON FUNCTION ii42_index_native_semantic_delta_status(regclass) IS
 'Return A200g native index-relation semantic delta page counters.';
 
@@ -170,6 +187,19 @@ COMMENT ON FUNCTION ii42_index_native_semantic_delta_load(regclass) IS
 
 COMMENT ON FUNCTION ii42_index_native_semantic_delta_clear(regclass) IS
 'Clear the current A200g native semantic delta metapage pointer.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_debt_status(regclass) IS
+'Return the A210 native index-relation semantic debt counter mirror.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_debt_set(
+    regclass,
+    int4,
+    int4,
+    int4,
+    int4,
+    int8
+) IS
+'Update the A210 native semantic debt counter mirror from the SQL debt ledger.';
 
 CREATE FUNCTION ii42_bytea_sha256(payload bytea)
 RETURNS text
@@ -728,6 +758,58 @@ AS $$
                     regexp_match(
                         raw_state,
                         'native_semantic_delta_bytes=([0-9]+)'
+                    )
+                )[1]::int8
+        ),
+        'native_semantic_debt', jsonb_build_object(
+            'counter_mirror_attached', true,
+            'pending_encode_tuples',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_pending_encode=([0-9]+)'
+                    )
+                )[1]::int8,
+            'pending_replace_tuples',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_pending_replace=([0-9]+)'
+                    )
+                )[1]::int8,
+            'pending_delete_tuples',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_pending_delete=([0-9]+)'
+                    )
+                )[1]::int8,
+            'pending_total_tuples',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_pending_total=([0-9]+)'
+                    )
+                )[1]::int8,
+            'failed_tuples',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_failed=([0-9]+)'
+                    )
+                )[1]::int8,
+            'pending_encode_bytes_estimate',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_pending_bytes=([0-9]+)'
+                    )
+                )[1]::int8,
+            'counter_generation',
+                (
+                    regexp_match(
+                        raw_state,
+                        'native_semantic_debt_counter_generation=([0-9]+)'
                     )
                 )[1]::int8
         ),
@@ -7076,6 +7158,7 @@ AS $$
             'native_semantic_page_storage_role',
                 'materialized_semantic_delta_mirror',
             'native_semantic_index_am_ingestion_attached', false,
+            'native_semantic_debt_counter_mirror_attached', true,
             'native_semantic_debt_ingestion_attached', false,
             'native_semantic_delta_default_hot_path',
                 'native_only_or_explicit_reloption',
@@ -7092,8 +7175,8 @@ AS $$
                 )
         ),
         'next_steps', jsonb_build_array(
-            'extend native semantic pages from materialized payload fallback to '
-                || 'native index-AM semantic ingestion'
+            'extend native semantic pages from materialized payload fallback '
+                || 'and counter mirror to native index-AM semantic ingestion'
         )
     )
 $$;
@@ -8563,6 +8646,108 @@ OID and generation id so it can participate in the same maintenance status and
 future worker scheduling model without introducing a separate SAE scheduler.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_debt_sync_native_counters(
+    debt_table regclass,
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    generation_id text;
+    stats record;
+    native_status text;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    IF NULLIF(generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+
+    EXECUTE format(
+        'SELECT '
+        || 'count(*) FILTER ('
+        || 'WHERE state = ''pending'' AND operation = ''encode'''
+        || ') AS pending_encode_rows, '
+        || 'count(*) FILTER ('
+        || 'WHERE state = ''pending'' AND operation = ''replace'''
+        || ') AS pending_replace_rows, '
+        || 'count(*) FILTER ('
+        || 'WHERE state = ''pending'' AND operation = ''delete'''
+        || ') AS pending_delete_rows, '
+        || 'count(*) FILTER (WHERE state = ''failed'') AS failed_rows, '
+        || 'COALESCE(sum(input_bytes) '
+        || 'FILTER (WHERE state = ''pending''), 0) '
+        || 'AS pending_bytes_estimate '
+        || 'FROM %s WHERE index_oid = $1 AND generation_id = $2',
+        debt_table
+    )
+    INTO stats
+    USING index_name::oid, generation_id;
+
+    native_status := ii42_index_native_semantic_debt_set(
+        index_name,
+        CASE
+            WHEN COALESCE(stats.pending_encode_rows, 0) > 2147483647
+                THEN 2147483647
+            ELSE COALESCE(stats.pending_encode_rows, 0)::int4
+        END,
+        CASE
+            WHEN COALESCE(stats.pending_replace_rows, 0) > 2147483647
+                THEN 2147483647
+            ELSE COALESCE(stats.pending_replace_rows, 0)::int4
+        END,
+        CASE
+            WHEN COALESCE(stats.pending_delete_rows, 0) > 2147483647
+                THEN 2147483647
+            ELSE COALESCE(stats.pending_delete_rows, 0)::int4
+        END,
+        CASE
+            WHEN COALESCE(stats.failed_rows, 0) > 2147483647
+                THEN 2147483647
+            ELSE COALESCE(stats.failed_rows, 0)::int4
+        END,
+        COALESCE(stats.pending_bytes_estimate, 0)::int8
+    );
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_debt_sync_native_counters',
+        'index_name', index_name::text,
+        'debt_table', debt_table::text,
+        'generation_id', generation_id,
+        'native_index_am_counters_attached', true,
+        'native_semantic_debt_counter_mirror_attached', true,
+        'native_semantic_debt_ingestion_attached', false,
+        'pending_encode_tuples', COALESCE(stats.pending_encode_rows, 0),
+        'pending_replace_tuples', COALESCE(stats.pending_replace_rows, 0),
+        'pending_delete_tuples', COALESCE(stats.pending_delete_rows, 0),
+        'pending_total_tuples',
+            COALESCE(stats.pending_encode_rows, 0)
+            + COALESCE(stats.pending_replace_rows, 0)
+            + COALESCE(stats.pending_delete_rows, 0),
+        'pending_encode_bytes_estimate',
+            COALESCE(stats.pending_bytes_estimate, 0),
+        'failed_tuples', COALESCE(stats.failed_rows, 0),
+        'native_status', native_status
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_debt_sync_native_counters(
+    regclass,
+    regclass
+) IS
+$ii42_comment$
+Synchronize the SQL semantic debt ledger into the A210 native index-AM counter
+mirror. This does not ingest semantic postings natively; it only exposes ledger
+pressure in the index metapage for scheduling, status, and lifecycle checks.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_debt_record(
     debt_table regclass,
     index_name regclass,
@@ -8584,6 +8769,7 @@ DECLARE
     input_bytes int8 := 0;
     input_hash text;
     row_count int8;
+    native_counter_sync jsonb;
 BEGIN
     IF NULLIF(doc_key, '') IS NULL THEN
         RAISE EXCEPTION 'ii42 semantic debt doc_key must not be empty';
@@ -8651,6 +8837,10 @@ BEGIN
         input_bytes,
         metadata;
     GET DIAGNOSTICS row_count = ROW_COUNT;
+    native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
+        debt_table,
+        index_name
+    );
 
     RETURN jsonb_build_object(
         'api_version', 'A200c',
@@ -8663,7 +8853,8 @@ BEGIN
         'state', 'pending',
         'base_doc_ord', resolved_base_doc_ord,
         'input_bytes', input_bytes,
-        'rows_affected', row_count
+        'rows_affected', row_count,
+        'native_counter_sync', native_counter_sync
     );
 END;
 $$;
@@ -8700,6 +8891,7 @@ DECLARE
     options jsonb;
     generation_id text;
     row_count int8;
+    native_counter_sync jsonb;
 BEGIN
     IF new_state NOT IN ('encoded', 'failed', 'cleared') THEN
         RAISE EXCEPTION 'unsupported ii42 semantic debt resolved state: %',
@@ -8740,6 +8932,10 @@ BEGIN
         generation_id,
         doc_key;
     GET DIAGNOSTICS row_count = ROW_COUNT;
+    native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
+        debt_table,
+        index_name
+    );
 
     RETURN jsonb_build_object(
         'api_version', 'A200d',
@@ -8749,7 +8945,8 @@ BEGIN
         'generation_id', generation_id,
         'doc_key', doc_key,
         'new_state', new_state,
-        'rows_affected', row_count
+        'rows_affected', row_count,
+        'native_counter_sync', native_counter_sync
     );
 END;
 $$;
@@ -8780,6 +8977,8 @@ DECLARE
     options jsonb;
     generation_id text;
     stats record;
+    native_counter_state jsonb := '{}'::jsonb;
+    native_counter_consistent boolean := false;
 BEGIN
     options := ii42_index_model_options(index_name);
     generation_id := options->>'generation_id';
@@ -8816,19 +9015,62 @@ BEGIN
     INTO stats
     USING index_name::oid, generation_id;
 
+    BEGIN
+        native_counter_state :=
+            ii42_generation_cache_state_json(index_name)->'native_semantic_debt';
+    EXCEPTION WHEN others THEN
+        native_counter_state := jsonb_build_object(
+            'counter_mirror_attached', false,
+            'error', SQLERRM
+        );
+    END;
+    native_counter_consistent :=
+        COALESCE(
+            (native_counter_state->>'counter_mirror_attached')::boolean,
+            false
+        )
+        AND COALESCE(
+            (native_counter_state->>'pending_encode_tuples')::int8,
+            -1
+        ) = COALESCE(stats.pending_encode_rows, 0)
+        AND COALESCE(
+            (native_counter_state->>'pending_replace_tuples')::int8,
+            -1
+        ) = COALESCE(stats.pending_replace_rows, 0)
+        AND COALESCE(
+            (native_counter_state->>'pending_delete_tuples')::int8,
+            -1
+        ) = COALESCE(stats.pending_delete_rows, 0)
+        AND COALESCE(
+            (native_counter_state->>'pending_total_tuples')::int8,
+            -1
+        ) = COALESCE(stats.pending_rows, 0)
+        AND COALESCE(
+            (native_counter_state->>'failed_tuples')::int8,
+            -1
+        ) = COALESCE(stats.failed_rows, 0)
+        AND COALESCE(
+            (native_counter_state->>'pending_encode_bytes_estimate')::int8,
+            -1
+        ) = COALESCE(stats.pending_bytes_estimate, 0);
+
     RETURN jsonb_build_object(
         'api_version', 'A200c',
         'index_name', index_name::text,
         'debt_table', debt_table::text,
         'generation_id', generation_id,
         'debt_ledger_attached', true,
-        'native_index_am_counters_attached', false,
+        'native_index_am_counters_attached', true,
+        'native_semantic_debt_counter_mirror_attached', true,
+        'native_semantic_debt_counter_mirror_consistent',
+            native_counter_consistent,
         'native_semantic_page_storage_available', true,
         'native_semantic_page_storage_role',
             'materialized_semantic_delta_mirror',
         'native_semantic_debt_ingestion_attached', false,
         'semantic_debt_ingestion_source',
-            'sql_debt_ledger_to_overlay_then_native_mirror',
+            'sql_debt_ledger_to_native_counter_mirror_to_overlay_then_native_mirror',
+        'native_counter_mirror', native_counter_state,
         'pending_encode_tuples', COALESCE(stats.pending_encode_rows, 0),
         'pending_replace_tuples', COALESCE(stats.pending_replace_rows, 0),
         'pending_delete_tuples', COALESCE(stats.pending_delete_rows, 0),
@@ -9508,6 +9750,7 @@ DECLARE
     semantic_delta_error text;
     failures jsonb := '[]'::jsonb;
     row_error text;
+    native_counter_sync jsonb := '{}'::jsonb;
 BEGIN
     options := ii42_index_model_options(index_name);
     IF NULLIF(options->>'semantic_overlay_table', '') IS NULL
@@ -9750,6 +9993,10 @@ BEGIN
             (semantic_delta_publish->>'deleted_old_generation')::boolean,
             false
         );
+    native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
+        debt_table,
+        index_name
+    );
 
     RETURN jsonb_build_object(
         'api_version', 'A200e',
@@ -9797,6 +10044,7 @@ BEGIN
             NULLIF(semantic_delta_publish->>'native_semantic_status', ''),
         'semantic_delta_native_publish_attempted',
             semantic_delta_publish ? 'native_semantic_status',
+        'native_counter_sync', native_counter_sync,
         'native_semantic_delta_present_after_publish',
             COALESCE(
                 (semantic_delta_publish->>'native_semantic_status')
