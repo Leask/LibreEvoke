@@ -1765,7 +1765,10 @@ in PL/pgSQL. The mutating native-only maintenance fallback now consumes the same
 C-selected batch state, so planning and mutation share the same bounded native
 debt-log snapshot. It still locks/resolves the SQL ledger row and still invokes
 the encoder through the SQL control plane until the direct C/index-AM ingestion
-path owns encoder invocation and row-level debt resolution.
+path owns encoder invocation and row-level debt resolution. The fallback reloads
+that C batch state immediately before row locking/apply, after any direct
+empty-tail, append/merge, or tail-fold attempts, so the mutating SQL fallback
+does not consume a stale pre-attempt snapshot.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, hands the encoded doc/atom rows to

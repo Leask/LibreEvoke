@@ -4705,6 +4705,18 @@ def a200d_semantic_debt_maintain_sql() -> str:
             OR (
                 maintain_status->>'native_semantic_debt_log_records_consumed'
             )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_semantic_debt_log_batch_state_consumed'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_maintenance_batch_state_refreshed_before_apply'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                #>>'{native_maintenance_batch_state,operation}'
+            ) <> 'native_semantic_debt_log_batch_state'
             OR (maintain_status->>'encoded_rows')::int <> 1
             OR (
                 maintain_status
@@ -5032,6 +5044,10 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 <> 'native_semantic_debt_log_batch_state'
             OR (
                 maintain_status->>'native_semantic_debt_log_records_consumed'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_semantic_debt_log_batch_state_consumed'
             )::boolean IS DISTINCT FROM true
             OR (
                 maintain_status->>'direct_merge_apply_used'
@@ -5495,6 +5511,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 maintain_status->>'native_semantic_debt_log_records_consumed'
             )::boolean IS DISTINCT FROM true
             OR (
+                maintain_status
+                ->>'native_semantic_debt_log_batch_state_consumed'
+            )::boolean IS DISTINCT FROM true
+            OR (
                 maintain_status->>'direct_empty_tail_apply_used'
             )::boolean IS DISTINCT FROM false
             OR (
@@ -5623,6 +5643,14 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 maintain_status->>'native_semantic_debt_log_records_consumed'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_semantic_debt_log_batch_state_consumed'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_maintenance_batch_state_refreshed_before_apply'
             )::boolean IS DISTINCT FROM true
             OR (
                 maintain_status->>'direct_empty_tail_apply_used'

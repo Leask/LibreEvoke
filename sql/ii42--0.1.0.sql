@@ -15403,6 +15403,7 @@ DECLARE
     native_debt_log_repaired_before_consume boolean := false;
     semantic_debt_input_source text := 'sql_debt_ledger';
     native_maintenance_batch_state jsonb := '{}'::jsonb;
+    native_maintenance_batch_state_refreshed boolean := false;
     direct_empty_tail_plan jsonb := '{}'::jsonb;
     direct_empty_tail_apply jsonb := '{}'::jsonb;
     direct_empty_tail_apply_error text;
@@ -15473,14 +15474,6 @@ BEGIN
     END IF;
 
     IF native_only_semantic_delta THEN
-        native_maintenance_batch_state :=
-            ii42_index_native_semantic_debt_log_batch_state(
-                index_name,
-                effective_max_rows
-            );
-    END IF;
-
-    IF native_only_semantic_delta THEN
         BEGIN
             direct_empty_tail_plan :=
                 ii42_model_semantic_native_ingestion_payload_plan(
@@ -15538,6 +15531,8 @@ BEGIN
                         'native_semantic_debt_log_repair_sync',
                             native_debt_log_repair_sync,
                         'native_semantic_debt_log_records_consumed', true,
+                        'native_semantic_debt_log_batch_state_consumed',
+                            true,
                         'direct_empty_tail_apply_attempted', true,
                         'direct_empty_tail_apply_used', true,
                         'direct_empty_tail_plan', direct_empty_tail_plan,
@@ -15635,6 +15630,8 @@ BEGIN
                         'native_semantic_debt_log_repair_sync',
                             native_debt_log_repair_sync,
                         'native_semantic_debt_log_records_consumed', true,
+                        'native_semantic_debt_log_batch_state_consumed',
+                            true,
                         'direct_empty_tail_apply_attempted',
                             direct_empty_tail_plan <> '{}'::jsonb,
                         'direct_empty_tail_apply_used', false,
@@ -15731,6 +15728,8 @@ BEGIN
                                 native_debt_log_repair_sync,
                             'native_semantic_debt_log_records_consumed',
                                 false,
+                            'native_semantic_debt_log_batch_state_consumed',
+                                false,
                             'direct_empty_tail_apply_attempted',
                                 direct_empty_tail_plan <> '{}'::jsonb,
                             'direct_empty_tail_apply_used', false,
@@ -15795,6 +15794,15 @@ BEGIN
                 );
             END;
         END IF;
+    END IF;
+
+    IF native_only_semantic_delta THEN
+        native_maintenance_batch_state :=
+            ii42_index_native_semantic_debt_log_batch_state(
+                index_name,
+                effective_max_rows
+            );
+        native_maintenance_batch_state_refreshed := true;
     END IF;
 
     FOR debt IN
@@ -16124,6 +16132,8 @@ BEGIN
             native_only_semantic_delta AND processed_rows > 0,
         'native_semantic_debt_log_batch_state_consumed',
             native_only_semantic_delta AND processed_rows > 0,
+        'native_maintenance_batch_state_refreshed_before_apply',
+            native_maintenance_batch_state_refreshed,
         'native_maintenance_batch_state', native_maintenance_batch_state,
         'direct_empty_tail_apply_attempted',
             native_only_semantic_delta
