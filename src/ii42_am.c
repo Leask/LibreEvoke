@@ -11340,6 +11340,44 @@ ii42_am_rebuild_index_oid(Oid index_oid)
 }
 
 static bool
+ii42_am_meta_native_semantic_equal(
+    const ii42_am_meta_page *start,
+    const ii42_am_meta_page *current
+)
+{
+    return start->semantic_delta_start_blkno ==
+        current->semantic_delta_start_blkno &&
+        start->semantic_delta_data_pages ==
+            current->semantic_delta_data_pages &&
+        start->semantic_delta_generation ==
+            current->semantic_delta_generation &&
+        start->semantic_delta_record_count ==
+            current->semantic_delta_record_count &&
+        start->semantic_delta_bytes_len ==
+            current->semantic_delta_bytes_len &&
+        start->semantic_debt_log_start_blkno ==
+            current->semantic_debt_log_start_blkno &&
+        start->semantic_debt_log_data_pages ==
+            current->semantic_debt_log_data_pages &&
+        start->semantic_debt_log_generation ==
+            current->semantic_debt_log_generation &&
+        start->semantic_debt_log_record_count ==
+            current->semantic_debt_log_record_count &&
+        start->semantic_debt_log_bytes_len ==
+            current->semantic_debt_log_bytes_len &&
+        start->semantic_tombstone_start_blkno ==
+            current->semantic_tombstone_start_blkno &&
+        start->semantic_tombstone_data_pages ==
+            current->semantic_tombstone_data_pages &&
+        start->semantic_tombstone_generation ==
+            current->semantic_tombstone_generation &&
+        start->semantic_tombstone_record_count ==
+            current->semantic_tombstone_record_count &&
+        start->semantic_tombstone_bytes_len ==
+            current->semantic_tombstone_bytes_len;
+}
+
+static bool
 ii42_am_meta_equal_for_online_swap(
     const ii42_am_meta_page *start,
     const ii42_am_meta_page *current
@@ -11364,7 +11402,8 @@ ii42_am_meta_equal_for_online_swap(
         start->active_start_blkno == current->active_start_blkno &&
         start->active_data_pages == current->active_data_pages &&
         start->delta_start_blkno == current->delta_start_blkno &&
-        start->delta_data_pages == current->delta_data_pages;
+        start->delta_data_pages == current->delta_data_pages &&
+        ii42_am_meta_native_semantic_equal(start, current);
 }
 
 static bool
@@ -11395,6 +11434,7 @@ ii42_am_meta_has_compatible_delta_tail(
         start->active_start_blkno == current->active_start_blkno &&
         start->active_data_pages == current->active_data_pages &&
         start->delta_start_blkno == current->delta_start_blkno &&
+        ii42_am_meta_native_semantic_equal(start, current) &&
         current->delta_data_pages >= start->delta_data_pages &&
         current->delta_record_count >= start->delta_record_count &&
         current->delta_bytes_len >= start->delta_bytes_len &&

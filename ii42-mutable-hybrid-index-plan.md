@@ -1381,7 +1381,11 @@ The current shared delta implementation is intentionally narrow:
   due. Counter-only and incomplete-payload states report
   `current_fold_strategy = full_rebuild_fallback` plus
   `next_implementation_step = run_heap_backed_online_rebuild`, making the
-  safe fallback visible instead of looking like no fold work exists. The native
+  safe fallback visible instead of looking like no fold work exists. A210 also
+  treats native semantic payload, debt-log, and tombstone metapage fields as part
+  of the online publish concurrency contract: heap-backed online swap and
+  compatible lexical-tail carry are no longer allowed to publish across native
+  side-page drift. The native
   page smoke now also forces a semantic-tail-first layout, grows lexical delta
   records behind that tail until the delta spans multiple pages, then folds those
   records while preserving the native semantic payload. The same smoke rewrites

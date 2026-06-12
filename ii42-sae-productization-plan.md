@@ -1402,6 +1402,13 @@ Current completed slice:
    native semantic storage smoke additionally checks lexical-delta relocation
    after a semantic tail, native semantic republish with lexical debt still
    pending, and multi-page delta fold preservation.
+62. A210 hardens online publish concurrency for native semantic side pages.
+   Heap-backed online swap and compatible lexical-tail carry now require the
+   native semantic payload, native debt-log, and native tombstone metapage fields
+   to match the build-start snapshot before publishing. This keeps lexical base
+   rebuild/fold lifecycle from racing across semantic side-page drift; changed
+   semantic lifecycle state must converge through its own repair/publish path or
+   a later maintenance pass.
 
 Next engineering work:
 
@@ -1444,8 +1451,7 @@ Next engineering work:
      resolve state;
    - move native semantic posting ingestion and tail-fold execution closer to
      C/index-AM storage primitives instead of PL/pgSQL temp-table rebuilds;
-   - harden the shared-resident by-id query path that returns folded document
-     ids without forcing backend-cache parsing of the active generation;
+   - continue hardening native C lifecycle guards around fold/publish paths;
    - compact SQL overlay/debt into native index-AM storage after rebuild/publish
      finalization is proven;
    - extend the immediate-recovery and VACUUM smoke coverage into a broader
