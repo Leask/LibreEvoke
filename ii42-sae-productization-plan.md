@@ -1410,6 +1410,21 @@ Current completed slice:
    semantic lifecycle state must converge through its own repair/publish path or
    a later maintenance pass. The observable online-maintenance result is
    `reason=native_semantic_meta_changed`.
+63. A210 promotes converged native semantic tail fold into the normal mutable
+   maintenance lifecycle. For indexes using
+   `native_semantic_delta_maintenance = true`, the semantic maintenance plan now
+   reports `native_semantic_tail_fold_due` when the native direct tail is
+   materialized, SQL semantic debt has converged, and native tail rows, native
+   tombstones, or native generation bytes cross the existing semantic rebuild
+   thresholds. `ii42_model_semantic_debt_maintain(...)`,
+   `ii42_index_maintain_due(...)`, and the C background worker comparator now
+   share the same priority slot: after native mirror repairs and covered
+   lexical folds, before ordinary stale/hot/debt catch-up. A successful worker
+   pass returns `reason = native_semantic_tail_fold_converged`, folds the native
+   semantic tail into the active base generation, clears native semantic,
+   tombstone, and debt-log side pages, and resynchronizes native semantic debt
+   counters. This keeps the native-only route lifecycle-driven instead of
+   relying on an operator to call the explicit fold helper.
 
 Next engineering work:
 
@@ -1451,7 +1466,8 @@ Next engineering work:
      comes from the validated native debt-log stream, but SQL rows still carry
      resolve state;
    - move native semantic posting ingestion and tail-fold execution closer to
-     C/index-AM storage primitives instead of PL/pgSQL temp-table rebuilds;
+     C/index-AM storage primitives instead of the current lifecycle-integrated
+     PL/pgSQL temp-table rebuilds;
    - continue hardening native C lifecycle guards around fold/publish paths;
    - compact SQL overlay/debt into native index-AM storage after rebuild/publish
      finalization is proven;

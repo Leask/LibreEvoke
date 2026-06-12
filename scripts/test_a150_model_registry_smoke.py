@@ -4792,6 +4792,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         merge_apply_status jsonb;
         tail_fold_plan jsonb;
         tail_fold_result jsonb;
+        maintenance_plan_status jsonb;
         payload_plan jsonb;
         overlay_status jsonb;
         debt_status jsonb;
@@ -5491,6 +5492,41 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 result_keys;
         END IF;
 
+        ALTER INDEX docs_direct_a150_idx
+            SET (auto_rebuild_semantic_pending_docs = 4);
+
+        SELECT ii42_model_semantic_maintenance_plan(
+            'docs_direct_a150_idx'::regclass
+        )
+        INTO maintenance_plan_status;
+
+        IF maintenance_plan_status->>'reason'
+                <> 'native_semantic_tail_fold_due'
+            OR (
+                maintenance_plan_status
+                ->>'native_semantic_tail_fold_due'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance_priority,native_semantic_tail_fold}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_tail_fold,due}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_tail_fold,native_doc_map_records}}'
+            )::int <> 4
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_tail_fold,semantic_doc_threshold}}'
+            )::int <> 4 THEN
+            RAISE EXCEPTION
+                'A210 native semantic tail fold due mismatch: %',
+                maintenance_plan_status;
+        END IF;
+
         SELECT ii42_model_semantic_native_tail_fold_plan(
             'docs_direct_a150_idx'::regclass,
             16
@@ -5515,26 +5551,67 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 tail_fold_plan;
         END IF;
 
-        SELECT ii42_model_semantic_native_tail_fold(
+        SELECT ii42_model_semantic_debt_maintain(
             'docs_direct_a150_idx'::regclass,
-            16
+            10
         )
         INTO tail_fold_result;
 
         IF tail_fold_result->>'api_version' <> 'A210'
-            OR tail_fold_result->>'operation' <> 'semantic_native_tail_fold'
-            OR (tail_fold_result->>'applied')::boolean IS DISTINCT FROM true
-            OR tail_fold_result->>'fold_blocker' <> 'none'
-            OR (tail_fold_result->>'base_rows_kept')::int <> 1
-            OR (tail_fold_result->>'native_rows')::int <> 4
-            OR (tail_fold_result->>'payload_rows')::int <> 5
-            OR tail_fold_result->>'native_status_after'
+            OR tail_fold_result->>'operation' <> 'semantic_debt_maintain'
+            OR tail_fold_result->>'reason'
+                <> 'native_semantic_tail_fold_converged'
+            OR (
+                tail_fold_result->>'native_tail_fold_used'
+            )::boolean IS DISTINCT FROM true
+            OR tail_fold_result->>'semantic_delta_materialization_source'
+                <> 'native_semantic_tail_fold'
+            OR (
+                tail_fold_result->>'native_semantic_delta_cleared_after_publish'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'operation'
+            ) <> 'semantic_native_tail_fold'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'applied'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'fold_blocker'
+            ) <> 'none'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'base_rows_kept'
+            )::int <> 1
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'native_rows'
+            )::int <> 4
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'payload_rows'
+            )::int <> 5
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'native_status_after'
+            )
                 NOT LIKE '%present=false%'
-            OR tail_fold_result->>'native_tombstone_status_after'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'native_tombstone_status_after'
+            )
                 NOT LIKE '%present=false%'
-            OR tail_fold_result->>'native_debt_log_status_after'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'native_debt_log_status_after'
+            )
                 NOT LIKE '%present=false%'
-            OR (tail_fold_result->>'debt_rows_deleted')::int <= 0
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'debt_rows_deleted'
+            )::int <= 0
         THEN
             RAISE EXCEPTION
                 'A210 native semantic tail fold apply mismatch: %',

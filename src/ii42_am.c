@@ -344,6 +344,7 @@ typedef struct ii42_am_maintenance_candidate
     bool lexical_delta_publish_due;
     bool tombstone_delta_publish_due;
     bool covered_delta_fold_due;
+    bool native_semantic_tail_fold_due;
     bool hot;
     int auto_preload_priority;
     bool semantic_delta_publish_or_delete;
@@ -1308,6 +1309,7 @@ static bool ii42_am_sql_semantic_plan_due(
     bool *urgent_out,
     bool *shared_resident_repair_out,
     bool *native_semantic_repair_or_clear_out,
+    bool *native_semantic_tail_fold_out,
     bool *semantic_delta_publish_or_delete_out
 );
 static int ii42_am_effective_maintenance_worker_limit(void);
@@ -31820,6 +31822,7 @@ ii42_am_sql_semantic_plan_due(
     bool *urgent_out,
     bool *shared_resident_repair_out,
     bool *native_semantic_repair_or_clear_out,
+    bool *native_semantic_tail_fold_out,
     bool *semantic_delta_publish_or_delete_out
 )
 {
@@ -31830,6 +31833,7 @@ ii42_am_sql_semantic_plan_due(
     bool due = false;
     bool urgent = false;
     bool semantic_delta_publish_or_delete = false;
+    bool native_semantic_tail_fold = false;
     uint64 debt_records = 0;
     uint64 debt_bytes = 0;
     bool spi_connected = false;
@@ -31859,6 +31863,10 @@ ii42_am_sql_semantic_plan_due(
     if (semantic_delta_publish_or_delete_out != NULL)
     {
         *semantic_delta_publish_or_delete_out = false;
+    }
+    if (native_semantic_tail_fold_out != NULL)
+    {
+        *native_semantic_tail_fold_out = false;
     }
     if (RecoveryInProgress())
     {
@@ -31938,6 +31946,10 @@ ii42_am_sql_semantic_plan_due(
                 "        CASE WHEN COALESCE(("
                 "            p#>>'{maintenance_priority,"
                 "native_semantic_debt_log_repair}'"
+                "        )::boolean, false) THEN 1 ELSE 0 END,"
+                "        CASE WHEN COALESCE(("
+                "            p#>>'{maintenance_priority,"
+                "native_semantic_tail_fold}'"
                 "        )::boolean, false) THEN 1 ELSE 0 END"
                 "    ), "
                 "    GREATEST("
@@ -31946,6 +31958,10 @@ ii42_am_sql_semantic_plan_due(
                 "            '')::int8, 0),"
                 "        COALESCE(NULLIF("
                 "            p#>>'{semantic_overlay,semantic_delta_bytes}',"
+                "            '')::int8, 0),"
+                "        COALESCE(NULLIF("
+                "            p#>>'{native_semantic_tail_fold,"
+                "native_generation_bytes}',"
                 "            '')::int8, 0)"
                 "    ), "
                 "    COALESCE(("
@@ -31963,6 +31979,10 @@ ii42_am_sql_semantic_plan_due(
                 "    )::boolean, false) OR COALESCE(("
                 "        p#>>'{maintenance_priority,"
                 "native_semantic_debt_log_repair}'"
+                "    )::boolean, false), "
+                "    COALESCE(("
+                "        p#>>'{maintenance_priority,"
+                "native_semantic_tail_fold}'"
                 "    )::boolean, false) "
                 "FROM plan",
                 quote_identifier(schema_name),
@@ -32046,6 +32066,17 @@ ii42_am_sql_semantic_plan_due(
                 datum = SPI_getbinval(
                     SPI_tuptable->vals[0],
                     SPI_tuptable->tupdesc,
+                    8,
+                    &isnull
+                );
+                if (!isnull)
+                {
+                    native_semantic_tail_fold = DatumGetBool(datum);
+                }
+
+                datum = SPI_getbinval(
+                    SPI_tuptable->vals[0],
+                    SPI_tuptable->tupdesc,
                     7,
                     &isnull
                 );
@@ -32091,6 +32122,10 @@ ii42_am_sql_semantic_plan_due(
     {
         *semantic_delta_publish_or_delete_out =
             semantic_delta_publish_or_delete;
+    }
+    if (native_semantic_tail_fold_out != NULL)
+    {
+        *native_semantic_tail_fold_out = native_semantic_tail_fold;
     }
     return true;
 }
@@ -33002,6 +33037,7 @@ ii42_am_get_background_due_candidate(
             bool semantic_urgent = false;
             bool semantic_shared_resident_repair = false;
             bool native_semantic_repair_or_clear = false;
+            bool native_semantic_tail_fold_due = false;
             bool semantic_delta_publish_or_delete = false;
             ii42_am_payload_health_state health;
 
@@ -33030,6 +33066,7 @@ ii42_am_get_background_due_candidate(
                 &semantic_urgent,
                 &semantic_shared_resident_repair,
                 &native_semantic_repair_or_clear,
+                &native_semantic_tail_fold_due,
                 &semantic_delta_publish_or_delete
             );
             due = lexical_due || semantic_due;
@@ -33113,6 +33150,8 @@ ii42_am_get_background_due_candidate(
                     semantic_delta_publish_or_delete;
                 candidate_out->native_semantic_repair_or_clear =
                     native_semantic_repair_or_clear;
+                candidate_out->native_semantic_tail_fold_due =
+                    native_semantic_tail_fold_due;
                 candidate_out->stale = stale;
                 candidate_out->urgent = health.corrupt ||
                     health.rebuild_required ||
@@ -33143,8 +33182,9 @@ ii42_am_cmp_maintenance_candidate(const void *left, const void *right)
      * Keep this aligned with ii42_index_maintain_due(...): first repair
      * semantic shared-resident misses, then repair native semantic page mirrors,
      * then take cheap shared-holder publish work for lexical/tombstone deltas
-     * before ordinary stale/hot/debt catch-up. Within the lower-priority queue,
-     * keep auto-preload intent and already-materialized semantic publish/delete
+     * and payload-complete lexical folds before native semantic tail folds or
+     * ordinary stale/hot/debt catch-up. Within the lower-priority queue, keep
+     * auto-preload intent and already-materialized semantic publish/delete
      * ahead of raw record/byte debt, matching ii42_index_maintain_due(...).
      * This makes hot shared generations and native mirrors useful quickly
      * instead of letting a full rebuild queue be the only convergence path.
@@ -33169,6 +33209,11 @@ ii42_am_cmp_maintenance_candidate(const void *left, const void *right)
     if (a->covered_delta_fold_due != b->covered_delta_fold_due)
     {
         return a->covered_delta_fold_due ? -1 : 1;
+    }
+    if (a->native_semantic_tail_fold_due !=
+        b->native_semantic_tail_fold_due)
+    {
+        return a->native_semantic_tail_fold_due ? -1 : 1;
     }
     if (a->urgent != b->urgent)
     {

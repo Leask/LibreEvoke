@@ -1996,6 +1996,13 @@ BEGIN
               false
           ) DESC,
           COALESCE(
+              (
+                  semantic_plan.plan
+                  #>>'{maintenance_priority,native_semantic_tail_fold}'
+              )::boolean,
+              false
+          ) DESC,
+          COALESCE(
               (semantic_plan.plan->>'urgent_due')::boolean,
               false
           ) DESC,
@@ -2029,7 +2036,21 @@ BEGIN
           ) DESC,
           GREATEST(
               COALESCE(d.pending_writes, 0) + COALESCE(d.pending_deletes, 0),
-              COALESCE(d.delta_records, 0)
+              COALESCE(d.delta_records, 0),
+              COALESCE(
+                  (
+                      semantic_plan.plan
+                      #>>'{native_semantic_tail_fold,native_doc_map_records}'
+                  )::int8,
+                  0
+              ),
+              COALESCE(
+                  (
+                      semantic_plan.plan
+                      #>>'{native_semantic_tail_fold,native_tombstone_records}'
+                  )::int8,
+                  0
+              )
           ) DESC,
           COALESCE(
               (
@@ -2044,6 +2065,13 @@ BEGIN
                   #>>'{semantic_overlay,semantic_delta_bytes}'
               )
                   ::int8,
+              0
+          ) DESC,
+          COALESCE(
+              (
+                  semantic_plan.plan
+                  #>>'{native_semantic_tail_fold,native_generation_bytes}'
+              )::int8,
               0
           ) DESC,
           COALESCE(d.delta_bytes, 0) DESC,
@@ -13032,6 +13060,10 @@ DECLARE
     pending_bytes int8 := 0;
     failed_rows int8 := 0;
     native_debt_log_repair_due boolean := false;
+    native_tail_rows int8 := 0;
+    native_tail_tombstone_rows int8 := 0;
+    native_tail_bytes int8 := 0;
+    native_tail_fold_due boolean := false;
     delta_rows int8 := 0;
     tombstone_rows int8 := 0;
     delta_bytes int8 := 0;
@@ -13166,6 +13198,18 @@ BEGIN
                 )::boolean,
                 false
             );
+            native_tail_rows := COALESCE(
+                (semantic_delta_status->>'native_doc_map_records')::int8,
+                0
+            );
+            native_tail_tombstone_rows := COALESCE(
+                (semantic_delta_status->>'native_tombstone_records')::int8,
+                0
+            );
+            native_tail_bytes := COALESCE(
+                (semantic_delta_status->>'native_generation_bytes')::int8,
+                0
+            );
         EXCEPTION WHEN others THEN
             semantic_delta_error := SQLERRM;
         END;
@@ -13192,6 +13236,23 @@ BEGIN
             delta_rows >= semantic_doc_threshold
             OR delta_bytes >= semantic_delta_threshold
         );
+    native_tail_fold_due :=
+        COALESCE(
+            (
+                semantic_delta_status
+                ->>'native_direct_materialized_current'
+            )::boolean,
+            false
+        )
+        AND pending_total = 0
+        AND failed_rows = 0
+        AND (
+            native_tail_rows >= semantic_doc_threshold
+            OR native_tail_tombstone_rows >= semantic_doc_threshold
+            OR native_tail_bytes >= semantic_delta_threshold
+        );
+    maintenance_due := maintenance_due OR native_tail_fold_due;
+    compaction_due := compaction_due OR native_tail_fold_due;
 
     reason := CASE
         WHEN overlay_table IS NULL OR debt_table IS NULL
@@ -13200,6 +13261,8 @@ BEGIN
             THEN 'failed_semantic_debt'
         WHEN native_debt_log_repair_due
             THEN 'native_semantic_debt_log_repair_due'
+        WHEN native_tail_fold_due
+            THEN 'native_semantic_tail_fold_due'
         WHEN compaction_due
             THEN 'semantic_compaction_due'
         WHEN materialized_delta_needs_publish
@@ -13222,6 +13285,7 @@ BEGIN
         'maintenance_due', maintenance_due,
         'urgent_due', urgent_due,
         'compaction_due', compaction_due,
+        'native_semantic_tail_fold_due', native_tail_fold_due,
         'reason', reason,
         'maintenance_priority', jsonb_build_object(
             'shared_resident_repair',
@@ -13243,6 +13307,8 @@ BEGIN
                 ),
             'native_semantic_debt_log_repair',
                 native_debt_log_repair_due,
+            'native_semantic_tail_fold',
+                native_tail_fold_due,
             'urgent', urgent_due,
             'stale_lexical_debt',
                 COALESCE((details_json->>'stale')::boolean, false),
@@ -13262,6 +13328,7 @@ BEGIN
                     'lexical_delta_publish_due',
                     'tombstone_delta_publish_due',
                     'covered_delta_fold_due',
+                    'native_semantic_tail_fold',
                     'urgent',
                     'stale',
                     'hot',
@@ -13320,6 +13387,32 @@ BEGIN
                 'tombstone_rows', tombstone_rows,
                 'semantic_delta_bytes', delta_bytes
             )
+        ),
+        'native_semantic_tail_fold', jsonb_build_object(
+            'due', native_tail_fold_due,
+            'native_direct_materialized_current',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'native_direct_materialized_current'
+                    )::boolean,
+                    false
+                ),
+            'native_doc_map_records', native_tail_rows,
+            'native_tombstone_records', native_tail_tombstone_rows,
+            'native_generation_bytes', native_tail_bytes,
+            'semantic_doc_threshold', semantic_doc_threshold,
+            'semantic_delta_threshold', semantic_delta_threshold,
+            'requires_debt_converged', true,
+            'pending_total_tuples', pending_total,
+            'failed_tuples', failed_rows,
+            'execution_route', 'ii42_model_semantic_native_tail_fold',
+            'next_implementation_step',
+                CASE
+                    WHEN native_tail_fold_due
+                        THEN 'run_native_semantic_tail_fold'
+                    ELSE 'none'
+                END
         ),
         'semantic_delta_generation', COALESCE(
             semantic_delta_status,
@@ -13691,6 +13784,9 @@ DECLARE
     direct_merge_plan jsonb := '{}'::jsonb;
     direct_merge_apply jsonb := '{}'::jsonb;
     direct_merge_apply_error text;
+    native_tail_fold_plan jsonb := '{}'::jsonb;
+    native_tail_fold_apply jsonb := '{}'::jsonb;
+    native_tail_fold_error text;
 BEGIN
     options := ii42_index_model_options(index_name);
     IF NULLIF(options->>'semantic_overlay_table', '') IS NULL
@@ -13935,6 +14031,110 @@ BEGIN
                 'fallback_to_sql_overlay_path', true
             );
         END;
+
+        IF COALESCE(
+            (
+                maintenance_plan
+                #>>'{maintenance_priority,native_semantic_tail_fold}'
+            )::boolean,
+            false
+        ) THEN
+            BEGIN
+                native_tail_fold_plan :=
+                    ii42_model_semantic_native_tail_fold_plan(
+                        index_name,
+                        NULL
+                    );
+                IF COALESCE(
+                    (native_tail_fold_plan->>'fold_ready')::boolean,
+                    false
+                ) THEN
+                    native_tail_fold_apply :=
+                        ii42_model_semantic_native_tail_fold(
+                            index_name,
+                            NULL
+                        );
+                    IF COALESCE(
+                        (native_tail_fold_apply->>'applied')::boolean,
+                        false
+                    ) THEN
+                        RETURN jsonb_build_object(
+                            'api_version', 'A210',
+                            'operation', 'semantic_debt_maintain',
+                            'index_name', index_name::text,
+                            'overlay_table', overlay_table::text,
+                            'debt_table', debt_table::text,
+                            'generation_id', generation_id,
+                            'maintained', true,
+                            'reason',
+                                'native_semantic_tail_fold_converged',
+                            'processed_rows', 0,
+                            'encoded_rows', 0,
+                            'tombstone_rows', 0,
+                            'failed_rows', 0,
+                            'failures', '[]'::jsonb,
+                            'effective_max_rows', effective_max_rows,
+                            'native_only_semantic_delta', true,
+                            'semantic_debt_input_source',
+                                semantic_debt_input_source,
+                            'direct_empty_tail_apply_attempted',
+                                direct_empty_tail_plan <> '{}'::jsonb,
+                            'direct_empty_tail_apply_used', false,
+                            'direct_empty_tail_plan',
+                                direct_empty_tail_plan,
+                            'direct_empty_tail_apply',
+                                direct_empty_tail_apply,
+                            'direct_merge_apply_attempted',
+                                direct_merge_plan <> '{}'::jsonb,
+                            'direct_merge_apply_used', false,
+                            'direct_merge_plan', direct_merge_plan,
+                            'direct_merge_apply', direct_merge_apply,
+                            'native_tail_fold_attempted', true,
+                            'native_tail_fold_used', true,
+                            'native_tail_fold_plan', native_tail_fold_plan,
+                            'native_tail_fold_apply', native_tail_fold_apply,
+                            'semantic_delta_publish',
+                                native_tail_fold_apply,
+                            'semantic_delta_materialization_source',
+                                'native_semantic_tail_fold',
+                            'native_counter_sync',
+                                COALESCE(
+                                    native_tail_fold_apply
+                                    ->'native_counter_sync',
+                                    '{}'::jsonb
+                                ),
+                            'native_semantic_delta_present_after_publish',
+                                COALESCE(
+                                    (
+                                        native_tail_fold_apply
+                                        ->>'native_status_after'
+                                    ) LIKE '%present=true%',
+                                    false
+                                ),
+                            'native_semantic_delta_cleared_after_publish',
+                                COALESCE(
+                                    (
+                                        native_tail_fold_apply
+                                        ->>'native_status_after'
+                                    ) LIKE '%present=false%',
+                                    false
+                                ),
+                            'maintenance_plan', maintenance_plan
+                        );
+                    END IF;
+                END IF;
+            EXCEPTION WHEN others THEN
+                native_tail_fold_error := SQLERRM;
+                native_tail_fold_apply := jsonb_build_object(
+                    'api_version', 'A210',
+                    'operation', 'semantic_native_tail_fold',
+                    'applied', false,
+                    'fold_blocker', 'error',
+                    'error', native_tail_fold_error,
+                    'previous_generation_preserved', true
+                );
+            END;
+        END IF;
     END IF;
 
     FOR debt IN
@@ -14258,6 +14458,13 @@ BEGIN
         'direct_merge_apply_error', direct_merge_apply_error,
         'direct_merge_plan', direct_merge_plan,
         'direct_merge_apply', direct_merge_apply,
+        'native_tail_fold_attempted',
+            native_only_semantic_delta
+            AND native_tail_fold_plan <> '{}'::jsonb,
+        'native_tail_fold_used', false,
+        'native_tail_fold_error', native_tail_fold_error,
+        'native_tail_fold_plan', native_tail_fold_plan,
+        'native_tail_fold_apply', native_tail_fold_apply,
         'maintenance_plan', maintenance_plan,
         'semantic_delta_publish', semantic_delta_publish,
         'semantic_delta_native_status',
