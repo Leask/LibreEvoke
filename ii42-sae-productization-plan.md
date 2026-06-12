@@ -1660,6 +1660,16 @@ Current completed slice:
     `single_call_c_index_am_posting_writer_attached=false`; this makes the
     remaining work narrower and explicit: replace the C/SPI entrypoint body
     with the final C/index-AM posting writer without changing caller semantics.
+83. A210 makes the active native tail-fold builder contract explicit.
+    Native tail-fold plan/apply execution profiles now report
+    `fold_visibility_merge_route=c_evidence_atom_fold_generation`,
+    `sql_projection_scope=jsonb_doc_map_tombstones_to_typed_arrays_only`, and
+    `legacy_sql_cte_fold_builder_active=false`. This records that the active
+    maintenance path is the C evidence-atom fold-generation builder fed by
+    typed SQL projections, while the older SQL/CTE fold builder remains only as
+    a parity helper. The smoke test now asserts these fields for both plan and
+    apply, so lifecycle status cannot accidentally regress to the legacy fold
+    path without failing validation.
 
 Next engineering work:
 

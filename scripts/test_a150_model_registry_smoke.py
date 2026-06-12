@@ -8427,6 +8427,16 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 tail_fold_plan
                 #>>'{{native_execution_profile,uses_sql_temp_tables}}'
             )::boolean IS DISTINCT FROM false
+            OR (
+                tail_fold_plan
+                #>>'{{native_execution_profile,legacy_sql_cte_fold_builder_active}}'
+            )::boolean IS DISTINCT FROM false
+            OR tail_fold_plan
+                #>>'{{native_execution_profile,fold_visibility_merge_route}}'
+                <> 'c_evidence_atom_fold_generation'
+            OR tail_fold_plan
+                #>>'{{native_execution_profile,sql_projection_scope}}'
+                <> 'jsonb_doc_map_tombstones_to_typed_arrays_only'
             OR tail_fold_plan
                 #>>'{{native_execution_profile,fold_payload_builder}}'
                 <> 'c_evidence_atom_fold_generation_builder'
@@ -8608,6 +8618,16 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 tail_fold_result
                 #>>'{{native_execution_profile,uses_sql_temp_tables}}'
             )::boolean IS DISTINCT FROM false
+            OR (
+                tail_fold_result
+                #>>'{{native_execution_profile,legacy_sql_cte_fold_builder_active}}'
+            )::boolean IS DISTINCT FROM false
+            OR tail_fold_result
+                #>>'{{native_execution_profile,fold_visibility_merge_route}}'
+                <> 'c_evidence_atom_fold_generation'
+            OR tail_fold_result
+                #>>'{{native_execution_profile,sql_projection_scope}}'
+                <> 'jsonb_doc_map_tombstones_to_typed_arrays_only'
             OR tail_fold_result
                 #>>'{{native_execution_profile,fold_payload_builder}}'
                 <> 'c_evidence_atom_fold_generation_builder'

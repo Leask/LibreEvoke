@@ -349,11 +349,11 @@ that the present C primitives are attached while still exposing
 C/index-AM writer a stable replacement target without letting lifecycle status
 over-claim completion.
 `ii42_model_semantic_native_posting_writer_apply(...)` is the current mutating
-single-call SQL entrypoint over those primitives. It takes the same maintenance
-lock as the worker path, delegates to native semantic debt maintenance, and
-returns before/after writer plans. This narrows the remaining migration target
-to replacing that SQL body with one C/index-AM writer call, not changing worker
-or operator-facing semantics.
+single-call C/SPI entrypoint over those primitives. It takes the same
+maintenance lock as the worker path, delegates to native semantic debt
+maintenance, and returns before/after writer plans. This narrows the remaining
+migration target to replacing that C/SPI body with one C/index-AM writer call,
+not changing worker or operator-facing semantics.
 The encoded empty-tail and append/merge apply results now also expose
 `worker_handoff_contract = A210.encoded_native_page_apply.v1` plus the
 native-debt batch manifest hash, resolve-lock summary, and resolve-batch summary
@@ -1948,8 +1948,10 @@ a doc-id-preserving active base generation, clear the retired native segments,
 route worker/manual maintenance through that lifecycle, and query the folded
 active generation from shared resident memory while preserving document ids.
 Append/merge visibility reconstruction is now a C helper boundary fed by typed
-arrays; SQL no longer dumps existing semantic rows or performs
-`NOT EXISTS`/`DISTINCT ON` visibility staging for that path. The next
+arrays; the active tail-fold route also reports
+`fold_visibility_merge_route = c_evidence_atom_fold_generation` and
+`legacy_sql_cte_fold_builder_active = false`. The older SQL/CTE fold builder is
+kept as a legacy parity helper, not as the active maintenance path. The next
 implementation slice is direct native semantic posting ingestion from the index
 AM/worker path, not basic tombstone visibility, delete-all lifecycle correctness,
 doc-id correctness, fold lifecycle correctness, or append/merge visibility

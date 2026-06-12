@@ -14580,8 +14580,10 @@ COMMENT ON FUNCTION ii42_model_semantic_native_tail_fold_build_payload(
 ) IS
 $ii42_comment$
 Build the A210 native semantic tail-fold EATMH001 payload without temporary
-tables. This is the SQL/CTE plus C-builder parity bridge before moving the full
-base/native/tombstone merge into index-AM C code.
+tables. This legacy SQL/CTE plus C-builder helper is kept as a parity bridge;
+the active maintenance fold path uses
+ii42_model_semantic_native_tail_fold_build_payload_c(...) and reports
+legacy_sql_cte_fold_builder_active=false in its native execution profile.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_tail_fold_build_payload_c(
@@ -14702,7 +14704,7 @@ Build the A210 native semantic tail-fold EATMH001 payload through the C
 `ii42_evidence_atom_fold_generation` merge/build helper. SQL still projects the
 native doc-map and tombstone JSONB into typed arrays, but base/native/tombstone
 deduplication, document ordering, impact-head rebuild, and payload encoding now
-run in C instead of the SQL CTE builder.
+run in C instead of the legacy SQL CTE builder.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_tail_fold_plan(
@@ -15062,6 +15064,11 @@ BEGIN
             'base_generation_profile', base_generation_profile,
             'native_payload_profile', native_payload_profile,
             'uses_sql_temp_tables', false,
+            'legacy_sql_cte_fold_builder_active', false,
+            'fold_visibility_merge_route',
+                'c_evidence_atom_fold_generation',
+            'sql_projection_scope',
+                'jsonb_doc_map_tombstones_to_typed_arrays_only',
             'fold_payload_builder', 'c_evidence_atom_fold_generation_builder',
             'tail_payload_load_route', 'c_native_semantic_tail_payload_load',
             'heap_scan_required', false,
@@ -15430,6 +15437,11 @@ BEGIN
                 'base_generation_profile', base_generation_profile,
                 'native_payload_profile', native_payload_profile,
                 'uses_sql_temp_tables', false,
+                'legacy_sql_cte_fold_builder_active', false,
+                'fold_visibility_merge_route',
+                    'c_evidence_atom_fold_generation',
+                'sql_projection_scope',
+                    'jsonb_doc_map_tombstones_to_typed_arrays_only',
                 'fold_payload_builder',
                     'c_evidence_atom_fold_generation_builder',
                 'tail_payload_load_route',
@@ -15559,6 +15571,11 @@ BEGIN
             'base_generation_profile', base_generation_profile,
             'native_payload_profile', native_payload_profile,
             'uses_sql_temp_tables', false,
+            'legacy_sql_cte_fold_builder_active', false,
+            'fold_visibility_merge_route',
+                'c_evidence_atom_fold_generation',
+            'sql_projection_scope',
+                'jsonb_doc_map_tombstones_to_typed_arrays_only',
             'fold_payload_builder', 'c_evidence_atom_fold_generation_builder',
             'tail_payload_load_route', 'c_native_semantic_tail_payload_load',
             'heap_scan_required', false,
