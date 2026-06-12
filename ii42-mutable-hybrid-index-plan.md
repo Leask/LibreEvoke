@@ -96,7 +96,7 @@ features, not a separate scheduling system.
 
 ## Current Implementation Status
 
-Current milestone: `A200f bridge`
+Current milestone: `A210 native semantic lifecycle`
 
 Implemented on 2026-06-08:
 
@@ -129,25 +129,23 @@ Implemented on 2026-06-08:
   index reloptions, mutable compaction planning, and retired-generation
   overlay/debt finalization that refuses to clear the active generation.
 
-A200f deliberately still does not change physical index pages. It uses
-relation-owned SQL overlay/debt tables to validate mutable query semantics, debt
-accounting, status aggregation, worker-facing semantic debt consumption,
-configured foreground DML bridge behavior, and retired-generation cleanup before
-native semantic page storage.
+A200f deliberately did not change physical index pages. It used relation-owned
+SQL overlay/debt tables to validate mutable query semantics, debt accounting,
+status aggregation, worker-facing semantic debt consumption, configured
+foreground DML bridge behavior, and retired-generation cleanup before native
+semantic page storage.
 
-A200g now adds the first native semantic page lifecycle primitive. It stores the
+A200g added the first native semantic page lifecycle primitive. It stores the
 compact semantic delta payload inside the ii42 index relation, mirrors A210
 semantic-delta publishes into that native segment, and opportunistically reuses
 or truncates the native semantic tail when a later publish shrinks or clears the
-payload and no reader holds the old segment. This is still a semantic payload
-segment, not yet native index-AM semantic debt ingestion.
+payload and no reader holds the old segment.
 
-A200g now also has a narrow native semantic debt log page primitive. It stores
+A200g also has a narrow native semantic debt log page primitive. It stores
 opaque debt-log bytes in dedicated index-AM pages with status, validation,
 load/store, clear, and restart-crash recovery coverage. This is a storage
-primitive for the future direct ingestion path; the SQL debt ledger remains the
-authoritative source for worker selection, and direct native index-AM semantic
-debt ingestion is still disabled.
+primitive for the direct ingestion path; the SQL debt ledger remains the
+authoritative source for row locking, encoder invocation, and debt resolution.
 
 A210 now adds a first-class native semantic tombstone page segment. Delete and
 replace tombstones produced by the bounded native append/merge path are stored
@@ -155,6 +153,14 @@ as a separate native page segment, exposed through status/validation/load/clear
 APIs, crash-safe smoke coverage, and `ii42_generation_cache_state_json(...)`.
 Foreground native mutable queries prefer that segment over legacy compact
 payload metadata and fall back to metadata only for older native bundles.
+
+A210 also connects those native page primitives to the mutable lifecycle:
+native-only semantic maintenance can consume the native debt-log snapshot,
+build empty-tail or append/merge semantic payloads, store first-class tombstone
+pages, and fold a converged native semantic tail into a new EATMH001 active
+generation without going through backend-local query fallback. SQL still owns
+encoder invocation and row-level debt resolution, but manual, SQL scheduler, and
+C worker routes now share the same per-index maintenance lock.
 
 Verified A200e/A200f properties:
 

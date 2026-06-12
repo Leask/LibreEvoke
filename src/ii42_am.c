@@ -33447,6 +33447,13 @@ ii42_am_try_maintain_sql_semantic_delta(
 
         if (schema_name != NULL)
         {
+            /*
+             * This helper is called from ii42_am_try_maintain_index_oid()
+             * after the per-index maintenance lock has already been acquired.
+             * Use the internal SQL implementation here; public/manual SQL
+             * entrypoints must go through ii42_model_semantic_debt_maintain()
+             * so they acquire the same lock before entering this lifecycle.
+             */
             qualified_sql = psprintf(
                 "WITH plan AS ("
                 "    SELECT %s.ii42_model_semantic_maintenance_plan("
