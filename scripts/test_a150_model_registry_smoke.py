@@ -932,6 +932,9 @@ def smoke_sql(model_path: Path) -> str:
                 'ii42_index_native_semantic_debt_log_clear(regclass)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_index_native_semantic_tail_status(regclass)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_index_native_semantic_tail_clear(regclass)'
             ) IS NULL
             OR to_regprocedure(
@@ -5599,7 +5602,16 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 <> 'native_semantic_delta_pages'
             OR (
                 semantic_delta_status->>'native_semantic_delta_clear_due'
-            )::boolean IS DISTINCT FROM false THEN
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'native_semantic_tail_status'
+            ) NOT LIKE '%present=true%'
+            OR (
+                semantic_delta_status->>'native_semantic_tail_status'
+            ) NOT LIKE '%semantic_delta_valid=true%'
+            OR (
+                semantic_delta_status->>'native_semantic_tail_status'
+            ) NOT LIKE '%semantic_debt_log_present=false%' THEN
             RAISE EXCEPTION
                 'A210 direct native materialized status mismatch: %',
                 semantic_delta_status;
@@ -5899,7 +5911,15 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 merge_apply_status
                 #>>'{{semantic_delta_status,native_direct_materialized_current}}'
-            )::boolean IS DISTINCT FROM true THEN
+            )::boolean IS DISTINCT FROM true
+            OR (
+                merge_apply_status
+                #>>'{{semantic_delta_status,native_semantic_tail_status}}'
+            ) NOT LIKE '%semantic_delta_present=true%'
+            OR (
+                merge_apply_status
+                #>>'{{semantic_delta_status,native_semantic_tail_status}}'
+            ) NOT LIKE '%semantic_delta_valid=true%' THEN
             RAISE EXCEPTION
                 'A210 native merge apply mismatch: %',
                 merge_apply_status;

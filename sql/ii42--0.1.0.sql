@@ -155,6 +155,11 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_delta_clear'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
+CREATE FUNCTION ii42_index_native_semantic_tail_status(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_tail_status'
+LANGUAGE C STABLE PARALLEL SAFE;
+
 CREATE FUNCTION ii42_index_native_semantic_tail_clear(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_tail_clear'
@@ -277,6 +282,9 @@ COMMENT ON FUNCTION ii42_index_native_semantic_delta_load(regclass) IS
 
 COMMENT ON FUNCTION ii42_index_native_semantic_delta_clear(regclass) IS
 'Clear the current A200g native semantic delta metapage pointer.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_tail_status(regclass) IS
+'Return one A210 C-level status line for native semantic delta, debt-log, and tombstone tail segments.';
 
 COMMENT ON FUNCTION ii42_index_native_semantic_tail_clear(regclass) IS
 'Clear A210 native semantic delta, debt-log, and tombstone tail segments in one C maintenance primitive.';
@@ -8564,6 +8572,7 @@ DECLARE
     allow_native_semantic_hot_fallback boolean := false;
     native_semantic_status text;
     native_semantic_validation text;
+    native_semantic_tail_status text;
     native_semantic_delta_present boolean := false;
     native_semantic_page_valid boolean := false;
     native_semantic_delta_valid boolean := false;
@@ -8647,6 +8656,8 @@ BEGIN
         ii42_index_native_semantic_delta_status(index_name);
     native_semantic_validation :=
         ii42_index_native_semantic_delta_validate(index_name);
+    native_semantic_tail_status :=
+        ii42_index_native_semantic_tail_status(index_name);
     native_semantic_delta_present :=
         native_semantic_status LIKE '%present=true%';
     native_semantic_page_valid :=
@@ -8946,6 +8957,7 @@ BEGIN
         'native_tombstone_validation', native_tombstone_validation,
         'native_tombstone_segment_present', native_tombstone_segment_present,
         'native_tombstone_segment_valid', native_tombstone_segment_valid,
+        'native_semantic_tail_status', native_semantic_tail_status,
         'native_materialization_source',
             native_delta_metadata->>'materialization_source'
     )

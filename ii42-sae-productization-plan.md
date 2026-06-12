@@ -1525,6 +1525,14 @@ Current completed slice:
     profile. This aligns empty-tail apply with append/merge and tail-fold payload
     construction while leaving the explicit
     `native_semantic_c_index_am_posting_ingestion_attached=false` boundary intact.
+71. A210 adds a C-level native semantic tail status surface.
+    `ii42_index_native_semantic_tail_status(...)` reads the ii42 metapage under
+    `AccessShareLock`, validates native semantic delta, debt-log, and tombstone
+    segments in one call, and returns aggregate pages/bytes/records plus per
+    segment present/valid/reason counters. `ii42_model_mutable_semantic_delta_status(...)`
+    now includes that status line so append/merge, tail-fold, and worker
+    diagnostics can share one lifecycle view while the remaining direct posting
+    ingestion and C fold-builder migration stays explicit.
 
 Next engineering work:
 

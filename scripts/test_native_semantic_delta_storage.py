@@ -239,6 +239,7 @@ def verify_native_debt_log_pages(
         DO $$
         DECLARE
             status text;
+            tail_status text;
             validation text;
             cache_state jsonb;
             semantic_payload_hex text := repeat('ab', 9000);
@@ -284,6 +285,24 @@ def verify_native_debt_log_pages(
                 RAISE EXCEPTION
                     'unexpected stored native debt log validation: %',
                     validation;
+            END IF;
+            tail_status := ii42_index_native_semantic_tail_status(
+                'docs_ii42_idx'::regclass
+            );
+            IF tail_status NOT LIKE '%present=true%'
+                OR tail_status NOT LIKE '%valid=true%'
+                OR tail_status NOT LIKE '%tail_bytes=20000%'
+                OR tail_status NOT LIKE '%tail_records=20%'
+                OR tail_status NOT LIKE '%semantic_delta_present=true%'
+                OR tail_status NOT LIKE '%semantic_delta_valid=true%'
+                OR tail_status NOT LIKE '%semantic_delta_bytes=9000%'
+                OR tail_status NOT LIKE '%semantic_debt_log_present=true%'
+                OR tail_status NOT LIKE '%semantic_debt_log_valid=true%'
+                OR tail_status NOT LIKE '%semantic_debt_log_bytes=11000%'
+                OR tail_status NOT LIKE '%semantic_tombstone_present=false%' THEN
+                RAISE EXCEPTION
+                    'unexpected native tail status after debt log store: %',
+                    tail_status;
             END IF;
             IF encode(
                 ii42_index_native_semantic_debt_log_load(
@@ -409,6 +428,7 @@ def verify_native_tombstone_pages(
         DO $$
         DECLARE
             status text;
+            tail_status text;
             validation text;
             cache_state jsonb;
             preload_result text;
@@ -454,6 +474,26 @@ def verify_native_tombstone_pages(
                 RAISE EXCEPTION
                     'unexpected stored native tombstone validation: %',
                     validation;
+            END IF;
+            tail_status := ii42_index_native_semantic_tail_status(
+                'docs_ii42_idx'::regclass
+            );
+            IF tail_status NOT LIKE '%present=true%'
+                OR tail_status NOT LIKE '%valid=true%'
+                OR tail_status NOT LIKE '%tail_bytes=33000%'
+                OR tail_status NOT LIKE '%tail_records=37%'
+                OR tail_status NOT LIKE '%semantic_delta_present=true%'
+                OR tail_status NOT LIKE '%semantic_delta_valid=true%'
+                OR tail_status NOT LIKE '%semantic_delta_bytes=9000%'
+                OR tail_status NOT LIKE '%semantic_debt_log_present=true%'
+                OR tail_status NOT LIKE '%semantic_debt_log_valid=true%'
+                OR tail_status NOT LIKE '%semantic_debt_log_bytes=11000%'
+                OR tail_status NOT LIKE '%semantic_tombstone_present=true%'
+                OR tail_status NOT LIKE '%semantic_tombstone_valid=true%'
+                OR tail_status NOT LIKE '%semantic_tombstone_bytes=13000%' THEN
+                RAISE EXCEPTION
+                    'unexpected native tail status after tombstone store: %',
+                    tail_status;
             END IF;
             IF encode(
                 ii42_index_native_semantic_tombstone_load(
@@ -936,6 +976,7 @@ def verify_store_and_load(
         DO $$
         DECLARE
             status text;
+            tail_status text;
             cache_state jsonb;
             payload_hex text := repeat('ab', 9000);
             large_pages int8;
@@ -947,6 +988,19 @@ def verify_store_and_load(
             );
             IF status NOT LIKE '%present=false%' THEN
                 RAISE EXCEPTION 'unexpected initial status: %', status;
+            END IF;
+            tail_status := ii42_index_native_semantic_tail_status(
+                'docs_ii42_idx'::regclass
+            );
+            IF tail_status NOT LIKE '%present=false%'
+                OR tail_status NOT LIKE '%valid=true%'
+                OR tail_status NOT LIKE '%tail_bytes=0%'
+                OR tail_status NOT LIKE '%semantic_delta_present=false%'
+                OR tail_status NOT LIKE '%semantic_debt_log_present=false%'
+                OR tail_status NOT LIKE '%semantic_tombstone_present=false%' THEN
+                RAISE EXCEPTION
+                    'unexpected initial native tail status: %',
+                    tail_status;
             END IF;
             status := ii42_index_native_semantic_delta_validate(
                 'docs_ii42_idx'::regclass
@@ -968,6 +1022,22 @@ def verify_store_and_load(
                 OR status NOT LIKE '%record_count=7%'
                 OR status NOT LIKE '%bytes=9000%' THEN
                 RAISE EXCEPTION 'unexpected stored status: %', status;
+            END IF;
+            tail_status := ii42_index_native_semantic_tail_status(
+                'docs_ii42_idx'::regclass
+            );
+            IF tail_status NOT LIKE '%present=true%'
+                OR tail_status NOT LIKE '%valid=true%'
+                OR tail_status NOT LIKE '%tail_bytes=9000%'
+                OR tail_status NOT LIKE '%tail_records=7%'
+                OR tail_status NOT LIKE '%semantic_delta_present=true%'
+                OR tail_status NOT LIKE '%semantic_delta_valid=true%'
+                OR tail_status NOT LIKE '%semantic_delta_bytes=9000%'
+                OR tail_status NOT LIKE '%semantic_debt_log_present=false%'
+                OR tail_status NOT LIKE '%semantic_tombstone_present=false%' THEN
+                RAISE EXCEPTION
+                    'unexpected stored native tail status: %',
+                    tail_status;
             END IF;
             status := ii42_index_native_semantic_delta_validate(
                 'docs_ii42_idx'::regclass
@@ -1050,6 +1120,19 @@ def verify_store_and_load(
             );
             IF status NOT LIKE '%present=false%' THEN
                 RAISE EXCEPTION 'unexpected cleared status: %', status;
+            END IF;
+            tail_status := ii42_index_native_semantic_tail_status(
+                'docs_ii42_idx'::regclass
+            );
+            IF tail_status NOT LIKE '%present=false%'
+                OR tail_status NOT LIKE '%valid=true%'
+                OR tail_status NOT LIKE '%tail_bytes=0%'
+                OR tail_status NOT LIKE '%semantic_delta_present=false%'
+                OR tail_status NOT LIKE '%semantic_debt_log_present=false%'
+                OR tail_status NOT LIKE '%semantic_tombstone_present=false%' THEN
+                RAISE EXCEPTION
+                    'unexpected cleared native tail status: %',
+                    tail_status;
             END IF;
             status := ii42_index_native_semantic_delta_validate(
                 'docs_ii42_idx'::regclass

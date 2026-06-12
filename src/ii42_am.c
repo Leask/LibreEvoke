@@ -912,6 +912,7 @@ Datum ii42_index_native_semantic_delta_validate(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_store(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_load(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_clear(PG_FUNCTION_ARGS);
+Datum ii42_index_native_semantic_tail_status(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_clear(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_store(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_debt_status(PG_FUNCTION_ARGS);
@@ -29722,6 +29723,152 @@ ii42_am_native_semantic_tail_clear_status_text(
         ii42_am_relation_nblocks(indexRelation)
     );
     return cstring_to_text(state);
+}
+
+static text *
+ii42_am_native_semantic_tail_status_text(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+)
+{
+    ii42_am_native_semantic_delta_validation_state delta_validation;
+    ii42_am_native_semantic_delta_validation_state debt_log_validation;
+    ii42_am_native_semantic_delta_validation_state tombstone_validation;
+    bool tail_present;
+    bool tail_valid;
+    uint64 tail_bytes;
+    uint32 tail_pages;
+    uint64 tail_records;
+    char *state;
+
+    ii42_am_validate_native_semantic_delta(
+        indexRelation,
+        meta,
+        &delta_validation
+    );
+    ii42_am_validate_native_semantic_debt_log(
+        indexRelation,
+        meta,
+        &debt_log_validation
+    );
+    ii42_am_validate_native_semantic_tombstone(
+        indexRelation,
+        meta,
+        &tombstone_validation
+    );
+
+    tail_present =
+        delta_validation.present ||
+        debt_log_validation.present ||
+        tombstone_validation.present;
+    tail_valid =
+        delta_validation.valid &&
+        debt_log_validation.valid &&
+        tombstone_validation.valid;
+    tail_bytes =
+        meta->semantic_delta_bytes_len +
+        meta->semantic_debt_log_bytes_len +
+        meta->semantic_tombstone_bytes_len;
+    tail_pages =
+        meta->semantic_delta_data_pages +
+        meta->semantic_debt_log_data_pages +
+        meta->semantic_tombstone_data_pages;
+    tail_records =
+        (uint64) meta->semantic_delta_record_count +
+        (uint64) meta->semantic_debt_log_record_count +
+        (uint64) meta->semantic_tombstone_record_count;
+
+    state = psprintf(
+        "ii42_native_semantic_tail("
+        "index_oid=%u, "
+        "present=%s, "
+        "valid=%s, "
+        "tail_pages=%u, "
+        "tail_bytes=%llu, "
+        "tail_records=%llu, "
+        "semantic_delta_present=%s, "
+        "semantic_delta_valid=%s, "
+        "semantic_delta_reason=%s, "
+        "semantic_delta_start_blkno=%u, "
+        "semantic_delta_pages=%u, "
+        "semantic_delta_generation=%u, "
+        "semantic_delta_records=%u, "
+        "semantic_delta_bytes=%llu, "
+        "semantic_delta_checked_pages=%u, "
+        "semantic_debt_log_present=%s, "
+        "semantic_debt_log_valid=%s, "
+        "semantic_debt_log_reason=%s, "
+        "semantic_debt_log_start_blkno=%u, "
+        "semantic_debt_log_pages=%u, "
+        "semantic_debt_log_generation=%u, "
+        "semantic_debt_log_records=%u, "
+        "semantic_debt_log_bytes=%llu, "
+        "semantic_debt_log_checked_pages=%u, "
+        "semantic_tombstone_present=%s, "
+        "semantic_tombstone_valid=%s, "
+        "semantic_tombstone_reason=%s, "
+        "semantic_tombstone_start_blkno=%u, "
+        "semantic_tombstone_pages=%u, "
+        "semantic_tombstone_generation=%u, "
+        "semantic_tombstone_records=%u, "
+        "semantic_tombstone_bytes=%llu, "
+        "semantic_tombstone_checked_pages=%u, "
+        "relation_blocks=%u)",
+        RelationGetRelid(indexRelation),
+        tail_present ? "true" : "false",
+        tail_valid ? "true" : "false",
+        tail_pages,
+        (unsigned long long) tail_bytes,
+        (unsigned long long) tail_records,
+        delta_validation.present ? "true" : "false",
+        delta_validation.valid ? "true" : "false",
+        delta_validation.reason,
+        meta->semantic_delta_start_blkno,
+        meta->semantic_delta_data_pages,
+        meta->semantic_delta_generation,
+        meta->semantic_delta_record_count,
+        (unsigned long long) meta->semantic_delta_bytes_len,
+        delta_validation.checked_pages,
+        debt_log_validation.present ? "true" : "false",
+        debt_log_validation.valid ? "true" : "false",
+        debt_log_validation.reason,
+        meta->semantic_debt_log_start_blkno,
+        meta->semantic_debt_log_data_pages,
+        meta->semantic_debt_log_generation,
+        meta->semantic_debt_log_record_count,
+        (unsigned long long) meta->semantic_debt_log_bytes_len,
+        debt_log_validation.checked_pages,
+        tombstone_validation.present ? "true" : "false",
+        tombstone_validation.valid ? "true" : "false",
+        tombstone_validation.reason,
+        meta->semantic_tombstone_start_blkno,
+        meta->semantic_tombstone_data_pages,
+        meta->semantic_tombstone_generation,
+        meta->semantic_tombstone_record_count,
+        (unsigned long long) meta->semantic_tombstone_bytes_len,
+        tombstone_validation.checked_pages,
+        ii42_am_relation_nblocks(indexRelation)
+    );
+    return cstring_to_text(state);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_native_semantic_tail_status);
+Datum
+ii42_index_native_semantic_tail_status(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ii42_am_meta_page meta;
+    text *result;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    ii42_am_require_index_relation(indexRelation);
+    ii42_am_read_meta(indexRelation, &meta);
+    result = ii42_am_native_semantic_tail_status_text(indexRelation, &meta);
+    index_close(indexRelation, AccessShareLock);
+
+    PG_RETURN_TEXT_P(result);
 }
 
 PG_FUNCTION_INFO_V1(ii42_index_native_semantic_tail_clear);

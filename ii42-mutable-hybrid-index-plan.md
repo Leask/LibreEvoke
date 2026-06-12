@@ -1673,6 +1673,13 @@ append/merge payload builder route, tail-fold payload builder route, target, and
 next C/index-AM migration step. That profile is the observability contract for
 replacing the remaining SQL-led storage loops without changing the surrounding
 lifecycle API.
+`ii42_index_native_semantic_tail_status(...)` now provides the matching C-level
+read-only lifecycle status for all native semantic side segments in one call:
+semantic delta, semantic debt-log, and semantic tombstone present/valid/reason
+state plus aggregate pages, bytes, and records. The semantic delta status JSON
+includes this line, so worker/operator diagnostics no longer need to stitch
+three single-segment C status calls together while the direct C posting
+ingestion path is still being migrated.
 Base-generation replacement and native tail-fold cleanup now use the same C
 native-tail clear primitive to drop semantic delta, debt-log, and tombstone
 segments under one maintenance lock. That closes the cleanup side of the native
