@@ -1431,7 +1431,11 @@ Current completed slice:
    rebuild/fold lifecycle from racing across semantic side-page drift; changed
    semantic lifecycle state must converge through its own repair/publish path or
    a later maintenance pass. The observable online-maintenance result is
-   `reason=native_semantic_meta_changed`.
+   `reason=native_semantic_meta_changed`. This result, and the lightweight-fold
+   `reason=meta_changed` result, are now treated as non-progress by both the C
+   background worker result counter and `ii42_index_maintain_due(...)`, so
+   scheduler loops retry them later instead of reporting a converged maintenance
+   cycle.
 63. A210 promotes converged native semantic tail fold into the normal mutable
    maintenance lifecycle. For indexes using
    `native_semantic_delta_maintenance = true`, the semantic maintenance plan now

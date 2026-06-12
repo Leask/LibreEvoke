@@ -2125,6 +2125,8 @@ BEGIN
            AND attempt NOT LIKE '%reason=not_due%'
            AND attempt NOT LIKE '%reason=recovery%'
            AND attempt NOT LIKE '%reason=concurrent_change%'
+           AND attempt NOT LIKE '%reason=meta_changed%'
+           AND attempt NOT LIKE '%reason=native_semantic_meta_changed%'
            AND attempt NOT LIKE '%reason=memory_budget%' THEN
             index_oid := candidate.index_name;
             result := attempt;

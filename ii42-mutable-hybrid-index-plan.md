@@ -1270,6 +1270,13 @@ Phase 1/2 implementation:
   delta therefore does not retry the same bridge failure twice or report a
   successful worker cycle until a real shared-holder publish, semantic debt
   encode, or lexical fold has happened;
+- online/native side-page race results are also classified as non-progress:
+  `reason=meta_changed` from lightweight fold and
+  `reason=native_semantic_meta_changed` from heap-backed online publish are
+  filtered by both the C background worker counter and
+  `ii42_index_maintain_due(...)`. A worker or external scheduler therefore
+  retries them in a later cycle instead of counting a skipped publish as an
+  index-converging maintenance pass;
 - obsolete shared entries are retired by generation kind, so replacing a
   text-delta generation does not leak old resident mini-indexes or retire the
   current base incorrectly;

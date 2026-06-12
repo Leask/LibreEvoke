@@ -33496,6 +33496,8 @@ ii42_am_maintenance_result_counts(text *result)
         strstr(result_str, "reason=lock_busy") == NULL &&
         strstr(result_str, "reason=recovery") == NULL &&
         strstr(result_str, "reason=concurrent_change") == NULL &&
+        strstr(result_str, "reason=meta_changed") == NULL &&
+        strstr(result_str, "reason=native_semantic_meta_changed") == NULL &&
         strstr(result_str, "reason=memory_budget") == NULL &&
         strstr(result_str, "reason=semantic_delta_no_progress") == NULL &&
         strstr(result_str, "reason=semantic_delta_error") == NULL;
@@ -34170,6 +34172,9 @@ ii42_am_sql_maintenance_due_indexes(void)
                 "AND COALESCE(result, '') NOT LIKE '%%reason=recovery%%' "
                 "AND COALESCE(result, '') "
                 "    NOT LIKE '%%reason=concurrent_change%%' "
+                "AND COALESCE(result, '') NOT LIKE '%%reason=meta_changed%%' "
+                "AND COALESCE(result, '') "
+                "    NOT LIKE '%%reason=native_semantic_meta_changed%%' "
                 "AND COALESCE(result, '') NOT LIKE '%%reason=memory_budget%%' "
                 "AND COALESCE(result, '') "
                 "    NOT LIKE '%%reason=semantic_delta_no_progress%%' "
