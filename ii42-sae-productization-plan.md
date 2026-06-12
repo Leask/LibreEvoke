@@ -1261,6 +1261,9 @@ Current completed slice:
    `native_semantic_delta_pages` and return the same semantic top-k. Maintenance
    status now also marks native semantic repair/clear debt as a lightweight-fold
    blocker, keeping semantic mirror repair ahead of lexical fold convergence.
+   The maintenance and shared-holder readiness status objects report
+   `native_semantic_repair_or_clear` as both current and target strategy in that
+   state, matching the C worker's priority order.
 61. A210 now executes the first lightweight multi-delta fold slice.
    `ii42_model_mutable_maintenance_status(...)` reports
    `current_fold_strategy = lightweight_multi_delta_fold`,
@@ -1282,6 +1285,8 @@ Current completed slice:
    semantic query path, not only through raw payload load/validate tests. If the
    native semantic segment is structurally invalid, the C lightweight-fold helper
    refuses the fold and leaves the existing rebuild/repair path to handle it.
+   If the native semantic mirror is logically repair/clear due, SQL status keeps
+   the fold strategy pointed at semantic repair before fold convergence.
 
 Next engineering work:
 

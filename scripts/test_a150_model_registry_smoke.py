@@ -2761,6 +2761,27 @@ def a200b_mutable_overlay_sql() -> str:
                 'A210 native repair did not block lightweight fold: %',
                 maintenance_status;
         END IF;
+        IF (
+            maintenance_status#>>'{{maintenance,current_fold_strategy}}'
+        ) <> 'native_semantic_repair_or_clear'
+            OR (
+                maintenance_status#>>'{{maintenance,target_fold_strategy}}'
+            ) <> 'native_semantic_repair_or_clear'
+            OR (
+                maintenance_status#>>'{{maintenance,next_implementation_step}}'
+            ) <> 'repair_or_clear_native_semantic_delta'
+            OR (
+                maintenance_status
+                #>>'{{shared_holder_readiness,current_fold_strategy}}'
+            ) <> 'native_semantic_repair_or_clear'
+            OR (
+                maintenance_status
+                #>>'{{shared_holder_readiness,target_fold_strategy}}'
+            ) <> 'native_semantic_repair_or_clear' THEN
+            RAISE EXCEPTION
+                'A210 native repair strategy was not prioritized: %',
+                maintenance_status;
+        END IF;
 
         PERFORM ii42_model_mutable_semantic_delta_publish(
             'docs_a150_idx'::regclass
@@ -2989,9 +3010,40 @@ def a200b_mutable_overlay_sql() -> str:
                 native_only_keys;
         END IF;
 
+        IF ii42_index_native_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        ) NOT LIKE '%present=true%'
+            OR ii42_index_native_semantic_delta_validate(
+                'docs_a150_idx'::regclass
+            ) NOT LIKE '%valid=true%' THEN
+            RAISE EXCEPTION
+                'A210 native semantic tail missing after native publish';
+        END IF;
+
         ALTER INDEX docs_a150_idx SET (auto_rebuild_threshold = 1);
+
+        IF ii42_index_native_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        ) NOT LIKE '%present=true%'
+            OR ii42_index_native_semantic_delta_validate(
+                'docs_a150_idx'::regclass
+            ) NOT LIKE '%valid=true%' THEN
+            RAISE EXCEPTION
+                'A210 native semantic tail missing after reloptions update';
+        END IF;
+
         INSERT INTO docs (body)
         VALUES ('native semantic lexical fold marker');
+
+        IF ii42_index_native_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        ) NOT LIKE '%present=true%'
+            OR ii42_index_native_semantic_delta_validate(
+                'docs_a150_idx'::regclass
+            ) NOT LIKE '%valid=true%' THEN
+            RAISE EXCEPTION
+                'A210 native semantic tail missing after lexical delta insert';
+        END IF;
 
         SELECT ii42_index_try_maintain('docs_a150_idx'::regclass)
         INTO fold_result;

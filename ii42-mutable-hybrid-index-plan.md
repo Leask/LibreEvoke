@@ -259,7 +259,10 @@ row, a lexical lightweight fold keeps `native_semantic_delta_pages` as the
 foreground mutable query source and returns the same semantic top-k. Fold
 readiness now also treats native semantic repair/clear debt as a first-class
 blocker: status and worker-visible planning do not advertise a lightweight fold
-while the semantic mirror needs repair or deletion.
+while the semantic mirror needs repair or deletion. The reported
+`current_fold_strategy`, `target_fold_strategy`, and next implementation step all
+point at native semantic repair/clear first, matching the worker comparator
+priority.
 
 ## Consistency Semantics
 
@@ -1321,7 +1324,9 @@ The current shared delta implementation is intentionally narrow:
   `native_semantic_delta_pages` as the current foreground semantic source.
   Native semantic repair/clear debt now blocks lightweight-fold readiness in the
   aggregate maintenance status, so repair of the semantic mirror stays ahead of
-  lexical fold convergence.
+  lexical fold convergence. The maintenance and shared-holder readiness surfaces
+  now report `native_semantic_repair_or_clear` as the active strategy during that
+  state instead of implying a full rebuild fallback or fold attempt.
 - A200g native semantic payload pages are durable index-AM storage primitives
   and a fallback/non-hot mutable semantic query source. They currently prove
   page layout, metapage lifecycle, normal restart persistence, immediate-stop

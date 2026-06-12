@@ -10655,6 +10655,8 @@ BEGIN
                 true,
             'current_fold_strategy',
                 CASE
+                    WHEN native_semantic_repair_or_clear_due
+                    THEN 'native_semantic_repair_or_clear'
                     WHEN lightweight_fold_execution_ready
                     THEN 'lightweight_multi_delta_fold'
                     WHEN covered_delta_fold_due
@@ -10663,12 +10665,16 @@ BEGIN
                 END,
             'target_fold_strategy',
                 CASE
+                    WHEN native_semantic_repair_or_clear_due
+                    THEN 'native_semantic_repair_or_clear'
                     WHEN covered_delta_fold_due
                     THEN 'lightweight_multi_delta_fold'
                     ELSE 'none'
                 END,
             'next_implementation_step',
                 CASE
+                    WHEN native_semantic_repair_or_clear_due
+                    THEN 'repair_or_clear_native_semantic_delta'
                     WHEN lightweight_fold_execution_ready
                     THEN 'extend_lightweight_fold_beyond_payload_complete_deltas'
                     ELSE 'none'
@@ -10733,6 +10739,24 @@ BEGIN
                 lightweight_fold_blocker,
             'native_semantic_repair_or_clear_due',
                 native_semantic_repair_or_clear_due,
+            'current_fold_strategy',
+                CASE
+                    WHEN native_semantic_repair_or_clear_due
+                    THEN 'native_semantic_repair_or_clear'
+                    WHEN lightweight_fold_execution_ready
+                    THEN 'lightweight_multi_delta_fold'
+                    WHEN covered_delta_fold_due
+                    THEN 'full_rebuild_fallback'
+                    ELSE 'none'
+                END,
+            'target_fold_strategy',
+                CASE
+                    WHEN native_semantic_repair_or_clear_due
+                    THEN 'native_semantic_repair_or_clear'
+                    WHEN covered_delta_fold_due
+                    THEN 'lightweight_multi_delta_fold'
+                    ELSE 'none'
+                END,
             'lexical_tombstone_delta_query_complete',
                 COALESCE(
                     (
