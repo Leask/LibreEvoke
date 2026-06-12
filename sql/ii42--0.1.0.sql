@@ -8279,6 +8279,9 @@ DECLARE
     native_doc_map jsonb := '[]'::jsonb;
     native_doc_map_records int4 := 0;
     native_doc_map_ready boolean := false;
+    native_tombstones jsonb := '[]'::jsonb;
+    native_tombstone_records int4 := 0;
+    native_tombstones_ready boolean := false;
     native_direct_materialized_current boolean := false;
     foreground_semantic_delta_query_source text;
     native_delta_bytes bytea;
@@ -8375,6 +8378,22 @@ BEGIN
                 native_doc_map_records := 0;
                 native_doc_map_ready := false;
             END IF;
+            native_tombstones :=
+                COALESCE(native_delta_metadata->'native_tombstones', '[]'::jsonb);
+            IF jsonb_typeof(native_tombstones) = 'array' THEN
+                native_tombstone_records :=
+                    jsonb_array_length(native_tombstones);
+                native_tombstones_ready :=
+                    native_tombstone_records = 0
+                    OR COALESCE(
+                        native_delta_metadata->>'native_tombstone_format',
+                        ''
+                    ) = 'A210.doc_key_heap_tid_base_doc_ord_v1';
+            ELSE
+                native_tombstones := '[]'::jsonb;
+                native_tombstone_records := 0;
+                native_tombstones_ready := false;
+            END IF;
             native_semantic_payload_checksum_valid :=
                 native_semantic_expected_payload_sha256 IS NOT NULL
                 AND native_semantic_expected_payload_sha256 =
@@ -8382,7 +8401,8 @@ BEGIN
             native_semantic_delta_valid :=
                 native_semantic_delta_valid
                 AND native_semantic_payload_valid
-                AND native_semantic_payload_checksum_valid;
+                AND native_semantic_payload_checksum_valid
+                AND native_tombstones_ready;
         EXCEPTION WHEN others THEN
             native_semantic_bundle_valid := false;
             native_semantic_bundle_error := SQLERRM;
@@ -8574,6 +8594,10 @@ BEGIN
         'native_doc_map_records', native_doc_map_records,
         'native_doc_map_format',
             native_delta_metadata->>'native_doc_map_format',
+        'native_tombstone_records', native_tombstone_records,
+        'native_tombstone_format',
+            native_delta_metadata->>'native_tombstone_format',
+        'native_tombstones_ready', native_tombstones_ready,
         'native_materialization_source',
             native_delta_metadata->>'materialization_source'
     )
@@ -9937,6 +9961,8 @@ DECLARE
     native_payload bytea;
     native_metadata jsonb := '{}'::jsonb;
     native_doc_map jsonb := '[]'::jsonb;
+    native_tombstones jsonb := '[]'::jsonb;
+    native_tombstone_rows int4 := 0;
     native_payload_validation text;
     native_payload_checksum_valid boolean := false;
     existing_rows int4 := 0;
@@ -9949,6 +9975,8 @@ DECLARE
     generation_validation text;
     native_doc_map_out jsonb := '[]'::jsonb;
     native_doc_map_records int4 := 0;
+    native_tombstones_out jsonb := '[]'::jsonb;
+    native_tombstone_records int4 := 0;
     failures jsonb := '[]'::jsonb;
     row_error text;
     merge_blocker text := 'none';
@@ -9975,10 +10003,6 @@ BEGIN
             false
         ) IS DISTINCT FROM true
             THEN COALESCE(batch_plan->>'batch_blocker', 'batch_not_ready')
-        WHEN COALESCE((batch_plan->>'delete_rows')::int4, 0) > 0
-            THEN 'delete_records_require_native_tombstone_layout'
-        WHEN COALESCE((batch_plan->>'replace_rows')::int4, 0) > 0
-            THEN 'replace_records_require_native_tombstone_layout'
         ELSE 'none'
     END;
 
@@ -9996,6 +10020,14 @@ BEGIN
                     = ii42_bytea_sha256(native_payload);
             native_doc_map :=
                 COALESCE(native_metadata->'native_doc_map', '[]'::jsonb);
+            native_tombstones :=
+                COALESCE(native_metadata->'native_tombstones', '[]'::jsonb);
+            IF jsonb_typeof(native_tombstones) = 'array' THEN
+                native_tombstone_rows := jsonb_array_length(native_tombstones);
+            ELSE
+                native_tombstones := '[]'::jsonb;
+                native_tombstone_rows := 0;
+            END IF;
 
             IF COALESCE(native_metadata->>'role', '') <> 'semantic_delta'
                 OR COALESCE(
@@ -10004,6 +10036,13 @@ BEGIN
                 ) <> 'A210.doc_ord_doc_key_heap_tid_v1'
                 OR jsonb_typeof(native_doc_map) <> 'array'
                 OR jsonb_array_length(native_doc_map) = 0
+                OR (
+                    native_tombstone_rows > 0
+                    AND COALESCE(
+                        native_metadata->>'native_tombstone_format',
+                        ''
+                    ) <> 'A210.doc_key_heap_tid_base_doc_ord_v1'
+                )
                 OR native_payload_validation NOT LIKE '%valid=true%'
                 OR native_payload_checksum_valid IS DISTINCT FROM true THEN
                 merge_blocker := 'native_semantic_tail_not_mergeable';
@@ -10049,6 +10088,34 @@ BEGIN
         atom_sources int2[] NOT NULL
     ) ON COMMIT DROP;
 
+    DROP TABLE IF EXISTS pg_temp.ii42_native_ingestion_merge_tombstones;
+    CREATE TEMP TABLE ii42_native_ingestion_merge_tombstones (
+        doc_key text PRIMARY KEY,
+        heap_tid tid,
+        base_doc_ord int4,
+        source_kind text NOT NULL,
+        source_row_ordinal int4,
+        source_operation text
+    ) ON COMMIT DROP;
+
+    INSERT INTO pg_temp.ii42_native_ingestion_merge_tombstones (
+        doc_key,
+        heap_tid,
+        base_doc_ord,
+        source_kind,
+        source_row_ordinal,
+        source_operation
+    )
+    SELECT
+        entry.value->>'doc_key',
+        NULLIF(entry.value->>'heap_tid', '')::tid,
+        NULLIF(entry.value->>'base_doc_ord', '')::int4,
+        COALESCE(entry.value->>'source_kind', 'existing_native_tombstone'),
+        NULLIF(entry.value->>'source_row_ordinal', '')::int4,
+        COALESCE(entry.value->>'source_operation', 'tombstone')
+    FROM jsonb_array_elements(native_tombstones) AS entry(value)
+    WHERE NULLIF(entry.value->>'doc_key', '') IS NOT NULL;
+
     INSERT INTO pg_temp.ii42_native_ingestion_merge_docs (
         doc_key,
         heap_tid,
@@ -10069,7 +10136,17 @@ BEGIN
     FROM ii42_evidence_atom_dump_docs(native_payload) AS dump
     JOIN jsonb_array_elements(native_doc_map) AS map_entry(value)
         ON (map_entry.value->>'doc_ord')::int4 = dump.doc_ord
-    WHERE NULLIF(map_entry.value->>'doc_key', '') IS NOT NULL;
+    WHERE NULLIF(map_entry.value->>'doc_key', '') IS NOT NULL
+        AND NOT EXISTS (
+            SELECT 1
+            FROM pg_temp.ii42_native_ingestion_merge_tombstones AS tomb
+            WHERE tomb.doc_key = map_entry.value->>'doc_key'
+                OR (
+                    tomb.base_doc_ord IS NOT NULL
+                    AND tomb.base_doc_ord =
+                        NULLIF(map_entry.value->>'base_doc_ord', '')::int4
+                )
+        );
     GET DIAGNOSTICS existing_rows = ROW_COUNT;
 
     FOR record_info IN
@@ -10081,10 +10158,74 @@ BEGIN
     LOOP
         IF record_info->>'operation' = 'delete' THEN
             delete_rows := delete_rows + 1;
+            INSERT INTO pg_temp.ii42_native_ingestion_merge_tombstones (
+                doc_key,
+                heap_tid,
+                base_doc_ord,
+                source_kind,
+                source_row_ordinal,
+                source_operation
+            )
+            VALUES (
+                record_info->>'doc_key',
+                NULLIF(record_info->>'heap_tid', '')::tid,
+                NULLIF(record_info->>'base_doc_ord', '')::int4,
+                'delete_batch',
+                NULLIF(record_info->>'row_ordinal', '')::int4,
+                'delete'
+            )
+            ON CONFLICT (doc_key) DO UPDATE SET
+                heap_tid = EXCLUDED.heap_tid,
+                base_doc_ord = EXCLUDED.base_doc_ord,
+                source_kind = EXCLUDED.source_kind,
+                source_row_ordinal = EXCLUDED.source_row_ordinal,
+                source_operation = EXCLUDED.source_operation;
+
+            DELETE FROM pg_temp.ii42_native_ingestion_merge_docs AS docs
+            WHERE docs.doc_key = record_info->>'doc_key'
+                OR (
+                    NULLIF(record_info->>'base_doc_ord', '') IS NOT NULL
+                    AND docs.base_doc_ord =
+                        NULLIF(record_info->>'base_doc_ord', '')::int4
+                );
             CONTINUE;
         ELSIF record_info->>'operation' = 'replace' THEN
             replace_rows := replace_rows + 1;
-            CONTINUE;
+            IF NULLIF(record_info->>'base_doc_ord', '') IS NOT NULL
+                AND record_info->>'doc_key' IS DISTINCT FROM format(
+                    'base_doc_ord:%s',
+                    NULLIF(record_info->>'base_doc_ord', '')::int4
+                ) THEN
+                INSERT INTO pg_temp.ii42_native_ingestion_merge_tombstones (
+                    doc_key,
+                    heap_tid,
+                    base_doc_ord,
+                    source_kind,
+                    source_row_ordinal,
+                    source_operation
+                )
+                VALUES (
+                    format(
+                        'base_doc_ord:%s',
+                        NULLIF(record_info->>'base_doc_ord', '')::int4
+                    ),
+                    NULLIF(record_info->>'heap_tid', '')::tid,
+                    NULLIF(record_info->>'base_doc_ord', '')::int4,
+                    'replace_base_tombstone',
+                    NULLIF(record_info->>'row_ordinal', '')::int4,
+                    'replace'
+                )
+                ON CONFLICT (doc_key) DO UPDATE SET
+                    heap_tid = EXCLUDED.heap_tid,
+                    base_doc_ord = EXCLUDED.base_doc_ord,
+                    source_kind = EXCLUDED.source_kind,
+                    source_row_ordinal = EXCLUDED.source_row_ordinal,
+                    source_operation = EXCLUDED.source_operation;
+
+                DELETE FROM pg_temp.ii42_native_ingestion_merge_docs AS docs
+                WHERE docs.base_doc_ord =
+                    NULLIF(record_info->>'base_doc_ord', '')::int4;
+            END IF;
         END IF;
 
         BEGIN
@@ -10166,14 +10307,10 @@ BEGIN
         merge_blocker := 'native_doc_map_unavailable';
     ELSIF encode_failed_rows > 0 THEN
         merge_blocker := 'encode_failed';
-    ELSIF delete_rows > 0 THEN
-        merge_blocker := 'delete_records_require_native_tombstone_layout';
-    ELSIF replace_rows > 0 THEN
-        merge_blocker := 'replace_records_require_native_tombstone_layout';
-    ELSIF encoded_rows = 0 THEN
+    ELSIF encoded_rows = 0 AND delete_rows = 0 AND replace_rows = 0 THEN
         merge_blocker := 'no_encode_records';
     ELSIF payload_rows = 0 THEN
-        merge_blocker := 'merged_payload_empty';
+        merge_blocker := 'merged_payload_empty_requires_native_clear';
     ELSE
         generation := ii42_evidence_atom_build_compact_generation_from_table(
             'pg_temp.ii42_native_ingestion_merge_docs'::regclass,
@@ -10212,6 +10349,25 @@ BEGIN
                 source_kind
             FROM pg_temp.ii42_native_ingestion_merge_docs
         ) AS doc_map;
+
+        SELECT
+            COALESCE(
+                jsonb_agg(
+                    jsonb_build_object(
+                        'doc_key', tomb.doc_key,
+                        'heap_tid', tomb.heap_tid,
+                        'base_doc_ord', tomb.base_doc_ord,
+                        'source_kind', tomb.source_kind,
+                        'source_row_ordinal', tomb.source_row_ordinal,
+                        'source_operation', tomb.source_operation
+                    )
+                    ORDER BY tomb.doc_key
+                ),
+                '[]'::jsonb
+            ),
+            count(*)::int4
+        INTO native_tombstones_out, native_tombstone_records
+        FROM pg_temp.ii42_native_ingestion_merge_tombstones AS tomb;
     END IF;
 
     RETURN jsonb_build_object(
@@ -10252,6 +10408,10 @@ BEGIN
             AND native_doc_map_records > 0,
         'native_doc_map_records', native_doc_map_records,
         'native_doc_map', native_doc_map_out,
+        'native_tombstone_format',
+            'A210.doc_key_heap_tid_base_doc_ord_v1',
+        'native_tombstone_records', native_tombstone_records,
+        'native_tombstones', native_tombstones_out,
         'encode_failed_rows', encode_failed_rows,
         'encode_failures', failures,
         'batch_plan', batch_plan
@@ -10266,9 +10426,10 @@ COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_merge_payload_plan(
 ) IS
 $ii42_comment$
 Build a non-mutating A210 merged semantic payload from an existing native
-EATMH semantic tail plus a bounded encode-only native debt batch. This is the
-read/rebuild half of native append/merge ingestion; delete/replace records
-still require the later tombstone-aware storage slice.
+EATMH semantic tail plus a bounded native debt batch. This is the read/rebuild
+half of native append/merge ingestion; delete and replace records are folded
+through metadata tombstones so foreground native queries can suppress replaced
+base identities until a later native tombstone segment compacts them.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_apply_merge(
@@ -10298,6 +10459,8 @@ DECLARE
     native_payload bytea;
     native_metadata jsonb := '{}'::jsonb;
     native_doc_map jsonb := '[]'::jsonb;
+    native_tombstones jsonb := '[]'::jsonb;
+    native_tombstone_rows int4 := 0;
     native_payload_validation text;
     native_payload_checksum_valid boolean := false;
     existing_rows int4 := 0;
@@ -10310,6 +10473,8 @@ DECLARE
     generation_validation text;
     native_doc_map_out jsonb := '[]'::jsonb;
     native_doc_map_records int4 := 0;
+    native_tombstones_out jsonb := '[]'::jsonb;
+    native_tombstone_records int4 := 0;
     publish_metadata jsonb;
     native_counter_sync jsonb := '{}'::jsonb;
     semantic_delta_status jsonb := '{}'::jsonb;
@@ -10351,10 +10516,6 @@ BEGIN
             false
         ) IS DISTINCT FROM true
             THEN COALESCE(batch_plan->>'batch_blocker', 'batch_not_ready')
-        WHEN COALESCE((batch_plan->>'delete_rows')::int4, 0) > 0
-            THEN 'delete_records_require_native_tombstone_layout'
-        WHEN COALESCE((batch_plan->>'replace_rows')::int4, 0) > 0
-            THEN 'replace_records_require_native_tombstone_layout'
         ELSE 'none'
     END;
 
@@ -10372,6 +10533,14 @@ BEGIN
                     = ii42_bytea_sha256(native_payload);
             native_doc_map :=
                 COALESCE(native_metadata->'native_doc_map', '[]'::jsonb);
+            native_tombstones :=
+                COALESCE(native_metadata->'native_tombstones', '[]'::jsonb);
+            IF jsonb_typeof(native_tombstones) = 'array' THEN
+                native_tombstone_rows := jsonb_array_length(native_tombstones);
+            ELSE
+                native_tombstones := '[]'::jsonb;
+                native_tombstone_rows := 0;
+            END IF;
 
             IF COALESCE(native_metadata->>'role', '') <> 'semantic_delta'
                 OR COALESCE(
@@ -10380,6 +10549,13 @@ BEGIN
                 ) <> 'A210.doc_ord_doc_key_heap_tid_v1'
                 OR jsonb_typeof(native_doc_map) <> 'array'
                 OR jsonb_array_length(native_doc_map) = 0
+                OR (
+                    native_tombstone_rows > 0
+                    AND COALESCE(
+                        native_metadata->>'native_tombstone_format',
+                        ''
+                    ) <> 'A210.doc_key_heap_tid_base_doc_ord_v1'
+                )
                 OR native_payload_validation NOT LIKE '%valid=true%'
                 OR native_payload_checksum_valid IS DISTINCT FROM true THEN
                 apply_blocker := 'native_semantic_tail_not_mergeable';
@@ -10415,6 +10591,34 @@ BEGIN
         atom_sources int2[] NOT NULL
     ) ON COMMIT DROP;
 
+    DROP TABLE IF EXISTS pg_temp.ii42_native_ingestion_apply_merge_tombstones;
+    CREATE TEMP TABLE ii42_native_ingestion_apply_merge_tombstones (
+        doc_key text PRIMARY KEY,
+        heap_tid tid,
+        base_doc_ord int4,
+        source_kind text NOT NULL,
+        source_row_ordinal int4,
+        source_operation text
+    ) ON COMMIT DROP;
+
+    INSERT INTO pg_temp.ii42_native_ingestion_apply_merge_tombstones (
+        doc_key,
+        heap_tid,
+        base_doc_ord,
+        source_kind,
+        source_row_ordinal,
+        source_operation
+    )
+    SELECT
+        entry.value->>'doc_key',
+        NULLIF(entry.value->>'heap_tid', '')::tid,
+        NULLIF(entry.value->>'base_doc_ord', '')::int4,
+        COALESCE(entry.value->>'source_kind', 'existing_native_tombstone'),
+        NULLIF(entry.value->>'source_row_ordinal', '')::int4,
+        COALESCE(entry.value->>'source_operation', 'tombstone')
+    FROM jsonb_array_elements(native_tombstones) AS entry(value)
+    WHERE NULLIF(entry.value->>'doc_key', '') IS NOT NULL;
+
     INSERT INTO pg_temp.ii42_native_ingestion_apply_merge_docs (
         doc_key,
         heap_tid,
@@ -10435,7 +10639,17 @@ BEGIN
     FROM ii42_evidence_atom_dump_docs(native_payload) AS dump
     JOIN jsonb_array_elements(native_doc_map) AS map_entry(value)
         ON (map_entry.value->>'doc_ord')::int4 = dump.doc_ord
-    WHERE NULLIF(map_entry.value->>'doc_key', '') IS NOT NULL;
+    WHERE NULLIF(map_entry.value->>'doc_key', '') IS NOT NULL
+        AND NOT EXISTS (
+            SELECT 1
+            FROM pg_temp.ii42_native_ingestion_apply_merge_tombstones AS tomb
+            WHERE tomb.doc_key = map_entry.value->>'doc_key'
+                OR (
+                    tomb.base_doc_ord IS NOT NULL
+                    AND tomb.base_doc_ord =
+                        NULLIF(map_entry.value->>'base_doc_ord', '')::int4
+                )
+        );
     GET DIAGNOSTICS existing_rows = ROW_COUNT;
 
     IF existing_rows = 0 THEN
@@ -10452,10 +10666,74 @@ BEGIN
     LOOP
         IF record_info->>'operation' = 'delete' THEN
             delete_rows := delete_rows + 1;
+            INSERT INTO pg_temp.ii42_native_ingestion_apply_merge_tombstones (
+                doc_key,
+                heap_tid,
+                base_doc_ord,
+                source_kind,
+                source_row_ordinal,
+                source_operation
+            )
+            VALUES (
+                record_info->>'doc_key',
+                NULLIF(record_info->>'heap_tid', '')::tid,
+                NULLIF(record_info->>'base_doc_ord', '')::int4,
+                'delete_batch',
+                NULLIF(record_info->>'row_ordinal', '')::int4,
+                'delete'
+            )
+            ON CONFLICT (doc_key) DO UPDATE SET
+                heap_tid = EXCLUDED.heap_tid,
+                base_doc_ord = EXCLUDED.base_doc_ord,
+                source_kind = EXCLUDED.source_kind,
+                source_row_ordinal = EXCLUDED.source_row_ordinal,
+                source_operation = EXCLUDED.source_operation;
+
+            DELETE FROM pg_temp.ii42_native_ingestion_apply_merge_docs AS docs
+            WHERE docs.doc_key = record_info->>'doc_key'
+                OR (
+                    NULLIF(record_info->>'base_doc_ord', '') IS NOT NULL
+                    AND docs.base_doc_ord =
+                        NULLIF(record_info->>'base_doc_ord', '')::int4
+                );
             CONTINUE;
         ELSIF record_info->>'operation' = 'replace' THEN
             replace_rows := replace_rows + 1;
-            CONTINUE;
+            IF NULLIF(record_info->>'base_doc_ord', '') IS NOT NULL
+                AND record_info->>'doc_key' IS DISTINCT FROM format(
+                    'base_doc_ord:%s',
+                    NULLIF(record_info->>'base_doc_ord', '')::int4
+                ) THEN
+                INSERT INTO pg_temp.ii42_native_ingestion_apply_merge_tombstones (
+                    doc_key,
+                    heap_tid,
+                    base_doc_ord,
+                    source_kind,
+                    source_row_ordinal,
+                    source_operation
+                )
+                VALUES (
+                    format(
+                        'base_doc_ord:%s',
+                        NULLIF(record_info->>'base_doc_ord', '')::int4
+                    ),
+                    NULLIF(record_info->>'heap_tid', '')::tid,
+                    NULLIF(record_info->>'base_doc_ord', '')::int4,
+                    'replace_base_tombstone',
+                    NULLIF(record_info->>'row_ordinal', '')::int4,
+                    'replace'
+                )
+                ON CONFLICT (doc_key) DO UPDATE SET
+                    heap_tid = EXCLUDED.heap_tid,
+                    base_doc_ord = EXCLUDED.base_doc_ord,
+                    source_kind = EXCLUDED.source_kind,
+                    source_row_ordinal = EXCLUDED.source_row_ordinal,
+                    source_operation = EXCLUDED.source_operation;
+
+                DELETE FROM pg_temp.ii42_native_ingestion_apply_merge_docs AS docs
+                WHERE docs.base_doc_ord =
+                    NULLIF(record_info->>'base_doc_ord', '')::int4;
+            END IF;
         END IF;
 
         encoded := ii42_model_encode_text(index_name, record_info->>'input_text');
@@ -10510,22 +10788,36 @@ BEGIN
         encoded_rows := encoded_rows + 1;
     END LOOP;
 
-    IF delete_rows > 0 THEN
-        RAISE EXCEPTION
-            'ii42 native merge apply does not support delete records yet';
-    END IF;
-    IF replace_rows > 0 THEN
-        RAISE EXCEPTION
-            'ii42 native merge apply does not support replace records yet';
-    END IF;
-    IF encoded_rows = 0 THEN
-        RAISE EXCEPTION
-            'ii42 native merge apply found no encode records';
-    END IF;
-
     SELECT count(*)::int4
     INTO payload_rows
     FROM pg_temp.ii42_native_ingestion_apply_merge_docs;
+
+    IF encoded_rows = 0 AND delete_rows = 0 AND replace_rows = 0 THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_ingestion_apply_merge',
+            'index_name', index_name::text,
+            'applied', false,
+            'apply_blocker', 'no_pending_records',
+            'native_status_before', native_status_before,
+            'batch_plan', batch_plan
+        );
+    END IF;
+    IF payload_rows = 0 THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_ingestion_apply_merge',
+            'index_name', index_name::text,
+            'applied', false,
+            'apply_blocker', 'merged_payload_empty_requires_native_clear',
+            'existing_rows', existing_rows,
+            'encoded_rows', encoded_rows,
+            'delete_rows', delete_rows,
+            'replace_rows', replace_rows,
+            'native_status_before', native_status_before,
+            'batch_plan', batch_plan
+        );
+    END IF;
 
     generation := ii42_evidence_atom_build_compact_generation_from_table(
         'pg_temp.ii42_native_ingestion_apply_merge_docs'::regclass,
@@ -10570,6 +10862,25 @@ BEGIN
         FROM pg_temp.ii42_native_ingestion_apply_merge_docs
     ) AS doc_map;
 
+    SELECT
+        COALESCE(
+            jsonb_agg(
+                jsonb_build_object(
+                    'doc_key', tomb.doc_key,
+                    'heap_tid', tomb.heap_tid,
+                    'base_doc_ord', tomb.base_doc_ord,
+                    'source_kind', tomb.source_kind,
+                    'source_row_ordinal', tomb.source_row_ordinal,
+                    'source_operation', tomb.source_operation
+                )
+                ORDER BY tomb.doc_key
+            ),
+            '[]'::jsonb
+        ),
+        count(*)::int4
+    INTO native_tombstones_out, native_tombstone_records
+    FROM pg_temp.ii42_native_ingestion_apply_merge_tombstones AS tomb;
+
     IF native_doc_map_records <> payload_rows THEN
         RAISE EXCEPTION
             'ii42 native merge apply doc map has % rows but payload has %',
@@ -10588,6 +10899,8 @@ BEGIN
         'native_append_merge_apply', true,
         'native_doc_map_format', 'A210.doc_ord_doc_key_heap_tid_v1',
         'native_doc_map', native_doc_map_out,
+        'native_tombstone_format', 'A210.doc_key_heap_tid_base_doc_ord_v1',
+        'native_tombstones', native_tombstones_out,
         'index_name', index_name::text,
         'index_oid', index_name::oid,
         'base_generation_id', generation_id,
@@ -10614,12 +10927,29 @@ BEGIN
         ) AS records(value)
         ORDER BY (value->>'row_ordinal')::int4
     LOOP
-        IF record_info->>'operation' = 'encode' THEN
+        IF record_info->>'operation' IN ('encode', 'replace') THEN
             PERFORM ii42_model_semantic_debt_resolve(
                 debt_table,
                 index_name,
                 record_info->>'doc_key',
                 'encoded',
+                NULL,
+                jsonb_build_object(
+                    'maintained_by',
+                        'ii42_model_semantic_native_ingestion_apply_merge',
+                    'semantic_debt_input_source',
+                        'native_semantic_debt_log_records',
+                    'native_append_merge_apply',
+                        true
+                )
+            );
+            resolved_rows := resolved_rows + 1;
+        ELSIF record_info->>'operation' = 'delete' THEN
+            PERFORM ii42_model_semantic_debt_resolve(
+                debt_table,
+                index_name,
+                record_info->>'doc_key',
+                'cleared',
                 NULL,
                 jsonb_build_object(
                     'maintained_by',
@@ -10650,6 +10980,8 @@ BEGIN
         'apply_blocker', 'none',
         'existing_rows', existing_rows,
         'encoded_rows', encoded_rows,
+        'delete_rows', delete_rows,
+        'replace_rows', replace_rows,
         'resolved_rows', resolved_rows,
         'payload_rows', payload_rows,
         'payload_bytes', octet_length(generation),
@@ -10657,6 +10989,8 @@ BEGIN
         'payload_validation', generation_validation,
         'native_doc_map_records', native_doc_map_records,
         'native_doc_map', native_doc_map_out,
+        'native_tombstone_records', native_tombstone_records,
+        'native_tombstones', native_tombstones_out,
         'native_status_before', native_status_before,
         'native_status_after', native_status_after,
         'native_counter_sync', native_counter_sync,
@@ -10672,11 +11006,11 @@ COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_apply_merge(
     int4
 ) IS
 $ii42_comment$
-Apply the A210 encode-only native semantic append/merge path by rebuilding the
-existing compact native semantic tail with a bounded encode batch, storing the
-merged EATMH002 payload back into native pages, and resolving the encoded debt
-rows. Delete/replace records remain blocked until the tombstone-aware storage
-slice lands.
+Apply the A210 native semantic append/merge path by rebuilding the existing
+compact native semantic tail with a bounded debt batch, storing the merged
+EATMH002 payload back into native pages, and resolving the consumed debt rows.
+Delete and replace records are preserved as metadata tombstones that suppress
+base identities during foreground native queries.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_apply_empty_tail(
@@ -12497,7 +12831,15 @@ BEGIN
                                 (direct_merge_apply->>'encoded_rows')::int4,
                                 0
                             ),
-                        'tombstone_rows', 0,
+                        'tombstone_rows',
+                            COALESCE(
+                                (direct_merge_apply->>'delete_rows')::int4,
+                                0
+                            )
+                            + COALESCE(
+                                (direct_merge_apply->>'replace_rows')::int4,
+                                0
+                            ),
                         'failed_rows', 0,
                         'failures', '[]'::jsonb,
                         'effective_max_rows', effective_max_rows,
@@ -14575,6 +14917,9 @@ DECLARE
     native_doc_map jsonb := '[]'::jsonb;
     native_doc_map_records int4 := 0;
     native_doc_map_ready boolean := false;
+    native_tombstones jsonb := '[]'::jsonb;
+    native_tombstone_records int4 := 0;
+    native_tombstones_ready boolean := false;
     native_direct_delta_current boolean := false;
     effective_delta_rows int8 := 0;
 BEGIN
@@ -14691,10 +15036,30 @@ BEGIN
                     native_doc_map_records := 0;
                     native_doc_map_ready := false;
                 END IF;
+                native_tombstones :=
+                    COALESCE(
+                        native_delta_metadata->'native_tombstones',
+                        '[]'::jsonb
+                    );
+                IF jsonb_typeof(native_tombstones) = 'array' THEN
+                    native_tombstone_records :=
+                        jsonb_array_length(native_tombstones);
+                    native_tombstones_ready :=
+                        native_tombstone_records = 0
+                        OR COALESCE(
+                            native_delta_metadata->>'native_tombstone_format',
+                            ''
+                        ) = 'A210.doc_key_heap_tid_base_doc_ord_v1';
+                ELSE
+                    native_tombstones := '[]'::jsonb;
+                    native_tombstone_records := 0;
+                    native_tombstones_ready := false;
+                END IF;
                 native_delta_valid :=
                     native_delta_valid
                     AND native_delta_payload_validation LIKE '%valid=true%'
-                    AND native_delta_payload_checksum_valid;
+                    AND native_delta_payload_checksum_valid
+                    AND native_tombstones_ready;
             EXCEPTION WHEN others THEN
                 native_delta_valid := false;
                 native_delta_metadata := '{}'::jsonb;
@@ -14773,6 +15138,21 @@ BEGIN
             native_delta_metadata->>'materialization_source',
             ''
         ) = 'native_semantic_ingestion_payload_plan';
+    IF native_delta_current
+        AND native_tombstones_ready
+        AND native_tombstone_records > 0 THEN
+        INSERT INTO pg_temp.ii42_mutable_tombstones (
+            doc_key,
+            heap_tid,
+            base_doc_ord
+        )
+        SELECT
+            entry.value->>'doc_key',
+            NULLIF(entry.value->>'heap_tid', '')::tid,
+            NULLIF(entry.value->>'base_doc_ord', '')::int4
+        FROM jsonb_array_elements(native_tombstones) AS entry(value)
+        WHERE NULLIF(entry.value->>'doc_key', '') IS NOT NULL;
+    END IF;
     use_materialized_delta :=
         generation_table_delta_current OR native_delta_current;
     shared_preload_resident := ii42_index_shared_preload_resident(index_name);

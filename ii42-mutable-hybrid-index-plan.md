@@ -1481,25 +1481,28 @@ The current shared delta implementation is intentionally narrow:
   tails, and non-empty SQL overlay deltas, then stores a compact native semantic
   payload and doc map directly in index pages. The ingestion plan, batch plan,
   and payload plan now expose this as a separate `empty_tail` capability with
-  its own ready/blocker fields, while keeping general native append/merge
-  ingestion marked incomplete. Native-route semantic debt maintenance now tries
-  this safe empty-tail direct apply before falling back to the SQL overlay plus
-  native-publish path, so the capability is part of the normal worker/manual
-  lifecycle rather than a standalone debug helper. General append/merge
-  ingestion, tombstone handling, and multi-delta semantic fold remain outside
-  this slice. `ii42_evidence_atom_dump_docs(...)` now exposes the parsed
+  its own ready/blocker fields. Native-route semantic debt maintenance now
+  tries this safe empty-tail direct apply before falling back to the SQL overlay
+  plus native-publish path, so the capability is part of the normal
+  worker/manual lifecycle rather than a standalone debug helper. General
+  append/merge ingestion is now attached for bounded native batches, while
+  semantic multi-delta fold into the base generation remains outside this
+  slice. `ii42_evidence_atom_dump_docs(...)` now exposes the parsed
   EATMH001/EATMH002 document vectors as SQL arrays, which is the rebuild
   primitive needed before native append/merge can combine an existing semantic
-  tail with a new encoded batch. `ii42_model_semantic_native_ingestion_merge_payload_plan(...)`
-  now uses that primitive to build a merged EATMH002 payload from an existing
-  native semantic tail plus a new encode-only debt batch.
-  `ii42_model_semantic_native_ingestion_apply_merge(...)` stores that rebuilt
-  payload back into native pages and resolves the encoded debt rows. Delete and
-  replace records still remain outside this slice because they need the
-  tombstone-aware layout. The native-route
-  `ii42_model_semantic_debt_maintain(...)` path now tries safe empty-tail apply
-  first and then encode-only append/merge apply before falling back to the SQL
-  overlay plus native-publish bridge.
+  tail with new debt records.
+  `ii42_model_semantic_native_ingestion_merge_payload_plan(...)` now uses that
+  primitive to build a merged EATMH002 payload from an existing native semantic
+  tail plus bounded encode/delete/replace debt. Delete and replace records
+  produce metadata tombstones keyed by doc key, heap TID, and base doc ordinal.
+  `ii42_model_semantic_native_ingestion_apply_merge(...)` stores the rebuilt
+  payload and tombstone metadata back into native pages and resolves the
+  consumed SQL debt rows. Foreground native mutable queries load those
+  tombstones into the same skip table used by SQL overlay tombstones, so
+  deleted or replaced base identities are suppressed before final ranking. The
+  native-route `ii42_model_semantic_debt_maintain(...)` path now tries safe
+  empty-tail apply first and then tombstone-aware append/merge apply before
+  falling back to the SQL overlay plus native-publish bridge.
 - the built-in C worker candidate comparator now carries the same shared-holder
   convergence signals as the SQL due helper: semantic shared-resident repair,
   lexical delta publish due, tombstone delta publish due, and covered-delta
@@ -1628,12 +1631,15 @@ needed to translate native delta hits back to `doc_key`/heap identity without a
 SQL overlay. It still keeps direct store disabled because the current native
 page primitive replaces the semantic-delta tail rather than append/merge-folding
 it with existing native semantic state. The EATMH doc-vector dump helper,
-merge payload plan, and encode-only merge apply now close the safe append case:
-SQL can reconstruct existing compact semantic payload rows, combine them with
-a new encode-only batch deterministically, store the rebuilt compact payload in
-native pages, resolve that batch, and route worker/manual maintenance through
-that path. Tombstone/delete/replace folding is still the next implementation
-slice.
+merge payload plan, and tombstone-aware merge apply now close the safe
+append/delete/replace visibility case: SQL can reconstruct existing compact
+semantic payload rows, combine them with a bounded debt batch deterministically,
+persist delete/replace metadata tombstones, store the rebuilt compact payload
+in native pages, resolve that batch, and route worker/manual maintenance
+through that path. The next implementation slice is not basic tombstone
+visibility; it is native tombstone page storage and a lightweight semantic
+multi-delta fold that can compact these native semantic tails into the base
+generation without heap-backed rebuild.
 
 ## Non-Goals For A200
 

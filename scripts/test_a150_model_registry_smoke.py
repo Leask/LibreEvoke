@@ -5278,6 +5278,109 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 dumped_min_weights,
                 dumped_lengths_match;
         END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_a150_idx'::regclass,
+            'base_doc_ord:0',
+            'delete',
+            NULL::tid,
+            NULL,
+            0,
+            '{{"source": "a210-direct-native-delete-merge"}}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_debt_maintain(
+            'docs_direct_a150_idx'::regclass,
+            10
+        )
+        INTO maintain_status;
+
+        IF maintain_status->>'reason'
+                <> 'native_encode_merge_apply_converged'
+            OR (
+                maintain_status->>'direct_merge_apply_used'
+            )::boolean IS DISTINCT FROM true
+            OR (maintain_status->>'processed_rows')::int <> 1
+            OR (maintain_status->>'encoded_rows')::int <> 0
+            OR (maintain_status->>'tombstone_rows')::int <> 1
+            OR (
+                maintain_status->'direct_merge_apply'
+                ->>'native_tombstone_records'
+            )::int <> 1 THEN
+            RAISE EXCEPTION
+                'A210 direct native delete merge mismatch: %',
+                maintain_status;
+        END IF;
+
+        SELECT array_agg(doc_key ORDER BY rank)
+        INTO result_keys
+        FROM ii42_model_mutable_query_atoms(
+            'docs_direct_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            8
+        );
+
+        IF array_position(result_keys, 'base_doc_ord:0') IS NOT NULL THEN
+            RAISE EXCEPTION
+                'A210 native delete tombstone did not suppress base doc: %',
+                result_keys;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_a150_idx'::regclass,
+            'direct-replace-base-1',
+            'replace',
+            NULL::tid,
+            'replacement direct semantic sparse atoms',
+            1,
+            '{{"source": "a210-direct-native-replace-merge"}}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_debt_maintain(
+            'docs_direct_a150_idx'::regclass,
+            10
+        )
+        INTO maintain_status;
+
+        IF maintain_status->>'reason'
+                <> 'native_encode_merge_apply_converged'
+            OR (
+                maintain_status->>'direct_merge_apply_used'
+            )::boolean IS DISTINCT FROM true
+            OR (maintain_status->>'processed_rows')::int <> 1
+            OR (maintain_status->>'encoded_rows')::int <> 1
+            OR (maintain_status->>'tombstone_rows')::int <> 1
+            OR (
+                maintain_status->'direct_merge_apply'
+                ->>'native_tombstone_records'
+            )::int <> 2 THEN
+            RAISE EXCEPTION
+                'A210 direct native replace merge mismatch: %',
+                maintain_status;
+        END IF;
+
+        SELECT array_agg(doc_key ORDER BY rank)
+        INTO result_keys
+        FROM ii42_model_mutable_query_atoms(
+            'docs_direct_a150_idx'::regclass,
+            'a150.mutable_overlay'::regclass,
+            ARRAY[{atom_sql}]::int4[],
+            ARRAY[{weight_sql}]::real[],
+            8
+        );
+
+        IF array_position(result_keys, 'base_doc_ord:0') IS NOT NULL
+            OR array_position(result_keys, 'base_doc_ord:1') IS NOT NULL
+            OR array_position(result_keys, 'direct-replace-base-1') IS NULL
+        THEN
+            RAISE EXCEPTION
+                'A210 native replace tombstone/query mismatch: %',
+                result_keys;
+        END IF;
     END;
     $$;
     '''
