@@ -265,8 +265,9 @@ point at native semantic repair/clear first, matching the worker comparator
 priority. Native storage smoke now also covers the segment-boundary case direct
 ingestion will rely on: after a native semantic segment is appended at the
 relation tail, later lexical delta records relocate behind that semantic tail,
-can span multiple delta pages, and still fold into a clean lexical base without
-corrupting the native semantic payload.
+can span multiple delta pages, native semantic repair/republish can rewrite its
+payload while that lexical debt is still pending, and the later fold still
+produces a clean lexical base without corrupting the native semantic payload.
 
 ## Consistency Semantics
 
@@ -1333,7 +1334,10 @@ The current shared delta implementation is intentionally narrow:
   state instead of implying a full rebuild fallback or fold attempt. The native
   page smoke now also forces a semantic-tail-first layout, grows lexical delta
   records behind that tail until the delta spans multiple pages, then folds those
-  records while preserving the native semantic payload.
+  records while preserving the native semantic payload. The same smoke rewrites
+  the native semantic payload while those lexical delta records are still
+  pending, proving that native mirror repair does not disturb lexical debt before
+  fold convergence.
 - A200g native semantic payload pages are durable index-AM storage primitives
   and a fallback/non-hot mutable semantic query source. They currently prove
   page layout, metapage lifecycle, normal restart persistence, immediate-stop

@@ -771,7 +771,7 @@ def verify_restart_and_refresh(
         DO $$
         DECLARE
             status text;
-            payload_hex text := repeat('56', 9000);
+            payload_hex text := repeat('78', 9000);
         BEGIN
             IF encode(
                 ii42_index_native_semantic_delta_load(
@@ -1119,6 +1119,43 @@ def verify_delta_relocation_after_native_tail(
                 RAISE EXCEPTION
                     'lexical delta did not relocate after native semantic tail: %',
                     after_insert_state;
+            END IF;
+
+            payload_hex := repeat('78', 9000);
+            PERFORM ii42_index_native_semantic_delta_store(
+                'docs_ii42_idx'::regclass,
+                decode(payload_hex, 'hex'),
+                10
+            );
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO after_insert_state;
+            IF (after_insert_state #>> '{index,pending_writes}')::int8 <> 12
+                OR (after_insert_state #>> '{index,delta_records}')::int8 <> 12
+                OR (after_insert_state #>> '{index,delta_data_pages}')::int8
+                    < 2
+                OR after_insert_state #>> '{native_semantic_delta,present}'
+                    <> 'true'
+                OR after_insert_state #>> '{native_semantic_delta,valid}'
+                    <> 'true'
+                OR (after_insert_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 9000
+                OR (
+                    after_insert_state
+                    #>> '{native_semantic_delta,record_count}'
+                )::int8 <> 10 THEN
+                RAISE EXCEPTION
+                    'native semantic republish disturbed pending lexical delta: %',
+                    after_insert_state;
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_delta_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> payload_hex THEN
+                RAISE EXCEPTION
+                    'native semantic republish payload changed before fold';
             END IF;
 
             status := ii42_index_native_semantic_delta_validate(
