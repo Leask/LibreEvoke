@@ -344,6 +344,7 @@ typedef struct ii42_am_maintenance_candidate
     bool lexical_delta_publish_due;
     bool tombstone_delta_publish_due;
     bool covered_delta_fold_due;
+    bool native_semantic_direct_apply_due;
     bool native_semantic_tail_fold_due;
     bool hot;
     int auto_preload_priority;
@@ -1309,6 +1310,7 @@ static bool ii42_am_sql_semantic_plan_due(
     bool *urgent_out,
     bool *shared_resident_repair_out,
     bool *native_semantic_repair_or_clear_out,
+    bool *native_semantic_direct_apply_out,
     bool *native_semantic_tail_fold_out,
     bool *semantic_delta_publish_or_delete_out
 );
@@ -31822,6 +31824,7 @@ ii42_am_sql_semantic_plan_due(
     bool *urgent_out,
     bool *shared_resident_repair_out,
     bool *native_semantic_repair_or_clear_out,
+    bool *native_semantic_direct_apply_out,
     bool *native_semantic_tail_fold_out,
     bool *semantic_delta_publish_or_delete_out
 )
@@ -31833,6 +31836,7 @@ ii42_am_sql_semantic_plan_due(
     bool due = false;
     bool urgent = false;
     bool semantic_delta_publish_or_delete = false;
+    bool native_semantic_direct_apply = false;
     bool native_semantic_tail_fold = false;
     uint64 debt_records = 0;
     uint64 debt_bytes = 0;
@@ -31863,6 +31867,10 @@ ii42_am_sql_semantic_plan_due(
     if (semantic_delta_publish_or_delete_out != NULL)
     {
         *semantic_delta_publish_or_delete_out = false;
+    }
+    if (native_semantic_direct_apply_out != NULL)
+    {
+        *native_semantic_direct_apply_out = false;
     }
     if (native_semantic_tail_fold_out != NULL)
     {
@@ -31983,6 +31991,10 @@ ii42_am_sql_semantic_plan_due(
                 "    COALESCE(("
                 "        p#>>'{maintenance_priority,"
                 "native_semantic_tail_fold}'"
+                "    )::boolean, false), "
+                "    COALESCE(("
+                "        p#>>'{maintenance_priority,"
+                "native_semantic_direct_apply}'"
                 "    )::boolean, false) "
                 "FROM plan",
                 quote_identifier(schema_name),
@@ -32077,6 +32089,17 @@ ii42_am_sql_semantic_plan_due(
                 datum = SPI_getbinval(
                     SPI_tuptable->vals[0],
                     SPI_tuptable->tupdesc,
+                    9,
+                    &isnull
+                );
+                if (!isnull)
+                {
+                    native_semantic_direct_apply = DatumGetBool(datum);
+                }
+
+                datum = SPI_getbinval(
+                    SPI_tuptable->vals[0],
+                    SPI_tuptable->tupdesc,
                     7,
                     &isnull
                 );
@@ -32126,6 +32149,10 @@ ii42_am_sql_semantic_plan_due(
     if (native_semantic_tail_fold_out != NULL)
     {
         *native_semantic_tail_fold_out = native_semantic_tail_fold;
+    }
+    if (native_semantic_direct_apply_out != NULL)
+    {
+        *native_semantic_direct_apply_out = native_semantic_direct_apply;
     }
     return true;
 }
@@ -33037,6 +33064,7 @@ ii42_am_get_background_due_candidate(
             bool semantic_urgent = false;
             bool semantic_shared_resident_repair = false;
             bool native_semantic_repair_or_clear = false;
+            bool native_semantic_direct_apply_due = false;
             bool native_semantic_tail_fold_due = false;
             bool semantic_delta_publish_or_delete = false;
             ii42_am_payload_health_state health;
@@ -33066,6 +33094,7 @@ ii42_am_get_background_due_candidate(
                 &semantic_urgent,
                 &semantic_shared_resident_repair,
                 &native_semantic_repair_or_clear,
+                &native_semantic_direct_apply_due,
                 &native_semantic_tail_fold_due,
                 &semantic_delta_publish_or_delete
             );
@@ -33150,6 +33179,8 @@ ii42_am_get_background_due_candidate(
                     semantic_delta_publish_or_delete;
                 candidate_out->native_semantic_repair_or_clear =
                     native_semantic_repair_or_clear;
+                candidate_out->native_semantic_direct_apply_due =
+                    native_semantic_direct_apply_due;
                 candidate_out->native_semantic_tail_fold_due =
                     native_semantic_tail_fold_due;
                 candidate_out->stale = stale;
@@ -33180,12 +33211,13 @@ ii42_am_cmp_maintenance_candidate(const void *left, const void *right)
 
     /*
      * Keep this aligned with ii42_index_maintain_due(...): first repair
-     * semantic shared-resident misses, then repair native semantic page mirrors,
-     * then take cheap shared-holder publish work for lexical/tombstone deltas
-     * and payload-complete lexical folds before native semantic tail folds or
-     * ordinary stale/hot/debt catch-up. Within the lower-priority queue, keep
-     * auto-preload intent and already-materialized semantic publish/delete
-     * ahead of raw record/byte debt, matching ii42_index_maintain_due(...).
+     * semantic shared-resident misses, repair native semantic page mirrors,
+     * then run direct native semantic debt apply before shared-holder publish
+     * work for lexical/tombstone deltas and payload-complete lexical folds.
+     * Native semantic tail folds still run before ordinary stale/hot/debt
+     * catch-up. Within the lower-priority queue, keep auto-preload intent and
+     * already-materialized semantic publish/delete ahead of raw record/byte
+     * debt, matching ii42_index_maintain_due(...).
      * This makes hot shared generations and native mirrors useful quickly
      * instead of letting a full rebuild queue be the only convergence path.
      */
@@ -33197,6 +33229,11 @@ ii42_am_cmp_maintenance_candidate(const void *left, const void *right)
         b->native_semantic_repair_or_clear)
     {
         return a->native_semantic_repair_or_clear ? -1 : 1;
+    }
+    if (a->native_semantic_direct_apply_due !=
+        b->native_semantic_direct_apply_due)
+    {
+        return a->native_semantic_direct_apply_due ? -1 : 1;
     }
     if (a->lexical_delta_publish_due != b->lexical_delta_publish_due)
     {

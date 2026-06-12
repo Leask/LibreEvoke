@@ -1976,6 +1976,13 @@ BEGIN
           ) DESC,
           COALESCE(
               (
+                  semantic_plan.plan
+                  #>>'{maintenance_priority,native_semantic_direct_apply}'
+              )::boolean,
+              false
+          ) DESC,
+          COALESCE(
+              (
                   cache_state.state_json
                   #>>'{shared_holder_effective,lexical_delta_publish_due}'
               )::boolean,
@@ -13295,6 +13302,9 @@ DECLARE
     pending_bytes int8 := 0;
     failed_rows int8 := 0;
     native_debt_log_repair_due boolean := false;
+    native_semantic_repair_or_clear_due boolean := false;
+    native_direct_apply_due boolean := false;
+    native_direct_apply_mode text := 'none';
     native_tail_rows int8 := 0;
     native_tail_tombstone_rows int8 := 0;
     native_tail_bytes int8 := 0;
@@ -13445,6 +13455,20 @@ BEGIN
                 (semantic_delta_status->>'native_generation_bytes')::int8,
                 0
             );
+            native_semantic_repair_or_clear_due := COALESCE(
+                (
+                    semantic_delta_status
+                    ->>'native_semantic_delta_repair_due'
+                )::boolean,
+                false
+            )
+            OR COALESCE(
+                (
+                    semantic_delta_status
+                    ->>'native_semantic_delta_clear_due'
+                )::boolean,
+                false
+            );
         EXCEPTION WHEN others THEN
             semantic_delta_error := SQLERRM;
         END;
@@ -13486,6 +13510,24 @@ BEGIN
             OR native_tail_tombstone_rows >= semantic_doc_threshold
             OR native_tail_bytes >= semantic_delta_threshold
         );
+    native_direct_apply_due :=
+        native_only_semantic_delta_maintenance
+        AND pending_total > 0
+        AND failed_rows = 0
+        AND NOT native_debt_log_repair_due
+        AND NOT native_semantic_repair_or_clear_due;
+    native_direct_apply_mode := CASE
+        WHEN NOT native_direct_apply_due THEN 'none'
+        WHEN COALESCE(
+            (
+                semantic_delta_status
+                ->>'native_direct_materialized_current'
+            )::boolean,
+            false
+        )
+        THEN 'native_semantic_append_merge_apply'
+        ELSE 'native_semantic_empty_tail_apply'
+    END;
     maintenance_due := maintenance_due OR native_tail_fold_due;
     compaction_due := compaction_due OR native_tail_fold_due;
 
@@ -13496,6 +13538,8 @@ BEGIN
             THEN 'failed_semantic_debt'
         WHEN native_debt_log_repair_due
             THEN 'native_semantic_debt_log_repair_due'
+        WHEN native_direct_apply_due
+            THEN 'native_semantic_direct_apply_due'
         WHEN native_tail_fold_due
             THEN 'native_semantic_tail_fold_due'
         WHEN compaction_due
@@ -13526,22 +13570,11 @@ BEGIN
             'shared_resident_repair',
                 materialized_delta_shared_publish_due,
             'native_semantic_repair_or_clear',
-                COALESCE(
-                    (
-                        semantic_delta_status
-                        ->>'native_semantic_delta_repair_due'
-                    )::boolean,
-                    false
-                )
-                OR COALESCE(
-                    (
-                        semantic_delta_status
-                        ->>'native_semantic_delta_clear_due'
-                    )::boolean,
-                    false
-                ),
+                native_semantic_repair_or_clear_due,
             'native_semantic_debt_log_repair',
                 native_debt_log_repair_due,
+            'native_semantic_direct_apply',
+                native_direct_apply_due,
             'native_semantic_tail_fold',
                 native_tail_fold_due,
             'urgent', urgent_due,
@@ -13560,6 +13593,7 @@ BEGIN
                     'shared_resident_repair',
                     'native_semantic_repair_or_clear',
                     'native_semantic_debt_log_repair',
+                    'native_semantic_direct_apply',
                     'lexical_delta_publish_due',
                     'tombstone_delta_publish_due',
                     'covered_delta_fold_due',
@@ -13673,8 +13707,40 @@ BEGIN
             'native_index_am_semantic_pages_attached', true,
             'native_semantic_delta_maintenance_enabled',
                 native_only_semantic_delta_maintenance,
+            'native_semantic_direct_apply_due',
+                native_direct_apply_due,
+            'native_semantic_direct_apply_mode',
+                native_direct_apply_mode,
             'native_semantic_missing_pages_trigger_republish', true,
             'native_semantic_orphan_pages_trigger_clear', true
+        ),
+        'native_semantic_direct_apply', jsonb_build_object(
+            'due', native_direct_apply_due,
+            'mode', native_direct_apply_mode,
+            'native_only_semantic_delta_maintenance',
+                native_only_semantic_delta_maintenance,
+            'pending_total_tuples', pending_total,
+            'failed_tuples', failed_rows,
+            'debt_log_repair_blocker_clear',
+                NOT native_debt_log_repair_due,
+            'native_semantic_repair_blocker_clear',
+                NOT native_semantic_repair_or_clear_due,
+            'native_direct_materialized_current',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'native_direct_materialized_current'
+                    )::boolean,
+                    false
+                ),
+            'execution_route',
+                'ii42_model_semantic_debt_maintain_internal',
+            'next_implementation_step',
+                CASE
+                    WHEN native_direct_apply_due
+                        THEN 'run_' || native_direct_apply_mode
+                    ELSE 'none'
+                END
         ),
         'raw', jsonb_build_object(
             'index_details', details_json,

@@ -4909,6 +4909,34 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             '{{"source": "a210-direct-native-empty-tail"}}'::jsonb
         );
 
+        SELECT ii42_model_semantic_maintenance_plan(
+            'docs_direct_a150_idx'::regclass
+        )
+        INTO maintenance_plan_status;
+
+        IF maintenance_plan_status->>'reason'
+                <> 'native_semantic_direct_apply_due'
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance_priority,native_semantic_direct_apply}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_direct_apply,due}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_direct_apply,mode}}'
+            ) <> 'native_semantic_empty_tail_apply'
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_direct_apply,next_implementation_step}}'
+            ) <> 'run_native_semantic_empty_tail_apply' THEN
+            RAISE EXCEPTION
+                'A210 direct empty-tail semantic plan mismatch: %',
+                maintenance_plan_status;
+        END IF;
+
         SELECT ii42_model_mutable_maintenance_status(
             'docs_direct_a150_idx'::regclass
         )
@@ -5210,6 +5238,34 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             NULL,
             '{{"source": "a210-direct-native-merge-plan"}}'::jsonb
         );
+
+        SELECT ii42_model_semantic_maintenance_plan(
+            'docs_direct_a150_idx'::regclass
+        )
+        INTO maintenance_plan_status;
+
+        IF maintenance_plan_status->>'reason'
+                <> 'native_semantic_direct_apply_due'
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance_priority,native_semantic_direct_apply}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_direct_apply,due}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_direct_apply,mode}}'
+            ) <> 'native_semantic_append_merge_apply'
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_direct_apply,next_implementation_step}}'
+            ) <> 'run_native_semantic_append_merge_apply' THEN
+            RAISE EXCEPTION
+                'A210 direct append-merge semantic plan mismatch: %',
+                maintenance_plan_status;
+        END IF;
 
         SELECT ii42_model_mutable_maintenance_status(
             'docs_direct_a150_idx'::regclass

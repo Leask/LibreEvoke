@@ -1456,6 +1456,17 @@ Current completed slice:
    append/merge apply when eligible, tail fold when thresholds require it, and
    SQL bridge/rebuild fallbacks only when the native lifecycle cannot safely
    converge.
+67. A210 aligns direct native semantic apply with global maintenance ordering.
+   `ii42_model_semantic_maintenance_plan(...)` now reports
+   `native_semantic_direct_apply_due` with either
+   `native_semantic_empty_tail_apply` or
+   `native_semantic_append_merge_apply` mode. `ii42_index_maintain_due(...)`
+   and the C background worker comparator use the same priority slot: after
+   shared-resident/native mirror repairs and native debt-log repair, before
+   lexical/tombstone shared-holder publication, payload-complete lightweight
+   fold, native semantic tail fold, and ordinary stale/debt catch-up. This keeps
+   native semantic debt convergence cheap and deterministic when multiple
+   indexes are waiting for maintenance.
 
 Next engineering work:
 
