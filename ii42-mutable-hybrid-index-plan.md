@@ -1834,6 +1834,12 @@ append/merge storage writes native semantic pages. A stale or concurrently
 consumed batch therefore returns a blocker before modifying native semantic
 storage, while expensive payload building does not hold debt-row locks and the
 later guarded resolve remains the final row-accounting transition.
+The row-match and optional `FOR UPDATE` part of that preflight now runs through
+`ii42_model_semantic_native_ingestion_resolve_preflight_c(...)`, a C/SPI helper
+that returns the same JSON contract plus a `c_semantic_debt_resolve_preflight`
+resolver marker. SQL still extracts model options and performs the final
+debt-state transition, but the direct native writer now has a C-owned
+pending/missing/locked row accounting boundary to reuse.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, hands the encoded doc/atom rows to

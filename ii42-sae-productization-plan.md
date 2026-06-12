@@ -1564,6 +1564,15 @@ Current completed slice:
     while `native_semantic_c_index_am_posting_ingestion_attached` remains false
     until final semantic posting storage and row accounting move fully into the
     index AM/worker path.
+75. A210 moves native semantic debt-row preflight/lock accounting into C/SPI.
+    `ii42_model_semantic_native_ingestion_resolve_preflight(...)` keeps its
+    public API but now delegates row matching, missing-record reporting, and
+    optional `FOR UPDATE` locking to
+    `ii42_model_semantic_native_ingestion_resolve_preflight_c(...)`. The result
+    shape stays compatible and carries
+    `resolver = c_semantic_debt_resolve_preflight`, giving the future direct
+    posting writer a C-owned row-accounting boundary while SQL still owns
+    model-option lookup and the final debt resolve transition.
 
 Next engineering work:
 

@@ -24,6 +24,7 @@
 #include "access/xlog.h"
 #include "access/xloginsert.h"
 #include "catalog/index.h"
+#include "catalog/namespace.h"
 #include "catalog/pg_class.h"
 #include "catalog/pg_authid_d.h"
 #include "catalog/pg_database_d.h"
@@ -4683,6 +4684,26 @@ ii42_am_jsonb_cstring_equal(const char *left, const char *right)
     return strcmp(left, right) == 0;
 }
 
+static char *
+ii42_am_qualified_relation_name(Oid relation_oid)
+{
+    char *namespace_name;
+    char *relation_name;
+
+    namespace_name = get_namespace_name(get_rel_namespace(relation_oid));
+    relation_name = get_rel_name(relation_oid);
+    if (namespace_name == NULL || relation_name == NULL)
+    {
+        ereport(ERROR, (errmsg("could not resolve ii42 relation name")));
+    }
+
+    return psprintf(
+        "%s.%s",
+        quote_identifier(namespace_name),
+        quote_identifier(relation_name)
+    );
+}
+
 PG_FUNCTION_INFO_V1(
     ii42_model_semantic_native_ingestion_encoded_handoff_profile);
 Datum
@@ -5022,6 +5043,203 @@ ii42_model_semantic_native_ingestion_encoded_handoff_profile(PG_FUNCTION_ARGS)
         jsonb_in,
         CStringGetDatum(json.data)
     ));
+}
+
+PG_FUNCTION_INFO_V1(ii42_model_semantic_native_ingestion_resolve_preflight_c);
+Datum
+ii42_model_semantic_native_ingestion_resolve_preflight_c(PG_FUNCTION_ARGS)
+{
+    Oid debt_table_oid;
+    Oid index_oid;
+    text *generation_id;
+    Jsonb *batch_plan;
+    bool lock_rows;
+    Oid argtypes[5] = {JSONBOID, OIDOID, TEXTOID, OIDOID, BOOLOID};
+    Datum values[5];
+    char *debt_table_name;
+    char *lock_clause;
+    char *query;
+    int spi_result;
+    Datum result_datum;
+    bool isnull = false;
+    Jsonb *result;
+
+    if (PG_ARGISNULL(0) ||
+        PG_ARGISNULL(1) ||
+        PG_ARGISNULL(2) ||
+        PG_ARGISNULL(3) ||
+        PG_ARGISNULL(4))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 native semantic resolve preflight arguments "
+                    "are required"))
+        );
+    }
+
+    debt_table_oid = PG_GETARG_OID(0);
+    index_oid = PG_GETARG_OID(1);
+    generation_id = PG_GETARG_TEXT_PP(2);
+    batch_plan = PG_GETARG_JSONB_P(3);
+    lock_rows = PG_GETARG_BOOL(4);
+
+    debt_table_name = ii42_am_qualified_relation_name(debt_table_oid);
+    lock_clause = lock_rows ? "FOR UPDATE OF debt" : "";
+    query = psprintf(
+        "WITH records AS ("
+        "    SELECT "
+        "        row_ordinal,"
+        "        doc_key,"
+        "        operation,"
+        "        input_text_hash,"
+        "        base_doc_ord "
+        "    FROM jsonb_to_recordset("
+        "        COALESCE($1->'records', '[]'::jsonb)"
+        "    ) AS record("
+        "        row_ordinal int4,"
+        "        doc_key text,"
+        "        operation text,"
+        "        input_text_hash text,"
+        "        base_doc_ord int4"
+        "    )"
+        "), locked_matches AS ("
+        "    SELECT "
+        "        records.row_ordinal,"
+        "        records.doc_key,"
+        "        records.operation "
+        "    FROM records "
+        "    JOIN %s AS debt "
+        "        ON debt.index_oid = $2 "
+        "        AND debt.generation_id = $3 "
+        "        AND debt.state = 'pending' "
+        "        AND debt.doc_key = records.doc_key "
+        "        AND debt.operation = records.operation "
+        "        AND ("
+        "            records.operation = 'delete' "
+        "            OR debt.input_text_hash IS NOT DISTINCT FROM "
+        "                records.input_text_hash"
+        "        ) "
+        "        AND ("
+        "            records.base_doc_ord IS NULL "
+        "            OR debt.base_doc_ord IS NOT DISTINCT FROM "
+        "                records.base_doc_ord"
+        "        ) "
+        "    %s"
+        "), missing AS ("
+        "    SELECT records.* "
+        "    FROM records "
+        "    WHERE NOT EXISTS ("
+        "        SELECT 1 "
+        "        FROM locked_matches "
+        "        WHERE locked_matches.row_ordinal = records.row_ordinal"
+        "    )"
+        "), stats AS ("
+        "    SELECT "
+        "        (SELECT count(*)::int4 FROM records) AS batch_rows,"
+        "        (SELECT count(*)::int4 FROM locked_matches) AS matched_rows,"
+        "        COALESCE(("
+        "            SELECT jsonb_agg("
+        "                to_jsonb(missing) "
+        "                ORDER BY missing.row_ordinal"
+        "            ) "
+        "            FROM missing"
+        "        ), '[]'::jsonb) AS missing_records"
+        ") "
+        "SELECT jsonb_build_object("
+        "    'api_version', 'A210',"
+        "    'operation', 'semantic_native_ingestion_resolve_preflight',"
+        "    'resolver', 'c_semantic_debt_resolve_preflight',"
+        "    'index_name', $2::regclass::text,"
+        "    'debt_table', $4::regclass::text,"
+        "    'generation_id', $3,"
+        "    'batch_manifest_sha256', $1->>'batch_manifest_sha256',"
+        "    'batch_row_count', stats.batch_rows,"
+        "    'matched_rows', stats.matched_rows,"
+        "    'missing_rows', stats.batch_rows - stats.matched_rows,"
+        "    'ready',"
+        "        stats.batch_rows > 0 "
+        "        AND stats.batch_rows = stats.matched_rows,"
+        "    'locks_requested', $5,"
+        "    'blocker',"
+        "        CASE "
+        "            WHEN stats.batch_rows = 0 THEN 'no_batch_records' "
+        "            WHEN stats.batch_rows <> stats.matched_rows "
+        "                THEN 'semantic_debt_rows_not_pending' "
+        "            ELSE 'none' "
+        "        END,"
+        "    'missing_records', stats.missing_records,"
+        "    'locks_acquired',"
+        "        $5 "
+        "        AND stats.batch_rows > 0 "
+        "        AND stats.batch_rows = stats.matched_rows,"
+        "    'debt_rows_locked',"
+        "        CASE WHEN $5 THEN stats.matched_rows ELSE 0 END"
+        ") "
+        "FROM stats",
+        debt_table_name,
+        lock_clause
+    );
+
+    values[0] = PointerGetDatum(batch_plan);
+    values[1] = ObjectIdGetDatum(index_oid);
+    values[2] = PointerGetDatum(generation_id);
+    values[3] = ObjectIdGetDatum(debt_table_oid);
+    values[4] = BoolGetDatum(lock_rows);
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("SPI_connect failed: %d", spi_result)));
+    }
+
+    spi_result = SPI_execute_with_args(
+        query,
+        5,
+        argtypes,
+        values,
+        NULL,
+        false,
+        0
+    );
+    if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
+    {
+        uint64 processed = SPI_processed;
+
+        SPI_finish();
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 native semantic resolve preflight failed"),
+                errdetail(
+                    "SPI result %d, processed " UINT64_FORMAT ".",
+                    spi_result,
+                    processed
+                )
+            )
+        );
+    }
+
+    result_datum = SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        1,
+        &isnull
+    );
+    if (isnull)
+    {
+        SPI_finish();
+        ereport(
+            ERROR,
+            (errmsg("ii42 native semantic resolve preflight returned null"))
+        );
+    }
+
+    result = (Jsonb *) PG_DETOAST_DATUM_COPY(result_datum);
+    SPI_finish();
+    PG_FREE_IF_COPY(generation_id, 2);
+    PG_FREE_IF_COPY(batch_plan, 3);
+
+    PG_RETURN_POINTER(result);
 }
 
 static bool

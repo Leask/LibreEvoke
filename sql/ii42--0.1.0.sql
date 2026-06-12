@@ -10543,6 +10543,32 @@ worker-facing encoded-record contract before final direct index-AM semantic
 posting ingestion is attached.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_ingestion_resolve_preflight_c(
+    debt_table regclass,
+    index_name regclass,
+    generation_id text,
+    batch_plan jsonb,
+    lock_rows boolean DEFAULT true
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME',
+    'ii42_model_semantic_native_ingestion_resolve_preflight_c'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_resolve_preflight_c(
+    regclass,
+    regclass,
+    text,
+    jsonb,
+    boolean
+) IS
+$ii42_comment$
+C/SPI implementation of the A210 native semantic debt-row preflight and
+optional row lock. This keeps SQL debt rows authoritative while moving the
+row-level pending/missing/locked accounting needed by direct native semantic
+page writes out of PL/pgSQL.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_native_ingestion_resolve_preflight(
     debt_table regclass,
     index_name regclass,
@@ -10556,11 +10582,6 @@ AS $$
 DECLARE
     options jsonb;
     generation_id text;
-    status jsonb := '{}'::jsonb;
-    lock_clause text := CASE
-        WHEN lock_rows THEN 'FOR UPDATE OF debt'
-        ELSE ''
-    END;
 BEGIN
     options := ii42_index_model_options(index_name);
     generation_id := options->>'generation_id';
@@ -10570,118 +10591,13 @@ BEGIN
             index_name;
     END IF;
 
-    EXECUTE format(
-        $SQL$
-        WITH records AS (
-            SELECT
-                row_ordinal,
-                doc_key,
-                operation,
-                input_text_hash,
-                base_doc_ord
-            FROM jsonb_to_recordset(
-                COALESCE($1->'records', '[]'::jsonb)
-            ) AS record(
-                row_ordinal int4,
-                doc_key text,
-                operation text,
-                input_text_hash text,
-                base_doc_ord int4
-            )
-        ),
-        locked_matches AS (
-            SELECT
-                records.row_ordinal,
-                records.doc_key,
-                records.operation
-            FROM records
-            JOIN %1$s AS debt
-                ON debt.index_oid = $2
-                AND debt.generation_id = $3
-                AND debt.state = 'pending'
-                AND debt.doc_key = records.doc_key
-                AND debt.operation = records.operation
-                AND (
-                    records.operation = 'delete'
-                    OR debt.input_text_hash IS NOT DISTINCT FROM
-                        records.input_text_hash
-                )
-                AND (
-                    records.base_doc_ord IS NULL
-                    OR debt.base_doc_ord IS NOT DISTINCT FROM
-                        records.base_doc_ord
-                )
-            %2$s
-        ),
-        missing AS (
-            SELECT records.*
-            FROM records
-            WHERE NOT EXISTS (
-                SELECT 1
-                FROM locked_matches
-                WHERE locked_matches.row_ordinal = records.row_ordinal
-            )
-        ),
-        stats AS (
-            SELECT
-                (SELECT count(*)::int4 FROM records) AS batch_rows,
-                (SELECT count(*)::int4 FROM locked_matches) AS matched_rows,
-                COALESCE(
-                    (
-                        SELECT jsonb_agg(
-                            to_jsonb(missing)
-                            ORDER BY missing.row_ordinal
-                        )
-                        FROM missing
-                    ),
-                    '[]'::jsonb
-                ) AS missing_records
-        )
-        SELECT jsonb_build_object(
-            'api_version', 'A210',
-            'operation',
-                'semantic_native_ingestion_resolve_preflight',
-            'index_name', $4,
-            'debt_table', $5,
-            'generation_id', $3,
-            'batch_manifest_sha256', $1->>'batch_manifest_sha256',
-            'batch_row_count', stats.batch_rows,
-            'matched_rows', stats.matched_rows,
-            'missing_rows', stats.batch_rows - stats.matched_rows,
-            'ready',
-                stats.batch_rows > 0
-                AND stats.batch_rows = stats.matched_rows,
-            'locks_requested', $6,
-            'blocker',
-                CASE
-                    WHEN stats.batch_rows = 0 THEN 'no_batch_records'
-                    WHEN stats.batch_rows <> stats.matched_rows
-                        THEN 'semantic_debt_rows_not_pending'
-                    ELSE 'none'
-                END,
-            'missing_records', stats.missing_records,
-            'locks_acquired',
-                $6
-                AND stats.batch_rows > 0
-                AND stats.batch_rows = stats.matched_rows,
-            'debt_rows_locked',
-                CASE WHEN $6 THEN stats.matched_rows ELSE 0 END
-        )
-        FROM stats
-        $SQL$,
+    RETURN ii42_model_semantic_native_ingestion_resolve_preflight_c(
         debt_table,
-        lock_clause
-    )
-    INTO status
-    USING
-        batch_plan,
-        index_name::oid,
+        index_name,
         generation_id,
-        index_name::text,
-        debt_table::text,
-        lock_rows;
-
-    RETURN status;
+        batch_plan,
+        lock_rows
+    );
 END;
 $$;
 
@@ -10698,7 +10614,9 @@ batch without locks before expensive payload building, then lock the matching
 rows immediately before storing pages. Stale or concurrently consumed native
 batch records therefore fail before the index relation is modified, while the
 SQL debt ledger remains authoritative and the native debt-log stream supplies
-deterministic batch ordering.
+deterministic batch ordering. The public wrapper resolves model options, while
+the row matching, missing-record report, and optional row lock are implemented
+by the C/SPI helper.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_build_payload_from_encoded(

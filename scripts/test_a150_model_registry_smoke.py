@@ -884,6 +884,10 @@ def smoke_sql(model_path: Path) -> str:
                 || '(jsonb,jsonb,boolean)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_resolve_preflight_c'
+                || '(regclass,regclass,text,jsonb,boolean)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_model_semantic_native_ingestion_build_payload_from_encoded'
                 || '(regclass,jsonb,jsonb,integer,boolean)'
             ) IS NULL
@@ -5731,6 +5735,14 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 <> encoded_apply_batch->>'batch_manifest_sha256'
             OR (
                 encoded_apply_status
+                #>>'{{resolve_preflight,resolver}}'
+            ) <> 'c_semantic_debt_resolve_preflight'
+            OR (
+                encoded_apply_status
+                #>>'{{resolve_lock,resolver}}'
+            ) <> 'c_semantic_debt_resolve_preflight'
+            OR (
+                encoded_apply_status
                 #>>'{{native_execution_profile,worker_handoff_contract}}'
             ) <> 'A210.encoded_native_page_apply.v1'
             OR (
@@ -6243,6 +6255,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             ) <> 'direct-doc'
             OR (
                 apply_status
+                #>>'{{resolve_preflight,resolver}}'
+            ) <> 'c_semantic_debt_resolve_preflight'
+            OR (
+                apply_status
                 #>>'{{resolve_preflight,ready}}'
             )::boolean IS DISTINCT FROM true
             OR (
@@ -6257,6 +6273,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 apply_status
                 #>>'{{resolve_preflight,matched_rows}}'
             )::int <> 1
+            OR (
+                apply_status
+                #>>'{{resolve_lock,resolver}}'
+            ) <> 'c_semantic_debt_resolve_preflight'
             OR (
                 apply_status
                 #>>'{{resolve_lock,ready}}'
