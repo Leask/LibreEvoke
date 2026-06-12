@@ -3619,6 +3619,8 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 IS DISTINCT FROM true
             OR (maintain_status->>'encoded_rows')::int <> 1
             OR (maintain_status->>'failed_rows')::int <> 0
+            OR maintain_status->>'semantic_debt_input_source'
+                <> 'sql_debt_ledger'
             OR (
                 maintain_status->>'semantic_delta_native_publish_attempted'
             )::boolean IS DISTINCT FROM true
@@ -3743,6 +3745,11 @@ def a200d_semantic_debt_maintain_sql() -> str:
             OR maintain_status->>'operation' <> 'semantic_debt_maintain'
             OR (
                 maintain_status->>'native_only_semantic_delta'
+            )::boolean IS DISTINCT FROM true
+            OR maintain_status->>'semantic_debt_input_source'
+                <> 'native_semantic_debt_log_records'
+            OR (
+                maintain_status->>'native_semantic_debt_log_records_consumed'
             )::boolean IS DISTINCT FROM true
             OR (maintain_status->>'encoded_rows')::int <> 1
             OR (

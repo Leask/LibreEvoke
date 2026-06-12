@@ -10346,6 +10346,7 @@ DECLARE
     failures jsonb := '[]'::jsonb;
     row_error text;
     native_counter_sync jsonb := '{}'::jsonb;
+    semantic_debt_input_source text := 'sql_debt_ledger';
 BEGIN
     options := ii42_index_model_options(index_name);
     IF NULLIF(options->>'semantic_overlay_table', '') IS NULL
@@ -10384,20 +10385,47 @@ BEGIN
         RAISE EXCEPTION 'ii42 semantic debt maintain max_rows must be positive';
     END IF;
 
+    semantic_debt_input_source := CASE
+        WHEN native_only_semantic_delta
+            THEN 'native_semantic_debt_log_records'
+        ELSE 'sql_debt_ledger'
+    END;
+
     FOR debt IN
-        EXECUTE format(
-            'SELECT debt_id, doc_key, heap_tid, base_doc_ord, operation, '
-            || 'input_text, metadata '
-            || 'FROM %s '
-            || 'WHERE index_oid = $1 '
-            || 'AND generation_id = $2 '
-            || 'AND state = ''pending'' '
-            || 'ORDER BY updated_at, debt_id '
-            || 'LIMIT $3 '
-            || 'FOR UPDATE SKIP LOCKED',
-            debt_table
-        )
-        USING index_name::oid, generation_id, effective_max_rows
+        EXECUTE CASE
+            WHEN native_only_semantic_delta THEN format(
+                'WITH native_records AS ('
+                || 'SELECT row_ordinal, doc_key '
+                || 'FROM ii42_model_semantic_debt_native_log_records('
+                || '%L::regclass, $1'
+                || ') ORDER BY row_ordinal LIMIT $4'
+                || ') '
+                || 'SELECT d.debt_id, d.doc_key, d.heap_tid, '
+                || 'd.base_doc_ord, d.operation, d.input_text, d.metadata '
+                || 'FROM native_records nr '
+                || 'JOIN %s d ON d.doc_key = nr.doc_key '
+                || 'WHERE d.index_oid = $2 '
+                || 'AND d.generation_id = $3 '
+                || 'AND d.state = ''pending'' '
+                || 'ORDER BY nr.row_ordinal '
+                || 'FOR UPDATE OF d SKIP LOCKED',
+                debt_table::text,
+                debt_table
+            )
+            ELSE format(
+                'SELECT debt_id, doc_key, heap_tid, base_doc_ord, operation, '
+                || 'input_text, metadata '
+                || 'FROM %s '
+                || 'WHERE index_oid = $2 '
+                || 'AND generation_id = $3 '
+                || 'AND state = ''pending'' '
+                || 'ORDER BY updated_at, debt_id '
+                || 'LIMIT $4 '
+                || 'FOR UPDATE SKIP LOCKED',
+                debt_table
+            )
+        END
+        USING index_name, index_name::oid, generation_id, effective_max_rows
     LOOP
         processed_rows := processed_rows + 1;
 
@@ -10409,11 +10437,13 @@ BEGIN
                     debt.doc_key,
                     debt.base_doc_ord,
                     debt.heap_tid,
-                    COALESCE(debt.metadata, '{}'::jsonb)
-                        || jsonb_build_object(
-                            'maintained_by', 'ii42_model_semantic_debt_maintain',
-                            'debt_id', debt.debt_id
-                        )
+                        COALESCE(debt.metadata, '{}'::jsonb)
+                            || jsonb_build_object(
+                                'maintained_by', 'ii42_model_semantic_debt_maintain',
+                                'debt_id', debt.debt_id,
+                                'semantic_debt_input_source',
+                                    semantic_debt_input_source
+                            )
                 );
                 PERFORM ii42_model_semantic_debt_resolve(
                     debt_table,
@@ -10423,7 +10453,9 @@ BEGIN
                     NULL,
                     jsonb_build_object(
                         'maintained_by', 'ii42_model_semantic_debt_maintain',
-                        'debt_id', debt.debt_id
+                        'debt_id', debt.debt_id,
+                        'semantic_debt_input_source',
+                            semantic_debt_input_source
                     )
                 );
                 tombstone_rows := tombstone_rows + 1;
@@ -10472,6 +10504,8 @@ BEGIN
                                 'ii42_model_semantic_debt_maintain',
                                 'debt_id',
                                 debt.debt_id,
+                                'semantic_debt_input_source',
+                                    semantic_debt_input_source,
                                 'reason',
                                 'replace_base_doc'
                             )
@@ -10490,6 +10524,8 @@ BEGIN
                         || jsonb_build_object(
                             'maintained_by', 'ii42_model_semantic_debt_maintain',
                             'debt_id', debt.debt_id,
+                            'semantic_debt_input_source',
+                                semantic_debt_input_source,
                             'runtime', encoded->>'runtime'
                         )
                 );
@@ -10501,7 +10537,9 @@ BEGIN
                     NULL,
                     jsonb_build_object(
                         'maintained_by', 'ii42_model_semantic_debt_maintain',
-                        'debt_id', debt.debt_id
+                        'debt_id', debt.debt_id,
+                        'semantic_debt_input_source',
+                            semantic_debt_input_source
                     )
                 );
                 encoded_rows := encoded_rows + 1;
@@ -10512,6 +10550,8 @@ BEGIN
             failures := failures || jsonb_build_array(
                 jsonb_build_object(
                     'debt_id', debt.debt_id,
+                    'semantic_debt_input_source',
+                        semantic_debt_input_source,
                     'doc_key', debt.doc_key,
                     'error', row_error
                 )
@@ -10524,7 +10564,9 @@ BEGIN
                 row_error,
                 jsonb_build_object(
                     'maintained_by', 'ii42_model_semantic_debt_maintain',
-                    'debt_id', debt.debt_id
+                    'debt_id', debt.debt_id,
+                    'semantic_debt_input_source',
+                        semantic_debt_input_source
                 )
             );
         END;
@@ -10633,6 +10675,9 @@ BEGIN
         'failures', failures,
         'effective_max_rows', effective_max_rows,
         'native_only_semantic_delta', native_only_semantic_delta,
+        'semantic_debt_input_source', semantic_debt_input_source,
+        'native_semantic_debt_log_records_consumed',
+            native_only_semantic_delta AND processed_rows > 0,
         'maintenance_plan', maintenance_plan,
         'semantic_delta_publish', semantic_delta_publish,
         'semantic_delta_native_status',
@@ -10697,8 +10742,10 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_maintain_internal(
 $ii42_comment$
 Internal A210 semantic-debt maintenance implementation shared by the default
 generation-table bridge and the native-only semantic page materialization path.
-The native-only mode is intentionally explicit so existing C workers keep the
-same hot shared-resident semantics until direct native semantic ingestion lands.
+The native-only mode consumes the validated native semantic debt-log record
+stream for row selection, then locks/resolves the SQL ledger row while SQL
+remains authoritative. This keeps existing C workers on the same lifecycle while
+the direct native semantic ingestion path is introduced in smaller slices.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_maintain(

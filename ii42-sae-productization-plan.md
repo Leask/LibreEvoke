@@ -1299,6 +1299,10 @@ Current completed slice:
    `ii42_model_semantic_debt_native_log_records(...)` now expands that validated
    native page snapshot into pending encode/replace/delete rows, providing the
    SQL-visible staging contract for the future direct native ingestion worker.
+   Native-only semantic maintenance now consumes that stream for row selection
+   before locking and resolving the matching SQL ledger row, so the worker path
+   exercises native debt-log pages without dropping the current SQL authority
+   boundary.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also
@@ -1369,8 +1373,9 @@ Next engineering work:
      wrapper once the C worker policy is ready for native page materialization
      by default;
    - replace configured foreground semantic debt SQL bridge rows with native
-     index-AM semantic debt records, using the validated native debt-log record
-     stream as the next worker-facing input surface;
+     index-AM semantic debt records; the worker-facing selection surface now
+     comes from the validated native debt-log stream, but SQL rows still carry
+     encode text and resolve state;
    - compact SQL overlay/debt into native index-AM storage after rebuild/publish
      finalization is proven;
    - extend the immediate-recovery and VACUUM smoke coverage into a broader
