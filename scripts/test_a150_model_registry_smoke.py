@@ -3816,6 +3816,19 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM false
             OR native_payload_plan->>'direct_store_blocker'
                 <> 'sql_overlay_not_empty'
+            OR (
+                native_payload_plan->>'direct_append_merge_apply_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_payload_plan->>'direct_append_merge_apply_candidate'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_payload_plan->>'direct_tail_fold_lifecycle_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_payload_plan
+                ->>'native_semantic_c_index_am_posting_ingestion_attached'
+            )::boolean IS DISTINCT FROM false
             OR native_payload_plan->>'payload_format' <> 'EATMH002'
             OR (native_payload_plan->>'payload_bytes')::int <= 0
             OR NULLIF(native_payload_plan->>'payload_sha256', '') IS NULL
@@ -5201,6 +5214,19 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (merge_plan->>'native_doc_map_records')::int <> 2
             OR (merge_plan->>'native_doc_map_ready')::boolean
                 IS DISTINCT FROM true
+            OR (
+                merge_plan->>'direct_append_merge_apply_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                merge_plan->>'direct_append_merge_apply_candidate'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                merge_plan->>'direct_tail_fold_lifecycle_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                merge_plan
+                ->>'native_semantic_c_index_am_posting_ingestion_attached'
+            )::boolean IS DISTINCT FROM false
             OR merge_plan->>'payload_validation' NOT LIKE '%valid=true%'
             OR merge_plan#>>'{{native_doc_map,0,doc_key}}' <> 'direct-doc'
             OR merge_plan#>>'{{native_doc_map,1,doc_key}}'

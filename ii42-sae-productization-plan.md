@@ -1436,6 +1436,14 @@ Current completed slice:
    maintenance. This prevents operators and tests from confusing the working
    PL/pgSQL control plane that writes native pages with the unfinished C-level
    storage optimization.
+65. A210 extends the same lifecycle/C-primitive split to the lower-level native
+   payload planners. `ii42_model_semantic_native_ingestion_payload_plan(...)`
+   and `ii42_model_semantic_native_ingestion_merge_payload_plan(...)` now
+   surface append/merge helper readiness, tail-fold lifecycle availability, the
+   current lifecycle route, and the still-false C/index-AM posting-ingestion
+   flag directly in their top-level JSON. This makes debugging direct apply and
+   merge/fold blockers possible without manually traversing nested batch-plan
+   state.
 
 Next engineering work:
 
