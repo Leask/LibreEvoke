@@ -1482,8 +1482,12 @@ The current shared delta implementation is intentionally narrow:
   payload and doc map directly in index pages. The ingestion plan, batch plan,
   and payload plan now expose this as a separate `empty_tail` capability with
   its own ready/blocker fields, while keeping general native append/merge
-  ingestion marked incomplete. General append/merge ingestion, tombstone
-  handling, and multi-delta semantic fold remain outside this slice.
+  ingestion marked incomplete. Native-route semantic debt maintenance now tries
+  this safe empty-tail direct apply before falling back to the SQL overlay plus
+  native-publish path, so the capability is part of the normal worker/manual
+  lifecycle rather than a standalone debug helper. General append/merge
+  ingestion, tombstone handling, and multi-delta semantic fold remain outside
+  this slice.
 - the built-in C worker candidate comparator now carries the same shared-holder
   convergence signals as the SQL due helper: semantic shared-resident repair,
   lexical delta publish due, tombstone delta publish due, and covered-delta

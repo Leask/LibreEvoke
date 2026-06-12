@@ -4747,6 +4747,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         semantic_overlay_table = 'a150.mutable_overlay',
         semantic_debt_table = 'a150.semantic_debt',
         semantic_maintenance_max_rows = 4,
+        native_semantic_delta_maintenance = true,
         consistency = 'eventual'
     );
 
@@ -4764,6 +4765,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
 
     DO $$
     DECLARE
+        maintain_status jsonb;
         apply_status jsonb;
         second_apply_status jsonb;
         payload_plan jsonb;
@@ -4826,12 +4828,38 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 payload_plan;
         END IF;
 
-        SELECT ii42_model_semantic_native_ingestion_apply_empty_tail(
+        SELECT ii42_model_semantic_debt_maintain(
             'docs_direct_a150_idx'::regclass,
-            10,
-            16
+            10
         )
-        INTO apply_status;
+        INTO maintain_status;
+
+        apply_status := maintain_status->'direct_empty_tail_apply';
+
+        IF maintain_status->>'api_version' <> 'A210'
+            OR maintain_status->>'operation' <> 'semantic_debt_maintain'
+            OR maintain_status->>'reason'
+                <> 'native_empty_tail_apply_converged'
+            OR (
+                maintain_status->>'maintained'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'native_only_semantic_delta'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'direct_empty_tail_apply_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'direct_empty_tail_apply_used'
+            )::boolean IS DISTINCT FROM true
+            OR (maintain_status->>'processed_rows')::int <> 1
+            OR (maintain_status->>'encoded_rows')::int <> 1
+            OR maintain_status->>'semantic_delta_materialization_source'
+                <> 'native_semantic_empty_tail_apply' THEN
+            RAISE EXCEPTION
+                'A210 maintain did not use direct empty-tail apply: %',
+                maintain_status;
+        END IF;
 
         IF apply_status->>'api_version' <> 'A210'
             OR apply_status->>'operation'

@@ -1337,7 +1337,11 @@ Current completed slice:
    generation-table semantic-delta row. The ingestion plan, batch plan, payload
    plan, and maintenance status now expose this empty-tail capability separately
    from general native append/merge ingestion so operators can tell a safe
-   direct apply case from the still-incomplete semantic fold path.
+   direct apply case from the still-incomplete semantic fold path. The
+   native-route `ii42_model_semantic_debt_maintain(...)` path now tries this
+   direct empty-tail apply before falling back to the SQL overlay plus native
+   publish bridge, so worker and manual maintenance use the same safe direct
+   storage route when the preconditions are met.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also
