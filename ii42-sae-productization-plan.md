@@ -1625,12 +1625,12 @@ Next engineering work:
    - publish transaction with previous generation preserved on failure;
    - retention policy for staging atom tables and build artifacts after
      large-corpus operational testing.
-6. Complete native semantic page storage after A200g/A210:
-   - keep the A200/A210 status contract explicit: SQL overlay/debt ledgers are
-     attached, native pages are the materialized semantic-delta mirror, native
-     tombstone pages are the visibility mirror, native semantic debt counters
-     are a metapage mirror, and native semantic tail fold can retire converged
-     native tails into the active base generation;
+6. Complete the remaining native semantic posting-ingestion path after A210:
+   - keep the A200/A210 status contract explicit: native semantic payload
+     pages, native tombstone pages, native debt-log pages, native semantic debt
+     counter mirrors, and native semantic tail fold are lifecycle-complete;
+     SQL overlay/debt ledgers remain attached as the authoritative bridge until
+     final posting ingestion moves fully into the index AM;
    - keep the public semantic debt maintenance wrapper aligned with
      `native_semantic_delta_maintenance`; the explicit native-only wrapper is
      now only an operator/testing override, not a separate default route;
