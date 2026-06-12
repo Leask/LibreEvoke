@@ -1418,6 +1418,14 @@ def smoke_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 mutable_contract
+                #>>'{{a200_scope,native_semantic_encoded_worker_data_plane_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,native_semantic_encoded_worker_data_plane_scope}}'
+            ) <> 'encoded_empty_tail_and_append_merge_native_page_apply'
+            OR (
+                mutable_contract
                 #>>'{{a200_scope,native_semantic_tail_fold_lifecycle_attached}}'
             )::boolean IS DISTINCT FROM true
             OR (
@@ -1540,6 +1548,14 @@ def smoke_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 mutable_status
+                #>>'{{segments,delta_segment,native_semantic_encoded_worker_data_plane_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_status
+                #>>'{{segments,delta_segment,native_semantic_encoded_worker_data_plane_scope}}'
+            ) <> 'encoded_empty_tail_and_append_merge_native_page_apply'
+            OR (
+                mutable_status
                 #>>'{{segments,delta_segment,native_semantic_tail_fold_lifecycle_attached}}'
             )::boolean IS DISTINCT FROM true
             OR (
@@ -1559,7 +1575,7 @@ def smoke_sql(model_path: Path) -> str:
                     mutable_status
                     #> '{{segments,delta_segment,remaining_native_semantic_index_am_scope}}'
                 )
-            ) <> 3
+            ) <> 4
             OR (
                 mutable_status
                 #>>'{{maintenance,native_semantic_debt_ingestion_attached}}'
@@ -3974,10 +3990,17 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM true
             OR native_ingestion_plan->>'remaining_native_semantic_index_am_work'
                 <> 'general direct index-AM semantic posting ingestion'
+            OR (
+                native_ingestion_plan
+                ->>'native_semantic_encoded_worker_data_plane_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_ingestion_plan
+                ->>'native_semantic_encoded_worker_data_plane_scope'
+                <> 'encoded_empty_tail_and_append_merge_native_page_apply'
             OR jsonb_array_length(
                 native_ingestion_plan
                 ->'remaining_native_semantic_index_am_scope'
-            ) <> 3
+            ) <> 4
             OR native_ingestion_plan->>'current_native_semantic_lifecycle_route'
                 <> 'sql_debt_ledger_to_generation_table_bridge'
             OR native_ingestion_plan->>'current_worker_input_source'
@@ -4026,6 +4049,13 @@ def a200c_semantic_debt_sql() -> str:
                 native_ingestion_batch
                 ->>'direct_native_semantic_append_merge_apply_attached'
             )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_batch
+                ->>'native_semantic_encoded_worker_data_plane_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_ingestion_batch
+                ->>'native_semantic_encoded_worker_data_plane_scope'
+                <> 'encoded_empty_tail_and_append_merge_native_page_apply'
             OR (
                 native_ingestion_batch
                 ->>'direct_native_semantic_tail_fold_lifecycle_attached'

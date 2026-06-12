@@ -320,8 +320,12 @@ accepts a bounded native debt-log batch plus pre-encoded rows, rebuilds the
 merged EATMH002 native tail through the same C compact builder, stores native
 tombstones, resolves SQL debt, and syncs native counters without invoking the
 SQL row-by-row encoder. The remaining direct-ingestion gap is record selection,
-encoder execution, and final index-AM posting-storage integration; this still
-does not claim that the SQL debt ledger has stopped being authoritative.
+query-time encoder execution/failure accounting, and final index-AM
+posting-storage integration; this still does not claim that the SQL debt ledger
+has stopped being authoritative. Status surfaces now expose this as
+`native_semantic_encoded_worker_data_plane_attached`, keeping the completed
+encoded native-page data plane separate from the unfinished direct C/index-AM
+posting ingestion path.
 
 Semantic maintenance now also repairs a stale native semantic debt-log snapshot
 before consuming semantic debt. The SQL ledger remains authoritative, but a

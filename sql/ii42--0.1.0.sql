@@ -7963,6 +7963,9 @@ AS $$
             'native_semantic_index_am_ingestion_attached', false,
             'native_semantic_empty_tail_apply_attached', true,
             'native_semantic_append_merge_apply_attached', true,
+            'native_semantic_encoded_worker_data_plane_attached', true,
+            'native_semantic_encoded_worker_data_plane_scope',
+                'encoded_empty_tail_and_append_merge_native_page_apply',
             'native_semantic_tail_fold_lifecycle_attached', true,
             'native_semantic_page_storage_lifecycle_complete', true,
             'lightweight_multi_delta_fold_lifecycle_complete', true,
@@ -7976,7 +7979,8 @@ AS $$
                 jsonb_build_array(
                     'native record selection',
                     'query-time encoder invocation',
-                    'row-level debt resolve/failure accounting'
+                    'query-time encoder failure accounting',
+                    'final C/index-AM semantic posting storage'
                 ),
             'native_semantic_delta_default_hot_path',
                 'native_only_or_explicit_reloption',
@@ -7994,8 +7998,9 @@ AS $$
         ),
         'next_steps', jsonb_build_array(
             'move general native semantic record selection, encoder '
-                || 'invocation, and debt resolution from PL/pgSQL '
-                || 'orchestration into a C/index-AM ingestion path'
+                || 'invocation, failure accounting, and final posting '
+                || 'storage from PL/pgSQL orchestration into a C/index-AM '
+                || 'ingestion path'
         )
     )
 $$;
@@ -9991,6 +9996,9 @@ BEGIN
             'direct_native_semantic_append_merge_apply_attached', false,
             'direct_native_semantic_append_merge_apply_scope',
                 'semantic_bridge_unconfigured',
+            'native_semantic_encoded_worker_data_plane_attached', false,
+            'native_semantic_encoded_worker_data_plane_scope',
+                'semantic_bridge_unconfigured',
             'direct_native_semantic_tail_fold_lifecycle_attached', false,
             'native_semantic_page_storage_lifecycle_complete', false,
             'lightweight_multi_delta_fold_lifecycle_complete', false,
@@ -10061,6 +10069,9 @@ BEGIN
         'direct_native_semantic_append_merge_apply_attached', true,
         'direct_native_semantic_append_merge_apply_scope',
             'existing_tail_encode_delete_replace_full_batch',
+        'native_semantic_encoded_worker_data_plane_attached', true,
+        'native_semantic_encoded_worker_data_plane_scope',
+            'encoded_empty_tail_and_append_merge_native_page_apply',
         'direct_native_semantic_tail_fold_lifecycle_attached', true,
         'native_semantic_page_storage_lifecycle_complete', true,
         'lightweight_multi_delta_fold_lifecycle_complete', true,
@@ -10071,7 +10082,8 @@ BEGIN
             jsonb_build_array(
                 'native record selection',
                 'query-time encoder invocation',
-                'row-level debt resolve/failure accounting'
+                'query-time encoder failure accounting',
+                'final C/index-AM semantic posting storage'
             ),
         'current_native_semantic_lifecycle_route',
             CASE
@@ -10185,6 +10197,9 @@ BEGIN
             'batch_can_feed_empty_tail_apply', false,
             'direct_native_semantic_append_merge_apply_attached', false,
             'batch_can_feed_append_merge_apply_candidate', false,
+            'native_semantic_encoded_worker_data_plane_attached', false,
+            'native_semantic_encoded_worker_data_plane_scope',
+                'semantic_bridge_unconfigured',
             'native_semantic_tail_present', false,
             'native_semantic_tail_valid', false,
             'direct_native_semantic_tail_fold_lifecycle_attached', false,
@@ -10419,6 +10434,20 @@ BEGIN
                     ->>'direct_native_semantic_append_merge_apply_attached'
                 )::boolean,
                 false
+            ),
+        'native_semantic_encoded_worker_data_plane_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'native_semantic_encoded_worker_data_plane_attached'
+                )::boolean,
+                false
+            ),
+        'native_semantic_encoded_worker_data_plane_scope',
+            COALESCE(
+                ingestion_plan
+                    ->>'native_semantic_encoded_worker_data_plane_scope',
+                'semantic_bridge_unconfigured'
             ),
         'batch_can_feed_append_merge_apply_candidate',
             record_stream_batch_ready
@@ -18404,6 +18433,9 @@ BEGIN
             'direct_native_semantic_empty_tail_apply_attached', false,
             'direct_native_semantic_empty_tail_apply_ready', false,
             'direct_native_semantic_append_merge_apply_attached', false,
+            'native_semantic_encoded_worker_data_plane_attached', false,
+            'native_semantic_encoded_worker_data_plane_scope',
+                'semantic_bridge_unconfigured',
             'direct_native_semantic_tail_fold_lifecycle_attached', false,
             'native_semantic_c_index_am_posting_ingestion_attached', false,
             'current_native_semantic_lifecycle_route',
@@ -18880,6 +18912,20 @@ BEGIN
                         )::boolean,
                         false
                     ),
+                'native_semantic_encoded_worker_data_plane_attached',
+                    COALESCE(
+                        (
+                            native_ingestion_plan
+                            ->>'native_semantic_encoded_worker_data_plane_attached'
+                        )::boolean,
+                        false
+                    ),
+                'native_semantic_encoded_worker_data_plane_scope',
+                    COALESCE(
+                        native_ingestion_plan
+                            ->>'native_semantic_encoded_worker_data_plane_scope',
+                        'semantic_bridge_unconfigured'
+                    ),
                 'native_semantic_tail_fold_lifecycle_attached',
                     COALESCE(
                         (
@@ -19004,6 +19050,20 @@ BEGIN
                         ->>'direct_native_semantic_append_merge_apply_attached'
                     )::boolean,
                     false
+                ),
+            'native_semantic_encoded_worker_data_plane_attached',
+                COALESCE(
+                    (
+                        native_ingestion_plan
+                        ->>'native_semantic_encoded_worker_data_plane_attached'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_encoded_worker_data_plane_scope',
+                COALESCE(
+                    native_ingestion_plan
+                        ->>'native_semantic_encoded_worker_data_plane_scope',
+                    'semantic_bridge_unconfigured'
                 ),
             'native_semantic_tail_fold_lifecycle_attached',
                 COALESCE(
