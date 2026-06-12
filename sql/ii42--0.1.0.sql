@@ -12973,12 +12973,8 @@ LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
-    record_info jsonb;
-    encoded jsonb;
-    record_atom_ids int4[];
-    record_atom_weights real[];
+    encode_batch jsonb := '{}'::jsonb;
     encoded_records jsonb := '[]'::jsonb;
-    row_error text;
 BEGIN
     IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
         RAISE EXCEPTION
@@ -12999,75 +12995,26 @@ BEGIN
     merged_tombstone_records := 0;
     failures := '[]'::jsonb;
 
-    FOR record_info IN
-        SELECT value
-        FROM jsonb_array_elements(
-            COALESCE(batch_plan->'records', '[]'::jsonb)
-        ) AS records(value)
-        ORDER BY (value->>'row_ordinal')::int4
-    LOOP
-        IF record_info->>'operation' = 'delete' THEN
-            delete_rows := delete_rows + 1;
-            CONTINUE;
-        ELSIF record_info->>'operation' = 'replace' THEN
-            replace_rows := replace_rows + 1;
-        END IF;
-
-        BEGIN
-            encoded := ii42_model_encode_text(
-                index_name,
-                record_info->>'input_text'
-            );
-
-            SELECT array_agg(value::int4 ORDER BY ordinality)
-            INTO record_atom_ids
-            FROM jsonb_array_elements_text(encoded->'atoms')
-                WITH ORDINALITY AS atom(value, ordinality);
-
-            SELECT array_agg(value::real ORDER BY ordinality)
-            INTO record_atom_weights
-            FROM jsonb_array_elements_text(encoded->'weights')
-                WITH ORDINALITY AS weight(value, ordinality);
-
-            IF record_atom_ids IS NULL
-                OR record_atom_weights IS NULL
-                OR cardinality(record_atom_ids) = 0
-                OR cardinality(record_atom_ids)
-                    <> cardinality(record_atom_weights) THEN
-                RAISE EXCEPTION
-                    'ii42 semantic encoder returned invalid atoms for %',
-                    record_info->>'doc_key';
-            END IF;
-
-            encoded_records := encoded_records || jsonb_build_array(
-                jsonb_build_object(
-                    'doc_key', record_info->>'doc_key',
-                    'heap_tid', record_info->>'heap_tid',
-                    'base_doc_ord', record_info->>'base_doc_ord',
-                    'row_ordinal', record_info->>'row_ordinal',
-                    'operation', record_info->>'operation',
-                    'atoms', to_jsonb(record_atom_ids),
-                    'weights', to_jsonb(record_atom_weights)
-                )
-            );
-            encoded_rows := encoded_rows + 1;
-        EXCEPTION WHEN others THEN
-            IF fail_fast THEN
-                RAISE;
-            END IF;
-
-            row_error := SQLERRM;
-            encode_failed_rows := encode_failed_rows + 1;
-            failures := failures || jsonb_build_array(
-                jsonb_build_object(
-                    'doc_key', record_info->>'doc_key',
-                    'operation', record_info->>'operation',
-                    'row_ordinal', record_info->>'row_ordinal',
-                    'error', row_error
-                )
-            );
-        END;
-    END LOOP;
+    encode_batch := ii42_model_semantic_native_ingestion_encode_batch(
+        index_name,
+        batch_plan,
+        fail_fast
+    );
+    encoded_records := COALESCE(
+        encode_batch->'encoded_records',
+        '[]'::jsonb
+    );
+    encoded_rows := COALESCE(
+        (encode_batch->>'encoded_rows')::int4,
+        0
+    );
+    encode_failed_rows := COALESCE(
+        (encode_batch->>'encode_failed_rows')::int4,
+        0
+    );
+    delete_rows := COALESCE((encode_batch->>'delete_rows')::int4, 0);
+    replace_rows := COALESCE((encode_batch->>'replace_rows')::int4, 0);
+    failures := COALESCE(encode_batch->'failures', '[]'::jsonb);
 
     SELECT
         payload.generation,

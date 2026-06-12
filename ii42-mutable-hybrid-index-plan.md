@@ -1972,11 +1972,17 @@ Append/merge visibility reconstruction is now a C helper boundary fed by typed
 arrays; the active tail-fold route also reports
 `fold_visibility_merge_route = c_evidence_atom_fold_generation` and
 `legacy_sql_cte_fold_builder_active = false`. The older SQL/CTE fold builder is
-kept as a legacy parity helper, not as the active maintenance path. The next
-implementation slice is direct native semantic posting ingestion from the index
-AM/worker path, not basic tombstone visibility, delete-all lifecycle correctness,
-doc-id correctness, fold lifecycle correctness, or append/merge visibility
-semantics.
+kept as a legacy parity helper, not as the active maintenance path. The
+append/merge SQL wrapper now uses the same
+`ii42_model_semantic_native_ingestion_encode_batch(...)` boundary as the
+empty-tail writer, then passes the pre-encoded row stream into the C merge
+builder. That removes the second row-by-row encoder loop from merge payload
+construction and leaves one encoder contract for the future worker/index-AM
+writer path. The next implementation slice is direct native semantic posting
+ingestion from the index AM/worker path, not basic tombstone visibility,
+delete-all lifecycle correctness, doc-id correctness, fold lifecycle
+correctness, append/merge visibility semantics, or merge wrapper encoder
+contract drift.
 
 ## Non-Goals For A200
 
