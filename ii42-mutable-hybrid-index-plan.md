@@ -1741,9 +1741,12 @@ overlay. SQL still owns per-row encoder invocation and failure reporting, but
 the empty-tail path now performs doc-key deduplication, stable ordering,
 impact-head construction, compact `EATMH002` serialization, and doc-map
 construction in C. The guarded empty-tail native apply uses the same C builder,
-so planning and application share one payload/doc-map contract. Append/merge
-now uses that C builder for final compact payload/doc-map construction after
-SQL visibility staging.
+so planning and application share one payload/doc-map contract. Append/merge now
+projects existing native maps, tombstones, mutation records, and encoded rows
+into typed arrays, then calls
+`ii42_evidence_atom_merge_compact_generation(...)`; C owns tombstone precedence,
+existing-tail suppression, new-row precedence, doc-key deduplication, final
+payload serialization, merged doc-map emission, and merged tombstone emission.
 The EATMH doc-vector dump helpers, merge payload plan, tombstone-aware merge
 apply, and native-tail fold now close the safe
 append/delete/replace/fold visibility case: SQL can reconstruct existing compact
@@ -1753,11 +1756,12 @@ compact payload in native semantic pages, resolve that batch, fold the converged
 tail into a doc-id-preserving active base generation, clear the retired native
 segments, route worker/manual maintenance through that lifecycle, and query the
 folded active generation from shared resident memory while preserving document
-ids. Append/merge visibility reconstruction is still a SQL CTE bridge, but its
-final compact payload/doc-map serialization now uses the C native-ingestion
-builder. The next implementation slice is direct native semantic posting
-ingestion and append/merge visibility C migration, not basic tombstone
-visibility, doc-id correctness, or fold lifecycle correctness.
+ids. Append/merge visibility reconstruction is now a C helper boundary fed by
+typed arrays; SQL no longer dumps existing semantic rows or performs
+`NOT EXISTS`/`DISTINCT ON` visibility staging for that path. The next
+implementation slice is direct native semantic posting ingestion from the index
+AM/worker path, not basic tombstone visibility, doc-id correctness, fold
+lifecycle correctness, or append/merge visibility semantics.
 
 ## Non-Goals For A200
 

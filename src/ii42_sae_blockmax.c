@@ -145,6 +145,8 @@ typedef struct SaeDocVectorPair
     float4 impact;
 } SaeDocVectorPair;
 
+typedef struct SaePayload SaePayload;
+
 typedef struct SaeImpactHeadPair
 {
     uint32 doc_ord;
@@ -178,6 +180,37 @@ typedef struct SaeNativeIngestionDoc
     uint32 start;
     uint32 end;
 } SaeNativeIngestionDoc;
+
+typedef struct SaeNativeMergeDoc
+{
+    char *doc_key;
+    char *heap_tid;
+    int32 base_doc_ord;
+    bool base_doc_ord_is_null;
+    int32 source_row_ordinal;
+    bool source_row_ordinal_is_null;
+    char *source_kind;
+    uint32 source_priority;
+    bool from_payload;
+    const SaePayload *payload;
+    uint32 source_doc_ord;
+    uint32 input_doc_ord;
+    uint32 start;
+    uint32 end;
+} SaeNativeMergeDoc;
+
+typedef struct SaeNativeTombstone
+{
+    char *doc_key;
+    char *heap_tid;
+    int32 base_doc_ord;
+    bool base_doc_ord_is_null;
+    int32 source_row_ordinal;
+    bool source_row_ordinal_is_null;
+    char *source_kind;
+    char *source_operation;
+    uint32 source_priority;
+} SaeNativeTombstone;
 
 typedef struct SaeQueryDim
 {
@@ -1550,6 +1583,96 @@ sae_compare_native_ingestion_doc_key(
         (const SaeNativeIngestionDoc *) left_ptr;
     const SaeNativeIngestionDoc *right =
         (const SaeNativeIngestionDoc *) right_ptr;
+
+    return strcmp(left->doc_key, right->doc_key);
+}
+
+static int
+sae_compare_native_merge_doc_key_priority(
+    const void *left_ptr,
+    const void *right_ptr)
+{
+    const SaeNativeMergeDoc *left = (const SaeNativeMergeDoc *) left_ptr;
+    const SaeNativeMergeDoc *right = (const SaeNativeMergeDoc *) right_ptr;
+    int key_cmp = strcmp(left->doc_key, right->doc_key);
+
+    if (key_cmp != 0)
+    {
+        return key_cmp;
+    }
+    if (left->source_priority != right->source_priority)
+    {
+        return left->source_priority > right->source_priority ? -1 : 1;
+    }
+    if (
+        !left->source_row_ordinal_is_null &&
+        !right->source_row_ordinal_is_null &&
+        left->source_row_ordinal != right->source_row_ordinal)
+    {
+        return left->source_row_ordinal > right->source_row_ordinal ? -1 : 1;
+    }
+    if (left->source_row_ordinal_is_null != right->source_row_ordinal_is_null)
+    {
+        return left->source_row_ordinal_is_null ? 1 : -1;
+    }
+    if (left->input_doc_ord < right->input_doc_ord)
+    {
+        return -1;
+    }
+    if (left->input_doc_ord > right->input_doc_ord)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int
+sae_compare_native_merge_doc_key(const void *left_ptr, const void *right_ptr)
+{
+    const SaeNativeMergeDoc *left = (const SaeNativeMergeDoc *) left_ptr;
+    const SaeNativeMergeDoc *right = (const SaeNativeMergeDoc *) right_ptr;
+
+    return strcmp(left->doc_key, right->doc_key);
+}
+
+static int
+sae_compare_native_tombstone_key_priority(
+    const void *left_ptr,
+    const void *right_ptr)
+{
+    const SaeNativeTombstone *left = (const SaeNativeTombstone *) left_ptr;
+    const SaeNativeTombstone *right = (const SaeNativeTombstone *) right_ptr;
+    int key_cmp = strcmp(left->doc_key, right->doc_key);
+
+    if (key_cmp != 0)
+    {
+        return key_cmp;
+    }
+    if (left->source_priority != right->source_priority)
+    {
+        return left->source_priority > right->source_priority ? -1 : 1;
+    }
+    if (
+        !left->source_row_ordinal_is_null &&
+        !right->source_row_ordinal_is_null &&
+        left->source_row_ordinal != right->source_row_ordinal)
+    {
+        return left->source_row_ordinal > right->source_row_ordinal ? -1 : 1;
+    }
+    if (left->source_row_ordinal_is_null != right->source_row_ordinal_is_null)
+    {
+        return left->source_row_ordinal_is_null ? 1 : -1;
+    }
+    return 0;
+}
+
+static int
+sae_compare_native_tombstone_key(
+    const void *left_ptr,
+    const void *right_ptr)
+{
+    const SaeNativeTombstone *left = (const SaeNativeTombstone *) left_ptr;
+    const SaeNativeTombstone *right = (const SaeNativeTombstone *) right_ptr;
 
     return strcmp(left->doc_key, right->doc_key);
 }
@@ -7941,6 +8064,1062 @@ sae_unique_sorted_int32(int32 *values, uint32 count)
         }
     }
     return out;
+}
+
+
+static bool
+sae_native_tombstone_matches(
+    char **doc_keys,
+    uint32 doc_key_count,
+    int32 *base_doc_ords,
+    uint32 base_doc_ord_count,
+    const char *doc_key,
+    int32 base_doc_ord,
+    bool base_doc_ord_is_null)
+{
+    if (sae_sorted_cstrings_contains(doc_keys, doc_key_count, doc_key))
+    {
+        return true;
+    }
+    if (!base_doc_ord_is_null &&
+        sae_sorted_int32_contains(base_doc_ords, base_doc_ord_count, base_doc_ord))
+    {
+        return true;
+    }
+    return false;
+}
+
+static void
+sae_append_native_merge_doc_json(
+    StringInfo out,
+    uint32 doc_ord,
+    const SaeNativeMergeDoc *doc)
+{
+    appendStringInfo(out, "{\"doc_ord\":%u,\"doc_key\":", doc_ord);
+    sae_append_json_string(out, doc->doc_key);
+    appendStringInfoString(out, ",\"heap_tid\":");
+    if (doc->heap_tid == NULL || doc->heap_tid[0] == '\0')
+    {
+        appendStringInfoString(out, "null");
+    }
+    else
+    {
+        sae_append_json_string(out, doc->heap_tid);
+    }
+    appendStringInfoString(out, ",\"base_doc_ord\":");
+    if (doc->base_doc_ord_is_null)
+    {
+        appendStringInfoString(out, "null");
+    }
+    else
+    {
+        appendStringInfo(out, "%d", doc->base_doc_ord);
+    }
+    appendStringInfoString(out, ",\"source_kind\":");
+    if (doc->source_kind == NULL || doc->source_kind[0] == '\0')
+    {
+        appendStringInfoString(out, "null");
+    }
+    else
+    {
+        sae_append_json_string(out, doc->source_kind);
+    }
+    appendStringInfoString(out, ",\"source_row_ordinal\":");
+    if (doc->source_row_ordinal_is_null)
+    {
+        appendStringInfoString(out, "null");
+    }
+    else
+    {
+        appendStringInfo(out, "%d", doc->source_row_ordinal);
+    }
+    appendStringInfoString(out, ",\"source_operation\":");
+    if (doc->source_kind == NULL || doc->source_kind[0] == '\0')
+    {
+        appendStringInfoString(out, "null");
+    }
+    else
+    {
+        sae_append_json_string(out, doc->source_kind);
+    }
+    appendStringInfoChar(out, '}');
+}
+
+static void
+sae_append_native_tombstone_json(
+    StringInfo out,
+    const SaeNativeTombstone *tombstone)
+{
+    appendStringInfoString(out, "{\"doc_key\":");
+    sae_append_json_string(out, tombstone->doc_key);
+    appendStringInfoString(out, ",\"heap_tid\":");
+    if (tombstone->heap_tid == NULL || tombstone->heap_tid[0] == '\0')
+    {
+        appendStringInfoString(out, "null");
+    }
+    else
+    {
+        sae_append_json_string(out, tombstone->heap_tid);
+    }
+    appendStringInfoString(out, ",\"base_doc_ord\":");
+    if (tombstone->base_doc_ord_is_null)
+    {
+        appendStringInfoString(out, "null");
+    }
+    else
+    {
+        appendStringInfo(out, "%d", tombstone->base_doc_ord);
+    }
+    appendStringInfoString(out, ",\"source_kind\":");
+    sae_append_json_string(
+        out,
+        tombstone->source_kind == NULL ? "native_tombstone" : tombstone->source_kind);
+    appendStringInfoString(out, ",\"source_row_ordinal\":");
+    if (tombstone->source_row_ordinal_is_null)
+    {
+        appendStringInfoString(out, "null");
+    }
+    else
+    {
+        appendStringInfo(out, "%d", tombstone->source_row_ordinal);
+    }
+    appendStringInfoString(out, ",\"source_operation\":");
+    sae_append_json_string(
+        out,
+        tombstone->source_operation == NULL ?
+            "tombstone" : tombstone->source_operation);
+    appendStringInfoChar(out, '}');
+}
+
+PG_FUNCTION_INFO_V1(ii42_evidence_atom_merge_compact_generation);
+Datum
+ii42_evidence_atom_merge_compact_generation(PG_FUNCTION_ARGS)
+{
+    int32 impact_head_size;
+    bytea *source_raw;
+    SaePayload *source_payload;
+    ArrayType *existing_doc_ord_array;
+    ArrayType *existing_doc_key_array;
+    ArrayType *existing_heap_tid_array;
+    ArrayType *existing_base_doc_ord_array;
+    ArrayType *tombstone_doc_key_array;
+    ArrayType *tombstone_heap_tid_array;
+    ArrayType *tombstone_base_doc_ord_array;
+    ArrayType *tombstone_source_kind_array;
+    ArrayType *tombstone_row_ordinal_array;
+    ArrayType *tombstone_operation_array;
+    ArrayType *mutation_doc_key_array;
+    ArrayType *mutation_heap_tid_array;
+    ArrayType *mutation_base_doc_ord_array;
+    ArrayType *mutation_row_ordinal_array;
+    ArrayType *mutation_operation_array;
+    ArrayType *encoded_doc_key_array;
+    ArrayType *encoded_heap_tid_array;
+    ArrayType *encoded_base_doc_ord_array;
+    ArrayType *encoded_row_ordinal_array;
+    ArrayType *encoded_source_kind_array;
+    ArrayType *encoded_doc_start_array;
+    ArrayType *encoded_atom_id_array;
+    ArrayType *encoded_impact_array;
+    Datum *existing_doc_ord_datums;
+    Datum *existing_doc_key_datums;
+    Datum *existing_heap_tid_datums;
+    Datum *existing_base_doc_ord_datums;
+    Datum *tombstone_doc_key_datums;
+    Datum *tombstone_heap_tid_datums;
+    Datum *tombstone_base_doc_ord_datums;
+    Datum *tombstone_source_kind_datums;
+    Datum *tombstone_row_ordinal_datums;
+    Datum *tombstone_operation_datums;
+    Datum *mutation_doc_key_datums;
+    Datum *mutation_heap_tid_datums;
+    Datum *mutation_base_doc_ord_datums;
+    Datum *mutation_row_ordinal_datums;
+    Datum *mutation_operation_datums;
+    Datum *encoded_doc_key_datums;
+    Datum *encoded_heap_tid_datums;
+    Datum *encoded_base_doc_ord_datums;
+    Datum *encoded_row_ordinal_datums;
+    Datum *encoded_source_kind_datums;
+    Datum *encoded_doc_start_datums;
+    Datum *encoded_atom_id_datums;
+    Datum *encoded_impact_datums;
+    bool *existing_doc_ord_nulls;
+    bool *existing_doc_key_nulls;
+    bool *existing_heap_tid_nulls;
+    bool *existing_base_doc_ord_nulls;
+    bool *tombstone_doc_key_nulls;
+    bool *tombstone_heap_tid_nulls;
+    bool *tombstone_base_doc_ord_nulls;
+    bool *tombstone_source_kind_nulls;
+    bool *tombstone_row_ordinal_nulls;
+    bool *tombstone_operation_nulls;
+    bool *mutation_doc_key_nulls;
+    bool *mutation_heap_tid_nulls;
+    bool *mutation_base_doc_ord_nulls;
+    bool *mutation_row_ordinal_nulls;
+    bool *mutation_operation_nulls;
+    bool *encoded_doc_key_nulls;
+    bool *encoded_heap_tid_nulls;
+    bool *encoded_base_doc_ord_nulls;
+    bool *encoded_row_ordinal_nulls;
+    bool *encoded_source_kind_nulls;
+    bool *encoded_doc_start_nulls;
+    bool *encoded_atom_id_nulls;
+    bool *encoded_impact_nulls;
+    int existing_doc_ord_count;
+    int existing_doc_key_count;
+    int existing_heap_tid_count;
+    int existing_base_doc_ord_count;
+    int tombstone_doc_key_count;
+    int tombstone_heap_tid_count;
+    int tombstone_base_doc_ord_count;
+    int tombstone_source_kind_count;
+    int tombstone_row_ordinal_count;
+    int tombstone_operation_count;
+    int mutation_doc_key_count;
+    int mutation_heap_tid_count;
+    int mutation_base_doc_ord_count;
+    int mutation_row_ordinal_count;
+    int mutation_operation_count;
+    int encoded_doc_key_count;
+    int encoded_heap_tid_count;
+    int encoded_base_doc_ord_count;
+    int encoded_row_ordinal_count;
+    int encoded_source_kind_count;
+    int encoded_doc_start_count;
+    int encoded_pair_count;
+    int encoded_impact_count;
+    SaeNativeTombstone *tombstones;
+    SaeNativeMergeDoc *candidates;
+    SaeNativeMergeDoc *merged_docs;
+    SaeFoldHeadCandidate *head_candidates = NULL;
+    uint32 *head_counts = NULL;
+    uint32 *head_seen = NULL;
+    char **existing_tombstone_keys;
+    int32 *existing_tombstone_base_ords;
+    char **all_tombstone_keys;
+    int32 *all_tombstone_base_ords;
+    uint32 tombstone_count = 0;
+    uint32 existing_tombstone_key_count = 0;
+    uint32 existing_tombstone_base_ord_count = 0;
+    uint32 all_tombstone_key_count = 0;
+    uint32 all_tombstone_base_ord_count = 0;
+    uint32 candidate_count = 0;
+    uint32 merged_doc_count = 0;
+    uint32 existing_rows_before_batch = 0;
+    uint32 doc_pair_total = 0;
+    uint32 max_atom_id = 0;
+    uint32 atom_count = 0;
+    uint32 head_candidate_count = 0;
+    uint32 head_pair_count = 0;
+    uint32 running_pairs = 0;
+    bytea *generation = NULL;
+    StringInfoData payload_buf;
+    StringInfoData map_buf;
+    StringInfoData tombstone_buf;
+    Datum map_jsonb;
+    Datum tombstone_jsonb;
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+    Datum values[7];
+    bool nulls[7] = {false};
+
+    for (int i = 0; i < 25; i++)
+    {
+        if (PG_ARGISNULL(i))
+        {
+            ereport(ERROR, (errmsg(
+                "compact native merge builder arguments are required")));
+        }
+    }
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
+    {
+        ereport(ERROR, (errmsg("set-valued function called in context "
+                               "that cannot accept a set")));
+    }
+    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    impact_head_size = PG_GETARG_INT32(0);
+    if (impact_head_size <= 0)
+    {
+        ereport(ERROR, (errmsg("impact_head_size must be positive")));
+    }
+    source_raw = PG_GETARG_BYTEA_PP(1);
+    existing_doc_ord_array = PG_GETARG_ARRAYTYPE_P(2);
+    existing_doc_key_array = PG_GETARG_ARRAYTYPE_P(3);
+    existing_heap_tid_array = PG_GETARG_ARRAYTYPE_P(4);
+    existing_base_doc_ord_array = PG_GETARG_ARRAYTYPE_P(5);
+    tombstone_doc_key_array = PG_GETARG_ARRAYTYPE_P(6);
+    tombstone_heap_tid_array = PG_GETARG_ARRAYTYPE_P(7);
+    tombstone_base_doc_ord_array = PG_GETARG_ARRAYTYPE_P(8);
+    tombstone_source_kind_array = PG_GETARG_ARRAYTYPE_P(9);
+    tombstone_row_ordinal_array = PG_GETARG_ARRAYTYPE_P(10);
+    tombstone_operation_array = PG_GETARG_ARRAYTYPE_P(11);
+    mutation_doc_key_array = PG_GETARG_ARRAYTYPE_P(12);
+    mutation_heap_tid_array = PG_GETARG_ARRAYTYPE_P(13);
+    mutation_base_doc_ord_array = PG_GETARG_ARRAYTYPE_P(14);
+    mutation_row_ordinal_array = PG_GETARG_ARRAYTYPE_P(15);
+    mutation_operation_array = PG_GETARG_ARRAYTYPE_P(16);
+    encoded_doc_key_array = PG_GETARG_ARRAYTYPE_P(17);
+    encoded_heap_tid_array = PG_GETARG_ARRAYTYPE_P(18);
+    encoded_base_doc_ord_array = PG_GETARG_ARRAYTYPE_P(19);
+    encoded_row_ordinal_array = PG_GETARG_ARRAYTYPE_P(20);
+    encoded_source_kind_array = PG_GETARG_ARRAYTYPE_P(21);
+    encoded_doc_start_array = PG_GETARG_ARRAYTYPE_P(22);
+    encoded_atom_id_array = PG_GETARG_ARRAYTYPE_P(23);
+    encoded_impact_array = PG_GETARG_ARRAYTYPE_P(24);
+
+    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
+    source_payload = sae_load_evidence_generation(source_raw);
+    sae_deconstruct_pg_array(existing_doc_ord_array, INT4OID,
+        &existing_doc_ord_datums, &existing_doc_ord_nulls, &existing_doc_ord_count);
+    sae_deconstruct_pg_array(existing_doc_key_array, TEXTOID,
+        &existing_doc_key_datums, &existing_doc_key_nulls, &existing_doc_key_count);
+    sae_deconstruct_pg_array(existing_heap_tid_array, TEXTOID,
+        &existing_heap_tid_datums, &existing_heap_tid_nulls, &existing_heap_tid_count);
+    sae_deconstruct_pg_array(existing_base_doc_ord_array, INT4OID,
+        &existing_base_doc_ord_datums, &existing_base_doc_ord_nulls,
+        &existing_base_doc_ord_count);
+    sae_deconstruct_pg_array(tombstone_doc_key_array, TEXTOID,
+        &tombstone_doc_key_datums, &tombstone_doc_key_nulls,
+        &tombstone_doc_key_count);
+    sae_deconstruct_pg_array(tombstone_heap_tid_array, TEXTOID,
+        &tombstone_heap_tid_datums, &tombstone_heap_tid_nulls,
+        &tombstone_heap_tid_count);
+    sae_deconstruct_pg_array(tombstone_base_doc_ord_array, INT4OID,
+        &tombstone_base_doc_ord_datums, &tombstone_base_doc_ord_nulls,
+        &tombstone_base_doc_ord_count);
+    sae_deconstruct_pg_array(tombstone_source_kind_array, TEXTOID,
+        &tombstone_source_kind_datums, &tombstone_source_kind_nulls,
+        &tombstone_source_kind_count);
+    sae_deconstruct_pg_array(tombstone_row_ordinal_array, INT4OID,
+        &tombstone_row_ordinal_datums, &tombstone_row_ordinal_nulls,
+        &tombstone_row_ordinal_count);
+    sae_deconstruct_pg_array(tombstone_operation_array, TEXTOID,
+        &tombstone_operation_datums, &tombstone_operation_nulls,
+        &tombstone_operation_count);
+    sae_deconstruct_pg_array(mutation_doc_key_array, TEXTOID,
+        &mutation_doc_key_datums, &mutation_doc_key_nulls, &mutation_doc_key_count);
+    sae_deconstruct_pg_array(mutation_heap_tid_array, TEXTOID,
+        &mutation_heap_tid_datums, &mutation_heap_tid_nulls,
+        &mutation_heap_tid_count);
+    sae_deconstruct_pg_array(mutation_base_doc_ord_array, INT4OID,
+        &mutation_base_doc_ord_datums, &mutation_base_doc_ord_nulls,
+        &mutation_base_doc_ord_count);
+    sae_deconstruct_pg_array(mutation_row_ordinal_array, INT4OID,
+        &mutation_row_ordinal_datums, &mutation_row_ordinal_nulls,
+        &mutation_row_ordinal_count);
+    sae_deconstruct_pg_array(mutation_operation_array, TEXTOID,
+        &mutation_operation_datums, &mutation_operation_nulls,
+        &mutation_operation_count);
+    sae_deconstruct_pg_array(encoded_doc_key_array, TEXTOID,
+        &encoded_doc_key_datums, &encoded_doc_key_nulls, &encoded_doc_key_count);
+    sae_deconstruct_pg_array(encoded_heap_tid_array, TEXTOID,
+        &encoded_heap_tid_datums, &encoded_heap_tid_nulls, &encoded_heap_tid_count);
+    sae_deconstruct_pg_array(encoded_base_doc_ord_array, INT4OID,
+        &encoded_base_doc_ord_datums, &encoded_base_doc_ord_nulls,
+        &encoded_base_doc_ord_count);
+    sae_deconstruct_pg_array(encoded_row_ordinal_array, INT4OID,
+        &encoded_row_ordinal_datums, &encoded_row_ordinal_nulls,
+        &encoded_row_ordinal_count);
+    sae_deconstruct_pg_array(encoded_source_kind_array, TEXTOID,
+        &encoded_source_kind_datums, &encoded_source_kind_nulls,
+        &encoded_source_kind_count);
+    sae_deconstruct_pg_array(encoded_doc_start_array, INT4OID,
+        &encoded_doc_start_datums, &encoded_doc_start_nulls,
+        &encoded_doc_start_count);
+    sae_deconstruct_pg_array(encoded_atom_id_array, INT4OID,
+        &encoded_atom_id_datums, &encoded_atom_id_nulls, &encoded_pair_count);
+    sae_deconstruct_pg_array(encoded_impact_array, FLOAT4OID,
+        &encoded_impact_datums, &encoded_impact_nulls, &encoded_impact_count);
+
+    if (existing_doc_key_count != existing_doc_ord_count ||
+        existing_heap_tid_count != existing_doc_ord_count ||
+        existing_base_doc_ord_count != existing_doc_ord_count)
+    {
+        ereport(ERROR, (errmsg("existing native doc map array length mismatch")));
+    }
+    if (tombstone_heap_tid_count != tombstone_doc_key_count ||
+        tombstone_base_doc_ord_count != tombstone_doc_key_count ||
+        tombstone_source_kind_count != tombstone_doc_key_count ||
+        tombstone_row_ordinal_count != tombstone_doc_key_count ||
+        tombstone_operation_count != tombstone_doc_key_count)
+    {
+        ereport(ERROR, (errmsg("native tombstone array length mismatch")));
+    }
+    if (mutation_heap_tid_count != mutation_doc_key_count ||
+        mutation_base_doc_ord_count != mutation_doc_key_count ||
+        mutation_row_ordinal_count != mutation_doc_key_count ||
+        mutation_operation_count != mutation_doc_key_count)
+    {
+        ereport(ERROR, (errmsg("native mutation array length mismatch")));
+    }
+    if (encoded_heap_tid_count != encoded_doc_key_count ||
+        encoded_base_doc_ord_count != encoded_doc_key_count ||
+        encoded_row_ordinal_count != encoded_doc_key_count ||
+        encoded_source_kind_count != encoded_doc_key_count)
+    {
+        ereport(ERROR, (errmsg("encoded native doc array length mismatch")));
+    }
+    if (encoded_doc_start_count != encoded_doc_key_count + 1)
+    {
+        ereport(ERROR, (errmsg("encoded doc_starts length must be doc count + 1")));
+    }
+    if (encoded_pair_count != encoded_impact_count)
+    {
+        ereport(ERROR, (errmsg("encoded atom ids and impacts length mismatch")));
+    }
+
+    tombstones = palloc0(
+        (Size) (tombstone_doc_key_count + mutation_doc_key_count * 2 + 1)
+        * sizeof(*tombstones));
+    existing_tombstone_keys = palloc0(
+        (Size) (tombstone_doc_key_count + 1) * sizeof(*existing_tombstone_keys));
+    existing_tombstone_base_ords = palloc0(
+        (Size) (tombstone_doc_key_count + 1) * sizeof(*existing_tombstone_base_ords));
+
+    for (int i = 0; i < tombstone_doc_key_count; i++)
+    {
+        char *doc_key;
+
+        if (tombstone_doc_key_nulls != NULL && tombstone_doc_key_nulls[i])
+        {
+            continue;
+        }
+        doc_key = text_to_cstring(DatumGetTextPP(tombstone_doc_key_datums[i]));
+        if (doc_key[0] == '\0')
+        {
+            continue;
+        }
+        tombstones[tombstone_count].doc_key = doc_key;
+        if (tombstone_heap_tid_nulls == NULL || !tombstone_heap_tid_nulls[i])
+        {
+            tombstones[tombstone_count].heap_tid =
+                text_to_cstring(DatumGetTextPP(tombstone_heap_tid_datums[i]));
+        }
+        tombstones[tombstone_count].base_doc_ord_is_null =
+            tombstone_base_doc_ord_nulls != NULL && tombstone_base_doc_ord_nulls[i];
+        if (!tombstones[tombstone_count].base_doc_ord_is_null)
+        {
+            tombstones[tombstone_count].base_doc_ord =
+                DatumGetInt32(tombstone_base_doc_ord_datums[i]);
+            existing_tombstone_base_ords[existing_tombstone_base_ord_count++] =
+                tombstones[tombstone_count].base_doc_ord;
+        }
+        if (tombstone_source_kind_nulls == NULL || !tombstone_source_kind_nulls[i])
+        {
+            tombstones[tombstone_count].source_kind =
+                text_to_cstring(DatumGetTextPP(tombstone_source_kind_datums[i]));
+        }
+        if (tombstone_row_ordinal_nulls == NULL || !tombstone_row_ordinal_nulls[i])
+        {
+            tombstones[tombstone_count].source_row_ordinal =
+                DatumGetInt32(tombstone_row_ordinal_datums[i]);
+        }
+        else
+        {
+            tombstones[tombstone_count].source_row_ordinal_is_null = true;
+        }
+        if (tombstone_operation_nulls == NULL || !tombstone_operation_nulls[i])
+        {
+            tombstones[tombstone_count].source_operation =
+                text_to_cstring(DatumGetTextPP(tombstone_operation_datums[i]));
+        }
+        tombstones[tombstone_count].source_priority = 0;
+        existing_tombstone_keys[existing_tombstone_key_count++] = doc_key;
+        tombstone_count++;
+    }
+    existing_tombstone_key_count = sae_unique_sorted_cstrings(
+        existing_tombstone_keys,
+        existing_tombstone_key_count);
+    existing_tombstone_base_ord_count = sae_unique_sorted_int32(
+        existing_tombstone_base_ords,
+        existing_tombstone_base_ord_count);
+
+    for (int i = 0; i < mutation_doc_key_count; i++)
+    {
+        char *doc_key = NULL;
+        char *operation = NULL;
+        char *heap_tid = NULL;
+        int32 base_doc_ord = 0;
+        bool base_doc_ord_is_null;
+        int32 row_ordinal = 0;
+        bool row_ordinal_is_null;
+
+        if (mutation_doc_key_nulls == NULL || !mutation_doc_key_nulls[i])
+        {
+            doc_key = text_to_cstring(DatumGetTextPP(mutation_doc_key_datums[i]));
+        }
+        if (mutation_operation_nulls == NULL || !mutation_operation_nulls[i])
+        {
+            operation = text_to_cstring(DatumGetTextPP(mutation_operation_datums[i]));
+        }
+        if (doc_key == NULL || doc_key[0] == '\0' || operation == NULL)
+        {
+            continue;
+        }
+        if (mutation_heap_tid_nulls == NULL || !mutation_heap_tid_nulls[i])
+        {
+            heap_tid = text_to_cstring(DatumGetTextPP(mutation_heap_tid_datums[i]));
+        }
+        base_doc_ord_is_null =
+            mutation_base_doc_ord_nulls != NULL && mutation_base_doc_ord_nulls[i];
+        if (!base_doc_ord_is_null)
+        {
+            base_doc_ord = DatumGetInt32(mutation_base_doc_ord_datums[i]);
+        }
+        row_ordinal_is_null =
+            mutation_row_ordinal_nulls != NULL && mutation_row_ordinal_nulls[i];
+        if (!row_ordinal_is_null)
+        {
+            row_ordinal = DatumGetInt32(mutation_row_ordinal_datums[i]);
+        }
+        if (strcmp(operation, "delete") == 0)
+        {
+            tombstones[tombstone_count].doc_key = doc_key;
+            tombstones[tombstone_count].heap_tid = heap_tid;
+            tombstones[tombstone_count].base_doc_ord = base_doc_ord;
+            tombstones[tombstone_count].base_doc_ord_is_null = base_doc_ord_is_null;
+            tombstones[tombstone_count].source_row_ordinal = row_ordinal;
+            tombstones[tombstone_count].source_row_ordinal_is_null = row_ordinal_is_null;
+            tombstones[tombstone_count].source_kind = "delete_batch";
+            tombstones[tombstone_count].source_operation = "delete";
+            tombstones[tombstone_count].source_priority = 1;
+            tombstone_count++;
+        }
+        else if (strcmp(operation, "replace") == 0 && !base_doc_ord_is_null)
+        {
+            char *base_key = psprintf("base_doc_ord:%d", base_doc_ord);
+
+            if (strcmp(doc_key, base_key) != 0)
+            {
+                tombstones[tombstone_count].doc_key = base_key;
+                tombstones[tombstone_count].heap_tid = heap_tid;
+                tombstones[tombstone_count].base_doc_ord = base_doc_ord;
+                tombstones[tombstone_count].base_doc_ord_is_null = false;
+                tombstones[tombstone_count].source_row_ordinal = row_ordinal;
+                tombstones[tombstone_count].source_row_ordinal_is_null = row_ordinal_is_null;
+                tombstones[tombstone_count].source_kind = "replace_base_tombstone";
+                tombstones[tombstone_count].source_operation = "replace";
+                tombstones[tombstone_count].source_priority = 1;
+                tombstone_count++;
+            }
+        }
+    }
+
+    if (tombstone_count > 1u)
+    {
+        qsort(
+            tombstones,
+            tombstone_count,
+            sizeof(*tombstones),
+            sae_compare_native_tombstone_key_priority);
+    }
+    {
+        uint32 out = 0;
+
+        for (uint32 i = 0; i < tombstone_count; i++)
+        {
+            if (i == 0u || strcmp(tombstones[i - 1u].doc_key, tombstones[i].doc_key) != 0)
+            {
+                tombstones[out++] = tombstones[i];
+            }
+        }
+        tombstone_count = out;
+    }
+    if (tombstone_count > 1u)
+    {
+        qsort(
+            tombstones,
+            tombstone_count,
+            sizeof(*tombstones),
+            sae_compare_native_tombstone_key);
+    }
+    all_tombstone_keys = palloc0((Size) (tombstone_count + 1) * sizeof(*all_tombstone_keys));
+    all_tombstone_base_ords = palloc0((Size) (tombstone_count + 1) * sizeof(*all_tombstone_base_ords));
+    for (uint32 i = 0; i < tombstone_count; i++)
+    {
+        all_tombstone_keys[all_tombstone_key_count++] = tombstones[i].doc_key;
+        if (!tombstones[i].base_doc_ord_is_null)
+        {
+            all_tombstone_base_ords[all_tombstone_base_ord_count++] =
+                tombstones[i].base_doc_ord;
+        }
+    }
+    all_tombstone_key_count = sae_unique_sorted_cstrings(
+        all_tombstone_keys,
+        all_tombstone_key_count);
+    all_tombstone_base_ord_count = sae_unique_sorted_int32(
+        all_tombstone_base_ords,
+        all_tombstone_base_ord_count);
+
+    candidates = palloc0(
+        (Size) (existing_doc_ord_count + encoded_doc_key_count + 1)
+        * sizeof(*candidates));
+    merged_docs = palloc0(
+        (Size) (existing_doc_ord_count + encoded_doc_key_count + 1)
+        * sizeof(*merged_docs));
+
+    for (int i = 0; i < existing_doc_ord_count; i++)
+    {
+        int32 doc_ord;
+        char *doc_key;
+        char *heap_tid = NULL;
+        int32 base_doc_ord = 0;
+        bool base_doc_ord_is_null;
+
+        if (existing_doc_ord_nulls != NULL && existing_doc_ord_nulls[i])
+        {
+            continue;
+        }
+        if (existing_doc_key_nulls != NULL && existing_doc_key_nulls[i])
+        {
+            continue;
+        }
+        doc_ord = DatumGetInt32(existing_doc_ord_datums[i]);
+        if (doc_ord < 0 || (uint32) doc_ord >= source_payload->doc_count)
+        {
+            ereport(ERROR, (errmsg("native doc map doc_ord out of range")));
+        }
+        doc_key = text_to_cstring(DatumGetTextPP(existing_doc_key_datums[i]));
+        if (doc_key[0] == '\0')
+        {
+            continue;
+        }
+        if (existing_heap_tid_nulls == NULL || !existing_heap_tid_nulls[i])
+        {
+            heap_tid = text_to_cstring(DatumGetTextPP(existing_heap_tid_datums[i]));
+        }
+        base_doc_ord_is_null =
+            existing_base_doc_ord_nulls != NULL && existing_base_doc_ord_nulls[i];
+        if (!base_doc_ord_is_null)
+        {
+            base_doc_ord = DatumGetInt32(existing_base_doc_ord_datums[i]);
+        }
+        if (!sae_native_tombstone_matches(
+                existing_tombstone_keys,
+                existing_tombstone_key_count,
+                existing_tombstone_base_ords,
+                existing_tombstone_base_ord_count,
+                doc_key,
+                base_doc_ord,
+                base_doc_ord_is_null))
+        {
+            existing_rows_before_batch++;
+        }
+        if (sae_native_tombstone_matches(
+                all_tombstone_keys,
+                all_tombstone_key_count,
+                all_tombstone_base_ords,
+                all_tombstone_base_ord_count,
+                doc_key,
+                base_doc_ord,
+                base_doc_ord_is_null))
+        {
+            continue;
+        }
+        candidates[candidate_count].doc_key = doc_key;
+        candidates[candidate_count].heap_tid = heap_tid;
+        candidates[candidate_count].base_doc_ord = base_doc_ord;
+        candidates[candidate_count].base_doc_ord_is_null = base_doc_ord_is_null;
+        candidates[candidate_count].source_kind = "existing_native_tail";
+        candidates[candidate_count].source_row_ordinal_is_null = true;
+        candidates[candidate_count].source_priority = 0;
+        candidates[candidate_count].from_payload = true;
+        candidates[candidate_count].payload = source_payload;
+        candidates[candidate_count].source_doc_ord = (uint32) doc_ord;
+        candidates[candidate_count].input_doc_ord = (uint32) i;
+        candidate_count++;
+    }
+
+    {
+        uint32 previous_start = 0;
+
+        for (int i = 0; i < encoded_doc_start_count; i++)
+        {
+            previous_start = sae_builder_start(
+                encoded_doc_start_datums,
+                encoded_doc_start_nulls,
+                i,
+                previous_start,
+                (uint32) encoded_pair_count,
+                "encoded_doc_starts");
+        }
+        if (previous_start != (uint32) encoded_pair_count)
+        {
+            ereport(ERROR, (errmsg("encoded doc_starts must end at pair count")));
+        }
+    }
+    for (int i = 0; i < encoded_doc_key_count; i++)
+    {
+        char *doc_key;
+        int32 start;
+        int32 end;
+
+        if (encoded_doc_key_nulls != NULL && encoded_doc_key_nulls[i])
+        {
+            continue;
+        }
+        doc_key = text_to_cstring(DatumGetTextPP(encoded_doc_key_datums[i]));
+        if (doc_key[0] == '\0')
+        {
+            continue;
+        }
+        start = sae_builder_int4(
+            encoded_doc_start_datums,
+            encoded_doc_start_nulls,
+            i,
+            "encoded_doc_starts");
+        end = sae_builder_int4(
+            encoded_doc_start_datums,
+            encoded_doc_start_nulls,
+            i + 1,
+            "encoded_doc_starts");
+        if (end <= start)
+        {
+            continue;
+        }
+        candidates[candidate_count].doc_key = doc_key;
+        if (encoded_heap_tid_nulls == NULL || !encoded_heap_tid_nulls[i])
+        {
+            candidates[candidate_count].heap_tid =
+                text_to_cstring(DatumGetTextPP(encoded_heap_tid_datums[i]));
+        }
+        candidates[candidate_count].base_doc_ord_is_null =
+            encoded_base_doc_ord_nulls != NULL && encoded_base_doc_ord_nulls[i];
+        if (!candidates[candidate_count].base_doc_ord_is_null)
+        {
+            candidates[candidate_count].base_doc_ord =
+                DatumGetInt32(encoded_base_doc_ord_datums[i]);
+        }
+        candidates[candidate_count].source_row_ordinal_is_null =
+            encoded_row_ordinal_nulls != NULL && encoded_row_ordinal_nulls[i];
+        if (!candidates[candidate_count].source_row_ordinal_is_null)
+        {
+            candidates[candidate_count].source_row_ordinal =
+                DatumGetInt32(encoded_row_ordinal_datums[i]);
+        }
+        if (encoded_source_kind_nulls == NULL || !encoded_source_kind_nulls[i])
+        {
+            candidates[candidate_count].source_kind =
+                text_to_cstring(DatumGetTextPP(encoded_source_kind_datums[i]));
+        }
+        else
+        {
+            candidates[candidate_count].source_kind = "new_encode_batch";
+        }
+        candidates[candidate_count].source_priority = 1;
+        candidates[candidate_count].from_payload = false;
+        candidates[candidate_count].start = (uint32) start;
+        candidates[candidate_count].end = (uint32) end;
+        candidates[candidate_count].input_doc_ord = (uint32) i;
+        candidate_count++;
+    }
+
+    if (candidate_count > 1u)
+    {
+        qsort(
+            candidates,
+            candidate_count,
+            sizeof(*candidates),
+            sae_compare_native_merge_doc_key_priority);
+    }
+    for (uint32 i = 0; i < candidate_count; i++)
+    {
+        if (i > 0u && strcmp(candidates[i - 1u].doc_key, candidates[i].doc_key) == 0)
+        {
+            continue;
+        }
+        merged_docs[merged_doc_count++] = candidates[i];
+    }
+    if (merged_doc_count > 1u)
+    {
+        qsort(
+            merged_docs,
+            merged_doc_count,
+            sizeof(*merged_docs),
+            sae_compare_native_merge_doc_key);
+    }
+
+    for (uint32 doc_ord = 0; doc_ord < merged_doc_count; doc_ord++)
+    {
+        SaeNativeMergeDoc *doc = &merged_docs[doc_ord];
+
+        if (doc->from_payload)
+        {
+            uint32 start = source_payload->doc_vector_starts[doc->source_doc_ord];
+            uint32 end = source_payload->doc_vector_starts[doc->source_doc_ord + 1u];
+
+            if (end - start > UINT32_MAX - doc_pair_total)
+            {
+                ereport(ERROR, (errmsg("native merge doc pairs exceed uint32")));
+            }
+            doc_pair_total += end - start;
+            for (uint32 p = start; p < end; p++)
+            {
+                uint32 atom_id = source_payload->doc_vectors[p].global_dim_id;
+
+                if (atom_id > max_atom_id)
+                {
+                    max_atom_id = atom_id;
+                }
+            }
+        }
+        else
+        {
+            if (doc->end - doc->start > UINT32_MAX - doc_pair_total)
+            {
+                ereport(ERROR, (errmsg("native merge encoded pairs exceed uint32")));
+            }
+            doc_pair_total += doc->end - doc->start;
+            for (uint32 p = doc->start; p < doc->end; p++)
+            {
+                int32 atom_id = sae_builder_int4(
+                    encoded_atom_id_datums,
+                    encoded_atom_id_nulls,
+                    (int) p,
+                    "encoded_atom_ids");
+
+                if (atom_id < 0)
+                {
+                    ereport(ERROR, (errmsg("encoded atom ids must be non-negative")));
+                }
+                if ((uint32) atom_id > max_atom_id)
+                {
+                    max_atom_id = (uint32) atom_id;
+                }
+                (void) sae_builder_float4(
+                    encoded_impact_datums,
+                    encoded_impact_nulls,
+                    (int) p,
+                    "encoded_impacts");
+            }
+        }
+    }
+
+    initStringInfo(&map_buf);
+    appendStringInfoChar(&map_buf, '[');
+    for (uint32 doc_ord = 0; doc_ord < merged_doc_count; doc_ord++)
+    {
+        if (doc_ord > 0u)
+        {
+            appendStringInfoChar(&map_buf, ',');
+        }
+        sae_append_native_merge_doc_json(&map_buf, doc_ord, &merged_docs[doc_ord]);
+    }
+    appendStringInfoChar(&map_buf, ']');
+    map_jsonb = DirectFunctionCall1(jsonb_in, CStringGetDatum(map_buf.data));
+
+    initStringInfo(&tombstone_buf);
+    appendStringInfoChar(&tombstone_buf, '[');
+    for (uint32 i = 0; i < tombstone_count; i++)
+    {
+        if (i > 0u)
+        {
+            appendStringInfoChar(&tombstone_buf, ',');
+        }
+        sae_append_native_tombstone_json(&tombstone_buf, &tombstones[i]);
+    }
+    appendStringInfoChar(&tombstone_buf, ']');
+    tombstone_jsonb = DirectFunctionCall1(
+        jsonb_in,
+        CStringGetDatum(tombstone_buf.data));
+
+    if (merged_doc_count > 0u && doc_pair_total > 0u)
+    {
+        atom_count = max_atom_id + 1u;
+        head_candidates = palloc0(
+            (Size) doc_pair_total * sizeof(*head_candidates));
+        head_counts = palloc0(((Size) atom_count + 1u) * sizeof(*head_counts));
+
+        initStringInfo(&payload_buf);
+        appendBinaryStringInfo(
+            &payload_buf,
+            EATM_EVIDENCE_COMPACT_MAGIC,
+            SBMX_MAGIC_LEN);
+        sae_write_u32(&payload_buf, EATM_EVIDENCE_VERSION);
+        sae_write_u32(&payload_buf, (uint32) impact_head_size);
+        sae_write_u32(&payload_buf, merged_doc_count);
+        sae_write_u32(&payload_buf, atom_count);
+        sae_write_u32(&payload_buf, doc_pair_total);
+
+        for (uint32 doc_ord = 0; doc_ord < merged_doc_count; doc_ord++)
+        {
+            SaeNativeMergeDoc *doc = &merged_docs[doc_ord];
+
+            if (doc->from_payload)
+            {
+                uint32 start = source_payload->doc_vector_starts[doc->source_doc_ord];
+                uint32 end = source_payload->doc_vector_starts[doc->source_doc_ord + 1u];
+
+                for (uint32 p = start; p < end; p++)
+                {
+                    head_candidates[head_candidate_count].atom_id =
+                        source_payload->doc_vectors[p].global_dim_id;
+                    head_candidates[head_candidate_count].doc_ord = doc_ord;
+                    head_candidates[head_candidate_count].impact =
+                        source_payload->doc_vectors[p].impact;
+                    head_candidate_count++;
+                }
+            }
+            else
+            {
+                for (uint32 p = doc->start; p < doc->end; p++)
+                {
+                    head_candidates[head_candidate_count].atom_id =
+                        (uint32) sae_builder_int4(
+                            encoded_atom_id_datums,
+                            encoded_atom_id_nulls,
+                            (int) p,
+                            "encoded_atom_ids");
+                    head_candidates[head_candidate_count].doc_ord = doc_ord;
+                    head_candidates[head_candidate_count].impact =
+                        sae_builder_float4(
+                            encoded_impact_datums,
+                            encoded_impact_nulls,
+                            (int) p,
+                            "encoded_impacts");
+                    head_candidate_count++;
+                }
+            }
+        }
+        qsort(
+            head_candidates,
+            head_candidate_count,
+            sizeof(*head_candidates),
+            sae_compare_fold_head_candidate);
+        for (uint32 i = 0; i < head_candidate_count; i++)
+        {
+            uint32 atom_id = head_candidates[i].atom_id;
+
+            if (head_counts[atom_id + 1u] < (uint32) impact_head_size)
+            {
+                head_counts[atom_id + 1u]++;
+                head_pair_count++;
+            }
+        }
+        for (uint32 atom_id = 0; atom_id < atom_count; atom_id++)
+        {
+            head_counts[atom_id + 1u] += head_counts[atom_id];
+        }
+        sae_write_u32(&payload_buf, head_pair_count);
+        sae_write_u32(&payload_buf, 0u);
+        for (uint32 doc_ord = 0; doc_ord < merged_doc_count; doc_ord++)
+        {
+            SaeNativeMergeDoc *doc = &merged_docs[doc_ord];
+
+            if (doc->from_payload)
+            {
+                uint32 start = source_payload->doc_vector_starts[doc->source_doc_ord];
+                uint32 end = source_payload->doc_vector_starts[doc->source_doc_ord + 1u];
+
+                running_pairs += end - start;
+            }
+            else
+            {
+                running_pairs += doc->end - doc->start;
+            }
+            sae_write_u32(&payload_buf, running_pairs);
+        }
+        for (uint32 doc_ord = 0; doc_ord < merged_doc_count; doc_ord++)
+        {
+            SaeNativeMergeDoc *doc = &merged_docs[doc_ord];
+
+            if (doc->from_payload)
+            {
+                uint32 start = source_payload->doc_vector_starts[doc->source_doc_ord];
+                uint32 end = source_payload->doc_vector_starts[doc->source_doc_ord + 1u];
+
+                for (uint32 p = start; p < end; p++)
+                {
+                    sae_write_u32(
+                        &payload_buf,
+                        source_payload->doc_vectors[p].global_dim_id);
+                    sae_write_f32(
+                        &payload_buf,
+                        source_payload->doc_vectors[p].impact);
+                }
+            }
+            else
+            {
+                for (uint32 p = doc->start; p < doc->end; p++)
+                {
+                    sae_write_u32(
+                        &payload_buf,
+                        (uint32) sae_builder_int4(
+                            encoded_atom_id_datums,
+                            encoded_atom_id_nulls,
+                            (int) p,
+                            "encoded_atom_ids"));
+                    sae_write_f32(
+                        &payload_buf,
+                        sae_builder_float4(
+                            encoded_impact_datums,
+                            encoded_impact_nulls,
+                            (int) p,
+                            "encoded_impacts"));
+                }
+            }
+        }
+        for (uint32 atom_id = 0; atom_id <= atom_count; atom_id++)
+        {
+            sae_write_u32(&payload_buf, head_counts[atom_id]);
+        }
+        head_seen = palloc0((Size) atom_count * sizeof(*head_seen));
+        for (uint32 i = 0; i < head_candidate_count; i++)
+        {
+            uint32 atom_id = head_candidates[i].atom_id;
+
+            if (head_seen[atom_id] >= (uint32) impact_head_size)
+            {
+                continue;
+            }
+            head_seen[atom_id]++;
+            sae_write_u32(&payload_buf, head_candidates[i].doc_ord);
+            sae_write_f32(&payload_buf, head_candidates[i].impact);
+        }
+        generation = sae_stringinfo_to_bytea(&payload_buf);
+        pfree(payload_buf.data);
+    }
+
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    if (generation == NULL)
+    {
+        nulls[0] = true;
+        values[0] = (Datum) 0;
+    }
+    else
+    {
+        values[0] = PointerGetDatum(generation);
+    }
+    values[1] = Int32GetDatum((int32) existing_rows_before_batch);
+    values[2] = Int32GetDatum((int32) merged_doc_count);
+    values[3] = map_jsonb;
+    values[4] = Int32GetDatum((int32) merged_doc_count);
+    values[5] = tombstone_jsonb;
+    values[6] = Int32GetDatum((int32) tombstone_count);
+    tuplestore_putvalues(tupstore, tupdesc, values, nulls);
+
+    PG_FREE_IF_COPY(source_raw, 1);
+    pfree(map_buf.data);
+    pfree(tombstone_buf.data);
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
 }
 
 static void

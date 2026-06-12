@@ -1131,6 +1131,18 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         IF to_regprocedure(
+            'ii42_evidence_atom_merge_compact_generation'
+            || '(integer,bytea,integer[],text[],text[],integer[],'
+            || 'text[],text[],integer[],text[],integer[],text[],'
+            || 'text[],text[],integer[],integer[],text[],'
+            || 'text[],text[],integer[],integer[],text[],'
+            || 'integer[],integer[],real[])'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_evidence_atom_merge_compact_generation is missing';
+        END IF;
+
+        IF to_regprocedure(
             'ii42_evidence_atom_build_compact_generation_from_table'
             || '(regclass,name,name,name,integer,name)'
         ) IS NULL THEN
@@ -5859,7 +5871,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM false
             OR merge_plan
                 #>>'{{native_execution_profile,merge_payload_builder}}'
-                <> 'sql_visibility_c_native_ingestion_compact_builder'
+                <> 'c_native_merge_visibility_compact_builder'
             OR (
                 merge_plan
                 #>>'{{native_execution_profile,c_index_am_posting_ingestion_attached}}'
@@ -5922,7 +5934,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM false
             OR merge_apply_status
                 #>>'{{native_execution_profile,merge_payload_builder}}'
-                <> 'sql_visibility_c_native_ingestion_compact_builder'
+                <> 'c_native_merge_visibility_compact_builder'
             OR (
                 merge_apply_status
                 #>>'{{semantic_delta_status,native_direct_materialized_current}}'
@@ -6047,7 +6059,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM false
             OR maintain_status
                 #>>'{{native_execution_profile,merge_payload_builder}}'
-                <> 'sql_visibility_c_native_ingestion_compact_builder' THEN
+                <> 'c_native_merge_visibility_compact_builder' THEN
             RAISE EXCEPTION
                 'A210 direct native maintain merge mismatch: %',
                 maintain_status;

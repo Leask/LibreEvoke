@@ -4167,6 +4167,80 @@ builder bridge: SQL still invokes the encoder, but C owns doc-key deduplication,
 stable ordering, impact-head construction, and compact payload serialization.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_evidence_atom_merge_compact_generation(
+    impact_head_size int4,
+    source_native_payload bytea,
+    existing_doc_ords int4[],
+    existing_doc_keys text[],
+    existing_heap_tids text[],
+    existing_base_doc_ords int4[],
+    tombstone_doc_keys text[],
+    tombstone_heap_tids text[],
+    tombstone_base_doc_ords int4[],
+    tombstone_source_kinds text[],
+    tombstone_row_ordinals int4[],
+    tombstone_operations text[],
+    mutation_doc_keys text[],
+    mutation_heap_tids text[],
+    mutation_base_doc_ords int4[],
+    mutation_row_ordinals int4[],
+    mutation_operations text[],
+    encoded_doc_keys text[],
+    encoded_heap_tids text[],
+    encoded_base_doc_ords int4[],
+    encoded_row_ordinals int4[],
+    encoded_source_kinds text[],
+    encoded_doc_starts int4[],
+    encoded_atom_ids int4[],
+    encoded_impacts real[]
+)
+RETURNS TABLE(
+    generation bytea,
+    existing_rows int4,
+    payload_rows int4,
+    merged_doc_map jsonb,
+    merged_doc_map_records int4,
+    merged_tombstones jsonb,
+    merged_tombstone_records int4
+)
+AS 'MODULE_PATHNAME', 'ii42_evidence_atom_merge_compact_generation'
+LANGUAGE C STABLE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_evidence_atom_merge_compact_generation(
+    int4,
+    bytea,
+    int4[],
+    text[],
+    text[],
+    int4[],
+    text[],
+    text[],
+    int4[],
+    text[],
+    int4[],
+    text[],
+    text[],
+    text[],
+    int4[],
+    int4[],
+    text[],
+    text[],
+    text[],
+    int4[],
+    int4[],
+    text[],
+    int4[],
+    int4[],
+    real[]
+) IS
+$ii42_comment$
+Merge an existing native EATMH002 semantic tail with append/delete/replace
+records in C. SQL still invokes the encoder and projects JSONB state into typed
+arrays, but C owns tombstone precedence, native-tail visibility suppression,
+new-row precedence, doc-key deduplication, impact-head construction, compact
+payload serialization, and native doc/tombstone map emission.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_evidence_atom_fold_generation(
     impact_head_size int4,
     base_generation bytea,
@@ -11111,6 +11185,7 @@ BEGIN
                     'doc_key', record_info->>'doc_key',
                     'heap_tid', record_info->>'heap_tid',
                     'base_doc_ord', record_info->>'base_doc_ord',
+                    'row_ordinal', record_info->>'row_ordinal',
                     'operation', record_info->>'operation',
                     'atoms', to_jsonb(record_atom_ids),
                     'weights', to_jsonb(record_atom_weights)
@@ -11135,117 +11210,133 @@ BEGIN
         END;
     END LOOP;
 
-    WITH existing_tombstone_rows AS (
-        SELECT DISTINCT ON (doc_key)
-            entry.value->>'doc_key' AS doc_key,
-            NULLIF(entry.value->>'heap_tid', '')::tid AS heap_tid,
-            NULLIF(entry.value->>'base_doc_ord', '')::int4 AS base_doc_ord,
-            COALESCE(entry.value->>'source_kind', 'existing_native_tombstone')
-                AS source_kind,
-            NULLIF(entry.value->>'source_row_ordinal', '')::int4
-                AS source_row_ordinal,
-            COALESCE(entry.value->>'source_operation', 'tombstone')
-                AS source_operation,
-            0 AS source_priority
+    WITH source_docs AS (
+        SELECT
+            COALESCE(
+                array_agg(
+                    (entry.value->>'doc_ord')::int4
+                    ORDER BY (entry.value->>'doc_ord')::int4
+                ),
+                ARRAY[]::int4[]
+            ) AS doc_ords,
+            COALESCE(
+                array_agg(
+                    entry.value->>'doc_key'
+                    ORDER BY (entry.value->>'doc_ord')::int4
+                ),
+                ARRAY[]::text[]
+            ) AS doc_keys,
+            COALESCE(
+                array_agg(
+                    NULLIF(entry.value->>'heap_tid', '')
+                    ORDER BY (entry.value->>'doc_ord')::int4
+                ),
+                ARRAY[]::text[]
+            ) AS heap_tids,
+            COALESCE(
+                array_agg(
+                    NULLIF(entry.value->>'base_doc_ord', '')::int4
+                    ORDER BY (entry.value->>'doc_ord')::int4
+                ),
+                ARRAY[]::int4[]
+            ) AS base_doc_ords
+        FROM jsonb_array_elements(
+            COALESCE(source_native_doc_map, '[]'::jsonb)
+        ) AS entry(value)
+        WHERE NULLIF(entry.value->>'doc_key', '') IS NOT NULL
+            AND NULLIF(entry.value->>'doc_ord', '') IS NOT NULL
+    ),
+    source_tombstones AS (
+        SELECT
+            COALESCE(
+                array_agg(entry.value->>'doc_key' ORDER BY entry.value->>'doc_key'),
+                ARRAY[]::text[]
+            ) AS doc_keys,
+            COALESCE(
+                array_agg(
+                    NULLIF(entry.value->>'heap_tid', '')
+                    ORDER BY entry.value->>'doc_key'
+                ),
+                ARRAY[]::text[]
+            ) AS heap_tids,
+            COALESCE(
+                array_agg(
+                    NULLIF(entry.value->>'base_doc_ord', '')::int4
+                    ORDER BY entry.value->>'doc_key'
+                ),
+                ARRAY[]::int4[]
+            ) AS base_doc_ords,
+            COALESCE(
+                array_agg(
+                    COALESCE(
+                        NULLIF(entry.value->>'source_kind', ''),
+                        'existing_native_tombstone'
+                    )
+                    ORDER BY entry.value->>'doc_key'
+                ),
+                ARRAY[]::text[]
+            ) AS source_kinds,
+            COALESCE(
+                array_agg(
+                    NULLIF(entry.value->>'source_row_ordinal', '')::int4
+                    ORDER BY entry.value->>'doc_key'
+                ),
+                ARRAY[]::int4[]
+            ) AS row_ordinals,
+            COALESCE(
+                array_agg(
+                    COALESCE(
+                        NULLIF(entry.value->>'source_operation', ''),
+                        'tombstone'
+                    )
+                    ORDER BY entry.value->>'doc_key'
+                ),
+                ARRAY[]::text[]
+            ) AS operations
         FROM jsonb_array_elements(
             COALESCE(source_native_tombstones, '[]'::jsonb)
         ) AS entry(value)
         WHERE NULLIF(entry.value->>'doc_key', '') IS NOT NULL
-        ORDER BY doc_key, source_priority DESC
     ),
-    mutation_rows AS (
+    mutation_input AS (
         SELECT
-            entry.value->>'operation' AS operation,
-            entry.value->>'doc_key' AS doc_key,
-            NULLIF(entry.value->>'heap_tid', '')::tid AS heap_tid,
-            NULLIF(entry.value->>'base_doc_ord', '')::int4 AS base_doc_ord,
-            NULLIF(entry.value->>'row_ordinal', '')::int4 AS row_ordinal
+            COALESCE(
+                array_agg(
+                    entry.value->>'doc_key'
+                    ORDER BY NULLIF(entry.value->>'row_ordinal', '')::int4
+                ),
+                ARRAY[]::text[]
+            ) AS doc_keys,
+            COALESCE(
+                array_agg(
+                    NULLIF(entry.value->>'heap_tid', '')
+                    ORDER BY NULLIF(entry.value->>'row_ordinal', '')::int4
+                ),
+                ARRAY[]::text[]
+            ) AS heap_tids,
+            COALESCE(
+                array_agg(
+                    NULLIF(entry.value->>'base_doc_ord', '')::int4
+                    ORDER BY NULLIF(entry.value->>'row_ordinal', '')::int4
+                ),
+                ARRAY[]::int4[]
+            ) AS base_doc_ords,
+            COALESCE(
+                array_agg(
+                    NULLIF(entry.value->>'row_ordinal', '')::int4
+                    ORDER BY NULLIF(entry.value->>'row_ordinal', '')::int4
+                ),
+                ARRAY[]::int4[]
+            ) AS row_ordinals,
+            COALESCE(
+                array_agg(
+                    entry.value->>'operation'
+                    ORDER BY NULLIF(entry.value->>'row_ordinal', '')::int4
+                ),
+                ARRAY[]::text[]
+            ) AS operations
         FROM jsonb_array_elements(mutation_records) AS entry(value)
-    ),
-    mutation_tombstone_rows AS (
-        SELECT
-            doc_key,
-            heap_tid,
-            base_doc_ord,
-            'delete_batch' AS source_kind,
-            row_ordinal AS source_row_ordinal,
-            'delete' AS source_operation,
-            1 AS source_priority
-        FROM mutation_rows
-        WHERE operation = 'delete'
-        UNION ALL
-        SELECT
-            format('base_doc_ord:%s', base_doc_ord) AS doc_key,
-            heap_tid,
-            base_doc_ord,
-            'replace_base_tombstone' AS source_kind,
-            row_ordinal AS source_row_ordinal,
-            'replace' AS source_operation,
-            1 AS source_priority
-        FROM mutation_rows
-        WHERE operation = 'replace'
-            AND base_doc_ord IS NOT NULL
-            AND doc_key IS DISTINCT FROM format(
-                'base_doc_ord:%s',
-                base_doc_ord
-            )
-    ),
-    all_tombstone_rows AS (
-        SELECT * FROM existing_tombstone_rows
-        UNION ALL
-        SELECT * FROM mutation_tombstone_rows
-    ),
-    tombstones AS (
-        SELECT DISTINCT ON (doc_key)
-            doc_key,
-            heap_tid,
-            base_doc_ord,
-            source_kind,
-            source_row_ordinal,
-            source_operation
-        FROM all_tombstone_rows
-        ORDER BY doc_key, source_priority DESC
-    ),
-    existing_docs_before_batch AS (
-        SELECT
-            map_entry.value->>'doc_key' AS doc_key,
-            NULLIF(map_entry.value->>'heap_tid', '')::tid AS heap_tid,
-            NULLIF(map_entry.value->>'base_doc_ord', '')::int4
-                AS base_doc_ord,
-            'existing_native_tail' AS source_kind,
-            dump.atom_ids,
-            dump.atom_weights
-        FROM ii42_evidence_atom_dump_docs(source_native_payload) AS dump
-        JOIN jsonb_array_elements(COALESCE(source_native_doc_map, '[]'::jsonb))
-            AS map_entry(value)
-            ON (map_entry.value->>'doc_ord')::int4 = dump.doc_ord
-        WHERE NULLIF(map_entry.value->>'doc_key', '') IS NOT NULL
-            AND NOT EXISTS (
-                SELECT 1
-                FROM existing_tombstone_rows AS tomb
-                WHERE tomb.doc_key = map_entry.value->>'doc_key'
-                    OR (
-                        tomb.base_doc_ord IS NOT NULL
-                        AND tomb.base_doc_ord =
-                            NULLIF(
-                                map_entry.value->>'base_doc_ord',
-                                ''
-                            )::int4
-                    )
-            )
-    ),
-    existing_docs AS (
-        SELECT *
-        FROM existing_docs_before_batch AS docs
-        WHERE NOT EXISTS (
-            SELECT 1
-            FROM tombstones AS tomb
-            WHERE tomb.doc_key = docs.doc_key
-                OR (
-                    tomb.base_doc_ord IS NOT NULL
-                    AND tomb.base_doc_ord = docs.base_doc_ord
-                )
-        )
+        WHERE NULLIF(entry.value->>'doc_key', '') IS NOT NULL
     ),
     encoded_input AS (
         SELECT entry.value AS value
@@ -11253,9 +11344,15 @@ BEGIN
     ),
     encoded_docs_raw AS (
         SELECT
+            row_number() OVER (
+                ORDER BY
+                    NULLIF(value->>'row_ordinal', '')::int4 NULLS LAST,
+                    value->>'doc_key'
+            ) - 1 AS input_doc_ord,
             value->>'doc_key' AS doc_key,
-            NULLIF(value->>'heap_tid', '')::tid AS heap_tid,
+            NULLIF(value->>'heap_tid', '') AS heap_tid,
             NULLIF(value->>'base_doc_ord', '')::int4 AS base_doc_ord,
+            NULLIF(value->>'row_ordinal', '')::int4 AS row_ordinal,
             'new_encode_batch' AS source_kind,
             (
                 SELECT array_agg(atom.value::int4 ORDER BY atom.ordinality)
@@ -11278,139 +11375,81 @@ BEGIN
             AND cardinality(atom_ids) > 0
             AND cardinality(atom_ids) = cardinality(atom_weights)
     ),
-    candidate_docs AS (
+    encoded_bounds AS (
         SELECT
-            0 AS source_priority,
-            doc_key,
-            heap_tid,
-            base_doc_ord,
-            source_kind,
-            atom_ids,
-            atom_weights
-        FROM existing_docs
-        UNION ALL
-        SELECT
-            1 AS source_priority,
-            doc_key,
-            heap_tid,
-            base_doc_ord,
-            source_kind,
-            atom_ids,
-            atom_weights
+            input_doc_ord,
+            sum(cardinality(atom_ids))
+                OVER (ORDER BY input_doc_ord)::int4 AS end_pos
         FROM encoded_docs
     ),
-    merged_docs AS (
-        SELECT DISTINCT ON (doc_key)
-            doc_key,
-            heap_tid,
-            base_doc_ord,
-            source_kind,
-            atom_ids,
-            atom_weights
-        FROM candidate_docs
-        ORDER BY doc_key, source_priority DESC
-    ),
-    ordered_docs AS (
+    encoded_postings AS (
         SELECT
-            (row_number() OVER (ORDER BY doc_key) - 1)::int4 AS doc_ord,
-            doc_key,
-            heap_tid,
-            base_doc_ord,
-            source_kind,
-            atom_ids,
-            atom_weights
-        FROM merged_docs
-    ),
-    doc_bounds AS (
-        SELECT
-            doc_ord,
-            sum(cardinality(atom_ids)) OVER (ORDER BY doc_ord)::int4
-                AS end_pos
-        FROM ordered_docs
-    ),
-    postings AS (
-        SELECT
-            docs.doc_ord::int4,
+            docs.input_doc_ord::int4,
             p.ord::int4,
             p.atom_id::int4,
             impacts.impact::real
-        FROM ordered_docs AS docs
+        FROM encoded_docs AS docs
         JOIN LATERAL unnest(docs.atom_ids) WITH ORDINALITY
             AS p(atom_id, ord) ON true
         JOIN LATERAL unnest(docs.atom_weights) WITH ORDINALITY
             AS impacts(impact, ord) ON impacts.ord = p.ord
     ),
-    builder_input AS (
+    encoded_arrays AS (
         SELECT
             COALESCE(
-                array_agg(doc_key ORDER BY doc_ord),
+                array_agg(doc_key ORDER BY input_doc_ord),
                 ARRAY[]::text[]
             ) AS doc_keys,
             COALESCE(
-                array_agg(heap_tid::text ORDER BY doc_ord),
+                array_agg(heap_tid ORDER BY input_doc_ord),
                 ARRAY[]::text[]
             ) AS heap_tids,
             COALESCE(
-                array_agg(base_doc_ord ORDER BY doc_ord),
+                array_agg(base_doc_ord ORDER BY input_doc_ord),
                 ARRAY[]::int4[]
             ) AS base_doc_ords,
             COALESCE(
-                array_agg(NULL::int4 ORDER BY doc_ord),
+                array_agg(row_ordinal ORDER BY input_doc_ord),
                 ARRAY[]::int4[]
-            ) AS source_row_ordinals,
+            ) AS row_ordinals,
             COALESCE(
-                array_agg(source_kind ORDER BY doc_ord),
+                array_agg(source_kind ORDER BY input_doc_ord),
                 ARRAY[]::text[]
-            ) AS source_operations,
+            ) AS source_kinds,
             COALESCE(
                 ARRAY[0]::int4[] || array_agg(
-                    end_pos ORDER BY doc_ord
+                    end_pos ORDER BY input_doc_ord
                 ),
                 ARRAY[0]::int4[]
             ) AS doc_starts,
             COALESCE(
                 (
-                    SELECT array_agg(atom_id ORDER BY doc_ord, ord)
-                    FROM postings
+                    SELECT array_agg(
+                        atom_id ORDER BY input_doc_ord, ord
+                    )
+                    FROM encoded_postings
                 ),
                 ARRAY[]::int4[]
-            ) AS doc_atom_ids,
+            ) AS atom_ids,
             COALESCE(
                 (
-                    SELECT array_agg(impact ORDER BY doc_ord, ord)
-                    FROM postings
+                    SELECT array_agg(
+                        impact ORDER BY input_doc_ord, ord
+                    )
+                    FROM encoded_postings
                 ),
                 ARRAY[]::real[]
-            ) AS doc_impacts
-        FROM ordered_docs
-        LEFT JOIN doc_bounds USING (doc_ord)
-    ),
-    tombstone_map AS (
-        SELECT
-            COALESCE(
-                jsonb_agg(
-                    jsonb_build_object(
-                        'doc_key', doc_key,
-                        'heap_tid', heap_tid,
-                        'base_doc_ord', base_doc_ord,
-                        'source_kind', source_kind,
-                        'source_row_ordinal', source_row_ordinal,
-                        'source_operation', source_operation
-                    )
-                    ORDER BY doc_key
-                ),
-                '[]'::jsonb
-            ) AS records,
-            count(*)::int4 AS record_count
-        FROM tombstones
+            ) AS impacts
+        FROM encoded_docs
+        LEFT JOIN encoded_bounds USING (input_doc_ord)
     )
     SELECT
-        (SELECT count(*)::int4 FROM existing_docs_before_batch),
+        builder.existing_rows,
         builder.payload_rows,
-        builder.native_doc_map,
-        builder.native_doc_map_records,
-        tombstone_map.records,
-        tombstone_map.record_count,
+        builder.merged_doc_map,
+        builder.merged_doc_map_records,
+        builder.merged_tombstones,
+        builder.merged_tombstone_records,
         builder.generation,
         CASE
             WHEN builder.generation IS NULL THEN NULL
@@ -11425,18 +11464,36 @@ BEGIN
         merged_tombstone_records,
         generation,
         generation_validation
-    FROM builder_input AS input
-    CROSS JOIN tombstone_map
-    CROSS JOIN LATERAL ii42_evidence_atom_build_compact_generation_from_docs(
+    FROM source_docs
+    CROSS JOIN source_tombstones
+    CROSS JOIN mutation_input
+    CROSS JOIN encoded_arrays
+    CROSS JOIN LATERAL ii42_evidence_atom_merge_compact_generation(
         impact_head_size,
-        input.doc_keys,
-        input.heap_tids,
-        input.base_doc_ords,
-        input.source_row_ordinals,
-        input.source_operations,
-        input.doc_starts,
-        input.doc_atom_ids,
-        input.doc_impacts
+        source_native_payload,
+        source_docs.doc_ords,
+        source_docs.doc_keys,
+        source_docs.heap_tids,
+        source_docs.base_doc_ords,
+        source_tombstones.doc_keys,
+        source_tombstones.heap_tids,
+        source_tombstones.base_doc_ords,
+        source_tombstones.source_kinds,
+        source_tombstones.row_ordinals,
+        source_tombstones.operations,
+        mutation_input.doc_keys,
+        mutation_input.heap_tids,
+        mutation_input.base_doc_ords,
+        mutation_input.row_ordinals,
+        mutation_input.operations,
+        encoded_arrays.doc_keys,
+        encoded_arrays.heap_tids,
+        encoded_arrays.base_doc_ords,
+        encoded_arrays.row_ordinals,
+        encoded_arrays.source_kinds,
+        encoded_arrays.doc_starts,
+        encoded_arrays.atom_ids,
+        encoded_arrays.impacts
     ) AS builder;
 
     IF payload_rows = 0 OR generation IS NULL THEN
@@ -11784,7 +11841,7 @@ BEGIN
             'native_doc_map_records', native_doc_map_records,
             'native_tombstone_records', native_tombstone_records,
             'uses_sql_temp_tables', false,
-            'merge_payload_builder', 'sql_visibility_c_native_ingestion_compact_builder',
+            'merge_payload_builder', 'c_native_merge_visibility_compact_builder',
             'heap_scan_required', false,
             'c_index_am_posting_ingestion_attached',
                 COALESCE(
@@ -12177,7 +12234,7 @@ BEGIN
             'native_tombstone_records', native_tombstone_records,
             'tail_store_route', 'c_native_semantic_tail_store',
             'uses_sql_temp_tables', false,
-            'merge_payload_builder', 'sql_visibility_c_native_ingestion_compact_builder',
+            'merge_payload_builder', 'c_native_merge_visibility_compact_builder',
             'heap_scan_required', false,
             'c_index_am_posting_ingestion_attached', false,
             'next_c_migration_step',
