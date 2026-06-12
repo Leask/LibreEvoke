@@ -305,12 +305,14 @@ can distinguish useful repair from a true no-op. The C worker comparator and
 SQL `ii42_index_maintain_due(...)` helper both rank native semantic delta
 repair/clear and native debt-log repair in the same native-repair priority
 bucket. The SQL due-helper fallback also calls the same internal semantic
-maintenance implementation as the C worker and passes through the
-`native_semantic_delta_maintenance` route, so fallback execution cannot silently
-materialize a generation-table semantic delta for an index that opted into
-native-only materialization. The same route check is now used by the public
-manual maintenance wrapper; `ii42_model_semantic_debt_maintain_native(...)`
-remains only the explicit force-native operator/testing entrypoint.
+bucket. The SQL due-helper fallback now calls the public semantic maintenance
+wrapper instead of bypassing it, so external scheduler calls take the same
+per-index maintenance lock as C workers and still honor the
+`native_semantic_delta_maintenance` route. Fallback execution therefore cannot
+race a background worker or silently materialize a generation-table semantic
+delta for an index that opted into native-only materialization.
+`ii42_model_semantic_debt_maintain_native(...)` remains only the explicit
+force-native operator/testing entrypoint, and it takes the same lock.
 
 ## Consistency Semantics
 

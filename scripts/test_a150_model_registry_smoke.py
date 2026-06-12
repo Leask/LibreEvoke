@@ -994,12 +994,11 @@ def smoke_sql(model_path: Path) -> str:
         )
         INTO function_def;
 
-        IF function_def NOT LIKE
-                '%ii42_model_semantic_debt_maintain_internal%'
-            OR function_def NOT LIKE
-                '%native_only_semantic_delta_maintenance%' THEN
+        IF function_def NOT LIKE '%ii42_model_semantic_debt_maintain%'
+            OR function_def LIKE '%ii42_model_semantic_debt_maintain_internal%'
+            OR function_def NOT LIKE '%ii42_index_try_maintain%' THEN
             RAISE EXCEPTION
-                'ii42_index_maintain_due semantic fallback ignores native route';
+                'ii42_index_maintain_due bypasses semantic maintenance lock';
         END IF;
 
         IF to_regprocedure('ii42_index_touch_maintenance()') IS NULL THEN
