@@ -1978,11 +1978,14 @@ append/merge SQL wrapper now uses the same
 empty-tail writer, then passes the pre-encoded row stream into the C merge
 builder. That removes the second row-by-row encoder loop from merge payload
 construction and leaves one encoder contract for the future worker/index-AM
-writer path. The next implementation slice is direct native semantic posting
-ingestion from the index AM/worker path, not basic tombstone visibility,
-delete-all lifecycle correctness, doc-id correctness, fold lifecycle
-correctness, append/merge visibility semantics, or merge wrapper encoder
-contract drift.
+writer path. The writer readiness profile now reports
+`encoder_batch_contract_attached=true` and includes that helper in
+`current_c_primitives_attached`, so this dependency is visible to smoke tests
+instead of being an implied SQL detail. The next implementation slice is direct
+native semantic posting ingestion from the index AM/worker path, not basic
+tombstone visibility, delete-all lifecycle correctness, doc-id correctness,
+fold lifecycle correctness, append/merge visibility semantics, or merge wrapper
+encoder contract drift.
 
 ## Non-Goals For A200
 

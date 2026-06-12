@@ -11142,6 +11142,7 @@ DECLARE
     sql_query_failure_accounting_attached boolean := false;
     index_am_query_encoder_attached boolean := false;
     index_am_query_failure_accounting_attached boolean := false;
+    encoder_batch_contract_attached boolean := false;
     encoded_handoff_validator_attached boolean := false;
     resolve_preflight_c_attached boolean := false;
     resolve_batch_c_attached boolean := false;
@@ -11229,6 +11230,10 @@ BEGIN
     encoded_handoff_validator_attached := to_regprocedure(
         'ii42_model_semantic_native_ingestion_' ||
         'encoded_handoff_profile(jsonb,jsonb,boolean)'
+    ) IS NOT NULL;
+    encoder_batch_contract_attached := to_regprocedure(
+        'ii42_model_semantic_native_ingestion_' ||
+        'encode_batch(regclass,jsonb,boolean)'
     ) IS NOT NULL;
     resolve_preflight_c_attached := to_regprocedure(
         'ii42_model_semantic_native_ingestion_' ||
@@ -11321,6 +11326,7 @@ BEGIN
     );
     current_c_primitives_attached :=
         encoded_handoff_validator_attached
+        AND encoder_batch_contract_attached
         AND resolve_preflight_c_attached
         AND resolve_batch_c_attached
         AND compact_payload_builder_attached
@@ -11373,6 +11379,8 @@ BEGIN
         'current_c_primitives_attached', current_c_primitives_attached,
         'encoded_handoff_validator_attached',
             encoded_handoff_validator_attached,
+        'encoder_batch_contract_attached',
+            encoder_batch_contract_attached,
         'resolve_preflight_c_attached', resolve_preflight_c_attached,
         'resolve_batch_c_attached', resolve_batch_c_attached,
         'compact_payload_builder_attached',
@@ -11425,7 +11433,7 @@ BEGIN
             'current_batch_selection',
                 'native_semantic_debt_log_batch_state',
             'current_encode_or_handoff',
-                'sql_encoder_or_pre_encoded_worker_records',
+                'shared_encoder_batch_or_pre_encoded_worker_records',
             'current_payload_builder',
                 'c_compact_generation_builders',
             'current_page_store',

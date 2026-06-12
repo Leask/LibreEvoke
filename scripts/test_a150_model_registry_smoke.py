@@ -4303,6 +4303,10 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 native_posting_writer_plan
+                ->>'encoder_batch_contract_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_plan
                 ->>'single_call_c_index_am_posting_writer_attached'
             )::boolean IS DISTINCT FROM false
             OR (
@@ -5992,6 +5996,10 @@ def a200d_semantic_debt_maintain_sql() -> str:
             OR (
                 native_posting_writer_plan
                 ->>'current_c_primitives_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_plan
+                ->>'encoder_batch_contract_attached'
             )::boolean IS DISTINCT FROM true
             OR (
                 native_posting_writer_plan
