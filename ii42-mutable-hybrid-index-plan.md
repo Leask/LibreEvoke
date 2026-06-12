@@ -1513,11 +1513,14 @@ The current shared delta implementation is intentionally narrow:
   tail plus bounded encode/delete/replace debt. Delete and replace records
   produce tombstones keyed by doc key, heap TID, and base doc ordinal.
   `ii42_model_semantic_native_ingestion_apply_merge(...)` stores the rebuilt
-  payload in native semantic pages, stores tombstones in a first-class native
-  tombstone page segment, and resolves the consumed SQL debt rows. Foreground
-  native mutable queries load those tombstones into the same skip table used by
-  SQL overlay tombstones, so deleted or replaced base identities are suppressed
-  before final ranking. The native-route `ii42_model_semantic_debt_maintain(...)`
+  payload and first-class tombstone segment through one C native tail-store
+  primitive, then resolves the consumed SQL debt rows. This keeps semantic
+  delta and tombstone metapage publication under one maintenance lock and one
+  status surface while the merge payload builder itself remains SQL-led.
+  Foreground native mutable queries load those tombstones into the same skip
+  table used by SQL overlay tombstones, so deleted or replaced base identities
+  are suppressed before final ranking. The native-route
+  `ii42_model_semantic_debt_maintain(...)`
   path now tries safe
   empty-tail apply first and then tombstone-aware append/merge apply before
   falling back to the SQL overlay plus native-publish bridge.

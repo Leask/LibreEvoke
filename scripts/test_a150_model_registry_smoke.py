@@ -921,6 +921,10 @@ def smoke_sql(model_path: Path) -> str:
             ) IS NULL
             OR to_regprocedure(
                 'ii42_index_native_semantic_tail_clear(regclass)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_index_native_semantic_tail_store'
+                || '(regclass,bytea,integer,bytea,integer)'
             ) IS NULL THEN
             RAISE EXCEPTION
                 'native semantic debt log storage functions are missing';
@@ -5832,6 +5836,14 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 <> 'plpgsql_native_append_merge'
             OR merge_apply_status#>>'{{native_execution_profile,target}}'
                 <> 'native_semantic_pages'
+            OR merge_apply_status#>>'{{native_execution_profile,tail_store_route}}'
+                <> 'c_native_semantic_tail_store'
+            OR (
+                merge_apply_status->>'native_tail_store_status_after'
+            ) NOT LIKE '%semantic_delta_present=true%'
+            OR (
+                merge_apply_status->>'native_tail_store_status_after'
+            ) NOT LIKE '%semantic_tombstone_present=false%'
             OR (
                 merge_apply_status
                 #>>'{{native_execution_profile,resolved_rows}}'
@@ -5944,6 +5956,8 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::int <> 3
             OR maintain_status#>>'{{native_execution_profile,route}}'
                 <> 'plpgsql_native_append_merge'
+            OR maintain_status#>>'{{native_execution_profile,tail_store_route}}'
+                <> 'c_native_semantic_tail_store'
             OR (
                 maintain_status
                 #>>'{{native_execution_profile,payload_rows}}'
@@ -6025,6 +6039,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 maintain_status->'direct_merge_apply'
                 ->>'native_tombstone_records'
             )::int <> 1
+            OR (
+                maintain_status->'direct_merge_apply'
+                ->>'native_tail_store_status_after'
+            ) NOT LIKE '%semantic_tombstone_present=true%'
             OR (
                 maintain_status->'direct_merge_apply'
                 ->>'native_tombstone_status_after'
@@ -6110,6 +6128,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 maintain_status->'direct_merge_apply'
                 ->>'native_tombstone_records'
             )::int <> 2
+            OR (
+                maintain_status->'direct_merge_apply'
+                ->>'native_tail_store_status_after'
+            ) NOT LIKE '%semantic_tombstone_present=true%'
             OR (
                 maintain_status->'direct_merge_apply'
                 ->>'native_tombstone_status_after'

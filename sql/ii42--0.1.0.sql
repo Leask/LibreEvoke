@@ -160,6 +160,17 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_tail_clear'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
+CREATE FUNCTION ii42_index_native_semantic_tail_store(
+    index_name regclass,
+    semantic_payload bytea,
+    semantic_record_count int4,
+    tombstone_payload bytea,
+    tombstone_record_count int4
+)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_tail_store'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
 CREATE FUNCTION ii42_index_native_semantic_debt_status(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_debt_status'
@@ -269,6 +280,15 @@ COMMENT ON FUNCTION ii42_index_native_semantic_delta_clear(regclass) IS
 
 COMMENT ON FUNCTION ii42_index_native_semantic_tail_clear(regclass) IS
 'Clear A210 native semantic delta, debt-log, and tombstone tail segments in one C maintenance primitive.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_tail_store(
+    regclass,
+    bytea,
+    int4,
+    bytea,
+    int4
+) IS
+'Store A210 native semantic delta and tombstone tail segments through one C maintenance primitive.';
 
 COMMENT ON FUNCTION ii42_index_native_semantic_debt_status(regclass) IS
 'Return the A210 native index-relation semantic debt counter mirror.';
@@ -11143,6 +11163,7 @@ DECLARE
     native_doc_map_records int4 := 0;
     native_tombstones_out jsonb := '[]'::jsonb;
     native_tombstone_records int4 := 0;
+    native_tail_store_status_after text;
     native_tombstone_status_after text;
     publish_metadata jsonb;
     native_counter_sync jsonb := '{}'::jsonb;
@@ -11583,22 +11604,20 @@ BEGIN
         'source_batch', batch_plan - 'records'
     );
 
-    native_status_after := ii42_index_native_semantic_delta_store(
+    native_tail_store_status_after := ii42_index_native_semantic_tail_store(
         index_name,
         ii42_native_semantic_delta_bundle(generation, publish_metadata),
-        payload_rows
+        payload_rows,
+        CASE
+            WHEN native_tombstone_records > 0
+                THEN convert_to(native_tombstones_out::text, 'UTF8')
+            ELSE ''::bytea
+        END,
+        native_tombstone_records
     );
-    IF native_tombstone_records > 0 THEN
-        native_tombstone_status_after :=
-            ii42_index_native_semantic_tombstone_store(
-                index_name,
-                convert_to(native_tombstones_out::text, 'UTF8'),
-                native_tombstone_records
-            );
-    ELSE
-        native_tombstone_status_after :=
-            ii42_index_native_semantic_tombstone_clear(index_name);
-    END IF;
+    native_status_after := ii42_index_native_semantic_delta_status(index_name);
+    native_tombstone_status_after :=
+        ii42_index_native_semantic_tombstone_status(index_name);
 
     FOR record_info IN
         SELECT value
@@ -11672,6 +11691,7 @@ BEGIN
         'native_tombstone_records', native_tombstone_records,
         'native_tombstones', native_tombstones_out,
         'native_tombstone_storage', 'native_tombstone_pages',
+        'native_tail_store_status_after', native_tail_store_status_after,
         'native_tombstone_status_after', native_tombstone_status_after,
         'native_status_before', native_status_before,
         'native_status_after', native_status_after,
@@ -11690,6 +11710,7 @@ BEGIN
             'payload_bytes', octet_length(generation),
             'native_doc_map_records', native_doc_map_records,
             'native_tombstone_records', native_tombstone_records,
+            'tail_store_route', 'c_native_semantic_tail_store',
             'uses_sql_temp_tables', true,
             'heap_scan_required', false,
             'c_index_am_posting_ingestion_attached', false,

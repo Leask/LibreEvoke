@@ -913,6 +913,7 @@ Datum ii42_index_native_semantic_delta_store(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_load(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_clear(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_clear(PG_FUNCTION_ARGS);
+Datum ii42_index_native_semantic_tail_store(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_debt_status(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_debt_set(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_debt_log_status(PG_FUNCTION_ARGS);
@@ -30563,6 +30564,331 @@ ii42_am_store_native_semantic_tombstone(
     }
     PG_END_TRY();
     ii42_am_unlock_maintenance(indexRelation);
+}
+
+static void
+ii42_am_update_native_semantic_tail_meta(
+    Relation indexRelation,
+    BlockNumber delta_start_blkno,
+    uint32 delta_data_pages,
+    uint32 delta_generation,
+    uint32 delta_record_count,
+    uint64 delta_bytes_len,
+    BlockNumber tombstone_start_blkno,
+    uint32 tombstone_data_pages,
+    uint32 tombstone_generation,
+    uint32 tombstone_record_count,
+    uint64 tombstone_bytes_len
+)
+{
+    Buffer meta_buffer;
+    Page meta_page_raw;
+    ii42_am_meta_page *meta;
+
+    meta_buffer = ReadBufferExtended(
+        indexRelation,
+        MAIN_FORKNUM,
+        0,
+        RBM_NORMAL,
+        NULL
+    );
+    LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+    meta_page_raw = BufferGetPage(meta_buffer);
+    meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
+    if (meta->magic != II42_AM_MAGIC ||
+        meta->version != II42_AM_VERSION ||
+        meta->page_kind != II42_AM_PAGE_META)
+    {
+        UnlockReleaseBuffer(meta_buffer);
+        ereport(ERROR, (errmsg("invalid ii42 index metapage")));
+    }
+
+    meta->semantic_delta_start_blkno = delta_start_blkno;
+    meta->semantic_delta_data_pages = delta_data_pages;
+    meta->semantic_delta_generation = delta_generation;
+    meta->semantic_delta_record_count = delta_record_count;
+    meta->semantic_delta_bytes_len = delta_bytes_len;
+    meta->semantic_tombstone_start_blkno = tombstone_start_blkno;
+    meta->semantic_tombstone_data_pages = tombstone_data_pages;
+    meta->semantic_tombstone_generation = tombstone_generation;
+    meta->semantic_tombstone_record_count = tombstone_record_count;
+    meta->semantic_tombstone_bytes_len = tombstone_bytes_len;
+
+    MarkBufferDirty(meta_buffer);
+    if (RelationNeedsWAL(indexRelation))
+    {
+        XLogRecPtr recptr;
+
+        recptr = log_newpage_buffer(meta_buffer, false);
+        PageSetLSN(meta_page_raw, recptr);
+        XLogFlush(recptr);
+    }
+    UnlockReleaseBuffer(meta_buffer);
+}
+
+static bool
+ii42_am_can_reuse_native_tail_segment(
+    BlockNumber start_blkno,
+    uint32 data_pages,
+    uint32 expected_pages,
+    BlockNumber nblocks
+)
+{
+    return data_pages >= expected_pages &&
+        start_blkno != InvalidBlockNumber &&
+        start_blkno > 0 &&
+        (uint64) start_blkno + (uint64) data_pages <= (uint64) nblocks;
+}
+
+static void
+ii42_am_store_native_semantic_tail(
+    Relation indexRelation,
+    const uint8_t *delta_bytes,
+    size_t delta_bytes_len,
+    uint32 delta_record_count,
+    const uint8_t *tombstone_bytes,
+    size_t tombstone_bytes_len,
+    uint32 tombstone_record_count
+)
+{
+    ii42_am_meta_page meta;
+    BlockNumber nblocks;
+    BlockNumber delta_start_blkno = 0;
+    BlockNumber tombstone_start_blkno = 0;
+    uint32 delta_data_pages = 0;
+    uint32 tombstone_data_pages = 0;
+    uint32 delta_generation;
+    uint32 tombstone_generation;
+    bool exclusive_locked = false;
+
+    if (delta_bytes_len == 0 && delta_record_count != 0)
+    {
+        ereport(
+            ERROR,
+            (errmsg("semantic record count requires a semantic payload"))
+        );
+    }
+    if (tombstone_bytes_len == 0 && tombstone_record_count != 0)
+    {
+        ereport(
+            ERROR,
+            (errmsg("semantic tombstone record count requires a payload"))
+        );
+    }
+
+    ii42_am_lock_maintenance(indexRelation);
+    PG_TRY();
+    {
+        ii42_am_read_meta(indexRelation, &meta);
+        if (!ii42_am_meta_uses_segmented_storage(&meta))
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("unsupported ii42 index storage layout"),
+                    errhint("Rebuild the index to use segmented generations.")
+                )
+            );
+        }
+
+        delta_generation = ii42_am_next_semantic_delta_generation(&meta);
+        tombstone_generation = ii42_am_next_semantic_tombstone_generation(&meta);
+        nblocks = ii42_am_relation_nblocks(indexRelation);
+        exclusive_locked = ConditionalLockRelation(
+            indexRelation,
+            AccessExclusiveLock
+        );
+
+        if (delta_bytes_len > 0)
+        {
+            uint32 expected_pages =
+                ii42_am_payload_data_pages_required(delta_bytes_len);
+
+            if (exclusive_locked &&
+                ii42_am_can_reuse_native_tail_segment(
+                    meta.semantic_delta_start_blkno,
+                    meta.semantic_delta_data_pages,
+                    expected_pages,
+                    nblocks
+                ))
+            {
+                delta_start_blkno = meta.semantic_delta_start_blkno;
+            }
+            else
+            {
+                delta_start_blkno = RelationGetNumberOfBlocks(indexRelation);
+            }
+            ii42_am_write_semantic_delta_pages_at(
+                indexRelation,
+                delta_bytes,
+                delta_bytes_len,
+                delta_generation,
+                delta_start_blkno,
+                &delta_data_pages
+            );
+            if (delta_data_pages != expected_pages)
+            {
+                ereport(ERROR, (errmsg("ii42 semantic page count mismatch")));
+            }
+        }
+
+        if (tombstone_bytes_len > 0)
+        {
+            uint32 expected_pages =
+                ii42_am_payload_data_pages_required(tombstone_bytes_len);
+
+            if (exclusive_locked &&
+                ii42_am_can_reuse_native_tail_segment(
+                    meta.semantic_tombstone_start_blkno,
+                    meta.semantic_tombstone_data_pages,
+                    expected_pages,
+                    nblocks
+                ))
+            {
+                tombstone_start_blkno = meta.semantic_tombstone_start_blkno;
+            }
+            else
+            {
+                tombstone_start_blkno =
+                    RelationGetNumberOfBlocks(indexRelation);
+            }
+            ii42_am_write_semantic_tombstone_pages_at(
+                indexRelation,
+                tombstone_bytes,
+                tombstone_bytes_len,
+                tombstone_generation,
+                tombstone_start_blkno,
+                &tombstone_data_pages
+            );
+            if (tombstone_data_pages != expected_pages)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 semantic tombstone page count mismatch"))
+                );
+            }
+        }
+
+        ii42_am_update_native_semantic_tail_meta(
+            indexRelation,
+            delta_start_blkno,
+            delta_data_pages,
+            delta_generation,
+            delta_record_count,
+            (uint64) delta_bytes_len,
+            tombstone_start_blkno,
+            tombstone_data_pages,
+            tombstone_generation,
+            tombstone_record_count,
+            (uint64) tombstone_bytes_len
+        );
+
+        if (exclusive_locked)
+        {
+            UnlockRelation(indexRelation, AccessExclusiveLock);
+            exclusive_locked = false;
+        }
+        (void) ii42_am_try_truncate_unused_tail(indexRelation);
+    }
+    PG_CATCH();
+    {
+        if (exclusive_locked)
+        {
+            UnlockRelation(indexRelation, AccessExclusiveLock);
+        }
+        ii42_am_unlock_maintenance(indexRelation);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    ii42_am_unlock_maintenance(indexRelation);
+}
+
+static text *
+ii42_am_native_semantic_tail_store_status_text(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+)
+{
+    char *state;
+
+    state = psprintf(
+        "ii42_native_semantic_tail_store("
+        "index_oid=%u, "
+        "semantic_delta_present=%s, "
+        "semantic_delta_generation=%u, "
+        "semantic_delta_records=%u, "
+        "semantic_delta_bytes=%llu, "
+        "semantic_tombstone_present=%s, "
+        "semantic_tombstone_generation=%u, "
+        "semantic_tombstone_records=%u, "
+        "semantic_tombstone_bytes=%llu)",
+        RelationGetRelid(indexRelation),
+        meta->semantic_delta_bytes_len > 0 &&
+            meta->semantic_delta_data_pages > 0 ? "true" : "false",
+        meta->semantic_delta_generation,
+        meta->semantic_delta_record_count,
+        (unsigned long long) meta->semantic_delta_bytes_len,
+        meta->semantic_tombstone_bytes_len > 0 &&
+            meta->semantic_tombstone_data_pages > 0 ? "true" : "false",
+        meta->semantic_tombstone_generation,
+        meta->semantic_tombstone_record_count,
+        (unsigned long long) meta->semantic_tombstone_bytes_len
+    );
+    return cstring_to_text(state);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_native_semantic_tail_store);
+Datum
+ii42_index_native_semantic_tail_store(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    bytea *delta_payload = PG_GETARG_BYTEA_PP(1);
+    int32 delta_record_count_arg = PG_GETARG_INT32(2);
+    bytea *tombstone_payload = PG_GETARG_BYTEA_PP(3);
+    int32 tombstone_record_count_arg = PG_GETARG_INT32(4);
+    Relation indexRelation;
+    ii42_am_meta_page meta;
+    text *result;
+    Size delta_payload_len;
+    Size tombstone_payload_len;
+
+    if (delta_record_count_arg < 0)
+    {
+        ereport(ERROR, (errmsg("semantic record count cannot be negative")));
+    }
+    if (tombstone_record_count_arg < 0)
+    {
+        ereport(
+            ERROR,
+            (errmsg("semantic tombstone record count cannot be negative"))
+        );
+    }
+    delta_payload_len = VARSIZE_ANY_EXHDR(delta_payload);
+    tombstone_payload_len = VARSIZE_ANY_EXHDR(tombstone_payload);
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, ShareUpdateExclusiveLock);
+    ii42_am_require_index_relation(indexRelation);
+    ii42_am_require_index_owner(indexRelation);
+    ii42_am_store_native_semantic_tail(
+        indexRelation,
+        (const uint8_t *) VARDATA_ANY(delta_payload),
+        delta_payload_len,
+        (uint32) delta_record_count_arg,
+        (const uint8_t *) VARDATA_ANY(tombstone_payload),
+        tombstone_payload_len,
+        (uint32) tombstone_record_count_arg
+    );
+    ii42_am_read_meta(indexRelation, &meta);
+    result = ii42_am_native_semantic_tail_store_status_text(
+        indexRelation,
+        &meta
+    );
+    index_close(indexRelation, ShareUpdateExclusiveLock);
+    PG_FREE_IF_COPY(delta_payload, 1);
+    PG_FREE_IF_COPY(tombstone_payload, 3);
+
+    PG_RETURN_TEXT_P(result);
 }
 
 static bytea *
