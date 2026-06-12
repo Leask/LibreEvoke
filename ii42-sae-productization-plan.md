@@ -1467,6 +1467,14 @@ Current completed slice:
    fold, native semantic tail fold, and ordinary stale/debt catch-up. This keeps
    native semantic debt convergence cheap and deterministic when multiple
    indexes are waiting for maintenance.
+68. A210 tightens the direct native semantic apply gate to match what the
+    execution helpers can actually run. Empty-tail direct apply is advertised
+    only when the full pending batch is encode-only and fits the worker batch
+    limit; replace/delete debt on an empty native tail now stays on the normal
+    maintenance route and exposes an explicit blocker. Append/merge direct
+    apply remains available only after a valid native semantic tail exists.
+    `ii42_model_mutable_maintenance_status(...)` now reports the same
+    direct-apply blocker as the maintenance plan.
 
 Next engineering work:
 

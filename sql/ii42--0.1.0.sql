@@ -13299,12 +13299,16 @@ DECLARE
     overlay_wal_backed boolean := false;
     debt_wal_backed boolean := false;
     pending_total int8 := 0;
+    pending_encode_total int8 := 0;
+    pending_replace_total int8 := 0;
+    pending_delete_total int8 := 0;
     pending_bytes int8 := 0;
     failed_rows int8 := 0;
     native_debt_log_repair_due boolean := false;
     native_semantic_repair_or_clear_due boolean := false;
     native_direct_apply_due boolean := false;
     native_direct_apply_mode text := 'none';
+    native_direct_apply_blocker text := 'none';
     native_tail_rows int8 := 0;
     native_tail_tombstone_rows int8 := 0;
     native_tail_bytes int8 := 0;
@@ -13372,6 +13376,18 @@ BEGIN
             );
             pending_total := COALESCE(
                 (debt_status->>'pending_total_tuples')::int8,
+                0
+            );
+            pending_encode_total := COALESCE(
+                (debt_status->>'pending_encode_tuples')::int8,
+                0
+            );
+            pending_replace_total := COALESCE(
+                (debt_status->>'pending_replace_tuples')::int8,
+                0
+            );
+            pending_delete_total := COALESCE(
+                (debt_status->>'pending_delete_tuples')::int8,
                 0
             );
             pending_bytes := COALESCE(
@@ -13510,24 +13526,47 @@ BEGIN
             OR native_tail_tombstone_rows >= semantic_doc_threshold
             OR native_tail_bytes >= semantic_delta_threshold
         );
-    native_direct_apply_due :=
-        native_only_semantic_delta_maintenance
-        AND pending_total > 0
-        AND failed_rows = 0
-        AND NOT native_debt_log_repair_due
-        AND NOT native_semantic_repair_or_clear_due;
-    native_direct_apply_mode := CASE
-        WHEN NOT native_direct_apply_due THEN 'none'
-        WHEN COALESCE(
-            (
-                semantic_delta_status
-                ->>'native_direct_materialized_current'
-            )::boolean,
-            false
-        )
-        THEN 'native_semantic_append_merge_apply'
-        ELSE 'native_semantic_empty_tail_apply'
-    END;
+    IF NOT native_only_semantic_delta_maintenance THEN
+        native_direct_apply_blocker :=
+            'native_semantic_delta_maintenance_disabled';
+    ELSIF pending_total = 0 THEN
+        native_direct_apply_blocker := 'no_pending_semantic_debt';
+    ELSIF failed_rows > 0 THEN
+        native_direct_apply_blocker := 'failed_semantic_debt_present';
+    ELSIF native_debt_log_repair_due THEN
+        native_direct_apply_blocker := 'native_semantic_debt_log_repair_due';
+    ELSIF native_semantic_repair_or_clear_due THEN
+        native_direct_apply_blocker := 'native_semantic_repair_or_clear_due';
+    ELSIF COALESCE(
+        (
+            semantic_delta_status
+            ->>'native_direct_materialized_current'
+        )::boolean,
+        false
+    ) THEN
+        native_direct_apply_due := true;
+        native_direct_apply_mode := 'native_semantic_append_merge_apply';
+        native_direct_apply_blocker := 'none';
+    ELSIF pending_encode_total = pending_total
+        AND pending_replace_total = 0
+        AND pending_delete_total = 0
+        AND pending_total <= worker_max_rows
+    THEN
+        native_direct_apply_due := true;
+        native_direct_apply_mode := 'native_semantic_empty_tail_apply';
+        native_direct_apply_blocker := 'none';
+    ELSIF pending_encode_total <> pending_total
+        OR pending_replace_total > 0
+        OR pending_delete_total > 0
+    THEN
+        native_direct_apply_blocker :=
+            'empty_tail_requires_encode_only_full_batch';
+    ELSIF pending_total > worker_max_rows THEN
+        native_direct_apply_blocker :=
+            'empty_tail_requires_full_pending_batch';
+    ELSE
+        native_direct_apply_blocker := 'native_semantic_direct_apply_blocked';
+    END IF;
     maintenance_due := maintenance_due OR native_tail_fold_due;
     compaction_due := compaction_due OR native_tail_fold_due;
 
@@ -13717,10 +13756,15 @@ BEGIN
         'native_semantic_direct_apply', jsonb_build_object(
             'due', native_direct_apply_due,
             'mode', native_direct_apply_mode,
+            'blocker', native_direct_apply_blocker,
             'native_only_semantic_delta_maintenance',
                 native_only_semantic_delta_maintenance,
             'pending_total_tuples', pending_total,
+            'pending_encode_tuples', pending_encode_total,
+            'pending_replace_tuples', pending_replace_total,
+            'pending_delete_tuples', pending_delete_total,
             'failed_tuples', failed_rows,
+            'worker_batch_rows', worker_max_rows,
             'debt_log_repair_blocker_clear',
                 NOT native_debt_log_repair_due,
             'native_semantic_repair_blocker_clear',
@@ -14965,6 +15009,9 @@ DECLARE
     native_direct_apply_candidate boolean := false;
     native_direct_apply_mode text := 'none';
     native_direct_apply_blocker text := 'semantic_bridge_unconfigured';
+    native_direct_plan_due boolean := false;
+    native_direct_plan_mode text := 'none';
+    native_direct_plan_blocker text := 'semantic_bridge_unconfigured';
     current_semantic_materialization_strategy text := 'none';
     target_semantic_materialization_strategy text := 'none';
     next_semantic_materialization_step text := 'none';
@@ -15295,6 +15342,23 @@ BEGIN
         )::boolean,
         false
     );
+    native_direct_plan_due := COALESCE(
+        (
+            semantic_maintenance_plan
+            #>>'{native_semantic_direct_apply,due}'
+        )::boolean,
+        false
+    );
+    native_direct_plan_mode := COALESCE(
+        semantic_maintenance_plan
+        #>>'{native_semantic_direct_apply,mode}',
+        'none'
+    );
+    native_direct_plan_blocker := COALESCE(
+        semantic_maintenance_plan
+        #>>'{native_semantic_direct_apply,blocker}',
+        'native_semantic_direct_apply_blocked'
+    );
 
     IF NOT semantic_bridge_configured THEN
         native_direct_apply_blocker := 'semantic_bridge_unconfigured';
@@ -15305,6 +15369,12 @@ BEGIN
         native_direct_apply_blocker := 'native_semantic_repair_or_clear_due';
     ELSIF native_debt_log_repair_due THEN
         native_direct_apply_blocker := 'native_semantic_debt_log_repair_due';
+    ELSIF native_direct_plan_due THEN
+        native_direct_apply_candidate := true;
+        native_direct_apply_mode := native_direct_plan_mode;
+        native_direct_apply_blocker := 'none';
+    ELSIF native_direct_plan_blocker <> 'none' THEN
+        native_direct_apply_blocker := native_direct_plan_blocker;
     ELSIF NOT native_direct_record_stream_ready THEN
         native_direct_apply_blocker := 'no_native_semantic_debt_records';
     ELSIF native_direct_empty_tail_attached

@@ -4866,9 +4866,46 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         }}'::jsonb
     );
 
+    CREATE TABLE docs_direct_blocked (
+        id serial PRIMARY KEY,
+        body text
+    );
+    INSERT INTO docs_direct_blocked (body)
+    VALUES ('blocked base alpha');
+
+    CREATE INDEX docs_direct_blocked_a150_idx
+    ON docs_direct_blocked
+    USING ii42 (body)
+    WITH (
+        model = 'pplx_sae_m150_a150_smoke',
+        model_path = '{escaped_path}',
+        generation_table = 'a150.generations',
+        generation_id = 'direct_blocked_generation',
+        atom_space = 'a150_smoke',
+        scoring_profile = 'bm25sae_v1',
+        semantic_overlay_table = 'a150.mutable_overlay',
+        semantic_debt_table = 'a150.semantic_debt',
+        semantic_maintenance_max_rows = 4,
+        native_semantic_delta_maintenance = true,
+        consistency = 'eventual'
+    );
+
+    SELECT ii42_sae_generation_upsert(
+        'a150.generations'::regclass,
+        'direct_blocked_generation',
+        {builder_expr},
+        '{{
+            "purpose": "a210-direct-native-empty-tail-blocked",
+            "model_id": "pplx_sae_m150_a150_smoke",
+            "atom_space": "a150_smoke",
+            "scoring_profile": "bm25sae_v1"
+        }}'::jsonb
+    );
+
     DO $$
     DECLARE
         maintain_status jsonb;
+        blocked_resolve_status jsonb;
         apply_status jsonb;
         second_apply_status jsonb;
         merge_plan jsonb;
@@ -4898,6 +4935,91 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         shared_resident_published boolean;
         folded_cache_rows int;
     BEGIN
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_blocked_a150_idx'::regclass,
+            'blocked-replace-doc',
+            'replace',
+            NULL::tid,
+            'blocked replace semantic sparse atoms',
+            NULL,
+            '{{"source": "a210-direct-native-blocked-replace"}}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_maintenance_plan(
+            'docs_direct_blocked_a150_idx'::regclass
+        )
+        INTO maintenance_plan_status;
+
+        IF maintenance_plan_status->>'reason'
+                = 'native_semantic_direct_apply_due'
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance_priority,native_semantic_direct_apply}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_direct_apply,due}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_direct_apply,mode}}'
+            ) <> 'none'
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_direct_apply,blocker}}'
+            ) <> 'empty_tail_requires_encode_only_full_batch'
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_direct_apply,pending_replace_tuples}}'
+            )::int <> 1 THEN
+            RAISE EXCEPTION
+                'A210 blocked empty-tail direct apply mismatch: %',
+                maintenance_plan_status;
+        END IF;
+
+        SELECT ii42_model_mutable_maintenance_status(
+            'docs_direct_blocked_a150_idx'::regclass
+        )
+        INTO maintenance_plan_status;
+
+        IF (
+            maintenance_plan_status
+            #>>'{{maintenance,native_semantic_direct_apply_candidate}}'
+        )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance,native_semantic_direct_apply_mode}}'
+            ) <> 'none'
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance,native_semantic_direct_apply_blocker}}'
+            ) <> 'empty_tail_requires_encode_only_full_batch'
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance,next_semantic_materialization_step}}'
+            ) <> 'resolve_native_semantic_direct_apply_blocker' THEN
+            RAISE EXCEPTION
+                'A210 blocked empty-tail maintenance status mismatch: %',
+                maintenance_plan_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_resolve(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_blocked_a150_idx'::regclass,
+            'blocked-replace-doc',
+            'cleared',
+            NULL,
+            '{{"source": "a210-direct-native-blocked-cleanup"}}'::jsonb
+        )
+        INTO blocked_resolve_status;
+
+        IF (blocked_resolve_status->>'rows_affected')::int <> 1 THEN
+            RAISE EXCEPTION
+                'A210 blocked direct apply cleanup mismatch: %',
+                blocked_resolve_status;
+        END IF;
+
         PERFORM ii42_model_semantic_debt_record(
             'a150.semantic_debt'::regclass,
             'docs_direct_a150_idx'::regclass,
