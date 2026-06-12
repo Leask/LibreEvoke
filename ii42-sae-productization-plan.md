@@ -1484,7 +1484,11 @@ Current completed slice:
     SQL bridge encoder path and publishes the result into native semantic pages
     instead of forcing a generation-table semantic delta. Operator status now
     reports this as `native_semantic_debt_fallback_publish` with
-    `run_native_semantic_debt_fallback_maintenance`.
+    `run_native_semantic_debt_fallback_maintenance`. Smoke coverage now verifies
+    that these blocked-direct cases are not merely reported correctly: the
+    worker-facing maintain path consumes native debt-log records, publishes
+    native semantic pages, and then resumes direct append/merge once a valid
+    native tail exists.
 
 Next engineering work:
 

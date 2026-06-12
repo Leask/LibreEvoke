@@ -4480,23 +4480,48 @@ def a200d_semantic_debt_maintain_sql() -> str:
         )
         INTO maintain_status;
 
-        IF (
-            maintain_status
-            ->>'native_semantic_debt_log_repaired_before_consume'
-        )::boolean IS DISTINCT FROM true
+        IF maintain_status->>'reason'
+                <> 'native_encode_merge_apply_converged'
+            OR (maintain_status->>'maintained')::boolean
+                IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_semantic_debt_log_repaired_before_consume'
+            )::boolean IS DISTINCT FROM true
             OR (
                 maintain_status
                 ->>'native_semantic_debt_log_records_consumed'
             )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'native_only_semantic_delta'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'direct_merge_apply_used'
+            )::boolean IS DISTINCT FROM true
+            OR (maintain_status->>'processed_rows')::int <> 1
             OR (maintain_status->>'encoded_rows')::int <> 1
+            OR maintain_status->>'semantic_delta_materialization_source'
+                <> 'native_semantic_append_merge_apply'
             OR (
                 maintain_status
                 #>>'{native_semantic_debt_log_repair_sync,pending_total_tuples}'
             )::int <> 1
             OR (
                 maintain_status
-                #>>'{semantic_delta_publish,operation}'
-            ) <> 'semantic_delta_publish_native' THEN
+                #>>'{direct_merge_apply,operation}'
+            ) <> 'semantic_native_ingestion_apply_merge'
+            OR (
+                maintain_status
+                #>>'{direct_merge_apply,native_counter_sync,pending_total_tuples}'
+            )::int <> 0
+            OR (
+                maintain_status
+                #>>'{direct_merge_apply,native_counter_sync,native_semantic_debt_log_synced}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_semantic_delta_present_after_publish'
+            )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION
                 'A210 native stale debt log repair maintain mismatch: %',
                 maintain_status;
@@ -4639,21 +4664,26 @@ def a200d_semantic_debt_maintain_sql() -> str:
         )
         INTO maintain_status;
 
-        IF (
-            maintain_status->>'native_only_semantic_delta'
-        )::boolean IS DISTINCT FROM true
+        IF maintain_status->>'reason'
+                <> 'native_encode_merge_apply_converged'
+            OR (
+                maintain_status->>'native_only_semantic_delta'
+            )::boolean IS DISTINCT FROM true
             OR maintain_status->>'semantic_debt_input_source'
                 <> 'native_semantic_debt_log_records'
             OR (
                 maintain_status->>'native_semantic_debt_log_records_consumed'
             )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'direct_merge_apply_used'
+            )::boolean IS DISTINCT FROM true
             OR (maintain_status->>'encoded_rows')::int <> 1
             OR (
                 maintain_status
                 #>>'{semantic_delta_publish,operation}'
-            ) <> 'semantic_delta_publish_native'
+            ) <> 'semantic_native_ingestion_apply_merge'
             OR maintain_status->>'semantic_delta_materialization_source'
-                <> 'native_semantic_pages_only' THEN
+                <> 'native_semantic_append_merge_apply' THEN
             RAISE EXCEPTION
                 'A210 native semantic public wrapper route mismatch: %',
                 maintain_status;
@@ -4941,7 +4971,6 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
     DO $$
     DECLARE
         maintain_status jsonb;
-        blocked_resolve_status jsonb;
         apply_status jsonb;
         second_apply_status jsonb;
         merge_plan jsonb;
@@ -5052,20 +5081,38 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 maintenance_plan_status;
         END IF;
 
-        SELECT ii42_model_semantic_debt_resolve(
-            'a150.semantic_debt'::regclass,
-            'docs_direct_blocked_a150_idx'::regclass,
-            'blocked-replace-doc',
-            'cleared',
-            NULL,
-            '{{"source": "a210-direct-native-blocked-cleanup"}}'::jsonb
+        SELECT ii42_model_semantic_debt_maintain(
+            'docs_direct_blocked_a150_idx'::regclass
         )
-        INTO blocked_resolve_status;
+        INTO maintain_status;
 
-        IF (blocked_resolve_status->>'rows_affected')::int <> 1 THEN
+        IF maintain_status->>'reason'
+                <> 'semantic_debt_processed_and_delta_published'
+            OR (
+                maintain_status->>'maintained'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'native_only_semantic_delta'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'native_semantic_debt_log_records_consumed'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'direct_empty_tail_apply_used'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintain_status->>'direct_merge_apply_used'
+            )::boolean IS DISTINCT FROM false
+            OR (maintain_status->>'processed_rows')::int <> 1
+            OR (maintain_status->>'encoded_rows')::int <> 1
+            OR maintain_status->>'semantic_delta_materialization_source'
+                <> 'native_semantic_pages_only'
+            OR (
+                maintain_status->>'native_semantic_delta_present_after_publish'
+            )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION
-                'A210 blocked direct apply cleanup mismatch: %',
-                blocked_resolve_status;
+                'A210 blocked direct apply fallback maintain mismatch: %',
+                maintain_status;
         END IF;
 
         PERFORM ii42_model_semantic_debt_record(
@@ -5164,36 +5211,62 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 maintenance_plan_status;
         END IF;
 
-        SELECT ii42_model_semantic_debt_resolve(
-            'a150.semantic_debt'::regclass,
-            'docs_direct_limited_a150_idx'::regclass,
-            'limited-doc-1',
-            'cleared',
-            NULL,
-            '{{"source": "a210-direct-native-limited-cleanup"}}'::jsonb
+        SELECT ii42_model_semantic_debt_maintain(
+            'docs_direct_limited_a150_idx'::regclass
         )
-        INTO blocked_resolve_status;
+        INTO maintain_status;
 
-        IF (blocked_resolve_status->>'rows_affected')::int <> 1 THEN
+        IF maintain_status->>'reason'
+                <> 'semantic_debt_processed_and_delta_published'
+            OR (
+                maintain_status->>'maintained'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'native_only_semantic_delta'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'native_semantic_debt_log_records_consumed'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'direct_empty_tail_apply_used'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintain_status->>'direct_merge_apply_used'
+            )::boolean IS DISTINCT FROM false
+            OR (maintain_status->>'processed_rows')::int <> 1
+            OR (maintain_status->>'encoded_rows')::int <> 1
+            OR maintain_status->>'semantic_delta_materialization_source'
+                <> 'native_semantic_pages_only'
+            OR (
+                maintain_status->>'native_semantic_delta_present_after_publish'
+            )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION
-                'A210 limited direct apply cleanup mismatch: %',
-                blocked_resolve_status;
+                'A210 limited direct apply fallback maintain mismatch: %',
+                maintain_status;
         END IF;
 
-        SELECT ii42_model_semantic_debt_resolve(
-            'a150.semantic_debt'::regclass,
-            'docs_direct_limited_a150_idx'::regclass,
-            'limited-doc-2',
-            'cleared',
-            NULL,
-            '{{"source": "a210-direct-native-limited-cleanup"}}'::jsonb
+        SELECT ii42_model_semantic_debt_maintain(
+            'docs_direct_limited_a150_idx'::regclass
         )
-        INTO blocked_resolve_status;
+        INTO maintain_status;
 
-        IF (blocked_resolve_status->>'rows_affected')::int <> 1 THEN
+        IF maintain_status->>'reason' <> 'native_encode_merge_apply_converged'
+            OR (
+                maintain_status->>'maintained'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'direct_merge_apply_used'
+            )::boolean IS DISTINCT FROM true
+            OR (maintain_status->>'processed_rows')::int <> 1
+            OR (maintain_status->>'encoded_rows')::int <> 1
+            OR maintain_status->>'semantic_delta_materialization_source'
+                <> 'native_semantic_append_merge_apply'
+            OR (
+                maintain_status->>'native_semantic_delta_present_after_publish'
+            )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION
-                'A210 limited direct apply cleanup mismatch: %',
-                blocked_resolve_status;
+                'A210 limited direct append-merge maintain mismatch: %',
+                maintain_status;
         END IF;
 
         PERFORM ii42_model_semantic_debt_record(
@@ -6259,6 +6332,7 @@ def a200e_semantic_hardening_sql() -> str:
         debt_status jsonb;
         debt_log_consistency jsonb;
         overlay_status jsonb;
+        semantic_delta_status jsonb;
         initial_delta_rows int;
         failed_overlay_status jsonb;
         due_index regclass;
@@ -6424,13 +6498,18 @@ def a200e_semantic_hardening_sql() -> str:
         SELECT ii42_model_semantic_debt_maintain('docs_a150_idx'::regclass)
         INTO maintain_status;
 
-        IF maintain_status->>'api_version' <> 'A200e'
+        IF maintain_status->>'api_version' <> 'A210'
+            OR maintain_status->>'reason'
+                <> 'native_encode_merge_apply_converged'
             OR (maintain_status->>'effective_max_rows')::int <> 2
+            OR (maintain_status->>'processed_rows')::int <> 2
             OR (maintain_status->>'encoded_rows')::int <> 2
             OR (maintain_status->>'failed_rows')::int <> 0
             OR (
-                maintain_status->>'semantic_delta_native_publish_attempted'
+                maintain_status->>'direct_merge_apply_used'
             )::boolean IS DISTINCT FROM true
+            OR maintain_status->>'semantic_delta_materialization_source'
+                <> 'native_semantic_append_merge_apply'
             OR (
                 maintain_status->>'native_semantic_delta_present_after_publish'
             )::boolean IS DISTINCT FROM true THEN
@@ -6452,10 +6531,18 @@ def a200e_semantic_hardening_sql() -> str:
         SELECT ii42_model_semantic_debt_maintain('docs_a150_idx'::regclass)
         INTO maintain_status;
 
-        IF (maintain_status->>'tombstone_rows')::int <> 1
+        IF maintain_status->>'reason'
+                <> 'native_encode_merge_apply_converged'
+            OR (maintain_status->>'tombstone_rows')::int <> 1
             OR (
-                maintain_status->>'semantic_delta_native_publish_attempted'
+                maintain_status->>'direct_merge_apply_used'
             )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                #>>'{direct_merge_apply,native_tombstone_records}'
+            )::int <> 1
+            OR maintain_status->>'semantic_delta_materialization_source'
+                <> 'native_semantic_append_merge_apply'
             OR (
                 maintain_status->>'native_semantic_delta_present_after_publish'
             )::boolean IS DISTINCT FROM true THEN
@@ -6469,10 +6556,26 @@ def a200e_semantic_hardening_sql() -> str:
         )
         INTO overlay_status;
 
-        IF (overlay_status->>'delta_rows')::int < initial_delta_rows + 2
-            OR (overlay_status->>'tombstone_rows')::int < 2 THEN
-            RAISE EXCEPTION 'A200e overlay state mismatch before vacuum: %',
-                overlay_status;
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+
+        IF (overlay_status->>'delta_rows')::int <> initial_delta_rows
+            OR (overlay_status->>'tombstone_rows')::int <> 2
+            OR (
+                semantic_delta_status->>'native_direct_materialized_current'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'foreground_uses_native_semantic_delta'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_tombstone_records'
+            )::int <> 1 THEN
+            RAISE EXCEPTION
+                'A200e native direct state mismatch before vacuum: overlay=% status=%',
+                overlay_status,
+                semantic_delta_status;
         END IF;
 
         PERFORM ii42_model_semantic_debt_record(

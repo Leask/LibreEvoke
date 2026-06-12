@@ -8280,6 +8280,8 @@ DECLARE
     deleted_old boolean := false;
     publish_metadata jsonb;
     native_semantic_status text;
+    native_doc_map jsonb := '[]'::jsonb;
+    native_doc_map_records int4 := 0;
 BEGIN
     options := ii42_index_model_options(index_name);
     IF NULLIF(options->>'semantic_overlay_table', '') IS NULL THEN
@@ -8335,6 +8337,8 @@ BEGIN
     DROP TABLE IF EXISTS pg_temp.ii42_mutable_delta_publish_docs;
     CREATE TEMP TABLE ii42_mutable_delta_publish_docs (
         doc_key text PRIMARY KEY,
+        heap_tid tid,
+        base_doc_ord int4,
         atom_ids int4[] NOT NULL,
         atom_weights real[] NOT NULL,
         atom_sources int2[] NOT NULL
@@ -8342,8 +8346,10 @@ BEGIN
 
     EXECUTE format(
         'INSERT INTO pg_temp.ii42_mutable_delta_publish_docs ('
-        || 'doc_key, atom_ids, atom_weights, atom_sources'
-        || ') SELECT doc_key, atom_ids, atom_weights, '
+        || 'doc_key, heap_tid, base_doc_ord, '
+        || 'atom_ids, atom_weights, atom_sources'
+        || ') SELECT doc_key, heap_tid, base_doc_ord, '
+        || 'atom_ids, atom_weights, '
         || 'COALESCE(atom_sources, '
         || 'array_fill(0::int2, ARRAY[cardinality(atom_ids)])) '
         || 'FROM %s AS delta '
@@ -8395,6 +8401,33 @@ BEGIN
         effective_head_size,
         'atom_sources'::name
     );
+    SELECT
+        COALESCE(
+            jsonb_agg(
+                jsonb_build_object(
+                    'doc_ord', doc_map.doc_ord,
+                    'doc_key', doc_map.doc_key,
+                    'heap_tid', doc_map.heap_tid,
+                    'base_doc_ord', doc_map.base_doc_ord,
+                    'source_kind', 'sql_overlay_native_fallback'
+                )
+                ORDER BY doc_map.doc_ord
+            ),
+            '[]'::jsonb
+        ),
+        count(*)::int4
+    INTO native_doc_map, native_doc_map_records
+    FROM (
+        SELECT
+            (
+                row_number() OVER (ORDER BY doc_key) - 1
+            )::int4 AS doc_ord,
+            doc_key,
+            heap_tid,
+            base_doc_ord
+        FROM pg_temp.ii42_mutable_delta_publish_docs
+    ) AS doc_map;
+
     publish_metadata := jsonb_build_object(
         'role', 'semantic_delta',
         'api_version', 'A210',
@@ -8411,6 +8444,9 @@ BEGIN
         'impact_head_size', effective_head_size,
         'generation_bytes', octet_length(generation),
         'native_bundle_format', 'II42NSB1',
+        'native_doc_map_format', 'A210.doc_ord_doc_key_heap_tid_v1',
+        'native_doc_map_records', native_doc_map_records,
+        'native_doc_map', native_doc_map,
         'overlay_signature', overlay_signature
     );
 
@@ -8440,6 +8476,7 @@ BEGIN
         'delta_generation_id', delta_generation_id,
         'delta_rows', delta_rows,
         'generation_bytes', octet_length(generation),
+        'native_doc_map_records', native_doc_map_records,
         'overlay_signature', overlay_signature,
         'native_semantic_status', native_semantic_status,
         'metadata', publish_metadata
@@ -8744,34 +8781,28 @@ BEGIN
         AND delta_metadata->>'role' = 'semantic_delta'
         AND delta_metadata->>'base_generation_id' = generation_id
         AND delta_metadata->'overlay_signature' = overlay_signature;
-    native_materialized_current :=
+    native_direct_materialized_current :=
         native_semantic_delta_valid
         AND native_materialized_exists
         AND native_delta_metadata->>'base_generation_id' = generation_id
-        AND (
-            (
-                overlay_delta_rows > 0
-                AND overlay_signature_complete
-                AND native_delta_metadata->'overlay_signature'
-                    = overlay_signature
-            )
-            OR (
-                overlay_delta_rows = 0
-                AND native_doc_map_ready
-                AND COALESCE(
-                    native_delta_metadata->>'materialization_source',
-                    ''
-                ) = 'native_semantic_ingestion_payload_plan'
-            )
-        );
-    native_direct_materialized_current :=
-        native_materialized_current
-        AND overlay_delta_rows = 0
         AND native_doc_map_ready
         AND COALESCE(
             native_delta_metadata->>'materialization_source',
             ''
         ) = 'native_semantic_ingestion_payload_plan';
+    native_materialized_current :=
+        native_semantic_delta_valid
+        AND native_materialized_exists
+        AND native_delta_metadata->>'base_generation_id' = generation_id
+        AND (
+            native_direct_materialized_current
+            OR (
+                overlay_delta_rows > 0
+                AND overlay_signature_complete
+                AND native_delta_metadata->'overlay_signature'
+                    = overlay_signature
+            )
+        );
     materialized_current :=
         generation_table_materialized_current OR native_materialized_current;
     shared_preload_resident := ii42_index_shared_preload_resident(index_name);
@@ -13309,6 +13340,9 @@ DECLARE
     native_direct_apply_due boolean := false;
     native_direct_apply_mode text := 'none';
     native_direct_apply_blocker text := 'none';
+    native_tail_present boolean := false;
+    native_tail_valid boolean := false;
+    native_tail_doc_map_ready boolean := false;
     native_tail_rows int8 := 0;
     native_tail_tombstone_rows int8 := 0;
     native_tail_bytes int8 := 0;
@@ -13463,6 +13497,27 @@ BEGIN
                 (semantic_delta_status->>'native_doc_map_records')::int8,
                 0
             );
+            native_tail_present := COALESCE(
+                (
+                    semantic_delta_status
+                    ->>'native_semantic_delta_present'
+                )::boolean,
+                false
+            );
+            native_tail_valid := COALESCE(
+                (
+                    semantic_delta_status
+                    ->>'native_semantic_delta_valid'
+                )::boolean,
+                false
+            );
+            native_tail_doc_map_ready := COALESCE(
+                (
+                    semantic_delta_status
+                    ->>'native_doc_map_ready'
+                )::boolean,
+                false
+            );
             native_tail_tombstone_rows := COALESCE(
                 (semantic_delta_status->>'native_tombstone_records')::int8,
                 0
@@ -13537,17 +13592,15 @@ BEGIN
         native_direct_apply_blocker := 'native_semantic_debt_log_repair_due';
     ELSIF native_semantic_repair_or_clear_due THEN
         native_direct_apply_blocker := 'native_semantic_repair_or_clear_due';
-    ELSIF COALESCE(
-        (
-            semantic_delta_status
-            ->>'native_direct_materialized_current'
-        )::boolean,
-        false
-    ) THEN
+    ELSIF native_tail_present
+        AND native_tail_valid
+        AND native_tail_doc_map_ready
+    THEN
         native_direct_apply_due := true;
         native_direct_apply_mode := 'native_semantic_append_merge_apply';
         native_direct_apply_blocker := 'none';
-    ELSIF pending_encode_total = pending_total
+    ELSIF NOT native_tail_present
+        AND pending_encode_total = pending_total
         AND pending_replace_total = 0
         AND pending_delete_total = 0
         AND pending_total <= worker_max_rows
@@ -13564,6 +13617,10 @@ BEGIN
     ELSIF pending_total > worker_max_rows THEN
         native_direct_apply_blocker :=
             'empty_tail_requires_full_pending_batch';
+    ELSIF native_tail_present AND NOT native_tail_valid THEN
+        native_direct_apply_blocker := 'native_semantic_tail_invalid';
+    ELSIF native_tail_present AND NOT native_tail_doc_map_ready THEN
+        native_direct_apply_blocker := 'native_doc_map_unavailable';
     ELSE
         native_direct_apply_blocker := 'native_semantic_direct_apply_blocked';
     END IF;
@@ -14245,6 +14302,11 @@ BEGIN
                         'native_only_semantic_delta', true,
                         'semantic_debt_input_source',
                             semantic_debt_input_source,
+                        'native_semantic_debt_log_repaired_before_consume',
+                            native_debt_log_repaired_before_consume,
+                        'native_semantic_debt_log_repair_sync',
+                            native_debt_log_repair_sync,
+                        'native_semantic_debt_log_records_consumed', true,
                         'direct_empty_tail_apply_attempted', true,
                         'direct_empty_tail_apply_used', true,
                         'direct_empty_tail_plan', direct_empty_tail_plan,
@@ -14337,6 +14399,11 @@ BEGIN
                         'native_only_semantic_delta', true,
                         'semantic_debt_input_source',
                             semantic_debt_input_source,
+                        'native_semantic_debt_log_repaired_before_consume',
+                            native_debt_log_repaired_before_consume,
+                        'native_semantic_debt_log_repair_sync',
+                            native_debt_log_repair_sync,
+                        'native_semantic_debt_log_records_consumed', true,
                         'direct_empty_tail_apply_attempted',
                             direct_empty_tail_plan <> '{}'::jsonb,
                         'direct_empty_tail_apply_used', false,
@@ -14422,6 +14489,12 @@ BEGIN
                             'native_only_semantic_delta', true,
                             'semantic_debt_input_source',
                                 semantic_debt_input_source,
+                            'native_semantic_debt_log_repaired_before_consume',
+                                native_debt_log_repaired_before_consume,
+                            'native_semantic_debt_log_repair_sync',
+                                native_debt_log_repair_sync,
+                            'native_semantic_debt_log_records_consumed',
+                                false,
                             'direct_empty_tail_apply_attempted',
                                 direct_empty_tail_plan <> '{}'::jsonb,
                             'direct_empty_tail_apply_used', false,
@@ -17075,6 +17148,18 @@ BEGIN
         )
         AND COALESCE(delta_metadata->'overlay_signature' = overlay_signature,
             false);
+    native_direct_delta_current :=
+        native_delta_valid
+        AND COALESCE(native_delta_metadata->>'role' = 'semantic_delta', false)
+        AND COALESCE(
+            native_delta_metadata->>'base_generation_id' = generation_id,
+            false
+        )
+        AND native_doc_map_ready
+        AND COALESCE(
+            native_delta_metadata->>'materialization_source',
+            ''
+        ) = 'native_semantic_ingestion_payload_plan';
     native_delta_current :=
         native_delta_valid
         AND COALESCE(native_delta_metadata->>'role' = 'semantic_delta', false)
@@ -17083,7 +17168,8 @@ BEGIN
             false
         )
         AND (
-            (
+            native_direct_delta_current
+            OR (
                 overlay_delta_rows > 0
                 AND COALESCE(
                     native_delta_metadata->'overlay_signature'
@@ -17091,23 +17177,7 @@ BEGIN
                     false
                 )
             )
-            OR (
-                overlay_delta_rows = 0
-                AND native_doc_map_ready
-                AND COALESCE(
-                    native_delta_metadata->>'materialization_source',
-                    ''
-                ) = 'native_semantic_ingestion_payload_plan'
-            )
         );
-    native_direct_delta_current :=
-        native_delta_current
-        AND overlay_delta_rows = 0
-        AND native_doc_map_ready
-        AND COALESCE(
-            native_delta_metadata->>'materialization_source',
-            ''
-        ) = 'native_semantic_ingestion_payload_plan';
     IF native_delta_current
         AND native_tombstones_ready
         AND native_tombstone_records > 0 THEN
