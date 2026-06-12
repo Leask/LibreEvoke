@@ -1694,13 +1694,17 @@ implementation into C without changing the surrounding SQL lifecycle surface.
 base/native EATMH payload inputs. Tail-fold plan/apply record the base
 generation profile, native compact-tail profile, and the
 `c_evidence_atom_profile` route in the fold manifest and execution profile.
-This shrinks the fold input trust boundary before the full merge/build loop is
-moved into C; it does not yet claim that native C fold building is attached.
+`ii42_evidence_atom_fold_generation(...)` now moves the fold merge/build loop
+itself into C: SQL projects native doc-map/tombstone JSONB into typed arrays,
+then C performs base suppression, native replacement precedence, final doc-key
+ordering, impact-head rebuild, and EATMH001 payload encoding. This leaves SQL
+as the lifecycle and JSONB projection layer while removing the previous SQL CTE
+fold merge as the active path.
 Base-generation replacement and native tail-fold cleanup now use the same C
 native-tail clear primitive to drop semantic delta, debt-log, and tombstone
 segments under one maintenance lock. That closes the cleanup side of the native
-lifecycle; the remaining C migration is the merge/build side of direct semantic
-posting ingestion and the base/native/tombstone fold merge.
+lifecycle; the remaining C migration is direct native semantic posting
+ingestion from the validated native debt-log stream.
 Native tail-fold planning and apply also gate on the deterministic native
 debt-log snapshot consistency check. A fold is not allowed just because SQL
 semantic debt counters are zero; stale or inconsistent native debt-log pages now

@@ -4128,6 +4128,41 @@ COMMENT ON FUNCTION ii42_evidence_atom_build_compact_generation(
 ) IS
 'Build an EATMH002 compact evidence-atom generation payload without doc or atom metadata. This is the preferred hot query payload shape for shared-resident BM25+SAE generations.';
 
+CREATE FUNCTION ii42_evidence_atom_fold_generation(
+    impact_head_size int4,
+    base_generation bytea,
+    native_generation bytea,
+    native_doc_ords int4[],
+    native_doc_keys text[],
+    native_base_doc_ords int4[],
+    tombstone_doc_keys text[],
+    tombstone_base_doc_ords int4[]
+)
+RETURNS TABLE(
+    generation bytea,
+    base_rows int4,
+    base_rows_kept int4,
+    base_doc_id_missing_rows int4,
+    base_duplicate_doc_ids int4,
+    native_rows int4,
+    tombstone_rows int4,
+    payload_rows int4
+)
+AS 'MODULE_PATHNAME', 'ii42_evidence_atom_fold_generation'
+LANGUAGE C STABLE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_evidence_atom_fold_generation(
+    int4,
+    bytea,
+    bytea,
+    int4[],
+    text[],
+    int4[],
+    text[],
+    int4[]
+) IS
+'Build a folded EATMH001 generation in C from base EATMH001 docs, compact native-tail EATMH002 docs, native doc-map arrays, and tombstone arrays. This is the C merge/build bridge for A210 native tail fold.';
+
 CREATE FUNCTION ii42_evidence_atom_build_generation_from_table(
     source_table regclass,
     doc_id_column name,
@@ -12538,6 +12573,127 @@ tables. This is the SQL/CTE plus C-builder parity bridge before moving the full
 base/native/tombstone merge into index-AM C code.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_tail_fold_build_payload_c(
+    base_generation bytea,
+    native_payload bytea,
+    native_doc_map jsonb,
+    native_tombstones jsonb,
+    impact_head_size int4 DEFAULT 128
+)
+RETURNS TABLE(
+    generation bytea,
+    generation_validation text,
+    base_rows int4,
+    base_rows_kept int4,
+    base_doc_id_missing_rows int4,
+    base_duplicate_doc_ids int4,
+    native_rows int4,
+    tombstone_rows int4,
+    payload_rows int4
+)
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    native_doc_ords int4[] := ARRAY[]::int4[];
+    native_doc_keys text[] := ARRAY[]::text[];
+    native_base_doc_ords int4[] := ARRAY[]::int4[];
+    tombstone_doc_keys text[] := ARRAY[]::text[];
+    tombstone_base_doc_ords int4[] := ARRAY[]::int4[];
+BEGIN
+    IF impact_head_size IS NULL OR impact_head_size <= 0 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic tail fold impact_head_size must be positive';
+    END IF;
+
+    SELECT
+        COALESCE(array_agg(doc_ord ORDER BY doc_ord), ARRAY[]::int4[]),
+        COALESCE(array_agg(doc_key ORDER BY doc_ord), ARRAY[]::text[]),
+        COALESCE(array_agg(base_doc_ord ORDER BY doc_ord), ARRAY[]::int4[])
+    INTO native_doc_ords, native_doc_keys, native_base_doc_ords
+    FROM (
+        SELECT
+            NULLIF(entry.value->>'doc_ord', '')::int4 AS doc_ord,
+            entry.value->>'doc_key' AS doc_key,
+            COALESCE(
+                NULLIF(entry.value->>'base_doc_ord', '')::int4,
+                -1
+            ) AS base_doc_ord
+        FROM jsonb_array_elements(COALESCE(native_doc_map, '[]'::jsonb))
+            AS entry(value)
+        WHERE NULLIF(entry.value->>'doc_key', '') IS NOT NULL
+            AND NULLIF(entry.value->>'doc_ord', '') IS NOT NULL
+    ) AS native_entries;
+
+    SELECT
+        COALESCE(array_agg(doc_key ORDER BY doc_key), ARRAY[]::text[]),
+        COALESCE(array_agg(base_doc_ord ORDER BY doc_key), ARRAY[]::int4[])
+    INTO tombstone_doc_keys, tombstone_base_doc_ords
+    FROM (
+        SELECT
+            entry.value->>'doc_key' AS doc_key,
+            COALESCE(
+                NULLIF(entry.value->>'base_doc_ord', '')::int4,
+                -1
+            ) AS base_doc_ord
+        FROM jsonb_array_elements(COALESCE(native_tombstones, '[]'::jsonb))
+            AS entry(value)
+        WHERE NULLIF(entry.value->>'doc_key', '') IS NOT NULL
+    ) AS tombstone_entries;
+
+    SELECT
+        fold.generation,
+        CASE
+            WHEN fold.generation IS NULL THEN NULL
+            ELSE ii42_evidence_atom_validate(fold.generation)
+        END,
+        fold.base_rows,
+        fold.base_rows_kept,
+        fold.base_doc_id_missing_rows,
+        fold.base_duplicate_doc_ids,
+        fold.native_rows,
+        fold.tombstone_rows,
+        fold.payload_rows
+    INTO
+        generation,
+        generation_validation,
+        base_rows,
+        base_rows_kept,
+        base_doc_id_missing_rows,
+        base_duplicate_doc_ids,
+        native_rows,
+        tombstone_rows,
+        payload_rows
+    FROM ii42_evidence_atom_fold_generation(
+        impact_head_size,
+        base_generation,
+        native_payload,
+        native_doc_ords,
+        native_doc_keys,
+        native_base_doc_ords,
+        tombstone_doc_keys,
+        tombstone_base_doc_ords
+    ) AS fold;
+
+    RETURN NEXT;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_tail_fold_build_payload_c(
+    bytea,
+    bytea,
+    jsonb,
+    jsonb,
+    int4
+) IS
+$ii42_comment$
+Build the A210 native semantic tail-fold EATMH001 payload through the C
+`ii42_evidence_atom_fold_generation` merge/build helper. SQL still projects the
+native doc-map and tombstone JSONB into typed arrays, but base/native/tombstone
+deduplication, document ordering, impact-head rebuild, and payload encoding now
+run in C instead of the SQL CTE builder.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_native_tail_fold_plan(
     index_name regclass,
     impact_head_size int4 DEFAULT NULL
@@ -12755,7 +12911,7 @@ BEGIN
             native_rows,
             tombstone_rows,
             payload_rows
-        FROM ii42_model_semantic_native_tail_fold_build_payload(
+        FROM ii42_model_semantic_native_tail_fold_build_payload_c(
             base_generation,
             native_payload,
             native_doc_map,
@@ -12895,12 +13051,12 @@ BEGIN
             'base_generation_profile', base_generation_profile,
             'native_payload_profile', native_payload_profile,
             'uses_sql_temp_tables', false,
-            'fold_payload_builder', 'sql_cte_c_generation_builder',
+            'fold_payload_builder', 'c_evidence_atom_fold_generation_builder',
             'tail_payload_load_route', 'c_native_semantic_tail_payload_load',
             'heap_scan_required', false,
             'c_index_am_fold_attached', false,
             'next_c_migration_step',
-                'native_c_tail_fold_payload_builder'
+                'direct_native_semantic_posting_ingestion'
         ),
         'base_metadata', base_metadata,
         'base_generation_profile', base_generation_profile,
@@ -13152,7 +13308,7 @@ BEGIN
             native_rows,
             tombstone_rows,
             payload_rows
-        FROM ii42_model_semantic_native_tail_fold_build_payload(
+        FROM ii42_model_semantic_native_tail_fold_build_payload_c(
             base_generation,
             native_payload,
             native_doc_map,
@@ -13263,13 +13419,14 @@ BEGIN
                 'base_generation_profile', base_generation_profile,
                 'native_payload_profile', native_payload_profile,
                 'uses_sql_temp_tables', false,
-                'fold_payload_builder', 'sql_cte_c_generation_builder',
+                'fold_payload_builder',
+                    'c_evidence_atom_fold_generation_builder',
                 'tail_payload_load_route',
                     'c_native_semantic_tail_payload_load',
                 'heap_scan_required', false,
                 'c_index_am_fold_attached', false,
                 'next_c_migration_step',
-                    'native_c_tail_fold_payload_builder'
+                    'direct_native_semantic_posting_ingestion'
             ),
             'semantic_debt', debt_status
         );
@@ -13391,13 +13548,13 @@ BEGIN
             'base_generation_profile', base_generation_profile,
             'native_payload_profile', native_payload_profile,
             'uses_sql_temp_tables', false,
-            'fold_payload_builder', 'sql_cte_c_generation_builder',
+            'fold_payload_builder', 'c_evidence_atom_fold_generation_builder',
             'tail_payload_load_route', 'c_native_semantic_tail_payload_load',
             'heap_scan_required', false,
             'tail_clear_route', native_tail_clear_route,
             'c_index_am_fold_attached', false,
             'next_c_migration_step',
-                'native_c_tail_fold_payload_builder'
+                'direct_native_semantic_posting_ingestion'
         ),
         'metadata', publish_metadata
     );

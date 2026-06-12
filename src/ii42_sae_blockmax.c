@@ -151,6 +151,20 @@ typedef struct SaeImpactHeadPair
     float4 impact;
 } SaeImpactHeadPair;
 
+typedef struct SaeFoldNativeDoc
+{
+    uint32 doc_ord;
+    char *doc_key;
+    int32 base_doc_ord;
+} SaeFoldNativeDoc;
+
+typedef struct SaeFoldHeadCandidate
+{
+    uint32 atom_id;
+    uint32 doc_ord;
+    float4 impact;
+} SaeFoldHeadCandidate;
+
 typedef struct SaeQueryDim
 {
     uint32 global_dim_id;
@@ -228,6 +242,15 @@ typedef struct SaePayload
     SaeRange *block_entry_ranges;
     SaeRange *super_entry_ranges;
 } SaePayload;
+
+typedef struct SaeFoldDoc
+{
+    char *doc_key;
+    const SaePayload *payload;
+    uint32 source_doc_ord;
+    uint32 source_priority;
+    int32 base_doc_ord;
+} SaeFoldDoc;
 
 typedef struct SaeCursor
 {
@@ -930,6 +953,19 @@ sae_write_text(StringInfo buf, text *value)
     appendBinaryStringInfo(buf, VARDATA_ANY(value), len);
 }
 
+static void
+sae_write_cstring(StringInfo buf, const char *value)
+{
+    Size len = strlen(value);
+
+    if (len > UINT32_MAX)
+    {
+        ereport(ERROR, (errmsg("evidence atom string is too large")));
+    }
+    sae_write_u32(buf, (uint32) len);
+    appendBinaryStringInfo(buf, value, len);
+}
+
 static char *
 sae_read_string(SaeCursor *cursor)
 {
@@ -1359,6 +1395,99 @@ sae_compare_cstring_ptr(const void *left_ptr, const void *right_ptr)
     const char *const *right = (const char *const *) right_ptr;
 
     return strcmp(*left, *right);
+}
+
+static int
+sae_compare_int32(const void *left_ptr, const void *right_ptr)
+{
+    int32 left = *((const int32 *) left_ptr);
+    int32 right = *((const int32 *) right_ptr);
+
+    if (left < right)
+    {
+        return -1;
+    }
+    if (left > right)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int
+sae_compare_fold_doc_key_priority(
+    const void *left_ptr,
+    const void *right_ptr)
+{
+    const SaeFoldDoc *left = (const SaeFoldDoc *) left_ptr;
+    const SaeFoldDoc *right = (const SaeFoldDoc *) right_ptr;
+    int key_cmp = strcmp(left->doc_key, right->doc_key);
+
+    if (key_cmp != 0)
+    {
+        return key_cmp;
+    }
+    if (left->source_priority > right->source_priority)
+    {
+        return -1;
+    }
+    if (left->source_priority < right->source_priority)
+    {
+        return 1;
+    }
+    if (left->source_doc_ord < right->source_doc_ord)
+    {
+        return -1;
+    }
+    if (left->source_doc_ord > right->source_doc_ord)
+    {
+        return 1;
+    }
+    return 0;
+}
+
+static int
+sae_compare_fold_doc_key(const void *left_ptr, const void *right_ptr)
+{
+    const SaeFoldDoc *left = (const SaeFoldDoc *) left_ptr;
+    const SaeFoldDoc *right = (const SaeFoldDoc *) right_ptr;
+
+    return strcmp(left->doc_key, right->doc_key);
+}
+
+static int
+sae_compare_fold_head_candidate(const void *left_ptr, const void *right_ptr)
+{
+    const SaeFoldHeadCandidate *left =
+        (const SaeFoldHeadCandidate *) left_ptr;
+    const SaeFoldHeadCandidate *right =
+        (const SaeFoldHeadCandidate *) right_ptr;
+
+    if (left->atom_id < right->atom_id)
+    {
+        return -1;
+    }
+    if (left->atom_id > right->atom_id)
+    {
+        return 1;
+    }
+    if (left->impact > right->impact)
+    {
+        return -1;
+    }
+    if (left->impact < right->impact)
+    {
+        return 1;
+    }
+    if (left->doc_ord < right->doc_ord)
+    {
+        return -1;
+    }
+    if (left->doc_ord > right->doc_ord)
+    {
+        return 1;
+    }
+    return 0;
 }
 
 
@@ -7100,6 +7229,637 @@ ii42_evidence_atom_build_compact_generation(PG_FUNCTION_ARGS)
     result = sae_stringinfo_to_bytea(&buf);
     pfree(buf.data);
     PG_RETURN_BYTEA_P(result);
+}
+
+static bool
+sae_sorted_cstrings_contains(char **values, uint32 count, const char *key)
+{
+    uint32 left = 0;
+    uint32 right = count;
+
+    if (key == NULL || key[0] == '\0')
+    {
+        return false;
+    }
+    while (left < right)
+    {
+        uint32 mid = left + (right - left) / 2u;
+        int cmp = strcmp(values[mid], key);
+
+        if (cmp == 0)
+        {
+            return true;
+        }
+        if (cmp < 0)
+        {
+            left = mid + 1u;
+        }
+        else
+        {
+            right = mid;
+        }
+    }
+    return false;
+}
+
+static bool
+sae_sorted_int32_contains(int32 *values, uint32 count, int32 key)
+{
+    uint32 left = 0;
+    uint32 right = count;
+
+    if (key < 0)
+    {
+        return false;
+    }
+    while (left < right)
+    {
+        uint32 mid = left + (right - left) / 2u;
+
+        if (values[mid] == key)
+        {
+            return true;
+        }
+        if (values[mid] < key)
+        {
+            left = mid + 1u;
+        }
+        else
+        {
+            right = mid;
+        }
+    }
+    return false;
+}
+
+static uint32
+sae_unique_sorted_cstrings(char **values, uint32 count)
+{
+    uint32 out = 0;
+
+    if (count == 0u)
+    {
+        return 0;
+    }
+    qsort(values, count, sizeof(*values), sae_compare_cstring_ptr);
+    for (uint32 i = 0; i < count; i++)
+    {
+        if (i == 0u || strcmp(values[i - 1u], values[i]) != 0)
+        {
+            values[out++] = values[i];
+        }
+    }
+    return out;
+}
+
+static uint32
+sae_unique_sorted_int32(int32 *values, uint32 count)
+{
+    uint32 out = 0;
+
+    if (count == 0u)
+    {
+        return 0;
+    }
+    qsort(values, count, sizeof(*values), sae_compare_int32);
+    for (uint32 i = 0; i < count; i++)
+    {
+        if (i == 0u || values[i - 1u] != values[i])
+        {
+            values[out++] = values[i];
+        }
+    }
+    return out;
+}
+
+static void
+sae_append_fold_doc_pairs(
+    StringInfo buf,
+    const SaeFoldDoc *doc,
+    uint32 *doc_pair_total,
+    uint32 *max_atom_id)
+{
+    const SaePayload *payload = doc->payload;
+    uint32 start = payload->doc_vector_starts[doc->source_doc_ord];
+    uint32 end = payload->doc_vector_starts[doc->source_doc_ord + 1u];
+
+    for (uint32 i = start; i < end; i++)
+    {
+        uint32 atom_id = payload->doc_vectors[i].global_dim_id;
+
+        sae_write_u32(buf, atom_id);
+        sae_write_f32(buf, payload->doc_vectors[i].impact);
+        if (atom_id > *max_atom_id)
+        {
+            *max_atom_id = atom_id;
+        }
+    }
+    if (end - start > UINT32_MAX - *doc_pair_total)
+    {
+        ereport(ERROR, (errmsg("folded evidence doc pairs exceed uint32")));
+    }
+    *doc_pair_total += end - start;
+}
+
+PG_FUNCTION_INFO_V1(ii42_evidence_atom_fold_generation);
+Datum
+ii42_evidence_atom_fold_generation(PG_FUNCTION_ARGS)
+{
+    int32 impact_head_size;
+    bytea *base_raw;
+    bytea *native_raw;
+    ArrayType *native_doc_ord_array;
+    ArrayType *native_doc_key_array;
+    ArrayType *native_base_doc_ord_array;
+    ArrayType *tombstone_doc_key_array;
+    ArrayType *tombstone_base_doc_ord_array;
+    Datum *native_doc_ord_datums;
+    Datum *native_doc_key_datums;
+    Datum *native_base_doc_ord_datums;
+    Datum *tombstone_doc_key_datums;
+    Datum *tombstone_base_doc_ord_datums;
+    bool *native_doc_ord_nulls;
+    bool *native_doc_key_nulls;
+    bool *native_base_doc_ord_nulls;
+    bool *tombstone_doc_key_nulls;
+    bool *tombstone_base_doc_ord_nulls;
+    int native_doc_ord_count;
+    int native_doc_key_count;
+    int native_base_doc_ord_count;
+    int tombstone_doc_key_count;
+    int tombstone_base_doc_ord_count;
+    SaePayload *base_payload;
+    SaePayload *native_payload;
+    SaeFoldNativeDoc *native_docs;
+    SaeFoldDoc *candidates;
+    SaeFoldDoc *fold_docs;
+    SaeFoldHeadCandidate *head_candidates;
+    char **base_doc_ids;
+    char **tombstone_keys;
+    int32 *tombstone_base_ords;
+    uint32 base_present_doc_ids = 0;
+    uint32 base_missing_doc_ids = 0;
+    uint32 base_duplicate_doc_ids = 0;
+    uint32 base_rows_kept = 0;
+    uint32 native_rows = 0;
+    uint32 tombstone_rows = 0;
+    uint32 tombstone_key_count = 0;
+    uint32 tombstone_base_ord_count = 0;
+    uint32 candidate_count = 0;
+    uint32 fold_doc_count = 0;
+    uint32 doc_pair_total = 0;
+    uint32 max_atom_id = 0;
+    uint32 atom_count = 0;
+    uint32 head_pair_count = 0;
+    uint32 head_candidate_count = 0;
+    uint32 running_pairs = 0;
+    uint32 *head_counts;
+    uint32 *head_seen;
+    StringInfoData buf;
+    bytea *generation = NULL;
+    ReturnSetInfo *rsinfo = (ReturnSetInfo *) fcinfo->resultinfo;
+    TupleDesc tupdesc;
+    Tuplestorestate *tupstore;
+    MemoryContext oldcontext;
+    Datum values[8];
+    bool nulls[8] = {false};
+
+    for (int i = 0; i < 8; i++)
+    {
+        if (PG_ARGISNULL(i))
+        {
+            ereport(ERROR, (errmsg(
+                "evidence atom fold generation arguments are required")));
+        }
+    }
+    if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
+    {
+        ereport(ERROR, (errmsg("set-valued function called in context "
+                               "that cannot accept a set")));
+    }
+    if ((rsinfo->allowedModes & SFRM_Materialize) == 0)
+    {
+        ereport(ERROR, (errmsg("materialize mode is required")));
+    }
+    if (get_call_result_type(fcinfo, NULL, &tupdesc) != TYPEFUNC_COMPOSITE)
+    {
+        ereport(ERROR, (errmsg("could not resolve result record type")));
+    }
+
+    impact_head_size = PG_GETARG_INT32(0);
+    if (impact_head_size <= 0)
+    {
+        ereport(ERROR, (errmsg("impact_head_size must be positive")));
+    }
+    base_raw = PG_GETARG_BYTEA_PP(1);
+    native_raw = PG_GETARG_BYTEA_PP(2);
+    native_doc_ord_array = PG_GETARG_ARRAYTYPE_P(3);
+    native_doc_key_array = PG_GETARG_ARRAYTYPE_P(4);
+    native_base_doc_ord_array = PG_GETARG_ARRAYTYPE_P(5);
+    tombstone_doc_key_array = PG_GETARG_ARRAYTYPE_P(6);
+    tombstone_base_doc_ord_array = PG_GETARG_ARRAYTYPE_P(7);
+
+    oldcontext = MemoryContextSwitchTo(rsinfo->econtext->ecxt_per_query_memory);
+    base_payload = sae_load_evidence_generation(base_raw);
+    native_payload = sae_load_evidence_generation(native_raw);
+    sae_deconstruct_pg_array(
+        native_doc_ord_array,
+        INT4OID,
+        &native_doc_ord_datums,
+        &native_doc_ord_nulls,
+        &native_doc_ord_count);
+    sae_deconstruct_pg_array(
+        native_doc_key_array,
+        TEXTOID,
+        &native_doc_key_datums,
+        &native_doc_key_nulls,
+        &native_doc_key_count);
+    sae_deconstruct_pg_array(
+        native_base_doc_ord_array,
+        INT4OID,
+        &native_base_doc_ord_datums,
+        &native_base_doc_ord_nulls,
+        &native_base_doc_ord_count);
+    sae_deconstruct_pg_array(
+        tombstone_doc_key_array,
+        TEXTOID,
+        &tombstone_doc_key_datums,
+        &tombstone_doc_key_nulls,
+        &tombstone_doc_key_count);
+    sae_deconstruct_pg_array(
+        tombstone_base_doc_ord_array,
+        INT4OID,
+        &tombstone_base_doc_ord_datums,
+        &tombstone_base_doc_ord_nulls,
+        &tombstone_base_doc_ord_count);
+
+    if (native_doc_ord_count != native_doc_key_count ||
+        native_doc_ord_count != native_base_doc_ord_count)
+    {
+        ereport(ERROR, (errmsg(
+            "native doc ords, keys, and base ords length mismatch")));
+    }
+    if (tombstone_doc_key_count != tombstone_base_doc_ord_count)
+    {
+        ereport(ERROR, (errmsg(
+            "tombstone doc keys and base ords length mismatch")));
+    }
+    if (base_payload->doc_count > (uint32) PG_INT32_MAX ||
+        native_payload->doc_count > (uint32) PG_INT32_MAX)
+    {
+        ereport(ERROR, (errmsg("fold generation doc count exceeds int4")));
+    }
+
+    base_doc_ids = palloc0((Size) base_payload->doc_count * sizeof(*base_doc_ids));
+    for (uint32 i = 0; i < base_payload->doc_count; i++)
+    {
+        const char *doc_id = base_payload->docs[i].document_id;
+
+        if (doc_id == NULL || doc_id[0] == '\0')
+        {
+            base_missing_doc_ids++;
+        }
+        else
+        {
+            base_doc_ids[base_present_doc_ids++] = pstrdup(doc_id);
+        }
+    }
+    if (base_present_doc_ids > 1u)
+    {
+        qsort(
+            base_doc_ids,
+            base_present_doc_ids,
+            sizeof(*base_doc_ids),
+            sae_compare_cstring_ptr);
+        for (uint32 i = 1; i < base_present_doc_ids; i++)
+        {
+            if (strcmp(base_doc_ids[i - 1u], base_doc_ids[i]) == 0)
+            {
+                base_duplicate_doc_ids++;
+            }
+        }
+    }
+
+    native_docs = palloc0(
+        (Size) native_doc_ord_count * sizeof(*native_docs));
+    tombstone_keys = palloc0(
+        (Size) (tombstone_doc_key_count + native_doc_ord_count)
+        * sizeof(*tombstone_keys));
+    tombstone_base_ords = palloc0(
+        (Size) (tombstone_base_doc_ord_count + native_doc_ord_count)
+        * sizeof(*tombstone_base_ords));
+
+    for (int i = 0; i < native_doc_ord_count; i++)
+    {
+        int32 doc_ord = sae_builder_int4(
+            native_doc_ord_datums,
+            native_doc_ord_nulls,
+            i,
+            "native_doc_ords");
+        int32 base_doc_ord = sae_builder_int4(
+            native_base_doc_ord_datums,
+            native_base_doc_ord_nulls,
+            i,
+            "native_base_doc_ords");
+        char *doc_key;
+
+        if (native_doc_key_nulls != NULL && native_doc_key_nulls[i])
+        {
+            ereport(ERROR, (errmsg("native_doc_keys must not contain nulls")));
+        }
+        if (doc_ord < 0 || (uint32) doc_ord >= native_payload->doc_count)
+        {
+            ereport(ERROR, (errmsg("native_doc_ords value out of range")));
+        }
+        if (base_doc_ord >= (int32) base_payload->doc_count)
+        {
+            ereport(ERROR, (errmsg("native_base_doc_ords value out of range")));
+        }
+        doc_key = text_to_cstring(DatumGetTextPP(native_doc_key_datums[i]));
+        if (doc_key[0] == '\0')
+        {
+            continue;
+        }
+        native_docs[native_rows].doc_ord = (uint32) doc_ord;
+        native_docs[native_rows].doc_key = doc_key;
+        native_docs[native_rows].base_doc_ord = base_doc_ord;
+        native_rows++;
+        if (base_doc_ord >= 0)
+        {
+            tombstone_keys[tombstone_key_count++] = doc_key;
+            tombstone_base_ords[tombstone_base_ord_count++] = base_doc_ord;
+        }
+    }
+
+    for (int i = 0; i < tombstone_doc_key_count; i++)
+    {
+        int32 base_doc_ord = sae_builder_int4(
+            tombstone_base_doc_ord_datums,
+            tombstone_base_doc_ord_nulls,
+            i,
+            "tombstone_base_doc_ords");
+        char *doc_key;
+
+        if (tombstone_doc_key_nulls != NULL && tombstone_doc_key_nulls[i])
+        {
+            ereport(ERROR, (errmsg(
+                "tombstone_doc_keys must not contain nulls")));
+        }
+        if (base_doc_ord >= (int32) base_payload->doc_count)
+        {
+            ereport(ERROR, (errmsg(
+                "tombstone_base_doc_ords value out of range")));
+        }
+        doc_key = text_to_cstring(DatumGetTextPP(tombstone_doc_key_datums[i]));
+        if (doc_key[0] == '\0')
+        {
+            continue;
+        }
+        tombstone_keys[tombstone_key_count++] = doc_key;
+        if (base_doc_ord >= 0)
+        {
+            tombstone_base_ords[tombstone_base_ord_count++] = base_doc_ord;
+        }
+    }
+    tombstone_rows = sae_unique_sorted_cstrings(
+        tombstone_keys,
+        tombstone_key_count);
+    tombstone_base_ord_count = sae_unique_sorted_int32(
+        tombstone_base_ords,
+        tombstone_base_ord_count);
+
+    candidates = palloc0(
+        ((Size) base_payload->doc_count + native_rows) * sizeof(*candidates));
+    for (uint32 i = 0; i < base_payload->doc_count; i++)
+    {
+        const char *doc_id = base_payload->docs[i].document_id;
+
+        if (doc_id == NULL || doc_id[0] == '\0')
+        {
+            continue;
+        }
+        if (sae_sorted_cstrings_contains(tombstone_keys, tombstone_rows, doc_id) ||
+            sae_sorted_int32_contains(tombstone_base_ords, tombstone_base_ord_count, (int32) i))
+        {
+            continue;
+        }
+        candidates[candidate_count].doc_key = base_payload->docs[i].document_id;
+        candidates[candidate_count].payload = base_payload;
+        candidates[candidate_count].source_doc_ord = i;
+        candidates[candidate_count].source_priority = 0;
+        candidates[candidate_count].base_doc_ord = (int32) i;
+        candidate_count++;
+        base_rows_kept++;
+    }
+    for (uint32 i = 0; i < native_rows; i++)
+    {
+        candidates[candidate_count].doc_key = native_docs[i].doc_key;
+        candidates[candidate_count].payload = native_payload;
+        candidates[candidate_count].source_doc_ord = native_docs[i].doc_ord;
+        candidates[candidate_count].source_priority = 1;
+        candidates[candidate_count].base_doc_ord = native_docs[i].base_doc_ord;
+        candidate_count++;
+    }
+
+    if (candidate_count > 0u)
+    {
+        qsort(
+            candidates,
+            candidate_count,
+            sizeof(*candidates),
+            sae_compare_fold_doc_key_priority);
+    }
+    fold_docs = palloc0((Size) candidate_count * sizeof(*fold_docs));
+    for (uint32 i = 0; i < candidate_count; i++)
+    {
+        if (i > 0u && strcmp(candidates[i - 1u].doc_key, candidates[i].doc_key) == 0)
+        {
+            continue;
+        }
+        fold_docs[fold_doc_count++] = candidates[i];
+    }
+    if (fold_doc_count > 1u)
+    {
+        qsort(
+            fold_docs,
+            fold_doc_count,
+            sizeof(*fold_docs),
+            sae_compare_fold_doc_key);
+    }
+    if (fold_doc_count > (uint32) PG_INT32_MAX)
+    {
+        ereport(ERROR, (errmsg("folded evidence doc count exceeds int4")));
+    }
+
+    if (native_rows > 0u && fold_doc_count > 0u)
+    {
+        for (uint32 i = 0; i < fold_doc_count; i++)
+        {
+            uint32 start = fold_docs[i].payload->doc_vector_starts[
+                fold_docs[i].source_doc_ord];
+            uint32 end = fold_docs[i].payload->doc_vector_starts[
+                fold_docs[i].source_doc_ord + 1u];
+
+            if (end - start > UINT32_MAX - doc_pair_total)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("folded evidence doc pairs exceed uint32"))
+                );
+            }
+            doc_pair_total += end - start;
+            for (uint32 p = start; p < end; p++)
+            {
+                uint32 atom_id =
+                    fold_docs[i].payload->doc_vectors[p].global_dim_id;
+
+                if (atom_id > max_atom_id)
+                {
+                    max_atom_id = atom_id;
+                }
+            }
+        }
+    }
+
+    if (native_rows > 0u && fold_doc_count > 0u && doc_pair_total > 0u)
+    {
+        atom_count = max_atom_id + 1u;
+        head_candidates = palloc0(
+            (Size) doc_pair_total * sizeof(*head_candidates));
+        head_counts = palloc0(((Size) atom_count + 1u) * sizeof(*head_counts));
+
+        initStringInfo(&buf);
+        appendBinaryStringInfo(&buf, EATM_EVIDENCE_MAGIC, SBMX_MAGIC_LEN);
+        sae_write_u32(&buf, EATM_EVIDENCE_VERSION);
+        sae_write_u32(&buf, (uint32) impact_head_size);
+        sae_write_u32(&buf, fold_doc_count);
+        sae_write_u32(&buf, atom_count);
+        sae_write_u32(&buf, doc_pair_total);
+
+        for (uint32 doc_ord = 0; doc_ord < fold_doc_count; doc_ord++)
+        {
+            const SaePayload *payload = fold_docs[doc_ord].payload;
+            uint32 source_doc_ord = fold_docs[doc_ord].source_doc_ord;
+            uint32 start = payload->doc_vector_starts[source_doc_ord];
+            uint32 end = payload->doc_vector_starts[source_doc_ord + 1u];
+
+            for (uint32 p = start; p < end; p++)
+            {
+                head_candidates[head_candidate_count].atom_id =
+                    payload->doc_vectors[p].global_dim_id;
+                head_candidates[head_candidate_count].doc_ord = doc_ord;
+                head_candidates[head_candidate_count].impact =
+                    payload->doc_vectors[p].impact;
+                head_candidate_count++;
+            }
+        }
+        qsort(
+            head_candidates,
+            head_candidate_count,
+            sizeof(*head_candidates),
+            sae_compare_fold_head_candidate);
+        for (uint32 i = 0; i < head_candidate_count; i++)
+        {
+            uint32 atom_id = head_candidates[i].atom_id;
+            uint32 kept_for_atom = head_counts[atom_id + 1u];
+
+            if (kept_for_atom < (uint32) impact_head_size)
+            {
+                head_counts[atom_id + 1u]++;
+                head_pair_count++;
+            }
+        }
+        for (uint32 atom_id = 0; atom_id < atom_count; atom_id++)
+        {
+            head_counts[atom_id + 1u] += head_counts[atom_id];
+        }
+        sae_write_u32(&buf, head_pair_count);
+
+        for (uint32 i = 0; i < fold_doc_count; i++)
+        {
+            sae_write_cstring(&buf, fold_docs[i].doc_key);
+        }
+        for (uint32 atom_id = 0; atom_id < atom_count; atom_id++)
+        {
+            char atom_name[64];
+
+            pg_snprintf(atom_name, sizeof(atom_name), "atom:%u", atom_id);
+            sae_write_u8(&buf, 1u);
+            sae_write_cstring(&buf, atom_name);
+        }
+
+        sae_write_u32(&buf, 0u);
+        for (uint32 i = 0; i < fold_doc_count; i++)
+        {
+            uint32 start = fold_docs[i].payload->doc_vector_starts[
+                fold_docs[i].source_doc_ord];
+            uint32 end = fold_docs[i].payload->doc_vector_starts[
+                fold_docs[i].source_doc_ord + 1u];
+
+            running_pairs += end - start;
+            sae_write_u32(&buf, running_pairs);
+        }
+        running_pairs = 0;
+        for (uint32 i = 0; i < fold_doc_count; i++)
+        {
+            uint32 ignored_max = max_atom_id;
+
+            sae_append_fold_doc_pairs(
+                &buf,
+                &fold_docs[i],
+                &running_pairs,
+                &ignored_max);
+        }
+
+        for (uint32 atom_id = 0; atom_id <= atom_count; atom_id++)
+        {
+            sae_write_u32(&buf, head_counts[atom_id]);
+        }
+        head_seen = palloc0((Size) atom_count * sizeof(*head_seen));
+        for (uint32 i = 0; i < head_candidate_count; i++)
+        {
+            uint32 atom_id = head_candidates[i].atom_id;
+
+            if (head_seen[atom_id] >= (uint32) impact_head_size)
+            {
+                continue;
+            }
+            head_seen[atom_id]++;
+            sae_write_u32(&buf, head_candidates[i].doc_ord);
+            sae_write_f32(&buf, head_candidates[i].impact);
+        }
+        generation = sae_stringinfo_to_bytea(&buf);
+        pfree(buf.data);
+    }
+
+    tupdesc = BlessTupleDesc(CreateTupleDescCopy(tupdesc));
+    tupstore = tuplestore_begin_heap(true, false, work_mem);
+    rsinfo->returnMode = SFRM_Materialize;
+    rsinfo->setResult = tupstore;
+    rsinfo->setDesc = tupdesc;
+
+    if (generation == NULL)
+    {
+        nulls[0] = true;
+        values[0] = (Datum) 0;
+    }
+    else
+    {
+        values[0] = PointerGetDatum(generation);
+    }
+    values[1] = Int32GetDatum((int32) base_payload->doc_count);
+    values[2] = Int32GetDatum((int32) base_rows_kept);
+    values[3] = Int32GetDatum((int32) base_missing_doc_ids);
+    values[4] = Int32GetDatum((int32) base_duplicate_doc_ids);
+    values[5] = Int32GetDatum((int32) native_rows);
+    values[6] = Int32GetDatum((int32) tombstone_rows);
+    values[7] = Int32GetDatum((int32) fold_doc_count);
+    tuplestore_putvalues(tupstore, tupdesc, values, nulls);
+
+    PG_FREE_IF_COPY(base_raw, 1);
+    PG_FREE_IF_COPY(native_raw, 2);
+    MemoryContextSwitchTo(oldcontext);
+    return (Datum) 0;
 }
 
 PG_FUNCTION_INFO_V1(ii42_onnxruntime_probe);

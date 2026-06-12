@@ -6421,7 +6421,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM false
             OR tail_fold_plan
                 #>>'{{native_execution_profile,fold_payload_builder}}'
-                <> 'sql_cte_c_generation_builder'
+                <> 'c_evidence_atom_fold_generation_builder'
             OR tail_fold_plan
                 #>>'{{native_execution_profile,tail_payload_load_route}}'
                 <> 'c_native_semantic_tail_payload_load'
@@ -6597,7 +6597,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM false
             OR tail_fold_result
                 #>>'{{native_execution_profile,fold_payload_builder}}'
-                <> 'sql_cte_c_generation_builder'
+                <> 'c_evidence_atom_fold_generation_builder'
             OR (
                 tail_fold_result
                 #>>'{{native_execution_profile,c_index_am_fold_attached}}'
