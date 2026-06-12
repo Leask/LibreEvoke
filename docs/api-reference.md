@@ -309,6 +309,10 @@ Important:
 - `ii42_generation_cache_state(regclass)`
 - `ii42_generation_cache_state_json(regclass)`
 - `ii42_generation_cache_preload(regclass)`
+- `ii42_model_semantic_debt_native_log_snapshot(debt_table regclass,
+  index_name regclass)`
+- `ii42_model_semantic_debt_native_log_consistency(debt_table regclass,
+  index_name regclass)`
 
 `ii42_index_maintain(...)` is intended for scheduled convergence of
 pending or stale indexes. It no-ops when no maintenance is needed.
@@ -466,6 +470,13 @@ share-eligible generations or the selected backend-local path for small
 indexes. For model-backed mutable indexes, the diagnostic string also reports
 native semantic payload and native semantic debt-log pages prewarmed from the
 index relation.
+
+`ii42_model_semantic_debt_native_log_snapshot(...)` returns the deterministic
+SQL-ledger snapshot that should be stored in native semantic debt-log pages.
+`ii42_model_semantic_debt_native_log_consistency(...)` compares that expected
+snapshot with the native page payload and reports whether the debt-log lifecycle
+is synchronized. These helpers are diagnostics for mutable model-backed indexes;
+they do not make native semantic posting ingestion authoritative.
 
 `ii42_sae_generation_shared_resident(generation_table, generation_id,
 payload_kind)` is a generation-specific residency probe. It returns `false`

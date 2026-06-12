@@ -854,6 +854,17 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         IF to_regprocedure(
+            'ii42_model_semantic_debt_native_log_snapshot(regclass,regclass)'
+        ) IS NULL
+            OR to_regprocedure(
+                'ii42_model_semantic_debt_native_log_consistency'
+                || '(regclass,regclass)'
+            ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42 semantic debt native log snapshot helpers are missing';
+        END IF;
+
+        IF to_regprocedure(
             'ii42_index_native_semantic_debt_status(regclass)'
         ) IS NULL THEN
             RAISE EXCEPTION
@@ -3174,6 +3185,7 @@ def a200c_semantic_debt_sql() -> str:
         resolve_status jsonb;
         debt_status jsonb;
         debt_log jsonb;
+        debt_log_consistency jsonb;
         maintenance_status jsonb;
     BEGIN
         SELECT ii42_model_semantic_debt_status(
@@ -3328,6 +3340,30 @@ def a200c_semantic_debt_sql() -> str:
                 debt_log;
         END IF;
 
+        SELECT ii42_model_semantic_debt_native_log_consistency(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_log_consistency;
+
+        IF (
+            debt_log_consistency
+            ->>'native_semantic_debt_log_snapshot_consistent'
+        )::boolean IS DISTINCT FROM true
+            OR (debt_log_consistency->>'pending_total_tuples')::int <> 2
+            OR (
+                debt_log_consistency
+                #>>'{expected_snapshot,pending_total_tuples}'
+            )::int <> 2
+            OR (
+                debt_log_consistency
+                #>>'{loaded_snapshot,pending_total_tuples}'
+            )::int <> 2 THEN
+            RAISE EXCEPTION
+                'A200c native debt log consistency mismatch: %',
+                debt_log_consistency;
+        END IF;
+
         SELECT ii42_model_mutable_maintenance_status(
             'docs_a150_idx'::regclass
         )
@@ -3432,6 +3468,25 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION 'A200c resolved debt status mismatch: %',
                 debt_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_native_log_consistency(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_log_consistency;
+
+        IF (
+            debt_log_consistency
+            ->>'native_semantic_debt_log_snapshot_consistent'
+        )::boolean IS DISTINCT FROM true
+            OR (debt_log_consistency->>'pending_total_tuples')::int <> 0
+            OR (
+                debt_log_consistency->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A200c resolved native debt log consistency mismatch: %',
+                debt_log_consistency;
         END IF;
     END;
     $$;

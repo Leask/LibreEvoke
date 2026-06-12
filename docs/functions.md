@@ -108,6 +108,8 @@ generation cache state for connection pools.
 | `ii42_generation_cache_preload` | `(index_name regclass)` | `text` | Preload index payload into generation cache. | Connection-pool warmup. |
 | `ii42_generation_cache_state` | `(index_name regclass)` | `text` | Inspect generation cache state. | Cache diagnostics. |
 | `ii42_generation_cache_clear` | `()` | `int4` | Clear generation cache. | Cache ops/debugging. |
+| `ii42_model_semantic_debt_native_log_snapshot` | `(debt_table regclass, index_name regclass)` | `jsonb` | Build the deterministic SQL-ledger snapshot expected in native semantic debt-log pages. | Mutable model diagnostics. |
+| `ii42_model_semantic_debt_native_log_consistency` | `(debt_table regclass, index_name regclass)` | `jsonb` | Compare native semantic debt-log pages with the authoritative SQL debt ledger snapshot. | Mutable model diagnostics. |
 
 ## Local Match / Score Helpers
 

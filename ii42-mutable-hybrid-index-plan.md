@@ -1434,6 +1434,9 @@ The current shared delta implementation is intentionally narrow:
   and lightweight folds now also validate/prewarm structurally valid native
   debt-log pages, so semantic payload pages and maintenance-facing debt-log pages
   share the same native tail lifecycle hooks.
+  `ii42_model_semantic_debt_native_log_snapshot(...)` and
+  `ii42_model_semantic_debt_native_log_consistency(...)` expose the exact
+  SQL-ledger snapshot contract and verify that native debt-log bytes match it.
 - the built-in C worker candidate comparator now carries the same shared-holder
   convergence signals as the SQL due helper: semantic shared-resident repair,
   lexical delta publish due, tombstone delta publish due, and covered-delta

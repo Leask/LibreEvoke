@@ -1288,7 +1288,10 @@ Current completed slice:
    preserved. Manual preload, auto-preload, and lightweight fold execution now
    also validate/prewarm structurally valid native debt-log pages and report
    `native_semantic_debt_log_prewarmed_pages`, keeping maintenance-facing native
-   pages on the same lifecycle path as native semantic payload pages.
+   pages on the same lifecycle path as native semantic payload pages. The
+   SQL-visible snapshot/consistency helpers expose the deterministic ledger
+   contract stored in native pages, giving operators and regression tests a
+   stable consumer surface before direct native semantic ingestion is promoted.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also

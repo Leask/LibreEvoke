@@ -8783,12 +8783,12 @@ OID and generation id so it can participate in the same maintenance status and
 future worker scheduling model without introducing a separate SAE scheduler.
 $ii42_comment$;
 
-CREATE FUNCTION ii42_model_semantic_debt_sync_native_counters(
+CREATE FUNCTION ii42_model_semantic_debt_native_log_snapshot(
     debt_table regclass,
     index_name regclass
 )
 RETURNS jsonb
-LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
@@ -8797,12 +8797,6 @@ DECLARE
     stats record;
     pending_rows jsonb := '[]'::jsonb;
     pending_total int8 := 0;
-    pending_record_count int4 := 0;
-    debt_snapshot jsonb := '{}'::jsonb;
-    debt_snapshot_bytes bytea := ''::bytea;
-    debt_snapshot_byte_count int8 := 0;
-    native_status text;
-    native_log_status text;
 BEGIN
     options := ii42_index_model_options(index_name);
     generation_id := options->>'generation_id';
@@ -8838,11 +8832,6 @@ BEGIN
         + COALESCE(stats.pending_replace_rows, 0)
         + COALESCE(stats.pending_delete_rows, 0);
 
-    pending_record_count := CASE
-        WHEN pending_total > 2147483647 THEN 2147483647
-        ELSE pending_total::int4
-    END;
-
     IF pending_total > 0 THEN
         EXECUTE format(
             'SELECT COALESCE(jsonb_agg('
@@ -8867,25 +8856,169 @@ BEGIN
         )
         INTO pending_rows
         USING index_name::oid, generation_id;
+    END IF;
 
-        debt_snapshot := jsonb_build_object(
-            'api_version', 'A210',
-            'kind', 'semantic_debt_log_snapshot',
-            'index_oid', index_name::oid::text,
-            'index_name', index_name::text,
-            'debt_table', debt_table::text,
-            'generation_id', generation_id,
-            'pending_total_tuples', pending_total,
-            'pending_encode_tuples',
-                COALESCE(stats.pending_encode_rows, 0),
-            'pending_replace_tuples',
-                COALESCE(stats.pending_replace_rows, 0),
-            'pending_delete_tuples',
-                COALESCE(stats.pending_delete_rows, 0),
-            'pending_encode_bytes_estimate',
-                COALESCE(stats.pending_bytes_estimate, 0),
-            'rows', pending_rows
-        );
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'kind', 'semantic_debt_log_snapshot',
+        'index_oid', index_name::oid::text,
+        'index_name', index_name::text,
+        'debt_table', debt_table::text,
+        'generation_id', generation_id,
+        'pending_total_tuples', pending_total,
+        'pending_encode_tuples', COALESCE(stats.pending_encode_rows, 0),
+        'pending_replace_tuples', COALESCE(stats.pending_replace_rows, 0),
+        'pending_delete_tuples', COALESCE(stats.pending_delete_rows, 0),
+        'pending_encode_bytes_estimate',
+            COALESCE(stats.pending_bytes_estimate, 0),
+        'failed_tuples', COALESCE(stats.failed_rows, 0),
+        'rows', pending_rows
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_debt_native_log_snapshot(
+    regclass,
+    regclass
+) IS
+$ii42_comment$
+Return the deterministic A210 native semantic debt-log snapshot expected from
+the authoritative SQL semantic debt ledger. The native debt log stores this
+snapshot as opaque bytes, so this helper is the stable SQL-side consumer contract
+for validation, maintenance diagnostics, and future native ingestion work.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_debt_native_log_consistency(
+    debt_table regclass,
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    expected_snapshot jsonb;
+    native_state jsonb := '{}'::jsonb;
+    loaded_snapshot jsonb;
+    pending_total int8;
+    present boolean := false;
+    valid boolean := true;
+    consistent boolean := false;
+    load_error text;
+BEGIN
+    expected_snapshot := ii42_model_semantic_debt_native_log_snapshot(
+        debt_table,
+        index_name
+    );
+    pending_total := COALESCE(
+        (expected_snapshot->>'pending_total_tuples')::int8,
+        0
+    );
+
+    BEGIN
+        native_state :=
+            ii42_generation_cache_state_json(index_name)->'native_semantic_debt';
+        present := COALESCE((native_state->>'log_present')::boolean, false);
+        valid := COALESCE((native_state->>'log_valid')::boolean, true);
+    EXCEPTION WHEN others THEN
+        load_error := SQLERRM;
+        native_state := jsonb_build_object('error', load_error);
+        present := false;
+        valid := false;
+    END;
+
+    IF pending_total > 0 AND present AND valid THEN
+        BEGIN
+            loaded_snapshot := convert_from(
+                ii42_index_native_semantic_debt_log_load(index_name),
+                'UTF8'
+            )::jsonb;
+        EXCEPTION WHEN others THEN
+            load_error := SQLERRM;
+            loaded_snapshot := NULL;
+        END;
+    END IF;
+
+    consistent := CASE
+        WHEN pending_total = 0 THEN NOT present
+        WHEN pending_total > 0 THEN
+            present AND valid AND loaded_snapshot = expected_snapshot
+        ELSE false
+    END;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_debt_native_log_consistency',
+        'index_name', index_name::text,
+        'debt_table', debt_table::text,
+        'native_semantic_debt_log_snapshot_consistent', consistent,
+        'pending_total_tuples', pending_total,
+        'native_semantic_debt_log_present', present,
+        'native_semantic_debt_log_valid', valid,
+        'native_semantic_debt_log_bytes',
+            COALESCE((native_state->>'log_bytes')::int8, 0),
+        'native_semantic_debt_log_records',
+            COALESCE((native_state->>'log_records')::int8, 0),
+        'expected_snapshot', expected_snapshot,
+        'loaded_snapshot', loaded_snapshot,
+        'native_state', native_state,
+        'load_error', load_error
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_debt_native_log_consistency(
+    regclass,
+    regclass
+) IS
+$ii42_comment$
+Validate that the native semantic debt-log page payload matches the deterministic
+snapshot derived from the authoritative SQL semantic debt ledger. This is an
+operator and regression helper for the native debt-log lifecycle; it does not
+make native index-AM semantic posting ingestion authoritative yet.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_debt_sync_native_counters(
+    debt_table regclass,
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    generation_id text;
+    debt_snapshot jsonb := '{}'::jsonb;
+    debt_snapshot_bytes bytea := ''::bytea;
+    debt_snapshot_byte_count int8 := 0;
+    pending_total int8 := 0;
+    pending_record_count int4 := 0;
+    native_status text;
+    native_log_status text;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    IF NULLIF(generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+
+    debt_snapshot := ii42_model_semantic_debt_native_log_snapshot(
+        debt_table,
+        index_name
+    );
+    pending_total := COALESCE(
+        (debt_snapshot->>'pending_total_tuples')::int8,
+        0
+    );
+    pending_record_count := CASE
+        WHEN pending_total > 2147483647 THEN 2147483647
+        ELSE pending_total::int4
+    END;
+
+    IF pending_total > 0 THEN
         debt_snapshot_bytes := convert_to(debt_snapshot::text, 'UTF8');
         debt_snapshot_byte_count := length(debt_snapshot_bytes);
         native_log_status := ii42_index_native_semantic_debt_log_store(
@@ -8902,26 +9035,48 @@ BEGIN
     native_status := ii42_index_native_semantic_debt_set(
         index_name,
         CASE
-            WHEN COALESCE(stats.pending_encode_rows, 0) > 2147483647
+            WHEN COALESCE(
+                (debt_snapshot->>'pending_encode_tuples')::int8,
+                0
+            ) > 2147483647
                 THEN 2147483647
-            ELSE COALESCE(stats.pending_encode_rows, 0)::int4
+            ELSE COALESCE(
+                (debt_snapshot->>'pending_encode_tuples')::int8,
+                0
+            )::int4
         END,
         CASE
-            WHEN COALESCE(stats.pending_replace_rows, 0) > 2147483647
+            WHEN COALESCE(
+                (debt_snapshot->>'pending_replace_tuples')::int8,
+                0
+            ) > 2147483647
                 THEN 2147483647
-            ELSE COALESCE(stats.pending_replace_rows, 0)::int4
+            ELSE COALESCE(
+                (debt_snapshot->>'pending_replace_tuples')::int8,
+                0
+            )::int4
         END,
         CASE
-            WHEN COALESCE(stats.pending_delete_rows, 0) > 2147483647
+            WHEN COALESCE(
+                (debt_snapshot->>'pending_delete_tuples')::int8,
+                0
+            ) > 2147483647
                 THEN 2147483647
-            ELSE COALESCE(stats.pending_delete_rows, 0)::int4
+            ELSE COALESCE(
+                (debt_snapshot->>'pending_delete_tuples')::int8,
+                0
+            )::int4
         END,
         CASE
-            WHEN COALESCE(stats.failed_rows, 0) > 2147483647
+            WHEN COALESCE((debt_snapshot->>'failed_tuples')::int8, 0)
+                > 2147483647
                 THEN 2147483647
-            ELSE COALESCE(stats.failed_rows, 0)::int4
+            ELSE COALESCE((debt_snapshot->>'failed_tuples')::int8, 0)::int4
         END,
-        COALESCE(stats.pending_bytes_estimate, 0)::int8
+        COALESCE(
+            (debt_snapshot->>'pending_encode_bytes_estimate')::int8,
+            0
+        )
     );
 
     RETURN jsonb_build_object(
@@ -8937,13 +9092,21 @@ BEGIN
         'native_semantic_debt_log_record_count', pending_record_count,
         'native_semantic_debt_log_bytes', debt_snapshot_byte_count,
         'native_semantic_debt_log_status', native_log_status,
-        'pending_encode_tuples', COALESCE(stats.pending_encode_rows, 0),
-        'pending_replace_tuples', COALESCE(stats.pending_replace_rows, 0),
-        'pending_delete_tuples', COALESCE(stats.pending_delete_rows, 0),
+        'pending_encode_tuples',
+            COALESCE((debt_snapshot->>'pending_encode_tuples')::int8, 0),
+        'pending_replace_tuples',
+            COALESCE((debt_snapshot->>'pending_replace_tuples')::int8, 0),
+        'pending_delete_tuples',
+            COALESCE((debt_snapshot->>'pending_delete_tuples')::int8, 0),
         'pending_total_tuples', pending_total,
         'pending_encode_bytes_estimate',
-            COALESCE(stats.pending_bytes_estimate, 0),
-        'failed_tuples', COALESCE(stats.failed_rows, 0),
+            COALESCE(
+                (debt_snapshot->>'pending_encode_bytes_estimate')::int8,
+                0
+            ),
+        'failed_tuples',
+            COALESCE((debt_snapshot->>'failed_tuples')::int8, 0),
+        'expected_snapshot', debt_snapshot,
         'native_status', native_status
     );
 END;
