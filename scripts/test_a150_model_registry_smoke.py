@@ -918,6 +918,9 @@ def smoke_sql(model_path: Path) -> str:
             ) IS NULL
             OR to_regprocedure(
                 'ii42_index_native_semantic_debt_log_clear(regclass)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_index_native_semantic_tail_clear(regclass)'
             ) IS NULL THEN
             RAISE EXCEPTION
                 'native semantic debt log storage functions are missing';
@@ -6245,6 +6248,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 NOT LIKE '%present=false%'
             OR (
                 tail_fold_result->'native_tail_fold_apply'
+                ->>'native_tail_clear_route'
+            ) <> 'c_native_semantic_tail_clear_via_model_generation_upsert'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
                 ->>'native_tombstone_status_after'
             )
                 NOT LIKE '%present=false%'
@@ -6267,6 +6274,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 tail_fold_result
                 #>>'{{native_execution_profile,c_index_am_fold_attached}}'
             )::boolean IS DISTINCT FROM false
+            OR (
+                tail_fold_result
+                #>>'{{native_execution_profile,tail_clear_route}}'
+            ) <> 'c_native_semantic_tail_clear_via_model_generation_upsert'
         THEN
             RAISE EXCEPTION
                 'A210 native semantic tail fold apply mismatch: %',
@@ -6986,6 +6997,8 @@ def a160_generation_delete_sql() -> str:
         semantic_delta_generation_id text;
         semantic_delta_rows int;
         native_status text;
+        native_debt_log_status text;
+        native_tombstone_status text;
         debt_status jsonb;
     BEGIN
         semantic_delta_generation_id :=
@@ -7025,6 +7038,38 @@ def a160_generation_delete_sql() -> str:
             0,
             0
         );
+        PERFORM ii42_index_native_semantic_debt_log_store(
+            'docs_a150_idx'::regclass,
+            convert_to(
+                '[{{"doc_key":"a160-upsert-clear-debt-log"}}]',
+                'UTF8'
+            ),
+            1
+        );
+        PERFORM ii42_index_native_semantic_tombstone_store(
+            'docs_a150_idx'::regclass,
+            convert_to(
+                '[{{"doc_key":"a160-upsert-clear-tombstone",'
+                || '"base_doc_ord":0}}]',
+                'UTF8'
+            ),
+            1
+        );
+        SELECT ii42_index_native_semantic_debt_log_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO native_debt_log_status;
+        SELECT ii42_index_native_semantic_tombstone_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO native_tombstone_status;
+        IF native_debt_log_status NOT LIKE '%present=true%'
+            OR native_tombstone_status NOT LIKE '%present=true%' THEN
+            RAISE EXCEPTION
+                'expected native tail segments before base upsert: % / %',
+                native_debt_log_status,
+                native_tombstone_status;
+        END IF;
         PERFORM ii42_model_generation_upsert(
             'docs_a150_idx'::regclass,
             {builder_expr},
@@ -7050,6 +7095,21 @@ def a160_generation_delete_sql() -> str:
             RAISE EXCEPTION
                 'base upsert should clear native semantic tail: %',
                 native_status;
+        END IF;
+        SELECT ii42_index_native_semantic_debt_log_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO native_debt_log_status;
+        SELECT ii42_index_native_semantic_tombstone_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO native_tombstone_status;
+        IF native_debt_log_status NOT LIKE '%present=false%'
+            OR native_tombstone_status NOT LIKE '%present=false%' THEN
+            RAISE EXCEPTION
+                'base upsert should clear native semantic tail segments: % / %',
+                native_debt_log_status,
+                native_tombstone_status;
         END IF;
         SELECT ii42_model_semantic_debt_status(
             'a150.semantic_debt'::regclass,

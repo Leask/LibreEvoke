@@ -880,6 +880,9 @@ static void ii42_am_validate_native_semantic_tombstone(
     const ii42_am_meta_page *meta,
     ii42_am_native_semantic_delta_validation_state *state
 );
+static uint32 ii42_am_next_semantic_debt_log_generation(
+    const ii42_am_meta_page *meta
+);
 static uint32 ii42_am_next_semantic_tombstone_generation(
     const ii42_am_meta_page *meta
 );
@@ -909,6 +912,7 @@ Datum ii42_index_native_semantic_delta_validate(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_store(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_load(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_clear(PG_FUNCTION_ARGS);
+Datum ii42_index_native_semantic_tail_clear(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_debt_status(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_debt_set(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_debt_log_status(PG_FUNCTION_ARGS);
@@ -29587,6 +29591,157 @@ ii42_index_native_semantic_delta_clear(PG_FUNCTION_ARGS)
     ii42_am_store_native_semantic_delta(indexRelation, NULL, 0, 0);
     ii42_am_read_meta(indexRelation, &meta);
     result = ii42_am_native_semantic_delta_status_text(indexRelation, &meta);
+    index_close(indexRelation, ShareUpdateExclusiveLock);
+
+    PG_RETURN_TEXT_P(result);
+}
+
+static void
+ii42_am_clear_native_semantic_tail(Relation indexRelation)
+{
+    Buffer meta_buffer = InvalidBuffer;
+    bool meta_buffer_locked = false;
+
+    ii42_am_lock_maintenance(indexRelation);
+    PG_TRY();
+    {
+        Page meta_page_raw;
+        ii42_am_meta_page *meta;
+        uint32 next_semantic_delta_generation;
+        uint32 next_semantic_debt_log_generation;
+        uint32 next_semantic_tombstone_generation;
+
+        meta_buffer = ReadBufferExtended(
+            indexRelation,
+            MAIN_FORKNUM,
+            0,
+            RBM_NORMAL,
+            NULL
+        );
+        LockBuffer(meta_buffer, BUFFER_LOCK_EXCLUSIVE);
+        meta_buffer_locked = true;
+        meta_page_raw = BufferGetPage(meta_buffer);
+        meta = (ii42_am_meta_page *) PageGetContents(meta_page_raw);
+        if (meta->magic != II42_AM_MAGIC ||
+            meta->version != II42_AM_VERSION ||
+            meta->page_kind != II42_AM_PAGE_META)
+        {
+            ereport(ERROR, (errmsg("invalid ii42 index metapage")));
+        }
+        if (!ii42_am_meta_uses_segmented_storage(meta))
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("unsupported ii42 index storage layout"),
+                    errhint("Rebuild the index to use segmented generations.")
+                )
+            );
+        }
+
+        next_semantic_delta_generation =
+            ii42_am_next_semantic_delta_generation(meta);
+        next_semantic_debt_log_generation =
+            ii42_am_next_semantic_debt_log_generation(meta);
+        next_semantic_tombstone_generation =
+            ii42_am_next_semantic_tombstone_generation(meta);
+
+        meta->semantic_delta_start_blkno = 0;
+        meta->semantic_delta_data_pages = 0;
+        meta->semantic_delta_generation = next_semantic_delta_generation;
+        meta->semantic_delta_record_count = 0;
+        meta->semantic_delta_bytes_len = 0;
+        meta->semantic_debt_log_start_blkno = 0;
+        meta->semantic_debt_log_data_pages = 0;
+        meta->semantic_debt_log_generation = next_semantic_debt_log_generation;
+        meta->semantic_debt_log_record_count = 0;
+        meta->semantic_debt_log_bytes_len = 0;
+        meta->semantic_tombstone_start_blkno = 0;
+        meta->semantic_tombstone_data_pages = 0;
+        meta->semantic_tombstone_generation =
+            next_semantic_tombstone_generation;
+        meta->semantic_tombstone_record_count = 0;
+        meta->semantic_tombstone_bytes_len = 0;
+
+        MarkBufferDirty(meta_buffer);
+        if (RelationNeedsWAL(indexRelation))
+        {
+            XLogRecPtr recptr;
+
+            recptr = log_newpage_buffer(meta_buffer, false);
+            PageSetLSN(meta_page_raw, recptr);
+            XLogFlush(recptr);
+        }
+        UnlockReleaseBuffer(meta_buffer);
+        meta_buffer_locked = false;
+
+        (void) ii42_am_try_truncate_unused_tail(indexRelation);
+    }
+    PG_CATCH();
+    {
+        if (meta_buffer_locked)
+        {
+            UnlockReleaseBuffer(meta_buffer);
+        }
+        ii42_am_unlock_maintenance(indexRelation);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+    ii42_am_unlock_maintenance(indexRelation);
+}
+
+static text *
+ii42_am_native_semantic_tail_clear_status_text(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+)
+{
+    char *state;
+
+    state = psprintf(
+        "ii42_native_semantic_tail_clear("
+        "index_oid=%u, "
+        "semantic_delta_present=%s, "
+        "semantic_delta_generation=%u, "
+        "semantic_debt_log_present=%s, "
+        "semantic_debt_log_generation=%u, "
+        "semantic_tombstone_present=%s, "
+        "semantic_tombstone_generation=%u, "
+        "relation_blocks=%u)",
+        RelationGetRelid(indexRelation),
+        meta->semantic_delta_bytes_len > 0 &&
+            meta->semantic_delta_data_pages > 0 ? "true" : "false",
+        meta->semantic_delta_generation,
+        meta->semantic_debt_log_bytes_len > 0 &&
+            meta->semantic_debt_log_data_pages > 0 ? "true" : "false",
+        meta->semantic_debt_log_generation,
+        meta->semantic_tombstone_bytes_len > 0 &&
+            meta->semantic_tombstone_data_pages > 0 ? "true" : "false",
+        meta->semantic_tombstone_generation,
+        ii42_am_relation_nblocks(indexRelation)
+    );
+    return cstring_to_text(state);
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_native_semantic_tail_clear);
+Datum
+ii42_index_native_semantic_tail_clear(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ii42_am_meta_page meta;
+    text *result;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, ShareUpdateExclusiveLock);
+    ii42_am_require_index_relation(indexRelation);
+    ii42_am_require_index_owner(indexRelation);
+    ii42_am_clear_native_semantic_tail(indexRelation);
+    ii42_am_read_meta(indexRelation, &meta);
+    result = ii42_am_native_semantic_tail_clear_status_text(
+        indexRelation,
+        &meta
+    );
     index_close(indexRelation, ShareUpdateExclusiveLock);
 
     PG_RETURN_TEXT_P(result);

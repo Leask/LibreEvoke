@@ -155,6 +155,11 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_delta_clear'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
+CREATE FUNCTION ii42_index_native_semantic_tail_clear(index_name regclass)
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_tail_clear'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
 CREATE FUNCTION ii42_index_native_semantic_debt_status(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_debt_status'
@@ -261,6 +266,9 @@ COMMENT ON FUNCTION ii42_index_native_semantic_delta_load(regclass) IS
 
 COMMENT ON FUNCTION ii42_index_native_semantic_delta_clear(regclass) IS
 'Clear the current A200g native semantic delta metapage pointer.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_tail_clear(regclass) IS
+'Clear A210 native semantic delta, debt-log, and tombstone tail segments in one C maintenance primitive.';
 
 COMMENT ON FUNCTION ii42_index_native_semantic_debt_status(regclass) IS
 'Return the A210 native index-relation semantic debt counter mirror.';
@@ -5910,7 +5918,7 @@ BEGIN
             generation_table,
             semantic_delta_generation_id
         );
-        PERFORM ii42_index_native_semantic_delta_clear(index_name);
+        PERFORM ii42_index_native_semantic_tail_clear(index_name);
     END IF;
     PERFORM ii42_model_semantic_debt_sync_configured_native_counters(
         index_name
@@ -5926,9 +5934,9 @@ COMMENT ON FUNCTION ii42_model_generation_upsert(
 $ii42_comment$
 Publish a model-backed generation payload using compatibility metadata from
 an ii42 index. Replacing the base generation invalidates any materialized
-semantic delta generation and native semantic tail attached to the previous
-base payload, then resynchronizes native semantic debt counters from the
-configured SQL ledger.
+semantic delta generation and clears the previous native semantic tail,
+including native semantic delta, debt-log, and tombstone segments, then
+resynchronizes native semantic debt counters from the configured SQL ledger.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_generation_upsert_file(
@@ -12044,6 +12052,8 @@ DECLARE
     overlay_deleted int8 := 0;
     debt_deleted int8 := 0;
     native_counter_sync jsonb := '{}'::jsonb;
+    native_tail_clear_route text :=
+        'c_native_semantic_tail_clear_via_model_generation_upsert';
 BEGIN
     IF effective_head_size <= 0 THEN
         RAISE EXCEPTION
@@ -12397,13 +12407,13 @@ BEGIN
         GET DIAGNOSTICS debt_deleted = ROW_COUNT;
     END IF;
 
+    native_status_after := ii42_index_native_semantic_delta_status(index_name);
     native_tombstone_status_after :=
-        ii42_index_native_semantic_tombstone_clear(index_name);
+        ii42_index_native_semantic_tombstone_status(index_name);
     native_debt_log_status_after :=
-        ii42_index_native_semantic_debt_log_clear(index_name);
+        ii42_index_native_semantic_debt_log_status(index_name);
     native_counter_sync :=
         ii42_model_semantic_debt_sync_configured_native_counters(index_name);
-    native_status_after := ii42_index_native_semantic_delta_status(index_name);
     after_delta_status := ii42_model_mutable_semantic_delta_status(index_name);
 
     RETURN jsonb_build_object(
@@ -12426,6 +12436,7 @@ BEGIN
         'payload_validation', generation_validation,
         'native_status_before', native_status_before,
         'native_status_after', native_status_after,
+        'native_tail_clear_route', native_tail_clear_route,
         'native_tombstone_status_before', native_tombstone_status_before,
         'native_tombstone_status_after', native_tombstone_status_after,
         'native_debt_log_status_after', native_debt_log_status_after,
@@ -12446,6 +12457,7 @@ BEGIN
             'native_tombstone_source', native_tombstone_source,
             'uses_sql_temp_tables', true,
             'heap_scan_required', false,
+            'tail_clear_route', native_tail_clear_route,
             'c_index_am_fold_attached', false,
             'next_c_migration_step',
                 'native_c_tail_fold_storage_primitives'

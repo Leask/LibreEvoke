@@ -1652,6 +1652,11 @@ The append/merge and tail-fold SQL surfaces now also return
 temp-table use, route, target, and the next C/index-AM migration step. That
 profile is the observability contract for replacing the remaining PL/pgSQL
 storage loops without changing the surrounding lifecycle API.
+Base-generation replacement and native tail-fold cleanup now use the same C
+native-tail clear primitive to drop semantic delta, debt-log, and tombstone
+segments under one maintenance lock. That closes the cleanup side of the native
+lifecycle; the remaining C migration is the merge/build side of direct semantic
+posting ingestion and fold payload construction.
 `ii42_model_semantic_native_ingestion_batch(index, max_rows)` now packages the
 same validated stream into a deterministic bounded batch: sorted records, row
 counts, operation counts, input-byte totals, input-completeness checks, current
