@@ -348,6 +348,12 @@ that the present C primitives are attached while still exposing
 `single_call_c_index_am_posting_writer_attached=false`; this gives the final
 C/index-AM writer a stable replacement target without letting lifecycle status
 over-claim completion.
+`ii42_model_semantic_native_posting_writer_apply(...)` is the current mutating
+single-call SQL entrypoint over those primitives. It takes the same maintenance
+lock as the worker path, delegates to native semantic debt maintenance, and
+returns before/after writer plans. This narrows the remaining migration target
+to replacing that SQL body with one C/index-AM writer call, not changing worker
+or operator-facing semantics.
 The encoded empty-tail and append/merge apply results now also expose
 `worker_handoff_contract = A210.encoded_native_page_apply.v1` plus the
 native-debt batch manifest hash, resolve-lock summary, and resolve-batch summary
@@ -1832,10 +1838,14 @@ same native debt-log snapshot as the SQL control plane without depending on
 volatile timestamps or SQL staging state.
 `ii42_model_semantic_native_posting_writer_plan(...)` is the current final
 writer gate on top of that manifest. It keeps SQL orchestration visible as
-`plpgsql_sql_control_plane_over_c_primitives`, records the target
+`single_sql_native_posting_writer_over_c_primitives`, records the target
 `single_c_index_am_posting_writer`, and embeds the writer plan in aggregate
 mutable maintenance status so scheduler/operator code can make one decision
 without traversing batch, payload, handoff, and query-encoder plans separately.
+The matching mutating entrypoint,
+`ii42_model_semantic_native_posting_writer_apply(...)`, already exercises that
+single-call SQL route and returns the same before/after plan contract while
+keeping `single_call_c_index_am_posting_writer_attached=false`.
 `ii42_model_semantic_native_ingestion_encoded_handoff_profile(...)` now moves
 the pre-encoded worker handoff validation into C as well. Empty-tail and
 append/merge page-apply builders both consume that single profile for

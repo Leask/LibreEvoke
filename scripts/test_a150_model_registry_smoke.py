@@ -1033,6 +1033,14 @@ def smoke_sql(model_path: Path) -> str:
                 'ii42_model_semantic_debt_maintain_native is missing';
         END IF;
 
+        IF to_regprocedure(
+            'ii42_model_semantic_native_posting_writer_apply'
+            || '(regclass,integer)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_semantic_native_posting_writer_apply is missing';
+        END IF;
+
         SELECT pg_get_functiondef(
             'ii42_index_maintain_due(integer)'::regprocedure
         )
@@ -4301,9 +4309,16 @@ def a200c_semantic_debt_sql() -> str:
             OR native_posting_writer_plan->>'writer_blocker'
                 <> 'single_call_c_index_am_posting_writer_not_attached'
             OR native_posting_writer_plan->>'current_orchestration'
-                <> 'plpgsql_sql_control_plane_over_c_primitives'
+                <> 'single_sql_native_posting_writer_over_c_primitives'
             OR native_posting_writer_plan->>'target_orchestration'
                 <> 'single_c_index_am_posting_writer'
+            OR (
+                native_posting_writer_plan
+                ->>'single_call_sql_native_posting_writer_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_posting_writer_plan
+                ->>'single_call_sql_native_posting_writer_contract'
+                <> 'A210.native_posting_writer_apply.v1'
             OR (
                 native_posting_writer_plan
                 ->>'sql_query_time_encoder_invocation_attached'
@@ -5116,6 +5131,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         native_ingestion_batch jsonb;
         native_authority_handoff_plan jsonb;
         native_posting_writer_plan jsonb;
+        native_posting_writer_apply jsonb;
         native_payload_plan jsonb;
     BEGIN
         PERFORM ii42_model_semantic_debt_record(
@@ -5413,11 +5429,43 @@ def a200d_semantic_debt_maintain_sql() -> str:
             '{"source": "a210-native-maintain"}'::jsonb
         );
 
-        SELECT ii42_model_semantic_debt_maintain_native(
+        SELECT ii42_model_semantic_native_posting_writer_apply(
             'docs_a150_idx'::regclass,
             10
         )
-        INTO maintain_status;
+        INTO native_posting_writer_apply;
+
+        IF native_posting_writer_apply->>'api_version' <> 'A210'
+            OR native_posting_writer_apply->>'operation'
+                <> 'semantic_native_posting_writer_apply'
+            OR (
+                native_posting_writer_apply->>'applied'
+            )::boolean IS DISTINCT FROM true
+            OR native_posting_writer_apply->>'reason'
+                <> 'semantic_debt_processed_and_delta_published'
+            OR (
+                native_posting_writer_apply
+                ->>'single_call_sql_native_posting_writer_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_apply
+                ->>'single_call_c_index_am_posting_writer_attached'
+            )::boolean IS DISTINCT FROM false
+            OR native_posting_writer_apply->>'current_orchestration'
+                <> 'single_sql_native_posting_writer_over_c_primitives'
+            OR native_posting_writer_apply->>'target_orchestration'
+                <> 'single_c_index_am_posting_writer'
+            OR (
+                native_posting_writer_apply->>'writer_ready_after'
+            )::boolean IS DISTINCT FROM false
+            OR native_posting_writer_apply->>'writer_blocker_after'
+                <> 'no_native_records' THEN
+            RAISE EXCEPTION
+                'A210 native posting writer apply mismatch: %',
+                native_posting_writer_apply;
+        END IF;
+
+        maintain_status := native_posting_writer_apply->'maintain_result';
 
         IF maintain_status->>'api_version' <> 'A200e'
             OR maintain_status->>'operation' <> 'semantic_debt_maintain'
@@ -5840,6 +5888,13 @@ def a200d_semantic_debt_maintain_sql() -> str:
             )::boolean IS DISTINCT FROM false
             OR native_posting_writer_plan->>'writer_blocker'
                 <> 'single_call_c_index_am_posting_writer_not_attached'
+            OR (
+                native_posting_writer_plan
+                ->>'single_call_sql_native_posting_writer_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_posting_writer_plan
+                ->>'single_call_sql_native_posting_writer_contract'
+                <> 'A210.native_posting_writer_apply.v1'
             OR (
                 native_posting_writer_plan
                 #>>'{sql_ledger_preflight,ready}'

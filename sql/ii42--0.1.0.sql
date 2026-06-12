@@ -11152,6 +11152,7 @@ DECLARE
     empty_tail_apply_attached boolean := false;
     append_merge_apply_attached boolean := false;
     encoded_worker_data_plane_attached boolean := false;
+    single_call_sql_writer_attached boolean := false;
     current_c_primitives_attached boolean := false;
     writer_ready boolean := false;
     writer_blocker text := 'none';
@@ -11257,6 +11258,9 @@ BEGIN
     native_tail_store_attached := to_regprocedure(
         'ii42_index_native_semantic_tail_store' ||
         '(regclass,bytea,integer,bytea,integer)'
+    ) IS NOT NULL;
+    single_call_sql_writer_attached := to_regprocedure(
+        'ii42_model_semantic_native_posting_writer_apply(regclass,int4)'
     ) IS NOT NULL;
 
     final_writer_attached := COALESCE(
@@ -11380,6 +11384,14 @@ BEGIN
         'append_merge_apply_attached', append_merge_apply_attached,
         'encoded_worker_data_plane_attached',
             encoded_worker_data_plane_attached,
+        'single_call_sql_native_posting_writer_attached',
+            single_call_sql_writer_attached,
+        'single_call_sql_native_posting_writer_contract',
+            CASE
+                WHEN single_call_sql_writer_attached
+                THEN 'A210.native_posting_writer_apply.v1'
+                ELSE NULL
+            END,
         'sql_query_time_encoder_invocation_attached',
             sql_query_encoder_attached,
         'sql_query_time_encoder_failure_accounting_attached',
@@ -11397,9 +11409,19 @@ BEGIN
         'writer_ready', writer_ready,
         'writer_blocker', writer_blocker,
         'current_orchestration',
-            'plpgsql_sql_control_plane_over_c_primitives',
+            CASE
+                WHEN single_call_sql_writer_attached
+                THEN 'single_sql_native_posting_writer_over_c_primitives'
+                ELSE 'plpgsql_sql_control_plane_over_c_primitives'
+            END,
         'target_orchestration', 'single_c_index_am_posting_writer',
         'writer_step_contract', jsonb_build_object(
+            'current_single_call_entrypoint',
+                CASE
+                    WHEN single_call_sql_writer_attached
+                    THEN 'ii42_model_semantic_native_posting_writer_apply'
+                    ELSE NULL
+                END,
             'current_batch_selection',
                 'native_semantic_debt_log_batch_state',
             'current_encode_or_handoff',
@@ -11416,7 +11438,7 @@ BEGIN
         'remaining_writer_scope', jsonb_build_array(
             'move encoder invocation into worker/index-AM boundary',
             'move query-time encoder failure accounting into index-AM boundary',
-            'replace SQL orchestration with one C writer call',
+            'replace SQL writer entrypoint with one C/index-AM writer call',
             'store final semantic postings through index-AM writer'
         ),
         'batch_manifest_sha256', batch_plan->>'batch_manifest_sha256',
@@ -11444,6 +11466,120 @@ batch. This is a non-mutating readiness profile for the remaining direct
 C/index-AM posting writer: it proves the current C primitives are present,
 reports SQL-ledger preflight readiness, and keeps the single-call final writer
 flag false until SQL orchestration is replaced by index-AM writer code.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_native_posting_writer_apply(
+    index_name regclass,
+    max_rows int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    before_plan jsonb;
+    after_plan jsonb;
+    maintain_result jsonb := '{}'::jsonb;
+    maintained boolean := false;
+    reason text := 'none';
+BEGIN
+    IF max_rows IS NOT NULL AND max_rows < 1 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic posting writer max_rows must be >= 1';
+    END IF;
+
+    before_plan := ii42_model_semantic_native_posting_writer_plan(
+        index_name,
+        max_rows
+    );
+
+    IF COALESCE(
+        (before_plan->>'semantic_bridge_configured')::boolean,
+        false
+    ) IS DISTINCT FROM true THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_posting_writer_apply',
+            'writer_contract_version',
+                'A210.native_posting_writer_apply.v1',
+            'index_name', index_name::text,
+            'applied', false,
+            'reason', before_plan->>'writer_blocker',
+            'single_call_sql_native_posting_writer_attached', true,
+            'single_call_c_index_am_posting_writer_attached', false,
+            'current_orchestration',
+                'single_sql_native_posting_writer_over_c_primitives',
+            'target_orchestration', 'single_c_index_am_posting_writer',
+            'before_plan', before_plan,
+            'after_plan', before_plan
+        );
+    END IF;
+
+    maintain_result := ii42_model_semantic_debt_maintain_native(
+        index_name,
+        max_rows
+    );
+    maintained := COALESCE(
+        (maintain_result->>'maintained')::boolean,
+        false
+    );
+    reason := COALESCE(maintain_result->>'reason', 'unknown');
+    after_plan := ii42_model_semantic_native_posting_writer_plan(
+        index_name,
+        max_rows
+    );
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_native_posting_writer_apply',
+        'writer_contract_version', 'A210.native_posting_writer_apply.v1',
+        'index_name', index_name::text,
+        'requested_max_rows', max_rows,
+        'applied', maintained,
+        'reason', reason,
+        'single_call_sql_native_posting_writer_attached', true,
+        'single_call_sql_native_posting_writer_contract',
+            'A210.native_posting_writer_apply.v1',
+        'single_call_c_index_am_posting_writer_attached', false,
+        'current_orchestration',
+            'single_sql_native_posting_writer_over_c_primitives',
+        'target_orchestration', 'single_c_index_am_posting_writer',
+        'writer_ready_after',
+            COALESCE((after_plan->>'writer_ready')::boolean, false),
+        'writer_blocker_after',
+            COALESCE(
+                after_plan->>'writer_blocker',
+                'posting_writer_plan_unavailable'
+            ),
+        'maintenance_lock_acquired',
+            COALESCE(
+                (maintain_result->>'maintenance_lock_acquired')::boolean,
+                false
+            ),
+        'native_execution_profile',
+            COALESCE(
+                maintain_result->'native_execution_profile',
+                '{}'::jsonb
+            ),
+        'maintain_result', maintain_result,
+        'before_plan', before_plan,
+        'after_plan', after_plan
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_posting_writer_apply(
+    regclass,
+    int4
+) IS
+$ii42_comment$
+Run the current A210 native semantic posting-writer entrypoint as one SQL call.
+This is the migration seam for the final C/index-AM writer: it takes the normal
+maintenance lock through ii42_model_semantic_debt_maintain_native(...), reuses
+the validated native debt-log batch, C/SPI preflight/resolve helpers, compact
+payload builders, and native page stores, and reports the before/after writer
+plan. It deliberately keeps single_call_c_index_am_posting_writer_attached=false
+until this SQL entrypoint is replaced by index-AM writer code.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_resolve_batch_c(
