@@ -5533,6 +5533,9 @@ BEGIN
         );
         PERFORM ii42_index_native_semantic_delta_clear(index_name);
     END IF;
+    PERFORM ii42_model_semantic_debt_sync_configured_native_counters(
+        index_name
+    );
 END;
 $$;
 
@@ -5542,9 +5545,11 @@ COMMENT ON FUNCTION ii42_model_generation_upsert(
     jsonb
 ) IS
 $ii42_comment$
-Publish a model-backed generation payload using compatibility metadata from an
-ii42 index. Replacing the base generation invalidates any materialized semantic
-delta generation and native semantic tail attached to the previous base payload.
+Publish a model-backed generation payload using compatibility metadata from
+an ii42 index. Replacing the base generation invalidates any materialized
+semantic delta generation and native semantic tail attached to the previous
+base payload, then resynchronizes native semantic debt counters from the
+configured SQL ledger.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_generation_upsert_file(
@@ -5807,6 +5812,9 @@ BEGIN
         );
         PERFORM ii42_index_native_semantic_delta_clear(index_name);
     END IF;
+    PERFORM ii42_model_semantic_debt_sync_configured_native_counters(
+        index_name
+    );
 
     RETURN ii42_sae_generation_delete(generation_table, generation_id);
 END;
@@ -5818,7 +5826,8 @@ Delete the resident generation payload attached to an ii42 model-backed index.
 When the index also has a mutable semantic bridge, the deterministic semantic
 delta generation and native semantic tail are cleared in the same lifecycle
 operation so stale semantic materialization cannot survive base generation
-deletion.
+deletion. Native semantic debt counters are also synchronized back to the SQL
+ledger mirror for the current configured generation id.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_index_status(
@@ -8748,6 +8757,62 @@ mirror. This does not ingest semantic postings natively; it only exposes ledger
 pressure in the index metapage for scheduling, status, and lifecycle checks.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_debt_sync_configured_native_counters(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    debt_table regclass;
+    native_status text;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'semantic_debt_table', '') IS NULL THEN
+        native_status := ii42_index_native_semantic_debt_set(
+            index_name,
+            0,
+            0,
+            0,
+            0,
+            0
+        );
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_debt_sync_configured_native_counters',
+            'index_name', index_name::text,
+            'debt_table_configured', false,
+            'native_index_am_counters_attached', true,
+            'native_semantic_debt_counter_mirror_attached', true,
+            'native_semantic_debt_ingestion_attached', false,
+            'pending_total_tuples', 0,
+            'failed_tuples', 0,
+            'native_status', native_status
+        );
+    END IF;
+
+    debt_table := (options->>'semantic_debt_table')::regclass;
+    RETURN ii42_model_semantic_debt_sync_native_counters(
+        debt_table,
+        index_name
+    ) || jsonb_build_object(
+        'operation', 'semantic_debt_sync_configured_native_counters',
+        'debt_table_configured', true
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION
+ii42_model_semantic_debt_sync_configured_native_counters(regclass) IS
+$ii42_comment$
+Synchronize or clear the native semantic debt counter mirror according to the
+index reloptions. Lifecycle operations use this single helper after publishing,
+deleting, or finalizing generations so the native metapage mirror cannot remain
+stale after SQL overlay/debt rows change.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_debt_record(
     debt_table regclass,
     index_name regclass,
@@ -9609,6 +9674,7 @@ DECLARE
     semantic_delta_finalize jsonb := '{}'::jsonb;
     semantic_delta_finalize_error text;
     native_semantic_tail_cleared boolean := false;
+    native_counter_sync jsonb := '{}'::jsonb;
 BEGIN
     options := ii42_index_model_options(index_name);
     active_generation_id := options->>'generation_id';
@@ -9688,6 +9754,9 @@ BEGIN
         END;
     END IF;
 
+    native_counter_sync :=
+        ii42_model_semantic_debt_sync_configured_native_counters(index_name);
+
     RETURN jsonb_build_object(
         'api_version', 'A200f',
         'operation', 'mutable_compaction_finalize',
@@ -9699,6 +9768,7 @@ BEGIN
         'overlay_rows_deleted', overlay_deleted,
         'debt_rows_deleted', debt_deleted,
         'native_semantic_tail_cleared', native_semantic_tail_cleared,
+        'native_counter_sync', native_counter_sync,
         'semantic_delta_finalize', semantic_delta_finalize,
         'semantic_delta_finalize_error', semantic_delta_finalize_error,
         'metadata', COALESCE(metadata, '{}'::jsonb),
@@ -9718,6 +9788,8 @@ operator or worker has published a rebuilt active generation. The helper refuses
 to clear rows for the current active generation. A200g also lets the finalizer
 clear an orphan native semantic tail through the existing semantic-delta
 publish/delete path when the active generation has no semantic overlay left.
+A210 additionally resynchronizes the native semantic debt counter mirror after
+retired debt rows are deleted.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_maintain_internal(

@@ -3823,6 +3823,14 @@ def a200f_mutable_compaction_sql() -> str:
         );
 
         ALTER INDEX docs_a150_idx SET (generation_id = 'smoke_generation');
+        PERFORM ii42_index_native_semantic_debt_set(
+            'docs_a150_idx'::regclass,
+            9,
+            0,
+            0,
+            0,
+            0
+        );
 
         SELECT ii42_model_mutable_compaction_finalize(
             'docs_a150_idx'::regclass,
@@ -3839,6 +3847,27 @@ def a200f_mutable_compaction_sql() -> str:
             )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'A200f compaction finalize mismatch: %',
                 finalize_status;
+        END IF;
+        IF (
+            finalize_status
+            #>>'{native_counter_sync,native_semantic_debt_counter_mirror_attached}'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A210 finalize native counter sync missing: %',
+                finalize_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (
+            debt_status->>'native_semantic_debt_counter_mirror_consistent'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 finalizer left native semantic debt counters stale: %',
+                debt_status;
         END IF;
 
         SELECT count(*)
@@ -3908,6 +3937,14 @@ def a200f_mutable_compaction_sql() -> str:
                 'A200g finalizer did not clear orphan native semantic tail: %',
                 finalize_status;
         END IF;
+        IF (
+            finalize_status
+            #>>'{native_counter_sync,native_semantic_debt_counter_mirror_attached}'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 native-tail finalizer native counter sync missing: %',
+                finalize_status;
+        END IF;
 
         SELECT ii42_model_mutable_semantic_delta_status(
             'docs_a150_idx'::regclass
@@ -3943,6 +3980,7 @@ def a160_generation_delete_sql() -> str:
         semantic_delta_generation_id text;
         semantic_delta_rows int;
         native_status text;
+        debt_status jsonb;
     BEGIN
         semantic_delta_generation_id :=
             ii42_model_mutable_semantic_delta_generation_id(
@@ -3973,6 +4011,14 @@ def a160_generation_delete_sql() -> str:
                 native_status;
         END IF;
 
+        PERFORM ii42_index_native_semantic_debt_set(
+            'docs_a150_idx'::regclass,
+            7,
+            0,
+            0,
+            0,
+            0
+        );
         PERFORM ii42_model_generation_upsert(
             'docs_a150_idx'::regclass,
             {builder_expr},
@@ -3999,9 +4045,29 @@ def a160_generation_delete_sql() -> str:
                 'base upsert should clear native semantic tail: %',
                 native_status;
         END IF;
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_status;
+        IF (
+            debt_status->>'native_semantic_debt_counter_mirror_consistent'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'base upsert left native semantic debt counters stale: %',
+                debt_status;
+        END IF;
 
         PERFORM ii42_model_mutable_semantic_delta_publish(
             'docs_a150_idx'::regclass
+        );
+        PERFORM ii42_index_native_semantic_debt_set(
+            'docs_a150_idx'::regclass,
+            5,
+            0,
+            0,
+            0,
+            0
         );
 
         SELECT ii42_model_generation_delete('docs_a150_idx'::regclass)
@@ -4042,6 +4108,18 @@ def a160_generation_delete_sql() -> str:
             RAISE EXCEPTION
                 'native semantic tail should be cleared after delete: %',
                 native_status;
+        END IF;
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_status;
+        IF (
+            debt_status->>'native_semantic_debt_counter_mirror_consistent'
+        )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'generation delete left native semantic debt counters stale: %',
+                debt_status;
         END IF;
     END;
     $$;

@@ -1355,17 +1355,20 @@ The current shared delta implementation is intentionally narrow:
   compaction finalizer now also participates in this lifecycle: after it clears
   retired SQL overlay/debt rows, it asks the existing semantic-delta
   publish/delete path to clear an orphan native semantic tail when the current
-  active generation has no semantic overlay. This prevents a completed
-  generation handoff from leaving stale native semantic pages waiting for a
-  later generic maintenance tick. Direct generation deletion now uses the same
-  lifecycle boundary: `ii42_model_generation_delete(...)` removes the
-  deterministic semantic-delta generation and clears native semantic tail pages
-  before deleting the base generation, so manual/operator generation cleanup
-  cannot leave stale semantic materialization behind. Base generation
+  active generation has no semantic overlay and resynchronizes the native
+  semantic debt counter mirror after retired debt rows disappear. This prevents
+  a completed generation handoff from leaving stale native semantic pages or
+  stale native debt counters waiting for a later generic maintenance tick.
+  Direct generation deletion now uses the same lifecycle boundary:
+  `ii42_model_generation_delete(...)` removes the deterministic semantic-delta
+  generation, clears native semantic tail pages, and resynchronizes native debt
+  counters before deleting the base generation, so manual/operator generation
+  cleanup cannot leave stale semantic materialization behind. Base generation
   replacement is also covered: `ii42_model_generation_upsert(...)` invalidates
-  the previous semantic-delta generation and native semantic tail after a new
-  base payload is published, which keeps all file/table/job generation builders
-  from accidentally reusing semantic materialization from the replaced base.
+  the previous semantic-delta generation, clears native semantic tail pages, and
+  resynchronizes native debt counters after a new base payload is published,
+  which keeps all file/table/job generation builders from accidentally reusing
+  semantic materialization from the replaced base.
   `ii42_model_semantic_debt_maintain(...)` now mirrors the same convergence in
   its top-level result: it reports whether native semantic page publication was
   attempted, whether the native tail is present or cleared afterward, and which
@@ -1461,13 +1464,15 @@ resident raw-byte API with:
 Native semantic delta pages are now stored in the index itself, so model-backed
 foreground queries can compose base + semantic-delta native state without
 depending on the SQL generation-table bridge as the query source. Semantic debt
-counters are also mirrored into the metapage, so debt pressure has a native
-index-AM status surface even while the SQL ledger remains authoritative. The next
-native step is direct semantic posting ingestion inside the index-AM storage path
-instead of feeding native pages from the SQL overlay/debt bridge. This is the
-main remaining A210 engineering gap after the issue #18 shared-holder hot path:
-the bridge is operationally useful and tested, but it is still not the final
-direct native index-AM semantic ingestion layout.
+counters are also mirrored into the metapage and resynchronized during
+record/resolve/maintain plus generation upsert/delete/finalize lifecycle
+operations, so debt pressure has a native index-AM status surface while the SQL
+ledger remains authoritative. The next native step is direct semantic posting
+ingestion inside the index-AM storage path instead of feeding native pages from
+the SQL overlay/debt bridge. This is the main remaining A210 engineering gap
+after the issue #18 shared-holder hot path: the bridge is operationally useful
+and tested, but it is still not the final direct native index-AM semantic
+ingestion layout.
 
 A200g has started this transition with native payload pages, native debt counter
 mirrors, and tail lifecycle maintenance. The remaining native work is narrower
