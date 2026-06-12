@@ -9419,6 +9419,8 @@ DECLARE
     stats record;
     native_counter_state jsonb := '{}'::jsonb;
     native_counter_consistent boolean := false;
+    native_log_consistency jsonb := '{}'::jsonb;
+    native_log_snapshot_consistent boolean := false;
 BEGIN
     options := ii42_index_model_options(index_name);
     generation_id := options->>'generation_id';
@@ -9494,6 +9496,29 @@ BEGIN
             -1
         ) = COALESCE(stats.pending_bytes_estimate, 0);
 
+    BEGIN
+        native_log_consistency :=
+            ii42_model_semantic_debt_native_log_consistency(
+                debt_table,
+                index_name
+            );
+        native_log_snapshot_consistent := COALESCE(
+            (
+                native_log_consistency
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean,
+            false
+        );
+    EXCEPTION WHEN others THEN
+        native_log_consistency := jsonb_build_object(
+            'error',
+                SQLERRM,
+            'native_semantic_debt_log_snapshot_consistent',
+                false
+        );
+        native_log_snapshot_consistent := false;
+    END;
+
     RETURN jsonb_build_object(
         'api_version', 'A200c',
         'index_name', index_name::text,
@@ -9523,6 +9548,10 @@ BEGIN
                 (native_counter_state->>'log_valid')::boolean,
                 true
             ),
+        'native_semantic_debt_log_snapshot_consistent',
+            native_log_snapshot_consistent,
+        'native_semantic_debt_log_consistency',
+            native_log_consistency,
         'native_semantic_debt_log_bytes',
             COALESCE((native_counter_state->>'log_bytes')::int8, 0),
         'native_semantic_debt_ingestion_attached', false,
@@ -9579,6 +9608,7 @@ DECLARE
     pending_total int8 := 0;
     pending_bytes int8 := 0;
     failed_rows int8 := 0;
+    native_debt_log_repair_due boolean := false;
     delta_rows int8 := 0;
     tombstone_rows int8 := 0;
     delta_bytes int8 := 0;
@@ -9652,6 +9682,13 @@ BEGIN
                 (debt_status->>'failed_tuples')::int8,
                 0
             );
+            native_debt_log_repair_due := NOT COALESCE(
+                (
+                    debt_status
+                    ->>'native_semantic_debt_log_snapshot_consistent'
+                )::boolean,
+                true
+            );
         EXCEPTION WHEN others THEN
             debt_error := SQLERRM;
         END;
@@ -9718,6 +9755,7 @@ BEGIN
 
     maintenance_due :=
         pending_total > 0
+        OR native_debt_log_repair_due
         OR materialized_delta_needs_publish
         OR materialized_delta_needs_delete
         OR materialized_delta_shared_publish_due;
@@ -9737,6 +9775,8 @@ BEGIN
             THEN 'semantic_overlay_or_debt_unconfigured'
         WHEN failed_rows > 0 AND pending_total = 0
             THEN 'failed_semantic_debt'
+        WHEN native_debt_log_repair_due
+            THEN 'native_semantic_debt_log_repair_due'
         WHEN compaction_due
             THEN 'semantic_compaction_due'
         WHEN materialized_delta_needs_publish
@@ -9778,6 +9818,8 @@ BEGIN
                     )::boolean,
                     false
                 ),
+            'native_semantic_debt_log_repair',
+                native_debt_log_repair_due,
             'urgent', urgent_due,
             'stale_lexical_debt',
                 COALESCE((details_json->>'stale')::boolean, false),
@@ -9793,6 +9835,7 @@ BEGIN
                 ARRAY[
                     'shared_resident_repair',
                     'native_semantic_repair_or_clear',
+                    'native_semantic_debt_log_repair',
                     'lexical_delta_publish_due',
                     'tombstone_delta_publish_due',
                     'covered_delta_fold_due',
@@ -10665,6 +10708,7 @@ DECLARE
     lexical_delta_records int8 := 0;
     covered_delta_fold_due boolean := false;
     native_semantic_repair_or_clear_due boolean := false;
+    native_debt_log_repair_due boolean := false;
     lightweight_fold_execution_ready boolean := false;
     lightweight_fold_blocker text := 'not_fold_due';
     rebuild_required boolean := false;
@@ -10831,16 +10875,27 @@ BEGIN
         )::boolean,
         false
     );
+    native_debt_log_repair_due := semantic_bridge_configured
+        AND NOT COALESCE(
+            (
+                semantic_debt_status
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean,
+            true
+        );
     lightweight_fold_execution_ready :=
         covered_delta_fold_due
         AND NOT rebuild_required
         AND NOT native_semantic_repair_or_clear_due
+        AND NOT native_debt_log_repair_due
         AND lexical_delta_records > 0
         AND lexical_delta_records = pending_lexical_total;
     lightweight_fold_blocker := CASE
         WHEN lightweight_fold_execution_ready THEN 'none'
         WHEN native_semantic_repair_or_clear_due
             THEN 'native_semantic_repair_or_clear_due'
+        WHEN native_debt_log_repair_due
+            THEN 'native_semantic_debt_log_repair_due'
         WHEN rebuild_required THEN 'rebuild_required'
         WHEN pending_lexical_total > 0 AND lexical_delta_records = 0 THEN
             'counter_only_or_unrecorded_payload'
@@ -11042,19 +11097,24 @@ BEGIN
             'lightweight_multi_delta_fold_candidate',
                 covered_delta_fold_due
                 AND NOT rebuild_required
-                AND NOT native_semantic_repair_or_clear_due,
+                AND NOT native_semantic_repair_or_clear_due
+                AND NOT native_debt_log_repair_due,
             'lightweight_multi_delta_fold_execution_ready',
                 lightweight_fold_execution_ready,
             'lightweight_multi_delta_fold_blocker',
                 lightweight_fold_blocker,
             'native_semantic_repair_or_clear_due',
                 native_semantic_repair_or_clear_due,
+            'native_semantic_debt_log_repair_due',
+                native_debt_log_repair_due,
             'lightweight_multi_delta_fold_requires_payload_complete',
                 true,
             'current_fold_strategy',
                 CASE
                     WHEN native_semantic_repair_or_clear_due
                     THEN 'native_semantic_repair_or_clear'
+                    WHEN native_debt_log_repair_due
+                    THEN 'native_semantic_debt_log_repair'
                     WHEN lightweight_fold_execution_ready
                     THEN 'lightweight_multi_delta_fold'
                     WHEN covered_delta_fold_due
@@ -11065,6 +11125,8 @@ BEGIN
                 CASE
                     WHEN native_semantic_repair_or_clear_due
                     THEN 'native_semantic_repair_or_clear'
+                    WHEN native_debt_log_repair_due
+                    THEN 'native_semantic_debt_log_repair'
                     WHEN covered_delta_fold_due
                     THEN 'lightweight_multi_delta_fold'
                     ELSE 'none'
@@ -11073,6 +11135,8 @@ BEGIN
                 CASE
                     WHEN native_semantic_repair_or_clear_due
                     THEN 'repair_or_clear_native_semantic_delta'
+                    WHEN native_debt_log_repair_due
+                    THEN 'repair_native_semantic_debt_log'
                     WHEN lightweight_fold_execution_ready
                     THEN 'extend_lightweight_fold_beyond_payload_complete_deltas'
                     ELSE 'none'
@@ -11130,17 +11194,22 @@ BEGIN
             'lightweight_multi_delta_fold_candidate',
                 covered_delta_fold_due
                 AND NOT rebuild_required
-                AND NOT native_semantic_repair_or_clear_due,
+                AND NOT native_semantic_repair_or_clear_due
+                AND NOT native_debt_log_repair_due,
             'lightweight_multi_delta_fold_execution_ready',
                 lightweight_fold_execution_ready,
             'lightweight_multi_delta_fold_blocker',
                 lightweight_fold_blocker,
             'native_semantic_repair_or_clear_due',
                 native_semantic_repair_or_clear_due,
+            'native_semantic_debt_log_repair_due',
+                native_debt_log_repair_due,
             'current_fold_strategy',
                 CASE
                     WHEN native_semantic_repair_or_clear_due
                     THEN 'native_semantic_repair_or_clear'
+                    WHEN native_debt_log_repair_due
+                    THEN 'native_semantic_debt_log_repair'
                     WHEN lightweight_fold_execution_ready
                     THEN 'lightweight_multi_delta_fold'
                     WHEN covered_delta_fold_due
@@ -11151,6 +11220,8 @@ BEGIN
                 CASE
                     WHEN native_semantic_repair_or_clear_due
                     THEN 'native_semantic_repair_or_clear'
+                    WHEN native_debt_log_repair_due
+                    THEN 'native_semantic_debt_log_repair'
                     WHEN covered_delta_fold_due
                     THEN 'lightweight_multi_delta_fold'
                     ELSE 'none'
@@ -11200,6 +11271,14 @@ BEGIN
                     (
                         semantic_maintenance_plan
                         #>>'{maintenance_priority,native_semantic_repair_or_clear}'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_debt_log_repair_priority',
+                COALESCE(
+                    (
+                        semantic_maintenance_plan
+                        #>>'{maintenance_priority,native_semantic_debt_log_repair}'
                     )::boolean,
                     false
                 ),

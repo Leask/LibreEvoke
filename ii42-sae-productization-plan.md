@@ -1292,6 +1292,10 @@ Current completed slice:
    SQL-visible snapshot/consistency helpers expose the deterministic ledger
    contract stored in native pages, giving operators and regression tests a
    stable consumer surface before direct native semantic ingestion is promoted.
+   Semantic debt status now embeds that consistency result, and mutable
+   maintenance status treats a native debt-log mismatch as
+   `native_semantic_debt_log_repair_due` so lightweight folds do not run across
+   a stale maintenance-facing native log.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also

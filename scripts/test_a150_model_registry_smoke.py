@@ -3222,6 +3222,10 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 debt_status->>'native_semantic_debt_log_valid'
             )::boolean IS DISTINCT FROM true
+            OR (
+                debt_status
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean IS DISTINCT FROM true
             OR (debt_status->>'native_semantic_debt_log_bytes')::int8 <> 0
             OR (
                 debt_status->>'native_semantic_debt_ingestion_attached'
@@ -3305,7 +3309,15 @@ def a200c_semantic_debt_sql() -> str:
             OR (debt_status->>'native_semantic_debt_log_bytes')::int8 <= 0
             OR (
                 debt_status #>>'{native_counter_mirror,log_present}'
-            )::boolean IS DISTINCT FROM true THEN
+            )::boolean IS DISTINCT FROM true
+            OR (
+                debt_status
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                debt_status
+                #>>'{native_semantic_debt_log_consistency,pending_total_tuples}'
+            )::int <> 2 THEN
             RAISE EXCEPTION
                 'A200c native debt log pending status mismatch: %',
                 debt_status;
@@ -3402,7 +3414,15 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 maintenance_status
                 #>>'{maintenance,native_semantic_page_storage_available}'
-            )::boolean IS DISTINCT FROM true THEN
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{semantic_debt,native_semantic_debt_log_snapshot_consistent}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_semantic_debt_log_repair_due}'
+            )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION
                 'A200c aggregate semantic ingestion boundary mismatch: %',
                 maintenance_status;
@@ -3465,7 +3485,15 @@ def a200c_semantic_debt_sql() -> str:
             OR (debt_status->>'native_semantic_debt_log_bytes')::int8 <> 0
             OR (
                 debt_status #>>'{native_counter_mirror,log_present}'
-            )::boolean IS DISTINCT FROM false THEN
+            )::boolean IS DISTINCT FROM false
+            OR (
+                debt_status
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                debt_status
+                #>>'{native_semantic_debt_log_consistency,pending_total_tuples}'
+            )::int <> 0 THEN
             RAISE EXCEPTION 'A200c resolved debt status mismatch: %',
                 debt_status;
         END IF;

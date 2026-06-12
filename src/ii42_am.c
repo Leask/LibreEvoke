@@ -30892,6 +30892,10 @@ ii42_am_sql_semantic_plan_due(
                 "        CASE WHEN COALESCE(("
                 "            p#>>'{semantic_delta_generation,"
                 "safe_to_delete_materialized_delta}'"
+                "        )::boolean, false) THEN 1 ELSE 0 END,"
+                "        CASE WHEN COALESCE(("
+                "            p#>>'{maintenance_priority,"
+                "native_semantic_debt_log_repair}'"
                 "        )::boolean, false) THEN 1 ELSE 0 END"
                 "    ), "
                 "    GREATEST("
@@ -30914,6 +30918,9 @@ ii42_am_sql_semantic_plan_due(
                 "    )::boolean, false) OR COALESCE(("
                 "        p#>>'{semantic_delta_generation,"
                 "native_semantic_delta_clear_due}'"
+                "    )::boolean, false) OR COALESCE(("
+                "        p#>>'{maintenance_priority,"
+                "native_semantic_debt_log_repair}'"
                 "    )::boolean, false) "
                 "FROM plan",
                 quote_identifier(schema_name),

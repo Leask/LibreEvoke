@@ -1482,7 +1482,11 @@ The current shared delta implementation is intentionally narrow:
   due-helper paths they observe. The same status path now skips full model
   deployment/readiness checks when neither model nor generation reloptions are
   configured, so BM25-only indexes do not parse runtime/scoring/model checkout
-  state merely to report shared-holder lexical debt;
+  state merely to report shared-holder lexical debt. For model-backed indexes,
+  the same status path now folds native semantic debt-log snapshot consistency
+  into the semantic debt object and marks
+  `native_semantic_debt_log_repair_due` as a fold blocker/repair strategy when
+  the native log no longer matches the authoritative SQL ledger;
 
 The native shared-resident semantic payload work does not reuse the current BM25
 shared-preload entry identity by overloading meta fields. That arena is keyed by
