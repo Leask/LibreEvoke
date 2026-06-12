@@ -1516,7 +1516,9 @@ The current shared delta implementation is intentionally narrow:
   payload and first-class tombstone segment through one C native tail-store
   primitive, then resolves the consumed SQL debt rows. This keeps semantic
   delta and tombstone metapage publication under one maintenance lock and one
-  status surface while the merge payload builder itself remains SQL-led.
+  status surface. The merge payload builder now uses a deterministic SQL CTE
+  plus C EATMH002 compact generation-builder bridge instead of PL/pgSQL temp
+  tables, leaving only the final direct index-AM posting ingestion migration.
   Foreground native mutable queries load those tombstones into the same skip
   table used by SQL overlay tombstones, so deleted or replaced base identities
   are suppressed before final ranking. The native-route
@@ -1659,7 +1661,7 @@ encode input onto native pages without claiming direct native semantic posting
 ingestion is authoritative yet.
 The append/merge and tail-fold SQL surfaces now also return
 `native_execution_profile`, a stable machine-readable profile for rows, bytes,
-append/merge temp-table use, tail-fold payload builder route, target, and the
+append/merge payload builder route, tail-fold payload builder route, target, and the
 next C/index-AM migration step. That profile is the observability contract for
 replacing the remaining SQL-led storage loops without changing the surrounding
 lifecycle API.

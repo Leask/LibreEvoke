@@ -876,6 +876,10 @@ def smoke_sql(model_path: Path) -> str:
                 || '(regclass,int4,int4)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_merge_build_payload'
+                || '(regclass,bytea,jsonb,jsonb,jsonb,int4,boolean)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_model_semantic_native_ingestion_apply_empty_tail'
                 || '(regclass,int4,int4)'
             ) IS NULL
@@ -5800,7 +5804,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 merge_plan
                 #>>'{{native_execution_profile,uses_sql_temp_tables}}'
-            )::boolean IS DISTINCT FROM true
+            )::boolean IS DISTINCT FROM false
+            OR merge_plan
+                #>>'{{native_execution_profile,merge_payload_builder}}'
+                <> 'sql_cte_c_compact_generation_builder'
             OR (
                 merge_plan
                 #>>'{{native_execution_profile,c_index_am_posting_ingestion_attached}}'
@@ -5857,6 +5864,13 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 merge_apply_status
                 #>>'{{native_execution_profile,c_index_am_posting_ingestion_attached}}'
             )::boolean IS DISTINCT FROM false
+            OR (
+                merge_apply_status
+                #>>'{{native_execution_profile,uses_sql_temp_tables}}'
+            )::boolean IS DISTINCT FROM false
+            OR merge_apply_status
+                #>>'{{native_execution_profile,merge_payload_builder}}'
+                <> 'sql_cte_c_compact_generation_builder'
             OR (
                 merge_apply_status
                 #>>'{{semantic_delta_status,native_direct_materialized_current}}'
@@ -5970,7 +5984,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 maintain_status
                 #>>'{{native_execution_profile,uses_sql_temp_tables}}'
-            )::boolean IS DISTINCT FROM true THEN
+            )::boolean IS DISTINCT FROM false
+            OR maintain_status
+                #>>'{{native_execution_profile,merge_payload_builder}}'
+                <> 'sql_cte_c_compact_generation_builder' THEN
             RAISE EXCEPTION
                 'A210 direct native maintain merge mismatch: %',
                 maintain_status;
