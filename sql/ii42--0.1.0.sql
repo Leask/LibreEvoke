@@ -9178,6 +9178,10 @@ BEGIN
             'sql_ledger_authoritative', true,
             'direct_native_semantic_posting_ingestion_attached', false,
             'direct_native_semantic_posting_ingestion_ready', false,
+            'direct_native_semantic_empty_tail_apply_attached', false,
+            'direct_native_semantic_empty_tail_apply_ready', false,
+            'direct_native_semantic_empty_tail_apply_scope',
+                'semantic_bridge_unconfigured',
             'current_worker_input_source', 'semantic_bridge_unconfigured',
             'semantic_posting_materialization_target',
                 'semantic_bridge_unconfigured',
@@ -9228,6 +9232,11 @@ BEGIN
         'sql_ledger_authoritative', true,
         'direct_native_semantic_posting_ingestion_attached', false,
         'direct_native_semantic_posting_ingestion_ready', false,
+        'direct_native_semantic_empty_tail_apply_attached', true,
+        'direct_native_semantic_empty_tail_apply_ready',
+            stream_consistent AND pending_total > 0,
+        'direct_native_semantic_empty_tail_apply_scope',
+            'empty_tail_encode_only_full_batch',
         'current_worker_input_source',
             CASE
                 WHEN native_route_enabled
@@ -9258,8 +9267,9 @@ $ii42_comment$
 Return the A210 direct-native semantic ingestion readiness plan for one
 model-backed ii42 index. The current implementation exposes and validates the
 native debt-log record stream that can drive workers, while explicitly keeping
-the SQL debt ledger authoritative until direct native semantic posting ingestion
-is attached.
+the SQL debt ledger authoritative. General native append/merge ingestion is not
+attached yet; the empty-tail encode-only direct apply helper is reported as a
+separate, narrower capability.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_batch(
@@ -9289,6 +9299,7 @@ DECLARE
     record_stream_batch_ready boolean := false;
     direct_attached boolean := false;
     blocker text := 'none';
+    empty_tail_batch_blocker text := 'none';
 BEGIN
     IF max_rows IS NOT NULL AND max_rows < 1 THEN
         RAISE EXCEPTION
@@ -9315,6 +9326,10 @@ BEGIN
             'record_stream_batch_ready', false,
             'direct_native_semantic_posting_ingestion_attached', false,
             'batch_can_feed_direct_ingestion', false,
+            'direct_native_semantic_empty_tail_apply_attached', false,
+            'batch_can_feed_empty_tail_apply', false,
+            'empty_tail_apply_batch_blocker',
+                'semantic_bridge_unconfigured',
             'sql_ledger_authoritative', true,
             'batch_blocker', 'semantic_bridge_unconfigured',
             'batch_row_count', 0,
@@ -9447,6 +9462,17 @@ BEGIN
             THEN 'direct_native_semantic_posting_ingestion_not_attached'
         ELSE 'none'
     END;
+    empty_tail_batch_blocker := CASE
+        WHEN NOT stream_consistent
+            THEN 'native_record_stream_inconsistent'
+        WHEN NOT stream_available
+            THEN 'no_native_records'
+        WHEN record_count = 0
+            THEN 'no_native_records'
+        WHEN NOT all_encode_inputs_present
+            THEN 'missing_encode_input'
+        ELSE 'none'
+    END;
 
     RETURN jsonb_build_object(
         'api_version', 'A210',
@@ -9462,6 +9488,18 @@ BEGIN
         'direct_native_semantic_posting_ingestion_attached', direct_attached,
         'batch_can_feed_direct_ingestion',
             record_stream_batch_ready AND direct_attached,
+        'direct_native_semantic_empty_tail_apply_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'direct_native_semantic_empty_tail_apply_attached'
+                )::boolean,
+                false
+            ),
+        'batch_can_feed_empty_tail_apply',
+            record_stream_batch_ready
+            AND empty_tail_batch_blocker = 'none',
+        'empty_tail_apply_batch_blocker', empty_tail_batch_blocker,
         'sql_ledger_authoritative', true,
         'native_record_stream_is_authoritative', false,
         'current_worker_input_source',
@@ -9489,8 +9527,9 @@ $ii42_comment$
 Return a bounded A210 native semantic ingestion batch plan from the validated
 native debt-log record stream. This is the stable data-plane staging contract
 for future direct index-AM semantic posting ingestion: it exposes sorted native
-records and batch statistics, but still reports that SQL debt ledgers are
-authoritative and direct semantic posting ingestion is not attached.
+records and batch statistics, keeps the SQL debt ledger authoritative for the
+general case, and separately reports whether the batch can feed the current
+empty-tail direct apply helper.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_payload_plan(
@@ -9503,7 +9542,11 @@ LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
+    options jsonb;
+    overlay_table regclass;
     batch_plan jsonb;
+    overlay_status jsonb := '{}'::jsonb;
+    native_status_before text;
     record_info jsonb;
     encoded jsonb;
     atom_ids int4[];
@@ -9527,6 +9570,9 @@ DECLARE
     native_tombstone_layout_required boolean := false;
     payload_build_blocker text := 'none';
     direct_store_blocker text := 'none';
+    pending_total int4 := 0;
+    batch_rows int4 := 0;
+    replace_rows int4 := 0;
 BEGIN
     IF effective_head_size <= 0 THEN
         RAISE EXCEPTION
@@ -9537,6 +9583,30 @@ BEGIN
         index_name,
         max_rows
     );
+    native_status_before := ii42_index_native_semantic_delta_status(index_name);
+
+    BEGIN
+        options := ii42_index_model_options(index_name);
+        IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
+            overlay_table := (options->>'semantic_overlay_table')::regclass;
+            overlay_status := ii42_model_mutable_overlay_status(
+                overlay_table,
+                index_name
+            );
+        END IF;
+    EXCEPTION WHEN others THEN
+        overlay_status := jsonb_build_object('error', SQLERRM);
+    END;
+
+    pending_total := COALESCE(
+        (
+            batch_plan
+            #>>'{ingestion_plan,record_stream_pending_total_tuples}'
+        )::int4,
+        0
+    );
+    batch_rows := COALESCE((batch_plan->>'batch_row_count')::int4, 0);
+    replace_rows := COALESCE((batch_plan->>'replace_rows')::int4, 0);
 
     IF COALESCE(
         (batch_plan->>'record_stream_batch_ready')::boolean,
@@ -9552,8 +9622,25 @@ BEGIN
             'payload_build_blocker', batch_plan->>'batch_blocker',
             'direct_store_ready', false,
             'direct_store_blocker', batch_plan->>'batch_blocker',
+            'direct_empty_tail_apply_attached',
+                COALESCE(
+                    (
+                        batch_plan
+                        ->>'direct_native_semantic_empty_tail_apply_attached'
+                    )::boolean,
+                    false
+                ),
+            'direct_empty_tail_apply_ready', false,
+            'direct_empty_tail_apply_blocker',
+                COALESCE(
+                    batch_plan->>'empty_tail_apply_batch_blocker',
+                    batch_plan->>'batch_blocker'
+                ),
+            'overlay_status', overlay_status,
+            'native_status_before', native_status_before,
             'encoded_rows', 0,
             'delete_rows', 0,
+            'replace_rows', replace_rows,
             'encode_failed_rows', 0,
             'native_doc_map_ready', false,
             'native_doc_map_records', 0,
@@ -9727,17 +9814,31 @@ BEGIN
     direct_store_blocker := CASE
         WHEN payload_build_blocker <> 'none'
             THEN payload_build_blocker
+        WHEN COALESCE((overlay_status->>'delta_rows')::int4, 0) > 0
+            OR COALESCE((overlay_status->>'tombstone_rows')::int4, 0) > 0
+            THEN 'sql_overlay_not_empty'
+        WHEN native_status_before LIKE '%present=true%'
+            THEN 'native_semantic_tail_not_empty'
+        WHEN pending_total = 0 OR batch_rows = 0
+            THEN 'no_native_records'
+        WHEN batch_rows <> pending_total
+            THEN 'partial_batch_not_safe_for_empty_tail_apply'
         WHEN native_tombstone_layout_required
             THEN 'delete_records_require_native_tombstone_layout'
+        WHEN replace_rows > 0
+            THEN 'replace_records_require_native_tombstone_layout'
         WHEN NOT native_doc_map_ready
             THEN 'native_doc_map_unavailable'
         WHEN NOT payload_covers_batch
             THEN 'payload_does_not_cover_full_batch'
         WHEN COALESCE(
-            (batch_plan->>'batch_can_feed_direct_ingestion')::boolean,
+            (batch_plan->>'batch_can_feed_empty_tail_apply')::boolean,
             false
         ) IS DISTINCT FROM true
-            THEN batch_plan->>'batch_blocker'
+            THEN COALESCE(
+                batch_plan->>'empty_tail_apply_batch_blocker',
+                batch_plan->>'batch_blocker'
+            )
         ELSE 'none'
     END;
 
@@ -9752,11 +9853,22 @@ BEGIN
         'payload_build_blocker', payload_build_blocker,
         'direct_store_ready',
             payload_covers_batch
-            AND COALESCE(
-                (batch_plan->>'batch_can_feed_direct_ingestion')::boolean,
+            AND direct_store_blocker = 'none',
+        'direct_store_blocker', direct_store_blocker,
+        'direct_empty_tail_apply_attached',
+            COALESCE(
+                (
+                    batch_plan
+                    ->>'direct_native_semantic_empty_tail_apply_attached'
+                )::boolean,
                 false
             ),
-        'direct_store_blocker', direct_store_blocker,
+        'direct_empty_tail_apply_ready',
+            payload_covers_batch
+            AND direct_store_blocker = 'none',
+        'direct_empty_tail_apply_blocker', direct_store_blocker,
+        'overlay_status', overlay_status,
+        'native_status_before', native_status_before,
         'payload_format', CASE WHEN payload_built THEN 'EATMH002' END,
         'payload_bytes', generation_bytes,
         'payload_sha256', generation_sha256,
@@ -9766,6 +9878,7 @@ BEGIN
         'native_doc_map', native_doc_map,
         'encoded_rows', encoded_rows,
         'delete_rows', delete_rows,
+        'replace_rows', replace_rows,
         'encode_failed_rows', encode_failed_rows,
         'encode_failures', failures,
         'native_tombstone_layout_required',
@@ -9784,8 +9897,9 @@ $ii42_comment$
 Encode a bounded native semantic ingestion batch into an EATMH002 compact
 payload without mutating persistent index pages. This proves the native
 debt-log stream can drive the encoder and payload builder directly, while
-separately reporting why direct native page store is still unsafe or not
-attached.
+separately reporting whether the payload is safe for the current empty-tail
+direct native page apply helper and why general cases still require append,
+merge-fold, or tombstone storage.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_apply_empty_tail(
@@ -12105,6 +12219,10 @@ BEGIN
             'sql_ledger_authoritative', true,
             'direct_native_semantic_posting_ingestion_attached', false,
             'direct_native_semantic_posting_ingestion_ready', false,
+            'direct_native_semantic_empty_tail_apply_attached', false,
+            'direct_native_semantic_empty_tail_apply_ready', false,
+            'direct_native_semantic_empty_tail_apply_scope',
+                'semantic_bridge_unconfigured',
             'current_worker_input_source', 'semantic_bridge_unconfigured',
             'semantic_posting_materialization_target',
                 'semantic_bridge_unconfigured',
@@ -12359,6 +12477,22 @@ BEGIN
                         )::boolean,
                         false
                     ),
+                'native_semantic_empty_tail_apply_attached',
+                    COALESCE(
+                        (
+                            native_ingestion_plan
+                            ->>'direct_native_semantic_empty_tail_apply_attached'
+                        )::boolean,
+                        false
+                    ),
+                'native_semantic_empty_tail_apply_ready',
+                    COALESCE(
+                        (
+                            native_ingestion_plan
+                            ->>'direct_native_semantic_empty_tail_apply_ready'
+                        )::boolean,
+                        false
+                    ),
                 'native_semantic_ingestion_source',
                     COALESCE(
                         overlay_status
@@ -12407,6 +12541,22 @@ BEGIN
                     (
                         semantic_debt_status
                         ->>'native_semantic_debt_ingestion_attached'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_empty_tail_apply_attached',
+                COALESCE(
+                    (
+                        native_ingestion_plan
+                        ->>'direct_native_semantic_empty_tail_apply_attached'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_empty_tail_apply_ready',
+                COALESCE(
+                    (
+                        native_ingestion_plan
+                        ->>'direct_native_semantic_empty_tail_apply_ready'
                     )::boolean,
                     false
                 ),

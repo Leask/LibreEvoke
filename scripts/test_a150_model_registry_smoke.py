@@ -3725,7 +3725,7 @@ def a200c_semantic_debt_sql() -> str:
                 native_payload_plan->>'direct_store_ready'
             )::boolean IS DISTINCT FROM false
             OR native_payload_plan->>'direct_store_blocker'
-                <> 'direct_native_semantic_posting_ingestion_not_attached'
+                <> 'sql_overlay_not_empty'
             OR native_payload_plan->>'payload_format' <> 'EATMH002'
             OR (native_payload_plan->>'payload_bytes')::int <= 0
             OR NULLIF(native_payload_plan->>'payload_sha256', '') IS NULL
@@ -4509,7 +4509,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 native_payload_plan->>'direct_store_ready'
             )::boolean IS DISTINCT FROM false
             OR native_payload_plan->>'direct_store_blocker'
-                <> 'direct_native_semantic_posting_ingestion_not_attached'
+                <> 'sql_overlay_not_empty'
             OR (native_payload_plan->>'encoded_rows')::int <> 1
             OR (native_payload_plan->>'payload_bytes')::int <= 0
             OR native_payload_plan->>'payload_validation'
@@ -4766,6 +4766,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
     DECLARE
         apply_status jsonb;
         second_apply_status jsonb;
+        payload_plan jsonb;
         overlay_status jsonb;
         debt_status jsonb;
         semantic_delta_status jsonb;
@@ -4784,6 +4785,46 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             NULL,
             '{{"source": "a210-direct-native-empty-tail"}}'::jsonb
         );
+
+        SELECT ii42_model_semantic_native_ingestion_payload_plan(
+            'docs_direct_a150_idx'::regclass,
+            10,
+            16
+        )
+        INTO payload_plan;
+
+        IF (
+            payload_plan->>'payload_built'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                payload_plan->>'payload_covers_batch'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                payload_plan->>'direct_empty_tail_apply_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                payload_plan->>'direct_empty_tail_apply_ready'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                payload_plan->>'direct_store_ready'
+            )::boolean IS DISTINCT FROM true
+            OR payload_plan->>'direct_store_blocker' <> 'none'
+            OR payload_plan->>'direct_empty_tail_apply_blocker' <> 'none'
+            OR (payload_plan->>'encoded_rows')::int <> 1
+            OR (payload_plan->>'replace_rows')::int <> 0
+            OR (payload_plan->>'delete_rows')::int <> 0
+            OR (
+                payload_plan->>'native_doc_map_ready'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                payload_plan#>>'{{native_doc_map,0,doc_key}}'
+            ) <> 'direct-doc'
+            OR payload_plan->>'native_status_before'
+                NOT LIKE '%present=false%' THEN
+            RAISE EXCEPTION
+                'A210 direct native payload readiness mismatch: %',
+                payload_plan;
+        END IF;
 
         SELECT ii42_model_semantic_native_ingestion_apply_empty_tail(
             'docs_direct_a150_idx'::regclass,

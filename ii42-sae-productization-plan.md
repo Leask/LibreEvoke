@@ -1334,7 +1334,10 @@ Current completed slice:
    pending encode records, and there are no delete/replace records. It stores
    the compact payload and doc map in native pages, resolves the SQL debt rows,
    and lets foreground query serve the native-only delta without a
-   generation-table semantic-delta row.
+   generation-table semantic-delta row. The ingestion plan, batch plan, payload
+   plan, and maintenance status now expose this empty-tail capability separately
+   from general native append/merge ingestion so operators can tell a safe
+   direct apply case from the still-incomplete semantic fold path.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also
