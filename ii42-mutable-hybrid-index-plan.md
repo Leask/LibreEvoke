@@ -283,7 +283,10 @@ debt-log snapshot before consuming the native record stream. The SQL ledger
 remains authoritative, but a worker that is routed through
 `native_semantic_delta_maintenance` no longer fails just because native debt-log
 pages are valid-but-outdated; it first resynchronizes the native log from the
-ledger, then encodes and publishes the semantic delta into native pages.
+ledger, then encodes and publishes the semantic delta into native pages. If the
+repair finds no pending semantic debt, it still reports a successful
+`native_semantic_debt_log_repaired` maintenance action so workers and operators
+can distinguish useful repair from a true no-op.
 
 ## Consistency Semantics
 

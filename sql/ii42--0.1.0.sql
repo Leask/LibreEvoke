@@ -10681,6 +10681,7 @@ BEGIN
                 processed_rows > 0
                 AND (encoded_rows + tombstone_rows) > 0
             )
+            OR native_debt_log_repaired_before_consume
             OR semantic_delta_converged,
         'reason',
             CASE
@@ -10699,6 +10700,9 @@ BEGIN
                     THEN 'semantic_delta_publish_failed'
                 WHEN semantic_delta_converged
                     THEN 'semantic_debt_processed_and_delta_published'
+                WHEN native_debt_log_repaired_before_consume
+                    AND processed_rows = 0
+                    THEN 'native_semantic_debt_log_repaired'
                 WHEN processed_rows = 0 THEN 'no_pending'
                 ELSE 'semantic_debt_processed'
             END,

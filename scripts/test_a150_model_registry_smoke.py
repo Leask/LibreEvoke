@@ -3973,6 +3973,98 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 native_generation_rows,
                 semantic_delta_status;
         END IF;
+
+        PERFORM ii42_index_native_semantic_debt_log_store(
+            'docs_a150_idx'::regclass,
+            convert_to(
+                jsonb_build_object(
+                    'api_version',
+                    'A210',
+                    'kind',
+                    'semantic_debt_log_snapshot',
+                    'index_oid',
+                    '0',
+                    'index_name',
+                    'docs_a150_idx',
+                    'debt_table',
+                    'a150.semantic_debt',
+                    'generation_id',
+                    semantic_delta_generation_id,
+                    'pending_total_tuples',
+                    0,
+                    'pending_encode_tuples',
+                    0,
+                    'pending_replace_tuples',
+                    0,
+                    'pending_delete_tuples',
+                    0,
+                    'pending_encode_bytes_estimate',
+                    0,
+                    'failed_tuples',
+                    0,
+                    'rows',
+                    '[]'::jsonb
+                )::text,
+                'UTF8'
+            ),
+            0
+        );
+
+        SELECT ii42_model_semantic_debt_native_log_consistency(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_log_consistency;
+
+        IF (
+            debt_log_consistency
+            ->>'native_semantic_debt_log_snapshot_consistent'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 native stale empty debt log setup mismatch: %',
+                debt_log_consistency;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_maintain_native(
+            'docs_a150_idx'::regclass,
+            10
+        )
+        INTO maintain_status;
+
+        IF (maintain_status->>'maintained')::boolean IS DISTINCT FROM true
+            OR maintain_status->>'reason'
+                <> 'native_semantic_debt_log_repaired'
+            OR (
+                maintain_status
+                ->>'native_semantic_debt_log_repaired_before_consume'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_semantic_debt_log_records_consumed'
+            )::boolean IS DISTINCT FROM false
+            OR (maintain_status->>'processed_rows')::int <> 0 THEN
+            RAISE EXCEPTION
+                'A210 native repair-only maintain mismatch: %',
+                maintain_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_native_log_consistency(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_log_consistency;
+
+        IF (
+            debt_log_consistency
+            ->>'native_semantic_debt_log_snapshot_consistent'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                debt_log_consistency->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 native repair-only debt log remained stale: %',
+                debt_log_consistency;
+        END IF;
     END;
     $$;
     '''
