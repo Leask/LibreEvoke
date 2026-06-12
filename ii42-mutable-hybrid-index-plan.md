@@ -1647,6 +1647,11 @@ stream to choose pending rows and provide encode text, while still locking and
 resolving the matching SQL ledger row. This moves worker input selection and
 encode input onto native pages without claiming direct native semantic posting
 ingestion is authoritative yet.
+The append/merge and tail-fold SQL surfaces now also return
+`native_execution_profile`, a stable machine-readable profile for rows, bytes,
+temp-table use, route, target, and the next C/index-AM migration step. That
+profile is the observability contract for replacing the remaining PL/pgSQL
+storage loops without changing the surrounding lifecycle API.
 `ii42_model_semantic_native_ingestion_batch(index, max_rows)` now packages the
 same validated stream into a deterministic bounded batch: sorted records, row
 counts, operation counts, input-byte totals, input-completeness checks, current

@@ -5722,6 +5722,22 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 merge_plan
                 ->>'native_semantic_c_index_am_posting_ingestion_attached'
             )::boolean IS DISTINCT FROM false
+            OR merge_plan#>>'{{native_execution_profile,route}}'
+                <> 'plpgsql_native_append_merge'
+            OR merge_plan#>>'{{native_execution_profile,target}}'
+                <> 'native_semantic_pages'
+            OR (
+                merge_plan
+                #>>'{{native_execution_profile,payload_rows}}'
+            )::int <> 2
+            OR (
+                merge_plan
+                #>>'{{native_execution_profile,uses_sql_temp_tables}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                merge_plan
+                #>>'{{native_execution_profile,c_index_am_posting_ingestion_attached}}'
+            )::boolean IS DISTINCT FROM false
             OR merge_plan->>'payload_validation' NOT LIKE '%valid=true%'
             OR merge_plan#>>'{{native_doc_map,0,doc_key}}' <> 'direct-doc'
             OR merge_plan#>>'{{native_doc_map,1,doc_key}}'
@@ -5754,6 +5770,18 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 <> 'direct-doc'
             OR merge_apply_status#>>'{{native_doc_map,1,doc_key}}'
                 <> 'direct-doc-2'
+            OR merge_apply_status#>>'{{native_execution_profile,route}}'
+                <> 'plpgsql_native_append_merge'
+            OR merge_apply_status#>>'{{native_execution_profile,target}}'
+                <> 'native_semantic_pages'
+            OR (
+                merge_apply_status
+                #>>'{{native_execution_profile,resolved_rows}}'
+            )::int <> 1
+            OR (
+                merge_apply_status
+                #>>'{{native_execution_profile,c_index_am_posting_ingestion_attached}}'
+            )::boolean IS DISTINCT FROM false
             OR (
                 merge_apply_status
                 #>>'{{semantic_delta_status,native_direct_materialized_current}}'
@@ -5855,7 +5883,17 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 maintain_status->'direct_merge_apply'
                 ->>'native_doc_map_records'
-            )::int <> 3 THEN
+            )::int <> 3
+            OR maintain_status#>>'{{native_execution_profile,route}}'
+                <> 'plpgsql_native_append_merge'
+            OR (
+                maintain_status
+                #>>'{{native_execution_profile,payload_rows}}'
+            )::int <> 3
+            OR (
+                maintain_status
+                #>>'{{native_execution_profile,uses_sql_temp_tables}}'
+            )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION
                 'A210 direct native maintain merge mismatch: %',
                 maintain_status;
@@ -6136,6 +6174,22 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (tail_fold_plan->>'payload_rows')::int <> 5
             OR tail_fold_plan->>'payload_format' <> 'EATMH001'
             OR tail_fold_plan->>'payload_validation' NOT LIKE '%valid=true%'
+            OR tail_fold_plan#>>'{{native_execution_profile,route}}'
+                <> 'plpgsql_native_tail_fold'
+            OR tail_fold_plan#>>'{{native_execution_profile,target}}'
+                <> 'active_base_generation'
+            OR (
+                tail_fold_plan
+                #>>'{{native_execution_profile,payload_rows}}'
+            )::int <> 5
+            OR (
+                tail_fold_plan
+                #>>'{{native_execution_profile,heap_scan_required}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                tail_fold_plan
+                #>>'{{native_execution_profile,c_index_am_fold_attached}}'
+            )::boolean IS DISTINCT FROM false
         THEN
             RAISE EXCEPTION
                 'A210 native semantic tail fold plan mismatch: %',
@@ -6203,6 +6257,16 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 tail_fold_result->'native_tail_fold_apply'
                 ->>'debt_rows_deleted'
             )::int <= 0
+            OR tail_fold_result#>>'{{native_execution_profile,route}}'
+                <> 'plpgsql_native_tail_fold'
+            OR (
+                tail_fold_result
+                #>>'{{native_execution_profile,payload_rows}}'
+            )::int <> 5
+            OR (
+                tail_fold_result
+                #>>'{{native_execution_profile,c_index_am_fold_attached}}'
+            )::boolean IS DISTINCT FROM false
         THEN
             RAISE EXCEPTION
                 'A210 native semantic tail fold apply mismatch: %',

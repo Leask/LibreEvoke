@@ -10956,6 +10956,34 @@ BEGIN
         'native_tombstones', native_tombstones_out,
         'encode_failed_rows', encode_failed_rows,
         'encode_failures', failures,
+        'native_execution_profile', jsonb_build_object(
+            'route', 'plpgsql_native_append_merge',
+            'source', 'native_semantic_tail_plus_native_debt_log',
+            'target', 'native_semantic_pages',
+            'existing_rows', existing_rows,
+            'encoded_rows', encoded_rows,
+            'delete_rows', delete_rows,
+            'replace_rows', replace_rows,
+            'payload_rows', payload_rows,
+            'payload_bytes', CASE
+                WHEN generation IS NULL THEN 0
+                ELSE octet_length(generation)
+            END,
+            'native_doc_map_records', native_doc_map_records,
+            'native_tombstone_records', native_tombstone_records,
+            'uses_sql_temp_tables', true,
+            'heap_scan_required', false,
+            'c_index_am_posting_ingestion_attached',
+                COALESCE(
+                    (
+                        batch_plan
+                        ->>'native_semantic_c_index_am_posting_ingestion_attached'
+                    )::boolean,
+                    false
+                ),
+            'next_c_migration_step',
+                'direct_native_semantic_posting_ingestion'
+        ),
         'batch_plan', batch_plan
     );
 END;
@@ -11551,6 +11579,25 @@ BEGIN
         'native_status_after', native_status_after,
         'native_counter_sync', native_counter_sync,
         'semantic_delta_status', semantic_delta_status,
+        'native_execution_profile', jsonb_build_object(
+            'route', 'plpgsql_native_append_merge',
+            'source', 'native_semantic_tail_plus_native_debt_log',
+            'target', 'native_semantic_pages',
+            'existing_rows', existing_rows,
+            'encoded_rows', encoded_rows,
+            'delete_rows', delete_rows,
+            'replace_rows', replace_rows,
+            'resolved_rows', resolved_rows,
+            'payload_rows', payload_rows,
+            'payload_bytes', octet_length(generation),
+            'native_doc_map_records', native_doc_map_records,
+            'native_tombstone_records', native_tombstone_records,
+            'uses_sql_temp_tables', true,
+            'heap_scan_required', false,
+            'c_index_am_posting_ingestion_attached', false,
+            'next_c_migration_step',
+                'direct_native_semantic_posting_ingestion'
+        ),
         'metadata', publish_metadata
     );
 END;
@@ -11910,6 +11957,26 @@ BEGIN
         'native_tombstone_validation', native_tombstone_validation,
         'native_tombstone_source', native_tombstone_source,
         'semantic_debt', debt_status,
+        'native_execution_profile', jsonb_build_object(
+            'route', 'plpgsql_native_tail_fold',
+            'source', 'native_semantic_tail_plus_tombstones_plus_base_generation',
+            'target', 'active_base_generation',
+            'base_rows', base_rows,
+            'base_rows_kept', base_rows_kept,
+            'native_rows', native_rows,
+            'tombstone_rows', tombstone_rows,
+            'payload_rows', payload_rows,
+            'payload_bytes', CASE
+                WHEN generation IS NULL THEN 0
+                ELSE octet_length(generation)
+            END,
+            'native_tombstone_source', native_tombstone_source,
+            'uses_sql_temp_tables', true,
+            'heap_scan_required', false,
+            'c_index_am_fold_attached', false,
+            'next_c_migration_step',
+                'native_c_tail_fold_storage_primitives'
+        ),
         'base_metadata', base_metadata,
         'native_metadata', native_metadata
     );
@@ -12263,6 +12330,24 @@ BEGIN
             'native_validation', native_validation,
             'native_tombstone_status_before', native_tombstone_status_before,
             'native_tombstone_validation', native_tombstone_validation,
+            'native_execution_profile', jsonb_build_object(
+                'route', 'plpgsql_native_tail_fold',
+                'source',
+                    'native_semantic_tail_plus_tombstones_plus_base_generation',
+                'target', 'active_base_generation',
+                'base_rows', base_rows,
+                'base_rows_kept', base_rows_kept,
+                'native_rows', native_rows,
+                'tombstone_rows', tombstone_rows,
+                'payload_rows', payload_rows,
+                'payload_bytes', 0,
+                'native_tombstone_source', native_tombstone_source,
+                'uses_sql_temp_tables', true,
+                'heap_scan_required', false,
+                'c_index_am_fold_attached', false,
+                'next_c_migration_step',
+                    'native_c_tail_fold_storage_primitives'
+            ),
             'semantic_debt', debt_status
         );
     END IF;
@@ -12348,6 +12433,23 @@ BEGIN
         'debt_rows_deleted', debt_deleted,
         'native_counter_sync', native_counter_sync,
         'semantic_delta_status', after_delta_status,
+        'native_execution_profile', jsonb_build_object(
+            'route', 'plpgsql_native_tail_fold',
+            'source', 'native_semantic_tail_plus_tombstones_plus_base_generation',
+            'target', 'active_base_generation',
+            'base_rows', base_rows,
+            'base_rows_kept', base_rows_kept,
+            'native_rows', native_rows,
+            'tombstone_rows', tombstone_rows,
+            'payload_rows', payload_rows,
+            'payload_bytes', octet_length(generation),
+            'native_tombstone_source', native_tombstone_source,
+            'uses_sql_temp_tables', true,
+            'heap_scan_required', false,
+            'c_index_am_fold_attached', false,
+            'next_c_migration_step',
+                'native_c_tail_fold_storage_primitives'
+        ),
         'metadata', publish_metadata
     );
 END;
@@ -14413,6 +14515,11 @@ BEGIN
                         'direct_merge_apply_used', true,
                         'direct_merge_plan', direct_merge_plan,
                         'direct_merge_apply', direct_merge_apply,
+                        'native_execution_profile',
+                            COALESCE(
+                                direct_merge_apply->'native_execution_profile',
+                                '{}'::jsonb
+                            ),
                         'semantic_delta_publish', direct_merge_apply,
                         'semantic_delta_materialization_source',
                             'native_semantic_append_merge_apply',
@@ -14511,6 +14618,12 @@ BEGIN
                             'native_tail_fold_used', true,
                             'native_tail_fold_plan', native_tail_fold_plan,
                             'native_tail_fold_apply', native_tail_fold_apply,
+                            'native_execution_profile',
+                                COALESCE(
+                                    native_tail_fold_apply
+                                    ->'native_execution_profile',
+                                    '{}'::jsonb
+                                ),
                             'semantic_delta_publish',
                                 native_tail_fold_apply,
                             'semantic_delta_materialization_source',
