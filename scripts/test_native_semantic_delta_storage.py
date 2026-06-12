@@ -432,6 +432,8 @@ def verify_native_tombstone_pages(
             validation text;
             cache_state jsonb;
             preload_result text;
+            tail_payload bytea;
+            delta_hex text := repeat('ab', 9000);
             tombstone_hex text := repeat('51', 13000);
         BEGIN
             status := ii42_index_native_semantic_tombstone_status(
@@ -502,6 +504,23 @@ def verify_native_tombstone_pages(
                 'hex'
             ) <> tombstone_hex THEN
                 RAISE EXCEPTION 'native semantic tombstone changed after load';
+            END IF;
+            tail_payload := ii42_index_native_semantic_tail_payload_load(
+                'docs_ii42_idx'::regclass
+            );
+            IF encode(
+                ii42_native_semantic_tail_delta_payload(tail_payload),
+                'hex'
+            ) <> delta_hex THEN
+                RAISE EXCEPTION
+                    'native semantic delta changed after tail bundle load';
+            END IF;
+            IF encode(
+                ii42_native_semantic_tail_tombstone_payload(tail_payload),
+                'hex'
+            ) <> tombstone_hex THEN
+                RAISE EXCEPTION
+                    'native semantic tombstone changed after tail bundle load';
             END IF;
 
             SELECT ii42_generation_cache_state_json(
@@ -978,6 +997,7 @@ def verify_store_and_load(
             status text;
             tail_status text;
             cache_state jsonb;
+            tail_payload bytea;
             payload_hex text := repeat('ab', 9000);
             large_pages int8;
             small_pages int8;
@@ -1038,6 +1058,22 @@ def verify_store_and_load(
                 RAISE EXCEPTION
                     'unexpected stored native tail status: %',
                     tail_status;
+            END IF;
+            tail_payload := ii42_index_native_semantic_tail_payload_load(
+                'docs_ii42_idx'::regclass
+            );
+            IF encode(
+                ii42_native_semantic_tail_delta_payload(tail_payload),
+                'hex'
+            ) <> payload_hex THEN
+                RAISE EXCEPTION
+                    'semantic payload changed after tail bundle load';
+            END IF;
+            IF length(
+                ii42_native_semantic_tail_tombstone_payload(tail_payload)
+            ) <> 0 THEN
+                RAISE EXCEPTION
+                    'empty tombstone changed after tail bundle load';
             END IF;
             status := ii42_index_native_semantic_delta_validate(
                 'docs_ii42_idx'::regclass

@@ -160,6 +160,13 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_tail_status'
 LANGUAGE C STABLE PARALLEL SAFE;
 
+CREATE FUNCTION ii42_index_native_semantic_tail_payload_load(
+    index_name regclass
+)
+RETURNS bytea
+AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_tail_payload_load'
+LANGUAGE C STABLE PARALLEL SAFE;
+
 CREATE FUNCTION ii42_index_native_semantic_tail_clear(index_name regclass)
 RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_index_native_semantic_tail_clear'
@@ -285,6 +292,9 @@ COMMENT ON FUNCTION ii42_index_native_semantic_delta_clear(regclass) IS
 
 COMMENT ON FUNCTION ii42_index_native_semantic_tail_status(regclass) IS
 'Return one A210 C-level status line for native semantic delta, debt-log, and tombstone tail segments.';
+
+COMMENT ON FUNCTION ii42_index_native_semantic_tail_payload_load(regclass) IS
+'Load A210 native semantic delta and tombstone tail payloads as one C-level bundle.';
 
 COMMENT ON FUNCTION ii42_index_native_semantic_tail_clear(regclass) IS
 'Clear A210 native semantic delta, debt-log, and tombstone tail segments in one C maintenance primitive.';
@@ -483,6 +493,88 @@ COMMENT ON FUNCTION ii42_native_semantic_delta_metadata(bytea) IS
 
 COMMENT ON FUNCTION ii42_native_semantic_delta_payload(bytea) IS
 'Return query payload bytes from a native semantic delta bundle or raw payload.';
+
+CREATE FUNCTION ii42_native_semantic_tail_delta_payload(native_tail bytea)
+RETURNS bytea
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    delta_len_text text;
+    tombstone_len_text text;
+    delta_len int4;
+    tombstone_len int4;
+BEGIN
+    IF native_tail IS NULL THEN
+        RETURN ''::bytea;
+    END IF;
+    IF octet_length(native_tail) < 32
+        OR substring(native_tail FROM 1 FOR 8)
+            <> convert_to('II42NST1', 'UTF8') THEN
+        RAISE EXCEPTION 'invalid ii42 native semantic tail bundle header';
+    END IF;
+
+    delta_len_text :=
+        convert_from(substring(native_tail FROM 9 FOR 12), 'UTF8');
+    tombstone_len_text :=
+        convert_from(substring(native_tail FROM 21 FOR 12), 'UTF8');
+    IF delta_len_text !~ '^[0-9]{12}$'
+        OR tombstone_len_text !~ '^[0-9]{12}$' THEN
+        RAISE EXCEPTION 'invalid ii42 native semantic tail bundle header';
+    END IF;
+    delta_len := delta_len_text::int4;
+    tombstone_len := tombstone_len_text::int4;
+    IF octet_length(native_tail) <> 32 + delta_len + tombstone_len THEN
+        RAISE EXCEPTION 'invalid ii42 native semantic tail bundle length';
+    END IF;
+
+    RETURN substring(native_tail FROM 33 FOR delta_len);
+END;
+$$;
+
+CREATE FUNCTION ii42_native_semantic_tail_tombstone_payload(native_tail bytea)
+RETURNS bytea
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    delta_len_text text;
+    tombstone_len_text text;
+    delta_len int4;
+    tombstone_len int4;
+BEGIN
+    IF native_tail IS NULL THEN
+        RETURN ''::bytea;
+    END IF;
+    IF octet_length(native_tail) < 32
+        OR substring(native_tail FROM 1 FOR 8)
+            <> convert_to('II42NST1', 'UTF8') THEN
+        RAISE EXCEPTION 'invalid ii42 native semantic tail bundle header';
+    END IF;
+
+    delta_len_text :=
+        convert_from(substring(native_tail FROM 9 FOR 12), 'UTF8');
+    tombstone_len_text :=
+        convert_from(substring(native_tail FROM 21 FOR 12), 'UTF8');
+    IF delta_len_text !~ '^[0-9]{12}$'
+        OR tombstone_len_text !~ '^[0-9]{12}$' THEN
+        RAISE EXCEPTION 'invalid ii42 native semantic tail bundle header';
+    END IF;
+    delta_len := delta_len_text::int4;
+    tombstone_len := tombstone_len_text::int4;
+    IF octet_length(native_tail) <> 32 + delta_len + tombstone_len THEN
+        RAISE EXCEPTION 'invalid ii42 native semantic tail bundle length';
+    END IF;
+
+    RETURN substring(native_tail FROM 33 + delta_len FOR tombstone_len);
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_native_semantic_tail_delta_payload(bytea) IS
+'Return the native semantic delta bundle bytes from an A210 tail payload bundle.';
+
+COMMENT ON FUNCTION ii42_native_semantic_tail_tombstone_payload(bytea) IS
+'Return native semantic tombstone bytes from an A210 tail payload bundle.';
 
 CREATE FUNCTION ii42_generation_cache_state_json(index_name regclass)
 RETURNS jsonb
@@ -12377,6 +12469,7 @@ DECLARE
     native_validation text;
     native_tombstone_status text;
     native_tombstone_validation text;
+    native_tail_payload_bundle bytea;
     native_bytes bytea;
     native_metadata jsonb := '{}'::jsonb;
     native_payload bytea;
@@ -12466,8 +12559,12 @@ BEGIN
             blocker := 'native_semantic_debt_log_not_converged';
         ELSE
             BEGIN
-                native_bytes := ii42_index_native_semantic_delta_load(
+                native_tail_payload_bundle :=
+                    ii42_index_native_semantic_tail_payload_load(
                     index_name
+                );
+                native_bytes := ii42_native_semantic_tail_delta_payload(
+                    native_tail_payload_bundle
                 );
                 native_metadata := ii42_native_semantic_delta_metadata(
                     native_bytes
@@ -12513,7 +12610,9 @@ BEGIN
             ELSE
                 BEGIN
                     native_tombstones := convert_from(
-                        ii42_index_native_semantic_tombstone_load(index_name),
+                        ii42_native_semantic_tail_tombstone_payload(
+                            native_tail_payload_bundle
+                        ),
                         'UTF8'
                     )::jsonb;
                     native_tombstone_source := 'native_tombstone_pages';
@@ -12671,6 +12770,7 @@ BEGIN
                 END,
             'uses_sql_temp_tables', false,
             'fold_payload_builder', 'sql_cte_c_generation_builder',
+            'tail_payload_load_route', 'c_native_semantic_tail_payload_load',
             'heap_scan_required', false,
             'c_index_am_fold_attached', false,
             'next_c_migration_step',
@@ -12717,6 +12817,7 @@ DECLARE
     native_tombstone_status_after text;
     native_tombstone_validation text;
     native_debt_log_status_after text;
+    native_tail_payload_bundle bytea;
     native_bytes bytea;
     native_metadata jsonb := '{}'::jsonb;
     native_payload bytea;
@@ -12817,8 +12918,12 @@ BEGIN
             blocker := 'native_semantic_debt_log_not_converged';
         ELSE
             BEGIN
-                native_bytes := ii42_index_native_semantic_delta_load(
+                native_tail_payload_bundle :=
+                    ii42_index_native_semantic_tail_payload_load(
                     index_name
+                );
+                native_bytes := ii42_native_semantic_tail_delta_payload(
+                    native_tail_payload_bundle
                 );
                 native_metadata := ii42_native_semantic_delta_metadata(
                     native_bytes
@@ -12864,7 +12969,9 @@ BEGIN
             ELSE
                 BEGIN
                     native_tombstones := convert_from(
-                        ii42_index_native_semantic_tombstone_load(index_name),
+                        ii42_native_semantic_tail_tombstone_payload(
+                            native_tail_payload_bundle
+                        ),
                         'UTF8'
                     )::jsonb;
                     native_tombstone_source := 'native_tombstone_pages';
@@ -12993,6 +13100,8 @@ BEGIN
                 'native_debt_log_consistent', debt_log_consistent,
                 'uses_sql_temp_tables', false,
                 'fold_payload_builder', 'sql_cte_c_generation_builder',
+                'tail_payload_load_route',
+                    'c_native_semantic_tail_payload_load',
                 'heap_scan_required', false,
                 'c_index_am_fold_attached', false,
                 'next_c_migration_step',
@@ -13105,6 +13214,7 @@ BEGIN
                 ii42_bytea_sha256(convert_to(fold_manifest::text, 'UTF8')),
             'uses_sql_temp_tables', false,
             'fold_payload_builder', 'sql_cte_c_generation_builder',
+            'tail_payload_load_route', 'c_native_semantic_tail_payload_load',
             'heap_scan_required', false,
             'tail_clear_route', native_tail_clear_route,
             'c_index_am_fold_attached', false,

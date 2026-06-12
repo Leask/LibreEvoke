@@ -913,6 +913,7 @@ Datum ii42_index_native_semantic_delta_store(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_load(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_clear(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_status(PG_FUNCTION_ARGS);
+Datum ii42_index_native_semantic_tail_payload_load(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_clear(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tail_store(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_debt_status(PG_FUNCTION_ARGS);
@@ -29869,6 +29870,97 @@ ii42_index_native_semantic_tail_status(PG_FUNCTION_ARGS)
     index_close(indexRelation, AccessShareLock);
 
     PG_RETURN_TEXT_P(result);
+}
+
+static bytea *
+ii42_am_native_semantic_tail_payload_bundle(
+    bytea *delta_payload,
+    bytea *tombstone_payload
+)
+{
+    static const char magic[] = "II42NST1";
+    const Size header_len = 32;
+    Size delta_len = VARSIZE_ANY_EXHDR(delta_payload);
+    Size tombstone_len = VARSIZE_ANY_EXHDR(tombstone_payload);
+    Size total_len;
+    bytea *result;
+    char *dest;
+    char lenbuf[13];
+
+    if (delta_len > 999999999999ULL ||
+        tombstone_len > 999999999999ULL)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 native semantic tail payload is too large"))
+        );
+    }
+    if (delta_len > MaxAllocSize - VARHDRSZ - header_len ||
+        tombstone_len >
+            MaxAllocSize - VARHDRSZ - header_len - delta_len)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 native semantic tail bundle is too large"))
+        );
+    }
+
+    total_len = VARHDRSZ + header_len + delta_len + tombstone_len;
+    result = (bytea *) palloc(total_len);
+    SET_VARSIZE(result, total_len);
+    dest = VARDATA(result);
+
+    memcpy(dest, magic, 8);
+    snprintf(lenbuf, sizeof(lenbuf), "%012zu", delta_len);
+    memcpy(dest + 8, lenbuf, 12);
+    snprintf(lenbuf, sizeof(lenbuf), "%012zu", tombstone_len);
+    memcpy(dest + 20, lenbuf, 12);
+    memcpy(dest + header_len, VARDATA_ANY(delta_payload), delta_len);
+    memcpy(
+        dest + header_len + delta_len,
+        VARDATA_ANY(tombstone_payload),
+        tombstone_len
+    );
+
+    return result;
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_native_semantic_tail_payload_load);
+Datum
+ii42_index_native_semantic_tail_payload_load(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    ii42_am_meta_page start_meta;
+    ii42_am_meta_page end_meta;
+    bytea *delta_payload;
+    bytea *tombstone_payload;
+    bytea *result;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    ii42_am_require_index_relation(indexRelation);
+    ii42_am_read_meta(indexRelation, &start_meta);
+    delta_payload = ii42_am_load_native_semantic_delta(indexRelation);
+    tombstone_payload = ii42_am_load_native_semantic_tombstone(indexRelation);
+    ii42_am_read_meta(indexRelation, &end_meta);
+    if (!ii42_am_meta_equal_for_online_swap(&start_meta, &end_meta))
+    {
+        index_close(indexRelation, AccessShareLock);
+        ereport(
+            ERROR,
+            (errmsg("ii42 native semantic tail changed during payload load"))
+        );
+    }
+    result = ii42_am_native_semantic_tail_payload_bundle(
+        delta_payload,
+        tombstone_payload
+    );
+    index_close(indexRelation, AccessShareLock);
+    pfree(delta_payload);
+    pfree(tombstone_payload);
+
+    PG_RETURN_BYTEA_P(result);
 }
 
 PG_FUNCTION_INFO_V1(ii42_index_native_semantic_tail_clear);

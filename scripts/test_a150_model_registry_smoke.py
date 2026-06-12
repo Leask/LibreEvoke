@@ -935,6 +935,9 @@ def smoke_sql(model_path: Path) -> str:
                 'ii42_index_native_semantic_tail_status(regclass)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_index_native_semantic_tail_payload_load(regclass)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_index_native_semantic_tail_clear(regclass)'
             ) IS NULL
             OR to_regprocedure(
@@ -6386,6 +6389,9 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR tail_fold_plan
                 #>>'{{native_execution_profile,fold_payload_builder}}'
                 <> 'sql_cte_c_generation_builder'
+            OR tail_fold_plan
+                #>>'{{native_execution_profile,tail_payload_load_route}}'
+                <> 'c_native_semantic_tail_payload_load'
             OR (
                 tail_fold_plan
                 ->'native_debt_log_consistency'
@@ -6491,6 +6497,9 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::int <= 0
             OR tail_fold_result#>>'{{native_execution_profile,route}}'
                 <> 'plpgsql_native_tail_fold'
+            OR tail_fold_result
+                #>>'{{native_execution_profile,tail_payload_load_route}}'
+                <> 'c_native_semantic_tail_payload_load'
             OR (
                 tail_fold_result
                 #>>'{{native_execution_profile,payload_rows}}'

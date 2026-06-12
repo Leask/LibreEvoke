@@ -1680,6 +1680,12 @@ state plus aggregate pages, bytes, and records. The semantic delta status JSON
 includes this line, so worker/operator diagnostics no longer need to stitch
 three single-segment C status calls together while the direct C posting
 ingestion path is still being migrated.
+`ii42_index_native_semantic_tail_payload_load(...)` now adds the matching
+fold-input read surface. It loads native semantic delta and tombstone payloads
+as one `II42NST1` C bundle, verifies that the ii42 metapage is unchanged across
+the read, and lets native tail-fold plan/apply consume one bundle instead of
+issuing separate delta and tombstone loads. The native debt-log remains outside
+that bundle by design: it is a fold consistency gate, not fold payload input.
 Base-generation replacement and native tail-fold cleanup now use the same C
 native-tail clear primitive to drop semantic delta, debt-log, and tombstone
 segments under one maintenance lock. That closes the cleanup side of the native

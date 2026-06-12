@@ -173,7 +173,8 @@ Not implemented yet:
   payload construction now uses a deterministic SQL CTE plus C EATMH002 compact
   generation-builder bridge instead of PL/pgSQL temp tables. Tail-fold payload
   construction uses the matching SQL CTE plus C EATMH001 generation-builder
-  bridge. The remaining
+  bridge and now reads native delta/tombstone input through one C tail-payload
+  bundle load. The remaining
   migration is direct semantic posting ingestion and base/native/tombstone fold
   merge execution in C/index-AM code; finish native C storage migration and tune
   production memory/latency behavior. Shared-resident EATMH001 folded active
@@ -1533,6 +1534,14 @@ Current completed slice:
     now includes that status line so append/merge, tail-fold, and worker
     diagnostics can share one lifecycle view while the remaining direct posting
     ingestion and C fold-builder migration stays explicit.
+72. A210 adds a C-level native semantic tail payload load surface.
+    `ii42_index_native_semantic_tail_payload_load(...)` returns one `II42NST1`
+    bundle containing the native semantic delta bundle and native tombstone
+    payload. The read verifies that the ii42 metapage is unchanged across the
+    load, and native tail-fold plan/apply now consume this bundle instead of
+    loading delta and tombstone side pages independently. The native debt-log is
+    intentionally not bundled because it remains a consistency gate checked
+    before fold, not payload input for the folded generation.
 
 Next engineering work:
 
