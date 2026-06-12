@@ -1491,10 +1491,12 @@ The current shared delta implementation is intentionally narrow:
   EATMH001/EATMH002 document vectors as SQL arrays, which is the rebuild
   primitive needed before native append/merge can combine an existing semantic
   tail with a new encoded batch. `ii42_model_semantic_native_ingestion_merge_payload_plan(...)`
-  now uses that primitive to build a non-mutating merged EATMH002 payload from
-  an existing native semantic tail plus a new encode-only debt batch; the
-  remaining write-side work is applying that rebuilt payload and resolving the
-  batch safely under the maintenance lock.
+  now uses that primitive to build a merged EATMH002 payload from an existing
+  native semantic tail plus a new encode-only debt batch.
+  `ii42_model_semantic_native_ingestion_apply_merge(...)` stores that rebuilt
+  payload back into native pages and resolves the encoded debt rows. Delete and
+  replace records still remain outside this slice because they need the
+  tombstone-aware layout.
 - the built-in C worker candidate comparator now carries the same shared-holder
   convergence signals as the SQL due helper: semantic shared-resident repair,
   lexical delta publish due, tombstone delta publish due, and covered-delta
@@ -1622,11 +1624,12 @@ validates it, reports payload bytes/checksum, and emits the doc-ordinal map
 needed to translate native delta hits back to `doc_key`/heap identity without a
 SQL overlay. It still keeps direct store disabled because the current native
 page primitive replaces the semantic-delta tail rather than append/merge-folding
-it with existing native semantic state. The EATMH doc-vector dump helper and
-merge payload plan now close the read/rebuild side of that gap: SQL can
-reconstruct existing compact semantic payload rows and combine them with a new
-encode-only batch deterministically, but the write-side append/merge apply and
-tombstone fold are still the next implementation slice.
+it with existing native semantic state. The EATMH doc-vector dump helper,
+merge payload plan, and encode-only merge apply now close the safe append case:
+SQL can reconstruct existing compact semantic payload rows, combine them with
+a new encode-only batch deterministically, store the rebuilt compact payload in
+native pages, and resolve that batch. Tombstone/delete/replace folding is still
+the next implementation slice.
 
 ## Non-Goals For A200
 

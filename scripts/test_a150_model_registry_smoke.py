@@ -4769,6 +4769,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         apply_status jsonb;
         second_apply_status jsonb;
         merge_plan jsonb;
+        merge_apply_status jsonb;
         payload_plan jsonb;
         overlay_status jsonb;
         debt_status jsonb;
@@ -5107,6 +5108,93 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'A210 native merge payload plan mismatch: %',
                 merge_plan;
+        END IF;
+
+        SELECT ii42_model_semantic_native_ingestion_apply_merge(
+            'docs_direct_a150_idx'::regclass,
+            10,
+            16
+        )
+        INTO merge_apply_status;
+
+        IF merge_apply_status->>'api_version' <> 'A210'
+            OR merge_apply_status->>'operation'
+                <> 'semantic_native_ingestion_apply_merge'
+            OR (merge_apply_status->>'applied')::boolean
+                IS DISTINCT FROM true
+            OR merge_apply_status->>'apply_blocker' <> 'none'
+            OR (merge_apply_status->>'existing_rows')::int <> 1
+            OR (merge_apply_status->>'encoded_rows')::int <> 1
+            OR (merge_apply_status->>'resolved_rows')::int <> 1
+            OR (merge_apply_status->>'payload_rows')::int <> 2
+            OR (merge_apply_status->>'native_doc_map_records')::int <> 2
+            OR merge_apply_status->>'payload_validation' NOT LIKE '%valid=true%'
+            OR merge_apply_status#>>'{{native_doc_map,0,doc_key}}'
+                <> 'direct-doc'
+            OR merge_apply_status#>>'{{native_doc_map,1,doc_key}}'
+                <> 'direct-doc-2'
+            OR (
+                merge_apply_status
+                #>>'{{semantic_delta_status,native_direct_materialized_current}}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 native merge apply mismatch: %',
+                merge_apply_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_a150_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (debt_status->>'pending_total_tuples')::int <> 0
+            OR (debt_status->>'encoded_tuples')::int <> 2
+            OR (
+                debt_status->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 native merge apply debt status mismatch: %',
+                debt_status;
+        END IF;
+
+        SELECT
+            count(*)::int,
+            min(doc_ord),
+            max(doc_ord),
+            min(cardinality(atom_ids)),
+            min(cardinality(atom_weights)),
+            bool_and(cardinality(atom_ids) = cardinality(atom_weights))
+        INTO
+            dumped_doc_count,
+            dumped_min_doc_ord,
+            dumped_max_doc_ord,
+            dumped_min_atoms,
+            dumped_min_weights,
+            dumped_lengths_match
+        FROM ii42_evidence_atom_dump_docs(
+            ii42_native_semantic_delta_payload(
+                ii42_index_native_semantic_delta_load(
+                    'docs_direct_a150_idx'::regclass
+                )
+            )
+        );
+
+        IF dumped_doc_count <> 2
+            OR dumped_min_doc_ord <> 0
+            OR dumped_max_doc_ord <> 1
+            OR dumped_min_atoms IS NULL
+            OR dumped_min_atoms <= 0
+            OR dumped_min_weights IS DISTINCT FROM dumped_min_atoms
+            OR dumped_lengths_match IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 native merge apply doc-vector dump mismatch: %/%/%/%/%/%',
+                dumped_doc_count,
+                dumped_min_doc_ord,
+                dumped_max_doc_ord,
+                dumped_min_atoms,
+                dumped_min_weights,
+                dumped_lengths_match;
         END IF;
     END;
     $$;

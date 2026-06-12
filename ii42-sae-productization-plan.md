@@ -1350,8 +1350,10 @@ Current completed slice:
    `ii42_model_semantic_native_ingestion_merge_payload_plan(index, max_rows,
    head_size)` builds that merged compact payload as a non-mutating plan for
    encode-only batches on non-empty native tails. It proves the read/rebuild
-   path, while the actual native write/resolve step and delete/replace
-   tombstone layout remain separate follow-up slices.
+   path. `ii42_model_semantic_native_ingestion_apply_merge(index, max_rows,
+   head_size)` now applies the same encode-only append/merge route by storing
+   the rebuilt compact payload in native pages and resolving the encoded debt
+   rows. Delete/replace tombstone layout remains a separate follow-up slice.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also
