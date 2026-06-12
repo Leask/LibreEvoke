@@ -11990,6 +11990,8 @@ BEGIN
                     'operation', record_info->>'operation',
                     'row_ordinal', record_info->>'row_ordinal',
                     'input_text_hash', record_info->>'input_text_hash',
+                    'batch_manifest_sha256',
+                        batch_plan->>'batch_manifest_sha256',
                     'atoms', to_jsonb(record_atom_ids),
                     'weights', to_jsonb(record_atom_weights),
                     'runtime', encoded->>'runtime'

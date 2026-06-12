@@ -4717,7 +4717,9 @@ ii42_model_semantic_native_ingestion_encoded_handoff_profile(PG_FUNCTION_ARGS)
     Jsonb *encoded_records;
     bool allow_partial;
     JsonbValue batch_records_value;
+    JsonbValue batch_manifest_value;
     JsonbValue *batch_records;
+    JsonbValue *batch_manifest;
     HASHCTL hash_ctl;
     HTAB *batch_hash;
     uint32 expected_rows = 0;
@@ -4725,12 +4727,16 @@ ii42_model_semantic_native_ingestion_encoded_handoff_profile(PG_FUNCTION_ARGS)
     uint32 unmatched_rows = 0;
     uint32 duplicate_rows = 0;
     uint32 missing_rows = 0;
+    uint32 manifest_bound_rows = 0;
+    uint32 manifest_missing_rows = 0;
+    uint32 manifest_mismatch_rows = 0;
     uint32 delete_rows = 0;
     uint32 replace_rows = 0;
     uint32 encoded_rows = 0;
     HASH_SEQ_STATUS hash_seq;
     ii42_am_encoded_handoff_batch_entry *entry;
     StringInfoData json;
+    char *expected_manifest;
     bool ready;
 
     if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2))
@@ -4762,6 +4768,14 @@ ii42_model_semantic_native_ingestion_encoded_handoff_profile(PG_FUNCTION_ARGS)
         strlen("records"),
         &batch_records_value
     );
+    batch_manifest = getKeyJsonValueFromContainer(
+        &batch_plan->root,
+        "batch_manifest_sha256",
+        strlen("batch_manifest_sha256"),
+        &batch_manifest_value
+    );
+    expected_manifest = ii42_am_jsonb_value_to_cstring(batch_manifest);
+
     if (batch_records != NULL)
     {
         JsonbIterator *it;
@@ -4894,15 +4908,18 @@ ii42_model_semantic_native_ingestion_encoded_handoff_profile(PG_FUNCTION_ARGS)
             JsonbValue row_ordinal_v;
             JsonbValue doc_key_v;
             JsonbValue operation_v;
+            JsonbValue batch_manifest_v;
             JsonbValue atoms_v;
             JsonbValue weights_v;
             JsonbValue *row_ordinal_value;
             JsonbValue *doc_key_value;
             JsonbValue *operation_value;
+            JsonbValue *batch_manifest_value;
             JsonbValue *atoms_value;
             JsonbValue *weights_value;
             char *doc_key;
             char *operation;
+            char *encoded_manifest;
             int64 row_ordinal;
             uint32 atom_count;
             uint32 weight_count;
@@ -4934,6 +4951,11 @@ ii42_model_semantic_native_ingestion_encoded_handoff_profile(PG_FUNCTION_ARGS)
                 "operation",
                 &operation_v
             );
+            batch_manifest_value = ii42_am_jsonb_object_get(
+                &elem,
+                "batch_manifest_sha256",
+                &batch_manifest_v
+            );
             atoms_value = ii42_am_jsonb_object_get(
                 &elem,
                 "atoms",
@@ -4951,6 +4973,8 @@ ii42_model_semantic_native_ingestion_encoded_handoff_profile(PG_FUNCTION_ARGS)
             );
             doc_key = ii42_am_jsonb_value_to_cstring(doc_key_value);
             operation = ii42_am_jsonb_value_to_cstring(operation_value);
+            encoded_manifest =
+                ii42_am_jsonb_value_to_cstring(batch_manifest_value);
             atom_count = ii42_am_jsonb_array_value_count(atoms_value);
             weight_count = ii42_am_jsonb_array_value_count(weights_value);
 
@@ -4965,6 +4989,23 @@ ii42_model_semantic_native_ingestion_encoded_handoff_profile(PG_FUNCTION_ARGS)
                 invalid_rows++;
                 continue;
             }
+            if (expected_manifest == NULL ||
+                expected_manifest[0] == '\0' ||
+                encoded_manifest == NULL ||
+                encoded_manifest[0] == '\0')
+            {
+                manifest_missing_rows++;
+                continue;
+            }
+            if (!ii42_am_jsonb_cstring_equal(
+                    encoded_manifest,
+                    expected_manifest
+                ))
+            {
+                manifest_mismatch_rows++;
+                continue;
+            }
+            manifest_bound_rows++;
 
             key.row_ordinal = row_ordinal;
             entry = (ii42_am_encoded_handoff_batch_entry *) hash_search(
@@ -5007,6 +5048,8 @@ ii42_model_semantic_native_ingestion_encoded_handoff_profile(PG_FUNCTION_ARGS)
     ready = invalid_rows == 0 &&
         unmatched_rows == 0 &&
         duplicate_rows == 0 &&
+        manifest_missing_rows == 0 &&
+        manifest_mismatch_rows == 0 &&
         (allow_partial || missing_rows == 0);
 
     initStringInfo(&json);
@@ -5024,6 +5067,9 @@ ii42_model_semantic_native_ingestion_encoded_handoff_profile(PG_FUNCTION_ARGS)
         "\"unmatched_rows\":%u,"
         "\"duplicate_rows\":%u,"
         "\"missing_rows\":%u,"
+        "\"manifest_bound_rows\":%u,"
+        "\"manifest_missing_rows\":%u,"
+        "\"manifest_mismatch_rows\":%u,"
         "\"delete_rows\":%u,"
         "\"replace_rows\":%u,"
         "\"encoded_rows\":%u"
@@ -5035,6 +5081,9 @@ ii42_model_semantic_native_ingestion_encoded_handoff_profile(PG_FUNCTION_ARGS)
         unmatched_rows,
         duplicate_rows,
         missing_rows,
+        manifest_bound_rows,
+        manifest_missing_rows,
+        manifest_mismatch_rows,
         delete_rows,
         replace_rows,
         encoded_rows

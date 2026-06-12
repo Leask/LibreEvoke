@@ -3763,6 +3763,7 @@ def a200c_semantic_debt_sql() -> str:
         native_payload_plan jsonb;
         encoded_batch_records jsonb;
         encoded_handoff_profile jsonb;
+        encoded_handoff_stale_profile jsonb;
         encoded_payload jsonb;
         maintenance_status jsonb;
         pending_state text;
@@ -4580,8 +4581,16 @@ def a200c_semantic_debt_sql() -> str:
             ) <> 'replace'
             OR (
                 native_encoded_batch
+                #>>'{encoded_records,0,batch_manifest_sha256}'
+            ) <> native_ingestion_batch->>'batch_manifest_sha256'
+            OR (
+                native_encoded_batch
                 #>>'{encoded_records,1,operation}'
             ) <> 'encode'
+            OR (
+                native_encoded_batch
+                #>>'{encoded_records,1,batch_manifest_sha256}'
+            ) <> native_ingestion_batch->>'batch_manifest_sha256'
             OR (
                 native_encoded_batch
                 #>>'{source_batch,encoder_batch_contract}'
@@ -4730,6 +4739,8 @@ def a200c_semantic_debt_sql() -> str:
 
         SELECT jsonb_agg(
             record.value || jsonb_build_object(
+                'batch_manifest_sha256',
+                    native_ingestion_batch->>'batch_manifest_sha256',
                 'atoms',
                     CASE
                         WHEN record.value->>'operation' = 'replace'
@@ -4786,6 +4797,15 @@ def a200c_semantic_debt_sql() -> str:
                 encoded_handoff_profile->>'missing_rows'
             )::int <> 0
             OR (
+                encoded_handoff_profile->>'manifest_bound_rows'
+            )::int <> 2
+            OR (
+                encoded_handoff_profile->>'manifest_missing_rows'
+            )::int <> 0
+            OR (
+                encoded_handoff_profile->>'manifest_mismatch_rows'
+            )::int <> 0
+            OR (
                 encoded_handoff_profile->>'delete_rows'
             )::int <> 0
             OR (
@@ -4795,6 +4815,74 @@ def a200c_semantic_debt_sql() -> str:
                 'A210 encoded native handoff profile mismatch: %',
                 encoded_handoff_profile;
         END IF;
+
+        SELECT jsonb_agg(
+            record.value || jsonb_build_object(
+                'batch_manifest_sha256', 'stale-batch-manifest',
+                'atoms',
+                    CASE
+                        WHEN record.value->>'operation' = 'replace'
+                        THEN '[501, 502]'::jsonb
+                        ELSE '[601, 602]'::jsonb
+                    END,
+                'weights',
+                    CASE
+                        WHEN record.value->>'operation' = 'replace'
+                        THEN '[1.0, 0.5]'::jsonb
+                        ELSE '[0.75, 0.25]'::jsonb
+                    END
+            )
+            ORDER BY (record.value->>'row_ordinal')::int4
+        )
+        INTO encoded_batch_records
+        FROM jsonb_array_elements(native_ingestion_batch->'records')
+            AS record(value)
+        WHERE record.value->>'operation' <> 'delete';
+
+        SELECT ii42_model_semantic_native_ingestion_encoded_handoff_profile(
+            native_ingestion_batch,
+            encoded_batch_records,
+            false
+        )
+        INTO encoded_handoff_stale_profile;
+
+        IF (
+                encoded_handoff_stale_profile->>'ready'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                encoded_handoff_stale_profile->>'manifest_mismatch_rows'
+            )::int <> 2
+            OR (
+                encoded_handoff_stale_profile->>'manifest_bound_rows'
+            )::int <> 0 THEN
+            RAISE EXCEPTION
+                'A210 encoded stale manifest handoff mismatch: %',
+                encoded_handoff_stale_profile;
+        END IF;
+
+        SELECT jsonb_agg(
+            record.value || jsonb_build_object(
+                'batch_manifest_sha256',
+                    native_ingestion_batch->>'batch_manifest_sha256',
+                'atoms',
+                    CASE
+                        WHEN record.value->>'operation' = 'replace'
+                        THEN '[501, 502]'::jsonb
+                        ELSE '[601, 602]'::jsonb
+                    END,
+                'weights',
+                    CASE
+                        WHEN record.value->>'operation' = 'replace'
+                        THEN '[1.0, 0.5]'::jsonb
+                        ELSE '[0.75, 0.25]'::jsonb
+                    END
+            )
+            ORDER BY (record.value->>'row_ordinal')::int4
+        )
+        INTO encoded_batch_records
+        FROM jsonb_array_elements(native_ingestion_batch->'records')
+            AS record(value)
+        WHERE record.value->>'operation' <> 'delete';
 
         SELECT to_jsonb(payload)
         INTO encoded_payload
@@ -6564,6 +6652,8 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
 
         SELECT jsonb_agg(
             record.value || jsonb_build_object(
+                'batch_manifest_sha256',
+                    encoded_apply_batch->>'batch_manifest_sha256',
                 'atoms', '[801, 802]'::jsonb,
                 'weights', '[1.0, 0.3]'::jsonb
             )
@@ -6722,6 +6812,8 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
 
         SELECT jsonb_agg(
             record.value || jsonb_build_object(
+                'batch_manifest_sha256',
+                    encoded_writer_batch->>'batch_manifest_sha256',
                 'atoms', '[811, 812]'::jsonb,
                 'weights', '[1.0, 0.25]'::jsonb
             )
@@ -7927,6 +8019,8 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
 
         SELECT jsonb_agg(
             record.value || jsonb_build_object(
+                'batch_manifest_sha256',
+                    merge_batch->>'batch_manifest_sha256',
                 'atoms', '[701, 702]'::jsonb,
                 'weights', '[1.0, 0.4]'::jsonb
             )
@@ -8115,6 +8209,8 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
 
         SELECT jsonb_agg(
             record.value || jsonb_build_object(
+                'batch_manifest_sha256',
+                    merge_batch->>'batch_manifest_sha256',
                 'atoms', '[703, 704]'::jsonb,
                 'weights', '[1.0, 0.35]'::jsonb
             )

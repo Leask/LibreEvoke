@@ -1710,6 +1710,14 @@ Current completed slice:
     preserving the current boundary:
     `single_call_c_index_am_posting_writer_attached=false` until the C/SPI body
     is replaced by the final index-AM posting writer.
+88. A210 makes pre-encoded native worker rows batch-manifest-bound.
+    `ii42_model_semantic_native_ingestion_encode_batch(...)` includes the
+    native debt-log batch manifest hash on every encoded row, and the C handoff
+    validator reports `manifest_bound_rows`, `manifest_missing_rows`, and
+    `manifest_mismatch_rows`. Rows with a stale or missing manifest no longer
+    pass the handoff gate even if their row ordinal, doc key, and operation
+    still look valid. This tightens the data-plane contract needed before the
+    final C/index-AM writer can trust worker-owned encoder output.
 
 Next engineering work:
 

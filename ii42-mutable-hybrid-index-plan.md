@@ -371,6 +371,12 @@ the empty-tail and append/merge encoded native page helpers, releases the lock,
 and returns the writer-level handoff contract. The final C/index-AM writer is
 still intentionally marked unattached, but worker input no longer has to bypass
 the posting-writer boundary to exercise native semantic page storage.
+The encoded handoff contract is now batch-manifest-bound: every encoded row
+emitted by `ii42_model_semantic_native_ingestion_encode_batch(...)` carries the
+native debt-log batch manifest hash, and the C handoff validator rejects
+otherwise well-formed stale rows whose manifest does not match the current
+bounded batch. This prevents the future out-of-process or worker-owned encoder
+from accidentally applying atoms for a previous native record stream.
 
 Semantic maintenance now also repairs a stale native semantic debt-log snapshot
 before consuming semantic debt. The SQL ledger remains authoritative, but a
