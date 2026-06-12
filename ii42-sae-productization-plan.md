@@ -1718,6 +1718,15 @@ Current completed slice:
     pass the handoff gate even if their row ordinal, doc key, and operation
     still look valid. This tightens the data-plane contract needed before the
     final C/index-AM writer can trust worker-owned encoder output.
+89. A210 makes native tail-fold manifests fingerprint-addressable.
+    `ii42_model_semantic_native_tail_fold_plan(...)` and
+    `ii42_model_semantic_native_tail_fold(...)` now embed a
+    `manifest_sha256` computed over the manifest before that self-reference is
+    added, with an explicit `manifest_hash_scope`. The execution profile
+    reports the same fingerprint, and smoke coverage checks plan/apply/profile
+    consistency. This gives future C fold-builder migration a stable
+    no-regression key without changing payload bytes or claiming the final
+    C/index-AM fold path is attached.
 
 Next engineering work:
 

@@ -8762,6 +8762,12 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR tail_fold_plan->>'payload_validation' NOT LIKE '%valid=true%'
             OR tail_fold_plan#>>'{{native_tail_fold_manifest,format}}'
                 <> 'A210.native_tail_fold_manifest.v1'
+            OR tail_fold_plan
+                #>>'{{native_tail_fold_manifest,manifest_hash_scope}}'
+                <> 'A210.native_tail_fold_manifest_without_manifest_sha256'
+            OR tail_fold_plan
+                #>>'{{native_tail_fold_manifest,manifest_sha256}}'
+                IS NULL
             OR (
                 tail_fold_plan#>>'{{native_tail_fold_manifest,payload_rows}}'
             )::int <> 6
@@ -8795,7 +8801,8 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR tail_fold_plan#>>'{{native_execution_profile,fold_manifest_format}}'
                 <> 'A210.native_tail_fold_manifest.v1'
             OR tail_fold_plan#>>'{{native_execution_profile,fold_manifest_sha256}}'
-                IS NULL
+                <> tail_fold_plan
+                    #>>'{{native_tail_fold_manifest,manifest_sha256}}'
             OR tail_fold_plan
                 #>>'{{native_execution_profile,fold_input_profile_route}}'
                 <> 'c_evidence_atom_profile'
@@ -8917,6 +8924,14 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             ) <> 'A210.native_tail_fold_manifest.v1'
             OR (
                 tail_fold_result->'native_tail_fold_apply'
+                #>>'{{native_tail_fold_manifest,manifest_hash_scope}}'
+            ) <> 'A210.native_tail_fold_manifest_without_manifest_sha256'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                #>>'{{native_tail_fold_manifest,manifest_sha256}}'
+            ) IS NULL
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
                 #>>'{{native_tail_fold_manifest,payload_rows}}'
             )::int <> 6
             OR (
@@ -8994,7 +9009,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 tail_fold_result
                 #>>'{{native_execution_profile,fold_manifest_sha256}}'
-            ) IS NULL
+            ) <> (
+                tail_fold_result->'native_tail_fold_apply'
+                #>>'{{native_tail_fold_manifest,manifest_sha256}}'
+            )
             OR tail_fold_result
                 #>>'{{native_execution_profile,fold_input_profile_route}}'
                 <> 'c_evidence_atom_profile'

@@ -377,6 +377,12 @@ native debt-log batch manifest hash, and the C handoff validator rejects
 otherwise well-formed stale rows whose manifest does not match the current
 bounded batch. This prevents the future out-of-process or worker-owned encoder
 from accidentally applying atoms for a previous native record stream.
+The native tail-fold manifest is now fingerprint-addressable as well. Plan and
+apply paths both include `manifest_sha256` with the explicit
+`A210.native_tail_fold_manifest_without_manifest_sha256` scope, and the
+execution profile reports that same value. This keeps the fold input contract
+stable while the remaining fold-builder and posting-ingestion work migrates
+from the current SQL/C bridge toward the final C/index-AM implementation.
 
 Semantic maintenance now also repairs a stale native semantic debt-log snapshot
 before consuming semantic debt. The SQL ledger remains authoritative, but a

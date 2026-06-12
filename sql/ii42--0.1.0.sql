@@ -14857,6 +14857,7 @@ DECLARE
     generation bytea;
     generation_validation text;
     fold_manifest jsonb := '{}'::jsonb;
+    fold_manifest_sha256 text;
     blocker text := 'none';
 BEGIN
     IF effective_head_size <= 0 THEN
@@ -15047,6 +15048,8 @@ BEGIN
         ELSE
             fold_manifest := jsonb_build_object(
                 'format', 'A210.native_tail_fold_manifest.v1',
+                'manifest_hash_scope',
+                    'A210.native_tail_fold_manifest_without_manifest_sha256',
                 'index_oid', index_name::oid,
                 'generation_id', generation_id,
                 'impact_head_size', effective_head_size,
@@ -15089,6 +15092,11 @@ BEGIN
                 'payload_bytes', octet_length(generation),
                 'payload_sha256', ii42_bytea_sha256(generation),
                 'payload_validation', generation_validation
+            );
+            fold_manifest_sha256 :=
+                ii42_bytea_sha256(convert_to(fold_manifest::text, 'UTF8'));
+            fold_manifest := fold_manifest || jsonb_build_object(
+                'manifest_sha256', fold_manifest_sha256
             );
         END IF;
     END IF;
@@ -15156,12 +15164,7 @@ BEGIN
             'fold_manifest_format',
                 fold_manifest->>'format',
             'fold_manifest_sha256',
-                CASE
-                    WHEN fold_manifest = '{}'::jsonb THEN NULL
-                    ELSE ii42_bytea_sha256(
-                        convert_to(fold_manifest::text, 'UTF8')
-                    )
-                END,
+                fold_manifest->>'manifest_sha256',
             'fold_input_profile_route', 'c_evidence_atom_profile',
             'base_generation_profile', base_generation_profile,
             'native_payload_profile', native_payload_profile,
@@ -15248,6 +15251,7 @@ DECLARE
     generation bytea;
     generation_validation text;
     fold_manifest jsonb := '{}'::jsonb;
+    fold_manifest_sha256 text;
     publish_metadata jsonb;
     blocker text := 'none';
     after_delta_status jsonb := '{}'::jsonb;
@@ -15449,6 +15453,8 @@ BEGIN
         ELSE
             fold_manifest := jsonb_build_object(
                 'format', 'A210.native_tail_fold_manifest.v1',
+                'manifest_hash_scope',
+                    'A210.native_tail_fold_manifest_without_manifest_sha256',
                 'index_oid', index_name::oid,
                 'generation_id', generation_id,
                 'impact_head_size', effective_head_size,
@@ -15491,6 +15497,11 @@ BEGIN
                 'payload_bytes', octet_length(generation),
                 'payload_sha256', ii42_bytea_sha256(generation),
                 'payload_validation', generation_validation
+            );
+            fold_manifest_sha256 :=
+                ii42_bytea_sha256(convert_to(fold_manifest::text, 'UTF8'));
+            fold_manifest := fold_manifest || jsonb_build_object(
+                'manifest_sha256', fold_manifest_sha256
             );
         END IF;
     END IF;
@@ -15668,7 +15679,7 @@ BEGIN
             'fold_manifest_format',
                 fold_manifest->>'format',
             'fold_manifest_sha256',
-                ii42_bytea_sha256(convert_to(fold_manifest::text, 'UTF8')),
+                fold_manifest->>'manifest_sha256',
             'fold_input_profile_route', 'c_evidence_atom_profile',
             'base_generation_profile', base_generation_profile,
             'native_payload_profile', native_payload_profile,
