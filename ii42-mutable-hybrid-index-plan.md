@@ -1769,6 +1769,10 @@ path owns encoder invocation and row-level debt resolution. The fallback reloads
 that C batch state immediately before row locking/apply, after any direct
 empty-tail, append/merge, or tail-fold attempts, so the mutating SQL fallback
 does not consume a stale pre-attempt snapshot.
+Row resolution is now guarded as well: semantic debt resolve can match optional
+`expected_*` row identity fields, and native direct/fallback consumers pass the
+operation, input hash, base doc ordinal, or exact debt id they consumed before
+marking SQL debt encoded, cleared, or failed.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, hands the encoded doc/atom rows to

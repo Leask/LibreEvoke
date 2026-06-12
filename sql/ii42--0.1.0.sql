@@ -11977,6 +11977,8 @@ DECLARE
     native_counter_sync jsonb := '{}'::jsonb;
     semantic_delta_status jsonb := '{}'::jsonb;
     apply_blocker text := 'none';
+    resolve_status jsonb;
+    resolve_row_count int4;
 BEGIN
     IF effective_head_size <= 0 THEN
         RAISE EXCEPTION
@@ -12200,7 +12202,7 @@ BEGIN
         ORDER BY (value->>'row_ordinal')::int4
     LOOP
         IF record_info->>'operation' IN ('encode', 'replace') THEN
-            PERFORM ii42_model_semantic_debt_resolve(
+            resolve_status := ii42_model_semantic_debt_resolve(
                 debt_table,
                 index_name,
                 record_info->>'doc_key',
@@ -12211,13 +12213,28 @@ BEGIN
                         'ii42_model_semantic_native_ingestion_apply_merge',
                     'semantic_debt_input_source',
                         'native_semantic_debt_log_batch_state',
+                    'expected_operation', record_info->>'operation',
+                    'expected_input_text_hash',
+                        record_info->>'input_text_hash',
+                    'expected_base_doc_ord',
+                        record_info->>'base_doc_ord',
                     'native_append_merge_apply',
                         true
                 )
             );
-            resolved_rows := resolved_rows + 1;
+            resolve_row_count := COALESCE(
+                (resolve_status->>'rows_affected')::int4,
+                0
+            );
+            IF resolve_row_count <> 1 THEN
+                RAISE EXCEPTION
+                    'ii42 native merge apply resolved % rows for %',
+                    resolve_row_count,
+                    record_info->>'doc_key';
+            END IF;
+            resolved_rows := resolved_rows + resolve_row_count;
         ELSIF record_info->>'operation' = 'delete' THEN
-            PERFORM ii42_model_semantic_debt_resolve(
+            resolve_status := ii42_model_semantic_debt_resolve(
                 debt_table,
                 index_name,
                 record_info->>'doc_key',
@@ -12228,11 +12245,24 @@ BEGIN
                         'ii42_model_semantic_native_ingestion_apply_merge',
                     'semantic_debt_input_source',
                         'native_semantic_debt_log_batch_state',
+                    'expected_operation', record_info->>'operation',
+                    'expected_base_doc_ord',
+                        record_info->>'base_doc_ord',
                     'native_append_merge_apply',
                         true
                 )
             );
-            resolved_rows := resolved_rows + 1;
+            resolve_row_count := COALESCE(
+                (resolve_status->>'rows_affected')::int4,
+                0
+            );
+            IF resolve_row_count <> 1 THEN
+                RAISE EXCEPTION
+                    'ii42 native merge apply resolved % rows for %',
+                    resolve_row_count,
+                    record_info->>'doc_key';
+            END IF;
+            resolved_rows := resolved_rows + resolve_row_count;
         END IF;
     END LOOP;
 
@@ -13662,6 +13692,8 @@ DECLARE
     native_doc_map_records int4 := 0;
     publish_metadata jsonb;
     apply_blocker text := 'none';
+    resolve_status jsonb;
+    resolve_row_count int4;
 BEGIN
     IF effective_head_size <= 0 THEN
         RAISE EXCEPTION
@@ -13842,7 +13874,7 @@ BEGIN
         ) AS records(value)
         ORDER BY (value->>'row_ordinal')::int4
     LOOP
-        PERFORM ii42_model_semantic_debt_resolve(
+        resolve_status := ii42_model_semantic_debt_resolve(
             debt_table,
             index_name,
             record_info->>'doc_key',
@@ -13853,11 +13885,24 @@ BEGIN
                     'ii42_model_semantic_native_ingestion_apply_empty_tail',
                 'semantic_debt_input_source',
                     'native_semantic_debt_log_batch_state',
+                'expected_operation', record_info->>'operation',
+                'expected_input_text_hash',
+                    record_info->>'input_text_hash',
                 'native_empty_tail_apply',
                     true
             )
         );
-        resolved_rows := resolved_rows + 1;
+        resolve_row_count := COALESCE(
+            (resolve_status->>'rows_affected')::int4,
+            0
+        );
+        IF resolve_row_count <> 1 THEN
+            RAISE EXCEPTION
+                'ii42 native empty-tail apply resolved % rows for %',
+                resolve_row_count,
+                record_info->>'doc_key';
+        END IF;
+        resolved_rows := resolved_rows + resolve_row_count;
     END LOOP;
 
     native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
@@ -14278,6 +14323,10 @@ DECLARE
     generation_id text;
     row_count int8;
     native_counter_sync jsonb;
+    expected_debt_id int8;
+    expected_operation text;
+    expected_input_text_hash text;
+    expected_base_doc_ord int4;
 BEGIN
     IF new_state NOT IN ('encoded', 'failed', 'cleared') THEN
         RAISE EXCEPTION 'unsupported ii42 semantic debt resolved state: %',
@@ -14294,6 +14343,12 @@ BEGIN
             'ii42 model index % is missing generation_id option',
             index_name;
     END IF;
+    expected_debt_id := NULLIF(metadata->>'expected_debt_id', '')::int8;
+    expected_operation := NULLIF(metadata->>'expected_operation', '');
+    expected_input_text_hash :=
+        NULLIF(metadata->>'expected_input_text_hash', '');
+    expected_base_doc_ord :=
+        NULLIF(metadata->>'expected_base_doc_ord', '')::int4;
 
     EXECUTE format(
         'UPDATE %s SET '
@@ -14307,7 +14362,11 @@ BEGIN
         || 'WHERE index_oid = $4 '
         || 'AND generation_id = $5 '
         || 'AND state = ''pending'' '
-        || 'AND ($6 IS NULL OR doc_key = $6)',
+        || 'AND ($6 IS NULL OR doc_key = $6) '
+        || 'AND ($7 IS NULL OR debt_id = $7) '
+        || 'AND ($8 IS NULL OR operation = $8) '
+        || 'AND ($9 IS NULL OR input_text_hash IS NOT DISTINCT FROM $9) '
+        || 'AND ($10 IS NULL OR base_doc_ord IS NOT DISTINCT FROM $10)',
         debt_table
     )
     USING
@@ -14316,7 +14375,11 @@ BEGIN
         metadata,
         index_name::oid,
         generation_id,
-        doc_key;
+        doc_key,
+        expected_debt_id,
+        expected_operation,
+        expected_input_text_hash,
+        expected_base_doc_ord;
     GET DIAGNOSTICS row_count = ROW_COUNT;
     native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
         debt_table,
@@ -14331,6 +14394,10 @@ BEGIN
         'generation_id', generation_id,
         'doc_key', doc_key,
         'new_state', new_state,
+        'expected_debt_id', expected_debt_id,
+        'expected_operation', expected_operation,
+        'expected_input_text_hash', expected_input_text_hash,
+        'expected_base_doc_ord', expected_base_doc_ord,
         'rows_affected', row_count,
         'native_counter_sync', native_counter_sync
     );
@@ -14348,7 +14415,10 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_resolve(
 $ii42_comment$
 Resolve pending A200c semantic debt rows as encoded, cleared, or failed. This
 is the worker-facing state transition used by A200d/A200e semantic maintenance
-before native semantic query/fold integration lands.
+before native semantic query/fold integration lands. Callers may pass
+`expected_debt_id`, `expected_operation`, `expected_input_text_hash`, or
+`expected_base_doc_ord` in metadata to make a native/debt-log consumer resolve
+only the exact row it consumed.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_status(
@@ -15837,6 +15907,8 @@ BEGIN
                 || 'COALESCE(nr.base_doc_ord, d.base_doc_ord) '
                 || 'AS base_doc_ord, '
                 || 'nr.debt_operation AS operation, '
+                || 'COALESCE(nr.input_text_hash, d.input_text_hash) '
+                || 'AS input_text_hash, '
                 || 'COALESCE(nr.input_text, d.input_text) AS input_text, '
                 || 'COALESCE(nr.metadata, d.metadata) AS metadata '
                 || 'FROM native_records nr '
@@ -15854,7 +15926,7 @@ BEGIN
             )
             ELSE format(
                 'SELECT debt_id, doc_key, heap_tid, base_doc_ord, operation, '
-                || 'input_text, metadata '
+                || 'input_text_hash, input_text, metadata '
                 || 'FROM %s '
                 || 'WHERE index_oid = $2 '
                 || 'AND generation_id = $3 '
@@ -15898,6 +15970,9 @@ BEGIN
                     jsonb_build_object(
                         'maintained_by', 'ii42_model_semantic_debt_maintain',
                         'debt_id', debt.debt_id,
+                        'expected_debt_id', debt.debt_id,
+                        'expected_operation', debt.operation,
+                        'expected_base_doc_ord', debt.base_doc_ord,
                         'semantic_debt_input_source',
                             semantic_debt_input_source
                     )
@@ -15982,6 +16057,11 @@ BEGIN
                     jsonb_build_object(
                         'maintained_by', 'ii42_model_semantic_debt_maintain',
                         'debt_id', debt.debt_id,
+                        'expected_debt_id', debt.debt_id,
+                        'expected_operation', debt.operation,
+                        'expected_input_text_hash',
+                            debt.input_text_hash,
+                        'expected_base_doc_ord', debt.base_doc_ord,
                         'semantic_debt_input_source',
                             semantic_debt_input_source
                     )
@@ -16009,6 +16089,11 @@ BEGIN
                 jsonb_build_object(
                     'maintained_by', 'ii42_model_semantic_debt_maintain',
                     'debt_id', debt.debt_id,
+                    'expected_debt_id', debt.debt_id,
+                    'expected_operation', debt.operation,
+                    'expected_input_text_hash',
+                        debt.input_text_hash,
+                    'expected_base_doc_ord', debt.base_doc_ord,
                     'semantic_debt_input_source',
                         semantic_debt_input_source
                 )

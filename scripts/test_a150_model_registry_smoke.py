@@ -3495,6 +3495,7 @@ def a200c_semantic_debt_sql() -> str:
         native_ingestion_batch jsonb;
         native_payload_plan jsonb;
         maintenance_status jsonb;
+        pending_state text;
     BEGIN
         SELECT ii42_model_semantic_debt_status(
             'a150.semantic_debt'::regclass,
@@ -4287,7 +4288,31 @@ def a200c_semantic_debt_sql() -> str:
             'doc-new',
             'encoded',
             NULL,
-            '{"worker": "smoke"}'::jsonb
+            '{"worker": "smoke", "expected_operation": "replace"}'::jsonb
+        )
+        INTO resolve_status;
+
+        SELECT state
+        INTO pending_state
+        FROM a150.semantic_debt
+        WHERE index_oid = 'docs_a150_idx'::regclass
+            AND doc_key = 'doc-new';
+
+        IF (resolve_status->>'rows_affected')::int <> 0
+            OR resolve_status->>'expected_operation' <> 'replace'
+            OR pending_state <> 'pending' THEN
+            RAISE EXCEPTION 'A200c guarded resolve mismatch: %, state=%',
+                resolve_status,
+                pending_state;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_resolve(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass,
+            'doc-new',
+            'encoded',
+            NULL,
+            '{"worker": "smoke", "expected_operation": "encode"}'::jsonb
         )
         INTO resolve_status;
 
