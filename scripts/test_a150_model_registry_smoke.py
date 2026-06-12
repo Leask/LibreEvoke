@@ -864,6 +864,9 @@ def smoke_sql(model_path: Path) -> str:
             OR to_regprocedure(
                 'ii42_model_semantic_debt_native_log_records'
                 || '(regclass,regclass)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_plan(regclass)'
             ) IS NULL THEN
             RAISE EXCEPTION
                 'ii42 semantic debt native log snapshot helpers are missing';
@@ -3337,6 +3340,7 @@ def a200c_semantic_debt_sql() -> str:
         debt_status jsonb;
         debt_log jsonb;
         debt_log_consistency jsonb;
+        native_ingestion_plan jsonb;
         maintenance_status jsonb;
     BEGIN
         SELECT ii42_model_semantic_debt_status(
@@ -3571,9 +3575,53 @@ def a200c_semantic_debt_sql() -> str:
                     AND row_info.base_doc_ord = 0
                     AND row_info.input_text = 'replacement semantic document text'
                     AND row_info.input_bytes > 0
-            ) THEN
+        ) THEN
             RAISE EXCEPTION
                 'A200c native debt log record stream mismatch';
+        END IF;
+
+        SELECT ii42_model_semantic_native_ingestion_plan(
+            'docs_a150_idx'::regclass
+        )
+        INTO native_ingestion_plan;
+
+        IF native_ingestion_plan->>'api_version' <> 'A210'
+            OR native_ingestion_plan->>'operation'
+                <> 'semantic_native_ingestion_plan'
+            OR (
+                native_ingestion_plan
+                ->>'native_debt_log_record_stream_available'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_plan
+                ->>'native_debt_log_record_stream_consistent'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_plan
+                ->>'native_debt_log_record_stream_can_drive_worker'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_ingestion_plan
+                ->>'native_record_stream_is_authoritative'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_ingestion_plan->>'sql_ledger_authoritative'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_plan
+                ->>'direct_native_semantic_posting_ingestion_attached'
+            )::boolean IS DISTINCT FROM false
+            OR native_ingestion_plan->>'current_worker_input_source'
+                <> 'sql_debt_ledger'
+            OR (
+                native_ingestion_plan
+                ->>'record_stream_pending_total_tuples'
+            )::int <> 2
+            OR native_ingestion_plan->>'next_storage_step'
+                <> 'direct_native_semantic_posting_ingestion' THEN
+            RAISE EXCEPTION
+                'A210 native semantic ingestion plan mismatch: %',
+                native_ingestion_plan;
         END IF;
 
         SELECT ii42_model_mutable_maintenance_status(
@@ -3625,6 +3673,27 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION
                 'A200c aggregate semantic ingestion boundary mismatch: %',
+                maintenance_status;
+        END IF;
+
+        IF (
+            maintenance_status
+            #>>'{native_semantic_ingestion_plan,native_debt_log_record_stream_available}'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{native_semantic_ingestion_plan,current_worker_input_source}'
+            ) <> 'sql_debt_ledger'
+            OR (
+                maintenance_status
+                #>>'{segments,delta_segment,native_semantic_ingestion_plan,direct_native_semantic_posting_ingestion_attached}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_semantic_ingestion_plan,sql_ledger_authoritative}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 aggregate native ingestion plan mismatch: %',
                 maintenance_status;
         END IF;
 
@@ -3745,6 +3814,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         opts jsonb;
         plan_status jsonb;
         debt_log_consistency jsonb;
+        native_ingestion_plan jsonb;
     BEGIN
         PERFORM ii42_model_semantic_debt_record(
             'a150.semantic_debt'::regclass,
@@ -4227,6 +4297,28 @@ def a200d_semantic_debt_maintain_sql() -> str:
             NULL,
             '{"source": "a210-native-wrapper"}'::jsonb
         );
+
+        SELECT ii42_model_semantic_native_ingestion_plan(
+            'docs_a150_idx'::regclass
+        )
+        INTO native_ingestion_plan;
+
+        IF native_ingestion_plan->>'current_worker_input_source'
+                <> 'native_semantic_debt_log_records'
+            OR (
+                native_ingestion_plan
+                ->>'native_debt_log_record_stream_can_drive_worker'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_plan
+                ->>'direct_native_semantic_posting_ingestion_attached'
+            )::boolean IS DISTINCT FROM false
+            OR native_ingestion_plan->>'semantic_posting_materialization_target'
+                <> 'native_semantic_pages_only' THEN
+            RAISE EXCEPTION
+                'A210 native route ingestion plan mismatch: %',
+                native_ingestion_plan;
+        END IF;
 
         SELECT ii42_model_semantic_debt_maintain(
             'docs_a150_idx'::regclass,

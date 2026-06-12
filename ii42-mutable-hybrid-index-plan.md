@@ -1466,6 +1466,14 @@ The current shared delta implementation is intentionally narrow:
   `ii42_model_semantic_debt_native_log_snapshot(...)` and
   `ii42_model_semantic_debt_native_log_consistency(...)` expose the exact
   SQL-ledger snapshot contract and verify that native debt-log bytes match it.
+  `ii42_model_semantic_native_ingestion_plan(...)` now exposes the next-step
+  readiness boundary in one machine-readable surface: whether the native debt-log
+  record stream is present and consistent, whether the current worker route can
+  consume it, whether SQL ledger rows are still authoritative, and whether
+  direct native semantic posting ingestion is attached. For now it deliberately
+  reports direct posting ingestion as not attached; the value is that operators,
+  tests, and future C ingestion work can all inspect the same boundary instead
+  of inferring it from several lower-level helpers.
 - the built-in C worker candidate comparator now carries the same shared-holder
   convergence signals as the SQL due helper: semantic shared-resident repair,
   lexical delta publish due, tombstone delta publish due, and covered-delta

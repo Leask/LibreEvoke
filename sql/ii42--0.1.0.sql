@@ -9086,6 +9086,130 @@ This exposes a stable native record stream for future direct index-AM semantic
 ingestion while preserving the current SQL-ledger authority boundary.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_ingestion_plan(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    debt_table regclass;
+    generation_id text;
+    consistency jsonb := '{}'::jsonb;
+    consistency_error text;
+    pending_total int8 := 0;
+    record_count int8 := 0;
+    stream_consistent boolean := false;
+    native_route_enabled boolean := false;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+    native_route_enabled := COALESCE(
+        (options->>'native_semantic_delta_maintenance')::boolean,
+        false
+    );
+
+    IF NULLIF(options->>'semantic_debt_table', '') IS NULL
+        OR NULLIF(generation_id, '') IS NULL THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_ingestion_plan',
+            'index_name', index_name::text,
+            'generation_id', generation_id,
+            'semantic_bridge_configured', false,
+            'native_debt_log_record_stream_available', false,
+            'native_debt_log_record_stream_consistent', true,
+            'native_debt_log_record_stream_can_drive_worker', false,
+            'native_record_stream_is_authoritative', false,
+            'sql_ledger_authoritative', true,
+            'direct_native_semantic_posting_ingestion_attached', false,
+            'direct_native_semantic_posting_ingestion_ready', false,
+            'current_worker_input_source', 'semantic_bridge_unconfigured',
+            'semantic_posting_materialization_target',
+                'semantic_bridge_unconfigured',
+            'next_storage_step', 'configure_semantic_debt_bridge'
+        );
+    END IF;
+
+    debt_table := (options->>'semantic_debt_table')::regclass;
+
+    BEGIN
+        consistency := ii42_model_semantic_debt_native_log_consistency(
+            debt_table,
+            index_name
+        );
+    EXCEPTION WHEN others THEN
+        consistency_error := SQLERRM;
+        consistency := jsonb_build_object('error', consistency_error);
+    END;
+
+    stream_consistent := COALESCE(
+        (
+            consistency
+            ->>'native_semantic_debt_log_snapshot_consistent'
+        )::boolean,
+        false
+    );
+    pending_total := COALESCE(
+        (consistency->>'pending_total_tuples')::int8,
+        0
+    );
+    record_count := COALESCE(
+        (consistency->>'native_semantic_debt_log_records')::int8,
+        0
+    );
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_native_ingestion_plan',
+        'index_name', index_name::text,
+        'generation_id', generation_id,
+        'semantic_bridge_configured', true,
+        'native_debt_log_record_stream_available',
+            stream_consistent AND pending_total > 0,
+        'native_debt_log_record_stream_consistent', stream_consistent,
+        'native_debt_log_record_stream_can_drive_worker',
+            native_route_enabled AND stream_consistent AND pending_total > 0,
+        'native_record_stream_is_authoritative', false,
+        'sql_ledger_authoritative', true,
+        'direct_native_semantic_posting_ingestion_attached', false,
+        'direct_native_semantic_posting_ingestion_ready', false,
+        'current_worker_input_source',
+            CASE
+                WHEN native_route_enabled
+                THEN 'native_semantic_debt_log_records'
+                ELSE 'sql_debt_ledger'
+            END,
+        'semantic_posting_materialization_target',
+            CASE
+                WHEN native_route_enabled
+                THEN 'native_semantic_pages_only'
+                ELSE 'generation_table_bridge_with_native_mirror'
+            END,
+        'record_stream_pending_total_tuples', pending_total,
+        'native_debt_log_record_count', record_count,
+        'native_semantic_delta_maintenance_enabled', native_route_enabled,
+        'resolve_authority', 'sql_debt_ledger',
+        'posting_materialization_authority',
+            'sql_overlay_to_generation_table_or_native_mirror',
+        'next_storage_step', 'direct_native_semantic_posting_ingestion',
+        'consistency', consistency,
+        'consistency_error', consistency_error
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_ingestion_plan(regclass) IS
+$ii42_comment$
+Return the A210 direct-native semantic ingestion readiness plan for one
+model-backed ii42 index. The current implementation exposes and validates the
+native debt-log record stream that can drive workers, while explicitly keeping
+the SQL debt ledger authoritative until direct native semantic posting ingestion
+is attached.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_debt_sync_native_counters(
     debt_table regclass,
     index_name regclass
@@ -10895,6 +11019,7 @@ DECLARE
     semantic_debt_status jsonb;
     overlay_status jsonb;
     semantic_delta_status jsonb;
+    native_ingestion_plan jsonb;
     generation_cache_status jsonb;
     detail_error text;
     options_error text;
@@ -11015,6 +11140,8 @@ BEGIN
             overlay_status := semantic_maintenance_plan->'semantic_overlay';
             semantic_delta_status :=
                 semantic_maintenance_plan->'semantic_delta_generation';
+            native_ingestion_plan :=
+                ii42_model_semantic_native_ingestion_plan(index_name);
         EXCEPTION WHEN others THEN
             semantic_debt_error := SQLERRM;
             overlay_error := SQLERRM;
@@ -11050,6 +11177,23 @@ BEGIN
         );
         semantic_delta_status :=
             semantic_maintenance_plan->'semantic_delta_generation';
+        native_ingestion_plan := jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_ingestion_plan',
+            'index_name', index_name::text,
+            'semantic_bridge_configured', false,
+            'native_debt_log_record_stream_available', false,
+            'native_debt_log_record_stream_consistent', true,
+            'native_debt_log_record_stream_can_drive_worker', false,
+            'native_record_stream_is_authoritative', false,
+            'sql_ledger_authoritative', true,
+            'direct_native_semantic_posting_ingestion_attached', false,
+            'direct_native_semantic_posting_ingestion_ready', false,
+            'current_worker_input_source', 'semantic_bridge_unconfigured',
+            'semantic_posting_materialization_target',
+                'semantic_bridge_unconfigured',
+            'next_storage_step', 'configure_semantic_debt_bridge'
+        );
     END IF;
 
     BEGIN
@@ -11265,6 +11409,7 @@ BEGIN
                         'semantic_debt_table reloption is not configured'
                 )
             ),
+        'native_semantic_ingestion_plan', native_ingestion_plan,
         'segments', jsonb_build_object(
             'base_segment', jsonb_build_object(
                 'generation_exists', generation_exists,
@@ -11304,6 +11449,8 @@ BEGIN
                             ->>'native_semantic_ingestion_source',
                         'semantic_bridge_unconfigured'
                     ),
+                'native_semantic_ingestion_plan',
+                    native_ingestion_plan,
                 'semantic_delta_generation_bridge',
                     COALESCE(
                         semantic_delta_status,
@@ -11352,6 +11499,8 @@ BEGIN
                     semantic_debt_status->>'semantic_debt_ingestion_source',
                     'semantic_bridge_unconfigured'
                 ),
+            'native_semantic_ingestion_plan',
+                native_ingestion_plan,
             'semantic_maintenance_plan',
                 semantic_maintenance_plan,
             'semantic_maintenance_due',

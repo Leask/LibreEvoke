@@ -1305,7 +1305,11 @@ Current completed slice:
    Native-only semantic maintenance now consumes that stream for row selection
    and encode input before locking and resolving the matching SQL ledger row, so
    the worker path exercises native debt-log pages without dropping the current
-   SQL authority boundary.
+   SQL authority boundary. `ii42_model_semantic_native_ingestion_plan(...)` now
+   packages that boundary into one readiness/control-plane surface: native
+   record-stream consistency, current worker input source, SQL-ledger authority,
+   materialized semantic target, and the explicit fact that direct native
+   semantic posting ingestion is not attached yet.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also
