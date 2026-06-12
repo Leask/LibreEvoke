@@ -5820,6 +5820,15 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 encoded_apply_status;
         END IF;
 
+        IF COALESCE(
+            encoded_apply_status #> '{{metadata,source_batch}}',
+            '{{}}'::jsonb
+        ) ? 'resolve_batch' THEN
+            RAISE EXCEPTION
+                'A210 encoded empty-tail metadata recorded late resolve batch: %',
+                encoded_apply_status;
+        END IF;
+
         SELECT ii42_model_mutable_semantic_delta_generation_id(
             'docs_direct_encoded_tail_a150_idx'::regclass
         )
@@ -7220,6 +7229,15 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION
                 'A210 encoded native merge apply mismatch: %',
+                merge_apply_status;
+        END IF;
+
+        IF COALESCE(
+            merge_apply_status #> '{{metadata,source_batch}}',
+            '{{}}'::jsonb
+        ) ? 'resolve_batch' THEN
+            RAISE EXCEPTION
+                'A210 encoded merge metadata recorded late resolve batch: %',
                 merge_apply_status;
         END IF;
 

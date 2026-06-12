@@ -1592,6 +1592,12 @@ Current completed slice:
     `ii42_model_semantic_debt_resolve_c(...)`. This keeps fallback maintenance,
     failed encodes, cleanup, and direct native apply on the same C-owned row
     transition primitive.
+78. A210 locks the native apply metadata/result timing invariant. Direct
+    empty-tail and append/merge encoded apply results still expose the actual
+    `resolve_batch` after the consumed rows are resolved, but persisted
+    `metadata.source_batch` is limited to preflight/lock/input-contract facts.
+    The smoke suite now asserts that late resolve results are not written into
+    metadata before the transition has occurred.
 
 Next engineering work:
 
