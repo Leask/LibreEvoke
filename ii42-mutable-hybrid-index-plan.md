@@ -1546,9 +1546,10 @@ payload segment. `ii42_model_semantic_debt_native_log_records(...)` is the
 current SQL-visible staging contract for that first step: it expands the native
 page payload only after proving it still matches the authoritative SQL ledger.
 The native-only semantic maintenance wrapper now uses that validated record
-stream to choose pending rows, while still locking, encoding from, and resolving
-the SQL ledger row. This moves worker input selection onto native pages without
-claiming direct native semantic posting ingestion is authoritative yet.
+stream to choose pending rows and provide encode text, while still locking and
+resolving the matching SQL ledger row. This moves worker input selection and
+encode input onto native pages without claiming direct native semantic posting
+ingestion is authoritative yet.
 
 ## Non-Goals For A200
 

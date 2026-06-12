@@ -3411,6 +3411,7 @@ def a200c_semantic_debt_sql() -> str:
                 ) AS row_info
                 WHERE row_info.doc_key = 'doc-new'
                     AND row_info.debt_operation = 'encode'
+                    AND row_info.input_text = 'new semantic document text'
             )
             OR NOT EXISTS (
                 SELECT 1
@@ -3421,6 +3422,7 @@ def a200c_semantic_debt_sql() -> str:
                 WHERE row_info.doc_key = 'base_doc_ord:0'
                     AND row_info.debt_operation = 'replace'
                     AND row_info.base_doc_ord = 0
+                    AND row_info.input_text = 'replacement semantic document text'
                     AND row_info.input_bytes > 0
             ) THEN
             RAISE EXCEPTION

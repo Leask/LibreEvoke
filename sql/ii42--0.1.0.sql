@@ -8841,6 +8841,7 @@ BEGIN
             || '''heap_tid'', heap_tid::text, '
             || '''base_doc_ord'', base_doc_ord, '
             || '''input_text_hash'', input_text_hash, '
+            || '''input_text'', input_text, '
             || '''input_bytes'', input_bytes, '
             || '''attempt_count'', attempt_count, '
             || '''metadata'', metadata, '
@@ -8989,6 +8990,7 @@ RETURNS TABLE(
     heap_tid text,
     base_doc_ord int4,
     input_text_hash text,
+    input_text text,
     input_bytes int8,
     attempt_count int4,
     metadata jsonb,
@@ -9044,6 +9046,7 @@ BEGIN
         heap_tid := row_info->>'heap_tid';
         base_doc_ord := NULLIF(row_info->>'base_doc_ord', '')::int4;
         input_text_hash := row_info->>'input_text_hash';
+        input_text := row_info->>'input_text';
         input_bytes := COALESCE((row_info->>'input_bytes')::int8, 0);
         attempt_count := COALESCE((row_info->>'attempt_count')::int4, 0);
         metadata := COALESCE(row_info->'metadata', '{}'::jsonb);
@@ -10395,18 +10398,30 @@ BEGIN
         EXECUTE CASE
             WHEN native_only_semantic_delta THEN format(
                 'WITH native_records AS ('
-                || 'SELECT row_ordinal, doc_key '
+                || 'SELECT row_ordinal, doc_key, debt_operation, '
+                || 'heap_tid, base_doc_ord, input_text_hash, input_text, '
+                || 'metadata '
                 || 'FROM ii42_model_semantic_debt_native_log_records('
                 || '%L::regclass, $1'
                 || ') ORDER BY row_ordinal LIMIT $4'
                 || ') '
-                || 'SELECT d.debt_id, d.doc_key, d.heap_tid, '
-                || 'd.base_doc_ord, d.operation, d.input_text, d.metadata '
+                || 'SELECT d.debt_id, nr.doc_key, '
+                || 'NULLIF(COALESCE(d.heap_tid::text, nr.heap_tid), '''')'
+                || '::tid AS heap_tid, '
+                || 'COALESCE(nr.base_doc_ord, d.base_doc_ord) '
+                || 'AS base_doc_ord, '
+                || 'nr.debt_operation AS operation, '
+                || 'COALESCE(nr.input_text, d.input_text) AS input_text, '
+                || 'COALESCE(nr.metadata, d.metadata) AS metadata '
                 || 'FROM native_records nr '
                 || 'JOIN %s d ON d.doc_key = nr.doc_key '
                 || 'WHERE d.index_oid = $2 '
                 || 'AND d.generation_id = $3 '
                 || 'AND d.state = ''pending'' '
+                || 'AND d.operation = nr.debt_operation '
+                || 'AND (d.operation = ''delete'' '
+                || 'OR COALESCE(d.input_text_hash, '''') '
+                || '= COALESCE(nr.input_text_hash, '''')) '
                 || 'ORDER BY nr.row_ordinal '
                 || 'FOR UPDATE OF d SKIP LOCKED',
                 debt_table::text,

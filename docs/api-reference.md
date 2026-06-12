@@ -478,10 +478,10 @@ SQL-ledger snapshot that should be stored in native semantic debt-log pages.
 `ii42_model_semantic_debt_native_log_consistency(...)` compares that expected
 snapshot with the native page payload and reports whether the debt-log lifecycle
 is synchronized. `ii42_model_semantic_debt_native_log_records(...)` expands the
-validated native page payload into a row stream that future native semantic
-ingestion can consume. These helpers are diagnostics/staging surfaces for
-mutable model-backed indexes; they do not make native semantic posting ingestion
-authoritative.
+validated native page payload into a row stream, including encode text, that
+future native semantic ingestion can consume. These helpers are
+diagnostics/staging surfaces for mutable model-backed indexes; they do not make
+native semantic posting ingestion authoritative.
 
 `ii42_sae_generation_shared_resident(generation_table, generation_id,
 payload_kind)` is a generation-specific residency probe. It returns `false`
