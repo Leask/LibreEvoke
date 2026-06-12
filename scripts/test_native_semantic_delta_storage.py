@@ -433,6 +433,7 @@ def verify_native_tombstone_pages(
             cache_state jsonb;
             preload_result text;
             tail_payload bytea;
+            tail_payload_metadata jsonb;
             delta_hex text := repeat('ab', 9000);
             tombstone_hex text := repeat('51', 13000);
         BEGIN
@@ -508,6 +509,24 @@ def verify_native_tombstone_pages(
             tail_payload := ii42_index_native_semantic_tail_payload_load(
                 'docs_ii42_idx'::regclass
             );
+            tail_payload_metadata :=
+                ii42_native_semantic_tail_metadata(tail_payload);
+            IF tail_payload_metadata->>'format' <> 'II42NST1'
+                OR (
+                    tail_payload_metadata->>'native_tail_bundle_bytes'
+                )::int <= 32
+                OR (tail_payload_metadata->>'delta_payload_bytes')::int
+                    <> 9000
+                OR (tail_payload_metadata->>'tombstone_payload_bytes')::int
+                    <> 13000
+                OR tail_payload_metadata->>'delta_payload_sha256'
+                    <> ii42_bytea_sha256(decode(delta_hex, 'hex'))
+                OR tail_payload_metadata->>'tombstone_payload_sha256'
+                    <> ii42_bytea_sha256(decode(tombstone_hex, 'hex')) THEN
+                RAISE EXCEPTION
+                    'native tail bundle metadata mismatch: %',
+                    tail_payload_metadata;
+            END IF;
             IF encode(
                 ii42_native_semantic_tail_delta_payload(tail_payload),
                 'hex'
@@ -998,6 +1017,7 @@ def verify_store_and_load(
             tail_status text;
             cache_state jsonb;
             tail_payload bytea;
+            tail_payload_metadata jsonb;
             payload_hex text := repeat('ab', 9000);
             large_pages int8;
             small_pages int8;
@@ -1062,6 +1082,24 @@ def verify_store_and_load(
             tail_payload := ii42_index_native_semantic_tail_payload_load(
                 'docs_ii42_idx'::regclass
             );
+            tail_payload_metadata :=
+                ii42_native_semantic_tail_metadata(tail_payload);
+            IF tail_payload_metadata->>'format' <> 'II42NST1'
+                OR (
+                    tail_payload_metadata->>'native_tail_bundle_bytes'
+                )::int <= 32
+                OR (tail_payload_metadata->>'delta_payload_bytes')::int
+                    <> 9000
+                OR (tail_payload_metadata->>'tombstone_payload_bytes')::int
+                    <> 0
+                OR tail_payload_metadata->>'native_tail_bundle_sha256'
+                    IS NULL
+                OR tail_payload_metadata->>'delta_payload_sha256'
+                    <> ii42_bytea_sha256(decode(payload_hex, 'hex')) THEN
+                RAISE EXCEPTION
+                    'semantic tail bundle metadata mismatch: %',
+                    tail_payload_metadata;
+            END IF;
             IF encode(
                 ii42_native_semantic_tail_delta_payload(tail_payload),
                 'hex'

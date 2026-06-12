@@ -570,11 +570,81 @@ BEGIN
 END;
 $$;
 
+CREATE FUNCTION ii42_native_semantic_tail_metadata(native_tail bytea)
+RETURNS jsonb
+LANGUAGE plpgsql IMMUTABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    delta_len_text text;
+    tombstone_len_text text;
+    delta_len int4;
+    tombstone_len int4;
+    delta_payload bytea;
+    tombstone_payload bytea;
+BEGIN
+    IF native_tail IS NULL THEN
+        RETURN jsonb_build_object(
+            'format', 'II42NST1',
+            'native_tail_bundle_bytes', 0,
+            'delta_payload_bytes', 0,
+            'tombstone_payload_bytes', 0,
+            'native_tail_bundle_sha256', NULL,
+            'delta_payload_sha256', NULL,
+            'tombstone_payload_sha256', NULL
+        );
+    END IF;
+    IF octet_length(native_tail) < 32
+        OR substring(native_tail FROM 1 FOR 8)
+            <> convert_to('II42NST1', 'UTF8') THEN
+        RAISE EXCEPTION 'invalid ii42 native semantic tail bundle header';
+    END IF;
+
+    delta_len_text :=
+        convert_from(substring(native_tail FROM 9 FOR 12), 'UTF8');
+    tombstone_len_text :=
+        convert_from(substring(native_tail FROM 21 FOR 12), 'UTF8');
+    IF delta_len_text !~ '^[0-9]{12}$'
+        OR tombstone_len_text !~ '^[0-9]{12}$' THEN
+        RAISE EXCEPTION 'invalid ii42 native semantic tail bundle header';
+    END IF;
+    delta_len := delta_len_text::int4;
+    tombstone_len := tombstone_len_text::int4;
+    IF octet_length(native_tail) <> 32 + delta_len + tombstone_len THEN
+        RAISE EXCEPTION 'invalid ii42 native semantic tail bundle length';
+    END IF;
+
+    delta_payload := substring(native_tail FROM 33 FOR delta_len);
+    tombstone_payload := substring(
+        native_tail FROM 33 + delta_len FOR tombstone_len
+    );
+
+    RETURN jsonb_build_object(
+        'format', 'II42NST1',
+        'native_tail_bundle_bytes', octet_length(native_tail),
+        'delta_payload_bytes', delta_len,
+        'tombstone_payload_bytes', tombstone_len,
+        'native_tail_bundle_sha256', ii42_bytea_sha256(native_tail),
+        'delta_payload_sha256', CASE
+            WHEN delta_len = 0 THEN NULL
+            ELSE ii42_bytea_sha256(delta_payload)
+        END,
+        'tombstone_payload_sha256', CASE
+            WHEN tombstone_len = 0 THEN NULL
+            ELSE ii42_bytea_sha256(tombstone_payload)
+        END
+    );
+END;
+$$;
+
 COMMENT ON FUNCTION ii42_native_semantic_tail_delta_payload(bytea) IS
 'Return the native semantic delta bundle bytes from an A210 tail payload bundle.';
 
 COMMENT ON FUNCTION ii42_native_semantic_tail_tombstone_payload(bytea) IS
 'Return native semantic tombstone bytes from an A210 tail payload bundle.';
+
+COMMENT ON FUNCTION ii42_native_semantic_tail_metadata(bytea) IS
+'Return checksums and byte counts from an A210 native semantic tail payload bundle.';
 
 CREATE FUNCTION ii42_generation_cache_state_json(index_name regclass)
 RETURNS jsonb
@@ -12470,6 +12540,7 @@ DECLARE
     native_tombstone_status text;
     native_tombstone_validation text;
     native_tail_payload_bundle bytea;
+    native_tail_payload_metadata jsonb := '{}'::jsonb;
     native_bytes bytea;
     native_metadata jsonb := '{}'::jsonb;
     native_payload bytea;
@@ -12563,6 +12634,10 @@ BEGIN
                     ii42_index_native_semantic_tail_payload_load(
                     index_name
                 );
+                native_tail_payload_metadata :=
+                    ii42_native_semantic_tail_metadata(
+                        native_tail_payload_bundle
+                    );
                 native_bytes := ii42_native_semantic_tail_delta_payload(
                     native_tail_payload_bundle
                 );
@@ -12677,6 +12752,14 @@ BEGIN
                 'impact_head_size', effective_head_size,
                 'base_generation_sha256', ii42_bytea_sha256(base_generation),
                 'base_generation_bytes', octet_length(base_generation),
+                'native_tail_bundle_sha256',
+                    native_tail_payload_metadata
+                        ->>'native_tail_bundle_sha256',
+                'native_tail_bundle_bytes',
+                    (
+                        native_tail_payload_metadata
+                        ->>'native_tail_bundle_bytes'
+                    )::int8,
                 'native_bundle_sha256', ii42_bytea_sha256(native_bytes),
                 'native_payload_sha256', ii42_bytea_sha256(native_payload),
                 'native_metadata_payload_sha256',
@@ -12757,6 +12840,15 @@ BEGIN
                 WHEN generation IS NULL THEN 0
                 ELSE octet_length(generation)
             END,
+            'tail_payload_bundle_bytes',
+                COALESCE(
+                    native_tail_payload_metadata
+                        ->>'native_tail_bundle_bytes',
+                    '0'
+                )::int8,
+            'tail_payload_bundle_sha256',
+                native_tail_payload_metadata
+                    ->>'native_tail_bundle_sha256',
             'native_tombstone_source', native_tombstone_source,
             'native_debt_log_consistent', debt_log_consistent,
             'fold_manifest_format',
@@ -12818,6 +12910,7 @@ DECLARE
     native_tombstone_validation text;
     native_debt_log_status_after text;
     native_tail_payload_bundle bytea;
+    native_tail_payload_metadata jsonb := '{}'::jsonb;
     native_bytes bytea;
     native_metadata jsonb := '{}'::jsonb;
     native_payload bytea;
@@ -12922,6 +13015,10 @@ BEGIN
                     ii42_index_native_semantic_tail_payload_load(
                     index_name
                 );
+                native_tail_payload_metadata :=
+                    ii42_native_semantic_tail_metadata(
+                        native_tail_payload_bundle
+                    );
                 native_bytes := ii42_native_semantic_tail_delta_payload(
                     native_tail_payload_bundle
                 );
@@ -13036,6 +13133,14 @@ BEGIN
                 'impact_head_size', effective_head_size,
                 'base_generation_sha256', ii42_bytea_sha256(base_generation),
                 'base_generation_bytes', octet_length(base_generation),
+                'native_tail_bundle_sha256',
+                    native_tail_payload_metadata
+                        ->>'native_tail_bundle_sha256',
+                'native_tail_bundle_bytes',
+                    (
+                        native_tail_payload_metadata
+                        ->>'native_tail_bundle_bytes'
+                    )::int8,
                 'native_bundle_sha256', ii42_bytea_sha256(native_bytes),
                 'native_payload_sha256', ii42_bytea_sha256(native_payload),
                 'native_metadata_payload_sha256',
@@ -13096,6 +13201,15 @@ BEGIN
                 'tombstone_rows', tombstone_rows,
                 'payload_rows', payload_rows,
                 'payload_bytes', 0,
+                'tail_payload_bundle_bytes',
+                    COALESCE(
+                        native_tail_payload_metadata
+                            ->>'native_tail_bundle_bytes',
+                        '0'
+                    )::int8,
+                'tail_payload_bundle_sha256',
+                    native_tail_payload_metadata
+                        ->>'native_tail_bundle_sha256',
                 'native_tombstone_source', native_tombstone_source,
                 'native_debt_log_consistent', debt_log_consistent,
                 'uses_sql_temp_tables', false,
@@ -13206,6 +13320,15 @@ BEGIN
             'tombstone_rows', tombstone_rows,
             'payload_rows', payload_rows,
             'payload_bytes', octet_length(generation),
+            'tail_payload_bundle_bytes',
+                COALESCE(
+                    native_tail_payload_metadata
+                        ->>'native_tail_bundle_bytes',
+                    '0'
+                )::int8,
+            'tail_payload_bundle_sha256',
+                native_tail_payload_metadata
+                    ->>'native_tail_bundle_sha256',
             'native_tombstone_source', native_tombstone_source,
             'native_debt_log_consistent', debt_log_consistent,
             'fold_manifest_format',

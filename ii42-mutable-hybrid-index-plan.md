@@ -1686,6 +1686,10 @@ as one `II42NST1` C bundle, verifies that the ii42 metapage is unchanged across
 the read, and lets native tail-fold plan/apply consume one bundle instead of
 issuing separate delta and tombstone loads. The native debt-log remains outside
 that bundle by design: it is a fold consistency gate, not fold payload input.
+Native tail-fold manifests and execution profiles now include the bundle bytes
+and checksum as the fold-input identity, plus the split delta/tombstone payload
+hashes. This is the no-regression contract for moving the remaining fold merge
+implementation into C without changing the surrounding SQL lifecycle surface.
 Base-generation replacement and native tail-fold cleanup now use the same C
 native-tail clear primitive to drop semantic delta, debt-log, and tombstone
 segments under one maintenance lock. That closes the cleanup side of the native

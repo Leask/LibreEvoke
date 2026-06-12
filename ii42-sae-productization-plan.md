@@ -1542,6 +1542,14 @@ Current completed slice:
     loading delta and tombstone side pages independently. The native debt-log is
     intentionally not bundled because it remains a consistency gate checked
     before fold, not payload input for the folded generation.
+73. A210 fixes the native tail-fold input identity contract.
+    `ii42_native_semantic_tail_metadata(...)` exposes bundle bytes/checksum and
+    split delta/tombstone bytes/checksums for the `II42NST1` payload bundle.
+    Native tail-fold plan/apply persist those values in
+    `A210.native_tail_fold_manifest.v1` and report them in
+    `native_execution_profile`, so the future C fold-merge implementation has a
+    stable input contract to match before replacing the current SQL/C-builder
+    bridge.
 
 Next engineering work:
 
