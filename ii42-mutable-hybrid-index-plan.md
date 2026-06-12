@@ -1858,6 +1858,15 @@ native counter sync to `ii42_model_semantic_debt_resolve_c(...)`, so fallback
 maintenance, failed encodes, and cleanup paths share the same C/SPI
 row-accounting primitive. SQL still decides when encoder work failed or which
 rows to consume; it no longer owns the state update itself.
+`ii42_model_semantic_native_ingestion_authority_handoff_plan(...)` now packages
+the remaining debt-authority handoff as a non-mutating readiness gate. It
+combines the native debt-log batch state with the C/SPI SQL-ledger preflight and
+reports whether native selection, SQL preflight, and native page/fold lifecycle
+preconditions are ready before final C/index-AM posting storage is attached.
+The profile deliberately keeps SQL debt authoritative and marks query-time
+encoder invocation, encoder failure accounting, and final posting storage as
+unattached, so future writer work has a precise blocker surface instead of a
+loose TODO.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, hands the encoded doc/atom rows to

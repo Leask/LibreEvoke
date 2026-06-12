@@ -895,6 +895,10 @@ def smoke_sql(model_path: Path) -> str:
                 || '(regclass,regclass,text,jsonb,boolean)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_authority_handoff_plan'
+                || '(regclass,int4)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_model_semantic_native_ingestion_resolve_batch_c'
                 || '(regclass,regclass,text,jsonb,text,jsonb)'
             ) IS NULL
@@ -3569,6 +3573,7 @@ def a200c_semantic_debt_sql() -> str:
         native_debt_log_batch_state jsonb;
         native_ingestion_plan jsonb;
         native_ingestion_batch jsonb;
+        native_authority_handoff_plan jsonb;
         native_payload_plan jsonb;
         encoded_batch_records jsonb;
         encoded_handoff_profile jsonb;
@@ -4200,6 +4205,99 @@ def a200c_semantic_debt_sql() -> str:
             RAISE EXCEPTION
                 'A210 native semantic ingestion batch mismatch: %',
                 native_ingestion_batch;
+        END IF;
+
+        SELECT ii42_model_semantic_native_ingestion_authority_handoff_plan(
+            'docs_a150_idx'::regclass,
+            10
+        )
+        INTO native_authority_handoff_plan;
+
+        IF native_authority_handoff_plan->>'api_version' <> 'A210'
+            OR native_authority_handoff_plan->>'operation'
+                <> 'semantic_native_authority_handoff_plan'
+            OR (
+                native_authority_handoff_plan
+                ->>'native_debt_log_selection_ready'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_authority_handoff_plan
+                ->>'sql_ledger_preflight_ready'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_authority_handoff_plan
+                ->>'native_lifecycle_preconditions_ready'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_authority_handoff_plan
+                ->>'native_debt_lifecycle_authority_handoff_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                ->>'native_debt_lifecycle_authority_handoff_ready'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                ->>'query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                ->>'encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                ->>'final_c_index_am_posting_storage_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                ->>'sql_ledger_authoritative'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_authority_handoff_plan
+                ->>'native_record_stream_is_authoritative'
+            )::boolean IS DISTINCT FROM false
+            OR native_authority_handoff_plan->>'handoff_blocker'
+                <> 'native_debt_lifecycle_authority_handoff_not_attached'
+            OR (
+                native_authority_handoff_plan
+                #>>'{authority_handoff_blockers,batch_not_ready}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                #>>'{authority_handoff_blockers,sql_ledger_preflight_not_ready}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                #>>'{authority_handoff_blockers,final_c_index_am_posting_storage_not_attached}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_authority_handoff_plan
+                #>>'{sql_ledger_preflight,resolver}'
+            ) <> 'c_semantic_debt_resolve_preflight'
+            OR (
+                native_authority_handoff_plan
+                #>>'{sql_ledger_preflight,ready}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_authority_handoff_plan
+                #>>'{sql_ledger_preflight,locks_requested}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                #>>'{sql_ledger_preflight,matched_rows}'
+            )::int <> 2
+            OR (
+                native_authority_handoff_plan
+                #>>'{sql_ledger_preflight,missing_rows}'
+            )::int <> 0
+            OR (
+                native_authority_handoff_plan
+                #>>'{batch_plan,native_ingestion_batch_manifest,manifest_sha256}'
+            ) <> native_authority_handoff_plan->>'batch_manifest_sha256'
+            THEN
+            RAISE EXCEPTION
+                'A210 native semantic authority handoff mismatch: %',
+                native_authority_handoff_plan;
         END IF;
 
         SELECT jsonb_agg(

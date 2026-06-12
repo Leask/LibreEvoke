@@ -10621,6 +10621,184 @@ the row matching, missing-record report, and optional row lock are implemented
 by the C/SPI helper.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_ingestion_authority_handoff_plan(
+    index_name regclass,
+    max_rows int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    debt_table regclass;
+    generation_id text;
+    batch_plan jsonb := '{}'::jsonb;
+    preflight jsonb := '{}'::jsonb;
+    batch_ready boolean := false;
+    preflight_ready boolean := false;
+    lifecycle_ready boolean := false;
+    final_writer_attached boolean := false;
+    handoff_blocker text := 'none';
+BEGIN
+    IF max_rows IS NOT NULL AND max_rows < 1 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic authority handoff max_rows must be >= 1';
+    END IF;
+
+    options := ii42_index_model_options(index_name);
+    generation_id := options->>'generation_id';
+
+    IF NULLIF(options->>'semantic_debt_table', '') IS NULL
+        OR NULLIF(generation_id, '') IS NULL THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_authority_handoff_plan',
+            'index_name', index_name::text,
+            'generation_id', generation_id,
+            'requested_max_rows', max_rows,
+            'semantic_bridge_configured', false,
+            'native_debt_log_selection_ready', false,
+            'sql_ledger_preflight_ready', false,
+            'native_lifecycle_preconditions_ready', false,
+            'native_debt_lifecycle_authority_handoff_attached', false,
+            'native_debt_lifecycle_authority_handoff_ready', false,
+            'query_time_encoder_invocation_attached', false,
+            'encoder_failure_accounting_attached', false,
+            'final_c_index_am_posting_storage_attached', false,
+            'sql_ledger_authoritative', true,
+            'native_record_stream_is_authoritative', false,
+            'handoff_blocker', 'semantic_bridge_unconfigured',
+            'batch_plan', '{}'::jsonb,
+            'sql_ledger_preflight', '{}'::jsonb
+        );
+    END IF;
+
+    debt_table := (options->>'semantic_debt_table')::regclass;
+    batch_plan := ii42_model_semantic_native_ingestion_batch(
+        index_name,
+        max_rows
+    );
+    batch_ready := COALESCE(
+        (batch_plan->>'record_stream_batch_ready')::boolean,
+        false
+    );
+
+    IF batch_ready THEN
+        preflight := ii42_model_semantic_native_ingestion_resolve_preflight(
+            debt_table,
+            index_name,
+            batch_plan,
+            false
+        );
+        preflight_ready := COALESCE(
+            (preflight->>'ready')::boolean,
+            false
+        );
+    END IF;
+
+    final_writer_attached := COALESCE(
+        (
+            batch_plan
+            ->>'native_semantic_c_index_am_posting_ingestion_attached'
+        )::boolean,
+        false
+    );
+    lifecycle_ready :=
+        batch_ready
+        AND preflight_ready
+        AND COALESCE(
+            (
+                batch_plan
+                #>>'{ingestion_plan,native_semantic_page_storage_lifecycle_complete}'
+            )::boolean,
+            false
+        )
+        AND COALESCE(
+            (
+                batch_plan
+                #>>'{ingestion_plan,lightweight_multi_delta_fold_lifecycle_complete}'
+            )::boolean,
+            false
+        );
+
+    handoff_blocker := CASE
+        WHEN NOT batch_ready
+            THEN COALESCE(batch_plan->>'batch_blocker', 'batch_not_ready')
+        WHEN NOT preflight_ready
+            THEN COALESCE(
+                preflight->>'blocker',
+                'sql_ledger_preflight_not_ready'
+            )
+        WHEN NOT final_writer_attached
+            THEN 'native_debt_lifecycle_authority_handoff_not_attached'
+        ELSE 'none'
+    END;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_native_authority_handoff_plan',
+        'index_name', index_name::text,
+        'generation_id', generation_id,
+        'requested_max_rows', max_rows,
+        'effective_max_rows', batch_plan->>'effective_max_rows',
+        'semantic_bridge_configured', true,
+        'native_debt_log_selection_ready', batch_ready,
+        'sql_ledger_preflight_ready', preflight_ready,
+        'native_lifecycle_preconditions_ready', lifecycle_ready,
+        'native_debt_lifecycle_authority_handoff_attached', false,
+        'native_debt_lifecycle_authority_handoff_ready',
+            lifecycle_ready AND final_writer_attached,
+        'query_time_encoder_invocation_attached', false,
+        'encoder_failure_accounting_attached', false,
+        'final_c_index_am_posting_storage_attached', final_writer_attached,
+        'sql_ledger_authoritative', true,
+        'native_record_stream_is_authoritative', false,
+        'current_native_semantic_lifecycle_route',
+            batch_plan->>'current_native_semantic_lifecycle_route',
+        'current_worker_input_source',
+            batch_plan->>'current_worker_input_source',
+        'semantic_posting_materialization_target',
+            batch_plan->>'semantic_posting_materialization_target',
+        'batch_manifest_sha256', batch_plan->>'batch_manifest_sha256',
+        'batch_row_count',
+            COALESCE((batch_plan->>'batch_row_count')::int4, 0),
+        'preflight_matched_rows',
+            COALESCE((preflight->>'matched_rows')::int4, 0),
+        'preflight_missing_rows',
+            COALESCE((preflight->>'missing_rows')::int4, 0),
+        'handoff_blocker', handoff_blocker,
+        'authority_handoff_blockers', jsonb_build_object(
+            'sql_ledger_still_authoritative', true,
+            'native_record_stream_not_authoritative', true,
+            'query_time_encoder_invocation_not_attached', true,
+            'encoder_failure_accounting_not_attached', true,
+            'final_c_index_am_posting_storage_not_attached',
+                NOT final_writer_attached,
+            'batch_not_ready', NOT batch_ready,
+            'sql_ledger_preflight_not_ready', NOT preflight_ready
+        ),
+        'batch_plan', batch_plan,
+        'sql_ledger_preflight', preflight
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION
+ii42_model_semantic_native_ingestion_authority_handoff_plan(
+    regclass,
+    int4
+) IS
+$ii42_comment$
+Return the A210 native semantic authority-handoff readiness profile for one
+bounded native debt-log batch. The profile uses the native batch-state reader
+and C/SPI SQL-ledger preflight to prove whether existing lifecycle pieces are
+ready before final C/index-AM semantic posting ingestion is attached. It is a
+non-mutating gate: SQL debt remains authoritative, query-time encoder
+invocation remains outside the index AM, and the final posting writer remains
+explicitly unattached until those pieces land.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_native_ingestion_resolve_batch_c(
     debt_table regclass,
     index_name regclass,
