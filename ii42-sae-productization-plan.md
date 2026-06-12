@@ -1649,17 +1649,17 @@ Current completed slice:
     wakeups from lexical online/base rebuilds, so semantic debt pressure does
     not clear native semantic side pages through an unrelated base-maintenance
     fallthrough.
-82. A210 introduces a single SQL native posting-writer entrypoint.
+82. A210 moves the native posting-writer entrypoint into C/SPI.
     `ii42_model_semantic_native_posting_writer_apply(...)` is now the
     migration seam for the final C/index-AM writer. It takes the normal
     maintenance lock via native semantic debt maintenance, runs the existing
     native debt-log selection, C/SPI preflight/resolve, compact payload builder,
-    and native page-store path as one SQL call, then returns the before/after
+    and native page-store path as one C/SPI call, then returns the before/after
     writer plan. The status contract now reports
-    `single_call_sql_native_posting_writer_attached=true` while still keeping
+    `single_call_c_spi_native_posting_writer_attached=true` while still keeping
     `single_call_c_index_am_posting_writer_attached=false`; this makes the
-    remaining work narrower and explicit: replace the SQL entrypoint body with
-    the final C/index-AM posting writer without changing caller semantics.
+    remaining work narrower and explicit: replace the C/SPI entrypoint body
+    with the final C/index-AM posting writer without changing caller semantics.
 
 Next engineering work:
 
@@ -1704,7 +1704,7 @@ Next engineering work:
    - move query-time encoder execution/failure accounting and final semantic
      posting storage behind the new
      `ii42_model_semantic_native_posting_writer_apply(...)` entrypoint, then
-     replace that SQL body with C/index-AM writer code without changing the
+     replace that C/SPI body with C/index-AM writer code without changing the
      public writer contract;
    - continue hardening native C lifecycle guards around fold/publish paths;
    - compact SQL overlay/debt into native index-AM storage after rebuild/publish

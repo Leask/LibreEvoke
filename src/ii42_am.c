@@ -938,6 +938,7 @@ Datum ii42_index_native_semantic_tombstone_validate(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tombstone_store(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tombstone_load(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_tombstone_clear(PG_FUNCTION_ARGS);
+Datum ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS);
 Datum ii42_field_aware_query_tokens(PG_FUNCTION_ARGS);
 static void ii42_am_scan_init(
     IndexScanDesc scan,
@@ -5489,6 +5490,214 @@ ii42_model_semantic_native_ingestion_resolve_batch_c(PG_FUNCTION_ARGS)
     PG_FREE_IF_COPY(batch_plan, 3);
     PG_FREE_IF_COPY(maintained_by, 4);
     PG_FREE_IF_COPY(metadata, 5);
+
+    PG_RETURN_POINTER(result);
+}
+
+PG_FUNCTION_INFO_V1(ii42_model_semantic_native_posting_writer_apply);
+Datum
+ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS)
+{
+    Oid index_oid;
+    int32 max_rows = 0;
+    bool max_rows_isnull;
+    Oid argtypes[2] = {OIDOID, INT4OID};
+    Datum values[2];
+    char nulls[2] = {' ', ' '};
+    char *schema_name = NULL;
+    char *query;
+    int spi_result;
+    Datum result_datum;
+    bool isnull = false;
+    Jsonb *result_tmp;
+    Jsonb *result;
+    Size result_size;
+
+    if (PG_ARGISNULL(0))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 native semantic posting writer index is required"))
+        );
+    }
+    index_oid = PG_GETARG_OID(0);
+    max_rows_isnull = PG_ARGISNULL(1);
+    if (!max_rows_isnull)
+    {
+        max_rows = PG_GETARG_INT32(1);
+        if (max_rows < 1)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 native semantic posting writer max_rows must "
+                        "be >= 1"))
+            );
+        }
+    }
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("SPI_connect failed: %d", spi_result)));
+    }
+
+    spi_result = SPI_execute(
+        "SELECT n.nspname "
+        "FROM pg_catalog.pg_extension e "
+        "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
+        "WHERE e.extname = 'ii42'",
+        true,
+        1
+    );
+    if (spi_result != SPI_OK_SELECT)
+    {
+        SPI_finish();
+        ereport(ERROR, (errmsg("SPI_execute failed: %d", spi_result)));
+    }
+    if (SPI_processed > 0)
+    {
+        schema_name = SPI_getvalue(
+            SPI_tuptable->vals[0],
+            SPI_tuptable->tupdesc,
+            1
+        );
+    }
+    if (schema_name == NULL)
+    {
+        SPI_finish();
+        ereport(
+            ERROR,
+            (errmsg("ii42 extension schema could not be resolved"))
+        );
+    }
+
+    query = psprintf(
+        "WITH before_plan AS ("
+        "    SELECT %s.ii42_model_semantic_native_posting_writer_plan("
+        "        $1::oid::regclass, $2"
+        "    ) AS p"
+        "), maintain AS ("
+        "    SELECT CASE "
+        "        WHEN COALESCE("
+        "            (p->>'semantic_bridge_configured')::boolean,"
+        "            false"
+        "        ) "
+        "        THEN %s.ii42_model_semantic_debt_maintain_native("
+        "            $1::oid::regclass, $2"
+        "        ) "
+        "        ELSE '{}'::jsonb "
+        "    END AS m "
+        "    FROM before_plan"
+        "), after_plan AS ("
+        "    SELECT %s.ii42_model_semantic_native_posting_writer_plan("
+        "        $1::oid::regclass, $2"
+        "    ) AS p"
+        ") "
+        "SELECT jsonb_build_object("
+        "    'api_version', 'A210',"
+        "    'operation', 'semantic_native_posting_writer_apply',"
+        "    'writer_contract_version',"
+        "        'A210.native_posting_writer_apply.v1',"
+        "    'writer_entrypoint',"
+        "        'c_spi_native_posting_writer_apply',"
+        "    'index_name', $1::oid::regclass::text,"
+        "    'requested_max_rows', $2,"
+        "    'applied',"
+        "        COALESCE((m->>'maintained')::boolean, false),"
+        "    'reason', CASE "
+        "        WHEN COALESCE("
+        "            (before_plan.p->>'semantic_bridge_configured')::boolean,"
+        "            false"
+        "        ) "
+        "        THEN COALESCE(m->>'reason', 'unknown') "
+        "        ELSE before_plan.p->>'writer_blocker' "
+        "    END,"
+        "    'single_call_c_spi_native_posting_writer_attached', true,"
+        "    'single_call_c_spi_native_posting_writer_contract',"
+        "        'A210.native_posting_writer_apply.v1',"
+        "    'single_call_c_index_am_posting_writer_attached', false,"
+        "    'current_orchestration',"
+        "        'c_spi_native_posting_writer_over_c_primitives',"
+        "    'target_orchestration', 'single_c_index_am_posting_writer',"
+        "    'writer_ready_after',"
+        "        COALESCE((after_plan.p->>'writer_ready')::boolean, false),"
+        "    'writer_blocker_after',"
+        "        COALESCE("
+        "            after_plan.p->>'writer_blocker',"
+        "            'posting_writer_plan_unavailable'"
+        "        ),"
+        "    'maintenance_lock_acquired',"
+        "        COALESCE((m->>'maintenance_lock_acquired')::boolean, false),"
+        "    'native_execution_profile',"
+        "        COALESCE(m->'native_execution_profile', '{}'::jsonb),"
+        "    'maintain_result', m,"
+        "    'before_plan', before_plan.p,"
+        "    'after_plan', after_plan.p"
+        ") "
+        "FROM before_plan, maintain, after_plan",
+        quote_identifier(schema_name),
+        quote_identifier(schema_name),
+        quote_identifier(schema_name)
+    );
+
+    values[0] = ObjectIdGetDatum(index_oid);
+    if (max_rows_isnull)
+    {
+        values[1] = (Datum) 0;
+        nulls[1] = 'n';
+    }
+    else
+    {
+        values[1] = Int32GetDatum(max_rows);
+    }
+
+    spi_result = SPI_execute_with_args(
+        query,
+        2,
+        argtypes,
+        values,
+        nulls,
+        false,
+        0
+    );
+    if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
+    {
+        uint64 processed = SPI_processed;
+
+        SPI_finish();
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 native semantic posting writer failed"),
+                errdetail(
+                    "SPI result %d, processed " UINT64_FORMAT ".",
+                    spi_result,
+                    processed
+                )
+            )
+        );
+    }
+
+    result_datum = SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        1,
+        &isnull
+    );
+    if (isnull)
+    {
+        SPI_finish();
+        ereport(
+            ERROR,
+            (errmsg("ii42 native semantic posting writer returned null"))
+        );
+    }
+
+    result_tmp = DatumGetJsonbP(result_datum);
+    result_size = VARSIZE_ANY(result_tmp);
+    result = (Jsonb *) SPI_palloc(result_size);
+    memcpy(result, result_tmp, result_size);
+    SPI_finish();
 
     PG_RETURN_POINTER(result);
 }

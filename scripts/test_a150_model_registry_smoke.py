@@ -4309,15 +4309,15 @@ def a200c_semantic_debt_sql() -> str:
             OR native_posting_writer_plan->>'writer_blocker'
                 <> 'single_call_c_index_am_posting_writer_not_attached'
             OR native_posting_writer_plan->>'current_orchestration'
-                <> 'single_sql_native_posting_writer_over_c_primitives'
+                <> 'c_spi_native_posting_writer_over_c_primitives'
             OR native_posting_writer_plan->>'target_orchestration'
                 <> 'single_c_index_am_posting_writer'
             OR (
                 native_posting_writer_plan
-                ->>'single_call_sql_native_posting_writer_attached'
+                ->>'single_call_c_spi_native_posting_writer_attached'
             )::boolean IS DISTINCT FROM true
             OR native_posting_writer_plan
-                ->>'single_call_sql_native_posting_writer_contract'
+                ->>'single_call_c_spi_native_posting_writer_contract'
                 <> 'A210.native_posting_writer_apply.v1'
             OR (
                 native_posting_writer_plan
@@ -5445,14 +5445,16 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 <> 'semantic_debt_processed_and_delta_published'
             OR (
                 native_posting_writer_apply
-                ->>'single_call_sql_native_posting_writer_attached'
+                ->>'single_call_c_spi_native_posting_writer_attached'
             )::boolean IS DISTINCT FROM true
             OR (
                 native_posting_writer_apply
                 ->>'single_call_c_index_am_posting_writer_attached'
             )::boolean IS DISTINCT FROM false
+            OR native_posting_writer_apply->>'writer_entrypoint'
+                <> 'c_spi_native_posting_writer_apply'
             OR native_posting_writer_apply->>'current_orchestration'
-                <> 'single_sql_native_posting_writer_over_c_primitives'
+                <> 'c_spi_native_posting_writer_over_c_primitives'
             OR native_posting_writer_apply->>'target_orchestration'
                 <> 'single_c_index_am_posting_writer'
             OR (
@@ -5890,10 +5892,10 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 <> 'single_call_c_index_am_posting_writer_not_attached'
             OR (
                 native_posting_writer_plan
-                ->>'single_call_sql_native_posting_writer_attached'
+                ->>'single_call_c_spi_native_posting_writer_attached'
             )::boolean IS DISTINCT FROM true
             OR native_posting_writer_plan
-                ->>'single_call_sql_native_posting_writer_contract'
+                ->>'single_call_c_spi_native_posting_writer_contract'
                 <> 'A210.native_posting_writer_apply.v1'
             OR (
                 native_posting_writer_plan

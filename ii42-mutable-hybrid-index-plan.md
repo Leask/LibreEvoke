@@ -1837,14 +1837,14 @@ future C/index-AM posting-ingestion path can verify that it is consuming the
 same native debt-log snapshot as the SQL control plane without depending on
 volatile timestamps or SQL staging state.
 `ii42_model_semantic_native_posting_writer_plan(...)` is the current final
-writer gate on top of that manifest. It keeps SQL orchestration visible as
-`single_sql_native_posting_writer_over_c_primitives`, records the target
+writer gate on top of that manifest. It keeps the current C/SPI orchestration
+visible as `c_spi_native_posting_writer_over_c_primitives`, records the target
 `single_c_index_am_posting_writer`, and embeds the writer plan in aggregate
 mutable maintenance status so scheduler/operator code can make one decision
 without traversing batch, payload, handoff, and query-encoder plans separately.
 The matching mutating entrypoint,
 `ii42_model_semantic_native_posting_writer_apply(...)`, already exercises that
-single-call SQL route and returns the same before/after plan contract while
+single-call C/SPI route and returns the same before/after plan contract while
 keeping `single_call_c_index_am_posting_writer_attached=false`.
 `ii42_model_semantic_native_ingestion_encoded_handoff_profile(...)` now moves
 the pre-encoded worker handoff validation into C as well. Empty-tail and
