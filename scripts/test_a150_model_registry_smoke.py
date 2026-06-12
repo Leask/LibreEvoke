@@ -3727,6 +3727,22 @@ def a200c_semantic_debt_sql() -> str:
             OR NULLIF(native_payload_plan->>'payload_sha256', '') IS NULL
             OR native_payload_plan->>'payload_validation'
                 NOT LIKE '%valid=true%'
+            OR (
+                native_payload_plan->>'native_doc_map_ready'
+            )::boolean IS DISTINCT FROM true
+            OR (native_payload_plan->>'native_doc_map_records')::int <> 2
+            OR (
+                native_payload_plan#>>'{native_doc_map,0,doc_ord}'
+            )::int <> 0
+            OR (
+                native_payload_plan#>>'{native_doc_map,0,doc_key}'
+            ) <> 'base_doc_ord:0'
+            OR (
+                native_payload_plan#>>'{native_doc_map,1,doc_ord}'
+            )::int <> 1
+            OR (
+                native_payload_plan#>>'{native_doc_map,1,doc_key}'
+            ) <> 'doc-new'
             OR (native_payload_plan->>'encoded_rows')::int <> 2
             OR (native_payload_plan->>'delete_rows')::int <> 0
             OR (native_payload_plan->>'encode_failed_rows')::int <> 0
@@ -4494,6 +4510,13 @@ def a200d_semantic_debt_maintain_sql() -> str:
             OR (native_payload_plan->>'payload_bytes')::int <= 0
             OR native_payload_plan->>'payload_validation'
                 NOT LIKE '%valid=true%'
+            OR (
+                native_payload_plan->>'native_doc_map_ready'
+            )::boolean IS DISTINCT FROM true
+            OR (native_payload_plan->>'native_doc_map_records')::int <> 1
+            OR (
+                native_payload_plan#>>'{native_doc_map,0,doc_key}'
+            ) <> 'native-wrapper-doc'
             OR (
                 native_payload_plan
                 #>>'{batch_plan,current_worker_input_source}'

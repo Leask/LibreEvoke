@@ -9467,6 +9467,9 @@ DECLARE
     generation_bytes int4 := 0;
     generation_sha256 text;
     generation_validation text;
+    native_doc_map jsonb := '[]'::jsonb;
+    native_doc_map_ready boolean := false;
+    native_doc_map_records int4 := 0;
     payload_built boolean := false;
     payload_covers_batch boolean := false;
     native_tombstone_layout_required boolean := false;
@@ -9500,6 +9503,9 @@ BEGIN
             'encoded_rows', 0,
             'delete_rows', 0,
             'encode_failed_rows', 0,
+            'native_doc_map_ready', false,
+            'native_doc_map_records', 0,
+            'native_doc_map', '[]'::jsonb,
             'native_tombstone_layout_required', false,
             'batch_plan', batch_plan
         );
@@ -9601,10 +9607,57 @@ BEGIN
         generation_sha256 := ii42_bytea_sha256(generation);
         generation_validation := ii42_evidence_atom_validate(generation);
         payload_built := true;
+
+        SELECT
+            COALESCE(
+                jsonb_agg(
+                    jsonb_build_object(
+                        'doc_ord', doc_map.doc_ord,
+                        'doc_key', doc_map.doc_key,
+                        'heap_tid', doc_map.heap_tid,
+                        'base_doc_ord', doc_map.base_doc_ord,
+                        'source_row_ordinal', doc_map.source_row_ordinal,
+                        'source_operation', doc_map.source_operation
+                    )
+                    ORDER BY doc_map.doc_ord
+                ),
+                '[]'::jsonb
+            ),
+            count(*)::int4
+        INTO native_doc_map, native_doc_map_records
+        FROM (
+            SELECT
+                (
+                    row_number() OVER (ORDER BY payload_doc.doc_key) - 1
+                )::int4 AS doc_ord,
+                payload_doc.doc_key,
+                NULLIF(record_info.value->>'heap_tid', '') AS heap_tid,
+                NULLIF(record_info.value->>'base_doc_ord', '')::int4
+                    AS base_doc_ord,
+                (record_info.value->>'row_ordinal')::int4
+                    AS source_row_ordinal,
+                record_info.value->>'operation' AS source_operation
+            FROM pg_temp.ii42_native_ingestion_payload_docs AS payload_doc
+            LEFT JOIN LATERAL (
+                SELECT value
+                FROM jsonb_array_elements(
+                    COALESCE(batch_plan->'records', '[]'::jsonb)
+                ) AS records(value)
+                WHERE records.value->>'doc_key' = payload_doc.doc_key
+                    AND records.value->>'operation' <> 'delete'
+                ORDER BY (records.value->>'row_ordinal')::int4 DESC
+                LIMIT 1
+            ) AS record_info ON true
+        ) AS doc_map;
     END IF;
 
+    native_doc_map_ready :=
+        payload_built
+        AND native_doc_map_records = encoded_rows
+        AND native_doc_map_records > 0;
     payload_covers_batch :=
         payload_built
+        AND native_doc_map_ready
         AND encode_failed_rows = 0
         AND delete_rows = 0
         AND encoded_rows = COALESCE((batch_plan->>'batch_row_count')::int4, 0);
@@ -9624,6 +9677,8 @@ BEGIN
             THEN payload_build_blocker
         WHEN native_tombstone_layout_required
             THEN 'delete_records_require_native_tombstone_layout'
+        WHEN NOT native_doc_map_ready
+            THEN 'native_doc_map_unavailable'
         WHEN NOT payload_covers_batch
             THEN 'payload_does_not_cover_full_batch'
         WHEN COALESCE(
@@ -9654,6 +9709,9 @@ BEGIN
         'payload_bytes', generation_bytes,
         'payload_sha256', generation_sha256,
         'payload_validation', generation_validation,
+        'native_doc_map_ready', native_doc_map_ready,
+        'native_doc_map_records', native_doc_map_records,
+        'native_doc_map', native_doc_map,
         'encoded_rows', encoded_rows,
         'delete_rows', delete_rows,
         'encode_failed_rows', encode_failed_rows,

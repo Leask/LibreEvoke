@@ -1597,9 +1597,11 @@ SQL-ledger authority boundary.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, builds an `EATMH002` compact semantic payload,
-validates it, and reports payload bytes/checksum. It still keeps direct store
-disabled because the current native page primitive replaces the semantic-delta
-tail rather than append/merge-folding it with existing native semantic state.
+validates it, reports payload bytes/checksum, and emits the doc-ordinal map
+needed to translate native delta hits back to `doc_key`/heap identity without a
+SQL overlay. It still keeps direct store disabled because the current native
+page primitive replaces the semantic-delta tail rather than append/merge-folding
+it with existing native semantic state.
 
 ## Non-Goals For A200
 
