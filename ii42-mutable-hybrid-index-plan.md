@@ -1800,6 +1800,14 @@ counts. The manifest is hashed separately from the full debug records so a
 future C/index-AM posting-ingestion path can verify that it is consuming the
 same native debt-log snapshot as the SQL control plane without depending on
 volatile timestamps or SQL staging state.
+`ii42_model_semantic_native_ingestion_encoded_handoff_profile(...)` now moves
+the pre-encoded worker handoff validation into C as well. Empty-tail and
+append/merge page-apply builders both consume that single profile for
+expected/encoded/delete/replace/invalid/unmatched/duplicate/missing row counts
+before building EATMH002 payload arrays. This keeps the SQL error contract and
+lifecycle orchestration intact while giving the future C/index-AM posting
+writer the same encoded-record validation boundary as the current native-page
+apply helpers.
 `ii42_index_native_semantic_debt_log_batch_state(...)` now owns the bounded
 native record selection for that batch contract. It reads the native debt-log
 payload from index pages, parses the snapshot in C, applies `max_rows`, emits

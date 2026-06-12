@@ -880,6 +880,10 @@ def smoke_sql(model_path: Path) -> str:
                 || '(regclass,jsonb,int4,boolean)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_model_semantic_native_ingestion_encoded_handoff_profile'
+                || '(jsonb,jsonb,boolean)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_model_semantic_native_ingestion_build_payload_from_encoded'
                 || '(regclass,jsonb,jsonb,integer,boolean)'
             ) IS NULL
@@ -3536,6 +3540,7 @@ def a200c_semantic_debt_sql() -> str:
         native_ingestion_batch jsonb;
         native_payload_plan jsonb;
         encoded_batch_records jsonb;
+        encoded_handoff_profile jsonb;
         encoded_payload jsonb;
         maintenance_status jsonb;
         pending_state text;
@@ -4175,6 +4180,52 @@ def a200c_semantic_debt_sql() -> str:
         FROM jsonb_array_elements(native_ingestion_batch->'records')
             AS record(value)
         WHERE record.value->>'operation' <> 'delete';
+
+        SELECT ii42_model_semantic_native_ingestion_encoded_handoff_profile(
+            native_ingestion_batch,
+            encoded_batch_records,
+            false
+        )
+        INTO encoded_handoff_profile;
+
+        IF encoded_handoff_profile->>'api_version' <> 'A210'
+            OR encoded_handoff_profile->>'operation'
+                <> 'encoded_native_ingestion_handoff_profile'
+            OR encoded_handoff_profile->>'contract'
+                <> 'A210.native_ingestion_encoded_records.v1'
+            OR encoded_handoff_profile->>'validator'
+                <> 'c_encoded_native_handoff_profile'
+            OR (
+                encoded_handoff_profile->>'ready'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                encoded_handoff_profile->>'expected_rows'
+            )::int <> 2
+            OR (
+                encoded_handoff_profile->>'encoded_rows'
+            )::int <> 2
+            OR (
+                encoded_handoff_profile->>'invalid_rows'
+            )::int <> 0
+            OR (
+                encoded_handoff_profile->>'unmatched_rows'
+            )::int <> 0
+            OR (
+                encoded_handoff_profile->>'duplicate_rows'
+            )::int <> 0
+            OR (
+                encoded_handoff_profile->>'missing_rows'
+            )::int <> 0
+            OR (
+                encoded_handoff_profile->>'delete_rows'
+            )::int <> 0
+            OR (
+                encoded_handoff_profile->>'replace_rows'
+            )::int <> 1 THEN
+            RAISE EXCEPTION
+                'A210 encoded native handoff profile mismatch: %',
+                encoded_handoff_profile;
+        END IF;
 
         SELECT to_jsonb(payload)
         INTO encoded_payload

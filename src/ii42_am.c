@@ -4615,6 +4615,415 @@ ii42_am_append_jsonb_field(
     ii42_am_append_jsonb_value(json, value);
 }
 
+typedef struct ii42_am_encoded_handoff_batch_key
+{
+    int64 row_ordinal;
+} ii42_am_encoded_handoff_batch_key;
+
+typedef struct ii42_am_encoded_handoff_batch_entry
+{
+    ii42_am_encoded_handoff_batch_key key;
+    char *doc_key;
+    char *operation;
+    bool is_delete;
+    bool is_replace;
+    uint32 match_count;
+} ii42_am_encoded_handoff_batch_entry;
+
+static bool
+ii42_am_jsonb_value_is_array(JsonbValue *value)
+{
+    if (value == NULL)
+    {
+        return false;
+    }
+    if (value->type == jbvArray)
+    {
+        return true;
+    }
+    return value->type == jbvBinary &&
+        JsonContainerIsArray(value->val.binary.data);
+}
+
+static uint32
+ii42_am_jsonb_array_value_count(JsonbValue *value)
+{
+    JsonbIterator *it;
+    JsonbIteratorToken token;
+    JsonbValue elem;
+    uint32 count = 0;
+
+    if (!ii42_am_jsonb_value_is_array(value))
+    {
+        return 0;
+    }
+    if (value->type == jbvArray)
+    {
+        return (uint32) value->val.array.nElems;
+    }
+
+    it = JsonbIteratorInit(value->val.binary.data);
+    while ((token = JsonbIteratorNext(&it, &elem, true)) != WJB_DONE)
+    {
+        if (token == WJB_ELEM)
+        {
+            count++;
+        }
+    }
+    return count;
+}
+
+static bool
+ii42_am_jsonb_cstring_equal(const char *left, const char *right)
+{
+    if (left == NULL || right == NULL)
+    {
+        return false;
+    }
+    return strcmp(left, right) == 0;
+}
+
+PG_FUNCTION_INFO_V1(
+    ii42_model_semantic_native_ingestion_encoded_handoff_profile);
+Datum
+ii42_model_semantic_native_ingestion_encoded_handoff_profile(PG_FUNCTION_ARGS)
+{
+    Jsonb *batch_plan;
+    Jsonb *encoded_records;
+    bool allow_partial;
+    JsonbValue batch_records_value;
+    JsonbValue *batch_records;
+    HASHCTL hash_ctl;
+    HTAB *batch_hash;
+    uint32 expected_rows = 0;
+    uint32 invalid_rows = 0;
+    uint32 unmatched_rows = 0;
+    uint32 duplicate_rows = 0;
+    uint32 missing_rows = 0;
+    uint32 delete_rows = 0;
+    uint32 replace_rows = 0;
+    uint32 encoded_rows = 0;
+    HASH_SEQ_STATUS hash_seq;
+    ii42_am_encoded_handoff_batch_entry *entry;
+    StringInfoData json;
+    bool ready;
+
+    if (PG_ARGISNULL(0) || PG_ARGISNULL(1) || PG_ARGISNULL(2))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 encoded native handoff profile arguments "
+                    "are required"))
+        );
+    }
+    batch_plan = PG_GETARG_JSONB_P(0);
+    encoded_records = PG_GETARG_JSONB_P(1);
+    allow_partial = PG_GETARG_BOOL(2);
+
+    memset(&hash_ctl, 0, sizeof(hash_ctl));
+    hash_ctl.keysize = sizeof(ii42_am_encoded_handoff_batch_key);
+    hash_ctl.entrysize = sizeof(ii42_am_encoded_handoff_batch_entry);
+    hash_ctl.hcxt = CurrentMemoryContext;
+    batch_hash = hash_create(
+        "ii42 encoded native handoff batch",
+        128,
+        &hash_ctl,
+        HASH_ELEM | HASH_BLOBS | HASH_CONTEXT
+    );
+
+    batch_records = getKeyJsonValueFromContainer(
+        &batch_plan->root,
+        "records",
+        strlen("records"),
+        &batch_records_value
+    );
+    if (batch_records != NULL)
+    {
+        JsonbIterator *it;
+        JsonbIteratorToken token;
+        JsonbValue elem;
+
+        if (!ii42_am_jsonb_value_is_array(batch_records))
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 encoded native handoff batch records "
+                        "must be an array"))
+            );
+        }
+
+        it = JsonbIteratorInit(batch_records->val.binary.data);
+        while ((token = JsonbIteratorNext(&it, &elem, true)) != WJB_DONE)
+        {
+            JsonbValue row_ordinal_v;
+            JsonbValue doc_key_v;
+            JsonbValue operation_v;
+            JsonbValue *row_ordinal_value;
+            JsonbValue *doc_key_value;
+            JsonbValue *operation_value;
+            char *doc_key;
+            char *operation;
+            int64 row_ordinal;
+            ii42_am_encoded_handoff_batch_key key;
+            bool found = false;
+
+            if (token != WJB_ELEM)
+            {
+                continue;
+            }
+            if (elem.type != jbvBinary ||
+                !JsonContainerIsObject(elem.val.binary.data))
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 encoded native handoff batch row "
+                            "must be an object"))
+                );
+            }
+
+            row_ordinal_value = ii42_am_jsonb_object_get(
+                &elem,
+                "row_ordinal",
+                &row_ordinal_v
+            );
+            doc_key_value = ii42_am_jsonb_object_get(
+                &elem,
+                "doc_key",
+                &doc_key_v
+            );
+            operation_value = ii42_am_jsonb_object_get(
+                &elem,
+                "operation",
+                &operation_v
+            );
+            row_ordinal = ii42_am_jsonb_value_to_int64(
+                row_ordinal_value,
+                "row_ordinal",
+                -1
+            );
+            doc_key = ii42_am_jsonb_value_to_cstring(doc_key_value);
+            operation = ii42_am_jsonb_value_to_cstring(operation_value);
+            if (row_ordinal < 0 ||
+                doc_key == NULL ||
+                doc_key[0] == '\0' ||
+                operation == NULL ||
+                operation[0] == '\0')
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 encoded native handoff batch row "
+                            "is missing identity fields"))
+                );
+            }
+
+            key.row_ordinal = row_ordinal;
+            entry = (ii42_am_encoded_handoff_batch_entry *) hash_search(
+                batch_hash,
+                &key,
+                HASH_ENTER,
+                &found
+            );
+            if (found)
+            {
+                ereport(
+                    ERROR,
+                    (errmsg("ii42 encoded native handoff batch row "
+                            "ordinals must be unique"))
+                );
+            }
+            entry->doc_key = doc_key;
+            entry->operation = operation;
+            entry->is_delete = strcmp(operation, "delete") == 0;
+            entry->is_replace = strcmp(operation, "replace") == 0;
+            entry->match_count = 0;
+            if (entry->is_delete)
+            {
+                delete_rows++;
+            }
+            else
+            {
+                expected_rows++;
+            }
+            if (entry->is_replace)
+            {
+                replace_rows++;
+            }
+        }
+    }
+
+    if (!JsonContainerIsArray(&encoded_records->root))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 encoded native handoff records must be an array"))
+        );
+    }
+    {
+        JsonbIterator *it;
+        JsonbIteratorToken token;
+        JsonbValue elem;
+
+        it = JsonbIteratorInit(&encoded_records->root);
+        while ((token = JsonbIteratorNext(&it, &elem, true)) != WJB_DONE)
+        {
+            JsonbValue row_ordinal_v;
+            JsonbValue doc_key_v;
+            JsonbValue operation_v;
+            JsonbValue atoms_v;
+            JsonbValue weights_v;
+            JsonbValue *row_ordinal_value;
+            JsonbValue *doc_key_value;
+            JsonbValue *operation_value;
+            JsonbValue *atoms_value;
+            JsonbValue *weights_value;
+            char *doc_key;
+            char *operation;
+            int64 row_ordinal;
+            uint32 atom_count;
+            uint32 weight_count;
+            ii42_am_encoded_handoff_batch_key key;
+
+            if (token != WJB_ELEM)
+            {
+                continue;
+            }
+            if (elem.type != jbvBinary ||
+                !JsonContainerIsObject(elem.val.binary.data))
+            {
+                invalid_rows++;
+                continue;
+            }
+
+            row_ordinal_value = ii42_am_jsonb_object_get(
+                &elem,
+                "row_ordinal",
+                &row_ordinal_v
+            );
+            doc_key_value = ii42_am_jsonb_object_get(
+                &elem,
+                "doc_key",
+                &doc_key_v
+            );
+            operation_value = ii42_am_jsonb_object_get(
+                &elem,
+                "operation",
+                &operation_v
+            );
+            atoms_value = ii42_am_jsonb_object_get(
+                &elem,
+                "atoms",
+                &atoms_v
+            );
+            weights_value = ii42_am_jsonb_object_get(
+                &elem,
+                "weights",
+                &weights_v
+            );
+            row_ordinal = ii42_am_jsonb_value_to_int64(
+                row_ordinal_value,
+                "row_ordinal",
+                -1
+            );
+            doc_key = ii42_am_jsonb_value_to_cstring(doc_key_value);
+            operation = ii42_am_jsonb_value_to_cstring(operation_value);
+            atom_count = ii42_am_jsonb_array_value_count(atoms_value);
+            weight_count = ii42_am_jsonb_array_value_count(weights_value);
+
+            if (row_ordinal < 0 ||
+                doc_key == NULL ||
+                doc_key[0] == '\0' ||
+                operation == NULL ||
+                operation[0] == '\0' ||
+                atom_count == 0 ||
+                atom_count != weight_count)
+            {
+                invalid_rows++;
+                continue;
+            }
+
+            key.row_ordinal = row_ordinal;
+            entry = (ii42_am_encoded_handoff_batch_entry *) hash_search(
+                batch_hash,
+                &key,
+                HASH_FIND,
+                NULL
+            );
+            if (entry == NULL ||
+                entry->is_delete ||
+                !ii42_am_jsonb_cstring_equal(doc_key, entry->doc_key) ||
+                !ii42_am_jsonb_cstring_equal(operation, entry->operation))
+            {
+                unmatched_rows++;
+                continue;
+            }
+            entry->match_count++;
+            encoded_rows++;
+        }
+    }
+
+    hash_seq_init(&hash_seq, batch_hash);
+    while ((entry = (ii42_am_encoded_handoff_batch_entry *)
+            hash_seq_search(&hash_seq)) != NULL)
+    {
+        if (entry->is_delete)
+        {
+            continue;
+        }
+        if (entry->match_count == 0)
+        {
+            missing_rows++;
+        }
+        else if (entry->match_count > 1)
+        {
+            duplicate_rows++;
+        }
+    }
+
+    ready = invalid_rows == 0 &&
+        unmatched_rows == 0 &&
+        duplicate_rows == 0 &&
+        (allow_partial || missing_rows == 0);
+
+    initStringInfo(&json);
+    appendStringInfo(
+        &json,
+        "{"
+        "\"api_version\":\"A210\","
+        "\"operation\":\"encoded_native_ingestion_handoff_profile\","
+        "\"contract\":\"A210.native_ingestion_encoded_records.v1\","
+        "\"validator\":\"c_encoded_native_handoff_profile\","
+        "\"ready\":%s,"
+        "\"allow_partial\":%s,"
+        "\"expected_rows\":%u,"
+        "\"invalid_rows\":%u,"
+        "\"unmatched_rows\":%u,"
+        "\"duplicate_rows\":%u,"
+        "\"missing_rows\":%u,"
+        "\"delete_rows\":%u,"
+        "\"replace_rows\":%u,"
+        "\"encoded_rows\":%u"
+        "}",
+        ready ? "true" : "false",
+        allow_partial ? "true" : "false",
+        expected_rows,
+        invalid_rows,
+        unmatched_rows,
+        duplicate_rows,
+        missing_rows,
+        delete_rows,
+        replace_rows,
+        encoded_rows
+    );
+
+    PG_FREE_IF_COPY(batch_plan, 0);
+    PG_FREE_IF_COPY(encoded_records, 1);
+
+    PG_RETURN_DATUM(DirectFunctionCall1(
+        jsonb_in,
+        CStringGetDatum(json.data)
+    ));
+}
+
 static bool
 ii42_shared_resident_digest_key(
     Oid generation_relation,

@@ -1553,6 +1553,17 @@ Current completed slice:
     `native_execution_profile`, so the future C fold-merge implementation has a
     stable input contract to match before replacing the current SQL/C-builder
     bridge.
+74. A210 adds a C-level encoded native handoff validator.
+    `ii42_model_semantic_native_ingestion_encoded_handoff_profile(...)` checks
+    pre-encoded worker rows against the bounded native debt-log batch manifest
+    and reports expected, encoded, delete, replace, invalid, unmatched,
+    duplicate, and missing row counts from C. Empty-tail and append/merge
+    encoded page-apply payload builders now consume this shared profile before
+    handing arrays to the compact EATMH002 builders. This reduces duplicated
+    PL/pgSQL validation and creates the direct-posting writer handoff boundary,
+    while `native_semantic_c_index_am_posting_ingestion_attached` remains false
+    until final semantic posting storage and row accounting move fully into the
+    index AM/worker path.
 
 Next engineering work:
 

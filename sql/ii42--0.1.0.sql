@@ -10519,6 +10519,30 @@ general case, and separately reports whether the batch can feed the current
 empty-tail and append/merge lifecycle helpers.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_ingestion_encoded_handoff_profile(
+    batch_plan jsonb,
+    encoded_records jsonb,
+    allow_partial boolean DEFAULT false
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME',
+    'ii42_model_semantic_native_ingestion_encoded_handoff_profile'
+LANGUAGE C STABLE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION
+ii42_model_semantic_native_ingestion_encoded_handoff_profile(
+    jsonb,
+    jsonb,
+    boolean
+) IS
+$ii42_comment$
+Validate pre-encoded A210 native semantic rows against a bounded native
+debt-log batch manifest in C and return the handoff profile consumed by the
+empty-tail and append/merge page-apply helpers. This is the shared
+worker-facing encoded-record contract before final direct index-AM semantic
+posting ingestion is attached.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_native_ingestion_resolve_preflight(
     debt_table regclass,
     index_name regclass,
@@ -10698,6 +10722,7 @@ LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
+    handoff_profile jsonb := '{}'::jsonb;
     expected_rows int4 := 0;
     invalid_rows int4 := 0;
     unmatched_rows int4 := 0;
@@ -10709,132 +10734,22 @@ BEGIN
             'ii42 native semantic ingestion impact_head_size must be positive';
     END IF;
 
-    WITH batch_records AS (
-        SELECT
-            row_ordinal,
-            doc_key,
-            operation,
-            heap_tid,
-            base_doc_ord
-        FROM jsonb_to_recordset(
-            COALESCE(batch_plan->'records', '[]'::jsonb)
-        ) AS record(
-            row_ordinal int4,
-            doc_key text,
-            operation text,
-            heap_tid text,
-            base_doc_ord int4
-        )
-    ),
-    encoded_raw AS (
-        SELECT
-            value AS encoded_record,
-            NULLIF(value->>'doc_key', '') AS doc_key,
-            NULLIF(value->>'heap_tid', '') AS heap_tid,
-            NULLIF(value->>'base_doc_ord', '')::int4 AS base_doc_ord,
-            NULLIF(value->>'operation', '') AS operation,
-            NULLIF(value->>'row_ordinal', '')::int4 AS row_ordinal,
-            (
-                SELECT array_agg(atom.value::int4 ORDER BY atom.ordinality)
-                FROM jsonb_array_elements_text(value->'atoms')
-                    WITH ORDINALITY AS atom(value, ordinality)
-            ) AS atom_ids,
-            (
-                SELECT array_agg(weight.value::real ORDER BY weight.ordinality)
-                FROM jsonb_array_elements_text(value->'weights')
-                    WITH ORDINALITY AS weight(value, ordinality)
-            ) AS atom_weights
-        FROM jsonb_array_elements(
-            COALESCE(encoded_records, '[]'::jsonb)
-        ) AS entry(value)
-    ),
-    encoded_valid AS (
-        SELECT *
-        FROM encoded_raw
-        WHERE doc_key IS NOT NULL
-            AND operation IS NOT NULL
-            AND row_ordinal IS NOT NULL
-            AND atom_ids IS NOT NULL
-            AND atom_weights IS NOT NULL
-            AND cardinality(atom_ids) > 0
-            AND cardinality(atom_ids) = cardinality(atom_weights)
-    ),
-    matched AS (
-        SELECT encoded_valid.*
-        FROM encoded_valid
-        JOIN batch_records
-            ON batch_records.row_ordinal = encoded_valid.row_ordinal
-            AND batch_records.doc_key = encoded_valid.doc_key
-            AND batch_records.operation = encoded_valid.operation
-            AND batch_records.operation <> 'delete'
-    ),
-    duplicate_matches AS (
-        SELECT row_ordinal
-        FROM matched
-        GROUP BY row_ordinal
-        HAVING count(*) > 1
-    ),
-    missing_matches AS (
-        SELECT batch_records.*
-        FROM batch_records
-        WHERE batch_records.operation <> 'delete'
-            AND NOT EXISTS (
-                SELECT 1
-                FROM matched
-                WHERE matched.row_ordinal = batch_records.row_ordinal
-            )
-    ),
-    stats AS (
-        SELECT
-            (
-                SELECT count(*)::int4
-                FROM batch_records
-                WHERE operation <> 'delete'
-            ) AS expected_rows,
-            (
-                SELECT count(*)::int4
-                FROM encoded_raw
-                WHERE NOT EXISTS (
-                    SELECT 1
-                    FROM encoded_valid
-                    WHERE encoded_valid.encoded_record =
-                        encoded_raw.encoded_record
-                )
-            ) AS invalid_rows,
-            (
-                SELECT count(*)::int4
-                FROM encoded_valid
-                WHERE NOT EXISTS (
-                    SELECT 1
-                    FROM matched
-                    WHERE matched.encoded_record =
-                        encoded_valid.encoded_record
-                )
-            ) AS unmatched_rows,
-            (SELECT count(*)::int4 FROM duplicate_matches)
-                AS duplicate_rows,
-            (SELECT count(*)::int4 FROM missing_matches) AS missing_rows,
-            (
-                SELECT count(*)::int4
-                FROM batch_records
-                WHERE operation = 'delete'
-            ) AS delete_rows,
-            (
-                SELECT count(*)::int4
-                FROM batch_records
-                WHERE operation = 'replace'
-            ) AS replace_rows,
-            (SELECT count(*)::int4 FROM matched) AS encoded_rows
-    )
+    handoff_profile :=
+        ii42_model_semantic_native_ingestion_encoded_handoff_profile(
+            batch_plan,
+            COALESCE(encoded_records, '[]'::jsonb),
+            allow_partial
+        );
+
     SELECT
-        stats.expected_rows,
-        stats.invalid_rows,
-        stats.unmatched_rows,
-        stats.duplicate_rows,
-        stats.missing_rows,
-        stats.delete_rows,
-        stats.replace_rows,
-        stats.encoded_rows
+        COALESCE((handoff_profile->>'expected_rows')::int4, 0),
+        COALESCE((handoff_profile->>'invalid_rows')::int4, 0),
+        COALESCE((handoff_profile->>'unmatched_rows')::int4, 0),
+        COALESCE((handoff_profile->>'duplicate_rows')::int4, 0),
+        COALESCE((handoff_profile->>'missing_rows')::int4, 0),
+        COALESCE((handoff_profile->>'delete_rows')::int4, 0),
+        COALESCE((handoff_profile->>'replace_rows')::int4, 0),
+        COALESCE((handoff_profile->>'encoded_rows')::int4, 0)
     INTO
         expected_rows,
         invalid_rows,
@@ -10843,8 +10758,7 @@ BEGIN
         missing_rows,
         delete_rows,
         replace_rows,
-        encoded_rows
-    FROM stats;
+        encoded_rows;
 
     IF invalid_rows > 0 THEN
         RAISE EXCEPTION
@@ -11615,6 +11529,7 @@ LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
+    handoff_profile jsonb := '{}'::jsonb;
     expected_rows int4 := 0;
     invalid_rows int4 := 0;
     unmatched_rows int4 := 0;
@@ -11626,132 +11541,22 @@ BEGIN
             'ii42 native semantic merge impact_head_size must be positive';
     END IF;
 
-    WITH batch_records AS (
-        SELECT
-            row_ordinal,
-            doc_key,
-            operation,
-            heap_tid,
-            base_doc_ord
-        FROM jsonb_to_recordset(
-            COALESCE(batch_plan->'records', '[]'::jsonb)
-        ) AS record(
-            row_ordinal int4,
-            doc_key text,
-            operation text,
-            heap_tid text,
-            base_doc_ord int4
-        )
-    ),
-    encoded_raw AS (
-        SELECT
-            entry.ordinality::int4 AS encoded_ord,
-            NULLIF(entry.value->>'doc_key', '') AS doc_key,
-            NULLIF(entry.value->>'heap_tid', '') AS heap_tid,
-            NULLIF(entry.value->>'base_doc_ord', '')::int4 AS base_doc_ord,
-            NULLIF(entry.value->>'operation', '') AS operation,
-            NULLIF(entry.value->>'row_ordinal', '')::int4 AS row_ordinal,
-            (
-                SELECT array_agg(atom.value::int4 ORDER BY atom.ordinality)
-                FROM jsonb_array_elements_text(entry.value->'atoms')
-                    WITH ORDINALITY AS atom(value, ordinality)
-            ) AS atom_ids,
-            (
-                SELECT array_agg(weight.value::real ORDER BY weight.ordinality)
-                FROM jsonb_array_elements_text(entry.value->'weights')
-                    WITH ORDINALITY AS weight(value, ordinality)
-            ) AS atom_weights
-        FROM jsonb_array_elements(
-            COALESCE(encoded_records, '[]'::jsonb)
-        ) WITH ORDINALITY AS entry(value, ordinality)
-    ),
-    encoded_valid AS (
-        SELECT *
-        FROM encoded_raw
-        WHERE doc_key IS NOT NULL
-            AND operation IS NOT NULL
-            AND row_ordinal IS NOT NULL
-            AND atom_ids IS NOT NULL
-            AND atom_weights IS NOT NULL
-            AND cardinality(atom_ids) > 0
-            AND cardinality(atom_ids) = cardinality(atom_weights)
-    ),
-    matched AS (
-        SELECT encoded_valid.*
-        FROM encoded_valid
-        JOIN batch_records
-            ON batch_records.row_ordinal = encoded_valid.row_ordinal
-            AND batch_records.doc_key = encoded_valid.doc_key
-            AND batch_records.operation = encoded_valid.operation
-            AND batch_records.operation <> 'delete'
-    ),
-    duplicate_matches AS (
-        SELECT row_ordinal
-        FROM matched
-        GROUP BY row_ordinal
-        HAVING count(*) > 1
-    ),
-    missing_matches AS (
-        SELECT batch_records.*
-        FROM batch_records
-        WHERE batch_records.operation <> 'delete'
-            AND NOT EXISTS (
-                SELECT 1
-                FROM matched
-                WHERE matched.row_ordinal = batch_records.row_ordinal
-            )
-    ),
-    stats AS (
-        SELECT
-            (
-                SELECT count(*)::int4
-                FROM batch_records
-                WHERE operation <> 'delete'
-            ) AS expected_rows,
-            (
-                SELECT count(*)::int4
-                FROM encoded_raw
-                WHERE NOT EXISTS (
-                    SELECT 1
-                    FROM encoded_valid
-                    WHERE encoded_valid.encoded_ord =
-                        encoded_raw.encoded_ord
-                )
-            ) AS invalid_rows,
-            (
-                SELECT count(*)::int4
-                FROM encoded_valid
-                WHERE NOT EXISTS (
-                    SELECT 1
-                    FROM matched
-                    WHERE matched.encoded_ord =
-                        encoded_valid.encoded_ord
-                )
-            ) AS unmatched_rows,
-            (SELECT count(*)::int4 FROM duplicate_matches)
-                AS duplicate_rows,
-            (SELECT count(*)::int4 FROM missing_matches) AS missing_rows,
-            (
-                SELECT count(*)::int4
-                FROM batch_records
-                WHERE operation = 'delete'
-            ) AS delete_rows,
-            (
-                SELECT count(*)::int4
-                FROM batch_records
-                WHERE operation = 'replace'
-            ) AS replace_rows,
-            (SELECT count(*)::int4 FROM matched) AS encoded_rows
-    )
+    handoff_profile :=
+        ii42_model_semantic_native_ingestion_encoded_handoff_profile(
+            batch_plan,
+            COALESCE(encoded_records, '[]'::jsonb),
+            allow_partial
+        );
+
     SELECT
-        stats.expected_rows,
-        stats.invalid_rows,
-        stats.unmatched_rows,
-        stats.duplicate_rows,
-        stats.missing_rows,
-        stats.delete_rows,
-        stats.replace_rows,
-        stats.encoded_rows
+        COALESCE((handoff_profile->>'expected_rows')::int4, 0),
+        COALESCE((handoff_profile->>'invalid_rows')::int4, 0),
+        COALESCE((handoff_profile->>'unmatched_rows')::int4, 0),
+        COALESCE((handoff_profile->>'duplicate_rows')::int4, 0),
+        COALESCE((handoff_profile->>'missing_rows')::int4, 0),
+        COALESCE((handoff_profile->>'delete_rows')::int4, 0),
+        COALESCE((handoff_profile->>'replace_rows')::int4, 0),
+        COALESCE((handoff_profile->>'encoded_rows')::int4, 0)
     INTO
         expected_rows,
         invalid_rows,
@@ -11760,8 +11565,7 @@ BEGIN
         missing_rows,
         delete_rows,
         replace_rows,
-        encoded_rows
-    FROM stats;
+        encoded_rows;
 
     IF invalid_rows > 0 THEN
         RAISE EXCEPTION
