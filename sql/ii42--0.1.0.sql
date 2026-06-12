@@ -12304,6 +12304,9 @@ DECLARE
     direct_empty_tail_plan jsonb := '{}'::jsonb;
     direct_empty_tail_apply jsonb := '{}'::jsonb;
     direct_empty_tail_apply_error text;
+    direct_merge_plan jsonb := '{}'::jsonb;
+    direct_merge_apply jsonb := '{}'::jsonb;
+    direct_merge_apply_error text;
 BEGIN
     options := ii42_index_model_options(index_name);
     IF NULLIF(options->>'semantic_overlay_table', '') IS NULL
@@ -12450,6 +12453,93 @@ BEGIN
                 'applied', false,
                 'apply_blocker', 'error',
                 'error', direct_empty_tail_apply_error,
+                'fallback_to_sql_overlay_path', true
+            );
+        END;
+
+        BEGIN
+            direct_merge_plan :=
+                ii42_model_semantic_native_ingestion_merge_payload_plan(
+                    index_name,
+                    effective_max_rows,
+                    NULL
+                );
+            IF COALESCE(
+                (direct_merge_plan->>'merge_ready')::boolean,
+                false
+            ) THEN
+                direct_merge_apply :=
+                    ii42_model_semantic_native_ingestion_apply_merge(
+                        index_name,
+                        effective_max_rows,
+                        NULL
+                    );
+                IF COALESCE(
+                    (direct_merge_apply->>'applied')::boolean,
+                    false
+                ) THEN
+                    RETURN jsonb_build_object(
+                        'api_version', 'A210',
+                        'operation', 'semantic_debt_maintain',
+                        'index_name', index_name::text,
+                        'overlay_table', overlay_table::text,
+                        'debt_table', debt_table::text,
+                        'generation_id', generation_id,
+                        'maintained', true,
+                        'reason', 'native_encode_merge_apply_converged',
+                        'processed_rows',
+                            COALESCE(
+                                (direct_merge_apply->>'resolved_rows')::int4,
+                                0
+                            ),
+                        'encoded_rows',
+                            COALESCE(
+                                (direct_merge_apply->>'encoded_rows')::int4,
+                                0
+                            ),
+                        'tombstone_rows', 0,
+                        'failed_rows', 0,
+                        'failures', '[]'::jsonb,
+                        'effective_max_rows', effective_max_rows,
+                        'native_only_semantic_delta', true,
+                        'semantic_debt_input_source',
+                            semantic_debt_input_source,
+                        'direct_empty_tail_apply_attempted',
+                            direct_empty_tail_plan <> '{}'::jsonb,
+                        'direct_empty_tail_apply_used', false,
+                        'direct_empty_tail_plan', direct_empty_tail_plan,
+                        'direct_empty_tail_apply', direct_empty_tail_apply,
+                        'direct_merge_apply_attempted', true,
+                        'direct_merge_apply_used', true,
+                        'direct_merge_plan', direct_merge_plan,
+                        'direct_merge_apply', direct_merge_apply,
+                        'semantic_delta_publish', direct_merge_apply,
+                        'semantic_delta_materialization_source',
+                            'native_semantic_append_merge_apply',
+                        'native_counter_sync',
+                            COALESCE(
+                                direct_merge_apply->'native_counter_sync',
+                                '{}'::jsonb
+                            ),
+                        'native_semantic_delta_present_after_publish',
+                            COALESCE(
+                                (direct_merge_apply->>'native_status_after')
+                                    LIKE '%present=true%',
+                                false
+                            ),
+                        'native_semantic_delta_cleared_after_publish', false,
+                        'maintenance_plan', maintenance_plan
+                    );
+                END IF;
+            END IF;
+        EXCEPTION WHEN others THEN
+            direct_merge_apply_error := SQLERRM;
+            direct_merge_apply := jsonb_build_object(
+                'api_version', 'A210',
+                'operation', 'semantic_native_ingestion_apply_merge',
+                'applied', false,
+                'apply_blocker', 'error',
+                'error', direct_merge_apply_error,
                 'fallback_to_sql_overlay_path', true
             );
         END;
@@ -12769,6 +12859,13 @@ BEGIN
         'direct_empty_tail_apply_error', direct_empty_tail_apply_error,
         'direct_empty_tail_plan', direct_empty_tail_plan,
         'direct_empty_tail_apply', direct_empty_tail_apply,
+        'direct_merge_apply_attempted',
+            native_only_semantic_delta
+            AND direct_merge_plan <> '{}'::jsonb,
+        'direct_merge_apply_used', false,
+        'direct_merge_apply_error', direct_merge_apply_error,
+        'direct_merge_plan', direct_merge_plan,
+        'direct_merge_apply', direct_merge_apply,
         'maintenance_plan', maintenance_plan,
         'semantic_delta_publish', semantic_delta_publish,
         'semantic_delta_native_status',

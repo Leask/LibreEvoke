@@ -1353,7 +1353,10 @@ Current completed slice:
    path. `ii42_model_semantic_native_ingestion_apply_merge(index, max_rows,
    head_size)` now applies the same encode-only append/merge route by storing
    the rebuilt compact payload in native pages and resolving the encoded debt
-   rows. Delete/replace tombstone layout remains a separate follow-up slice.
+   rows. The native-route `ii42_model_semantic_debt_maintain(...)` entrypoint
+   now tries this merge route after the empty-tail route and before the SQL
+   overlay fallback. Delete/replace tombstone layout remains a separate
+   follow-up slice.
    The maintenance and shared-holder readiness status objects report
    `native_semantic_repair_or_clear` as both current and target strategy in that
    state, matching the C worker's priority order. Native storage smoke now also

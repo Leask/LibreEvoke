@@ -1496,7 +1496,10 @@ The current shared delta implementation is intentionally narrow:
   `ii42_model_semantic_native_ingestion_apply_merge(...)` stores that rebuilt
   payload back into native pages and resolves the encoded debt rows. Delete and
   replace records still remain outside this slice because they need the
-  tombstone-aware layout.
+  tombstone-aware layout. The native-route
+  `ii42_model_semantic_debt_maintain(...)` path now tries safe empty-tail apply
+  first and then encode-only append/merge apply before falling back to the SQL
+  overlay plus native-publish bridge.
 - the built-in C worker candidate comparator now carries the same shared-holder
   convergence signals as the SQL due helper: semantic shared-resident repair,
   lexical delta publish due, tombstone delta publish due, and covered-delta
@@ -1628,8 +1631,9 @@ it with existing native semantic state. The EATMH doc-vector dump helper,
 merge payload plan, and encode-only merge apply now close the safe append case:
 SQL can reconstruct existing compact semantic payload rows, combine them with
 a new encode-only batch deterministically, store the rebuilt compact payload in
-native pages, and resolve that batch. Tombstone/delete/replace folding is still
-the next implementation slice.
+native pages, resolve that batch, and route worker/manual maintenance through
+that path. Tombstone/delete/replace folding is still the next implementation
+slice.
 
 ## Non-Goals For A200
 

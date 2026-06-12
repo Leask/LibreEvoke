@@ -5196,6 +5196,88 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 dumped_min_weights,
                 dumped_lengths_match;
         END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_a150_idx'::regclass,
+            'direct-doc-3',
+            'encode',
+            NULL::tid,
+            'third direct semantic sparse atoms',
+            NULL,
+            '{{"source": "a210-direct-native-maintain-merge"}}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_debt_maintain(
+            'docs_direct_a150_idx'::regclass,
+            10
+        )
+        INTO maintain_status;
+
+        IF maintain_status->>'api_version' <> 'A210'
+            OR maintain_status->>'operation' <> 'semantic_debt_maintain'
+            OR maintain_status->>'reason'
+                <> 'native_encode_merge_apply_converged'
+            OR (
+                maintain_status->>'maintained'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'direct_merge_apply_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status->>'direct_merge_apply_used'
+            )::boolean IS DISTINCT FROM true
+            OR (maintain_status->>'processed_rows')::int <> 1
+            OR (maintain_status->>'encoded_rows')::int <> 1
+            OR maintain_status->>'semantic_delta_materialization_source'
+                <> 'native_semantic_append_merge_apply'
+            OR (
+                maintain_status->'direct_merge_apply'
+                ->>'native_doc_map_records'
+            )::int <> 3 THEN
+            RAISE EXCEPTION
+                'A210 direct native maintain merge mismatch: %',
+                maintain_status;
+        END IF;
+
+        SELECT
+            count(*)::int,
+            min(doc_ord),
+            max(doc_ord),
+            min(cardinality(atom_ids)),
+            min(cardinality(atom_weights)),
+            bool_and(cardinality(atom_ids) = cardinality(atom_weights))
+        INTO
+            dumped_doc_count,
+            dumped_min_doc_ord,
+            dumped_max_doc_ord,
+            dumped_min_atoms,
+            dumped_min_weights,
+            dumped_lengths_match
+        FROM ii42_evidence_atom_dump_docs(
+            ii42_native_semantic_delta_payload(
+                ii42_index_native_semantic_delta_load(
+                    'docs_direct_a150_idx'::regclass
+                )
+            )
+        );
+
+        IF dumped_doc_count <> 3
+            OR dumped_min_doc_ord <> 0
+            OR dumped_max_doc_ord <> 2
+            OR dumped_min_atoms IS NULL
+            OR dumped_min_atoms <= 0
+            OR dumped_min_weights IS DISTINCT FROM dumped_min_atoms
+            OR dumped_lengths_match IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 native maintain merge doc-vector dump mismatch: %/%/%/%/%/%',
+                dumped_doc_count,
+                dumped_min_doc_ord,
+                dumped_max_doc_ord,
+                dumped_min_atoms,
+                dumped_min_weights,
+                dumped_lengths_match;
+        END IF;
     END;
     $$;
     '''
