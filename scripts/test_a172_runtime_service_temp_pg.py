@@ -509,6 +509,132 @@ def runtime_service_sql(model_path: Path) -> str:
         END IF;
     END;
     $$;
+
+    CREATE TEMP TABLE a172_touch_probe (
+        successes_before int8 NOT NULL,
+        wakeups_before int8 NOT NULL
+    ) ON COMMIT PRESERVE ROWS;
+
+    DO $$
+    DECLARE
+        service_status jsonb;
+        cache_state jsonb;
+        touch_status text;
+    BEGIN
+        SELECT ii42_runtime_service_status()
+        INTO service_status;
+        SELECT ii42_generation_cache_state_json('docs_body_idx'::regclass)
+        INTO cache_state;
+
+        INSERT INTO a172_touch_probe (
+            successes_before,
+            wakeups_before
+        ) VALUES (
+            (service_status->>'successes')::int8,
+            (
+                cache_state
+                #>>'{{maintenance,foreground_delta_offload_wakeups}}'
+            )::int8
+        );
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a172_service.semantic_debt'::regclass,
+            'docs_body_idx'::regclass,
+            'runtime-touch-doc',
+            'encode',
+            NULL::tid,
+            'runtime worker touch wakeup via shared service',
+            NULL,
+            '{{"source": "a172-runtime-service-touch-wakeup"}}'::jsonb
+        );
+
+        SELECT ii42_index_touch_maintenance()
+        INTO touch_status;
+        IF touch_status NOT LIKE '%touched=true%' THEN
+            RAISE EXCEPTION
+                'touch maintenance did not accept wakeup: %',
+                touch_status;
+        END IF;
+    END;
+    $$;
+
+    DO $$
+    DECLARE
+        attempt int;
+        debt_status jsonb;
+        overlay_status jsonb;
+        service_status jsonb;
+        cache_state jsonb;
+        cache_after_maintain jsonb;
+        probe record;
+    BEGIN
+        SELECT *
+        INTO probe
+        FROM a172_touch_probe
+        ORDER BY successes_before DESC
+        LIMIT 1;
+
+        FOR attempt IN 1..120 LOOP
+            SELECT ii42_model_semantic_debt_status(
+                'a172_service.semantic_debt'::regclass,
+                'docs_body_idx'::regclass
+            )
+            INTO debt_status;
+            EXIT WHEN (debt_status->>'pending_total_tuples')::int = 0
+                AND (debt_status->>'encoded_tuples')::int >= 3;
+            PERFORM pg_sleep(0.05);
+        END LOOP;
+
+        IF (debt_status->>'pending_total_tuples')::int <> 0
+            OR (debt_status->>'encoded_tuples')::int < 3 THEN
+            RAISE EXCEPTION
+                'touch worker did not resolve semantic debt: %',
+                debt_status;
+        END IF;
+
+        SELECT ii42_model_mutable_overlay_status(
+            'a172_service.mutable_overlay'::regclass,
+            'docs_body_idx'::regclass
+        )
+        INTO overlay_status;
+        IF (overlay_status->>'delta_rows')::int < 3 THEN
+            RAISE EXCEPTION
+                'touch worker did not write overlay delta: %',
+                overlay_status;
+        END IF;
+
+        SELECT ii42_runtime_service_status()
+        INTO service_status;
+        IF (service_status->>'successes')::int8 <= probe.successes_before THEN
+            RAISE EXCEPTION
+                'touch worker did not use shared runtime service: before=% after=%',
+                probe.successes_before,
+                service_status;
+        END IF;
+
+        SELECT ii42_generation_cache_state_json('docs_body_idx'::regclass)
+        INTO cache_state;
+        IF (
+            cache_state
+            #>>'{{maintenance,foreground_delta_offload_wakeups}}'
+        )::int8 <= probe.wakeups_before THEN
+            RAISE EXCEPTION
+                'touch worker did not record maintenance wakeup: before=% after=%',
+                probe.wakeups_before,
+                cache_state;
+        END IF;
+
+        SELECT ii42_onnxruntime_cache_state()
+        INTO cache_after_maintain;
+        IF (
+            cache_after_maintain->>'has_session'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'touch worker created backend-local ONNX cache: %',
+                cache_after_maintain;
+        END IF;
+    END;
+    $$;
     '''
 
 
@@ -533,6 +659,7 @@ def main() -> None:
             f.write("\nshared_preload_libraries = 'ii42'\n")
             f.write("listen_addresses = ''\n")
             f.write("max_worker_processes = 16\n")
+            f.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
 
         started = False
         try:
