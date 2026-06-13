@@ -2215,6 +2215,127 @@ def verify_repeated_native_tail_lifecycle(
     )
 
 
+def verify_online_rebuild_validates_native_tail(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        ALTER INDEX docs_ii42_idx
+            SET (
+                auto_rebuild_threshold = 1,
+                auto_rebuild_delta_bytes = 0
+            );
+
+        DO $$
+        DECLARE
+            cache_state jsonb;
+            maintain_result text;
+            found int;
+            payload_hex text := repeat('a5', 9000);
+        BEGIN
+            PERFORM ii42_index_native_semantic_debt_log_clear(
+                'docs_ii42_idx'::regclass
+            );
+            PERFORM ii42_index_native_semantic_tombstone_clear(
+                'docs_ii42_idx'::regclass
+            );
+            PERFORM ii42_index_native_semantic_delta_store(
+                'docs_ii42_idx'::regclass,
+                decode(payload_hex, 'hex'),
+                11
+            );
+
+            INSERT INTO docs
+            SELECT
+                13001,
+                array_agg(
+                    'online_rebuild_counter_only_' ||
+                    gs::text || '_' || md5(gs::text)
+                )
+            FROM generate_series(1, 5000) AS gs;
+
+            SELECT ii42_index_try_maintain('docs_ii42_idx'::regclass)
+            INTO maintain_result;
+            IF maintain_result NOT LIKE '%reason=rebuilt%'
+                OR maintain_result NOT LIKE '%mode=online%'
+                OR maintain_result NOT LIKE
+                    '%native_side_pages_valid_after_truncate=true%'
+                OR maintain_result NOT LIKE
+                    '%native_side_page_validation_blocker_after_truncate=none%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_validation_reason_after_truncate=ok%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_debt_log_validation_reason_after_truncate=not_present%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_tombstone_validation_reason_after_truncate=not_present%'
+                    THEN
+                RAISE EXCEPTION
+                    'online rebuild did not prove native pages after truncate: %',
+                    maintain_result;
+            END IF;
+
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF (cache_state #>> '{index,pending_writes}')::int8 <> 0
+                OR (cache_state #>> '{index,delta_records}')::int8 <> 0
+                OR cache_state #>> '{native_semantic_delta,present}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 9000
+                OR cache_state #>> '{native_semantic_debt,log_present}'
+                    <> 'false'
+                OR cache_state #>> '{native_semantic_tombstone,present}'
+                    <> 'false' THEN
+                RAISE EXCEPTION
+                    'online rebuild left invalid native state: %',
+                    cache_state;
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_delta_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> payload_hex THEN
+                RAISE EXCEPTION
+                    'native semantic payload changed after online rebuild';
+            END IF;
+
+            SELECT count(*)
+            INTO found
+            FROM ii42_query_tokens(
+                'docs_ii42_idx'::regclass,
+                ARRAY['online_rebuild_counter_only_1_c4ca4238a0b923820dcc509a6f75849b'],
+                10,
+                NULL
+            ) h
+            JOIN docs d ON d.ctid = h.ctid
+            WHERE d.id = 13001;
+            IF found <> 1 THEN
+                RAISE EXCEPTION
+                    'online rebuild lost oversized inserted doc: found %',
+                    found;
+            END IF;
+
+            PERFORM ii42_index_native_semantic_delta_store(
+                'docs_ii42_idx'::regclass,
+                decode(repeat('78', 9000), 'hex'),
+                10
+            );
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+
 def main() -> int:
     args = parse_args()
     tempdir = Path(tempfile.mkdtemp(prefix='ii42_native_semantic_'))
@@ -2284,6 +2405,11 @@ def main() -> int:
             pgdata,
             port,
         )
+        online_rebuild_status = verify_online_rebuild_validates_native_tail(
+            args,
+            pgdata,
+            port,
+        )
         stop_cluster(args, pgdata)
         start_cluster(args, pgdata)
         final_status = verify_restart_and_refresh(args, pgdata, port)
@@ -2307,6 +2433,7 @@ def main() -> int:
         print('fold_status=' + fold_status)
         print('relocation_fold_status=' + relocation_fold_status)
         print('repeated_lifecycle_status=' + repeated_lifecycle_status)
+        print('online_rebuild_status=' + online_rebuild_status)
         print('final_status=' + final_status)
         print('reindex_status=' + reindex_status)
         return 0

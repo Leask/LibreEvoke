@@ -458,6 +458,15 @@ typedef struct ii42_am_native_semantic_delta_validation_state
     uint32 failed_ordinal;
 } ii42_am_native_semantic_delta_validation_state;
 
+typedef struct ii42_am_native_side_page_validation_result
+{
+    bool valid;
+    const char *blocker;
+    const char *semantic_delta_reason;
+    const char *semantic_debt_log_reason;
+    const char *semantic_tombstone_reason;
+} ii42_am_native_side_page_validation_result;
+
 typedef struct ii42_am_delta_record_header
 {
     ItemPointerData heap_tid;
@@ -883,6 +892,11 @@ static void ii42_am_validate_native_semantic_tombstone(
     Relation indexRelation,
     const ii42_am_meta_page *meta,
     ii42_am_native_semantic_delta_validation_state *state
+);
+static void ii42_am_validate_native_side_pages_after_truncate(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    ii42_am_native_side_page_validation_result *result
 );
 static uint32 ii42_am_next_semantic_debt_log_generation(
     const ii42_am_meta_page *meta
@@ -15127,6 +15141,8 @@ ii42_am_online_maintain_relation(
     bool publish_tail_as_stale = false;
     bool shared_preload_published = false;
     bool retired_tail_truncated = false;
+    ii42_am_native_side_page_validation_result
+        native_side_pages_after_truncate;
     uint32 tail_pending_writes = 0;
     uint32 tail_pending_deletes = 0;
     ii42_am_rebuild_builder builder =
@@ -15528,6 +15544,34 @@ ii42_am_online_maintain_relation(
                     indexRelation,
                     &current_meta
                 );
+            ii42_am_validate_native_side_pages_after_truncate(
+                indexRelation,
+                &current_meta,
+                &native_side_pages_after_truncate
+            );
+            if (!native_side_pages_after_truncate.valid)
+            {
+                ereport(
+                    ERROR,
+                    (
+                        errmsg(
+                            "ii42 online rebuild invalidated native "
+                            "semantic side pages"
+                        ),
+                        errdetail(
+                            "blocker=%s, semantic_delta=%s, "
+                            "semantic_debt_log=%s, semantic_tombstone=%s",
+                            native_side_pages_after_truncate.blocker,
+                            native_side_pages_after_truncate
+                                .semantic_delta_reason,
+                            native_side_pages_after_truncate
+                                .semantic_debt_log_reason,
+                            native_side_pages_after_truncate
+                                .semantic_tombstone_reason
+                        )
+                    )
+                );
+            }
             ii42_am_unlock_maintenance(indexRelation);
             maintenance_locked = false;
             ii42_am_shared_preload_retire_obsolete(
@@ -15567,6 +15611,11 @@ ii42_am_online_maintain_relation(
                 "stale=%s, pending_writes=%u, pending_deletes=%u, "
                 "tail_carried=%s, tail_records=%zu, "
                 "segment_reused=%s, retired_tail_truncated=%s, "
+                "native_side_pages_valid_after_truncate=%s, "
+                "native_side_page_validation_blocker_after_truncate=%s, "
+                "native_semantic_validation_reason_after_truncate=%s, "
+                "native_semantic_debt_log_validation_reason_after_truncate=%s, "
+                "native_semantic_tombstone_validation_reason_after_truncate=%s, "
                 "shared_preload_published=%s)",
                 builder == II42_AM_REBUILD_BUILDER_COMPACT
                     ? "compact"
@@ -15583,6 +15632,11 @@ ii42_am_online_maintain_relation(
                 tail.len,
                 used_staged_generation ? "true" : "false",
                 retired_tail_truncated ? "true" : "false",
+                native_side_pages_after_truncate.valid ? "true" : "false",
+                native_side_pages_after_truncate.blocker,
+                native_side_pages_after_truncate.semantic_delta_reason,
+                native_side_pages_after_truncate.semantic_debt_log_reason,
+                native_side_pages_after_truncate.semantic_tombstone_reason,
                 shared_preload_published ? "true" : "false"
             ));
         }
@@ -17349,10 +17403,6 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
     bool native_semantic_present_before = false;
     bool native_semantic_present_after = false;
     bool native_semantic_preserved = true;
-    ii42_am_native_semantic_delta_validation_state
-        native_semantic_validation_after_truncate;
-    const char *native_semantic_validation_reason_after_truncate =
-        "not_checked";
     uint32 native_semantic_debt_log_prewarmed_pages = 0;
     BlockNumber native_semantic_debt_log_start_blkno_before =
         InvalidBlockNumber;
@@ -17369,10 +17419,6 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
     bool native_semantic_debt_log_present_before = false;
     bool native_semantic_debt_log_present_after = false;
     bool native_semantic_debt_log_preserved = true;
-    ii42_am_native_semantic_delta_validation_state
-        native_semantic_debt_log_validation_after_truncate;
-    const char *native_semantic_debt_log_validation_reason_after_truncate =
-        "not_checked";
     uint32 native_semantic_tombstone_prewarmed_pages = 0;
     BlockNumber native_semantic_tombstone_start_blkno_before =
         InvalidBlockNumber;
@@ -17389,12 +17435,8 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
     bool native_semantic_tombstone_present_before = false;
     bool native_semantic_tombstone_present_after = false;
     bool native_semantic_tombstone_preserved = true;
-    ii42_am_native_semantic_delta_validation_state
-        native_semantic_tombstone_validation_after_truncate;
-    const char *native_semantic_tombstone_validation_reason_after_truncate =
-        "not_checked";
-    bool native_side_pages_valid_after_truncate = true;
-    const char *native_side_page_validation_blocker_after_truncate = "none";
+    ii42_am_native_side_page_validation_result
+        native_side_pages_after_truncate;
     text *result = NULL;
     bool eligible;
     const char *eligibility_blocker = "not_eligible";
@@ -17659,66 +17701,13 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                         indexRelation,
                         &current_meta
                     );
-                ii42_am_validate_native_semantic_delta(
+                ii42_am_validate_native_side_pages_after_truncate(
                     indexRelation,
                     &current_meta,
-                    &native_semantic_validation_after_truncate
+                    &native_side_pages_after_truncate
                 );
-                ii42_am_validate_native_semantic_debt_log(
-                    indexRelation,
-                    &current_meta,
-                    &native_semantic_debt_log_validation_after_truncate
-                );
-                ii42_am_validate_native_semantic_tombstone(
-                    indexRelation,
-                    &current_meta,
-                    &native_semantic_tombstone_validation_after_truncate
-                );
-                native_semantic_validation_reason_after_truncate =
-                    native_semantic_validation_after_truncate.reason;
-                native_semantic_debt_log_validation_reason_after_truncate =
-                    native_semantic_debt_log_validation_after_truncate.reason;
-                native_semantic_tombstone_validation_reason_after_truncate =
-                    native_semantic_tombstone_validation_after_truncate.reason;
-                native_side_pages_valid_after_truncate =
-                    (
-                        !native_semantic_validation_after_truncate.present ||
-                        native_semantic_validation_after_truncate.valid
-                    ) &&
-                    (
-                        !native_semantic_debt_log_validation_after_truncate
-                            .present ||
-                        native_semantic_debt_log_validation_after_truncate.valid
-                    ) &&
-                    (
-                        !native_semantic_tombstone_validation_after_truncate
-                            .present ||
-                        native_semantic_tombstone_validation_after_truncate
-                            .valid
-                    );
-                if (!native_side_pages_valid_after_truncate)
+                if (!native_side_pages_after_truncate.valid)
                 {
-                    if (native_semantic_validation_after_truncate.present &&
-                        !native_semantic_validation_after_truncate.valid)
-                    {
-                        native_side_page_validation_blocker_after_truncate =
-                            "native_semantic_delta_invalid";
-                    }
-                    else if (
-                        native_semantic_debt_log_validation_after_truncate
-                            .present &&
-                        !native_semantic_debt_log_validation_after_truncate
-                            .valid
-                    )
-                    {
-                        native_side_page_validation_blocker_after_truncate =
-                            "native_semantic_debt_log_invalid";
-                    }
-                    else
-                    {
-                        native_side_page_validation_blocker_after_truncate =
-                            "native_semantic_tombstone_invalid";
-                    }
                     ereport(
                         ERROR,
                         (
@@ -17730,10 +17719,13 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                                 "blocker=%s, semantic_delta=%s, "
                                 "semantic_debt_log=%s, "
                                 "semantic_tombstone=%s",
-                                native_side_page_validation_blocker_after_truncate,
-                                native_semantic_validation_reason_after_truncate,
-                                native_semantic_debt_log_validation_reason_after_truncate,
-                                native_semantic_tombstone_validation_reason_after_truncate
+                                native_side_pages_after_truncate.blocker,
+                                native_side_pages_after_truncate
+                                    .semantic_delta_reason,
+                                native_side_pages_after_truncate
+                                    .semantic_debt_log_reason,
+                                native_side_pages_after_truncate
+                                    .semantic_tombstone_reason
                             )
                         )
                     );
@@ -17797,17 +17789,15 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                     (unsigned long long) current_meta.rebuild_count,
                     segment_reused ? "true" : "false",
                     retired_tail_truncated ? "true" : "false",
-                    native_side_pages_valid_after_truncate
-                        ? "true"
-                        : "false",
-                    native_side_page_validation_blocker_after_truncate,
+                    native_side_pages_after_truncate.valid ? "true" : "false",
+                    native_side_pages_after_truncate.blocker,
                     shared_preload_published ? "true" : "false",
                     native_semantic_prewarmed_pages,
-                    native_semantic_validation_reason_after_truncate,
+                    native_side_pages_after_truncate.semantic_delta_reason,
                     native_semantic_debt_log_prewarmed_pages,
-                    native_semantic_debt_log_validation_reason_after_truncate,
+                    native_side_pages_after_truncate.semantic_debt_log_reason,
                     native_semantic_tombstone_prewarmed_pages,
-                    native_semantic_tombstone_validation_reason_after_truncate,
+                    native_side_pages_after_truncate.semantic_tombstone_reason,
                     native_semantic_present_before ? "true" : "false",
                     native_semantic_present_after ? "true" : "false",
                     native_semantic_start_blkno_after,
@@ -35176,6 +35166,58 @@ ii42_am_validate_native_semantic_tombstone(
             state->reason = "truncated_payload";
             state->valid = false;
         }
+    }
+}
+
+static void
+ii42_am_validate_native_side_pages_after_truncate(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    ii42_am_native_side_page_validation_result *result
+)
+{
+    ii42_am_native_semantic_delta_validation_state delta_validation;
+    ii42_am_native_semantic_delta_validation_state debt_log_validation;
+    ii42_am_native_semantic_delta_validation_state tombstone_validation;
+
+    Assert(result != NULL);
+    memset(result, 0, sizeof(*result));
+    result->valid = true;
+    result->blocker = "none";
+
+    ii42_am_validate_native_semantic_delta(
+        indexRelation,
+        meta,
+        &delta_validation
+    );
+    ii42_am_validate_native_semantic_debt_log(
+        indexRelation,
+        meta,
+        &debt_log_validation
+    );
+    ii42_am_validate_native_semantic_tombstone(
+        indexRelation,
+        meta,
+        &tombstone_validation
+    );
+
+    result->semantic_delta_reason = delta_validation.reason;
+    result->semantic_debt_log_reason = debt_log_validation.reason;
+    result->semantic_tombstone_reason = tombstone_validation.reason;
+    if (delta_validation.present && !delta_validation.valid)
+    {
+        result->valid = false;
+        result->blocker = "native_semantic_delta_invalid";
+    }
+    else if (debt_log_validation.present && !debt_log_validation.valid)
+    {
+        result->valid = false;
+        result->blocker = "native_semantic_debt_log_invalid";
+    }
+    else if (tombstone_validation.present && !tombstone_validation.valid)
+    {
+        result->valid = false;
+        result->blocker = "native_semantic_tombstone_invalid";
     }
 }
 
