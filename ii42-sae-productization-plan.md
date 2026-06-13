@@ -2002,6 +2002,11 @@ Current completed slice:
      materialization, reports `realtime_pending_semantic_rows`, and uses
      `pending_semantic_debt_for_realtime` when operator status would otherwise
      disagree with the query path.
+117. A210 moves the configured mutable text-query realtime guard ahead of runtime
+     encoding. `ii42_model_mutable_query_text(...)` now checks aggregate
+     realtime semantic readiness before calling the shared runtime service, and
+     smoke coverage uses a deliberately missing mock fixture to prove the query
+     fails on freshness rather than invoking the encoder first.
 
 Next engineering work:
 

@@ -24300,12 +24300,47 @@ DECLARE
     encoded jsonb;
     query_atoms int4[];
     query_weights real[];
+    options jsonb;
+    consistency_status jsonb;
 BEGIN
     IF k IS NULL OR k <= 0 THEN
         RAISE EXCEPTION 'ii42 mutable model query k must be positive';
     END IF;
     IF NULLIF(query_text, '') IS NULL THEN
         RAISE EXCEPTION 'ii42 mutable model query text must not be empty';
+    END IF;
+
+    options := ii42_index_model_options(index_name);
+    IF COALESCE(options->>'consistency', 'realtime') = 'realtime' THEN
+        consistency_status :=
+            ii42_model_mutable_maintenance_status(index_name)->'consistency';
+        IF COALESCE(
+            (
+                consistency_status
+                ->>'realtime_semantic_query_ready'
+            )::boolean,
+            false
+        ) IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'ii42 realtime model query requires current semantic materialization for %',
+                index_name
+                USING DETAIL = format(
+                    'blocker=%s, pending_semantic_rows=%s',
+                    COALESCE(
+                        consistency_status
+                            ->>'realtime_semantic_query_blocker',
+                        'semantic_readiness_unavailable'
+                    ),
+                    COALESCE(
+                        consistency_status
+                            ->>'realtime_pending_semantic_rows',
+                        'unknown'
+                    )
+                ),
+                HINT =
+                    'Use consistency=eventual for base-plus-worker-wakeup reads, '
+                    || 'or run semantic maintenance before realtime model queries.';
+        END IF;
     END IF;
 
     encoded := ii42_model_encode_text(index_name, query_text);
@@ -24416,8 +24451,9 @@ the ii42 index reloptions and then runs the A200b base+delta+tombstone text
 query. The default NULL policy automatically prefers base-only eventual reads
 plus worker wakeup for shared-preload resident indexes until the reusable
 semantic delta generation is available. Realtime model-backed text queries
-inherit the same semantic freshness guard as atom queries and refuse pending
-semantic debt instead of silently returning an eventual view.
+run a semantic freshness preflight before runtime encoding, then inherit the same
+guard as atom queries. They refuse pending semantic debt instead of spending
+shared runtime/model work on a query that cannot satisfy realtime semantics.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_query_text(

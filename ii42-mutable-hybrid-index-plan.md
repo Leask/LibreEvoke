@@ -1395,7 +1395,9 @@ Phase 1/2 implementation:
   pending semantic debt blocks realtime query readiness before semantic-delta
   materialization is considered, and reports
   `pending_semantic_debt_for_realtime` with
-  `realtime_pending_semantic_rows`;
+  `realtime_pending_semantic_rows`. The configured text-query entrypoint now
+  runs that aggregate readiness preflight before runtime encoding, so a known
+  impossible realtime query does not consume shared runtime/model work first;
 - semantic shared-holder readiness now separates three foreground states:
   `semantic_delta_query_complete` means the current semantic delta is usable by
   the foreground query, `semantic_delta_foreground_offload_active` means a

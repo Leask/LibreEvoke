@@ -2987,11 +2987,11 @@ def a200b_mutable_overlay_sql() -> str:
             FROM ii42_model_mutable_query_text(
                 'docs_a150_idx'::regclass,
                 'a150.mutable_overlay'::regclass,
-                'semantic sparse atoms',
+                'missing runtime fixture should not be encoded',
                 3
             );
             RAISE EXCEPTION
-                'A210 realtime text query unexpectedly allowed pending semantic delta';
+                'A210 realtime text query unexpectedly encoded before freshness preflight';
         EXCEPTION WHEN others THEN
             IF SQLERRM NOT LIKE
                 'ii42 realtime model query requires current semantic materialization%' THEN
