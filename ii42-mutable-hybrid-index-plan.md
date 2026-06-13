@@ -2219,10 +2219,12 @@ fold that debt through the shared runtime service. This covers the direct
 maintenance encode path, the due-helper path, and the committed touch/worker
 automatic maintenance path, not only the query path. It also performs real
 eventual `INSERT`, indexed-text `UPDATE`, and `DELETE` plus `VACUUM` operations
-against the model-backed table, verifies that `ii42_aminsert` records semantic
-encode debt and `ii42_ambulkdelete` records semantic delete debt, and waits for
-the post-commit/post-VACUUM background worker to materialize DML deltas and
-tombstones through the same shared-runtime boundary. The same probe also
+against the model-backed table, verifies that non-indexed updates do not record
+semantic debt, mutable overlay rows, or shared-runtime model calls, verifies
+that `ii42_aminsert` records semantic encode debt and `ii42_ambulkdelete`
+records semantic delete debt, and waits for the post-commit/post-VACUUM
+background worker to materialize DML deltas and tombstones through the same
+shared-runtime boundary. The same probe also
 inserts a model-backed row inside an aborted transaction and verifies that the
 transactional semantic debt, heap row, and mutable overlay residue all disappear
 after rollback without sending that aborted row to the shared runtime service.

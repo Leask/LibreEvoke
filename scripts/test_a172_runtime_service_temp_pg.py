@@ -583,6 +583,7 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
     insert_body = 'automatic runtime service dml insert'
     update_body = 'automatic runtime service dml update'
     rollback_body = 'aborted runtime service dml insert'
+    non_indexed_marker = 'non indexed runtime service dml update'
 
     with psycopg.connect(dsn, autocommit=True) as conn:
         with conn.cursor() as cur:
@@ -843,6 +844,26 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
                         f'rolled back DML left overlay rows: {overlay_rows}',
                     )
 
+            def count_semantic_debt_rows() -> int:
+                cur.execute(
+                    """
+                    SELECT count(*)
+                    FROM a172_service.semantic_debt
+                    WHERE index_oid = 'docs_body_idx'::regclass
+                    """,
+                )
+                return int(cur.fetchone()[0])
+
+            def count_overlay_rows() -> int:
+                cur.execute(
+                    """
+                    SELECT count(*)
+                    FROM a172_service.mutable_overlay
+                    WHERE index_oid = 'docs_body_idx'::regclass
+                    """,
+                )
+                return int(cur.fetchone()[0])
+
             time.sleep(1.2)
             assert_no_rollback_residue(rollback_doc_key, rollback_tid)
             rollback_successes_after = runtime_successes()
@@ -853,6 +874,66 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
                     f'after={rollback_successes_after}',
                 )
             cur.execute('SELECT ii42_onnxruntime_cache_clear()')
+            non_indexed_debt_before = count_semantic_debt_rows()
+            non_indexed_overlay_before = count_overlay_rows()
+            non_indexed_successes_before = runtime_successes()
+
+            cur.execute(
+                """
+                UPDATE docs
+                SET marker = %s
+                WHERE id = 1
+                """,
+                (non_indexed_marker,),
+            )
+
+            time.sleep(1.2)
+            non_indexed_debt_after = count_semantic_debt_rows()
+            non_indexed_overlay_after = count_overlay_rows()
+            non_indexed_successes_after = runtime_successes()
+            if non_indexed_debt_after != non_indexed_debt_before:
+                raise AssertionError(
+                    'non-indexed DML update recorded semantic debt: '
+                    f'before={non_indexed_debt_before}, '
+                    f'after={non_indexed_debt_after}',
+                )
+            if non_indexed_overlay_after != non_indexed_overlay_before:
+                raise AssertionError(
+                    'non-indexed DML update wrote mutable overlay: '
+                    f'before={non_indexed_overlay_before}, '
+                    f'after={non_indexed_overlay_after}',
+                )
+            if non_indexed_successes_after != non_indexed_successes_before:
+                raise AssertionError(
+                    'non-indexed DML update reached shared runtime service: '
+                    f'before={non_indexed_successes_before}, '
+                    f'after={non_indexed_successes_after}',
+                )
+
+            cur.execute('SELECT ii42_onnxruntime_cache_state()')
+            non_indexed_cache = cur.fetchone()[0]
+            if bool(non_indexed_cache['has_session']):
+                raise AssertionError(
+                    'non-indexed DML update created backend-local ONNX cache: '
+                    f'{non_indexed_cache}',
+                )
+
+            cur.execute(
+                """
+                SELECT count(*)
+                FROM docs
+                WHERE id = 1
+                    AND marker = %s
+                """,
+                (non_indexed_marker,),
+            )
+            heap_hits = int(cur.fetchone()[0])
+            if heap_hits != 1:
+                raise AssertionError(
+                    'non-indexed DML update did not update heap row: '
+                    f'hits={heap_hits}',
+                )
+
             successes_before_insert = runtime_successes()
 
             cur.execute(
@@ -980,7 +1061,8 @@ def runtime_service_sql(model_path: Path) -> str:
 
     CREATE TABLE docs (
         id int PRIMARY KEY,
-        body text NOT NULL
+        body text NOT NULL,
+        marker text NOT NULL DEFAULT 'base'
     );
     INSERT INTO docs (id, body) VALUES
         (1, 'alpha cuda'),

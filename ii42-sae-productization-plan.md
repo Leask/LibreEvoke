@@ -90,12 +90,13 @@ Implemented and verified:
   progress while the lock is held, touch wakeup stays non-blocking, and the
   background worker converges the same debt after the lock is released. It also
   commits real eventual model-backed `INSERT`, indexed-text `UPDATE`, and
-  `DELETE` plus `VACUUM` operations and proves the post-commit/post-VACUUM
-  background worker materializes DML semantic deltas and tombstones without
-  creating a backend-local ONNX session in the foreground backend. The same
-  probe verifies aborted model-backed DML leaves no heap row, semantic debt, or
-  mutable overlay residue after rollback and does not send the aborted row to
-  the shared runtime service;
+  `DELETE` plus `VACUUM` operations, proves a non-indexed update does not
+  create semantic debt, mutable overlay rows, or shared-runtime model work, and
+  proves the post-commit/post-VACUUM background worker materializes DML semantic
+  deltas and tombstones without creating a backend-local ONNX session in the
+  foreground backend. The same probe verifies aborted model-backed DML leaves no
+  heap row, semantic debt, or mutable overlay residue after rollback and does
+  not send the aborted row to the shared runtime service;
 - backend-local ONNX session cache diagnostics and clear helper for direct
   runtime debugging only;
 - A172b runtime ABI/decode contract and `bm25sae_v1` scoring contract SQL
