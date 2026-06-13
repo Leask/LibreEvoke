@@ -4357,6 +4357,13 @@ def a200c_semantic_debt_sql() -> str:
                 <> 'A210.native_posting_writer_apply.v1'
             OR (
                 native_posting_writer_plan
+                ->>'lock_owned_worker_posting_writer_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_posting_writer_plan
+                ->>'lock_owned_worker_posting_writer_contract'
+                <> 'A210.native_posting_writer_apply_locked.v1'
+            OR (
+                native_posting_writer_plan
                 ->>'sql_query_time_encoder_invocation_attached'
             )::boolean IS DISTINCT FROM true
             OR (
@@ -4378,6 +4385,10 @@ def a200c_semantic_debt_sql() -> str:
                 native_posting_writer_plan
                 #>>'{writer_step_contract,current_page_store}'
             ) <> 'c_native_semantic_page_store'
+            OR (
+                native_posting_writer_plan
+                #>>'{writer_step_contract,current_worker_lock_owned_entrypoint}'
+            ) <> 'ii42_model_semantic_native_posting_writer_apply_locked'
             OR jsonb_array_length(
                 native_posting_writer_plan->'remaining_writer_scope'
             ) <> 4 THEN

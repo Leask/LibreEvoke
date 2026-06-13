@@ -11154,6 +11154,7 @@ DECLARE
     append_merge_apply_attached boolean := false;
     encoded_worker_data_plane_attached boolean := false;
     single_call_c_spi_writer_attached boolean := false;
+    lock_owned_worker_writer_attached boolean := false;
     current_c_primitives_attached boolean := false;
     writer_ready boolean := false;
     writer_blocker text := 'none';
@@ -11266,6 +11267,9 @@ BEGIN
     ) IS NOT NULL;
     single_call_c_spi_writer_attached := to_regprocedure(
         'ii42_model_semantic_native_posting_writer_apply(regclass,int4)'
+    ) IS NOT NULL;
+    lock_owned_worker_writer_attached := to_regprocedure(
+        'ii42_model_semantic_native_posting_writer_apply_locked(regclass,int4)'
     ) IS NOT NULL;
 
     final_writer_attached := COALESCE(
@@ -11400,6 +11404,14 @@ BEGIN
                 THEN 'A210.native_posting_writer_apply.v1'
                 ELSE NULL
             END,
+        'lock_owned_worker_posting_writer_attached',
+            lock_owned_worker_writer_attached,
+        'lock_owned_worker_posting_writer_contract',
+            CASE
+                WHEN lock_owned_worker_writer_attached
+                THEN 'A210.native_posting_writer_apply_locked.v1'
+                ELSE NULL
+            END,
         'sql_query_time_encoder_invocation_attached',
             sql_query_encoder_attached,
         'sql_query_time_encoder_failure_accounting_attached',
@@ -11428,6 +11440,12 @@ BEGIN
                 CASE
                     WHEN single_call_c_spi_writer_attached
                     THEN 'ii42_model_semantic_native_posting_writer_apply'
+                    ELSE NULL
+                END,
+            'current_worker_lock_owned_entrypoint',
+                CASE
+                    WHEN lock_owned_worker_writer_attached
+                    THEN 'ii42_model_semantic_native_posting_writer_apply_locked'
                     ELSE NULL
                 END,
             'current_batch_selection',
