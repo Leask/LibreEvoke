@@ -6627,6 +6627,20 @@ def a210_dml_delete_vacuum_setup_sql(model_path: Path) -> str:
             VALUES (probe_doc_key, probe_ctid);
 
             DELETE FROM docs_dml_delete WHERE ctid = probe_ctid;
+
+            SELECT count(*)
+            INTO query_hit_count
+            FROM ii42_query(
+                'docs_dml_delete_a150_idx'::regclass,
+                'bridge',
+                10
+            ) AS h
+            WHERE h.ctid = probe_ctid;
+
+            IF query_hit_count <> 0 THEN
+                RAISE EXCEPTION
+                    'A210 DML delete remained query-visible before VACUUM';
+            END IF;
         END LOOP;
 
         SELECT ii42_model_semantic_debt_status(
@@ -6658,6 +6672,7 @@ def a210_dml_delete_vacuum_verify_sql() -> str:
         due_index regclass;
         due_result text;
         maintain_attempt int;
+        query_hit_count int;
         target_maintained boolean := false;
     BEGIN
         SELECT count(*)
@@ -6807,6 +6822,21 @@ def a210_dml_delete_vacuum_verify_sql() -> str:
             ) THEN
                 RAISE EXCEPTION
                     'A210 VACUUM delete maintain_due missed tombstone for %',
+                    probe_doc_key;
+            END IF;
+
+            SELECT count(*)
+            INTO query_hit_count
+            FROM ii42_query(
+                'docs_dml_delete_a150_idx'::regclass,
+                'bridge',
+                10
+            ) AS h
+            WHERE h.ctid = probe_ctid;
+
+            IF query_hit_count <> 0 THEN
+                RAISE EXCEPTION
+                    'A210 tombstoned DML delete remained query-visible for %',
                     probe_doc_key;
             END IF;
         END LOOP;

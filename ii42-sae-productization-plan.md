@@ -146,7 +146,9 @@ Implemented and verified:
   debt both have automatic maintenance convergence coverage without expanding
   semantic maintenance pressure for unrelated updates. The same fixture checks
   that eventual-mode INSERT, changed UPDATE, and non-indexed HOT-style UPDATE
-  rows remain SQL-visible through the BM25/SRF path before semantic convergence;
+  rows remain SQL-visible through the BM25/SRF path before semantic convergence,
+  while deleted rows are already filtered by the SQL SRF path before VACUUM
+  records semantic delete debt and stay hidden after tombstone convergence;
 - Query SRF result TIDs now follow the same HOT/MVCC visibility boundary used
   by PostgreSQL index scans. The visibility helper returns the currently visible
   heap tuple TID for SQL-facing SRF results, so non-indexed HOT updates do not

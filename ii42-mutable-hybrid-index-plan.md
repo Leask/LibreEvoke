@@ -222,7 +222,9 @@ Verified A200e/A200f properties:
   and are mirrored into native debt-log pages before background semantic
   maintenance consumes them. The A210 smoke now drives those VACUUM-origin
   delete rows through `ii42_index_maintain_due(...)` and verifies they converge
-  into tombstones without a manual resolve path.
+  into tombstones without a manual resolve path. It also checks that deleted
+  rows are not returned by the SQL SRF path before VACUUM records semantic
+  delete debt and remain hidden after tombstone convergence.
 - `ii42_model_mutable_compaction_plan(...)` reports active-generation compaction
   readiness and makes clear that rebuilt generation publish is still required;
 - `ii42_model_mutable_compaction_finalize(...)` can remove retired-generation
