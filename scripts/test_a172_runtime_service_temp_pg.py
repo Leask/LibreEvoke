@@ -1358,6 +1358,7 @@ def runtime_service_sql(model_path: Path) -> str:
         deployment_status jsonb;
         query_encoder_status jsonb;
         maintain_status jsonb;
+        try_maintain_result text;
         due_result text;
         due_status jsonb;
         due_maintain_status jsonb;
@@ -1761,6 +1762,116 @@ def runtime_service_sql(model_path: Path) -> str:
         )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION
                 'native semantic maintenance created backend-local ONNX cache: %',
+                cache_after_maintain;
+        END IF;
+
+        PERFORM ii42_onnxruntime_cache_clear();
+        SELECT ii42_runtime_service_status()
+        INTO service_status_before_maintain;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a172_service.semantic_debt'::regclass,
+            'docs_native_body_idx'::regclass,
+            'runtime-native-doc-try-maintain',
+            'encode',
+            NULL::tid,
+            'runtime worker native semantic try-maintain via shared service',
+            NULL,
+            '{{"source": "a172-runtime-native-try-maintain"}}'::jsonb
+        );
+
+        SELECT ii42_index_try_maintain('docs_native_body_idx'::regclass)
+        INTO try_maintain_result;
+
+        IF try_maintain_result IS NULL
+            OR try_maintain_result NOT LIKE '%maintained=true%'
+            OR try_maintain_result NOT LIKE '%reason=semantic_delta%'
+        THEN
+            RAISE EXCEPTION
+                'native semantic try-maintain did not report semantic progress: %',
+                try_maintain_result;
+        END IF;
+
+        SELECT ii42_runtime_service_status()
+        INTO service_status;
+        IF (service_status->>'successes')::int
+            <= (service_status_before_maintain->>'successes')::int THEN
+            RAISE EXCEPTION
+                'native semantic try-maintain did not use shared runtime service: before=% after=%',
+                service_status_before_maintain,
+                service_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a172_service.semantic_debt'::regclass,
+            'docs_native_body_idx'::regclass
+        )
+        INTO debt_status;
+        IF (debt_status->>'pending_total_tuples')::int <> 0
+            OR (debt_status->>'encoded_tuples')::int < 2
+            OR (
+                debt_status->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'native semantic try-maintain debt status mismatch: %',
+                debt_status;
+        END IF;
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_native_body_idx'::regclass
+        )
+        INTO semantic_delta_status;
+        IF (
+            semantic_delta_status->>'native_materialized_current'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_direct_materialized_current'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status
+                ->>'generation_table_materialized_current'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'foreground_uses_native_semantic_delta'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'native semantic try-maintain delta status mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        semantic_delta_generation_id :=
+            ii42_model_mutable_semantic_delta_generation_id(
+                'docs_native_body_idx'::regclass
+            );
+        SELECT count(*)
+        INTO native_generation_rows
+        FROM a172_service.generations
+        WHERE generation_id = semantic_delta_generation_id;
+        IF native_generation_rows <> 0 THEN
+            RAISE EXCEPTION
+                'native semantic try-maintain wrote generation-table delta rows: %',
+                native_generation_rows;
+        END IF;
+
+        SELECT ii42_model_mutable_overlay_status(
+            'a172_service.mutable_overlay'::regclass,
+            'docs_native_body_idx'::regclass
+        )
+        INTO overlay_status;
+        IF (overlay_status->>'delta_rows')::int <> 0
+            OR (overlay_status->>'tombstone_rows')::int <> 0 THEN
+            RAISE EXCEPTION
+                'native semantic try-maintain wrote SQL overlay rows: %',
+                overlay_status;
+        END IF;
+
+        SELECT ii42_onnxruntime_cache_state()
+        INTO cache_after_maintain;
+        IF (
+            cache_after_maintain->>'has_session'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'native semantic try-maintain created backend-local ONNX cache: %',
                 cache_after_maintain;
         END IF;
     END;

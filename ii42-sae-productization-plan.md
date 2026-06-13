@@ -98,8 +98,10 @@ Implemented and verified:
   heap row, semantic debt, or mutable overlay residue after rollback and does
   not send the aborted row to the shared runtime service. It also runs an
   independent `native_semantic_delta_maintenance=true` index through the same
-  shared runtime service and verifies native semantic page publication without
-  generation-table delta rows, SQL overlay rows, or backend-local ONNX sessions;
+  shared runtime service and verifies both explicit semantic-debt maintenance
+  and automatic `ii42_index_try_maintain(...)` publish native semantic pages
+  without generation-table delta rows, SQL overlay rows, or backend-local ONNX
+  sessions;
 - backend-local ONNX session cache diagnostics and clear helper for direct
   runtime debugging only;
 - A172b runtime ABI/decode contract and `bm25sae_v1` scoring contract SQL
@@ -2184,9 +2186,10 @@ Next engineering work:
    - keep the A200/A210 status contract explicit: native semantic payload
      pages, native tombstone pages, native debt-log pages, native semantic debt
      counter mirrors, and native semantic tail fold are lifecycle-complete and now
-     have shared-runtime holder coverage. SQL debt ledgers remain attached as the
-     authoritative bridge until final posting ingestion moves fully into the index
-     AM;
+     have shared-runtime holder coverage through both operator maintenance and
+     automatic `ii42_index_try_maintain(...)`. SQL debt ledgers remain attached
+     as the authoritative bridge until final posting ingestion moves fully into
+     the index AM;
    - keep the public semantic debt maintenance wrapper aligned with
      `native_semantic_delta_maintenance`; the explicit native-only wrapper is
      now only an operator/testing override, not a separate default route;
