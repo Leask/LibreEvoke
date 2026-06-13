@@ -1874,6 +1874,17 @@ Current completed slice:
      lock-owned calls the same post-apply native semantic delta/debt/tombstone
      validity signal that the public C/SPI wrappers already expose, without
      claiming the final C/index-AM posting writer is attached.
+107. A210 aligns SQL lightweight-fold readiness with the C native side-page
+     validators. `ii42_model_mutable_maintenance_status(...)` now gates
+     `lightweight_multi_delta_fold_execution_ready` on native semantic delta,
+     native debt-log, and native tombstone structural validity from
+     `ii42_generation_cache_state_json(...)`. The maintenance and
+     shared-holder readiness summaries now expose
+     `native_side_pages_valid_for_lightweight_fold`,
+     `native_side_page_validation_blocker`, and per-segment validation reasons
+     inside `lightweight_multi_delta_fold_payload_state`. This prevents status
+     surfaces from advertising a fold that the C helper would reject because a
+     native side-page segment is structurally invalid.
 
 Next engineering work:
 

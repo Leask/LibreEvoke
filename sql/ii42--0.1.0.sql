@@ -20080,6 +20080,11 @@ DECLARE
     fold_payload_state jsonb;
     native_semantic_repair_or_clear_due boolean := false;
     native_debt_log_repair_due boolean := false;
+    native_semantic_delta_valid_for_fold boolean := true;
+    native_semantic_debt_log_valid_for_fold boolean := true;
+    native_semantic_tombstone_valid_for_fold boolean := true;
+    native_side_pages_valid_for_fold boolean := true;
+    native_side_page_validation_blocker text := 'none';
     lightweight_fold_execution_ready boolean := false;
     lightweight_fold_blocker text := 'not_fold_due';
     folded_native_base_manifest_valid boolean := false;
@@ -20503,15 +20508,52 @@ BEGIN
             )::boolean,
             true
         );
+    native_semantic_delta_valid_for_fold := COALESCE(
+        (
+            generation_cache_status
+            #>>'{native_semantic_delta,valid}'
+        )::boolean,
+        true
+    );
+    native_semantic_debt_log_valid_for_fold := COALESCE(
+        (
+            generation_cache_status
+            #>>'{native_semantic_debt,log_valid}'
+        )::boolean,
+        true
+    );
+    native_semantic_tombstone_valid_for_fold := COALESCE(
+        (
+            generation_cache_status
+            #>>'{native_semantic_tombstone,valid}'
+        )::boolean,
+        true
+    );
+    native_side_pages_valid_for_fold :=
+        native_semantic_delta_valid_for_fold
+        AND native_semantic_debt_log_valid_for_fold
+        AND native_semantic_tombstone_valid_for_fold;
+    native_side_page_validation_blocker := CASE
+        WHEN native_semantic_delta_valid_for_fold IS DISTINCT FROM true
+            THEN 'native_semantic_delta_invalid'
+        WHEN native_semantic_debt_log_valid_for_fold IS DISTINCT FROM true
+            THEN 'native_semantic_debt_log_invalid'
+        WHEN native_semantic_tombstone_valid_for_fold IS DISTINCT FROM true
+            THEN 'native_semantic_tombstone_invalid'
+        ELSE 'none'
+    END;
     lightweight_fold_execution_ready :=
         covered_delta_fold_due
         AND NOT rebuild_required
+        AND native_side_pages_valid_for_fold
         AND NOT native_semantic_repair_or_clear_due
         AND NOT native_debt_log_repair_due
         AND lexical_delta_records > 0
         AND lexical_delta_records = pending_lexical_total;
     lightweight_fold_blocker := CASE
         WHEN lightweight_fold_execution_ready THEN 'none'
+        WHEN native_side_pages_valid_for_fold IS DISTINCT FROM true
+            THEN native_side_page_validation_blocker
         WHEN native_semantic_repair_or_clear_due
             THEN 'native_semantic_repair_or_clear_due'
         WHEN native_debt_log_repair_due
@@ -20558,6 +20600,34 @@ BEGIN
             AND lexical_delta_records <> pending_lexical_total,
         'covered_delta_fold_due', covered_delta_fold_due,
         'lexical_rebuild_due', lexical_rebuild_due,
+        'native_side_pages_valid_for_lightweight_fold',
+            native_side_pages_valid_for_fold,
+        'native_side_page_validation_blocker',
+            native_side_page_validation_blocker,
+        'native_semantic_delta_valid_for_lightweight_fold',
+            native_semantic_delta_valid_for_fold,
+        'native_semantic_delta_validation_reason',
+            COALESCE(
+                generation_cache_status
+                    #>>'{native_semantic_delta,validation_reason}',
+                'unavailable'
+            ),
+        'native_semantic_debt_log_valid_for_lightweight_fold',
+            native_semantic_debt_log_valid_for_fold,
+        'native_semantic_debt_log_validation_reason',
+            COALESCE(
+                generation_cache_status
+                    #>>'{native_semantic_debt,log_validation_reason}',
+                'unavailable'
+            ),
+        'native_semantic_tombstone_valid_for_lightweight_fold',
+            native_semantic_tombstone_valid_for_fold,
+        'native_semantic_tombstone_validation_reason',
+            COALESCE(
+                generation_cache_status
+                    #>>'{native_semantic_tombstone,validation_reason}',
+                'unavailable'
+            ),
         'auto_rebuild_threshold', lexical_rebuild_threshold,
         'auto_rebuild_delta_bytes', lexical_delta_bytes_threshold,
         'auto_rebuild_churn_ratio', lexical_churn_ratio_threshold
@@ -21324,6 +21394,10 @@ BEGIN
                 lightweight_fold_blocker,
             'lightweight_multi_delta_fold_payload_state',
                 fold_payload_state,
+            'native_side_pages_valid_for_lightweight_fold',
+                native_side_pages_valid_for_fold,
+            'native_side_page_validation_blocker',
+                native_side_page_validation_blocker,
             'native_semantic_repair_or_clear_due',
                 native_semantic_repair_or_clear_due,
             'native_semantic_debt_log_repair_due',
@@ -21502,6 +21576,10 @@ BEGIN
                 lightweight_fold_blocker,
             'lightweight_multi_delta_fold_payload_state',
                 fold_payload_state,
+            'native_side_pages_valid_for_lightweight_fold',
+                native_side_pages_valid_for_fold,
+            'native_side_page_validation_blocker',
+                native_side_page_validation_blocker,
             'folded_native_base_manifest_present',
                 folded_native_base_manifest_present,
             'folded_native_base_manifest_valid',

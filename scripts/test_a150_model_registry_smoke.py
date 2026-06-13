@@ -3251,7 +3251,23 @@ def a200b_mutable_overlay_sql() -> str:
             OR (
                 maintenance_status
                 #>>'{{maintenance,lightweight_multi_delta_fold_blocker}}'
-            ) <> 'native_semantic_repair_or_clear_due' THEN
+            ) <> 'native_semantic_repair_or_clear_due'
+            OR (
+                maintenance_status
+                #>>'{{maintenance,native_side_pages_valid_for_lightweight_fold}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{{maintenance,native_side_page_validation_blocker}}'
+            ) <> 'none'
+            OR (
+                maintenance_status
+                #>>'{{maintenance,lightweight_multi_delta_fold_payload_state,native_semantic_delta_valid_for_lightweight_fold}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{{maintenance,lightweight_multi_delta_fold_payload_state,native_semantic_delta_validation_reason}}'
+            ) <> 'ok' THEN
             RAISE EXCEPTION
                 'A210 native repair did not block lightweight fold: %',
                 maintenance_status;
@@ -3725,7 +3741,31 @@ def a210_lightweight_fold_payload_state_sql() -> str:
             OR (
                 maintenance_status
                 #>>'{maintenance,lightweight_multi_delta_fold_payload_state,lexical_rebuild_due}'
-            )::boolean IS DISTINCT FROM true THEN
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{maintenance,lightweight_multi_delta_fold_payload_state,native_side_pages_valid_for_lightweight_fold}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{maintenance,lightweight_multi_delta_fold_payload_state,native_side_page_validation_blocker}'
+            ) <> 'none'
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_side_pages_valid_for_lightweight_fold}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_side_page_validation_blocker}'
+            ) <> 'none'
+            OR (
+                maintenance_status
+                #>>'{shared_holder_readiness,native_side_pages_valid_for_lightweight_fold}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{shared_holder_readiness,native_side_page_validation_blocker}'
+            ) <> 'none' THEN
             RAISE EXCEPTION
                 'A210 counter-only fold payload state mismatch: %',
                 maintenance_status;
@@ -3776,7 +3816,31 @@ def a210_lightweight_fold_payload_state_sql() -> str:
             OR (
                 maintenance_status
                 #>>'{maintenance,lightweight_multi_delta_fold_payload_state,delta_records}'
-            )::int <> 1 THEN
+            )::int <> 1
+            OR (
+                maintenance_status
+                #>>'{maintenance,lightweight_multi_delta_fold_payload_state,native_side_pages_valid_for_lightweight_fold}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{maintenance,lightweight_multi_delta_fold_payload_state,native_side_page_validation_blocker}'
+            ) <> 'none'
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_side_pages_valid_for_lightweight_fold}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_side_page_validation_blocker}'
+            ) <> 'none'
+            OR (
+                maintenance_status
+                #>>'{shared_holder_readiness,native_side_pages_valid_for_lightweight_fold}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{shared_holder_readiness,native_side_page_validation_blocker}'
+            ) <> 'none' THEN
             RAISE EXCEPTION
                 'A210 incomplete fold payload state mismatch: %',
                 maintenance_status;
@@ -5479,6 +5543,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         native_payload_plan jsonb;
         native_posting_writer_guard_error text;
         native_posting_writer_locked boolean;
+        maintain_attempt int;
     BEGIN
         PERFORM ii42_model_semantic_debt_record(
             'a150.semantic_debt'::regclass,
@@ -5491,11 +5556,16 @@ def a200d_semantic_debt_maintain_sql() -> str:
             '{"source": "a200d-direct"}'::jsonb
         );
 
-        SELECT ii42_model_semantic_debt_maintain(
-            'docs_a150_idx'::regclass,
-            10
-        )
-        INTO maintain_status;
+        FOR maintain_attempt IN 1..20 LOOP
+            SELECT ii42_model_semantic_debt_maintain(
+                'docs_a150_idx'::regclass,
+                10
+            )
+            INTO maintain_status;
+            EXIT WHEN maintain_status->>'reason'
+                IS DISTINCT FROM 'maintenance_lock_busy';
+            PERFORM pg_sleep(0.05);
+        END LOOP;
 
         IF maintain_status->>'api_version' <> 'A200e'
             OR maintain_status->>'operation' <> 'semantic_debt_maintain'

@@ -308,6 +308,14 @@ relation tail, later lexical delta records relocate behind that semantic tail,
 can span multiple delta pages, native semantic repair/republish can rewrite its
 payload while that lexical debt is still pending, and the later fold still
 produces a clean lexical base without corrupting the native semantic payload.
+SQL maintenance readiness now also mirrors the C lightweight-fold side-page
+validator. The status surface exposes
+`native_side_pages_valid_for_lightweight_fold`, a
+`native_side_page_validation_blocker`, and per-segment validation reasons for
+the native semantic delta, native debt-log, and native tombstone side pages
+inside `lightweight_multi_delta_fold_payload_state`. A scheduler can therefore
+see the same structural blocker that would make the C fold helper refuse a
+fold, instead of learning that only after attempting the fold.
 
 The current A210 slice also splits payload construction into
 `ii42_model_semantic_native_ingestion_build_payload_from_encoded(...)`. The
