@@ -1991,6 +1991,11 @@ Current completed slice:
      semantic debt or unpublished overlay rows would require a base-only
      freshness downgrade. Eventual indexes keep the existing base+tombstone read
      plus maintenance wakeup behavior.
+115. A210 extends that realtime semantic freshness proof to the configured text
+     product entrypoint. The smoke suite now proves
+     `ii42_model_mutable_query_text(...)` reaches the same guard after runtime
+     encoding, so SQL callers using the string API cannot bypass the atom-query
+     realtime blocker.
 
 Next engineering work:
 

@@ -23920,7 +23920,9 @@ A200c configured mutable atom query. It resolves `semantic_overlay_table` from
 the ii42 index reloptions and then runs the A200b base+delta+tombstone query.
 By default this uses automatic shared-holder policy: shared-preload resident
 indexes avoid foreground local semantic rebuilds, while standalone indexes keep
-the local fallback.
+the local fallback. Realtime model-backed indexes fail fast when pending
+semantic debt or unpublished overlay rows would require an eventual base-only
+semantic freshness downgrade.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_encode_text(
@@ -24394,7 +24396,9 @@ A200c configured mutable text query. It resolves `semantic_overlay_table` from
 the ii42 index reloptions and then runs the A200b base+delta+tombstone text
 query. The default NULL policy automatically prefers base-only eventual reads
 plus worker wakeup for shared-preload resident indexes until the reusable
-semantic delta generation is available.
+semantic delta generation is available. Realtime model-backed text queries
+inherit the same semantic freshness guard as atom queries and refuse pending
+semantic debt instead of silently returning an eventual view.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_query_text(

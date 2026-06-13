@@ -1388,7 +1388,10 @@ Phase 1/2 implementation:
   escape hatch implicitly: if semantic debt is pending, or overlay rows are not
   represented by a current materialized semantic delta, status reports
   `semantic_delta_generation_not_materialized_for_realtime` and the query fails
-  fast instead of silently returning an eventual base-only view;
+  fast instead of silently returning an eventual base-only view. The configured
+  text-query entrypoint is covered by the same guard after runtime encoding, so
+  SQL callers cannot bypass realtime semantics by using string input instead of
+  explicit atom arrays;
 - semantic shared-holder readiness now separates three foreground states:
   `semantic_delta_query_complete` means the current semantic delta is usable by
   the foreground query, `semantic_delta_foreground_offload_active` means a

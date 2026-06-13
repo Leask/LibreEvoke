@@ -2982,6 +2982,22 @@ def a200b_mutable_overlay_sql() -> str:
                 RAISE;
             END IF;
         END;
+        BEGIN
+            PERFORM *
+            FROM ii42_model_mutable_query_text(
+                'docs_a150_idx'::regclass,
+                'a150.mutable_overlay'::regclass,
+                'semantic sparse atoms',
+                3
+            );
+            RAISE EXCEPTION
+                'A210 realtime text query unexpectedly allowed pending semantic delta';
+        EXCEPTION WHEN others THEN
+            IF SQLERRM NOT LIKE
+                'ii42 realtime model query requires current semantic materialization%' THEN
+                RAISE;
+            END IF;
+        END;
         ALTER INDEX docs_a150_idx SET (consistency = 'eventual');
 
         IF (
