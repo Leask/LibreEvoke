@@ -1907,6 +1907,17 @@ Current completed slice:
      statement snapshot. The A150 smoke locks that seam by checking helper
      presence, maintenance-plan route/contract fields, wrapper diagnostics, and
      post-fold manifest validation after try-maintain.
+110. A210 extends native side-page lifecycle coverage across repeated
+     lightweight folds. `scripts/test_native_semantic_delta_storage.py` now runs
+     a repeated native-tail lifecycle matrix: semantic delta, debt-log, and
+     tombstone side pages are rewritten, survive immediate restart and VACUUM,
+     remain valid through a lightweight lexical fold, preserve appended lexical
+     queryability, and are restored to the expected follow-up payload state.
+     This caught and fixes a truncation-boundary bug where lightweight fold tail
+     reclamation preserved native semantic delta/debt-log pages but could
+     truncate a live native tombstone segment that sat after them.
+     This is still lifecycle hardening, not the final single C/index-AM posting
+     ingestion or tail-fold implementation.
 
 Next engineering work:
 

@@ -1942,6 +1942,254 @@ def verify_delta_relocation_after_native_tail(
     )
 
 
+def verify_repeated_native_tail_lifecycle(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    psql(
+        args,
+        pgdata,
+        port,
+        '''
+        ALTER INDEX docs_ii42_idx SET (auto_rebuild_threshold = 4);
+
+        DO $$
+        DECLARE
+            cache_state jsonb;
+            payload_hex text := repeat('91', 17000);
+            debt_log_hex text := repeat('92', 19000);
+            tombstone_hex text := repeat('93', 15000);
+        BEGIN
+            PERFORM ii42_index_native_semantic_delta_store(
+                'docs_ii42_idx'::regclass,
+                decode(payload_hex, 'hex'),
+                19
+            );
+            PERFORM ii42_index_native_semantic_debt_log_store(
+                'docs_ii42_idx'::regclass,
+                decode(debt_log_hex, 'hex'),
+                23
+            );
+            PERFORM ii42_index_native_semantic_tombstone_store(
+                'docs_ii42_idx'::regclass,
+                decode(tombstone_hex, 'hex'),
+                29
+            );
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF cache_state #>> '{native_semantic_delta,present}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 17000
+                OR cache_state #>> '{native_semantic_debt,log_present}'
+                    <> 'true'
+                OR cache_state #>> '{native_semantic_debt,log_valid}'
+                    <> 'true'
+                OR (cache_state #>> '{native_semantic_debt,log_bytes}')::int8
+                    <> 19000
+                OR cache_state #>> '{native_semantic_tombstone,present}'
+                    <> 'true'
+                OR cache_state #>> '{native_semantic_tombstone,valid}'
+                    <> 'true'
+                OR (
+                    cache_state #>> '{native_semantic_tombstone,bytes}'
+                )::int8 <> 15000 THEN
+                RAISE EXCEPTION
+                    'repeated lifecycle native side-page setup mismatch: %',
+                    cache_state;
+            END IF;
+        END;
+        $$;
+        ''',
+    )
+    crash_restart_cluster(args, pgdata)
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        VACUUM docs;
+        ALTER INDEX docs_ii42_idx SET (auto_rebuild_threshold = 1);
+
+        INSERT INTO docs (id, tokens)
+        SELECT
+            12000 + gs,
+            ARRAY['native', 'repeat', 'fold', gs::text, repeat('r', 256)]
+        FROM generate_series(1, 4) gs;
+
+        DO $$
+        DECLARE
+            cache_state jsonb;
+            maintain_result text;
+            found int;
+            payload_hex text := repeat('91', 17000);
+            debt_log_hex text := repeat('92', 19000);
+            tombstone_hex text := repeat('93', 15000);
+        BEGIN
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF (cache_state #>> '{index,pending_writes}')::int8 <> 4
+                OR (cache_state #>> '{index,delta_records}')::int8 <> 4
+                OR cache_state #>> '{native_semantic_delta,present}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 17000
+                OR cache_state #>> '{native_semantic_debt,log_present}'
+                    <> 'true'
+                OR cache_state #>> '{native_semantic_debt,log_valid}'
+                    <> 'true'
+                OR (cache_state #>> '{native_semantic_debt,log_bytes}')::int8
+                    <> 19000
+                OR cache_state #>> '{native_semantic_tombstone,present}'
+                    <> 'true'
+                OR cache_state #>> '{native_semantic_tombstone,valid}'
+                    <> 'true'
+                OR (
+                    cache_state #>> '{native_semantic_tombstone,bytes}'
+                )::int8 <> 15000 THEN
+                RAISE EXCEPTION
+                    'repeated lifecycle restart/VACUUM state mismatch: %',
+                    cache_state;
+            END IF;
+
+            SELECT ii42_index_try_maintain('docs_ii42_idx'::regclass)
+            INTO maintain_result;
+            IF maintain_result NOT LIKE '%reason=lightweight_delta_fold%'
+                AND maintain_result
+                    NOT LIKE '%reason=no_lexical_rebuild_due%' THEN
+                RAISE EXCEPTION
+                    'repeated lifecycle lightweight fold mismatch: %',
+                    maintain_result;
+            END IF;
+            IF maintain_result LIKE '%reason=lightweight_delta_fold%'
+                AND (
+                    maintain_result
+                        NOT LIKE '%native_semantic_preserved=true%'
+                    OR maintain_result
+                        NOT LIKE '%native_semantic_debt_log_preserved=true%'
+                    OR maintain_result
+                        NOT LIKE '%native_semantic_tombstone_preserved=true%'
+                    OR maintain_result
+                        NOT LIKE '%native_semantic_bytes_after=17000%'
+                    OR maintain_result
+                        NOT LIKE '%native_semantic_debt_log_bytes_after=19000%'
+                    OR maintain_result
+                        NOT LIKE '%native_semantic_tombstone_bytes_after=15000%'
+                ) THEN
+                RAISE EXCEPTION
+                    'repeated lifecycle lightweight fold details mismatch: %',
+                    maintain_result;
+            END IF;
+
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF (cache_state #>> '{index,pending_writes}')::int8 <> 0
+                OR (cache_state #>> '{index,delta_records}')::int8 <> 0
+                OR cache_state #>> '{native_semantic_delta,present}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 17000
+                OR cache_state #>> '{native_semantic_debt,log_present}'
+                    <> 'true'
+                OR cache_state #>> '{native_semantic_debt,log_valid}'
+                    <> 'true'
+                OR (cache_state #>> '{native_semantic_debt,log_bytes}')::int8
+                    <> 19000
+                OR cache_state #>> '{native_semantic_tombstone,present}'
+                    <> 'true'
+                OR cache_state #>> '{native_semantic_tombstone,valid}'
+                    <> 'true'
+                OR (
+                    cache_state #>> '{native_semantic_tombstone,bytes}'
+                )::int8 <> 15000 THEN
+                RAISE EXCEPTION
+                    'repeated lifecycle fold left invalid state: %',
+                    cache_state;
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_delta_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> payload_hex THEN
+                RAISE EXCEPTION
+                    'repeated lifecycle semantic payload changed after fold';
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_debt_log_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> debt_log_hex THEN
+                RAISE EXCEPTION
+                    'repeated lifecycle debt log changed after fold';
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_tombstone_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> tombstone_hex THEN
+                RAISE EXCEPTION
+                    'repeated lifecycle tombstone changed after fold';
+            END IF;
+
+            SELECT count(*)
+            INTO found
+            FROM ii42_query_tokens(
+                'docs_ii42_idx'::regclass,
+                ARRAY['repeat'],
+                10,
+                NULL
+            ) h
+            JOIN docs d ON d.ctid = h.ctid
+            WHERE d.id BETWEEN 12001 AND 12004;
+            IF found <> 4 THEN
+                RAISE EXCEPTION
+                    'repeated lifecycle fold lost appended docs: found %',
+                    found;
+            END IF;
+
+            PERFORM ii42_index_native_semantic_delta_store(
+                'docs_ii42_idx'::regclass,
+                decode(repeat('78', 9000), 'hex'),
+                10
+            );
+            PERFORM ii42_index_native_semantic_debt_log_store(
+                'docs_ii42_idx'::regclass,
+                decode(repeat('ef', 25000), 'hex'),
+                25
+            );
+            SELECT ii42_generation_cache_state_json(
+                'docs_ii42_idx'::regclass
+            ) INTO cache_state;
+            IF cache_state #>> '{native_semantic_delta,present}' <> 'true'
+                OR cache_state #>> '{native_semantic_delta,valid}' <> 'true'
+                OR (cache_state #>> '{native_semantic_delta,bytes}')::int8
+                    <> 9000
+                OR cache_state #>> '{native_semantic_debt,log_present}'
+                    <> 'true'
+                OR cache_state #>> '{native_semantic_debt,log_valid}'
+                    <> 'true'
+                OR (cache_state #>> '{native_semantic_debt,log_bytes}')::int8
+                    <> 25000 THEN
+                RAISE EXCEPTION
+                    'repeated lifecycle restore state mismatch: %',
+                    cache_state;
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_delta_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+
 def main() -> int:
     args = parse_args()
     tempdir = Path(tempfile.mkdtemp(prefix='ii42_native_semantic_'))
@@ -2006,6 +2254,11 @@ def main() -> int:
             pgdata,
             port,
         )
+        repeated_lifecycle_status = verify_repeated_native_tail_lifecycle(
+            args,
+            pgdata,
+            port,
+        )
         stop_cluster(args, pgdata)
         start_cluster(args, pgdata)
         final_status = verify_restart_and_refresh(args, pgdata, port)
@@ -2028,6 +2281,7 @@ def main() -> int:
         print('restore_status=' + restore_status)
         print('fold_status=' + fold_status)
         print('relocation_fold_status=' + relocation_fold_status)
+        print('repeated_lifecycle_status=' + repeated_lifecycle_status)
         print('final_status=' + final_status)
         print('reindex_status=' + reindex_status)
         return 0

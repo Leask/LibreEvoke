@@ -14872,6 +14872,10 @@ ii42_am_try_truncate_retired_tail(
         keep_blocks,
         ii42_am_semantic_debt_log_end_blkno(meta_inout, nblocks)
     );
+    keep_blocks = Max(
+        keep_blocks,
+        ii42_am_semantic_tombstone_end_blkno(meta_inout, nblocks)
+    );
     keep_blocks = Max(keep_blocks, (BlockNumber) 1);
     if (keep_blocks >= nblocks && !move_empty_delta_start)
     {
