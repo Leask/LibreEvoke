@@ -1391,7 +1391,11 @@ Phase 1/2 implementation:
   fast instead of silently returning an eventual base-only view. The configured
   text-query entrypoint is covered by the same guard after runtime encoding, so
   SQL callers cannot bypass realtime semantics by using string input instead of
-  explicit atom arrays;
+  explicit atom arrays. Aggregate maintenance status uses the same ordering:
+  pending semantic debt blocks realtime query readiness before semantic-delta
+  materialization is considered, and reports
+  `pending_semantic_debt_for_realtime` with
+  `realtime_pending_semantic_rows`;
 - semantic shared-holder readiness now separates three foreground states:
   `semantic_delta_query_complete` means the current semantic delta is usable by
   the foreground query, `semantic_delta_foreground_offload_active` means a

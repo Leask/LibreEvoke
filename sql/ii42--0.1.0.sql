@@ -20261,6 +20261,9 @@ DECLARE
     current_semantic_materialization_strategy text := 'none';
     target_semantic_materialization_strategy text := 'none';
     next_semantic_materialization_step text := 'none';
+    semantic_pending_rows int8 := 0;
+    realtime_semantic_query_ready boolean := true;
+    realtime_semantic_query_blocker text := 'none';
 BEGIN
     BEGIN
         SELECT *
@@ -20991,6 +20994,35 @@ BEGIN
         THEN 'run_sql_ledger_generation_table_bridge'
         ELSE 'none'
     END;
+    semantic_pending_rows := COALESCE(
+        (semantic_debt_status->>'pending_total_tuples')::int8,
+        0
+    );
+    realtime_semantic_query_ready := CASE
+        WHEN consistency_policy IS DISTINCT FROM 'realtime' THEN true
+        WHEN semantic_bridge_configured AND semantic_debt_status IS NULL
+            THEN false
+        WHEN semantic_pending_rows > 0 THEN false
+        ELSE COALESCE(
+            (
+                semantic_delta_status
+                ->>'realtime_semantic_delta_ready'
+            )::boolean,
+            false
+        )
+    END;
+    realtime_semantic_query_blocker := CASE
+        WHEN consistency_policy IS DISTINCT FROM 'realtime' THEN 'none'
+        WHEN semantic_bridge_configured AND semantic_debt_status IS NULL
+            THEN 'semantic_debt_status_unavailable'
+        WHEN semantic_pending_rows > 0
+            THEN 'pending_semantic_debt_for_realtime'
+        WHEN realtime_semantic_query_ready THEN 'none'
+        ELSE COALESCE(
+            semantic_delta_status->>'realtime_semantic_delta_blocker',
+            'semantic_delta_status_unavailable'
+        )
+    END;
 
     RETURN jsonb_build_object(
         'api_version', 'A200f',
@@ -21010,23 +21042,10 @@ BEGIN
                 AND consistency_policy IS DISTINCT FROM 'eventual',
             'realtime_requires_synchronous_semantic_encode', true,
             'realtime_semantic_query_ready',
-                COALESCE(
-                    (
-                        semantic_delta_status
-                        ->>'realtime_semantic_delta_ready'
-                    )::boolean,
-                    consistency_policy IS DISTINCT FROM 'realtime'
-                ),
+                realtime_semantic_query_ready,
             'realtime_semantic_query_blocker',
-                COALESCE(
-                    semantic_delta_status
-                        ->>'realtime_semantic_delta_blocker',
-                    CASE
-                        WHEN consistency_policy = 'realtime'
-                        THEN 'semantic_delta_status_unavailable'
-                        ELSE 'none'
-                    END
-                ),
+                realtime_semantic_query_blocker,
+            'realtime_pending_semantic_rows', semantic_pending_rows,
             'single_policy_for_lexical_and_semantic', true
         ),
         'lexical_debt', jsonb_build_object(

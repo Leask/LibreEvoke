@@ -1996,6 +1996,12 @@ Current completed slice:
      `ii42_model_mutable_query_text(...)` reaches the same guard after runtime
      encoding, so SQL callers using the string API cannot bypass the atom-query
      realtime blocker.
+116. A210 also aligns aggregate maintenance status with the realtime query
+     guard. `ii42_model_mutable_maintenance_status(...)` now treats pending
+     semantic debt as a realtime blocker before considering semantic-delta
+     materialization, reports `realtime_pending_semantic_rows`, and uses
+     `pending_semantic_debt_for_realtime` when operator status would otherwise
+     disagree with the query path.
 
 Next engineering work:
 

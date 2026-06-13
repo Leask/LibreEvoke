@@ -4200,6 +4200,29 @@ def a200c_semantic_debt_sql() -> str:
                 debt_status;
         END IF;
 
+        ALTER INDEX docs_a150_idx SET (consistency = 'realtime');
+        SELECT ii42_model_mutable_maintenance_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO maintenance_status;
+        IF (
+            maintenance_status
+            #>>'{consistency,realtime_semantic_query_ready}'
+        )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_status
+                #>>'{consistency,realtime_pending_semantic_rows}'
+            )::int <> 2
+            OR (
+                maintenance_status
+                #>>'{consistency,realtime_semantic_query_blocker}'
+            ) <> 'pending_semantic_debt_for_realtime' THEN
+            RAISE EXCEPTION
+                'A210 realtime pending debt readiness mismatch: %',
+                maintenance_status;
+        END IF;
+        ALTER INDEX docs_a150_idx SET (consistency = 'eventual');
+
         IF (
             debt_status->>'native_semantic_debt_log_present'
         )::boolean IS DISTINCT FROM true
