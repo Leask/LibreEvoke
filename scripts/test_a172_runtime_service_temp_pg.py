@@ -1055,6 +1055,360 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
                 )
 
 
+def run_native_dml_background_maintenance_probe(
+    socket_dir: Path,
+    port: int,
+) -> None:
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+    insert_body = 'automatic native runtime service dml insert'
+    update_body = 'automatic native runtime service dml update'
+
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            def runtime_successes() -> int:
+                cur.execute('SELECT ii42_runtime_service_status()')
+                return int(cur.fetchone()[0]['successes'])
+
+            def native_debt_status() -> dict:
+                cur.execute(
+                    """
+                    SELECT ii42_model_semantic_debt_status(
+                        'a172_service.semantic_debt'::regclass,
+                        'docs_native_body_idx'::regclass
+                    )
+                    """,
+                )
+                return cur.fetchone()[0]
+
+            def native_delta_status() -> dict:
+                cur.execute(
+                    """
+                    SELECT ii42_model_mutable_semantic_delta_status(
+                        'docs_native_body_idx'::regclass
+                    )
+                    """,
+                )
+                return cur.fetchone()[0]
+
+            def assert_native_sql_bridge_empty(label: str) -> None:
+                cur.execute(
+                    """
+                    SELECT ii42_model_mutable_semantic_delta_generation_id(
+                        'docs_native_body_idx'::regclass
+                    )
+                    """,
+                )
+                delta_generation_id = cur.fetchone()[0]
+                cur.execute(
+                    """
+                    SELECT count(*)
+                    FROM a172_service.generations
+                    WHERE generation_id = %s
+                    """,
+                    (delta_generation_id,),
+                )
+                generation_rows = int(cur.fetchone()[0])
+                if generation_rows != 0:
+                    raise AssertionError(
+                        f'native DML {label} wrote generation-table delta rows: '
+                        f'{generation_rows}',
+                    )
+
+                cur.execute(
+                    """
+                    SELECT ii42_model_mutable_overlay_status(
+                        'a172_service.mutable_overlay'::regclass,
+                        'docs_native_body_idx'::regclass
+                    )
+                    """,
+                )
+                overlay_status = cur.fetchone()[0]
+                if (
+                    int(overlay_status['delta_rows']) != 0
+                    or int(overlay_status['tombstone_rows']) != 0
+                ):
+                    raise AssertionError(
+                        f'native DML {label} wrote SQL overlay rows: '
+                        f'{overlay_status}',
+                    )
+
+            def wait_for_native_convergence(
+                min_encoded: int | None,
+                min_cleared: int,
+                successes_before: int,
+                label: str,
+                require_runtime_success: bool,
+                expect_native_delta: bool,
+            ) -> None:
+                debt_status = None
+                delta_status = None
+                successes_after = None
+                for _ in range(240):
+                    debt_status = native_debt_status()
+                    delta_status = native_delta_status()
+                    successes_after = runtime_successes()
+                    runtime_ok = (
+                        not require_runtime_success
+                        or successes_after > successes_before
+                    )
+                    encoded_ok = (
+                        min_encoded is None
+                        or int(debt_status['encoded_tuples']) >= min_encoded
+                    )
+                    delta_ok = (
+                        (
+                            bool(delta_status['native_materialized_current'])
+                            and bool(
+                                delta_status[
+                                    'native_direct_materialized_current'
+                                ],
+                            )
+                            and not bool(
+                                delta_status[
+                                    'generation_table_materialized_current'
+                                ],
+                            )
+                        )
+                        if expect_native_delta
+                        else (
+                            bool(
+                                delta_status[
+                                    'foreground_query_semantic_delta_complete'
+                                ],
+                            )
+                            and not bool(
+                                delta_status[
+                                    'generation_table_materialized_current'
+                                ],
+                            )
+                        )
+                    )
+                    if (
+                        int(debt_status['pending_total_tuples']) == 0
+                        and encoded_ok
+                        and int(debt_status['cleared_tuples']) >= min_cleared
+                        and delta_ok
+                        and runtime_ok
+                    ):
+                        assert_native_sql_bridge_empty(label)
+                        return
+                    time.sleep(0.05)
+                raise AssertionError(
+                    f'native DML {label} background worker did not converge: '
+                    f'debt={debt_status}, delta={delta_status}, '
+                    f'before={successes_before}, after={successes_after}',
+                )
+
+            def fetch_native_dml_debt_row(body: str, label: str) -> tuple:
+                cur.execute(
+                    """
+                    SELECT doc_key, heap_tid, state, metadata
+                    FROM a172_service.semantic_debt
+                    WHERE index_oid = 'docs_native_body_idx'::regclass
+                        AND input_text = %s
+                        AND operation = 'encode'
+                    ORDER BY updated_at DESC
+                    LIMIT 1
+                    """,
+                    (body,),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise AssertionError(
+                        f'native DML {label} did not record semantic debt',
+                    )
+                doc_key, heap_tid, state, metadata = row
+                if metadata.get('recorded_by') != 'ii42_aminsert':
+                    raise AssertionError(
+                        f'native DML {label} debt metadata mismatch: '
+                        f'{metadata}',
+                    )
+                if metadata.get('recording_scope') != 'index_am_dml_encode':
+                    raise AssertionError(
+                        f'native DML {label} debt scope mismatch: {metadata}',
+                    )
+                if state not in {'pending', 'encoded'}:
+                    raise AssertionError(
+                        f'native DML {label} debt state mismatch: {state}',
+                    )
+                return doc_key, heap_tid
+
+            def fetch_native_delete_debt_row(
+                doc_key: str,
+                heap_tid: object,
+            ) -> dict:
+                cur.execute(
+                    """
+                    SELECT state, metadata
+                    FROM a172_service.semantic_debt
+                    WHERE index_oid = 'docs_native_body_idx'::regclass
+                        AND doc_key = %s
+                        AND heap_tid = %s::tid
+                        AND operation = 'delete'
+                    ORDER BY updated_at DESC
+                    LIMIT 1
+                    """,
+                    (doc_key, str(heap_tid)),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise AssertionError(
+                        'native DML delete VACUUM did not record debt: '
+                        f'doc_key={doc_key}, tid={heap_tid}',
+                    )
+                state, metadata = row
+                if state not in {'pending', 'cleared'}:
+                    raise AssertionError(
+                        f'native DML delete debt state mismatch: {state}',
+                    )
+                if metadata.get('recorded_by') != 'ii42_ambulkdelete':
+                    raise AssertionError(
+                        'native DML delete debt metadata mismatch: '
+                        f'{metadata}',
+                    )
+                if metadata.get('recording_scope') != 'index_am_vacuum_delete':
+                    raise AssertionError(
+                        f'native DML delete debt scope mismatch: {metadata}',
+                    )
+                return metadata
+
+            def native_query_rows(query_text: str) -> list[tuple]:
+                cur.execute(
+                    """
+                    SELECT doc_key, source_kind, from_delta
+                    FROM ii42_model_mutable_query_text(
+                        'docs_native_body_idx'::regclass,
+                        %s,
+                        8
+                    )
+                    """,
+                    (query_text,),
+                )
+                return cur.fetchall()
+
+            def assert_native_query_contains_delta_doc(
+                query_text: str,
+                doc_key: str,
+                label: str,
+            ) -> None:
+                rows = native_query_rows(query_text)
+                if not any(
+                    row[0] == doc_key and bool(row[2])
+                    for row in rows
+                ):
+                    raise AssertionError(
+                        f'native DML {label} query missed native delta doc: '
+                        f'doc_key={doc_key}, rows={rows}',
+                    )
+
+            def assert_native_query_omits_doc(
+                query_text: str,
+                doc_key: str,
+                label: str,
+            ) -> None:
+                rows = native_query_rows(query_text)
+                if any(row[0] == doc_key for row in rows):
+                    raise AssertionError(
+                        f'native DML {label} query returned tombstoned doc: '
+                        f'doc_key={doc_key}, rows={rows}',
+                    )
+
+            cur.execute('SELECT ii42_onnxruntime_cache_clear()')
+            initial_debt = native_debt_status()
+            encoded_before = int(initial_debt['encoded_tuples'])
+            cleared_before = int(initial_debt['cleared_tuples'])
+
+            successes_before_insert = runtime_successes()
+            cur.execute(
+                """
+                INSERT INTO docs_native (id, body)
+                VALUES (3, %s)
+                RETURNING ctid
+                """,
+                (insert_body,),
+            )
+            cur.fetchone()
+            inserted_doc_key, _ = fetch_native_dml_debt_row(
+                insert_body,
+                'insert',
+            )
+            wait_for_native_convergence(
+                encoded_before + 1,
+                cleared_before,
+                successes_before_insert,
+                'insert',
+                True,
+                True,
+            )
+            assert_native_query_contains_delta_doc(
+                insert_body,
+                inserted_doc_key,
+                'insert',
+            )
+
+            successes_before_update = runtime_successes()
+            cur.execute(
+                """
+                UPDATE docs_native
+                SET body = %s
+                WHERE id = 3
+                RETURNING ctid
+                """,
+                (update_body,),
+            )
+            cur.fetchone()
+            updated_doc_key, updated_tid = fetch_native_dml_debt_row(
+                update_body,
+                'update',
+            )
+            wait_for_native_convergence(
+                encoded_before + 2,
+                cleared_before,
+                successes_before_update,
+                'update',
+                True,
+                True,
+            )
+            assert_native_query_contains_delta_doc(
+                update_body,
+                updated_doc_key,
+                'update',
+            )
+
+            cur.execute('DELETE FROM docs_native WHERE id = 3')
+            cur.execute('VACUUM docs_native')
+            delete_metadata = fetch_native_delete_debt_row(
+                updated_doc_key,
+                updated_tid,
+            )
+            if int(delete_metadata.get('batch_size', 0)) < 1:
+                raise AssertionError(
+                    'native DML delete debt batch metadata mismatch: '
+                    f'{delete_metadata}',
+                )
+            wait_for_native_convergence(
+                None,
+                cleared_before + 1,
+                runtime_successes(),
+                'delete',
+                False,
+                False,
+            )
+            assert_native_query_omits_doc(
+                update_body,
+                updated_doc_key,
+                'delete',
+            )
+
+            cur.execute('SELECT ii42_onnxruntime_cache_state()')
+            cache_after = cur.fetchone()[0]
+            if bool(cache_after['has_session']):
+                raise AssertionError(
+                    'native DML background maintenance created backend-local '
+                    f'ONNX cache: {cache_after}',
+                )
+
+
 def run_app_role_product_query(
     psql_bin: Path,
     socket_dir: Path,
@@ -1348,6 +1702,7 @@ def runtime_service_sql(model_path: Path) -> str:
         semantic_overlay_table = 'a172_service.mutable_overlay',
         semantic_debt_table = 'a172_service.semantic_debt',
         semantic_maintenance_max_rows = 8,
+        auto_rebuild_semantic_pending_docs = 1,
         native_semantic_delta_maintenance = true
     );
 
@@ -2283,6 +2638,7 @@ def main() -> None:
                 run_maintenance_lock_contention_probe(socket_dir, port)
                 run_touch_lock_contention_probe(socket_dir, port)
                 run_dml_background_maintenance_probe(socket_dir, port)
+                run_native_dml_background_maintenance_probe(socket_dir, port)
                 run_concurrent_runtime_queries(socket_dir, port)
                 run_app_role_product_query(psql_bin, socket_dir, port)
                 run_shared_field_delta_probe(psql_bin, socket_dir, port)

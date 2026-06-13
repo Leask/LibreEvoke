@@ -2247,8 +2247,7 @@ eventual INSERT and indexed UPDATE must be visible as delta hits, while the
 post-VACUUM DELETE tombstone must suppress the updated doc from the same mutable
 text query. This ties CRUD lifecycle coverage to SQL query semantics rather than
 only debt and overlay counters. The same probe also inserts a model-backed row
-inside
-an aborted transaction and verifies that the transactional semantic debt, heap
+inside an aborted transaction and verifies that the transactional semantic debt, heap
 row, and mutable overlay residue all disappear after rollback without sending
 that aborted row to the shared runtime service. It now also creates an
 independent `native_semantic_delta_maintenance=true` model-backed index in the
@@ -2259,11 +2258,16 @@ row or SQL overlay row, consume the native debt-log snapshot, increment the
 shared runtime-service success counter, and keep the foreground backend-local
 ONNX cache empty. It also runs mutable text queries after both native-page
 maintenance entrypoints and verifies that the native delta docs are visible as
-delta hits. This closes the shared-holder proof for the native page route as
-well as the SQL bridge route across the operator and automatic maintenance
-entrypoints. The embedded index-AM query encoder and final C posting ingestion
-remain unattached, so future writer work has a precise blocker surface instead
-of a loose TODO.
+delta hits. The same runtime fixture now exercises real DML on that native index
+too: eventual INSERT and indexed UPDATE are encoded by the background worker into
+native pages and returned by mutable text query as native delta hits, while
+DELETE plus VACUUM records index-AM delete debt, clears the current native delta,
+and suppresses the updated doc from query results without generation-table or
+SQL-overlay fallback. This closes the shared-holder proof for the native page
+route as well as the SQL bridge route across the operator, automatic
+maintenance, and real DML entrypoints. The embedded index-AM query encoder and
+final C posting ingestion remain unattached, so future writer work has a precise
+blocker surface instead of a loose TODO.
 Aggregate mutable maintenance status embeds the same profile and mirrors the
 current handoff readiness/blocker in both the delta segment and maintenance
 sections. It defers full SQL-ledger preflight until a model generation exists,
