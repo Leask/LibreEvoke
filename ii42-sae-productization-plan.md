@@ -1494,11 +1494,12 @@ Current completed slice:
    apply without invoking the SQL row-by-row encoder. This prevents operators
    and tests from confusing the completed encoded native-page data plane with
    the unfinished C-level posting writer. The remaining scope is now named as
-   native debt lifecycle authority handoff, query-time encoder
-   invocation/failure accounting, and final C/index-AM semantic posting storage;
-   bounded worker-facing record selection is already native-debt-log-driven, and
-   maintenance-time encoder failure accounting is attached through the guarded
-   debt worker path.
+   final index-AM semantic debt ownership, query-time encoder
+   invocation/failure accounting inside index-AM, single-call semantic posting
+   storage, and the final single-call base/native/tombstone fold merge. Bounded
+   worker-facing record selection is already native-debt-log-driven, C/SPI
+   posting-writer bridges are attached, and maintenance-time encoder failure
+   accounting is attached through the guarded debt worker path.
 65. A210 extends the same lifecycle/C-primitive split to the lower-level native
    payload planners. `ii42_model_semantic_native_ingestion_payload_plan(...)`
    and `ii42_model_semantic_native_ingestion_merge_payload_plan(...)` now

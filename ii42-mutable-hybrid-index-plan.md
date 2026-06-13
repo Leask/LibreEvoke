@@ -250,9 +250,11 @@ pages add a second native debt surface for opaque encoded debt records, but they
 do not yet replace the SQL ledger for worker ingestion. Native page storage,
 tombstone visibility, append/merge, delete-all tails, and tail-fold lifecycle
 are now closed. Bounded worker-facing record selection is now native
-debt-log-driven. The next product-completeness step is general native index-AM
-semantic posting ingestion for the debt-authority handoff, query-time encoding,
-query-time failure accounting, and final semantic posting storage.
+debt-log-driven. The next product-completeness step is embedded index-AM
+semantic posting and encoder integration: final index-AM semantic debt
+ownership, query-time encoding/failure accounting inside index-AM, single-call
+semantic posting storage, and the final single-call base/native/tombstone fold
+merge.
 Maintenance-time encoder failure accounting already resolves failed debt rows
 through the same guarded C/SPI accounting primitive used by the native
 debt-log-driven worker path. Row matching, locked preflight, and the final

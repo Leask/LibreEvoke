@@ -7970,17 +7970,32 @@ AS $$
             'native_semantic_page_storage_lifecycle_complete', true,
             'lightweight_multi_delta_fold_lifecycle_complete', true,
             'native_semantic_lifecycle_execution_route',
-                'plpgsql_control_plane_to_native_pages',
+                'sql_control_plane_to_c_spi_native_page_primitives',
             'native_semantic_debt_counter_mirror_attached', true,
             'native_semantic_debt_ingestion_attached', false,
+            'native_debt_log_batch_selection_bridge_attached', true,
+            'c_spi_query_time_encoder_failure_accounting_attached', true,
+            'c_spi_native_posting_writer_bridge_attached', true,
+            'embedded_index_am_query_encoder_attached', false,
+            'embedded_index_am_query_encoder_blocker',
+                'index_am_query_time_encoder_not_attached',
+            'final_c_index_am_posting_writer_attached', false,
+            'final_c_index_am_posting_writer_blocker',
+                'single_call_c_index_am_posting_writer_not_attached',
+            'single_call_c_index_am_tail_fold_attached', false,
+            'single_call_c_index_am_tail_fold_blocker',
+                'single_call_c_index_am_tail_fold_not_attached',
+            'current_query_encoder_model_holder', 'shared_runtime_service',
+            'backend_local_model_session_allowed_for_product_query', false,
             'remaining_native_semantic_index_am_work',
-                'general direct index-AM semantic posting ingestion',
+                'embedded index-AM semantic posting and encoder integration',
             'remaining_native_semantic_index_am_scope',
                 jsonb_build_array(
-                    'native debt lifecycle authority handoff',
-                    'query-time encoder invocation',
-                    'query-time encoder failure accounting',
-                    'final C/index-AM semantic posting storage'
+                    'final index-AM semantic debt ownership',
+                    'query-time encoder invocation inside index-AM',
+                    'query-time encoder failure accounting inside index-AM',
+                    'single-call C/index-AM semantic posting storage',
+                    'single-call C/index-AM base/native/tombstone fold merge'
                 ),
             'native_semantic_delta_default_hot_path',
                 'native_only_or_explicit_reloption',
@@ -8013,7 +8028,8 @@ worker-facing SQL overlay/debt path and adds the configured foreground debt
 bridge plus retired-generation compaction finalizer while preserving the single
 ii42 maintenance lifecycle. A200g adds native semantic payload pages as a
 validated fallback/native-only semantic source while the remaining native work
-is index-AM semantic ingestion and deeper fold integration.
+is embedded index-AM encoder invocation/failure accounting, final semantic
+posting storage, and the final single-call base/native/tombstone fold.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_overlay_create_table(
@@ -8343,7 +8359,7 @@ BEGIN
         'native_semantic_append_merge_apply_attached', true,
         'native_semantic_tail_fold_lifecycle_attached', true,
         'native_semantic_lifecycle_execution_route',
-            'plpgsql_control_plane_to_native_pages',
+            'sql_overlay_to_c_spi_native_page_primitives',
         'native_semantic_ingestion_source',
             'sql_overlay_to_generation_table_then_native_mirror',
         'delta_rows', COALESCE(stats.delta_rows, 0),
@@ -10161,13 +10177,14 @@ BEGIN
         'lightweight_multi_delta_fold_lifecycle_complete', true,
         'native_semantic_c_index_am_posting_ingestion_attached', false,
         'remaining_native_semantic_index_am_work',
-            'general direct index-AM semantic posting ingestion',
+            'embedded index-AM semantic posting and encoder integration',
         'remaining_native_semantic_index_am_scope',
             jsonb_build_array(
-                'native debt lifecycle authority handoff',
+                'final index-AM semantic debt ownership',
                 'query-time encoder invocation inside index-AM',
                 'query-time encoder failure accounting inside index-AM',
-                'final C/index-AM semantic posting storage'
+                'single-call C/index-AM semantic posting storage',
+                'single-call C/index-AM base/native/tombstone fold merge'
             ),
         'current_native_semantic_lifecycle_route',
             CASE

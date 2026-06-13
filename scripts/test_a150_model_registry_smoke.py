@@ -1517,10 +1517,34 @@ def smoke_sql(model_path: Path) -> str:
             OR (
                 mutable_contract
                 #>>'{{a200_scope,native_semantic_lifecycle_execution_route}}'
-            ) <> 'plpgsql_control_plane_to_native_pages'
+            ) <> 'sql_control_plane_to_c_spi_native_page_primitives'
             OR (
                 mutable_contract
                 #>>'{{a200_scope,native_semantic_debt_ingestion_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,native_debt_log_batch_selection_bridge_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,c_spi_query_time_encoder_failure_accounting_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,c_spi_native_posting_writer_bridge_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,embedded_index_am_query_encoder_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,final_c_index_am_posting_writer_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,single_call_c_index_am_tail_fold_attached}}'
             )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION
                 'A200 native semantic scope flags are inconsistent: %',
@@ -1731,7 +1755,7 @@ def smoke_sql(model_path: Path) -> str:
             OR (
                 mutable_status
                 #>>'{{segments,delta_segment,remaining_native_semantic_index_am_work}}'
-            ) <> 'general direct index-AM semantic posting ingestion'
+            ) <> 'embedded index-AM semantic posting and encoder integration'
             OR (
                 mutable_status
                 #>>'{{native_semantic_authority_handoff_plan,operation}}'
@@ -1769,8 +1793,20 @@ def smoke_sql(model_path: Path) -> str:
                     mutable_status
                     #> '{{segments,delta_segment,remaining_native_semantic_index_am_scope}}'
                 )
-            ) <> 4
+            ) <> 5
             OR NOT (
+                (
+                    mutable_status
+                    #> '{{segments,delta_segment,remaining_native_semantic_index_am_scope}}'
+                ) ? 'final index-AM semantic debt ownership'
+            )
+            OR NOT (
+                (
+                    mutable_status
+                    #> '{{segments,delta_segment,remaining_native_semantic_index_am_scope}}'
+                ) ? 'single-call C/index-AM base/native/tombstone fold merge'
+            )
+            OR (
                 (
                     mutable_status
                     #> '{{segments,delta_segment,remaining_native_semantic_index_am_scope}}'
@@ -4410,7 +4446,7 @@ def a200c_semantic_debt_sql() -> str:
                 ->>'lightweight_multi_delta_fold_lifecycle_complete'
             )::boolean IS DISTINCT FROM true
             OR native_ingestion_plan->>'remaining_native_semantic_index_am_work'
-                <> 'general direct index-AM semantic posting ingestion'
+                <> 'embedded index-AM semantic posting and encoder integration'
             OR (
                 native_ingestion_plan
                 ->>'native_semantic_encoded_worker_data_plane_attached'
@@ -4449,8 +4485,20 @@ def a200c_semantic_debt_sql() -> str:
             OR jsonb_array_length(
                 native_ingestion_plan
                 ->'remaining_native_semantic_index_am_scope'
-            ) <> 4
+            ) <> 5
             OR NOT (
+                (
+                    native_ingestion_plan
+                    ->'remaining_native_semantic_index_am_scope'
+                ) ? 'final index-AM semantic debt ownership'
+            )
+            OR NOT (
+                (
+                    native_ingestion_plan
+                    ->'remaining_native_semantic_index_am_scope'
+                ) ? 'single-call C/index-AM base/native/tombstone fold merge'
+            )
+            OR (
                 (
                     native_ingestion_plan
                     ->'remaining_native_semantic_index_am_scope'
