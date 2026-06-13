@@ -6816,6 +6816,85 @@ def a210_dml_delete_vacuum_setup_sql(model_path: Path) -> str:
     '''
 
 
+def a210_manual_delete_vacuum_setup_sql() -> str:
+    return '''
+    DO $$
+    DECLARE
+        deleted_count int;
+    BEGIN
+        DELETE FROM docs_manual_model
+        WHERE body = 'manual semantic change updated';
+
+        GET DIAGNOSTICS deleted_count = ROW_COUNT;
+        IF deleted_count <> 1 THEN
+            RAISE EXCEPTION
+                'A210 manual DELETE expected 1 row, got %',
+                deleted_count;
+        END IF;
+    END;
+    $$;
+    '''
+
+
+def a210_manual_delete_vacuum_verify_sql() -> str:
+    return '''
+    DO $$
+    DECLARE
+        debt_status jsonb;
+        manual_details record;
+        manual_maintain_result text;
+    BEGIN
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_manual_model_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (debt_status->>'pending_total_tuples')::int <> 0
+            OR EXISTS (
+                SELECT 1
+                FROM a150.semantic_debt
+                WHERE index_oid = 'docs_manual_model_idx'::regclass
+            ) THEN
+            RAISE EXCEPTION
+                'A210 manual DELETE/VACUUM should not queue semantic debt: %',
+                debt_status;
+        END IF;
+
+        SELECT *
+        INTO manual_details
+        FROM ii42_index_details('docs_manual_model_idx'::regclass);
+
+        IF manual_details.consistency <> 'manual'
+            OR manual_details.stale IS DISTINCT FROM true
+            OR manual_details.pending_deletes < 1 THEN
+            RAISE EXCEPTION
+                'A210 manual DELETE/VACUUM stale state mismatch: %',
+                row_to_json(manual_details);
+        END IF;
+
+        SELECT ii42_index_maintain('docs_manual_model_idx'::regclass)
+        INTO manual_maintain_result;
+
+        SELECT *
+        INTO manual_details
+        FROM ii42_index_details('docs_manual_model_idx'::regclass);
+
+        IF manual_maintain_result NOT LIKE '%stale=false%'
+            OR manual_details.stale IS DISTINCT FROM false
+            OR manual_details.pending_writes <> 0
+            OR manual_details.pending_deletes <> 0 THEN
+            RAISE EXCEPTION
+                'A210 manual DELETE/VACUUM explicit maintenance mismatch: '
+                'result=%, details=%',
+                manual_maintain_result,
+                row_to_json(manual_details);
+        END IF;
+    END;
+    $$;
+    '''
+
+
 def a210_dml_delete_vacuum_verify_sql() -> str:
     return '''
     DO $$
@@ -13050,6 +13129,13 @@ def main() -> None:
             run_psql(args, args.db, a200b_mutable_overlay_sql())
             run_psql(args, args.db, a210_lightweight_fold_payload_state_sql())
             run_psql(args, args.db, a200c_semantic_debt_sql())
+            run_psql(args, args.db, a210_manual_delete_vacuum_setup_sql())
+            run_psql(
+                args,
+                args.db,
+                'VACUUM (INDEX_CLEANUP ON) docs_manual_model;',
+            )
+            run_psql(args, args.db, a210_manual_delete_vacuum_verify_sql())
             run_psql(args, args.db, a210_dml_delete_vacuum_setup_sql(
                 model_path,
             ))

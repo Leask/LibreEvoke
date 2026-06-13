@@ -21268,6 +21268,7 @@ ii42_am_record_semantic_dml_encode_debt(
 
     if (indexUnchanged ||
         !ItemPointerIsValid(heap_tid) ||
+        !ii42_am_maintenance_tracking_enabled(indexRelation) ||
         !ii42_am_semantic_bridge_configured(indexRelation))
     {
         return;
@@ -21355,6 +21356,7 @@ ii42_am_record_semantic_vacuum_delete_debt_batch(
 
     if (batch == NULL ||
         batch->len == 0 ||
+        !ii42_am_maintenance_tracking_enabled(indexRelation) ||
         !ii42_am_semantic_bridge_configured(indexRelation))
     {
         return;
