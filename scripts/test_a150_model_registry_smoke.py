@@ -1125,6 +1125,11 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'ii42_model_encode_text is missing';
         END IF;
 
+        IF to_regprocedure('ii42_model_encode_text_c(regclass,text)')
+            IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_encode_text_c is missing';
+        END IF;
+
         IF to_regprocedure('ii42_model_try_encode_text(regclass,text)')
             IS NULL THEN
             RAISE EXCEPTION 'ii42_model_try_encode_text is missing';
@@ -2600,6 +2605,13 @@ def a160_generation_sql() -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 query_encoder_status
+                ->>'c_spi_query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM true
+            OR query_encoder_status
+                ->>'c_spi_query_time_encoder_invocation_scope'
+                <> 'ii42_model_encode_text_c_over_sql_encode'
+            OR (
+                query_encoder_status
                 ->>'c_spi_query_time_encoder_failure_accounting_attached'
             )::boolean IS DISTINCT FROM true
             OR (
@@ -2700,6 +2712,19 @@ def a160_generation_sql() -> str:
             OR NULLIF(try_encode_failure->>'encode_error', '') IS NULL THEN
             RAISE EXCEPTION 'A210 C/SPI try encode failure mismatch: %',
                 try_encode_failure;
+        END IF;
+
+        SELECT ii42_model_encode_text_c(
+            'docs_a150_idx'::regclass,
+            'semantic runtime query'
+        )
+        INTO try_encode_status;
+
+        IF try_encode_status->>'runtime' <> 'mock'
+            OR jsonb_array_length(try_encode_status->'atoms') <> 3
+            OR jsonb_array_length(try_encode_status->'weights') <> 3 THEN
+            RAISE EXCEPTION 'A210 C/SPI encode mismatch: %',
+                try_encode_status;
         END IF;
 
         SELECT array_agg(doc_ord ORDER BY rank)
@@ -4785,6 +4810,13 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 native_ingestion_plan
+                ->>'c_spi_query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_ingestion_plan
+                ->>'c_spi_query_time_encoder_invocation_scope'
+                <> 'ii42_model_encode_text_c_over_sql_encode'
+            OR (
+                native_ingestion_plan
                 ->>'c_spi_query_time_encoder_failure_accounting_attached'
             )::boolean IS DISTINCT FROM true
             OR (
@@ -4956,6 +4988,13 @@ def a200c_semantic_debt_sql() -> str:
                 native_posting_writer_plan
                 ->>'sql_query_time_encoder_failure_accounting_attached'
             )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_plan
+                ->>'c_spi_query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_posting_writer_plan
+                ->>'c_spi_query_time_encoder_invocation_scope'
+                <> 'ii42_model_encode_text_c_over_sql_encode'
             OR (
                 native_posting_writer_plan
                 ->>'c_spi_query_time_encoder_failure_accounting_attached'
@@ -5737,6 +5776,14 @@ def a200c_semantic_debt_sql() -> str:
             maintenance_status
             #>>'{native_semantic_posting_writer_plan,encoded_native_data_plane_apply_ready}'
         )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{segments,delta_segment,native_semantic_c_spi_query_time_encoder_invocation_attached}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_semantic_c_spi_query_time_encoder_invocation_attached}'
+            )::boolean IS DISTINCT FROM true
             OR (
                 maintenance_status
                 #>>'{segments,delta_segment,native_semantic_c_spi_query_time_encoder_failure_accounting_attached}'

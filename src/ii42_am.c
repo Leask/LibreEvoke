@@ -958,6 +958,7 @@ Datum ii42_model_semantic_native_posting_writer_apply_from_encoded(
     PG_FUNCTION_ARGS
 );
 Datum ii42_model_semantic_native_tail_fold_apply_locked(PG_FUNCTION_ARGS);
+Datum ii42_model_encode_text_c(PG_FUNCTION_ARGS);
 Datum ii42_model_try_encode_text_c(PG_FUNCTION_ARGS);
 Datum ii42_field_aware_query_tokens(PG_FUNCTION_ARGS);
 static void ii42_am_scan_init(
@@ -6825,6 +6826,160 @@ ii42_model_semantic_native_tail_fold_apply_locked(PG_FUNCTION_ARGS)
                     errmsg("ii42 native semantic tail fold status returned "
                            "null")
                 )
+            );
+        }
+
+        result_tmp = DatumGetJsonbP(result_datum);
+        result_size = VARSIZE_ANY(result_tmp);
+        result = (Jsonb *) SPI_palloc(result_size);
+        memcpy(result, result_tmp, result_size);
+        SPI_finish();
+    }
+    PG_CATCH();
+    {
+        SPI_finish();
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    PG_RETURN_POINTER(result);
+}
+
+PG_FUNCTION_INFO_V1(ii42_model_encode_text_c);
+Datum
+ii42_model_encode_text_c(PG_FUNCTION_ARGS)
+{
+    Oid index_oid;
+    text *input_text;
+    Relation indexRelation;
+    Oid argtypes[2] = {OIDOID, TEXTOID};
+    Datum values[2];
+    char nulls[2] = {' ', ' '};
+    char *schema_name = NULL;
+    char *query;
+    int spi_result;
+    Datum result_datum;
+    bool isnull = false;
+    Jsonb *result_tmp;
+    Jsonb *result;
+    Size result_size;
+
+    if (PG_ARGISNULL(0))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 query encoder index is required"))
+        );
+    }
+    if (PG_ARGISNULL(1))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 query encoder input text is required"))
+        );
+    }
+
+    index_oid = PG_GETARG_OID(0);
+    input_text = PG_GETARG_TEXT_PP(1);
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    PG_TRY();
+    {
+        /*
+         * This C/SPI seam is used by product query helpers, so it must not add
+         * an index-owner restriction beyond the existing SQL/runtime checks.
+         */
+        ii42_am_require_index_relation(indexRelation);
+    }
+    PG_FINALLY();
+    {
+        index_close(indexRelation, AccessShareLock);
+    }
+    PG_END_TRY();
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("SPI_connect failed: %d", spi_result)));
+    }
+
+    spi_result = SPI_execute(
+        "SELECT n.nspname "
+        "FROM pg_catalog.pg_extension e "
+        "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
+        "WHERE e.extname = 'ii42'",
+        true,
+        1
+    );
+    if (spi_result != SPI_OK_SELECT)
+    {
+        SPI_finish();
+        ereport(ERROR, (errmsg("SPI_execute failed: %d", spi_result)));
+    }
+    if (SPI_processed > 0)
+    {
+        schema_name = SPI_getvalue(
+            SPI_tuptable->vals[0],
+            SPI_tuptable->tupdesc,
+            1
+        );
+    }
+    if (schema_name == NULL)
+    {
+        SPI_finish();
+        ereport(
+            ERROR,
+            (errmsg("ii42 extension schema could not be resolved"))
+        );
+    }
+
+    query = psprintf(
+        "SELECT %s.ii42_model_encode_text($1::oid::regclass, $2)",
+        quote_identifier(schema_name)
+    );
+    values[0] = ObjectIdGetDatum(index_oid);
+    values[1] = PointerGetDatum(input_text);
+
+    PG_TRY();
+    {
+        spi_result = SPI_execute_with_args(
+            query,
+            2,
+            argtypes,
+            values,
+            nulls,
+            false,
+            0
+        );
+        if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
+        {
+            uint64 processed = SPI_processed;
+
+            ereport(
+                ERROR,
+                (
+                    errmsg("ii42 query encoder invocation failed"),
+                    errdetail(
+                        "SPI result %d, processed " UINT64_FORMAT ".",
+                        spi_result,
+                        processed
+                    )
+                )
+            );
+        }
+
+        result_datum = SPI_getbinval(
+            SPI_tuptable->vals[0],
+            SPI_tuptable->tupdesc,
+            1,
+            &isnull
+        );
+        if (isnull)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 query encoder invocation returned null"))
             );
         }
 

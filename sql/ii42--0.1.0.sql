@@ -10155,6 +10155,7 @@ DECLARE
     stream_consistent boolean := false;
     native_route_enabled boolean := false;
     native_record_authoritative boolean := false;
+    c_spi_query_invocation_attached boolean := false;
     c_spi_query_failure_accounting_attached boolean := false;
 BEGIN
     options := ii42_index_model_options(index_name);
@@ -10191,6 +10192,9 @@ BEGIN
             'maintenance_encoder_failure_accounting_attached', false,
             'query_time_encoder_invocation_attached', false,
             'query_time_encoder_failure_accounting_attached', false,
+            'c_spi_query_time_encoder_invocation_attached', false,
+            'c_spi_query_time_encoder_invocation_scope',
+                'semantic_bridge_unconfigured',
             'c_spi_query_time_encoder_failure_accounting_attached', false,
             'direct_native_semantic_tail_fold_lifecycle_attached', false,
             'native_semantic_page_storage_lifecycle_complete', false,
@@ -10221,6 +10225,9 @@ BEGIN
             'operation', 'model_query_encoder_status',
             'index_name', index_name::text,
             'sql_query_time_encoder_invocation_attached', false,
+            'c_spi_query_time_encoder_invocation_attached', false,
+            'c_spi_query_time_encoder_invocation_scope',
+                'query_encoder_status_unavailable',
             'sql_query_time_encoder_failure_accounting_attached', false,
             'c_spi_query_time_encoder_failure_accounting_attached', false,
             'index_am_query_time_encoder_invocation_attached', false,
@@ -10256,6 +10263,13 @@ BEGIN
         0
     );
     native_record_authoritative := native_route_enabled AND stream_consistent;
+    c_spi_query_invocation_attached := COALESCE(
+        (
+            query_encoder_status
+            ->>'c_spi_query_time_encoder_invocation_attached'
+        )::boolean,
+        false
+    );
     c_spi_query_failure_accounting_attached := COALESCE(
         (
             query_encoder_status
@@ -10309,6 +10323,11 @@ BEGIN
                 )::boolean,
                 false
             ),
+        'c_spi_query_time_encoder_invocation_attached',
+            c_spi_query_invocation_attached,
+        'c_spi_query_time_encoder_invocation_scope',
+            query_encoder_status
+            ->>'c_spi_query_time_encoder_invocation_scope',
         'query_time_encoder_failure_accounting_attached',
             COALESCE(
                 (
@@ -10353,7 +10372,8 @@ BEGIN
                 'query-time encoder failure accounting inside index-AM',
                 'single-call C/index-AM semantic posting storage',
                 'single-call C/index-AM base/native/tombstone fold merge'
-            ),
+            )
+    ) || jsonb_build_object(
         'current_native_semantic_lifecycle_route',
             CASE
                 WHEN native_route_enabled
@@ -11339,6 +11359,7 @@ DECLARE
     preflight_ready boolean := false;
     final_writer_attached boolean := false;
     sql_query_encoder_attached boolean := false;
+    c_spi_query_encoder_attached boolean := false;
     sql_query_failure_accounting_attached boolean := false;
     c_spi_query_failure_accounting_attached boolean := false;
     index_am_query_encoder_attached boolean := false;
@@ -11393,6 +11414,9 @@ BEGIN
             'native_semantic_c_index_am_posting_ingestion_attached',
                 false,
             'direct_native_semantic_posting_ingestion_attached', false,
+            'c_spi_query_time_encoder_invocation_attached', false,
+            'c_spi_query_time_encoder_invocation_scope',
+                'semantic_bridge_unconfigured',
             'c_spi_query_time_encoder_failure_accounting_attached', false,
             'current_orchestration', 'semantic_bridge_unconfigured',
             'target_orchestration', 'single_c_index_am_posting_writer',
@@ -11430,7 +11454,11 @@ BEGIN
         status_error := SQLERRM;
         query_encoder_status := jsonb_build_object(
             'status_error',
-            status_error
+            status_error,
+            'c_spi_query_time_encoder_invocation_attached', false,
+            'c_spi_query_time_encoder_invocation_scope',
+                'query_encoder_status_unavailable',
+            'c_spi_query_time_encoder_failure_accounting_attached', false
         );
     END;
 
@@ -11493,6 +11521,13 @@ BEGIN
         (
             query_encoder_status
             ->>'sql_query_time_encoder_invocation_attached'
+        )::boolean,
+        false
+    );
+    c_spi_query_encoder_attached := COALESCE(
+        (
+            query_encoder_status
+            ->>'c_spi_query_time_encoder_invocation_attached'
         )::boolean,
         false
     );
@@ -11692,6 +11727,11 @@ BEGIN
             lock_owned_worker_writer_attached,
         'sql_query_time_encoder_invocation_attached',
             sql_query_encoder_attached,
+        'c_spi_query_time_encoder_invocation_attached',
+            c_spi_query_encoder_attached,
+        'c_spi_query_time_encoder_invocation_scope',
+            query_encoder_status
+            ->>'c_spi_query_time_encoder_invocation_scope',
         'sql_query_time_encoder_failure_accounting_attached',
             sql_query_failure_accounting_attached,
         'c_spi_query_time_encoder_failure_accounting_attached',
@@ -20575,6 +20615,9 @@ BEGIN
             'operation', 'model_query_encoder_status',
             'index_name', index_name::text,
             'sql_query_time_encoder_invocation_attached', false,
+            'c_spi_query_time_encoder_invocation_attached', false,
+            'c_spi_query_time_encoder_invocation_scope',
+                'model_generation_unconfigured',
             'sql_query_time_encoder_failure_accounting_attached', false,
             'index_am_query_time_encoder_invocation_attached', false,
             'index_am_query_time_encoder_invocation_blocker',
@@ -20664,6 +20707,11 @@ BEGIN
                     'native_semantic_c_index_am_posting_ingestion_attached',
                         false,
                     'direct_native_semantic_posting_ingestion_attached',
+                        false,
+                    'c_spi_query_time_encoder_invocation_attached', false,
+                    'c_spi_query_time_encoder_invocation_scope',
+                        'model_generation_unavailable',
+                    'c_spi_query_time_encoder_failure_accounting_attached',
                         false
                 );
             END IF;
@@ -20726,6 +20774,9 @@ BEGIN
             'maintenance_encoder_failure_accounting_attached', false,
             'query_time_encoder_invocation_attached', false,
             'query_time_encoder_failure_accounting_attached', false,
+            'c_spi_query_time_encoder_invocation_attached', false,
+            'c_spi_query_time_encoder_invocation_scope',
+                'semantic_bridge_unconfigured',
             'direct_native_semantic_tail_fold_lifecycle_attached', false,
             'native_semantic_c_index_am_posting_ingestion_attached', false,
             'current_native_semantic_lifecycle_route',
@@ -20777,7 +20828,11 @@ BEGIN
                 'single_c_index_am_posting_writer',
             'native_semantic_c_index_am_posting_ingestion_attached',
                 false,
-            'direct_native_semantic_posting_ingestion_attached', false
+            'direct_native_semantic_posting_ingestion_attached', false,
+            'c_spi_query_time_encoder_invocation_attached', false,
+            'c_spi_query_time_encoder_invocation_scope',
+                'semantic_bridge_unconfigured',
+            'c_spi_query_time_encoder_failure_accounting_attached', false
         );
     END IF;
 
@@ -21477,6 +21532,14 @@ BEGIN
                         )::boolean,
                         false
                     ),
+                'native_semantic_c_spi_query_time_encoder_invocation_attached',
+                    COALESCE(
+                        (
+                            native_ingestion_plan
+                            ->>'c_spi_query_time_encoder_invocation_attached'
+                        )::boolean,
+                        false
+                    ),
                 'native_semantic_c_spi_query_time_encoder_failure_accounting_attached',
                     COALESCE(
                         (
@@ -21774,6 +21837,14 @@ BEGIN
                 COALESCE(
                     native_posting_writer_plan->>'final_writer_migration_target',
                     'single_c_index_am_posting_writer'
+                ),
+            'native_semantic_c_spi_query_time_encoder_invocation_attached',
+                COALESCE(
+                    (
+                        native_ingestion_plan
+                        ->>'c_spi_query_time_encoder_invocation_attached'
+                    )::boolean,
+                    false
                 ),
             'native_semantic_c_spi_query_time_encoder_failure_accounting_attached',
                 COALESCE(
@@ -22468,6 +22539,20 @@ BEGIN
                         ->>'sql_query_time_encoder_invocation_attached'
                     )::boolean,
                     false
+                ),
+            'c_spi_query_time_encoder_invocation_attached',
+                COALESCE(
+                    (
+                        query_encoder_status
+                        ->>'c_spi_query_time_encoder_invocation_attached'
+                    )::boolean,
+                    false
+                ),
+            'c_spi_query_time_encoder_invocation_scope',
+                COALESCE(
+                    query_encoder_status
+                        ->>'c_spi_query_time_encoder_invocation_scope',
+                    'ii42_model_encode_text_c_over_sql_encode'
                 ),
             'sql_query_time_encoder_failure_accounting_attached',
                 COALESCE(
@@ -24330,6 +24415,22 @@ $$;
 COMMENT ON FUNCTION ii42_model_encode_text(regclass, text) IS
 'Encode text into model atom ids and weights through the configured ii42 model runtime.';
 
+CREATE FUNCTION ii42_model_encode_text_c(
+    index_name regclass,
+    input_text text
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_model_encode_text_c'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_model_encode_text_c(regclass, text) IS
+$ii42_comment$
+C/SPI query-time wrapper for ii42_model_encode_text. Product text-query helpers
+use this as the current non-index-AM invocation seam: it validates the relation
+is an ii42 index, then preserves the existing SQL/runtime permission checks and
+shared runtime-service model holder.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_try_encode_text(
     index_name regclass,
     input_text text
@@ -24407,17 +24508,23 @@ DECLARE
     deployment_status jsonb := '{}'::jsonb;
     deployment_error text;
     has_encode_text boolean;
+    has_encode_text_c boolean;
     has_try_encode_text boolean;
     has_try_encode_text_c boolean;
     has_query_text boolean;
     has_mutable_query_text boolean;
     sql_invocation_attached boolean := false;
+    c_spi_invocation_attached boolean := false;
     sql_failure_accounting_attached boolean := false;
     c_spi_failure_accounting_attached boolean := false;
 BEGIN
     has_encode_text :=
         to_regprocedure(
             'ii42_model_encode_text(regclass,text)'
+        ) IS NOT NULL;
+    has_encode_text_c :=
+        to_regprocedure(
+            'ii42_model_encode_text_c(regclass,text)'
         ) IS NOT NULL;
     has_try_encode_text :=
         to_regprocedure(
@@ -24438,6 +24545,10 @@ BEGIN
 
     sql_invocation_attached :=
         has_encode_text
+        AND has_query_text
+        AND has_mutable_query_text;
+    c_spi_invocation_attached :=
+        has_encode_text_c
         AND has_query_text
         AND has_mutable_query_text;
     sql_failure_accounting_attached :=
@@ -24461,6 +24572,10 @@ BEGIN
             sql_invocation_attached,
         'sql_query_time_encoder_invocation_scope',
             'ii42_model_query_text_and_mutable_query_text',
+        'c_spi_query_time_encoder_invocation_attached',
+            c_spi_invocation_attached,
+        'c_spi_query_time_encoder_invocation_scope',
+            'ii42_model_encode_text_c_over_sql_encode',
         'sql_query_time_encoder_failure_accounting_attached',
             sql_failure_accounting_attached,
         'sql_query_time_encoder_failure_accounting_scope',
@@ -24485,6 +24600,7 @@ BEGIN
             'product_query_requires_shared_runtime_service',
         'query_time_encoder_product_path_ready',
             sql_invocation_attached
+            AND c_spi_invocation_attached
             AND sql_failure_accounting_attached
             AND c_spi_failure_accounting_attached
             AND COALESCE(
@@ -24513,6 +24629,7 @@ BEGIN
             ),
         'dense_runtime_dependency', false,
         'has_encode_text', has_encode_text,
+        'has_encode_text_c', has_encode_text_c,
         'has_try_encode_text', has_try_encode_text,
         'has_try_encode_text_c', has_try_encode_text_c,
         'has_query_text', has_query_text,
@@ -24528,9 +24645,9 @@ $ii42_comment$
 Report A210 query-time text-encoder readiness for model-backed ii42 indexes.
 This status intentionally separates the SQL product helper path, which is
 attached through ii42_model_query_text/ii42_model_mutable_query_text, the C/SPI
-try-encode failure-accounting wrapper, and a future index-AM embedded encoder
-path. It also exposes the non-mutating try-encode boundary used by status checks
-and operators.
+normal encode wrapper, the C/SPI try-encode failure-accounting wrapper, and a
+future index-AM embedded encoder path. It also exposes the non-mutating
+try-encode boundary used by status checks and operators.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_query_text(
@@ -24604,7 +24721,7 @@ BEGIN
                 || 'or run semantic maintenance before realtime model queries.';
     END IF;
 
-    encoded := ii42_model_encode_text(index_name, query_text);
+    encoded := ii42_model_encode_text_c(index_name, query_text);
 
     SELECT array_agg(value::int4 ORDER BY ordinality)
     INTO query_atoms
@@ -24755,7 +24872,7 @@ BEGIN
         RAISE EXCEPTION 'ii42 model query text must not be empty';
     END IF;
 
-    encoded := ii42_model_encode_text(index_name, query_text);
+    encoded := ii42_model_encode_text_c(index_name, query_text);
 
     SELECT array_agg(value::int4 ORDER BY ordinality)
     INTO query_atoms

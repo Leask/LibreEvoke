@@ -1990,10 +1990,12 @@ blocker, and `lock_owned_encoded_data_plane_first_attached` separately from the
 final `writer_ready` flag, so scheduling can prefer the encoded native-page path
 without over-claiming that final C/index-AM posting ingestion is attached.
 The native ingestion and posting-writer readiness surfaces now also carry the
-C/SPI query-time encoder failure-accounting seam:
-`c_spi_query_time_encoder_failure_accounting_attached=true` means the product
-path has a C entrypoint that validates the index/model boundary and delegates to
-the SQL helper status surface. That is intentionally distinct from the final
+C/SPI query-time encoder seams:
+`c_spi_query_time_encoder_invocation_attached=true` means product text-query
+helpers route normal query text encoding through `ii42_model_encode_text_c(...)`,
+and `c_spi_query_time_encoder_failure_accounting_attached=true` means status
+probes use the C/SPI non-mutating failure helper. Both still delegate to the
+existing SQL/runtime encoder, so they are intentionally distinct from the final
 embedded index-AM encoder flags, which remain false until query text encoding is
 owned fully by the index-AM/worker boundary.
 The aggregate mutable maintenance status now mirrors these replaceable seams at
@@ -2140,9 +2142,11 @@ flip. The profile now distinguishes maintenance-time encoder failure accounting,
 which is attached through the debt worker path, from query-time text encoding,
 which is attached at the SQL product-helper boundary through
 `ii42_model_query_text(...)`, `ii42_model_mutable_query_text(...)`, and
-`ii42_model_try_encode_text(...)`. That non-mutating boundary is also exposed
-through `ii42_model_try_encode_text_c(...)`, a C/SPI wrapper that validates the
-index/owner seam while preserving the same JSON failure-accounting contract.
+`ii42_model_try_encode_text(...)`. The normal encode path is also exposed through
+`ii42_model_encode_text_c(...)`; the non-mutating failure boundary is exposed
+through `ii42_model_try_encode_text_c(...)`, a stricter C/SPI wrapper that
+validates the index/owner seam while preserving the same JSON failure-accounting
+contract.
 The product query holder is explicitly the shared runtime service:
 `ii42_model_query_encoder_status(...)` reports that runtime service use is
 required, backend-local ONNX fallback is not attached, and any such fallback is

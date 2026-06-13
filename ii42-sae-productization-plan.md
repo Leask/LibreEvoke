@@ -1817,12 +1817,16 @@ Current completed slice:
     empty-tail/append-merge SQL orchestration. This keeps worker, manual, and
     explicit pre-encoded writer paths aligned around one encoded native-page
     boundary before the final C/index-AM writer lands.
-98. A210 exposes query-time encoder failure accounting through a C/SPI seam.
-    `ii42_model_try_encode_text_c(...)` validates the index/owner boundary and
-    delegates to the existing non-mutating `ii42_model_try_encode_text(...)`
-    status helper, so product probes can exercise the C entrypoint without
-    mutating semantic debt or native pages. `ii42_model_query_encoder_status(...)`
-    reports this separately as
+98. A210 exposes query-time encoder invocation and failure accounting through
+    C/SPI seams. Product text-query helpers now call
+    `ii42_model_encode_text_c(...)`, which validates the relation is an ii42
+    index and delegates to the existing SQL/runtime encoder without adding a
+    backend-local model holder. `ii42_model_try_encode_text_c(...)` still
+    validates the stricter index/owner probe boundary and delegates to the
+    non-mutating `ii42_model_try_encode_text(...)` status helper, so product
+    probes can exercise the C entrypoint without mutating semantic debt or
+    native pages. `ii42_model_query_encoder_status(...)` reports
+    `c_spi_query_time_encoder_invocation_attached=true` and separately reports
     `c_spi_query_time_encoder_failure_accounting_attached=true`, while the final
     embedded `index_am_query_time_encoder_*` flags remain false.
 99. A210 tightens lightweight fold preservation for native semantic side pages.
@@ -1912,6 +1916,7 @@ Current completed slice:
      writer gap into both the delta-segment and maintenance aggregate status,
      including fallback states where the model generation is not yet available.
      Query-time encoder status follows the same pattern: it now reports
+     `c_spi_query_time_encoder_invocation_attached=true`,
      `product_query_model_holder=shared_runtime_service`,
      `backend_local_model_session_allowed_for_product_query=false`, and
      `query_time_encoder_contract_gap=index_am_query_time_encoder_not_attached`
