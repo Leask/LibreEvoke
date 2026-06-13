@@ -389,6 +389,10 @@ because the native semantic/tombstone/debt-log side pages are cleared after
 fold apply; the folded base generation itself must carry enough verifiable
 metadata for operators and future C maintenance code to prove payload identity
 without re-reading the retired native tail.
+`ii42_model_mutable_maintenance_status(...)` now mirrors that manifest status
+under the base segment, maintenance view, and shared-holder readiness view, so
+the main lifecycle endpoint reports whether the folded native base manifest is
+present, valid, and why validation failed if it is not.
 
 Semantic maintenance now also repairs a stale native semantic debt-log snapshot
 before consuming semantic debt. The SQL ledger remains authoritative, but a

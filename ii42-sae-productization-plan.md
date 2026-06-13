@@ -1735,6 +1735,11 @@ Current completed slice:
     payload hash, bytes, row count, and payload parser validation. This closes
     the operator-facing verification gap between "fold apply succeeded" and
     "the active base still proves which native tail inputs it folded".
+91. `ii42_model_mutable_maintenance_status(...)` now surfaces that same
+    post-fold validation in the overall mutable-index lifecycle view. Operators
+    no longer need to call the manifest helper separately to see whether the
+    folded base generation still has a present, valid, fingerprint-matched
+    native-tail fold manifest after side pages have been cleared.
 
 Next engineering work:
 

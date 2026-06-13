@@ -19138,6 +19138,7 @@ DECLARE
     native_ingestion_plan jsonb;
     native_authority_handoff_plan jsonb;
     native_posting_writer_plan jsonb;
+    native_tail_fold_manifest_status jsonb;
     query_encoder_status jsonb;
     generation_cache_status jsonb;
     detail_error text;
@@ -19149,6 +19150,7 @@ DECLARE
     semantic_delta_error text;
     native_authority_handoff_error text;
     native_posting_writer_error text;
+    native_tail_fold_manifest_error text;
     generation_cache_error text;
     is_model_configured boolean := false;
     is_generation_configured boolean := false;
@@ -19171,6 +19173,8 @@ DECLARE
     native_debt_log_repair_due boolean := false;
     lightweight_fold_execution_ready boolean := false;
     lightweight_fold_blocker text := 'not_fold_due';
+    folded_native_base_manifest_valid boolean := false;
+    folded_native_base_manifest_present boolean := false;
     rebuild_required boolean := false;
     native_direct_route_enabled boolean := false;
     native_direct_record_stream_ready boolean := false;
@@ -19464,6 +19468,54 @@ BEGIN
         );
     END IF;
 
+    IF semantic_bridge_configured THEN
+        IF generation_exists THEN
+            BEGIN
+                native_tail_fold_manifest_status :=
+                    ii42_model_semantic_native_tail_fold_manifest_status(
+                        index_name
+                    );
+            EXCEPTION WHEN others THEN
+                native_tail_fold_manifest_error := SQLERRM;
+                native_tail_fold_manifest_status := jsonb_build_object(
+                    'api_version', 'A210',
+                    'operation',
+                        'semantic_native_tail_fold_manifest_status',
+                    'index_name', index_name::text,
+                    'generation_table', index_status->>'generation_table',
+                    'generation_id', index_status->>'generation_id',
+                    'manifest_present', false,
+                    'manifest_valid', false,
+                    'validation_reason',
+                        'native_tail_fold_manifest_status_unavailable',
+                    'error', native_tail_fold_manifest_error
+                );
+            END;
+        ELSE
+            native_tail_fold_manifest_status := jsonb_build_object(
+                'api_version', 'A210',
+                'operation', 'semantic_native_tail_fold_manifest_status',
+                'index_name', index_name::text,
+                'generation_table', index_status->>'generation_table',
+                'generation_id', index_status->>'generation_id',
+                'manifest_present', false,
+                'manifest_valid', false,
+                'validation_reason', 'model_generation_unavailable'
+            );
+        END IF;
+    ELSE
+        native_tail_fold_manifest_status := jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_tail_fold_manifest_status',
+            'index_name', index_name::text,
+            'generation_table', index_status->>'generation_table',
+            'generation_id', index_status->>'generation_id',
+            'manifest_present', false,
+            'manifest_valid', false,
+            'validation_reason', 'semantic_bridge_unconfigured'
+        );
+    END IF;
+
     BEGIN
         generation_cache_status := ii42_generation_cache_state_json(index_name);
     EXCEPTION WHEN others THEN
@@ -19564,6 +19616,20 @@ BEGIN
         WHEN NOT covered_delta_fold_due THEN 'not_fold_due'
         ELSE 'not_eligible'
     END;
+    folded_native_base_manifest_present := COALESCE(
+        (
+            native_tail_fold_manifest_status
+            ->>'manifest_present'
+        )::boolean,
+        false
+    );
+    folded_native_base_manifest_valid := COALESCE(
+        (
+            native_tail_fold_manifest_status
+            ->>'manifest_valid'
+        )::boolean,
+        false
+    );
     fold_payload_state := jsonb_build_object(
         'pending_total', pending_lexical_total,
         'pending_writes',
@@ -19898,12 +19964,33 @@ BEGIN
                     'error', native_posting_writer_error
                 )
             ),
+        'folded_native_base_manifest_status',
+            native_tail_fold_manifest_status,
+        'folded_native_base_manifest_present',
+            folded_native_base_manifest_present,
+        'folded_native_base_manifest_valid',
+            folded_native_base_manifest_valid,
+        'folded_native_base_manifest_validation_reason',
+            COALESCE(
+                native_tail_fold_manifest_status->>'validation_reason',
+                'native_tail_fold_manifest_status_unavailable'
+            ),
         'segments', jsonb_build_object(
             'base_segment', jsonb_build_object(
                 'generation_exists', generation_exists,
                 'generation_ready', generation_ready,
                 'generation_table', index_status->>'generation_table',
-                'generation_id', index_status->>'generation_id'
+                'generation_id', index_status->>'generation_id',
+                'folded_native_base_manifest_present',
+                    folded_native_base_manifest_present,
+                'folded_native_base_manifest_valid',
+                    folded_native_base_manifest_valid,
+                'folded_native_base_manifest_validation_reason',
+                    COALESCE(
+                        native_tail_fold_manifest_status
+                            ->>'validation_reason',
+                        'native_tail_fold_manifest_status_unavailable'
+                    )
             ),
             'delta_segment', jsonb_build_object(
                 'semantic_delta_overlay_api_available', true,
@@ -20326,7 +20413,20 @@ BEGIN
                 COALESCE(
                     native_posting_writer_plan->>'writer_blocker',
                     'posting_writer_plan_unavailable'
-                )
+                ),
+            'folded_native_base_manifest_status',
+                native_tail_fold_manifest_status,
+            'folded_native_base_manifest_present',
+                folded_native_base_manifest_present,
+            'folded_native_base_manifest_valid',
+                folded_native_base_manifest_valid,
+            'folded_native_base_manifest_validation_reason',
+                COALESCE(
+                    native_tail_fold_manifest_status->>'validation_reason',
+                    'native_tail_fold_manifest_status_unavailable'
+                ),
+            'lightweight_multi_delta_fold_post_fold_manifest_required',
+                true
         ),
         'shared_holder_readiness', jsonb_build_object(
             'base_generation_ready', generation_ready,
@@ -20383,6 +20483,15 @@ BEGIN
                 lightweight_fold_blocker,
             'lightweight_multi_delta_fold_payload_state',
                 fold_payload_state,
+            'folded_native_base_manifest_present',
+                folded_native_base_manifest_present,
+            'folded_native_base_manifest_valid',
+                folded_native_base_manifest_valid,
+            'folded_native_base_manifest_validation_reason',
+                COALESCE(
+                    native_tail_fold_manifest_status->>'validation_reason',
+                    'native_tail_fold_manifest_status_unavailable'
+                ),
             'native_semantic_repair_or_clear_due',
                 native_semantic_repair_or_clear_due,
             'native_semantic_debt_log_repair_due',
@@ -20645,6 +20754,8 @@ BEGIN
             'semantic_maintenance_plan', semantic_maintenance_plan,
             'semantic_delta_status', semantic_delta_status,
             'native_posting_writer_plan', native_posting_writer_plan,
+            'native_tail_fold_manifest_status',
+                native_tail_fold_manifest_status,
             'generation_cache_status', generation_cache_status,
             'overlay_status', overlay_status,
             'runtime_status', runtime_status,
@@ -20660,6 +20771,8 @@ BEGIN
             'overlay_error', overlay_error,
             'semantic_delta_error', semantic_delta_error,
             'native_posting_writer_error', native_posting_writer_error,
+            'native_tail_fold_manifest_error',
+                native_tail_fold_manifest_error,
             'generation_cache_error', generation_cache_error
         )
     )

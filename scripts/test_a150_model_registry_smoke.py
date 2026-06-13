@@ -9111,6 +9111,37 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 tail_fold_manifest_status;
         END IF;
 
+        SELECT ii42_model_mutable_maintenance_status(
+            'docs_direct_a150_idx'::regclass
+        )
+        INTO maintenance_plan_status;
+
+        IF (
+                maintenance_plan_status
+                #>>'{{maintenance,folded_native_base_manifest_valid}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance,folded_native_base_manifest_present}}'
+            )::boolean IS DISTINCT FROM true
+            OR maintenance_plan_status
+                #>>'{{maintenance,folded_native_base_manifest_validation_reason}}'
+                <> 'ok'
+            OR maintenance_plan_status
+                #>>'{{maintenance,folded_native_base_manifest_status,manifest_sha256}}'
+                <> tail_fold_manifest_status->>'manifest_sha256'
+            OR maintenance_plan_status
+                #>>'{{shared_holder_readiness,folded_native_base_manifest_valid}}'
+                <> 'true'
+            OR maintenance_plan_status
+                #>>'{{segments,base_segment,folded_native_base_manifest_valid}}'
+                <> 'true'
+        THEN
+            RAISE EXCEPTION
+                'A210 folded manifest not surfaced in maintenance status: %',
+                maintenance_plan_status;
+        END IF;
+
         SELECT array_agg(doc_id ORDER BY doc_ord)
         INTO folded_doc_ids
         FROM ii42_evidence_atom_dump_docs_with_ids((
