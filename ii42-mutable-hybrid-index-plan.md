@@ -365,6 +365,15 @@ maintenance uses this helper to expose the posting-writer lifecycle without
 calling the public wrapper and deadlocking on the same lock. This keeps manual,
 worker, and future C/index-AM posting-writer routes aligned around one JSON
 contract while the current data plane still runs over SQL/C primitives.
+Direct C try-maintain now preserves the same scheduler ordering under lexical
+rebuild pressure. When native semantic repair/clear, direct apply, tail fold, or
+publish/delete work is due, `ii42_index_try_maintain(...)` lets the native
+posting-writer path run before the online rebuild and returns the detailed
+lock-owned writer result if it makes progress. If that priority semantic work is
+attempted but blocked, try-maintain reports `mode=semantic_delta_priority`
+instead of rewriting the base payload. Lower-priority semantic debt still yields
+to lexical rebuilds, so this does not turn every semantic tail into a rebuild
+blocker.
 The encoded empty-tail and append/merge apply results now also expose
 `worker_handoff_contract = A210.encoded_native_page_apply.v1` plus the
 native-debt batch manifest hash, resolve-lock summary, and resolve-batch summary

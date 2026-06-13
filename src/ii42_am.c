@@ -1323,7 +1323,8 @@ static bool ii42_am_try_publish_sql_semantic_delta_generation(
 static bool ii42_am_try_maintain_sql_semantic_delta(
     Relation indexRelation,
     bool *attempted_out,
-    bool *error_out
+    bool *error_out,
+    char **result_out
 );
 static bool ii42_am_sql_semantic_plan_due(
     Relation indexRelation,
@@ -35642,7 +35643,8 @@ static bool
 ii42_am_try_maintain_sql_semantic_delta(
     Relation indexRelation,
     bool *attempted_out,
-    bool *error_out
+    bool *error_out,
+    char **result_out
 )
 {
     Oid index_oid = RelationGetRelid(indexRelation);
@@ -35654,6 +35656,7 @@ ii42_am_try_maintain_sql_semantic_delta(
     bool failed = false;
     bool spi_connected = false;
     bool isnull;
+    char *maintain_result = NULL;
 
     /*
      * A210 keeps semantic debt in SQL bridge tables until native semantic pages
@@ -35671,6 +35674,10 @@ ii42_am_try_maintain_sql_semantic_delta(
         {
             *error_out = false;
         }
+        if (result_out != NULL)
+        {
+            *result_out = NULL;
+        }
         return false;
     }
     if (!ii42_am_semantic_bridge_configured(indexRelation))
@@ -35682,6 +35689,10 @@ ii42_am_try_maintain_sql_semantic_delta(
         if (error_out != NULL)
         {
             *error_out = false;
+        }
+        if (result_out != NULL)
+        {
+            *result_out = NULL;
         }
         return false;
     }
@@ -35786,7 +35797,8 @@ ii42_am_try_maintain_sql_semantic_delta(
                 "            m#>>'{maintain_result,semantic_delta_publish,error}',"
                 "            ''"
                 "        ) IS NOT NULL"
-                "    ) FROM maintain), false)",
+                "    ) FROM maintain), false), "
+                "    COALESCE((SELECT m::text FROM maintain LIMIT 1), '')",
                 quote_identifier(schema_name),
                 index_oid,
                 quote_identifier(schema_name),
@@ -35835,6 +35847,28 @@ ii42_am_try_maintain_sql_semantic_delta(
                 {
                     failed = DatumGetBool(datum);
                 }
+
+                datum = SPI_getbinval(
+                    SPI_tuptable->vals[0],
+                    SPI_tuptable->tupdesc,
+                    4,
+                    &isnull
+                );
+                if (!isnull)
+                {
+                    char *value;
+
+                    value = SPI_getvalue(
+                        SPI_tuptable->vals[0],
+                        SPI_tuptable->tupdesc,
+                        4
+                    );
+                    if (value != NULL && value[0] != '\0')
+                    {
+                        maintain_result = SPI_palloc(strlen(value) + 1);
+                        strcpy(maintain_result, value);
+                    }
+                }
             }
         }
 
@@ -35859,6 +35893,10 @@ ii42_am_try_maintain_sql_semantic_delta(
     if (error_out != NULL)
     {
         *error_out = failed;
+    }
+    if (result_out != NULL)
+    {
+        *result_out = maintain_result;
     }
     return maintained;
 }
@@ -36813,6 +36851,16 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
             int threshold;
             int delta_bytes_threshold;
             bool lexical_due_after_bridge = false;
+            bool semantic_due = false;
+            bool semantic_urgent = false;
+            bool semantic_shared_resident_repair = false;
+            bool native_semantic_repair_or_clear = false;
+            bool native_semantic_direct_apply_due = false;
+            bool native_semantic_tail_fold_due = false;
+            bool semantic_delta_publish_or_delete = false;
+            bool semantic_lifecycle_priority_due = false;
+            bool semantic_lifecycle_preempts_rebuild = false;
+            char *semantic_delta_result = NULL;
 
             ii42_am_read_meta(indexRelation, &meta);
             ii42_am_payload_health(indexRelation, &meta, &health);
@@ -36835,6 +36883,26 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                 &shared_resident,
                 NULL
             );
+            semantic_due = ii42_am_sql_semantic_plan_due(
+                indexRelation,
+                NULL,
+                NULL,
+                &semantic_urgent,
+                &semantic_shared_resident_repair,
+                &native_semantic_repair_or_clear,
+                &native_semantic_direct_apply_due,
+                &native_semantic_tail_fold_due,
+                &semantic_delta_publish_or_delete
+            );
+            semantic_lifecycle_priority_due = semantic_due && (
+                semantic_shared_resident_repair ||
+                native_semantic_repair_or_clear ||
+                native_semantic_direct_apply_due ||
+                native_semantic_tail_fold_due ||
+                semantic_delta_publish_or_delete
+            );
+            semantic_lifecycle_preempts_rebuild =
+                force_full_rebuild && semantic_lifecycle_priority_due;
             if (!force_full_rebuild && shared_resident)
             {
                 published_shared_delta =
@@ -36844,13 +36912,23 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                         &delta_publish_result
                     );
             }
-            if (!force_full_rebuild)
+            if (!force_full_rebuild || semantic_lifecycle_priority_due)
             {
+                /*
+                 * Native semantic repair/direct-apply/tail-fold work has to
+                 * converge before a lexical base rebuild rewrites relation
+                 * pages. The SQL due helper and worker comparator already rank
+                 * those lifecycle transitions above lexical rebuild pressure;
+                 * keep this direct try-maintain path aligned with that ordering.
+                 * Ordinary non-priority semantic debt still yields to lexical
+                 * rebuilds when force_full_rebuild is true.
+                 */
                 maintained_semantic_delta =
                     ii42_am_try_maintain_sql_semantic_delta(
                         indexRelation,
                         &attempted_semantic_delta,
-                        &failed_semantic_delta
+                        &failed_semantic_delta,
+                        &semantic_delta_result
                     );
             }
             if (published_shared_delta || maintained_semantic_delta)
@@ -36873,10 +36951,19 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                 }
                 else if (maintained_semantic_delta)
                 {
-                    result = cstring_to_text(
-                        "ii42_maintenance_result(maintained=true, "
-                        "reason=semantic_delta, mode=semantic_delta)"
-                    );
+                    if (semantic_lifecycle_preempts_rebuild &&
+                        semantic_delta_result != NULL &&
+                        semantic_delta_result[0] != '\0')
+                    {
+                        result = cstring_to_text(semantic_delta_result);
+                    }
+                    else
+                    {
+                        result = cstring_to_text(
+                            "ii42_maintenance_result(maintained=true, "
+                            "reason=semantic_delta, mode=semantic_delta)"
+                        );
+                    }
                 }
                 else
                 {
@@ -36918,6 +37005,38 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                 online_rebuild_due =
                     online_rebuild_due || lexical_due_after_bridge;
                 if (
+                    semantic_lifecycle_preempts_rebuild &&
+                    (attempted_semantic_delta || failed_semantic_delta)
+                )
+                {
+                    /*
+                     * Do not let a lexical rebuild overtake a native semantic
+                     * lifecycle transition that the global scheduler ranked
+                     * higher. If it made no progress, report that precisely and
+                     * let the next touch/worker cycle retry or surface the
+                     * semantic blocker instead of rewriting the base payload.
+                     */
+                    result = cstring_to_text(psprintf(
+                        "ii42_maintenance_result(maintained=false, "
+                        "reason=%s, mode=semantic_delta_priority, "
+                        "semantic_delta_attempted=%s, "
+                        "semantic_delta_error=%s, "
+                        "native_semantic_repair_or_clear=%s, "
+                        "native_semantic_direct_apply_due=%s, "
+                        "native_semantic_tail_fold_due=%s, "
+                        "semantic_delta_publish_or_delete=%s)",
+                        failed_semantic_delta
+                            ? "semantic_delta_error"
+                            : "semantic_delta_no_progress",
+                        attempted_semantic_delta ? "true" : "false",
+                        failed_semantic_delta ? "true" : "false",
+                        native_semantic_repair_or_clear ? "true" : "false",
+                        native_semantic_direct_apply_due ? "true" : "false",
+                        native_semantic_tail_fold_due ? "true" : "false",
+                        semantic_delta_publish_or_delete ? "true" : "false"
+                    ));
+                }
+                else if (
                     !lexical_due_after_bridge &&
                     (attempted_semantic_delta || failed_semantic_delta)
                 )

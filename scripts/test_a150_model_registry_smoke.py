@@ -7042,6 +7042,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         native_tombstones jsonb;
         tail_fold_plan jsonb;
         blocked_tail_fold_plan jsonb;
+        tail_fold_try_result text;
         tail_fold_result jsonb;
         tail_fold_manifest_status jsonb;
         maintenance_plan_status jsonb;
@@ -9411,11 +9412,57 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 tail_fold_plan;
         END IF;
 
-        SELECT ii42_model_semantic_debt_maintain(
-            'docs_direct_a150_idx'::regclass,
-            10
-        )
-        INTO tail_fold_result;
+        ALTER INDEX docs_direct_a150_idx SET (auto_rebuild_threshold = 1);
+        INSERT INTO docs_direct (body)
+        VALUES ('lexical rebuild pressure while native semantic tail folds');
+
+        SELECT ii42_index_try_maintain('docs_direct_a150_idx'::regclass)
+        INTO tail_fold_try_result;
+
+        IF tail_fold_try_result LIKE '%reason=online_rebuild%'
+            OR tail_fold_try_result LIKE '%mode=online%' THEN
+            RAISE EXCEPTION
+                'A210 try-maintain let lexical rebuild overtake native tail fold: %',
+                tail_fold_try_result;
+        END IF;
+
+        tail_fold_result := tail_fold_try_result::jsonb;
+
+        IF tail_fold_result->>'operation'
+                = 'semantic_native_posting_writer_apply_locked' THEN
+            IF tail_fold_result->>'reason'
+                    <> 'native_semantic_tail_fold_converged'
+                OR (tail_fold_result->>'applied')::boolean
+                    IS DISTINCT FROM true
+                OR tail_fold_result->>'semantic_posting_materialization_route'
+                    <> 'native_semantic_tail_fold'
+                OR tail_fold_result->>'maintenance_lock_source'
+                    <> 'caller_owned_maintenance_lock'
+                OR (
+                    tail_fold_result
+                    ->>'single_call_c_index_am_posting_writer_attached'
+                )::boolean IS DISTINCT FROM false
+                OR tail_fold_result->'maintain_result' IS NULL THEN
+                RAISE EXCEPTION
+                    'A210 try-maintain native-priority writer shape mismatch: %',
+                    tail_fold_result;
+            END IF;
+
+            tail_fold_result :=
+                tail_fold_result->'maintain_result'
+                || jsonb_build_object(
+                    'maintenance_lock_acquired',
+                        (
+                            tail_fold_result
+                            ->>'maintenance_lock_acquired'
+                        )::boolean,
+                    'maintenance_lock_source',
+                        tail_fold_result->>'maintenance_lock_source',
+                    'semantic_delta_materialization_source',
+                        tail_fold_result
+                        ->>'semantic_posting_materialization_route'
+                );
+        END IF;
 
         IF tail_fold_result->>'api_version' <> 'A210'
             OR tail_fold_result->>'operation' <> 'semantic_debt_maintain'
@@ -9428,7 +9475,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 tail_fold_result->>'maintenance_lock_acquired'
             )::boolean IS DISTINCT FROM true
             OR tail_fold_result->>'maintenance_lock_source'
-                <> 'ii42_index_try_maintenance_lock'
+                NOT IN (
+                    'ii42_index_try_maintenance_lock',
+                    'caller_owned_maintenance_lock'
+                )
             OR tail_fold_result->>'semantic_delta_materialization_source'
                 <> 'native_semantic_tail_fold'
             OR (

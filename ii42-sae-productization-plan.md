@@ -1846,6 +1846,16 @@ Current completed slice:
      lifecycle proof for the current C/SPI seam without changing the strict final
      writer truth: `single_call_c_index_am_posting_writer_attached=false` until
      SQL orchestration is replaced by the index-AM writer body.
+104. A210 keeps native semantic lifecycle work ahead of lexical rebuild pressure
+     in direct C try-maintain. If an index has both lexical rebuild pressure and
+     priority semantic work such as native repair/clear, direct native apply, or
+     native-tail fold, `ii42_index_try_maintain(...)` now attempts the semantic
+     posting-writer path first and returns its detailed lock-owned writer result
+     when it makes progress. If that priority semantic transition is attempted
+     but blocked, the result stays in `mode=semantic_delta_priority` instead of
+     falling through to an online rebuild. Ordinary low-priority semantic debt
+     still yields to lexical rebuild pressure, matching the SQL due helper and C
+     worker comparator without broadening rebuild scope.
 
 Next engineering work:
 
