@@ -93,11 +93,23 @@ def setup_schema(args: argparse.Namespace) -> None:
             ON {SCHEMA}.docs USING ii42 (tokens)
             WITH (
                 consistency = 'eventual',
-                auto_rebuild_threshold = 1000000
+                auto_rebuild_threshold = 1
             );
 
-        INSERT INTO {SCHEMA}.docs VALUES
-            ({args.row_count + 1}, ARRAY['cancel','pending','delta']);
+        /*
+         * Use an oversized value so the pending write is counter-only rather
+         * than a payload-complete mini delta. That forces the retry path to run
+         * the online rebuild machinery instead of immediately succeeding
+         * through the lightweight fold fast path.
+         */
+        INSERT INTO {SCHEMA}.docs
+        SELECT
+            {args.row_count + 1},
+            array_agg(
+                'cancel_pending_counter_only_' ||
+                g::text || '_' || md5(g::text)
+            )
+        FROM generate_series(1, 5000) AS g;
         ''',
     )
 
