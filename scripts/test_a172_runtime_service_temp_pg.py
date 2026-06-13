@@ -115,6 +115,215 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
         raise AssertionError(f'runtime service missed successes: {status}')
 
 
+def run_maintenance_lock_contention_probe(
+    socket_dir: Path,
+    port: int,
+) -> None:
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+    doc_key = 'runtime-lock-doc'
+    input_text = 'runtime lock contention should not encode'
+
+    with (
+        psycopg.connect(dsn, autocommit=False) as lock_conn,
+        psycopg.connect(dsn, autocommit=True) as worker_conn,
+    ):
+        lock_acquired = False
+        try:
+            with lock_conn.cursor() as lock_cur:
+                for _ in range(40):
+                    lock_cur.execute(
+                        """
+                        SELECT ii42_index_try_maintenance_lock(
+                            'docs_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    lock_acquired = bool(lock_cur.fetchone()[0])
+                    if lock_acquired:
+                        break
+                    time.sleep(0.05)
+
+                if not lock_acquired:
+                    raise AssertionError(
+                        'could not acquire maintenance lock for A172 probe',
+                    )
+
+                lock_cur.execute(
+                    """
+                    SELECT ii42_index_maintenance_lock_held(
+                        'docs_body_idx'::regclass
+                    )
+                    """,
+                )
+                if bool(lock_cur.fetchone()[0]) is not True:
+                    raise AssertionError(
+                        'maintenance lock helper did not report held lock',
+                    )
+
+                with worker_conn.cursor() as worker_cur:
+                    worker_cur.execute('SELECT ii42_onnxruntime_cache_clear()')
+                    worker_cur.execute('SELECT ii42_runtime_service_status()')
+                    service_status = worker_cur.fetchone()[0]
+                    successes_before = int(service_status['successes'])
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_semantic_debt_record(
+                            'a172_service.semantic_debt'::regclass,
+                            'docs_body_idx'::regclass,
+                            %s,
+                            'encode',
+                            NULL::tid,
+                            %s,
+                            NULL,
+                            '{"source": "a172-runtime-lock-contention"}'::jsonb
+                        )
+                        """,
+                        (doc_key, input_text),
+                    )
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_semantic_debt_maintain(
+                            'docs_body_idx'::regclass,
+                            8
+                        )
+                        """,
+                    )
+                    maintain_status = worker_cur.fetchone()[0]
+                    if maintain_status.get('reason') != 'maintenance_lock_busy':
+                        raise AssertionError(
+                            'maintenance did not skip busy lock: '
+                            f'{maintain_status}',
+                        )
+                    if maintain_status.get('maintained') is not False:
+                        raise AssertionError(
+                            'busy-lock maintenance reported progress: '
+                            f'{maintain_status}',
+                        )
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_semantic_debt_status(
+                            'a172_service.semantic_debt'::regclass,
+                            'docs_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    debt_status = worker_cur.fetchone()[0]
+                    if int(debt_status['pending_total_tuples']) < 1:
+                        raise AssertionError(
+                            'busy-lock maintenance consumed semantic debt: '
+                            f'{debt_status}',
+                        )
+
+                    worker_cur.execute('SELECT ii42_runtime_service_status()')
+                    status_after_busy_lock = worker_cur.fetchone()[0]
+                    successes_after = int(status_after_busy_lock['successes'])
+                    if successes_after != successes_before:
+                        raise AssertionError(
+                            'busy-lock maintenance reached shared runtime: '
+                            f'before={successes_before}, '
+                            f'after={successes_after}',
+                        )
+
+                    worker_cur.execute('SELECT ii42_onnxruntime_cache_state()')
+                    cache_state = worker_cur.fetchone()[0]
+                    if bool(cache_state['has_session']) is not False:
+                        raise AssertionError(
+                            'busy-lock maintenance created backend-local '
+                            f'ONNX cache: {cache_state}',
+                        )
+        finally:
+            if lock_acquired:
+                with lock_conn.cursor() as lock_cur:
+                    lock_cur.execute(
+                        """
+                        SELECT ii42_index_maintenance_unlock(
+                            'docs_body_idx'::regclass
+                        )
+                        """,
+                    )
+            lock_conn.commit()
+
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute('SELECT ii42_runtime_service_status()')
+            successes_before = int(cur.fetchone()[0]['successes'])
+            cur.execute(
+                """
+                SELECT ii42_model_semantic_debt_maintain(
+                    'docs_body_idx'::regclass,
+                    8
+                )
+                """,
+            )
+            maintain_status = cur.fetchone()[0]
+            if maintain_status.get('operation') != 'semantic_debt_maintain':
+                raise AssertionError(
+                    'post-lock maintenance returned wrong operation: '
+                    f'{maintain_status}',
+                )
+            if maintain_status.get('maintained') is not True:
+                raise AssertionError(
+                    'post-lock maintenance did not converge: '
+                    f'{maintain_status}',
+                )
+            if int(maintain_status.get('encoded_rows', 0)) != 1:
+                raise AssertionError(
+                    'post-lock maintenance did not encode one row: '
+                    f'{maintain_status}',
+                )
+
+            cur.execute('SELECT ii42_runtime_service_status()')
+            successes_after = int(cur.fetchone()[0]['successes'])
+            if successes_after <= successes_before:
+                raise AssertionError(
+                    'post-lock maintenance did not use shared runtime: '
+                    f'before={successes_before}, after={successes_after}',
+                )
+
+            cur.execute(
+                """
+                SELECT ii42_model_semantic_debt_status(
+                    'a172_service.semantic_debt'::regclass,
+                    'docs_body_idx'::regclass
+                )
+                """,
+            )
+            debt_status = cur.fetchone()[0]
+            if int(debt_status['pending_total_tuples']) != 0:
+                raise AssertionError(
+                    'post-lock maintenance left pending debt: '
+                    f'{debt_status}',
+                )
+
+            cur.execute(
+                """
+                SELECT count(*)
+                FROM a172_service.mutable_overlay
+                WHERE index_oid = 'docs_body_idx'::regclass
+                    AND doc_key = %s
+                    AND operation = 'delta'
+                """,
+                (doc_key,),
+            )
+            overlay_rows = int(cur.fetchone()[0])
+            if overlay_rows != 1:
+                raise AssertionError(
+                    'post-lock maintenance did not materialize overlay row: '
+                    f'{overlay_rows}',
+                )
+
+            cur.execute('SELECT ii42_onnxruntime_cache_state()')
+            cache_state = cur.fetchone()[0]
+            if bool(cache_state['has_session']) is not False:
+                raise AssertionError(
+                    'post-lock maintenance created backend-local ONNX cache: '
+                    f'{cache_state}',
+                )
+
+
 def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
     dsn = f'host={socket_dir} port={port} dbname=postgres'
     insert_body = 'automatic runtime service dml insert'
@@ -1021,6 +1230,7 @@ def main() -> None:
             started = True
             try:
                 psql(psql_bin, socket_dir, port, runtime_service_sql(model_path))
+                run_maintenance_lock_contention_probe(socket_dir, port)
                 run_dml_background_maintenance_probe(socket_dir, port)
                 run_concurrent_runtime_queries(socket_dir, port)
                 run_app_role_product_query(psql_bin, socket_dir, port)

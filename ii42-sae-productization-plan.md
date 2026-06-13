@@ -82,14 +82,17 @@ Implemented and verified:
   A172 runtime-service smoke also records ONNX-backed semantic debt and proves
   direct semantic maintenance plus the automatic `ii42_index_maintain_due(...)`
   helper and committed `ii42_index_touch_maintenance()` worker wakeup advance
-  through the shared runtime service. It also commits real eventual
-  model-backed `INSERT`, indexed-text `UPDATE`, and `DELETE` plus `VACUUM`
-  operations and proves the post-commit/post-VACUUM background worker
-  materializes DML semantic deltas and tombstones without creating a
-  backend-local ONNX session in the foreground backend. The same probe verifies
-  aborted model-backed DML leaves no heap row, semantic debt, or mutable overlay
-  residue after rollback and does not send the aborted row to the shared
-  runtime service;
+  through the shared runtime service. It also holds the per-index maintenance
+  lock from another backend and proves direct semantic maintenance returns
+  `maintenance_lock_busy` without touching the shared runtime or a backend-local
+  ONNX session, then converges the same debt after the lock is released. It also
+  commits real eventual model-backed `INSERT`, indexed-text `UPDATE`, and
+  `DELETE` plus `VACUUM` operations and proves the post-commit/post-VACUUM
+  background worker materializes DML semantic deltas and tombstones without
+  creating a backend-local ONNX session in the foreground backend. The same
+  probe verifies aborted model-backed DML leaves no heap row, semantic debt, or
+  mutable overlay residue after rollback and does not send the aborted row to
+  the shared runtime service;
 - backend-local ONNX session cache diagnostics and clear helper for direct
   runtime debugging only;
 - A172b runtime ABI/decode contract and `bm25sae_v1` scoring contract SQL
