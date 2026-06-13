@@ -138,7 +138,11 @@ Implemented and verified:
   MVCC-visible query filtering, VACUUM-assisted delete accounting, and blocking
   maintenance convergence. This keeps lexical/TID freshness debt separate from
   semantic encode debt while proving that the index remains queryable before
-  convergence and clean after explicit maintenance;
+  convergence and clean after explicit maintenance. The same smoke now also
+  lets `ii42_index_maintain_due(...)` consume an insert-origin semantic encode
+  debt row and verifies the resulting delta overlay plus clean native debt-log
+  mirror, so foreground INSERT/changed-UPDATE encode debt and VACUUM-origin
+  delete debt both have automatic maintenance convergence coverage;
 - Query SRF result TIDs now follow the same HOT/MVCC visibility boundary used
   by PostgreSQL index scans. The visibility helper returns the currently visible
   heap tuple TID for SQL-facing SRF results, so non-indexed HOT updates do not

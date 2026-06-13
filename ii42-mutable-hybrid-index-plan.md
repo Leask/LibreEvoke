@@ -202,8 +202,11 @@ Verified A200e/A200f properties:
 - foreground index-AM inserts and changed updates now call the configured
   semantic debt bridge automatically for text-like model-backed indexes. The
   current bridge records encode debt into the SQL ledger and mirrors pending
-  rows into the native debt-log pages; direct native debt ownership remains a
-  later step.
+  rows into the native debt-log pages. The A210 smoke now drives an
+  insert-origin encode debt row through `ii42_index_maintain_due(...)` and
+  verifies the resulting semantic delta plus clean native debt-log mirror, so
+  ordinary eventual INSERT/changed-UPDATE semantic debt has an automatic
+  convergence proof. Direct native debt ownership remains a later step.
 - heap deletes follow PostgreSQL index-AM semantics: there is no per-row DELETE
   statement callback, so ii42 records semantic delete debt from the
   `ambulkdelete`/VACUUM exact-delete callback. The AM batches confirmed-dead
