@@ -195,6 +195,10 @@ Product runtime owns model sessions in a shared worker:
   accelerator packages named `cuda` and `coreml`;
 - if the shared service is unavailable, model-backed SAE text query is
   unavailable rather than falling back to per-backend model loading.
+  `scripts/test_a173_runtime_service_required_smoke.py` locks this negative
+  path by starting PostgreSQL without `shared_preload_libraries = 'ii42'` and
+  verifying that ONNX-backed product search fails before any backend-local
+  model session can be used.
 
 ## Error Rules
 

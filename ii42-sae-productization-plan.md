@@ -146,6 +146,10 @@ Implemented and verified:
 - bounded `ii42.onnxruntime_session_cache_size` policy retained for direct
   ONNX debug helpers; product text query sessions are owned by the shared
   runtime worker;
+- A173 runtime-service requirement smoke proves that an ONNX-backed product
+  index without `shared_preload_libraries = 'ii42'` reports the shared runtime
+  as unavailable and rejects string-first product search instead of falling
+  back to backend-local model loading;
 - manifest-driven ONNX Runtime input/output tensor names through
   `runtime_io`;
 - top-level model deployment readiness summary for atom/text query paths;
