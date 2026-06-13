@@ -117,14 +117,101 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
 
 def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
     dsn = f'host={socket_dir} port={port} dbname=postgres'
-    body = 'automatic runtime service dml insert'
+    insert_body = 'automatic runtime service dml insert'
+    update_body = 'automatic runtime service dml update'
 
     with psycopg.connect(dsn, autocommit=True) as conn:
         with conn.cursor() as cur:
+            def runtime_successes() -> int:
+                cur.execute('SELECT ii42_runtime_service_status()')
+                return int(cur.fetchone()[0]['successes'])
+
+            def fetch_dml_debt_row(body: str, label: str) -> tuple:
+                cur.execute(
+                    """
+                    SELECT doc_key, state, metadata
+                    FROM a172_service.semantic_debt
+                    WHERE index_oid = 'docs_body_idx'::regclass
+                        AND input_text = %s
+                    ORDER BY updated_at DESC
+                    LIMIT 1
+                    """,
+                    (body,),
+                )
+                debt_row = cur.fetchone()
+                if debt_row is None:
+                    raise AssertionError(
+                        f'DML {label} did not record semantic debt',
+                    )
+                doc_key, state, metadata = debt_row
+                if metadata.get('recorded_by') != 'ii42_aminsert':
+                    raise AssertionError(
+                        f'DML {label} debt metadata mismatch: {metadata}',
+                    )
+                if metadata.get('recording_scope') != 'index_am_dml_encode':
+                    raise AssertionError(
+                        f'DML {label} debt scope mismatch: {metadata}',
+                    )
+                if state not in {'pending', 'encoded'}:
+                    raise AssertionError(
+                        f'DML {label} debt state mismatch: {state}',
+                    )
+                return debt_row
+
+            def wait_for_convergence(
+                expected_encoded: int,
+                successes_before: int,
+                label: str,
+            ) -> None:
+                debt_status = None
+                successes_after = None
+                for _ in range(240):
+                    cur.execute(
+                        """
+                        SELECT ii42_model_semantic_debt_status(
+                            'a172_service.semantic_debt'::regclass,
+                            'docs_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    debt_status = cur.fetchone()[0]
+                    successes_after = runtime_successes()
+                    if (
+                        int(debt_status['pending_total_tuples']) == 0
+                        and int(debt_status['encoded_tuples'])
+                            >= expected_encoded
+                        and successes_after > successes_before
+                    ):
+                        return
+                    time.sleep(0.05)
+                raise AssertionError(
+                    f'DML {label} background worker did not converge through '
+                    f'shared runtime service: debt={debt_status}, '
+                    f'before={successes_before}, after={successes_after}',
+                )
+
+            def assert_overlay_row(doc_key: str, heap_tid: object) -> None:
+                cur.execute(
+                    """
+                    SELECT count(*)
+                    FROM a172_service.mutable_overlay
+                    WHERE index_oid = 'docs_body_idx'::regclass
+                        AND doc_key = %s
+                        AND heap_tid = %s::tid
+                        AND operation = 'delta'
+                    """,
+                    (doc_key, str(heap_tid)),
+                )
+                overlay_rows = int(cur.fetchone()[0])
+                if overlay_rows != 1:
+                    raise AssertionError(
+                        'DML worker did not materialize row: '
+                        f'doc_key={doc_key}, tid={heap_tid}, '
+                        f'overlay_rows={overlay_rows}',
+                    )
+
             cur.execute('SELECT ii42_onnxruntime_cache_clear()')
-            cur.execute('SELECT ii42_runtime_service_status()')
-            service_before = cur.fetchone()[0]
-            successes_before = int(service_before['successes'])
+            successes_before_insert = runtime_successes()
 
             cur.execute(
                 """
@@ -132,67 +219,25 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
                 VALUES (4, %s)
                 RETURNING ctid
                 """,
-                (body,),
+                (insert_body,),
             )
             inserted_tid = cur.fetchone()[0]
+            inserted_doc_key = fetch_dml_debt_row(insert_body, 'insert')[0]
+            wait_for_convergence(4, successes_before_insert, 'insert')
 
+            successes_before_update = runtime_successes()
             cur.execute(
                 """
-                SELECT doc_key, state, metadata
-                FROM a172_service.semantic_debt
-                WHERE index_oid = 'docs_body_idx'::regclass
-                    AND input_text = %s
-                ORDER BY updated_at DESC
-                LIMIT 1
+                UPDATE docs
+                SET body = %s
+                WHERE id = 4
+                RETURNING ctid
                 """,
-                (body,),
+                (update_body,),
             )
-            debt_row = cur.fetchone()
-            if debt_row is None:
-                raise AssertionError(
-                    'DML insert did not record semantic debt',
-                )
-            doc_key, state, metadata = debt_row
-            if metadata.get('recorded_by') != 'ii42_aminsert':
-                raise AssertionError(
-                    f'DML semantic debt metadata mismatch: {metadata}',
-                )
-            if metadata.get('recording_scope') != 'index_am_dml_encode':
-                raise AssertionError(
-                    f'DML semantic debt scope mismatch: {metadata}',
-                )
-            if state not in {'pending', 'encoded'}:
-                raise AssertionError(
-                    f'DML semantic debt state mismatch: {state}',
-                )
-
-            debt_status = None
-            service_after = None
-            for _ in range(240):
-                cur.execute(
-                    """
-                    SELECT ii42_model_semantic_debt_status(
-                        'a172_service.semantic_debt'::regclass,
-                        'docs_body_idx'::regclass
-                    )
-                    """,
-                )
-                debt_status = cur.fetchone()[0]
-                cur.execute('SELECT ii42_runtime_service_status()')
-                service_after = cur.fetchone()[0]
-                if (
-                    int(debt_status['pending_total_tuples']) == 0
-                    and int(debt_status['encoded_tuples']) >= 4
-                    and int(service_after['successes']) > successes_before
-                ):
-                    break
-                time.sleep(0.05)
-            else:
-                raise AssertionError(
-                    'DML background worker did not converge through '
-                    f'shared runtime service: debt={debt_status}, '
-                    f'before={service_before}, after={service_after}',
-                )
+            updated_tid = cur.fetchone()[0]
+            updated_doc_key = fetch_dml_debt_row(update_body, 'update')[0]
+            wait_for_convergence(5, successes_before_update, 'update')
 
             cur.execute(
                 """
@@ -203,29 +248,13 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
                 """,
             )
             overlay_status = cur.fetchone()[0]
-            if int(overlay_status['delta_rows']) < 4:
+            if int(overlay_status['delta_rows']) < 5:
                 raise AssertionError(
                     f'DML worker did not write overlay delta: {overlay_status}',
                 )
 
-            cur.execute(
-                """
-                SELECT count(*)
-                FROM a172_service.mutable_overlay
-                WHERE index_oid = 'docs_body_idx'::regclass
-                    AND doc_key = %s
-                    AND heap_tid = %s::tid
-                    AND operation = 'delta'
-                """,
-                (doc_key, str(inserted_tid)),
-            )
-            overlay_rows = int(cur.fetchone()[0])
-            if overlay_rows != 1:
-                raise AssertionError(
-                    'DML worker did not materialize the inserted row: '
-                    f'doc_key={doc_key}, tid={inserted_tid}, '
-                    f'overlay_rows={overlay_rows}',
-                )
+            assert_overlay_row(inserted_doc_key, inserted_tid)
+            assert_overlay_row(updated_doc_key, updated_tid)
 
             cur.execute('SELECT ii42_onnxruntime_cache_state()')
             cache_after = cur.fetchone()[0]
