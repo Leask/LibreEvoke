@@ -7960,7 +7960,7 @@ AS $$
         ),
         'a200_scope', jsonb_build_object(
             'adds_status_shape', true,
-            'changes_write_path', false,
+            'changes_write_path', true,
             'changes_query_path', true,
             'adds_sql_semantic_delta_overlay', true,
             'adds_semantic_debt_ledger', true,
@@ -7969,6 +7969,9 @@ AS $$
             'adds_semantic_threshold_plan', true,
             'adds_wal_vacuum_failure_safety_checks', true,
             'adds_configured_foreground_debt_bridge', true,
+            'index_am_foreground_semantic_debt_recording_attached', true,
+            'index_am_foreground_semantic_debt_recording_scope',
+                'eventual_insert_update_encode_debt_to_sql_ledger_and_native_log_mirror',
             'adds_compaction_finalizer', true,
             'adds_physical_semantic_delta', true,
             'adds_native_semantic_delta_pages', true,
@@ -19166,11 +19169,11 @@ BEGIN
         doc_ctid,
         input_text,
         base_doc_ord,
-        COALESCE(metadata, '{}'::jsonb)
-            || jsonb_build_object(
+        jsonb_build_object(
                 'recorded_by',
                 'ii42_model_semantic_debt_record_index'
             )
+            || COALESCE(metadata, '{}'::jsonb)
     );
 
     RETURN result || jsonb_build_object(

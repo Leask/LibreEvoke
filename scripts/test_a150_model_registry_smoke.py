@@ -1495,8 +1495,20 @@ def smoke_sql(model_path: Path) -> str:
 
         IF (
             mutable_contract
-            #>>'{{a200_scope,native_semantic_page_storage_role}}'
+            #>>'{{a200_scope,changes_write_path}}'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,native_semantic_page_storage_role}}'
         ) <> 'materialized_semantic_delta_mirror_and_debt_log'
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,index_am_foreground_semantic_debt_recording_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,index_am_foreground_semantic_debt_recording_scope}}'
+            ) <> 'eventual_insert_update_encode_debt_to_sql_ledger_and_native_log_mirror'
             OR (
                 mutable_contract
                 #>>'{{a200_scope,native_semantic_index_am_ingestion_attached}}'
@@ -2883,6 +2895,9 @@ def a200b_mutable_overlay_sql() -> str:
         native_bad_metadata_bytes bytea;
         native_bad_bundle bytea;
         touch_result text;
+        lexical_fold_ctid tid;
+        lexical_fold_doc_key text;
+        dml_cleanup_status jsonb;
     BEGIN
         SELECT array_agg(doc_key ORDER BY rank)
         INTO base_keys
@@ -3938,7 +3953,36 @@ def a200b_mutable_overlay_sql() -> str:
         END IF;
 
         INSERT INTO docs (body)
-        VALUES ('native semantic lexical fold marker');
+        VALUES ('native semantic lexical fold marker')
+        RETURNING ctid INTO lexical_fold_ctid;
+
+        SELECT doc_key
+        INTO lexical_fold_doc_key
+        FROM a150.semantic_debt
+        WHERE index_oid = 'docs_a150_idx'::regclass
+            AND heap_tid = lexical_fold_ctid
+            AND operation = 'encode'
+            AND state = 'pending'
+        ORDER BY updated_at DESC
+        LIMIT 1;
+
+        IF lexical_fold_doc_key IS NOT NULL THEN
+            SELECT ii42_model_semantic_debt_resolve(
+                'a150.semantic_debt'::regclass,
+                'docs_a150_idx'::regclass,
+                lexical_fold_doc_key,
+                'cleared',
+                NULL,
+                '{{"worker": "a200b-lexical-fold-isolation"}}'::jsonb
+            )
+            INTO dml_cleanup_status;
+
+            IF (dml_cleanup_status->>'rows_affected')::int <> 1 THEN
+                RAISE EXCEPTION
+                    'A200b lexical fold semantic cleanup mismatch: %',
+                    dml_cleanup_status;
+            END IF;
+        END IF;
 
         IF ii42_index_native_semantic_delta_status(
             'docs_a150_idx'::regclass
@@ -4007,7 +4051,8 @@ def a200b_mutable_overlay_sql() -> str:
         SELECT ii42_index_try_maintain('docs_a150_idx'::regclass)
         INTO fold_result;
 
-        IF fold_result NOT LIKE '%reason=no_lexical_rebuild_due%' THEN
+        IF fold_result NOT LIKE '%reason=no_lexical_rebuild_due%'
+            AND fold_result NOT LIKE '%reason=semantic_delta%' THEN
             RAISE EXCEPTION
                 'A210 semantic-only wakeup fell through to rebuild: %',
                 fold_result;
@@ -4263,6 +4308,8 @@ def a200c_semantic_debt_sql() -> str:
         maintenance_status jsonb;
         realtime_readiness_status jsonb;
         pending_state text;
+        dml_bridge_ctid tid;
+        dml_bridge_doc_key text;
     BEGIN
         SELECT ii42_model_semantic_debt_status(
             'a150.semantic_debt'::regclass,
@@ -4310,6 +4357,101 @@ def a200c_semantic_debt_sql() -> str:
                 <> 'sql_debt_ledger_to_native_counter_mirror_to_overlay_then_native_mirror' THEN
             RAISE EXCEPTION
                 'A200c native semantic debt boundary mismatch: %',
+                debt_status;
+        END IF;
+
+        INSERT INTO docs (body)
+        VALUES ('automatic semantic dml bridge')
+        RETURNING ctid INTO dml_bridge_ctid;
+
+        SELECT doc_key
+        INTO dml_bridge_doc_key
+        FROM a150.semantic_debt
+        WHERE index_oid = 'docs_a150_idx'::regclass
+            AND heap_tid = dml_bridge_ctid
+            AND operation = 'encode'
+            AND state = 'pending'
+        ORDER BY updated_at DESC
+        LIMIT 1;
+
+        IF dml_bridge_doc_key IS NULL THEN
+            RAISE EXCEPTION
+                'A210 DML bridge did not record semantic encode debt';
+        END IF;
+
+        IF NOT EXISTS (
+            SELECT 1
+            FROM a150.semantic_debt
+            WHERE index_oid = 'docs_a150_idx'::regclass
+                AND doc_key = dml_bridge_doc_key
+                AND input_text = 'automatic semantic dml bridge'
+                AND metadata->>'recorded_by' = 'ii42_aminsert'
+                AND metadata->>'recording_scope' = 'index_am_dml_encode'
+        ) THEN
+            RAISE EXCEPTION
+                'A210 DML bridge semantic debt metadata mismatch: %',
+                dml_bridge_doc_key;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (debt_status->>'pending_total_tuples')::int <> 1
+            OR (debt_status->>'pending_encode_tuples')::int <> 1
+            OR (
+                debt_status->>'native_semantic_debt_counter_mirror_consistent'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                debt_status->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                debt_status->>'native_semantic_debt_log_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                debt_status
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 DML bridge debt status mismatch: %',
+                debt_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_resolve(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass,
+            dml_bridge_doc_key,
+            'cleared',
+            NULL,
+            '{"worker": "a210-dml-bridge-cleanup"}'::jsonb
+        )
+        INTO resolve_status;
+
+        IF (resolve_status->>'rows_affected')::int <> 1
+            OR resolve_status->>'resolver' <> 'c_semantic_debt_resolve' THEN
+            RAISE EXCEPTION
+                'A210 DML bridge cleanup resolve mismatch: %',
+                resolve_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (debt_status->>'pending_total_tuples')::int <> 0
+            OR (
+                debt_status->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                debt_status
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 DML bridge cleanup status mismatch: %',
                 debt_status;
         END IF;
 
@@ -7806,6 +7948,9 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         shared_holder_available boolean;
         shared_resident_published boolean;
         folded_cache_rows int;
+        lexical_pressure_ctid tid;
+        lexical_pressure_doc_key text;
+        dml_cleanup_status jsonb;
     BEGIN
         native_apply_guard_error := NULL;
         BEGIN
@@ -10443,7 +10588,36 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
 
         ALTER INDEX docs_direct_a150_idx SET (auto_rebuild_threshold = 1);
         INSERT INTO docs_direct (body)
-        VALUES ('lexical rebuild pressure while native semantic tail folds');
+        VALUES ('lexical rebuild pressure while native semantic tail folds')
+        RETURNING ctid INTO lexical_pressure_ctid;
+
+        SELECT doc_key
+        INTO lexical_pressure_doc_key
+        FROM a150.semantic_debt
+        WHERE index_oid = 'docs_direct_a150_idx'::regclass
+            AND heap_tid = lexical_pressure_ctid
+            AND operation = 'encode'
+            AND state = 'pending'
+        ORDER BY updated_at DESC
+        LIMIT 1;
+
+        IF lexical_pressure_doc_key IS NOT NULL THEN
+            SELECT ii42_model_semantic_debt_resolve(
+                'a150.semantic_debt'::regclass,
+                'docs_direct_a150_idx'::regclass,
+                lexical_pressure_doc_key,
+                'cleared',
+                NULL,
+                '{{"worker": "a210-tail-fold-lexical-pressure"}}'::jsonb
+            )
+            INTO dml_cleanup_status;
+
+            IF (dml_cleanup_status->>'rows_affected')::int <> 1 THEN
+                RAISE EXCEPTION
+                    'A210 tail-fold lexical pressure cleanup mismatch: %',
+                    dml_cleanup_status;
+            END IF;
+        END IF;
 
         SELECT ii42_index_try_maintain('docs_direct_a150_idx'::regclass)
         INTO tail_fold_try_result;

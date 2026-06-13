@@ -2077,6 +2077,15 @@ Current completed slice:
      tombstone bytes unchanged. This turns the direct diagnostic page-write
      coordination rule into a repeatable lifecycle invariant instead of only a
      code-level convention.
+126. A210 now attaches the configured foreground semantic-debt bridge to the
+     index-AM insert path for text-like model-backed indexes. Ordinary inserts
+     and changed updates record encode debt with the heap TID-derived document
+     key, source text, and `recorded_by=ii42_aminsert`, then mirror the pending
+     row into native debt-log pages through the existing SQL-ledger authority
+     path. This closes the automatic DML-to-debt recording gap without claiming
+     final native semantic debt ownership: delete/tombstone direct hooks,
+     native-authoritative debt rows, and single-call native posting storage
+     remain in the explicit A210 follow-up scope.
 
 Next engineering work:
 
@@ -2114,10 +2123,10 @@ Next engineering work:
      `native_semantic_delta_maintenance`; the explicit native-only wrapper is
      now only an operator/testing override, not a separate default route;
    - replace configured foreground semantic debt SQL bridge rows with native
-     index-AM semantic debt records; the worker-facing selection surface now
-     comes from the validated native debt-log stream, and encoded native-page
-     apply can resolve consumed SQL debt rows through C/SPI, but SQL rows still
-     carry the authoritative lifecycle state;
+     index-AM semantic debt records. Foreground DML now reaches the configured
+     SQL ledger automatically and mirrors rows into the native debt-log stream,
+     and encoded native-page apply can resolve consumed SQL debt rows through
+     C/SPI, but SQL rows still carry the authoritative lifecycle state;
    - move query-time encoder execution/failure accounting and final semantic
      posting storage behind the new
      `ii42_model_semantic_native_posting_writer_apply(...)` entrypoint, then

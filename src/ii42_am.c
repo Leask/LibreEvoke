@@ -20888,6 +20888,250 @@ ii42_ambuildempty(Relation indexRelation)
     );
 }
 
+static char *
+ii42_am_semantic_input_text_from_values(
+    Relation indexRelation,
+    Datum *values,
+    bool *isnull
+)
+{
+    Oid source_type;
+    int natts;
+    int i;
+    bool has_text = false;
+    StringInfoData input;
+
+    source_type = ii42_am_source_type(indexRelation);
+    if (!ii42_am_source_type_is_textlike(source_type))
+    {
+        return NULL;
+    }
+
+    natts = ii42_am_index_natts(indexRelation);
+    initStringInfo(&input);
+
+    for (i = 0; i < natts; i++)
+    {
+        if (isnull[i])
+        {
+            continue;
+        }
+
+        if (ii42_am_source_type_is_scalar_text(source_type))
+        {
+            char *raw_text = TextDatumGetCString(values[i]);
+
+            if (raw_text[0] != '\0')
+            {
+                if (has_text)
+                {
+                    appendStringInfoChar(&input, '\n');
+                }
+                appendStringInfoString(&input, raw_text);
+                has_text = true;
+            }
+            pfree(raw_text);
+        }
+        else
+        {
+            ArrayType *array = DatumGetArrayTypeP(values[i]);
+            char **tokens = NULL;
+            size_t token_len = 0;
+            size_t j;
+
+            tokens = ii42_array_read_doc_tokens(array, &token_len);
+            for (j = 0; j < token_len; j++)
+            {
+                if (tokens[j] == NULL || tokens[j][0] == '\0')
+                {
+                    continue;
+                }
+                if (has_text)
+                {
+                    appendStringInfoChar(&input, ' ');
+                }
+                appendStringInfoString(&input, tokens[j]);
+                has_text = true;
+            }
+            ii42_am_free_query_tokens(tokens, token_len);
+        }
+    }
+
+    if (!has_text || input.len == 0)
+    {
+        pfree(input.data);
+        return NULL;
+    }
+
+    return input.data;
+}
+
+static void
+ii42_am_record_semantic_dml_encode_debt(
+    Relation indexRelation,
+    Datum *values,
+    bool *isnull,
+    ItemPointer heap_tid,
+    bool indexUnchanged
+)
+{
+    char *input_text;
+    char *doc_key;
+    char *schema_name = NULL;
+    char *quoted_schema_name = NULL;
+    char *query = NULL;
+    text *doc_key_text;
+    text *input_text_datum;
+    MemoryContext caller_context;
+    Oid argtypes[5] = {OIDOID, TEXTOID, TIDOID, TEXTOID, BOOLOID};
+    Datum args[5];
+    int ret;
+    bool spi_connected = false;
+
+    if (indexUnchanged ||
+        !ItemPointerIsValid(heap_tid) ||
+        !ii42_am_semantic_bridge_configured(indexRelation))
+    {
+        return;
+    }
+
+    input_text = ii42_am_semantic_input_text_from_values(
+        indexRelation,
+        values,
+        isnull
+    );
+    if (input_text == NULL)
+    {
+        return;
+    }
+
+    caller_context = CurrentMemoryContext;
+    doc_key = psprintf(
+        "heap_tid:%u:%u",
+        ItemPointerGetBlockNumber(heap_tid),
+        ItemPointerGetOffsetNumber(heap_tid)
+    );
+    doc_key_text = cstring_to_text(doc_key);
+    input_text_datum = cstring_to_text(input_text);
+
+    ret = SPI_connect();
+    if (ret != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("SPI_connect failed: %d", ret)));
+    }
+
+    PG_TRY();
+    {
+        spi_connected = true;
+        ret = SPI_execute(
+            "SELECT n.nspname "
+            "FROM pg_catalog.pg_extension e "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
+            "WHERE e.extname = 'ii42'",
+            true,
+            1
+        );
+        if (ret != SPI_OK_SELECT)
+        {
+            ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
+        }
+        if (SPI_processed > 0)
+        {
+            schema_name = SPI_getvalue(
+                SPI_tuptable->vals[0],
+                SPI_tuptable->tupdesc,
+                1
+            );
+        }
+        if (schema_name == NULL)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 extension schema could not be resolved"))
+            );
+        }
+
+        {
+            MemoryContext old_context;
+
+            old_context = MemoryContextSwitchTo(caller_context);
+            quoted_schema_name = pstrdup(quote_identifier(schema_name));
+            query = psprintf(
+                "SELECT %s.ii42_model_semantic_debt_record_index("
+                "    $1::oid::regclass,"
+                "    $2,"
+                "    'encode',"
+                "    $3::tid,"
+                "    $4,"
+                "    NULL::int4,"
+                "    jsonb_build_object("
+                "        'recorded_by', 'ii42_aminsert',"
+                "        'recording_scope', 'index_am_dml_encode',"
+                "        'index_unchanged', $5::boolean"
+                "    )"
+                ")",
+                quoted_schema_name
+            );
+            MemoryContextSwitchTo(old_context);
+        }
+
+        args[0] = ObjectIdGetDatum(RelationGetRelid(indexRelation));
+        args[1] = PointerGetDatum(doc_key_text);
+        args[2] = PointerGetDatum(heap_tid);
+        args[3] = PointerGetDatum(input_text_datum);
+        args[4] = BoolGetDatum(indexUnchanged);
+
+        ret = SPI_execute_with_args(
+            query,
+            5,
+            argtypes,
+            args,
+            NULL,
+            false,
+            1
+        );
+        if (ret != SPI_OK_SELECT || SPI_processed != 1)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("ii42 semantic DML debt record failed"),
+                    errdetail(
+                        "SPI result %d, processed " UINT64_FORMAT ".",
+                        ret,
+                        (uint64) SPI_processed
+                    )
+                )
+            );
+        }
+
+        SPI_finish();
+        spi_connected = false;
+    }
+    PG_CATCH();
+    {
+        if (spi_connected)
+        {
+            SPI_finish();
+        }
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    pfree(doc_key_text);
+    pfree(input_text_datum);
+    pfree(doc_key);
+    pfree(input_text);
+    if (quoted_schema_name != NULL)
+    {
+        pfree(quoted_schema_name);
+    }
+    if (query != NULL)
+    {
+        pfree(query);
+    }
+}
+
 static bool
 ii42_aminsert(
     Relation indexRelation,
@@ -20952,6 +21196,17 @@ ii42_aminsert(
                 state->needs_refresh = true;
                 return false;
             }
+        }
+
+        if (has_index_values)
+        {
+            ii42_am_record_semantic_dml_encode_debt(
+                indexRelation,
+                values,
+                isnull,
+                heap_tid,
+                indexUnchanged
+            );
         }
 
         if ((rebuild_threshold > 0 || delta_bytes_threshold > 0) &&

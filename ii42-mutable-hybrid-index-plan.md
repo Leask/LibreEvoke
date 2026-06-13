@@ -199,6 +199,11 @@ Verified A200e/A200f properties:
 - foreground DML-facing code can record semantic debt through
   `ii42_model_semantic_debt_record_index(...)` without hard-coding the ledger
   table;
+- foreground index-AM inserts and changed updates now call the configured
+  semantic debt bridge automatically for text-like model-backed indexes. The
+  current bridge records encode debt into the SQL ledger and mirrors pending
+  rows into the native debt-log pages; direct native debt ownership remains a
+  later step.
 - `ii42_model_mutable_compaction_plan(...)` reports active-generation compaction
   readiness and makes clear that rebuilt generation publish is still required;
 - `ii42_model_mutable_compaction_finalize(...)` can remove retired-generation
@@ -1012,9 +1017,12 @@ the native implementation must preserve.
 
 ### Next: Native Semantic Page Storage And Compaction
 
-- attach foreground DML hooks to record semantic debt automatically;
+- move semantic debt authority from the SQL ledger plus native mirror into
+  native index-AM records without changing the public debt-maintenance
+  contract;
 - compact SQL overlay/debt into native index-AM storage or a durable shared
   delta/base generation publish path;
+- add direct delete/tombstone hooks once the native authority path is in place;
 - add crash, WAL, long-running backend cache, and large-corpus latency tests.
 
 ### A210: Shared Delta Generation Convergence
