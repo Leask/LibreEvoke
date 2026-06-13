@@ -17349,6 +17349,10 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
     bool native_semantic_present_before = false;
     bool native_semantic_present_after = false;
     bool native_semantic_preserved = true;
+    ii42_am_native_semantic_delta_validation_state
+        native_semantic_validation_after_truncate;
+    const char *native_semantic_validation_reason_after_truncate =
+        "not_checked";
     uint32 native_semantic_debt_log_prewarmed_pages = 0;
     BlockNumber native_semantic_debt_log_start_blkno_before =
         InvalidBlockNumber;
@@ -17365,6 +17369,10 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
     bool native_semantic_debt_log_present_before = false;
     bool native_semantic_debt_log_present_after = false;
     bool native_semantic_debt_log_preserved = true;
+    ii42_am_native_semantic_delta_validation_state
+        native_semantic_debt_log_validation_after_truncate;
+    const char *native_semantic_debt_log_validation_reason_after_truncate =
+        "not_checked";
     uint32 native_semantic_tombstone_prewarmed_pages = 0;
     BlockNumber native_semantic_tombstone_start_blkno_before =
         InvalidBlockNumber;
@@ -17381,6 +17389,12 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
     bool native_semantic_tombstone_present_before = false;
     bool native_semantic_tombstone_present_after = false;
     bool native_semantic_tombstone_preserved = true;
+    ii42_am_native_semantic_delta_validation_state
+        native_semantic_tombstone_validation_after_truncate;
+    const char *native_semantic_tombstone_validation_reason_after_truncate =
+        "not_checked";
+    bool native_side_pages_valid_after_truncate = true;
+    const char *native_side_page_validation_blocker_after_truncate = "none";
     text *result = NULL;
     bool eligible;
     const char *eligibility_blocker = "not_eligible";
@@ -17645,6 +17659,85 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                         indexRelation,
                         &current_meta
                     );
+                ii42_am_validate_native_semantic_delta(
+                    indexRelation,
+                    &current_meta,
+                    &native_semantic_validation_after_truncate
+                );
+                ii42_am_validate_native_semantic_debt_log(
+                    indexRelation,
+                    &current_meta,
+                    &native_semantic_debt_log_validation_after_truncate
+                );
+                ii42_am_validate_native_semantic_tombstone(
+                    indexRelation,
+                    &current_meta,
+                    &native_semantic_tombstone_validation_after_truncate
+                );
+                native_semantic_validation_reason_after_truncate =
+                    native_semantic_validation_after_truncate.reason;
+                native_semantic_debt_log_validation_reason_after_truncate =
+                    native_semantic_debt_log_validation_after_truncate.reason;
+                native_semantic_tombstone_validation_reason_after_truncate =
+                    native_semantic_tombstone_validation_after_truncate.reason;
+                native_side_pages_valid_after_truncate =
+                    (
+                        !native_semantic_validation_after_truncate.present ||
+                        native_semantic_validation_after_truncate.valid
+                    ) &&
+                    (
+                        !native_semantic_debt_log_validation_after_truncate
+                            .present ||
+                        native_semantic_debt_log_validation_after_truncate.valid
+                    ) &&
+                    (
+                        !native_semantic_tombstone_validation_after_truncate
+                            .present ||
+                        native_semantic_tombstone_validation_after_truncate
+                            .valid
+                    );
+                if (!native_side_pages_valid_after_truncate)
+                {
+                    if (native_semantic_validation_after_truncate.present &&
+                        !native_semantic_validation_after_truncate.valid)
+                    {
+                        native_side_page_validation_blocker_after_truncate =
+                            "native_semantic_delta_invalid";
+                    }
+                    else if (
+                        native_semantic_debt_log_validation_after_truncate
+                            .present &&
+                        !native_semantic_debt_log_validation_after_truncate
+                            .valid
+                    )
+                    {
+                        native_side_page_validation_blocker_after_truncate =
+                            "native_semantic_debt_log_invalid";
+                    }
+                    else
+                    {
+                        native_side_page_validation_blocker_after_truncate =
+                            "native_semantic_tombstone_invalid";
+                    }
+                    ereport(
+                        ERROR,
+                        (
+                            errmsg(
+                                "ii42 lightweight fold invalidated native "
+                                "semantic side pages"
+                            ),
+                            errdetail(
+                                "blocker=%s, semantic_delta=%s, "
+                                "semantic_debt_log=%s, "
+                                "semantic_tombstone=%s",
+                                native_side_page_validation_blocker_after_truncate,
+                                native_semantic_validation_reason_after_truncate,
+                                native_semantic_debt_log_validation_reason_after_truncate,
+                                native_semantic_tombstone_validation_reason_after_truncate
+                            )
+                        )
+                    );
+                }
                 ii42_am_shared_preload_retire_obsolete(
                     indexRelation,
                     &current_meta
@@ -17666,10 +17759,15 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                     "base_rebuilds_after=%llu, "
                     "segment_reused=%s, "
                     "retired_tail_truncated=%s, "
+                    "native_side_pages_valid_after_truncate=%s, "
+                    "native_side_page_validation_blocker_after_truncate=%s, "
                     "shared_preload_published=%s, "
                     "native_semantic_prewarmed_pages=%u, "
+                    "native_semantic_validation_reason_after_truncate=%s, "
                     "native_semantic_debt_log_prewarmed_pages=%u, "
+                    "native_semantic_debt_log_validation_reason_after_truncate=%s, "
                     "native_semantic_tombstone_prewarmed_pages=%u, "
+                    "native_semantic_tombstone_validation_reason_after_truncate=%s, "
                     "native_semantic_present_before=%s, "
                     "native_semantic_present_after=%s, "
                     "native_semantic_start_blkno_after=%u, "
@@ -17699,10 +17797,17 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                     (unsigned long long) current_meta.rebuild_count,
                     segment_reused ? "true" : "false",
                     retired_tail_truncated ? "true" : "false",
+                    native_side_pages_valid_after_truncate
+                        ? "true"
+                        : "false",
+                    native_side_page_validation_blocker_after_truncate,
                     shared_preload_published ? "true" : "false",
                     native_semantic_prewarmed_pages,
+                    native_semantic_validation_reason_after_truncate,
                     native_semantic_debt_log_prewarmed_pages,
+                    native_semantic_debt_log_validation_reason_after_truncate,
                     native_semantic_tombstone_prewarmed_pages,
+                    native_semantic_tombstone_validation_reason_after_truncate,
                     native_semantic_present_before ? "true" : "false",
                     native_semantic_present_after ? "true" : "false",
                     native_semantic_start_blkno_after,

@@ -1916,6 +1916,12 @@ Current completed slice:
      This caught and fixes a truncation-boundary bug where lightweight fold tail
      reclamation preserved native semantic delta/debt-log pages but could
      truncate a live native tombstone segment that sat after them.
+111. A210 now validates native semantic side pages after lightweight fold tail
+     reclamation, not only before it. The C path re-runs native semantic delta,
+     debt-log, and tombstone validation after opportunistic tail truncation and
+     fails the fold if any still-referenced side page becomes unreadable. The
+     smoke test asserts the new `native_side_pages_valid_after_truncate` and
+     validation-reason fields in the fold result.
      This is still lifecycle hardening, not the final single C/index-AM posting
      ingestion or tail-fold implementation.
 

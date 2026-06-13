@@ -1520,6 +1520,21 @@ def verify_lightweight_fold_preserves_native_payload(
                     'lightweight fold did not prewarm native tombstone pages: %',
                     maintain_result;
             END IF;
+            IF maintain_result NOT LIKE
+                    '%native_side_pages_valid_after_truncate=true%'
+                OR maintain_result NOT LIKE
+                    '%native_side_page_validation_blocker_after_truncate=none%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_validation_reason_after_truncate=ok%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_debt_log_validation_reason_after_truncate=ok%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_tombstone_validation_reason_after_truncate=ok%'
+                    THEN
+                RAISE EXCEPTION
+                    'lightweight fold did not prove native pages after truncate: %',
+                    maintain_result;
+            END IF;
             IF maintain_result
                     NOT LIKE '%native_semantic_present_before=true%'
                 OR maintain_result
@@ -2078,6 +2093,16 @@ def verify_repeated_native_tail_lifecycle(
                         NOT LIKE '%native_semantic_debt_log_bytes_after=19000%'
                     OR maintain_result
                         NOT LIKE '%native_semantic_tombstone_bytes_after=15000%'
+                    OR maintain_result NOT LIKE
+                        '%native_side_pages_valid_after_truncate=true%'
+                    OR maintain_result NOT LIKE
+                        '%native_side_page_validation_blocker_after_truncate=none%'
+                    OR maintain_result NOT LIKE
+                        '%native_semantic_validation_reason_after_truncate=ok%'
+                    OR maintain_result NOT LIKE
+                        '%native_semantic_debt_log_validation_reason_after_truncate=ok%'
+                    OR maintain_result NOT LIKE
+                        '%native_semantic_tombstone_validation_reason_after_truncate=ok%'
                 ) THEN
                 RAISE EXCEPTION
                     'repeated lifecycle lightweight fold details mismatch: %',
