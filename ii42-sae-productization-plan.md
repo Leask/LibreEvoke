@@ -144,7 +144,9 @@ Implemented and verified:
   native debt-log mirror, while non-indexed updates do not create semantic
   debt. Foreground INSERT/changed-UPDATE encode debt and VACUUM-origin delete
   debt both have automatic maintenance convergence coverage without expanding
-  semantic maintenance pressure for unrelated updates;
+  semantic maintenance pressure for unrelated updates. The same fixture checks
+  that eventual-mode INSERT, changed UPDATE, and non-indexed HOT-style UPDATE
+  rows remain SQL-visible through the BM25/SRF path before semantic convergence;
 - Query SRF result TIDs now follow the same HOT/MVCC visibility boundary used
   by PostgreSQL index scans. The visibility helper returns the currently visible
   heap tuple TID for SQL-facing SRF results, so non-indexed HOT updates do not

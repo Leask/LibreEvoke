@@ -6338,6 +6338,7 @@ def a210_dml_delete_vacuum_setup_sql(model_path: Path) -> str:
         maintain_attempt int;
         overlay_status jsonb;
         probe_index int;
+        query_hit_count int;
         probe_ctid tid;
         probe_doc_key text;
         resolve_status jsonb;
@@ -6361,6 +6362,22 @@ def a210_dml_delete_vacuum_setup_sql(model_path: Path) -> str:
         IF probe_doc_key IS NULL THEN
             RAISE EXCEPTION
                 'A210 DML encode setup did not record semantic debt';
+        END IF;
+
+        SELECT count(*)
+        INTO query_hit_count
+        FROM ii42_query(
+            'docs_dml_delete_a150_idx'::regclass,
+            'maintain',
+            10
+        ) AS h
+        JOIN docs_dml_delete d ON d.ctid = h.ctid
+        WHERE d.ctid = probe_ctid
+            AND d.body = 'automatic semantic dml encode maintain due';
+
+        IF query_hit_count <> 1 THEN
+            RAISE EXCEPTION
+                'A210 DML insert was not queryable before semantic convergence';
         END IF;
 
         FOR maintain_attempt IN 1..8 LOOP
@@ -6449,6 +6466,23 @@ def a210_dml_delete_vacuum_setup_sql(model_path: Path) -> str:
                 debt_status;
         END IF;
 
+        SELECT count(*)
+        INTO query_hit_count
+        FROM ii42_query(
+            'docs_dml_delete_a150_idx'::regclass,
+            'seed',
+            10
+        ) AS h
+        JOIN docs_dml_delete d ON d.ctid = h.ctid
+        WHERE d.ctid = probe_ctid
+            AND d.body = 'dml delete seed row'
+            AND d.note = 'automatic semantic dml unchanged update ignored';
+
+        IF query_hit_count <> 1 THEN
+            RAISE EXCEPTION
+                'A210 DML non-indexed update lost visible lexical hit';
+        END IF;
+
         UPDATE docs_dml_delete
         SET body = 'automatic semantic dml changed update maintain due'
         WHERE id = 1
@@ -6467,6 +6501,23 @@ def a210_dml_delete_vacuum_setup_sql(model_path: Path) -> str:
         IF probe_doc_key IS NULL THEN
             RAISE EXCEPTION
                 'A210 DML changed update did not record semantic debt';
+        END IF;
+
+        SELECT count(*)
+        INTO query_hit_count
+        FROM ii42_query(
+            'docs_dml_delete_a150_idx'::regclass,
+            'changed',
+            10
+        ) AS h
+        JOIN docs_dml_delete d ON d.ctid = h.ctid
+        WHERE d.ctid = probe_ctid
+            AND d.body =
+                'automatic semantic dml changed update maintain due';
+
+        IF query_hit_count <> 1 THEN
+            RAISE EXCEPTION
+                'A210 DML changed update was not queryable before semantic convergence';
         END IF;
 
         target_maintained := false;

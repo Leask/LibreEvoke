@@ -208,8 +208,11 @@ Verified A200e/A200f properties:
   clean native debt-log mirrors. The same fixture verifies that non-indexed
   updates do not create semantic debt. Ordinary eventual INSERT/changed-UPDATE
   semantic debt therefore has an automatic convergence proof without expanding
-  maintenance pressure for unrelated updates. Direct native debt ownership
-  remains a later step.
+  maintenance pressure for unrelated updates. The fixture also queries the
+  affected rows before semantic convergence, proving that eventual mode keeps
+  INSERT, indexed UPDATE, and non-indexed HOT-style UPDATE results SQL-visible
+  through the ordinary BM25/SRF path while semantic maintenance catches up.
+  Direct native debt ownership remains a later step.
 - heap deletes follow PostgreSQL index-AM semantics: there is no per-row DELETE
   statement callback, so ii42 records semantic delete debt from the
   `ambulkdelete`/VACUUM exact-delete callback. The AM batches confirmed-dead
