@@ -24392,7 +24392,11 @@ BEGIN
         'query_time_encoder_contract_gap',
             'index_am_query_time_encoder_not_attached',
         'product_query_model_holder', 'shared_runtime_service',
+        'runtime_service_required_for_product_query', true,
         'backend_local_model_session_allowed_for_product_query', false,
+        'backend_local_onnx_fallback_attached', false,
+        'backend_local_onnx_fallback_blocker',
+            'product_query_requires_shared_runtime_service',
         'query_time_encoder_product_path_ready',
             sql_invocation_attached
             AND sql_failure_accounting_attached

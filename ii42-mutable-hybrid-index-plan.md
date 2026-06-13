@@ -2143,6 +2143,10 @@ which is attached at the SQL product-helper boundary through
 `ii42_model_try_encode_text(...)`. That non-mutating boundary is also exposed
 through `ii42_model_try_encode_text_c(...)`, a C/SPI wrapper that validates the
 index/owner seam while preserving the same JSON failure-accounting contract.
+The product query holder is explicitly the shared runtime service:
+`ii42_model_query_encoder_status(...)` reports that runtime service use is
+required, backend-local ONNX fallback is not attached, and any such fallback is
+blocked by the `product_query_requires_shared_runtime_service` contract.
 The embedded index-AM query encoder and final posting storage remain unattached,
 so future writer work has a precise blocker surface instead of a loose TODO.
 Aggregate mutable maintenance status embeds the same profile and mirrors the

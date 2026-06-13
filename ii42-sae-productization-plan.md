@@ -2021,6 +2021,15 @@ Current completed slice:
      `ii42_model_mutable_query_text(...)` now uses that helper before encoding,
      while aggregate maintenance status embeds the same helper result under
      `consistency.realtime_readiness`.
+120. A210 makes the product query model-holder boundary explicit. ONNX-backed
+     text encoding continues to call `ii42_runtime_service_query_atoms(...)`
+     rather than the direct backend-local `ii42_onnxruntime_query_atoms(...)`
+     path, and `ii42_model_query_encoder_status(...)` now reports
+     `runtime_service_required_for_product_query=true`,
+     `backend_local_onnx_fallback_attached=false`, and
+     `backend_local_onnx_fallback_blocker=
+     product_query_requires_shared_runtime_service`. This is a contract proof,
+     not a claim that the future embedded index-AM query encoder is attached.
 
 Next engineering work:
 

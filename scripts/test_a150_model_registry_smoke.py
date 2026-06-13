@@ -2565,8 +2565,18 @@ def a160_generation_sql() -> str:
                 <> 'shared_runtime_service'
             OR (
                 query_encoder_status
+                ->>'runtime_service_required_for_product_query'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                query_encoder_status
                 ->>'backend_local_model_session_allowed_for_product_query'
             )::boolean IS DISTINCT FROM false
+            OR (
+                query_encoder_status
+                ->>'backend_local_onnx_fallback_attached'
+            )::boolean IS DISTINCT FROM false
+            OR query_encoder_status->>'backend_local_onnx_fallback_blocker'
+                <> 'product_query_requires_shared_runtime_service'
             OR (
                 query_encoder_status
                 ->>'query_time_encoder_product_path_ready'
