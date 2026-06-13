@@ -1905,6 +1905,9 @@ Current completed slice:
      status-contract hardening only: native side-page storage, lifecycle repair,
      direct apply, and fold can be maintained today, but the final C/index-AM
      single-call writer is still intentionally not claimed as complete.
+     `ii42_model_mutable_maintenance_status(...)` now mirrors the same final
+     writer gap into both the delta-segment and maintenance aggregate status,
+     including fallback states where the model generation is not yet available.
 108. A210 aligns SQL lightweight-fold readiness with the C native side-page
      validators. `ii42_model_mutable_maintenance_status(...)` now gates
      `lightweight_multi_delta_fold_execution_ready` on native semantic delta,

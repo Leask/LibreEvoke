@@ -20334,6 +20334,13 @@ BEGIN
                     'current_c_primitives_attached', false,
                     'single_call_c_index_am_posting_writer_attached',
                         false,
+                    'final_c_index_am_posting_writer_attached', false,
+                    'final_c_index_am_posting_writer_blocker',
+                        'model_generation_unavailable',
+                    'writer_contract_gap',
+                        'final_c_index_am_posting_writer_not_attached',
+                    'final_writer_migration_target',
+                        'single_c_index_am_posting_writer',
                     'native_semantic_c_index_am_posting_ingestion_attached',
                         false,
                     'direct_native_semantic_posting_ingestion_attached',
@@ -20441,6 +20448,13 @@ BEGIN
             'writer_blocker', 'semantic_bridge_unconfigured',
             'current_c_primitives_attached', false,
             'single_call_c_index_am_posting_writer_attached', false,
+            'final_c_index_am_posting_writer_attached', false,
+            'final_c_index_am_posting_writer_blocker',
+                'semantic_bridge_unconfigured',
+            'writer_contract_gap',
+                'final_c_index_am_posting_writer_not_attached',
+            'final_writer_migration_target',
+                'single_c_index_am_posting_writer',
             'native_semantic_c_index_am_posting_ingestion_attached',
                 false,
             'direct_native_semantic_posting_ingestion_attached', false
@@ -21005,6 +21019,16 @@ BEGIN
                             native_posting_writer_error,
                             'posting_writer_plan_unavailable'
                         ),
+                    'final_c_index_am_posting_writer_attached', false,
+                    'final_c_index_am_posting_writer_blocker',
+                        COALESCE(
+                            native_posting_writer_error,
+                            'posting_writer_plan_unavailable'
+                        ),
+                    'writer_contract_gap',
+                        'final_c_index_am_posting_writer_not_attached',
+                    'final_writer_migration_target',
+                        'single_c_index_am_posting_writer',
                     'error', native_posting_writer_error
                 )
             ),
@@ -21229,6 +21253,31 @@ BEGIN
                         native_posting_writer_plan->>'writer_blocker',
                         'posting_writer_plan_unavailable'
                     ),
+                'native_semantic_final_c_index_am_posting_writer_attached',
+                    COALESCE(
+                        (
+                            native_posting_writer_plan
+                            ->>'final_c_index_am_posting_writer_attached'
+                        )::boolean,
+                        false
+                    ),
+                'native_semantic_final_c_index_am_posting_writer_blocker',
+                    COALESCE(
+                        native_posting_writer_plan
+                            ->>'final_c_index_am_posting_writer_blocker',
+                        'posting_writer_plan_unavailable'
+                    ),
+                'native_semantic_writer_contract_gap',
+                    COALESCE(
+                        native_posting_writer_plan->>'writer_contract_gap',
+                        'final_c_index_am_posting_writer_not_attached'
+                    ),
+                'native_semantic_final_writer_migration_target',
+                    COALESCE(
+                        native_posting_writer_plan
+                            ->>'final_writer_migration_target',
+                        'single_c_index_am_posting_writer'
+                    ),
                 'native_debt_lifecycle_authority_handoff_ready',
                     COALESCE(
                         (
@@ -21292,6 +21341,30 @@ BEGIN
                         ->>'native_semantic_c_index_am_posting_ingestion_attached'
                     )::boolean,
                     false
+                ),
+            'native_semantic_final_c_index_am_posting_writer_attached',
+                COALESCE(
+                    (
+                        native_posting_writer_plan
+                        ->>'final_c_index_am_posting_writer_attached'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_final_c_index_am_posting_writer_blocker',
+                COALESCE(
+                    native_posting_writer_plan
+                        ->>'final_c_index_am_posting_writer_blocker',
+                    'posting_writer_plan_unavailable'
+                ),
+            'native_semantic_writer_contract_gap',
+                COALESCE(
+                    native_posting_writer_plan->>'writer_contract_gap',
+                    'final_c_index_am_posting_writer_not_attached'
+                ),
+            'native_semantic_final_writer_migration_target',
+                COALESCE(
+                    native_posting_writer_plan->>'final_writer_migration_target',
+                    'single_c_index_am_posting_writer'
                 ),
             'native_semantic_c_spi_query_time_encoder_failure_accounting_attached',
                 COALESCE(
@@ -21571,6 +21644,30 @@ BEGIN
                 COALESCE(
                     native_posting_writer_plan->>'writer_blocker',
                     'posting_writer_plan_unavailable'
+                ),
+            'native_semantic_final_c_index_am_posting_writer_attached',
+                COALESCE(
+                    (
+                        native_posting_writer_plan
+                        ->>'final_c_index_am_posting_writer_attached'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_final_c_index_am_posting_writer_blocker',
+                COALESCE(
+                    native_posting_writer_plan
+                        ->>'final_c_index_am_posting_writer_blocker',
+                    'posting_writer_plan_unavailable'
+                ),
+            'native_semantic_writer_contract_gap',
+                COALESCE(
+                    native_posting_writer_plan->>'writer_contract_gap',
+                    'final_c_index_am_posting_writer_not_attached'
+                ),
+            'native_semantic_final_writer_migration_target',
+                COALESCE(
+                    native_posting_writer_plan->>'final_writer_migration_target',
+                    'single_c_index_am_posting_writer'
                 ),
             'folded_native_base_manifest_status',
                 native_tail_fold_manifest_status,

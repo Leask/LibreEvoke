@@ -1618,6 +1618,42 @@ def smoke_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM false
             OR (
                 mutable_status
+                #>>'{{native_semantic_posting_writer_plan,final_c_index_am_posting_writer_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_status
+                #>>'{{native_semantic_posting_writer_plan,final_c_index_am_posting_writer_blocker}}'
+            ) <> 'model_generation_unavailable'
+            OR (
+                mutable_status
+                #>>'{{native_semantic_posting_writer_plan,writer_contract_gap}}'
+            ) <> 'final_c_index_am_posting_writer_not_attached'
+            OR (
+                mutable_status
+                #>>'{{segments,delta_segment,native_semantic_final_c_index_am_posting_writer_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_status
+                #>>'{{segments,delta_segment,native_semantic_final_c_index_am_posting_writer_blocker}}'
+            ) <> 'model_generation_unavailable'
+            OR (
+                mutable_status
+                #>>'{{segments,delta_segment,native_semantic_writer_contract_gap}}'
+            ) <> 'final_c_index_am_posting_writer_not_attached'
+            OR (
+                mutable_status
+                #>>'{{maintenance,native_semantic_final_c_index_am_posting_writer_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_status
+                #>>'{{maintenance,native_semantic_final_c_index_am_posting_writer_blocker}}'
+            ) <> 'model_generation_unavailable'
+            OR (
+                mutable_status
+                #>>'{{maintenance,native_semantic_writer_contract_gap}}'
+            ) <> 'final_c_index_am_posting_writer_not_attached'
+            OR (
+                mutable_status
                 #>>'{{native_semantic_posting_writer_plan,operation}}'
             ) <> 'semantic_native_posting_writer_plan'
             OR (
@@ -5236,6 +5272,30 @@ def a200c_semantic_debt_sql() -> str:
                 maintenance_status
                 #>>'{maintenance,native_semantic_page_storage_available}'
             )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{native_semantic_posting_writer_plan,final_c_index_am_posting_writer_attached}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_status
+                #>>'{native_semantic_posting_writer_plan,final_c_index_am_posting_writer_blocker}'
+            ) <> 'single_call_c_index_am_posting_writer_not_attached'
+            OR (
+                maintenance_status
+                #>>'{native_semantic_posting_writer_plan,writer_contract_gap}'
+            ) <> 'final_c_index_am_posting_writer_not_attached'
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_semantic_final_c_index_am_posting_writer_attached}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_semantic_final_c_index_am_posting_writer_blocker}'
+            ) <> 'single_call_c_index_am_posting_writer_not_attached'
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_semantic_writer_contract_gap}'
+            ) <> 'final_c_index_am_posting_writer_not_attached'
             OR (
                 maintenance_status
                 #>>'{semantic_debt,native_semantic_debt_log_snapshot_consistent}'

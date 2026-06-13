@@ -2014,6 +2014,9 @@ writer gap directly through `final_c_index_am_posting_writer_attached=false`,
 operators, tests, and future agents from treating the C/SPI bridge as the final
 index-AM writer while still allowing the bridge to maintain native side pages,
 semantic debt, tombstones, and fold state safely.
+`ii42_model_mutable_maintenance_status(...)` also mirrors the same gap into the
+delta-segment and maintenance aggregate status, so scheduler/operator code can
+read one status document without separately expanding the raw writer plan.
 The lock-owned worker/manual posting-writer seam now emits the equivalent
 `lock_owned_native_page_validation` object after mutation. This matters because
 background workers, `ii42_index_maintain_due(...)`, and direct
