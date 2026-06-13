@@ -340,13 +340,13 @@ COMMENT ON FUNCTION ii42_index_native_semantic_delta_validate(regclass) IS
 
 COMMENT ON FUNCTION ii42_index_native_semantic_delta_store(regclass, bytea, int4)
 IS
-'Store one A200g native semantic delta payload in ii42 index pages.';
+'Store one A200g native semantic delta payload in ii42 index pages while holding the per-index maintenance lock.';
 
 COMMENT ON FUNCTION ii42_index_native_semantic_delta_load(regclass) IS
 'Load the current A200g native semantic delta payload from ii42 index pages.';
 
 COMMENT ON FUNCTION ii42_index_native_semantic_delta_clear(regclass) IS
-'Clear the current A200g native semantic delta metapage pointer.';
+'Clear the current A200g native semantic delta metapage pointer while holding the per-index maintenance lock.';
 
 COMMENT ON FUNCTION ii42_index_native_semantic_tail_status(regclass) IS
 'Return one A210 C-level status line for native semantic delta, debt-log, and tombstone tail segments.';
@@ -366,7 +366,7 @@ COMMENT ON FUNCTION ii42_index_native_semantic_tail_payload_load(regclass) IS
 'Load A210 native semantic delta and tombstone tail payloads as one C-level bundle.';
 
 COMMENT ON FUNCTION ii42_index_native_semantic_tail_clear(regclass) IS
-'Clear A210 native semantic delta, debt-log, and tombstone tail segments in one C maintenance primitive.';
+'Clear A210 native semantic delta, debt-log, and tombstone tail segments in one C maintenance primitive while holding the per-index maintenance lock.';
 
 COMMENT ON FUNCTION ii42_index_native_semantic_tail_store(
     regclass,
@@ -375,7 +375,7 @@ COMMENT ON FUNCTION ii42_index_native_semantic_tail_store(
     bytea,
     int4
 ) IS
-'Store A210 native semantic delta and tombstone tail segments through one C maintenance primitive.';
+'Store A210 native semantic delta and tombstone tail segments through one C maintenance primitive while holding the per-index maintenance lock.';
 
 COMMENT ON FUNCTION ii42_index_native_semantic_debt_status(regclass) IS
 'Return the A210 native index-relation semantic debt counter mirror.';
@@ -420,13 +420,13 @@ COMMENT ON FUNCTION ii42_index_native_semantic_tombstone_store(
     bytea,
     int4
 ) IS
-'Store an opaque A210 native semantic tombstone payload in ii42 index pages.';
+'Store an opaque A210 native semantic tombstone payload in ii42 index pages while holding the per-index maintenance lock.';
 
 COMMENT ON FUNCTION ii42_index_native_semantic_tombstone_load(regclass) IS
 'Load the current opaque A210 native semantic tombstone payload from ii42 pages.';
 
 COMMENT ON FUNCTION ii42_index_native_semantic_tombstone_clear(regclass) IS
-'Clear the current A210 native semantic tombstone metapage pointer.';
+'Clear the current A210 native semantic tombstone metapage pointer while holding the per-index maintenance lock.';
 
 CREATE FUNCTION ii42_bytea_sha256(payload bytea)
 RETURNS text

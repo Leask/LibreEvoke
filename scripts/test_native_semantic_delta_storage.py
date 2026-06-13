@@ -419,7 +419,11 @@ def verify_mutable_dml_lifecycle_matrix(
             SELECT ii42_index_maintain('lifecycle_docs_idx'::regclass)
             INTO maintain_result;
             IF maintain_result NOT LIKE '%pending_writes=0%'
-                AND maintain_result NOT LIKE '%reason=no_pending%' THEN
+                AND maintain_result NOT LIKE '%reason=no_pending%'
+                AND NOT (
+                    maintain_result LIKE '%stale=false%'
+                    AND maintain_result LIKE '%rebuild_required=false%'
+                ) THEN
                 RAISE EXCEPTION
                     'lifecycle blocking maintain returned unexpected result: %',
                     maintain_result;

@@ -2051,6 +2051,15 @@ Current completed slice:
      and blocker inspection stays on the non-mutating plan/status functions;
      mutation stays behind the public maintain/writer wrappers or C worker
      lock handoff.
+124. A210 brings raw native semantic payload/tail/tombstone page primitives
+     under the same maintenance coordination. The C `delta_store/clear`,
+     `tail_store/clear`, and `tombstone_store/clear` functions now acquire the
+     per-index maintenance lock if the caller does not already hold it, then
+     release only the lock they acquired. Existing worker and SQL maintenance
+     paths therefore keep one lock scope, while direct owner-only diagnostic
+     calls no longer mutate native semantic pages without the same coordination
+     lock. Native debt counter/debt-log mirror primitives are intentionally not
+     changed in this slice because they also support DML debt bookkeeping.
 
 Next engineering work:
 

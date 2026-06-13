@@ -2955,6 +2955,26 @@ ii42_am_maintenance_lock_held(Oid index_oid)
 }
 
 static bool
+ii42_am_ensure_maintenance_lock(Oid index_oid)
+{
+    if (ii42_am_maintenance_lock_held(index_oid))
+    {
+        return false;
+    }
+    if (!ii42_am_try_maintenance_lock(index_oid))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 per-index maintenance lock is busy"),
+                errhint("Retry through the normal maintenance entrypoint.")
+            )
+        );
+    }
+    return true;
+}
+
+static bool
 ii42_am_try_maintenance_worker_slot(int *slot_out)
 {
     int limit;
@@ -32652,10 +32672,11 @@ ii42_index_native_semantic_delta_store(PG_FUNCTION_ARGS)
     Oid index_oid = PG_GETARG_OID(0);
     bytea *payload = PG_GETARG_BYTEA_PP(1);
     int32 record_count_arg = PG_GETARG_INT32(2);
-    Relation indexRelation;
+    Relation indexRelation = NULL;
     ii42_am_meta_page meta;
     text *result;
     Size payload_len;
+    bool release_maintenance_lock = false;
 
     if (record_count_arg < 0)
     {
@@ -32665,18 +32686,36 @@ ii42_index_native_semantic_delta_store(PG_FUNCTION_ARGS)
 
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, ShareUpdateExclusiveLock);
-    ii42_am_require_index_relation(indexRelation);
-    ii42_am_require_index_owner(indexRelation);
-    ii42_am_store_native_semantic_delta(
-        indexRelation,
-        (const uint8_t *) VARDATA_ANY(payload),
-        payload_len,
-        (uint32) record_count_arg
-    );
-    ii42_am_read_meta(indexRelation, &meta);
-    result = ii42_am_native_semantic_delta_status_text(indexRelation, &meta);
-    index_close(indexRelation, ShareUpdateExclusiveLock);
-    PG_FREE_IF_COPY(payload, 1);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_owner(indexRelation);
+        release_maintenance_lock = ii42_am_ensure_maintenance_lock(index_oid);
+        ii42_am_store_native_semantic_delta(
+            indexRelation,
+            (const uint8_t *) VARDATA_ANY(payload),
+            payload_len,
+            (uint32) record_count_arg
+        );
+        ii42_am_read_meta(indexRelation, &meta);
+        result = ii42_am_native_semantic_delta_status_text(
+            indexRelation,
+            &meta
+        );
+    }
+    PG_FINALLY();
+    {
+        if (release_maintenance_lock)
+        {
+            ii42_am_maintenance_unlock(index_oid);
+        }
+        if (RelationIsValid(indexRelation))
+        {
+            index_close(indexRelation, ShareUpdateExclusiveLock);
+        }
+        PG_FREE_IF_COPY(payload, 1);
+    }
+    PG_END_TRY();
 
     PG_RETURN_TEXT_P(result);
 }
@@ -32703,18 +32742,37 @@ Datum
 ii42_index_native_semantic_delta_clear(PG_FUNCTION_ARGS)
 {
     Oid index_oid = PG_GETARG_OID(0);
-    Relation indexRelation;
+    Relation indexRelation = NULL;
     ii42_am_meta_page meta;
     text *result;
+    bool release_maintenance_lock = false;
 
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, ShareUpdateExclusiveLock);
-    ii42_am_require_index_relation(indexRelation);
-    ii42_am_require_index_owner(indexRelation);
-    ii42_am_store_native_semantic_delta(indexRelation, NULL, 0, 0);
-    ii42_am_read_meta(indexRelation, &meta);
-    result = ii42_am_native_semantic_delta_status_text(indexRelation, &meta);
-    index_close(indexRelation, ShareUpdateExclusiveLock);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_owner(indexRelation);
+        release_maintenance_lock = ii42_am_ensure_maintenance_lock(index_oid);
+        ii42_am_store_native_semantic_delta(indexRelation, NULL, 0, 0);
+        ii42_am_read_meta(indexRelation, &meta);
+        result = ii42_am_native_semantic_delta_status_text(
+            indexRelation,
+            &meta
+        );
+    }
+    PG_FINALLY();
+    {
+        if (release_maintenance_lock)
+        {
+            ii42_am_maintenance_unlock(index_oid);
+        }
+        if (RelationIsValid(indexRelation))
+        {
+            index_close(indexRelation, ShareUpdateExclusiveLock);
+        }
+    }
+    PG_END_TRY();
 
     PG_RETURN_TEXT_P(result);
 }
@@ -33874,21 +33932,37 @@ Datum
 ii42_index_native_semantic_tail_clear(PG_FUNCTION_ARGS)
 {
     Oid index_oid = PG_GETARG_OID(0);
-    Relation indexRelation;
+    Relation indexRelation = NULL;
     ii42_am_meta_page meta;
     text *result;
+    bool release_maintenance_lock = false;
 
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, ShareUpdateExclusiveLock);
-    ii42_am_require_index_relation(indexRelation);
-    ii42_am_require_index_owner(indexRelation);
-    ii42_am_clear_native_semantic_tail(indexRelation);
-    ii42_am_read_meta(indexRelation, &meta);
-    result = ii42_am_native_semantic_tail_clear_status_text(
-        indexRelation,
-        &meta
-    );
-    index_close(indexRelation, ShareUpdateExclusiveLock);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_owner(indexRelation);
+        release_maintenance_lock = ii42_am_ensure_maintenance_lock(index_oid);
+        ii42_am_clear_native_semantic_tail(indexRelation);
+        ii42_am_read_meta(indexRelation, &meta);
+        result = ii42_am_native_semantic_tail_clear_status_text(
+            indexRelation,
+            &meta
+        );
+    }
+    PG_FINALLY();
+    {
+        if (release_maintenance_lock)
+        {
+            ii42_am_maintenance_unlock(index_oid);
+        }
+        if (RelationIsValid(indexRelation))
+        {
+            index_close(indexRelation, ShareUpdateExclusiveLock);
+        }
+    }
+    PG_END_TRY();
 
     PG_RETURN_TEXT_P(result);
 }
@@ -34991,11 +35065,12 @@ ii42_index_native_semantic_tail_store(PG_FUNCTION_ARGS)
     int32 delta_record_count_arg = PG_GETARG_INT32(2);
     bytea *tombstone_payload = PG_GETARG_BYTEA_PP(3);
     int32 tombstone_record_count_arg = PG_GETARG_INT32(4);
-    Relation indexRelation;
+    Relation indexRelation = NULL;
     ii42_am_meta_page meta;
     text *result;
     Size delta_payload_len;
     Size tombstone_payload_len;
+    bool release_maintenance_lock = false;
 
     if (delta_record_count_arg < 0)
     {
@@ -35013,25 +35088,40 @@ ii42_index_native_semantic_tail_store(PG_FUNCTION_ARGS)
 
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, ShareUpdateExclusiveLock);
-    ii42_am_require_index_relation(indexRelation);
-    ii42_am_require_index_owner(indexRelation);
-    ii42_am_store_native_semantic_tail(
-        indexRelation,
-        (const uint8_t *) VARDATA_ANY(delta_payload),
-        delta_payload_len,
-        (uint32) delta_record_count_arg,
-        (const uint8_t *) VARDATA_ANY(tombstone_payload),
-        tombstone_payload_len,
-        (uint32) tombstone_record_count_arg
-    );
-    ii42_am_read_meta(indexRelation, &meta);
-    result = ii42_am_native_semantic_tail_store_status_text(
-        indexRelation,
-        &meta
-    );
-    index_close(indexRelation, ShareUpdateExclusiveLock);
-    PG_FREE_IF_COPY(delta_payload, 1);
-    PG_FREE_IF_COPY(tombstone_payload, 3);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_owner(indexRelation);
+        release_maintenance_lock = ii42_am_ensure_maintenance_lock(index_oid);
+        ii42_am_store_native_semantic_tail(
+            indexRelation,
+            (const uint8_t *) VARDATA_ANY(delta_payload),
+            delta_payload_len,
+            (uint32) delta_record_count_arg,
+            (const uint8_t *) VARDATA_ANY(tombstone_payload),
+            tombstone_payload_len,
+            (uint32) tombstone_record_count_arg
+        );
+        ii42_am_read_meta(indexRelation, &meta);
+        result = ii42_am_native_semantic_tail_store_status_text(
+            indexRelation,
+            &meta
+        );
+    }
+    PG_FINALLY();
+    {
+        if (release_maintenance_lock)
+        {
+            ii42_am_maintenance_unlock(index_oid);
+        }
+        if (RelationIsValid(indexRelation))
+        {
+            index_close(indexRelation, ShareUpdateExclusiveLock);
+        }
+        PG_FREE_IF_COPY(delta_payload, 1);
+        PG_FREE_IF_COPY(tombstone_payload, 3);
+    }
+    PG_END_TRY();
 
     PG_RETURN_TEXT_P(result);
 }
@@ -35471,10 +35561,11 @@ ii42_index_native_semantic_tombstone_store(PG_FUNCTION_ARGS)
     Oid index_oid = PG_GETARG_OID(0);
     bytea *payload = PG_GETARG_BYTEA_PP(1);
     int32 record_count_arg = PG_GETARG_INT32(2);
-    Relation indexRelation;
+    Relation indexRelation = NULL;
     ii42_am_meta_page meta;
     text *result;
     Size payload_len;
+    bool release_maintenance_lock = false;
 
     if (record_count_arg < 0)
     {
@@ -35487,21 +35578,36 @@ ii42_index_native_semantic_tombstone_store(PG_FUNCTION_ARGS)
 
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, ShareUpdateExclusiveLock);
-    ii42_am_require_index_relation(indexRelation);
-    ii42_am_require_index_owner(indexRelation);
-    ii42_am_store_native_semantic_tombstone(
-        indexRelation,
-        (const uint8_t *) VARDATA_ANY(payload),
-        payload_len,
-        (uint32) record_count_arg
-    );
-    ii42_am_read_meta(indexRelation, &meta);
-    result = ii42_am_native_semantic_tombstone_status_text(
-        indexRelation,
-        &meta
-    );
-    index_close(indexRelation, ShareUpdateExclusiveLock);
-    PG_FREE_IF_COPY(payload, 1);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_owner(indexRelation);
+        release_maintenance_lock = ii42_am_ensure_maintenance_lock(index_oid);
+        ii42_am_store_native_semantic_tombstone(
+            indexRelation,
+            (const uint8_t *) VARDATA_ANY(payload),
+            payload_len,
+            (uint32) record_count_arg
+        );
+        ii42_am_read_meta(indexRelation, &meta);
+        result = ii42_am_native_semantic_tombstone_status_text(
+            indexRelation,
+            &meta
+        );
+    }
+    PG_FINALLY();
+    {
+        if (release_maintenance_lock)
+        {
+            ii42_am_maintenance_unlock(index_oid);
+        }
+        if (RelationIsValid(indexRelation))
+        {
+            index_close(indexRelation, ShareUpdateExclusiveLock);
+        }
+        PG_FREE_IF_COPY(payload, 1);
+    }
+    PG_END_TRY();
 
     PG_RETURN_TEXT_P(result);
 }
@@ -35528,18 +35634,37 @@ Datum
 ii42_index_native_semantic_tombstone_clear(PG_FUNCTION_ARGS)
 {
     Oid index_oid = PG_GETARG_OID(0);
-    Relation indexRelation;
+    Relation indexRelation = NULL;
     ii42_am_meta_page meta;
     text *result;
+    bool release_maintenance_lock = false;
 
     ii42_init_reloptions();
     indexRelation = index_open(index_oid, ShareUpdateExclusiveLock);
-    ii42_am_require_index_relation(indexRelation);
-    ii42_am_require_index_owner(indexRelation);
-    ii42_am_store_native_semantic_tombstone(indexRelation, NULL, 0, 0);
-    ii42_am_read_meta(indexRelation, &meta);
-    result = ii42_am_native_semantic_tombstone_status_text(indexRelation, &meta);
-    index_close(indexRelation, ShareUpdateExclusiveLock);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_owner(indexRelation);
+        release_maintenance_lock = ii42_am_ensure_maintenance_lock(index_oid);
+        ii42_am_store_native_semantic_tombstone(indexRelation, NULL, 0, 0);
+        ii42_am_read_meta(indexRelation, &meta);
+        result = ii42_am_native_semantic_tombstone_status_text(
+            indexRelation,
+            &meta
+        );
+    }
+    PG_FINALLY();
+    {
+        if (release_maintenance_lock)
+        {
+            ii42_am_maintenance_unlock(index_oid);
+        }
+        if (RelationIsValid(indexRelation))
+        {
+            index_close(indexRelation, ShareUpdateExclusiveLock);
+        }
+    }
+    PG_END_TRY();
 
     PG_RETURN_TEXT_P(result);
 }

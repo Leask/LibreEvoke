@@ -2203,8 +2203,12 @@ active base/native side pages without maintenance ownership. The lower-level
 native ingestion apply helpers and semantic-debt internal maintain helper are
 also lock-owned mutators now; plan/status functions remain the inspection
 surface, while public maintain/writer wrappers or C workers own mutation. The
-next
-implementation slice is direct native semantic posting ingestion from the index
+raw C native semantic payload/tail/tombstone page primitives now also acquire
+the same per-index maintenance lock when called outside an existing maintenance
+scope, so direct diagnostic page writes cannot race normal lifecycle
+maintenance. Native debt counter/debt-log mirror primitives remain separate
+because they are part of DML debt bookkeeping as well as maintenance. The
+next implementation slice is direct native semantic posting ingestion from the index
 AM/worker path, not basic tombstone visibility, delete-all lifecycle
 correctness, doc-id correctness, fold lifecycle correctness, append/merge
 visibility semantics, merge wrapper encoder contract drift, or locked-helper
