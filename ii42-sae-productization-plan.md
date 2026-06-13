@@ -1769,6 +1769,13 @@ Current completed slice:
     worker handoff contract while still keeping
     `single_call_c_index_am_posting_writer_attached=false` until the final
     C/index-AM writer replaces the C/SPI orchestration.
+95. A210 exposes encoded native data-plane readiness in the non-mutating writer
+    plan and aggregate mutable maintenance status. The plan now reports
+    `encoded_native_data_plane_apply_ready`, its blocker,
+    `lock_owned_encoded_data_plane_first_attached`, and the internal-maintain
+    fallback availability separately from `writer_ready`. This preserves the
+    strict final-writer truth flag while giving scheduler/operator code a direct
+    gate for the current worker-safe encoded-native-page path.
 
 Next engineering work:
 

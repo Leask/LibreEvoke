@@ -4316,6 +4316,13 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 native_posting_writer_plan
+                ->>'encoded_native_data_plane_apply_ready'
+            )::boolean IS DISTINCT FROM true
+            OR native_posting_writer_plan
+                ->>'encoded_native_data_plane_apply_blocker'
+                <> 'none'
+            OR (
+                native_posting_writer_plan
                 ->>'single_call_c_index_am_posting_writer_attached'
             )::boolean IS DISTINCT FROM false
             OR (
@@ -4364,6 +4371,17 @@ def a200c_semantic_debt_sql() -> str:
                 <> 'A210.native_posting_writer_apply_locked.v1'
             OR (
                 native_posting_writer_plan
+                ->>'lock_owned_encoded_data_plane_first_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_posting_writer_plan
+                ->>'lock_owned_encoded_data_plane_first_contract'
+                <> 'A210.lock_owned_encoded_native_page_apply_first.v1'
+            OR (
+                native_posting_writer_plan
+                ->>'fallback_to_semantic_debt_maintain_internal_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_plan
                 ->>'sql_query_time_encoder_invocation_attached'
             )::boolean IS DISTINCT FROM true
             OR (
@@ -4389,6 +4407,10 @@ def a200c_semantic_debt_sql() -> str:
                 native_posting_writer_plan
                 #>>'{writer_step_contract,current_worker_lock_owned_entrypoint}'
             ) <> 'ii42_model_semantic_native_posting_writer_apply_locked'
+            OR (
+                native_posting_writer_plan
+                #>>'{writer_step_contract,current_lock_owned_apply_preference}'
+            ) <> 'encoded_native_page_apply_before_internal_maintain'
             OR jsonb_array_length(
                 native_posting_writer_plan->'remaining_writer_scope'
             ) <> 4 THEN
@@ -5112,6 +5134,51 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION
                 'A210 aggregate native ingestion plan mismatch: %',
+                maintenance_status;
+        END IF;
+
+        IF (
+            maintenance_status
+            #>>'{native_semantic_posting_writer_plan,encoded_native_data_plane_apply_ready}'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{native_semantic_posting_writer_plan,encoded_native_data_plane_apply_blocker}'
+            ) <> 'none'
+            OR (
+                maintenance_status
+                #>>'{native_semantic_posting_writer_plan,lock_owned_encoded_data_plane_first_attached}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{native_semantic_posting_writer_plan,fallback_to_semantic_debt_maintain_internal_attached}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{segments,delta_segment,native_semantic_encoded_data_plane_apply_ready}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{segments,delta_segment,native_semantic_encoded_data_plane_apply_blocker}'
+            ) <> 'none'
+            OR (
+                maintenance_status
+                #>>'{segments,delta_segment,native_semantic_lock_owned_encoded_data_plane_first_attached}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_semantic_encoded_data_plane_apply_ready}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_semantic_encoded_data_plane_apply_blocker}'
+            ) <> 'none'
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_semantic_lock_owned_encoded_data_plane_first_attached}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 aggregate encoded writer data-plane mismatch: %',
                 maintenance_status;
         END IF;
 

@@ -1900,6 +1900,11 @@ maintenance lock, and only falls back to the older internal debt-maintain loop
 when the encoded path is blocked or fails. This narrows the remaining mutable
 index gap to the final C/index-AM writer without changing the current SQL-ledger
 authority boundary.
+That readiness is now visible before mutation. The writer plan and aggregate
+maintenance status expose `encoded_native_data_plane_apply_ready`, the exact
+blocker, and `lock_owned_encoded_data_plane_first_attached` separately from the
+final `writer_ready` flag, so scheduling can prefer the encoded native-page path
+without over-claiming that final C/index-AM posting ingestion is attached.
 `ii42_model_semantic_native_ingestion_encoded_handoff_profile(...)` now moves
 the pre-encoded worker handoff validation into C as well. Empty-tail and
 append/merge page-apply builders both consume that single profile for

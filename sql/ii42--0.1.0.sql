@@ -11153,6 +11153,9 @@ DECLARE
     empty_tail_apply_attached boolean := false;
     append_merge_apply_attached boolean := false;
     encoded_worker_data_plane_attached boolean := false;
+    encoded_data_plane_apply_ready boolean := false;
+    lock_owned_encoded_data_plane_first_attached boolean := false;
+    encoded_data_plane_apply_blocker text := 'none';
     single_call_c_spi_writer_attached boolean := false;
     lock_owned_worker_writer_attached boolean := false;
     current_c_primitives_attached boolean := false;
@@ -11340,6 +11343,43 @@ BEGIN
         AND empty_tail_apply_attached
         AND append_merge_apply_attached
         AND encoded_worker_data_plane_attached;
+    encoded_data_plane_apply_ready :=
+        batch_ready
+        AND preflight_ready
+        AND current_c_primitives_attached;
+    lock_owned_encoded_data_plane_first_attached :=
+        lock_owned_worker_writer_attached
+        AND encoded_data_plane_apply_ready;
+    encoded_data_plane_apply_blocker := CASE
+        WHEN encoded_data_plane_apply_ready THEN 'none'
+        WHEN NOT batch_ready
+            THEN COALESCE(batch_plan->>'batch_blocker', 'batch_not_ready')
+        WHEN NOT preflight_ready
+            THEN COALESCE(preflight->>'blocker', 'sql_preflight_not_ready')
+        WHEN NOT encoded_handoff_validator_attached
+            THEN 'encoded_handoff_validator_not_attached'
+        WHEN NOT encoder_batch_contract_attached
+            THEN 'encoder_batch_contract_not_attached'
+        WHEN NOT resolve_preflight_c_attached
+            THEN 'resolve_preflight_c_not_attached'
+        WHEN NOT resolve_batch_c_attached
+            THEN 'resolve_batch_c_not_attached'
+        WHEN NOT compact_payload_builder_attached
+            THEN 'compact_payload_builder_not_attached'
+        WHEN NOT merge_payload_builder_attached
+            THEN 'merge_payload_builder_not_attached'
+        WHEN NOT native_delta_store_attached
+            THEN 'native_delta_store_not_attached'
+        WHEN NOT native_tail_store_attached
+            THEN 'native_tail_store_not_attached'
+        WHEN NOT empty_tail_apply_attached
+            THEN 'empty_tail_apply_not_attached'
+        WHEN NOT append_merge_apply_attached
+            THEN 'append_merge_apply_not_attached'
+        WHEN NOT encoded_worker_data_plane_attached
+            THEN 'encoded_worker_data_plane_not_attached'
+        ELSE 'encoded_data_plane_not_ready'
+    END;
     writer_ready :=
         batch_ready
         AND preflight_ready
@@ -11395,7 +11435,12 @@ BEGIN
         'empty_tail_apply_attached', empty_tail_apply_attached,
         'append_merge_apply_attached', append_merge_apply_attached,
         'encoded_worker_data_plane_attached',
-            encoded_worker_data_plane_attached,
+            encoded_worker_data_plane_attached
+    ) || jsonb_build_object(
+        'encoded_native_data_plane_apply_ready',
+            encoded_data_plane_apply_ready,
+        'encoded_native_data_plane_apply_blocker',
+            encoded_data_plane_apply_blocker,
         'single_call_c_spi_native_posting_writer_attached',
             single_call_c_spi_writer_attached,
         'single_call_c_spi_native_posting_writer_contract',
@@ -11412,6 +11457,16 @@ BEGIN
                 THEN 'A210.native_posting_writer_apply_locked.v1'
                 ELSE NULL
             END,
+        'lock_owned_encoded_data_plane_first_attached',
+            lock_owned_encoded_data_plane_first_attached,
+        'lock_owned_encoded_data_plane_first_contract',
+            CASE
+                WHEN lock_owned_encoded_data_plane_first_attached
+                THEN 'A210.lock_owned_encoded_native_page_apply_first.v1'
+                ELSE NULL
+            END,
+        'fallback_to_semantic_debt_maintain_internal_attached',
+            lock_owned_worker_writer_attached,
         'sql_query_time_encoder_invocation_attached',
             sql_query_encoder_attached,
         'sql_query_time_encoder_failure_accounting_attached',
@@ -11452,6 +11507,12 @@ BEGIN
                 'native_semantic_debt_log_batch_state',
             'current_encode_or_handoff',
                 'shared_encoder_batch_or_pre_encoded_worker_records',
+            'current_lock_owned_apply_preference',
+                CASE
+                    WHEN lock_owned_encoded_data_plane_first_attached
+                    THEN 'encoded_native_page_apply_before_internal_maintain'
+                    ELSE 'internal_maintain_fallback_only'
+                END,
             'current_payload_builder',
                 'c_compact_generation_builders',
             'current_page_store',
@@ -20391,6 +20452,28 @@ BEGIN
                             ->>'native_semantic_encoded_worker_data_plane_scope',
                         'semantic_bridge_unconfigured'
                     ),
+                'native_semantic_encoded_data_plane_apply_ready',
+                    COALESCE(
+                        (
+                            native_posting_writer_plan
+                            ->>'encoded_native_data_plane_apply_ready'
+                        )::boolean,
+                        false
+                    ),
+                'native_semantic_encoded_data_plane_apply_blocker',
+                    COALESCE(
+                        native_posting_writer_plan
+                            ->>'encoded_native_data_plane_apply_blocker',
+                        'posting_writer_plan_unavailable'
+                    ),
+                'native_semantic_lock_owned_encoded_data_plane_first_attached',
+                    COALESCE(
+                        (
+                            native_posting_writer_plan
+                            ->>'lock_owned_encoded_data_plane_first_attached'
+                        )::boolean,
+                        false
+                    ),
                 'native_semantic_tail_fold_lifecycle_attached',
                     COALESCE(
                         (
@@ -20560,6 +20643,28 @@ BEGIN
                         ->>'native_semantic_encoded_worker_data_plane_scope',
                     'semantic_bridge_unconfigured'
                 ),
+            'native_semantic_encoded_data_plane_apply_ready',
+                COALESCE(
+                    (
+                        native_posting_writer_plan
+                        ->>'encoded_native_data_plane_apply_ready'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_encoded_data_plane_apply_blocker',
+                COALESCE(
+                    native_posting_writer_plan
+                        ->>'encoded_native_data_plane_apply_blocker',
+                    'posting_writer_plan_unavailable'
+                ),
+            'native_semantic_lock_owned_encoded_data_plane_first_attached',
+                COALESCE(
+                    (
+                        native_posting_writer_plan
+                        ->>'lock_owned_encoded_data_plane_first_attached'
+                    )::boolean,
+                    false
+                ),
             'native_semantic_tail_fold_lifecycle_attached',
                 COALESCE(
                     (
@@ -20602,13 +20707,15 @@ BEGIN
                         ->>'current_native_semantic_lifecycle_route',
                     'semantic_bridge_unconfigured'
                 ),
+            'native_semantic_ingestion_plan',
+                native_ingestion_plan
+        )
+        || jsonb_build_object(
             'semantic_debt_ingestion_source',
                 COALESCE(
                     semantic_debt_status->>'semantic_debt_ingestion_source',
                     'semantic_bridge_unconfigured'
                 ),
-            'native_semantic_ingestion_plan',
-                native_ingestion_plan,
             'semantic_maintenance_plan',
                 semantic_maintenance_plan,
             'semantic_maintenance_due',
