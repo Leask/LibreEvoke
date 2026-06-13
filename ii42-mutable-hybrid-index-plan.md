@@ -2199,7 +2199,11 @@ normal return or ERROR. The lock-owned helper boundary now also verifies that
 the current backend already holds that maintenance lock before running locked
 posting-writer, pre-encoded posting-writer, or tail-fold code. The direct
 native tail-fold mutator has the same guard, so SQL callers cannot compact
-active base/native side pages without maintenance ownership. The next
+active base/native side pages without maintenance ownership. The lower-level
+native ingestion apply helpers and semantic-debt internal maintain helper are
+also lock-owned mutators now; plan/status functions remain the inspection
+surface, while public maintain/writer wrappers or C workers own mutation. The
+next
 implementation slice is direct native semantic posting ingestion from the index
 AM/worker path, not basic tombstone visibility, delete-all lifecycle
 correctness, doc-id correctness, fold lifecycle correctness, append/merge

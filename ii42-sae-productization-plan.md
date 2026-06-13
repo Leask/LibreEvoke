@@ -2043,6 +2043,14 @@ Current completed slice:
      generation, native semantic side pages, tombstone pages, or semantic debt
      rows. The locked C wrapper therefore remains the normal worker bridge, but
      direct SQL calls cannot bypass maintenance ownership.
+123. A210 makes native ingestion apply and internal debt-maintain helpers
+     lock-owned mutators. Empty-tail apply, encoded empty-tail apply,
+     append/merge apply, encoded append/merge apply, and
+     `ii42_model_semantic_debt_maintain_internal(...)` now all fail fast unless
+     the current backend already holds the per-index maintenance lock. Readiness
+     and blocker inspection stays on the non-mutating plan/status functions;
+     mutation stays behind the public maintain/writer wrappers or C worker
+     lock handoff.
 
 Next engineering work:
 

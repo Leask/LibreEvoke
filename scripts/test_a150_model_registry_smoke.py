@@ -7603,6 +7603,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         tail_fold_try_result text;
         tail_fold_result jsonb;
         tail_fold_guard_error text;
+        native_apply_guard_error text;
         tail_fold_manifest_status jsonb;
         maintenance_plan_status jsonb;
         payload_plan jsonb;
@@ -7629,6 +7630,25 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         shared_resident_published boolean;
         folded_cache_rows int;
     BEGIN
+        native_apply_guard_error := NULL;
+        BEGIN
+            PERFORM ii42_model_semantic_debt_maintain_internal(
+                'docs_direct_encoded_tail_a150_idx'::regclass,
+                1,
+                false
+            );
+        EXCEPTION WHEN others THEN
+            native_apply_guard_error := SQLERRM;
+        END;
+
+        IF native_apply_guard_error
+            <> 'ii42 semantic debt maintain internal requires caller-owned maintenance lock'
+        THEN
+            RAISE EXCEPTION
+                'A210 semantic debt maintain internal did not enforce lock: %',
+                native_apply_guard_error;
+        END IF;
+
         PERFORM ii42_model_semantic_debt_record(
             'a150.semantic_debt'::regclass,
             'docs_direct_encoded_tail_a150_idx'::regclass,
@@ -7681,6 +7701,33 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 encoded_writer_guard_error;
         END IF;
 
+        native_apply_guard_error := NULL;
+        BEGIN
+            PERFORM ii42_model_semantic_native_ingestion_apply_empty_tail_from_encoded(
+                'docs_direct_encoded_tail_a150_idx'::regclass,
+                encoded_apply_batch,
+                encoded_apply_records,
+                16
+            );
+        EXCEPTION WHEN others THEN
+            native_apply_guard_error := SQLERRM;
+        END;
+
+        IF native_apply_guard_error
+            <> 'ii42 encoded native semantic empty-tail apply requires caller-owned maintenance lock'
+        THEN
+            RAISE EXCEPTION
+                'A210 encoded empty-tail apply did not enforce lock: %',
+                native_apply_guard_error;
+        END IF;
+
+        IF ii42_index_try_maintenance_lock(
+            'docs_direct_encoded_tail_a150_idx'::regclass
+        ) IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 encoded empty-tail apply could not acquire lock';
+        END IF;
+
         SELECT ii42_model_semantic_native_ingestion_apply_empty_tail_from_encoded(
             'docs_direct_encoded_tail_a150_idx'::regclass,
             encoded_apply_batch,
@@ -7688,6 +7735,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             16
         )
         INTO encoded_apply_status;
+
+        PERFORM ii42_index_maintenance_unlock(
+            'docs_direct_encoded_tail_a150_idx'::regclass
+        );
 
         IF encoded_apply_status->>'api_version' <> 'A210'
             OR encoded_apply_status->>'operation'
@@ -9041,12 +9092,41 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 maintenance_plan_status;
         END IF;
 
+        native_apply_guard_error := NULL;
+        BEGIN
+            PERFORM ii42_model_semantic_native_ingestion_apply_empty_tail(
+                'docs_direct_a150_idx'::regclass,
+                10,
+                16
+            );
+        EXCEPTION WHEN others THEN
+            native_apply_guard_error := SQLERRM;
+        END;
+
+        IF native_apply_guard_error
+            <> 'ii42 native semantic empty-tail apply requires caller-owned maintenance lock'
+        THEN
+            RAISE EXCEPTION
+                'A210 native empty-tail apply did not enforce lock: %',
+                native_apply_guard_error;
+        END IF;
+
+        IF ii42_index_try_maintenance_lock(
+            'docs_direct_a150_idx'::regclass
+        ) IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A210 native empty-tail apply lock failed';
+        END IF;
+
         SELECT ii42_model_semantic_native_ingestion_apply_empty_tail(
             'docs_direct_a150_idx'::regclass,
             10,
             16
         )
         INTO second_apply_status;
+
+        PERFORM ii42_index_maintenance_unlock(
+            'docs_direct_a150_idx'::regclass
+        );
 
         IF (
             second_apply_status->>'applied'
@@ -9191,12 +9271,41 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 encoded_merge_payload;
         END IF;
 
+        native_apply_guard_error := NULL;
+        BEGIN
+            PERFORM ii42_model_semantic_native_ingestion_apply_merge(
+                'docs_direct_a150_idx'::regclass,
+                10,
+                16
+            );
+        EXCEPTION WHEN others THEN
+            native_apply_guard_error := SQLERRM;
+        END;
+
+        IF native_apply_guard_error
+            <> 'ii42 native semantic merge apply requires caller-owned maintenance lock'
+        THEN
+            RAISE EXCEPTION
+                'A210 native merge apply did not enforce lock: %',
+                native_apply_guard_error;
+        END IF;
+
+        IF ii42_index_try_maintenance_lock(
+            'docs_direct_a150_idx'::regclass
+        ) IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A210 native merge apply lock failed';
+        END IF;
+
         SELECT ii42_model_semantic_native_ingestion_apply_merge(
             'docs_direct_a150_idx'::regclass,
             10,
             16
         )
         INTO merge_apply_status;
+
+        PERFORM ii42_index_maintenance_unlock(
+            'docs_direct_a150_idx'::regclass
+        );
 
         IF merge_apply_status->>'api_version' <> 'A210'
             OR merge_apply_status->>'operation'
@@ -9343,6 +9452,32 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         FROM jsonb_array_elements(merge_batch->'records') AS record(value)
         WHERE record.value->>'operation' <> 'delete';
 
+        native_apply_guard_error := NULL;
+        BEGIN
+            PERFORM ii42_model_semantic_native_ingestion_apply_merge_from_encoded(
+                'docs_direct_a150_idx'::regclass,
+                merge_batch,
+                encoded_merge_records,
+                16
+            );
+        EXCEPTION WHEN others THEN
+            native_apply_guard_error := SQLERRM;
+        END;
+
+        IF native_apply_guard_error
+            <> 'ii42 encoded native semantic merge apply requires caller-owned maintenance lock'
+        THEN
+            RAISE EXCEPTION
+                'A210 encoded native merge apply did not enforce lock: %',
+                native_apply_guard_error;
+        END IF;
+
+        IF ii42_index_try_maintenance_lock(
+            'docs_direct_a150_idx'::regclass
+        ) IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'A210 encoded native merge apply lock failed';
+        END IF;
+
         SELECT ii42_model_semantic_native_ingestion_apply_merge_from_encoded(
             'docs_direct_a150_idx'::regclass,
             merge_batch,
@@ -9350,6 +9485,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             16
         )
         INTO merge_apply_status;
+
+        PERFORM ii42_index_maintenance_unlock(
+            'docs_direct_a150_idx'::regclass
+        );
 
         IF merge_apply_status->>'api_version' <> 'A210'
             OR merge_apply_status->>'operation'

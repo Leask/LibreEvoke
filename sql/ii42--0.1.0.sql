@@ -14566,6 +14566,14 @@ BEGIN
         RAISE EXCEPTION
             'ii42 native semantic merge impact_head_size must be positive';
     END IF;
+    IF ii42_index_maintenance_lock_held(index_name) IS DISTINCT FROM true THEN
+        RAISE EXCEPTION
+            'ii42 native semantic merge apply requires caller-owned maintenance lock'
+            USING HINT =
+                'Acquire ii42_index_try_maintenance_lock(index) before calling '
+                || 'the native append/merge mutator, or use '
+                || 'ii42_index_try_maintain(index).';
+    END IF;
 
     options := ii42_index_model_options(index_name);
     generation_id := options->>'generation_id';
@@ -14946,6 +14954,7 @@ compact native semantic tail with a bounded debt batch, storing the merged
 EATMH002 payload back into native pages, and resolving the consumed debt rows.
 Delete and replace records are preserved in native tombstone pages that suppress
 base identities during foreground native queries.
+Callers must already hold the per-index maintenance lock.
 $ii42_comment$;
 
 CREATE FUNCTION
@@ -15001,6 +15010,14 @@ BEGIN
     IF effective_head_size <= 0 THEN
         RAISE EXCEPTION
             'ii42 native semantic merge impact_head_size must be positive';
+    END IF;
+    IF ii42_index_maintenance_lock_held(index_name) IS DISTINCT FROM true THEN
+        RAISE EXCEPTION
+            'ii42 encoded native semantic merge apply requires caller-owned maintenance lock'
+            USING HINT =
+                'Acquire ii42_index_try_maintenance_lock(index) before calling '
+                || 'the encoded native append/merge mutator, or use '
+                || 'ii42_index_try_maintain(index).';
     END IF;
 
     options := ii42_index_model_options(index_name);
@@ -15425,6 +15442,7 @@ rows. This is the worker-facing data-plane variant of native append/merge page
 storage: it validates the native tail and encoded rows, writes the merged
 EATMH002 tail plus tombstone pages, resolves the consumed SQL debt rows, and
 syncs native counters without running the SQL row-by-row encoder.
+Callers must already hold the per-index maintenance lock.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_tail_fold_build_payload(
@@ -17090,6 +17108,14 @@ BEGIN
         RAISE EXCEPTION
             'ii42 native semantic ingestion impact_head_size must be positive';
     END IF;
+    IF ii42_index_maintenance_lock_held(index_name) IS DISTINCT FROM true THEN
+        RAISE EXCEPTION
+            'ii42 encoded native semantic empty-tail apply requires caller-owned maintenance lock'
+            USING HINT =
+                'Acquire ii42_index_try_maintenance_lock(index) before calling '
+                || 'the encoded native empty-tail mutator, or use '
+                || 'ii42_index_try_maintain(index).';
+    END IF;
 
     options := ii42_index_model_options(index_name);
     generation_id := options->>'generation_id';
@@ -17435,6 +17461,7 @@ pre-encoded atom rows. This is the worker-facing data-plane variant of guarded
 empty-tail native page storage: it validates the encoded rows against the batch
 manifest, stores an EATMH002 native semantic tail, resolves the consumed debt
 rows, and syncs native debt counters without running the SQL row-by-row encoder.
+Callers must already hold the per-index maintenance lock.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_ingestion_apply_empty_tail(
@@ -17480,6 +17507,14 @@ BEGIN
     IF effective_head_size <= 0 THEN
         RAISE EXCEPTION
             'ii42 native semantic ingestion impact_head_size must be positive';
+    END IF;
+    IF ii42_index_maintenance_lock_held(index_name) IS DISTINCT FROM true THEN
+        RAISE EXCEPTION
+            'ii42 native semantic empty-tail apply requires caller-owned maintenance lock'
+            USING HINT =
+                'Acquire ii42_index_try_maintenance_lock(index) before calling '
+                || 'the native empty-tail mutator, or use '
+                || 'ii42_index_try_maintain(index).';
     END IF;
 
     options := ii42_index_model_options(index_name);
@@ -17801,6 +17836,7 @@ direct native write path; it now shares the temp-table-free native ingestion
 payload builder with the non-mutating readiness plan. It intentionally refuses
 partial batches, replace records, and delete/tombstone records until native
 append/merge-fold storage is available.
+Callers must already hold the per-index maintenance lock.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_sync_native_counters(
@@ -19323,6 +19359,15 @@ DECLARE
     native_tail_fold_apply jsonb := '{}'::jsonb;
     native_tail_fold_error text;
 BEGIN
+    IF ii42_index_maintenance_lock_held(index_name) IS DISTINCT FROM true THEN
+        RAISE EXCEPTION
+            'ii42 semantic debt maintain internal requires caller-owned maintenance lock'
+            USING HINT =
+                'Use ii42_model_semantic_debt_maintain(index) or '
+                || 'ii42_index_try_maintain(index) instead of calling the '
+                || 'internal mutator directly.';
+    END IF;
+
     options := ii42_index_model_options(index_name);
     IF NULLIF(options->>'semantic_overlay_table', '') IS NULL
         OR NULLIF(options->>'semantic_debt_table', '') IS NULL THEN
@@ -20146,7 +20191,9 @@ Internal A210 semantic-debt maintenance implementation shared by the default
 generation-table bridge and the native-only semantic page materialization path.
 The native-only mode consumes the validated native semantic debt-log record
 stream for row selection, then locks/resolves the SQL ledger row while SQL
-remains authoritative. If the native log is stale but structurally repairable,
+remains authoritative. Callers must already hold the per-index maintenance
+lock; public maintenance entrypoints acquire it before delegating here. If the
+native log is stale but structurally repairable,
 maintenance first resynchronizes it from the authoritative SQL ledger before
 consuming records. This is reported as maintained even when no semantic rows are
 pending, so the default generation-table bridge and the native-only path both
