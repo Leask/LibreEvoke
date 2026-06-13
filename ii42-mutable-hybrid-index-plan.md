@@ -1908,6 +1908,13 @@ maintenance status expose `encoded_native_data_plane_apply_ready`, the exact
 blocker, and `lock_owned_encoded_data_plane_first_attached` separately from the
 final `writer_ready` flag, so scheduling can prefer the encoded native-page path
 without over-claiming that final C/index-AM posting ingestion is attached.
+The native ingestion and posting-writer readiness surfaces now also carry the
+C/SPI query-time encoder failure-accounting seam:
+`c_spi_query_time_encoder_failure_accounting_attached=true` means the product
+path has a C entrypoint that validates the index/model boundary and delegates to
+the SQL helper status surface. That is intentionally distinct from the final
+embedded index-AM encoder flags, which remain false until query text encoding is
+owned fully by the index-AM/worker boundary.
 The encoded native-page apply decision is now isolated behind
 `ii42_model_semantic_native_posting_writer_apply_from_encoded_locked(...)`.
 The lock-owned worker/manual writer bridge delegates to that helper after

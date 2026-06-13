@@ -4298,6 +4298,10 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 native_ingestion_plan
+                ->>'c_spi_query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_ingestion_plan
                 ->>'index_am_query_time_encoder_invocation_attached'
             )::boolean IS DISTINCT FROM false
             OR (
@@ -4441,6 +4445,10 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 native_posting_writer_plan
                 ->>'sql_query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_plan
+                ->>'c_spi_query_time_encoder_failure_accounting_attached'
             )::boolean IS DISTINCT FROM true
             OR (
                 native_posting_writer_plan

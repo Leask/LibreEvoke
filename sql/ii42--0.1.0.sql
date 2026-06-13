@@ -9971,6 +9971,7 @@ DECLARE
     stream_consistent boolean := false;
     native_route_enabled boolean := false;
     native_record_authoritative boolean := false;
+    c_spi_query_failure_accounting_attached boolean := false;
 BEGIN
     options := ii42_index_model_options(index_name);
     generation_id := options->>'generation_id';
@@ -10006,6 +10007,7 @@ BEGIN
             'maintenance_encoder_failure_accounting_attached', false,
             'query_time_encoder_invocation_attached', false,
             'query_time_encoder_failure_accounting_attached', false,
+            'c_spi_query_time_encoder_failure_accounting_attached', false,
             'direct_native_semantic_tail_fold_lifecycle_attached', false,
             'native_semantic_page_storage_lifecycle_complete', false,
             'lightweight_multi_delta_fold_lifecycle_complete', false,
@@ -10036,6 +10038,7 @@ BEGIN
             'index_name', index_name::text,
             'sql_query_time_encoder_invocation_attached', false,
             'sql_query_time_encoder_failure_accounting_attached', false,
+            'c_spi_query_time_encoder_failure_accounting_attached', false,
             'index_am_query_time_encoder_invocation_attached', false,
             'index_am_query_time_encoder_failure_accounting_attached',
                 false,
@@ -10069,6 +10072,13 @@ BEGIN
         0
     );
     native_record_authoritative := native_route_enabled AND stream_consistent;
+    c_spi_query_failure_accounting_attached := COALESCE(
+        (
+            query_encoder_status
+            ->>'c_spi_query_time_encoder_failure_accounting_attached'
+        )::boolean,
+        false
+    );
 
     RETURN jsonb_build_object(
         'api_version', 'A210',
@@ -10123,6 +10133,11 @@ BEGIN
                 )::boolean,
                 false
             ),
+        'c_spi_query_time_encoder_failure_accounting_attached',
+            c_spi_query_failure_accounting_attached,
+        'c_spi_query_time_encoder_failure_accounting_scope',
+            query_encoder_status
+            ->>'c_spi_query_time_encoder_failure_accounting_scope',
         'query_time_encoder_invocation_scope',
             'sql_model_query_text_helper',
         'index_am_query_time_encoder_invocation_attached',
@@ -10150,8 +10165,8 @@ BEGIN
         'remaining_native_semantic_index_am_scope',
             jsonb_build_array(
                 'native debt lifecycle authority handoff',
-                'query-time encoder invocation',
-                'query-time encoder failure accounting',
+                'query-time encoder invocation inside index-AM',
+                'query-time encoder failure accounting inside index-AM',
                 'final C/index-AM semantic posting storage'
             ),
         'current_native_semantic_lifecycle_route',
@@ -11140,6 +11155,7 @@ DECLARE
     final_writer_attached boolean := false;
     sql_query_encoder_attached boolean := false;
     sql_query_failure_accounting_attached boolean := false;
+    c_spi_query_failure_accounting_attached boolean := false;
     index_am_query_encoder_attached boolean := false;
     index_am_query_failure_accounting_attached boolean := false;
     encoder_batch_contract_attached boolean := false;
@@ -11192,6 +11208,7 @@ BEGIN
             'native_semantic_c_index_am_posting_ingestion_attached',
                 false,
             'direct_native_semantic_posting_ingestion_attached', false,
+            'c_spi_query_time_encoder_failure_accounting_attached', false,
             'current_orchestration', 'semantic_bridge_unconfigured',
             'target_orchestration', 'single_c_index_am_posting_writer',
             'batch_plan', '{}'::jsonb,
@@ -11298,6 +11315,13 @@ BEGIN
         (
             query_encoder_status
             ->>'sql_query_time_encoder_failure_accounting_attached'
+        )::boolean,
+        false
+    );
+    c_spi_query_failure_accounting_attached := COALESCE(
+        (
+            query_encoder_status
+            ->>'c_spi_query_time_encoder_failure_accounting_attached'
         )::boolean,
         false
     );
@@ -11485,6 +11509,11 @@ BEGIN
             sql_query_encoder_attached,
         'sql_query_time_encoder_failure_accounting_attached',
             sql_query_failure_accounting_attached,
+        'c_spi_query_time_encoder_failure_accounting_attached',
+            c_spi_query_failure_accounting_attached,
+        'c_spi_query_time_encoder_failure_accounting_scope',
+            query_encoder_status
+            ->>'c_spi_query_time_encoder_failure_accounting_scope',
         'index_am_query_time_encoder_invocation_attached',
             index_am_query_encoder_attached,
         'index_am_query_time_encoder_failure_accounting_attached',
@@ -11538,7 +11567,7 @@ BEGIN
         ),
         'remaining_writer_scope', jsonb_build_array(
             'move encoder invocation into worker/index-AM boundary',
-            'move query-time encoder failure accounting into index-AM boundary',
+            'move query-time encoder failure accounting fully into index-AM boundary',
             'replace C/SPI writer entrypoint with one C/index-AM writer call',
             'store final semantic postings through index-AM writer'
         ),
