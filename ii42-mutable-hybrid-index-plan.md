@@ -596,6 +596,13 @@ Queries should never assume that a base `doc_ord` alone is stable across
 compactions. The final result path should map candidates back through the
 document identity map and then apply heap/MVCC visibility.
 
+SQL-facing SRF helpers that expose `ctid` must also respect PostgreSQL HOT
+chains. Native index scans can return the root heap TID because the executor
+performs heap/MVCC recheck, but SRF APIs bypass that executor path and are
+commonly joined with `table.ctid = hit.ctid`. Those SRFs therefore resolve the
+currently visible tuple TID before returning a hit, so non-indexed HOT updates
+do not disappear from SQL-visible search results.
+
 ## Write Path
 
 Foreground writes should follow the existing ii42 index AM flow as much as

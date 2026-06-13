@@ -133,6 +133,16 @@ Implemented and verified:
   The shared-holder status surface now separates query-complete covered deltas
   from threshold-driven fold pressure, so hot queries and background compaction
   are visible as distinct states;
+- A210 mutable DML lifecycle smoke now proves the ordinary PostgreSQL-facing
+  eventual path across insert, non-indexed update, indexed update, delete,
+  MVCC-visible query filtering, VACUUM-assisted delete accounting, and blocking
+  maintenance convergence. This keeps lexical/TID freshness debt separate from
+  semantic encode debt while proving that the index remains queryable before
+  convergence and clean after explicit maintenance;
+- Query SRF result TIDs now follow the same HOT/MVCC visibility boundary used
+  by PostgreSQL index scans. The visibility helper returns the currently visible
+  heap tuple TID for SQL-facing SRF results, so non-indexed HOT updates do not
+  disappear from `JOIN table ON table.ctid = hit.ctid` result shapes;
 - bounded `ii42.onnxruntime_session_cache_size` policy retained for direct
   ONNX debug helpers; product text query sessions are owned by the shared
   runtime worker;

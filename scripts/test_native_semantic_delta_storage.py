@@ -168,6 +168,300 @@ def setup_index(args: argparse.Namespace, pgdata: Path, port: int) -> None:
     )
 
 
+def verify_mutable_dml_lifecycle_matrix(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    return psql(
+        args,
+        pgdata,
+        port,
+        '''
+        CREATE TABLE lifecycle_docs (
+            id int primary key,
+            tokens text[] not null,
+            note text not null default ''
+        );
+        INSERT INTO lifecycle_docs (id, tokens) VALUES
+            (1, ARRAY['lifecycle_alpha', 'base']),
+            (2, ARRAY['lifecycle_beta', 'base']);
+        CREATE INDEX lifecycle_docs_idx
+            ON lifecycle_docs USING ii42 (tokens)
+            WITH (
+                consistency = 'eventual',
+                auto_preload = 0,
+                auto_rebuild_threshold = 1000000,
+                auto_rebuild_delta_bytes = 0
+            );
+
+        DO $$
+        DECLARE
+            actual int[];
+            state jsonb;
+        BEGIN
+            SELECT COALESCE(array_agg(d.id ORDER BY d.id), '{}'::int[])
+            INTO actual
+            FROM ii42_query_tokens(
+                'lifecycle_docs_idx'::regclass,
+                ARRAY['lifecycle_alpha'],
+                10,
+                NULL
+            ) h
+            JOIN lifecycle_docs d ON d.ctid = h.ctid
+            WHERE h.score > 0.0;
+            IF actual IS DISTINCT FROM ARRAY[1]::int[] THEN
+                RAISE EXCEPTION
+                    'lifecycle base query mismatch: %',
+                    actual;
+            END IF;
+        END;
+        $$;
+
+        INSERT INTO lifecycle_docs (id, tokens, note)
+        VALUES (3, ARRAY['lifecycle_gamma', 'delta'], 'inserted');
+
+        DO $$
+        DECLARE
+            state jsonb;
+        BEGIN
+            /*
+             * In eventual mode a fresh row may remain freshness debt until the
+             * maintenance path folds the delta. The hard contract is that the
+             * debt is visible and wakes maintenance, not that this unpreloaded
+             * base-only query must see the row immediately.
+             */
+            SELECT ii42_generation_cache_state_json(
+                'lifecycle_docs_idx'::regclass
+            )
+            INTO state;
+            IF (state #>> '{index,pending_writes}')::int8 < 1
+                OR (state #>> '{index,delta_records}')::int8 < 1 THEN
+                RAISE EXCEPTION
+                    'lifecycle insert debt was not recorded: %',
+                    state;
+            END IF;
+        END;
+        $$;
+
+        SELECT ii42_index_maintain('lifecycle_docs_idx'::regclass);
+
+        DO $$
+        DECLARE
+            actual int[];
+            state jsonb;
+        BEGIN
+            SELECT COALESCE(array_agg(d.id ORDER BY d.id), '{}'::int[])
+            INTO actual
+            FROM ii42_query_tokens(
+                'lifecycle_docs_idx'::regclass,
+                ARRAY['lifecycle_gamma'],
+                10,
+                NULL
+            ) h
+            JOIN lifecycle_docs d ON d.ctid = h.ctid
+            WHERE h.score > 0.0;
+            IF actual IS DISTINCT FROM ARRAY[3]::int[] THEN
+                RAISE EXCEPTION
+                    'lifecycle maintained insert query mismatch: %',
+                    actual;
+            END IF;
+        END;
+        $$;
+
+        UPDATE lifecycle_docs
+        SET note = 'non-indexed update'
+        WHERE id = 3;
+
+        DO $$
+        DECLARE
+            actual int[];
+            state jsonb;
+        BEGIN
+            SELECT COALESCE(array_agg(d.id ORDER BY d.id), '{}'::int[])
+            INTO actual
+            FROM ii42_query_tokens(
+                'lifecycle_docs_idx'::regclass,
+                ARRAY['lifecycle_gamma'],
+                10,
+                NULL
+            ) h
+            JOIN lifecycle_docs d ON d.ctid = h.ctid
+            WHERE h.score > 0.0;
+            IF actual IS DISTINCT FROM ARRAY[3]::int[] THEN
+                RAISE EXCEPTION
+                    'lifecycle non-indexed HOT update visibility mismatch: %',
+                    actual;
+            END IF;
+
+            SELECT ii42_generation_cache_state_json(
+                'lifecycle_docs_idx'::regclass
+            )
+            INTO state;
+            IF (state #>> '{index,pending_writes}')::int8 <> 0
+                OR (state #>> '{index,delta_records}')::int8 <> 0 THEN
+                RAISE EXCEPTION
+                    'lifecycle non-indexed HOT update created index debt: %',
+                    state;
+            END IF;
+        END;
+        $$;
+
+        UPDATE lifecycle_docs
+        SET tokens = ARRAY['lifecycle_alpha_replaced', 'delta']
+        WHERE id = 1;
+
+        DO $$
+        DECLARE
+            state jsonb;
+        BEGIN
+            SELECT ii42_generation_cache_state_json(
+                'lifecycle_docs_idx'::regclass
+            )
+            INTO state;
+            IF (state #>> '{index,pending_writes}')::int8 < 1
+                OR (state #>> '{index,delta_records}')::int8 < 1 THEN
+                RAISE EXCEPTION
+                    'lifecycle indexed update debt was not recorded: %',
+                    state;
+            END IF;
+        END;
+        $$;
+
+        SELECT ii42_index_maintain('lifecycle_docs_idx'::regclass);
+
+        DO $$
+        DECLARE
+            actual int[];
+        BEGIN
+            SELECT COALESCE(array_agg(d.id ORDER BY d.id), '{}'::int[])
+            INTO actual
+            FROM ii42_query_tokens(
+                'lifecycle_docs_idx'::regclass,
+                ARRAY['lifecycle_alpha_replaced'],
+                10,
+                NULL
+            ) h
+            JOIN lifecycle_docs d ON d.ctid = h.ctid
+            WHERE h.score > 0.0;
+            IF actual IS DISTINCT FROM ARRAY[1]::int[] THEN
+                RAISE EXCEPTION
+                    'lifecycle indexed update new token mismatch: %',
+                    actual;
+            END IF;
+
+            SELECT COALESCE(array_agg(d.id ORDER BY d.id), '{}'::int[])
+            INTO actual
+            FROM ii42_query_tokens(
+                'lifecycle_docs_idx'::regclass,
+                ARRAY['lifecycle_alpha'],
+                10,
+                NULL
+            ) h
+            JOIN lifecycle_docs d ON d.ctid = h.ctid
+            WHERE h.score > 0.0;
+            IF actual <> '{}'::int[] THEN
+                RAISE EXCEPTION
+                    'lifecycle indexed update leaked old token: %',
+                    actual;
+            END IF;
+        END;
+        $$;
+
+        DELETE FROM lifecycle_docs WHERE id = 2;
+
+        DO $$
+        DECLARE
+            actual int[];
+        BEGIN
+            SELECT COALESCE(array_agg(d.id ORDER BY d.id), '{}'::int[])
+            INTO actual
+            FROM ii42_query_tokens(
+                'lifecycle_docs_idx'::regclass,
+                ARRAY['lifecycle_beta'],
+                10,
+                NULL
+            ) h
+            JOIN lifecycle_docs d ON d.ctid = h.ctid
+            WHERE h.score > 0.0;
+            IF actual <> '{}'::int[] THEN
+                RAISE EXCEPTION
+                    'lifecycle delete leaked before vacuum: %',
+                    actual;
+            END IF;
+        END;
+        $$;
+
+        VACUUM lifecycle_docs;
+
+        DO $$
+        DECLARE
+            actual int[];
+            state jsonb;
+            maintain_result text;
+        BEGIN
+            SELECT COALESCE(array_agg(d.id ORDER BY d.id), '{}'::int[])
+            INTO actual
+            FROM ii42_query_tokens(
+                'lifecycle_docs_idx'::regclass,
+                ARRAY['lifecycle_beta'],
+                10,
+                NULL
+            ) h
+            JOIN lifecycle_docs d ON d.ctid = h.ctid
+            WHERE h.score > 0.0;
+            IF actual <> '{}'::int[] THEN
+                RAISE EXCEPTION
+                    'lifecycle delete leaked after vacuum: %',
+                    actual;
+            END IF;
+
+            SELECT ii42_index_maintain('lifecycle_docs_idx'::regclass)
+            INTO maintain_result;
+            IF maintain_result NOT LIKE '%pending_writes=0%'
+                AND maintain_result NOT LIKE '%reason=no_pending%' THEN
+                RAISE EXCEPTION
+                    'lifecycle blocking maintain returned unexpected result: %',
+                    maintain_result;
+            END IF;
+
+            SELECT ii42_generation_cache_state_json(
+                'lifecycle_docs_idx'::regclass
+            )
+            INTO state;
+            IF (state #>> '{index,pending_writes}')::int8 <> 0
+                OR (state #>> '{index,pending_deletes}')::int8 <> 0
+                OR (state #>> '{index,delta_records}')::int8 <> 0 THEN
+                RAISE EXCEPTION
+                    'lifecycle final state kept stale debt: %',
+                    state;
+            END IF;
+
+            SELECT COALESCE(array_agg(d.id ORDER BY d.id), '{}'::int[])
+            INTO actual
+            FROM ii42_query_tokens(
+                'lifecycle_docs_idx'::regclass,
+                ARRAY['lifecycle_alpha_replaced', 'lifecycle_gamma'],
+                10,
+                NULL
+            ) h
+            JOIN lifecycle_docs d ON d.ctid = h.ctid
+            WHERE h.score > 0.0;
+            IF actual IS DISTINCT FROM ARRAY[1, 3]::int[] THEN
+                RAISE EXCEPTION
+                    'lifecycle final visible docs mismatch: %',
+                    actual;
+            END IF;
+        END;
+        $$;
+
+        SELECT ii42_generation_cache_state(
+            'lifecycle_docs_idx'::regclass
+        );
+        ''',
+    )
+
+
 def verify_crash_recovery(
     args: argparse.Namespace,
     pgdata: Path,
@@ -2345,6 +2639,11 @@ def main() -> int:
     try:
         init_cluster(args, pgdata, port)
         setup_index(args, pgdata, port)
+        dml_lifecycle_status = verify_mutable_dml_lifecycle_matrix(
+            args,
+            pgdata,
+            port,
+        )
         stored_status = verify_store_and_load(args, pgdata, port)
         debt_log_status = verify_native_debt_log_pages(args, pgdata, port)
         tombstone_status = verify_native_tombstone_pages(args, pgdata, port)
@@ -2419,6 +2718,7 @@ def main() -> int:
             port,
         )
         print('stored_status=' + stored_status)
+        print('dml_lifecycle_status=' + dml_lifecycle_status)
         print('debt_log_status=' + debt_log_status)
         print('tombstone_status=' + tombstone_status)
         print('crash_status=' + crash_status)

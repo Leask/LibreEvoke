@@ -21252,9 +21252,10 @@ static void ii42_am_visibility_begin_with_snapshot(
 );
 
 static bool
-ii42_am_tid_visible(
+ii42_am_tid_visible_as(
     ii42_am_visibility_ctx *visibility,
-    const ItemPointerData *tid
+    const ItemPointerData *tid,
+    ItemPointerData *visible_tid_out
 )
 {
     ItemPointerData heap_tid = *tid;
@@ -21272,6 +21273,17 @@ ii42_am_tid_visible(
                 &call_again,
                 &all_dead))
         {
+            if (visible_tid_out != NULL)
+            {
+                if (ItemPointerIsValid(&visibility->slot->tts_tid))
+                {
+                    *visible_tid_out = visibility->slot->tts_tid;
+                }
+                else
+                {
+                    *visible_tid_out = heap_tid;
+                }
+            }
             ExecClearTuple(visibility->slot);
             return true;
         }
@@ -21279,6 +21291,15 @@ ii42_am_tid_visible(
     } while (call_again);
 
     return false;
+}
+
+static bool
+ii42_am_tid_visible(
+    ii42_am_visibility_ctx *visibility,
+    const ItemPointerData *tid
+)
+{
+    return ii42_am_tid_visible_as(visibility, tid, NULL);
 }
 
 static void
@@ -21373,13 +21394,17 @@ ii42_am_collect_visible_hits(
     for (i = 0; i < ranked->len && visible < requested_k; i++)
     {
         uint32_t doc_id = ranked->doc_ids[i];
+        ItemPointerData visible_tid;
 
-        if (!ii42_am_tid_visible(visibility, &doc_tids[doc_id]))
+        if (!ii42_am_tid_visible_as(
+                visibility,
+                &doc_tids[doc_id],
+                &visible_tid))
         {
             continue;
         }
 
-        state_out->tids[visible] = doc_tids[doc_id];
+        state_out->tids[visible] = visible_tid;
         state_out->topk.doc_ids[visible] = doc_id;
         state_out->topk.scores[visible] = ranked->scores[i];
         visible++;
@@ -21545,10 +21570,12 @@ ii42_am_append_visible_ranked_hits(
     for (i = 0; i < ranked->len && visible < wanted_k; i++)
     {
         uint32_t doc_id = ranked->doc_ids[i];
+        ItemPointerData visible_tid;
 
-        if (!ii42_am_tid_visible(
+        if (!ii42_am_tid_visible_as(
                 visibility,
-                &entry->generation.doc_tids[doc_id]))
+                &entry->generation.doc_tids[doc_id],
+                &visible_tid))
         {
             continue;
         }
@@ -21556,7 +21583,7 @@ ii42_am_append_visible_ranked_hits(
         ii42_am_append_search_hit(
             state_out,
             visible,
-            &entry->generation.doc_tids[doc_id],
+            &visible_tid,
             doc_id,
             ranked->scores[i]
         );
@@ -22850,13 +22877,16 @@ ii42_am_prepare_search_state_unsigned_sparse(
              doc_id < entry->generation.index.num_docs && visible < wanted_k;
              doc_id++)
         {
+            ItemPointerData visible_tid;
+
             if (entry->workspace.score_workspace[doc_id] > 0.0f)
             {
                 continue;
             }
-            if (!ii42_am_tid_visible(
+            if (!ii42_am_tid_visible_as(
                     &visibility,
-                    &entry->generation.doc_tids[doc_id]))
+                    &entry->generation.doc_tids[doc_id],
+                    &visible_tid))
             {
                 continue;
             }
@@ -22864,7 +22894,7 @@ ii42_am_prepare_search_state_unsigned_sparse(
             ii42_am_append_search_hit(
                 state_out,
                 visible,
-                &entry->generation.doc_tids[doc_id],
+                &visible_tid,
                 doc_id,
                 0.0f
             );
@@ -23167,13 +23197,16 @@ ii42_am_prepare_field_tokens_search_state_unsigned_sparse(
              doc_id < entry->generation.index.num_docs && visible < wanted_k;
              doc_id++)
         {
+            ItemPointerData visible_tid;
+
             if (entry->workspace.score_workspace[doc_id] > 0.0f)
             {
                 continue;
             }
-            if (!ii42_am_tid_visible(
+            if (!ii42_am_tid_visible_as(
                     &visibility,
-                    &entry->generation.doc_tids[doc_id]))
+                    &entry->generation.doc_tids[doc_id],
+                    &visible_tid))
             {
                 continue;
             }
@@ -23181,7 +23214,7 @@ ii42_am_prepare_field_tokens_search_state_unsigned_sparse(
             ii42_am_append_search_hit(
                 state_out,
                 visible,
-                &entry->generation.doc_tids[doc_id],
+                &visible_tid,
                 doc_id,
                 0.0f
             );
