@@ -2206,8 +2206,10 @@ surface, while public maintain/writer wrappers or C workers own mutation. The
 raw C native semantic payload/tail/tombstone page primitives now also acquire
 the same per-index maintenance lock when called outside an existing maintenance
 scope, so direct diagnostic page writes cannot race normal lifecycle
-maintenance. Native debt counter/debt-log mirror primitives remain separate
-because they are part of DML debt bookkeeping as well as maintenance. The
+maintenance. The native storage smoke now holds that lock from a second backend
+and proves direct delta, tail, and tombstone page mutators fail without
+changing existing bytes. Native debt counter/debt-log mirror primitives remain
+separate because they are part of DML debt bookkeeping as well as maintenance. The
 next implementation slice is direct native semantic posting ingestion from the index
 AM/worker path, not basic tombstone visibility, delete-all lifecycle
 correctness, doc-id correctness, fold lifecycle correctness, append/merge

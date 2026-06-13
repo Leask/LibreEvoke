@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -75,6 +76,15 @@ def psql_cmd(args: argparse.Namespace, pgdata: Path, port: int) -> list[str]:
 def psql(args: argparse.Namespace, pgdata: Path, port: int, sql: str) -> str:
     result = run(psql_cmd(args, pgdata, port), input_sql=sql)
     return result.stdout.strip()
+
+
+def psql_no_check(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+    sql: str,
+) -> subprocess.CompletedProcess[str]:
+    return run(psql_cmd(args, pgdata, port), input_sql=sql, check=False)
 
 
 def init_cluster(args: argparse.Namespace, pgdata: Path, port: int) -> None:
@@ -145,6 +155,89 @@ def start_cluster(args: argparse.Namespace, pgdata: Path) -> None:
 def crash_restart_cluster(args: argparse.Namespace, pgdata: Path) -> None:
     stop_cluster(args, pgdata, mode='immediate')
     start_cluster(args, pgdata)
+
+
+def wait_for_global_maintenance_lock(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+    proc: subprocess.Popen[str],
+) -> None:
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if proc.poll() is not None:
+            stdout, stderr = proc.communicate()
+            raise RuntimeError(
+                'maintenance lock holder exited early: '
+                f'stdout={stdout!r}, stderr={stderr!r}'
+            )
+        probe = psql(
+            args,
+            pgdata,
+            port,
+            '''
+            SELECT ii42_index_try_maintenance_lock(
+                'docs_ii42_idx'::regclass
+            );
+            ''',
+        )
+        if probe == 'f':
+            return
+        if probe == 't':
+            psql(
+                args,
+                pgdata,
+                port,
+                '''
+                SELECT ii42_index_maintenance_unlock(
+                    'docs_ii42_idx'::regclass
+                );
+                ''',
+            )
+        time.sleep(0.1)
+    raise TimeoutError('maintenance lock holder did not acquire lock')
+
+
+def start_global_maintenance_lock_holder(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> subprocess.Popen[str]:
+    proc = subprocess.Popen(
+        psql_cmd(args, pgdata, port),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=REPO_ROOT,
+    )
+    assert proc.stdin is not None
+    proc.stdin.write(
+        '''
+        BEGIN;
+        SELECT ii42_index_try_maintenance_lock('docs_ii42_idx'::regclass);
+        SELECT pg_sleep(5);
+        COMMIT;
+        '''
+    )
+    proc.stdin.close()
+    proc.stdin = None
+    wait_for_global_maintenance_lock(args, pgdata, port, proc)
+    return proc
+
+
+def stop_global_maintenance_lock_holder(
+    proc: subprocess.Popen[str],
+) -> tuple[str, str]:
+    try:
+        return proc.communicate(timeout=8)
+    except subprocess.TimeoutExpired:
+        proc.terminate()
+    try:
+        return proc.communicate(timeout=5)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        return proc.communicate(timeout=5)
 
 
 def setup_index(args: argparse.Namespace, pgdata: Path, port: int) -> None:
@@ -1727,6 +1820,127 @@ def verify_reindex_clears_native_payload(
     )
 
 
+def verify_raw_page_primitives_respect_maintenance_lock(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> str:
+    payload_hex = 'aa' * 9000
+    tombstone_hex = 'bb' * 13000
+    blocked_delta_hex = 'cc' * 9000
+    blocked_tail_hex = 'dd' * 9000
+    blocked_tombstone_hex = 'ee' * 13000
+    setup_sql = f'''
+        SELECT ii42_index_native_semantic_delta_store(
+            'docs_ii42_idx'::regclass,
+            decode('{payload_hex}', 'hex'),
+            9
+        );
+        SELECT ii42_index_native_semantic_tombstone_store(
+            'docs_ii42_idx'::regclass,
+            decode('{tombstone_hex}', 'hex'),
+            13
+        );
+    '''
+    psql(args, pgdata, port, setup_sql)
+
+    lock_holder = start_global_maintenance_lock_holder(args, pgdata, port)
+    try:
+        attempts = {
+            'delta_store': f'''
+                SET statement_timeout = '3s';
+                SELECT ii42_index_native_semantic_delta_store(
+                    'docs_ii42_idx'::regclass,
+                    decode('{blocked_delta_hex}', 'hex'),
+                    19
+                );
+            ''',
+            'tail_store': f'''
+                SET statement_timeout = '3s';
+                SELECT ii42_index_native_semantic_tail_store(
+                    'docs_ii42_idx'::regclass,
+                    decode('{blocked_tail_hex}', 'hex'),
+                    21,
+                    decode('{blocked_tombstone_hex}', 'hex'),
+                    23
+                );
+            ''',
+            'tombstone_clear': '''
+                SET statement_timeout = '3s';
+                SELECT ii42_index_native_semantic_tombstone_clear(
+                    'docs_ii42_idx'::regclass
+                );
+            ''',
+        }
+        for label, sql in attempts.items():
+            result = psql_no_check(args, pgdata, port, sql)
+            combined = result.stdout + result.stderr
+            if result.returncode == 0:
+                raise RuntimeError(
+                    f'{label} unexpectedly mutated while lock was held: '
+                    f'{combined}'
+                )
+            if 'ii42 per-index maintenance lock is busy' not in combined:
+                raise RuntimeError(
+                    f'{label} returned unexpected lock conflict: '
+                    f'rc={result.returncode}, output={combined}'
+                )
+    finally:
+        stop_global_maintenance_lock_holder(lock_holder)
+
+    lock_probe = psql(
+        args,
+        pgdata,
+        port,
+        '''
+        SELECT ii42_index_try_maintenance_lock('docs_ii42_idx'::regclass);
+        ''',
+    )
+    if lock_probe != 't':
+        raise RuntimeError('maintenance lock was not released by holder')
+    psql(
+        args,
+        pgdata,
+        port,
+        '''
+        SELECT ii42_index_maintenance_unlock('docs_ii42_idx'::regclass);
+        ''',
+    )
+
+    return psql(
+        args,
+        pgdata,
+        port,
+        f'''
+        DO $$
+        BEGIN
+            IF encode(
+                ii42_index_native_semantic_delta_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> '{payload_hex}' THEN
+                RAISE EXCEPTION
+                    'raw lock conflict changed native semantic payload';
+            END IF;
+            IF encode(
+                ii42_index_native_semantic_tombstone_load(
+                    'docs_ii42_idx'::regclass
+                ),
+                'hex'
+            ) <> '{tombstone_hex}' THEN
+                RAISE EXCEPTION
+                    'raw lock conflict changed native tombstone payload';
+            END IF;
+        END;
+        $$;
+        SELECT ii42_index_native_semantic_tail_status(
+            'docs_ii42_idx'::regclass
+        );
+        ''',
+    )
+
+
 def verify_lightweight_fold_preserves_native_payload(
     args: argparse.Namespace,
     pgdata: Path,
@@ -2721,6 +2935,11 @@ def main() -> int:
             pgdata,
             port,
         )
+        raw_lock_status = verify_raw_page_primitives_respect_maintenance_lock(
+            args,
+            pgdata,
+            port,
+        )
         print('stored_status=' + stored_status)
         print('dml_lifecycle_status=' + dml_lifecycle_status)
         print('debt_log_status=' + debt_log_status)
@@ -2740,6 +2959,7 @@ def main() -> int:
         print('online_rebuild_status=' + online_rebuild_status)
         print('final_status=' + final_status)
         print('reindex_status=' + reindex_status)
+        print('raw_lock_status=' + raw_lock_status)
         return 0
     finally:
         stop_cluster(args, pgdata)

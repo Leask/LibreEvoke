@@ -2060,6 +2060,14 @@ Current completed slice:
      calls no longer mutate native semantic pages without the same coordination
      lock. Native debt counter/debt-log mirror primitives are intentionally not
      changed in this slice because they also support DML debt bookkeeping.
+125. A210 now regression-checks that raw native semantic page primitives really
+     respect the maintenance-lock boundary. The native storage smoke opens a
+     second backend that holds the per-index maintenance lock, then verifies
+     `delta_store`, combined `tail_store`, and `tombstone_clear` all fail with
+     the lock-busy error and leave the existing native semantic payload and
+     tombstone bytes unchanged. This turns the direct diagnostic page-write
+     coordination rule into a repeatable lifecycle invariant instead of only a
+     code-level convention.
 
 Next engineering work:
 
