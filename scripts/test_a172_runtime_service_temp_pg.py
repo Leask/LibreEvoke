@@ -190,9 +190,11 @@ def runtime_service_sql(model_path: Path) -> str:
         generation_id = 'tiny_generation',
         atom_space = 'a172_tiny_atoms',
         scoring_profile = 'bm25sae_v1',
+        consistency = eventual,
         semantic_overlay_table = 'a172_service.mutable_overlay',
         semantic_debt_table = 'a172_service.semantic_debt',
-        semantic_maintenance_max_rows = 8
+        semantic_maintenance_max_rows = 8,
+        auto_rebuild_semantic_pending_docs = 1
     );
 
     SELECT ii42_model_generation_upsert(
@@ -233,6 +235,9 @@ def runtime_service_sql(model_path: Path) -> str:
         deployment_status jsonb;
         query_encoder_status jsonb;
         maintain_status jsonb;
+        due_result text;
+        due_status jsonb;
+        due_maintain_status jsonb;
         debt_status jsonb;
         overlay_status jsonb;
         actual int[];
@@ -408,6 +413,98 @@ def runtime_service_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'semantic maintenance created backend-local ONNX cache: before=% after=%',
                 cache_before_maintain,
+                cache_after_maintain;
+        END IF;
+
+        SELECT ii42_runtime_service_status()
+        INTO service_status_before_maintain;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a172_service.semantic_debt'::regclass,
+            'docs_body_idx'::regclass,
+            'runtime-due-doc',
+            'encode',
+            NULL::tid,
+            'runtime worker maintain due via shared service',
+            NULL,
+            '{{"source": "a172-runtime-service-maintain-due"}}'::jsonb
+        );
+
+        SELECT result
+        INTO due_result
+        FROM ii42_index_maintain_due(10)
+        WHERE index_oid = 'docs_body_idx'::regclass
+        LIMIT 1;
+
+        IF due_result LIKE '{{%' THEN
+            due_status := due_result::jsonb;
+        END IF;
+
+        due_maintain_status := COALESCE(
+            due_status->'maintain_result',
+            due_status
+        );
+
+        IF due_result IS NULL THEN
+            RAISE EXCEPTION
+                'maintain_due did not select docs_body_idx';
+        END IF;
+
+        IF due_status IS NOT NULL
+            AND (
+                due_maintain_status->>'operation'
+                    <> 'semantic_debt_maintain'
+                OR (
+                    due_maintain_status->>'maintained'
+                )::boolean IS DISTINCT FROM true
+                OR (due_maintain_status->>'encoded_rows')::int <> 1
+                OR (due_maintain_status->>'failed_rows')::int <> 0
+            ) THEN
+            RAISE EXCEPTION
+                'maintain_due JSON result mismatch: %',
+                due_result;
+        END IF;
+
+        SELECT ii42_runtime_service_status()
+        INTO service_status;
+        IF (service_status->>'successes')::int
+            <= (service_status_before_maintain->>'successes')::int THEN
+            RAISE EXCEPTION
+                'maintain_due did not use shared runtime service: before=% after=%',
+                service_status_before_maintain,
+                service_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a172_service.semantic_debt'::regclass,
+            'docs_body_idx'::regclass
+        )
+        INTO debt_status;
+        IF (debt_status->>'pending_total_tuples')::int <> 0
+            OR (debt_status->>'encoded_tuples')::int < 2 THEN
+            RAISE EXCEPTION
+                'maintain_due did not resolve semantic debt: %',
+                debt_status;
+        END IF;
+
+        SELECT ii42_model_mutable_overlay_status(
+            'a172_service.mutable_overlay'::regclass,
+            'docs_body_idx'::regclass
+        )
+        INTO overlay_status;
+        IF (overlay_status->>'delta_rows')::int < 2 THEN
+            RAISE EXCEPTION
+                'maintain_due did not write overlay delta: %',
+                overlay_status;
+        END IF;
+
+        SELECT ii42_onnxruntime_cache_state()
+        INTO cache_after_maintain;
+        IF (
+            cache_after_maintain->>'has_session'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'maintain_due created backend-local ONNX cache: %',
                 cache_after_maintain;
         END IF;
     END;

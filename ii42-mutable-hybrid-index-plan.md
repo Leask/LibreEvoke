@@ -2202,8 +2202,10 @@ query does not create a backend-local model session.
 The A172 runtime-service smoke also records ONNX-backed semantic encode debt,
 runs semantic debt maintenance, and verifies that maintenance advances the
 shared runtime-service success counter while the foreground backend-local ONNX
-cache remains empty. This covers the maintenance encode path, not only the
-query path.
+cache remains empty. It then repeats the same check through
+`ii42_index_maintain_due(...)`, proving the automatic due-helper entrypoint
+also resolves semantic debt through the shared runtime boundary. This covers the
+maintenance encode path, not only the query path.
 The embedded index-AM query encoder and final posting storage remain unattached,
 so future writer work has a precise blocker surface instead of a loose TODO.
 Aggregate mutable maintenance status embeds the same profile and mirrors the

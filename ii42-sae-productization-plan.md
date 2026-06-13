@@ -80,8 +80,9 @@ Implemented and verified:
   wait on a bounded shared request slot instead of failing with immediate
   busy-rejection errors, and status exposes queue wait/timeout counters. The
   A172 runtime-service smoke also records ONNX-backed semantic debt and proves
-  semantic maintenance advances through the shared runtime service without
-  creating a backend-local ONNX session in the foreground backend;
+  direct semantic maintenance plus the automatic `ii42_index_maintain_due(...)`
+  helper advance through the shared runtime service without creating a
+  backend-local ONNX session in the foreground backend;
 - backend-local ONNX session cache diagnostics and clear helper for direct
   runtime debugging only;
 - A172b runtime ABI/decode contract and `bm25sae_v1` scoring contract SQL
