@@ -7909,7 +7909,8 @@ AS $$
             'manual', jsonb_build_object(
                 'foreground_semantic_encode', false,
                 'automatic_worker_required', false,
-                'records_semantic_debt', true
+                'records_semantic_debt', false,
+                'manual_convergence_required', true
             ),
             'eventual', jsonb_build_object(
                 'foreground_semantic_encode', false,
@@ -7918,6 +7919,8 @@ AS $$
             ),
             'realtime', jsonb_build_object(
                 'foreground_semantic_encode_required', true,
+                'foreground_semantic_posting_attached', false,
+                'dml_without_synchronous_posting', 'fail_fast',
                 'must_not_degrade_to_bm25_only_freshness', true,
                 'recommended', false
             )

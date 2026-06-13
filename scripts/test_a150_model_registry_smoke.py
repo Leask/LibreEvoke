@@ -1528,6 +1528,26 @@ def smoke_sql(model_path: Path) -> str:
 
         IF (
             mutable_contract
+            #>>'{{consistency,manual,records_semantic_debt}}'
+        )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_contract
+                #>>'{{consistency,manual,manual_convergence_required}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
+                #>>'{{consistency,realtime,foreground_semantic_posting_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_contract
+                #>>'{{consistency,realtime,dml_without_synchronous_posting}}'
+            ) <> 'fail_fast' THEN
+            RAISE EXCEPTION 'A200 consistency contract mismatch: %',
+                mutable_contract;
+        END IF;
+
+        IF (
+            mutable_contract
             #>>'{{hardening,base_generation_delete_clears_semantic_materialization}}'
         )::boolean IS DISTINCT FROM true
             OR (

@@ -693,8 +693,9 @@ possible.
    - `manual`: mark stale for explicit maintenance, without queuing semantic
      encode debt;
    - `eventual`: record semantic encode debt;
-   - `realtime`: synchronously encode and write semantic postings, or fail if
-     runtime is unavailable.
+   - `realtime`: require synchronous semantic posting ownership; until the
+     final index-AM semantic writer is attached, fail fast before queuing debt,
+     invoking the runtime, or returning a BM25-fresh/SAE-stale result.
 4. Update pending counters:
    - lexical delta records/bytes;
    - semantic pending docs;
