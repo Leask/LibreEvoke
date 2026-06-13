@@ -1776,6 +1776,15 @@ Current completed slice:
     fallback availability separately from `writer_ready`. This preserves the
     strict final-writer truth flag while giving scheduler/operator code a direct
     gate for the current worker-safe encoded-native-page path.
+96. A210 isolates the lock-owned pre-encoded writer seam.
+    `ii42_model_semantic_native_posting_writer_apply_from_encoded_locked(...)`
+    now owns the empty-tail-vs-append/merge encoded native-page apply decision
+    while the caller already holds the per-index maintenance lock.
+    `ii42_model_semantic_native_posting_writer_apply_locked(...)` delegates to
+    that helper before falling back to internal debt maintenance, so worker and
+    manual maintenance share one replaceable encoded data-plane boundary. This
+    is still SQL/C-primitive orchestration; the final C/index-AM writer remains
+    intentionally reported as unattached.
 
 Next engineering work:
 

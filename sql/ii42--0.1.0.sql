@@ -11155,6 +11155,7 @@ DECLARE
     encoded_worker_data_plane_attached boolean := false;
     encoded_data_plane_apply_ready boolean := false;
     lock_owned_encoded_data_plane_first_attached boolean := false;
+    lock_owned_encoded_writer_attached boolean := false;
     encoded_data_plane_apply_blocker text := 'none';
     single_call_c_spi_writer_attached boolean := false;
     lock_owned_worker_writer_attached boolean := false;
@@ -11274,6 +11275,10 @@ BEGIN
     lock_owned_worker_writer_attached := to_regprocedure(
         'ii42_model_semantic_native_posting_writer_apply_locked(regclass,int4)'
     ) IS NOT NULL;
+    lock_owned_encoded_writer_attached := to_regprocedure(
+        'ii42_model_semantic_native_posting_writer_apply_from_encoded_locked' ||
+        '(regclass,jsonb,jsonb,int4)'
+    ) IS NOT NULL;
 
     final_writer_attached := COALESCE(
         (
@@ -11349,6 +11354,7 @@ BEGIN
         AND current_c_primitives_attached;
     lock_owned_encoded_data_plane_first_attached :=
         lock_owned_worker_writer_attached
+        AND lock_owned_encoded_writer_attached
         AND encoded_data_plane_apply_ready;
     encoded_data_plane_apply_blocker := CASE
         WHEN encoded_data_plane_apply_ready THEN 'none'
@@ -11459,6 +11465,14 @@ BEGIN
             END,
         'lock_owned_encoded_data_plane_first_attached',
             lock_owned_encoded_data_plane_first_attached,
+        'lock_owned_encoded_posting_writer_attached',
+            lock_owned_encoded_writer_attached,
+        'lock_owned_encoded_posting_writer_contract',
+            CASE
+                WHEN lock_owned_encoded_writer_attached
+                THEN 'A210.native_posting_writer_apply_from_encoded_locked.v1'
+                ELSE NULL
+            END,
         'lock_owned_encoded_data_plane_first_contract',
             CASE
                 WHEN lock_owned_encoded_data_plane_first_attached
@@ -11572,6 +11586,190 @@ reports SQL-ledger preflight readiness, and keeps the single-call final writer
 flag false until SQL orchestration is replaced by index-AM writer code.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_posting_writer_apply_from_encoded_locked(
+    index_name regclass,
+    batch_plan jsonb,
+    encoded_records jsonb,
+    impact_head_size int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    empty_encoded_apply jsonb := '{}'::jsonb;
+    merge_encoded_apply jsonb := '{}'::jsonb;
+    encoded_apply jsonb := '{}'::jsonb;
+    effective_head_size int4 := COALESCE(impact_head_size, 128);
+    encoded_apply_reason text := 'encoded_data_plane_not_applied';
+    encoded_apply_error text;
+BEGIN
+    IF effective_head_size <= 0 THEN
+        RAISE EXCEPTION
+            'ii42 encoded native posting writer impact_head_size must be >= 1';
+    END IF;
+    IF COALESCE(batch_plan->>'operation', '')
+        <> 'semantic_native_ingestion_batch_plan' THEN
+        RAISE EXCEPTION
+            'ii42 encoded native posting writer received invalid batch plan';
+    END IF;
+    IF COALESCE(batch_plan->>'index_name', '') <> index_name::text THEN
+        RAISE EXCEPTION
+            'ii42 encoded native posting writer index mismatch: % vs %',
+            batch_plan->>'index_name',
+            index_name::text;
+    END IF;
+
+    IF COALESCE(
+        (batch_plan->>'record_stream_batch_ready')::boolean,
+        false
+    ) IS DISTINCT FROM true THEN
+        encoded_apply_reason := COALESCE(
+            batch_plan->>'batch_blocker',
+            'batch_not_ready'
+        );
+    ELSE
+        BEGIN
+            empty_encoded_apply :=
+                ii42_model_semantic_native_ingestion_apply_empty_tail_from_encoded(
+                    index_name,
+                    batch_plan,
+                    COALESCE(encoded_records, '[]'::jsonb),
+                    effective_head_size
+                );
+
+            IF COALESCE(
+                (empty_encoded_apply->>'applied')::boolean,
+                false
+            ) THEN
+                encoded_apply := empty_encoded_apply;
+                encoded_apply_reason :=
+                    'native_empty_tail_apply_from_encoded_converged';
+            ELSE
+                merge_encoded_apply :=
+                    ii42_model_semantic_native_ingestion_apply_merge_from_encoded(
+                        index_name,
+                        batch_plan,
+                        COALESCE(encoded_records, '[]'::jsonb),
+                        effective_head_size
+                    );
+                IF COALESCE(
+                    (merge_encoded_apply->>'applied')::boolean,
+                    false
+                ) THEN
+                    encoded_apply := merge_encoded_apply;
+                    encoded_apply_reason :=
+                        'native_append_merge_apply_from_encoded_converged';
+                ELSE
+                    encoded_apply_reason := COALESCE(
+                        merge_encoded_apply->>'apply_blocker',
+                        empty_encoded_apply->>'apply_blocker',
+                        'encoded_data_plane_not_applied'
+                    );
+                END IF;
+            END IF;
+        EXCEPTION WHEN others THEN
+            encoded_apply_error := SQLERRM;
+            encoded_apply_reason := 'encoded_data_plane_error';
+        END;
+    END IF;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation',
+            'semantic_native_posting_writer_apply_from_encoded_locked',
+        'writer_contract_version',
+            'A210.native_posting_writer_apply_from_encoded_locked.v1',
+        'writer_entrypoint',
+            'sql_locked_native_posting_writer_apply_from_encoded',
+        'index_name', index_name::text,
+        'requested_impact_head_size', impact_head_size,
+        'effective_impact_head_size', effective_head_size,
+        'caller_must_hold_maintenance_lock', true,
+        'maintenance_lock_acquired', true,
+        'maintenance_lock_source', 'caller_owned_maintenance_lock',
+        'maintenance_lock_released', false,
+        'maintenance_lock_release_route', 'caller_retains_lock',
+        'encoded_input_contract',
+            'A210.native_ingestion_encoded_records.v1',
+        'worker_handoff_contract',
+            'A210.encoded_native_page_apply.v1',
+        'encoded_records_input_count',
+            CASE
+                WHEN jsonb_typeof(COALESCE(encoded_records, '[]'::jsonb))
+                    = 'array'
+                    THEN jsonb_array_length(
+                        COALESCE(encoded_records, '[]'::jsonb)
+                    )
+                ELSE 0
+            END,
+        'applied',
+            COALESCE((encoded_apply->>'applied')::boolean, false),
+        'reason', encoded_apply_reason,
+        'error', encoded_apply_error,
+        'direct_empty_tail_apply_used',
+            COALESCE(
+                (empty_encoded_apply->>'applied')::boolean,
+                false
+            ),
+        'direct_merge_apply_used',
+            COALESCE(
+                (merge_encoded_apply->>'applied')::boolean,
+                false
+            ),
+        'native_record_stream_batch_consumed',
+            COALESCE((encoded_apply->>'applied')::boolean, false),
+        'applied_batch_manifest_sha256',
+            COALESCE(
+                encoded_apply->>'batch_manifest_sha256',
+                batch_plan->>'batch_manifest_sha256'
+            )
+    ) || jsonb_build_object(
+        'semantic_posting_materialization_route', CASE
+            WHEN empty_encoded_apply->>'operation'
+                = 'semantic_native_ingestion_apply_empty_tail_from_encoded'
+                AND COALESCE(
+                    (empty_encoded_apply->>'applied')::boolean,
+                    false
+                )
+                THEN 'native_semantic_empty_tail_apply_from_encoded'
+            WHEN merge_encoded_apply->>'operation'
+                = 'semantic_native_ingestion_apply_merge_from_encoded'
+                AND COALESCE(
+                    (merge_encoded_apply->>'applied')::boolean,
+                    false
+                )
+                THEN 'native_semantic_append_merge_apply_from_encoded'
+            ELSE 'none'
+        END,
+        'native_execution_profile',
+            COALESCE(
+                encoded_apply->'native_execution_profile',
+                '{}'::jsonb
+            ),
+        'encoded_apply', encoded_apply,
+        'direct_empty_tail_apply', empty_encoded_apply,
+        'direct_merge_apply', merge_encoded_apply,
+        'batch_plan', batch_plan
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION
+ii42_model_semantic_native_posting_writer_apply_from_encoded_locked(
+    regclass,
+    jsonb,
+    jsonb,
+    int4
+) IS
+$ii42_comment$
+Run the A210 pre-encoded native page writer while the caller already owns the
+per-index maintenance lock. This isolates the lock-owned encoded data-plane seam
+used by workers and by `ii42_model_semantic_native_posting_writer_apply_locked`.
+It still uses the current SQL/C-primitive orchestration and keeps the final
+C/index-AM writer explicitly unattached.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_native_posting_writer_apply_locked(
     index_name regclass,
     max_rows int4 DEFAULT NULL
@@ -11634,46 +11832,29 @@ BEGIN
                     (encode_batch->>'encode_failed_rows')::int4,
                     0
                 ) = 0 THEN
-                    empty_encoded_apply :=
-                        ii42_model_semantic_native_ingestion_apply_empty_tail_from_encoded(
+                    encoded_apply :=
+                        ii42_model_semantic_native_posting_writer_apply_from_encoded_locked(
                             index_name,
                             batch_plan,
                             encoded_records,
                             128
                         );
-
-                    IF COALESCE(
-                        (empty_encoded_apply->>'applied')::boolean,
+                    empty_encoded_apply := COALESCE(
+                        encoded_apply->'direct_empty_tail_apply',
+                        '{}'::jsonb
+                    );
+                    merge_encoded_apply := COALESCE(
+                        encoded_apply->'direct_merge_apply',
+                        '{}'::jsonb
+                    );
+                    encoded_apply_used := COALESCE(
+                        (encoded_apply->>'applied')::boolean,
                         false
-                    ) THEN
-                        encoded_apply := empty_encoded_apply;
-                        encoded_apply_used := true;
-                        encoded_apply_reason :=
-                            'native_empty_tail_apply_from_encoded_converged';
-                    ELSE
-                        merge_encoded_apply :=
-                            ii42_model_semantic_native_ingestion_apply_merge_from_encoded(
-                                index_name,
-                                batch_plan,
-                                encoded_records,
-                                128
-                            );
-                        IF COALESCE(
-                            (merge_encoded_apply->>'applied')::boolean,
-                            false
-                        ) THEN
-                            encoded_apply := merge_encoded_apply;
-                            encoded_apply_used := true;
-                            encoded_apply_reason :=
-                                'native_append_merge_apply_from_encoded_converged';
-                        ELSE
-                            encoded_apply_reason := COALESCE(
-                                merge_encoded_apply->>'apply_blocker',
-                                empty_encoded_apply->>'apply_blocker',
-                                'encoded_data_plane_not_applied'
-                            );
-                        END IF;
-                    END IF;
+                    );
+                    encoded_apply_reason := COALESCE(
+                        encoded_apply->>'reason',
+                        'encoded_data_plane_not_applied'
+                    );
                 ELSE
                     encoded_apply_reason := 'encoded_rows_failed';
                 END IF;
@@ -11710,26 +11891,50 @@ BEGIN
                 'processed_rows',
                     COALESCE((batch_plan->>'batch_row_count')::int4, 0),
                 'resolved_rows',
-                    COALESCE((encoded_apply->>'resolved_rows')::int4, 0),
-                'encoded_rows',
-                    COALESCE((encoded_apply->>'encoded_rows')::int4, 0),
-                'delete_rows',
-                    COALESCE((encoded_apply->>'delete_rows')::int4, 0),
-                'replace_rows',
-                    COALESCE((encoded_apply->>'replace_rows')::int4, 0),
-                'native_tombstone_rows',
                     COALESCE(
-                        (encoded_apply->>'native_tombstone_records')::int4,
+                        (
+                            encoded_apply
+                            #>>'{encoded_apply,resolved_rows}'
+                        )::int4,
                         0
                     ),
-                'semantic_delta_materialization_source', CASE
-                    WHEN encoded_apply->>'operation'
-                        = 'semantic_native_ingestion_apply_empty_tail_from_encoded'
-                        THEN 'native_semantic_empty_tail_apply_from_encoded'
-                    ELSE 'native_semantic_append_merge_apply_from_encoded'
-                END,
+                'encoded_rows',
+                    COALESCE(
+                        (
+                            encoded_apply
+                            #>>'{encoded_apply,encoded_rows}'
+                        )::int4,
+                        0
+                    ),
+                'delete_rows',
+                    COALESCE(
+                        (
+                            encoded_apply
+                            #>>'{encoded_apply,delete_rows}'
+                        )::int4,
+                        0
+                    ),
+                'replace_rows',
+                    COALESCE(
+                        (
+                            encoded_apply
+                            #>>'{encoded_apply,replace_rows}'
+                        )::int4,
+                        0
+                    ),
+                'native_tombstone_rows',
+                    COALESCE(
+                        (
+                            encoded_apply
+                            #>>'{encoded_apply,native_tombstone_records}'
+                        )::int4,
+                        0
+                    ),
+                'semantic_delta_materialization_source',
+                    encoded_apply->>'semantic_posting_materialization_route',
                 'native_semantic_delta_present_after_publish', true,
-                'semantic_delta_publish', encoded_apply,
+                'semantic_delta_publish',
+                    COALESCE(encoded_apply->'encoded_apply', encoded_apply),
                 'native_execution_profile',
                     COALESCE(
                         encoded_apply->'native_execution_profile',

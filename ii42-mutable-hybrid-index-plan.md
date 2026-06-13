@@ -1905,6 +1905,13 @@ maintenance status expose `encoded_native_data_plane_apply_ready`, the exact
 blocker, and `lock_owned_encoded_data_plane_first_attached` separately from the
 final `writer_ready` flag, so scheduling can prefer the encoded native-page path
 without over-claiming that final C/index-AM posting ingestion is attached.
+The encoded native-page apply decision is now isolated behind
+`ii42_model_semantic_native_posting_writer_apply_from_encoded_locked(...)`.
+The lock-owned worker/manual writer bridge delegates to that helper after
+encoding the selected batch, and the helper chooses empty-tail or append/merge
+native page apply without taking or releasing the per-index maintenance lock.
+This makes the current pre-encoded SQL/C-primitive writer a single replaceable
+seam for the future C/index-AM writer.
 `ii42_model_semantic_native_ingestion_encoded_handoff_profile(...)` now moves
 the pre-encoded worker handoff validation into C as well. Empty-tail and
 append/merge page-apply builders both consume that single profile for

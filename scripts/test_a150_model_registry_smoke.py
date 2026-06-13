@@ -941,6 +941,10 @@ def smoke_sql(model_path: Path) -> str:
             ) IS NULL
             OR to_regprocedure(
                 'ii42_model_semantic_native_posting_writer_apply'
+                || '_from_encoded_locked(regclass,jsonb,jsonb,int4)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_model_semantic_native_posting_writer_apply'
                 || '_from_encoded(regclass,jsonb,int4,int4)'
             ) IS NULL
             OR to_regprocedure(
@@ -4373,6 +4377,13 @@ def a200c_semantic_debt_sql() -> str:
                 native_posting_writer_plan
                 ->>'lock_owned_encoded_data_plane_first_attached'
             )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_plan
+                ->>'lock_owned_encoded_posting_writer_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_posting_writer_plan
+                ->>'lock_owned_encoded_posting_writer_contract'
+                <> 'A210.native_posting_writer_apply_from_encoded_locked.v1'
             OR native_posting_writer_plan
                 ->>'lock_owned_encoded_data_plane_first_contract'
                 <> 'A210.lock_owned_encoded_native_page_apply_first.v1'
