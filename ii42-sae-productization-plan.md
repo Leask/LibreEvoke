@@ -1969,6 +1969,11 @@ Current completed slice:
      while the plan and lock-owned apply result must still report the final
      writer as unattached. This keeps regression coverage aligned with the
      operator-facing status contract.
+     The same fixture now calls the public
+     `ii42_model_semantic_native_posting_writer_apply(...)` wrapper after a
+     native tail exists, proving the manual/operator entrypoint takes the
+     maintenance lock, uses shared-runtime encoding, append/merges native pages,
+     and still keeps SQL overlay/generation-table semantic deltas empty.
      `ii42_model_mutable_maintenance_status(...)` now mirrors the same final
      writer gap into both the delta-segment and maintenance aggregate status,
      including fallback states where the model generation is not yet available.

@@ -512,6 +512,12 @@ maintenance applies the encoded native page batch, the lock-owned apply result
 must preserve the same current/target orchestration boundary. This prevents
 tests from accidentally treating the current C/SPI bridge as the final
 C/index-AM writer.
+The smoke also exercises the public/manual
+`ii42_model_semantic_native_posting_writer_apply(...)` entrypoint after a native
+semantic tail already exists. That path must take and release the normal
+maintenance lock, use the shared runtime service for encoding, append/merge the
+encoded batch into native semantic pages, leave generation-table and SQL-overlay
+semantic deltas empty, and keep the same final-writer gap visible.
 `ii42_model_semantic_debt_maintain_native(...)` remains only the explicit
 force-native operator/testing entrypoint, and it takes the same lock.
 

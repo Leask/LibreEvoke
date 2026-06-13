@@ -2379,6 +2379,151 @@ def runtime_service_sql(model_path: Path) -> str:
         PERFORM ii42_model_semantic_debt_record(
             'a172_service.semantic_debt'::regclass,
             'docs_native_body_idx'::regclass,
+            'runtime-native-doc-public-writer',
+            'encode',
+            NULL::tid,
+            'runtime public native posting writer via shared service',
+            NULL,
+            '{{"source": "a172-runtime-native-public-writer"}}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_native_posting_writer_apply(
+            'docs_native_body_idx'::regclass,
+            8
+        )
+        INTO native_writer_apply;
+        IF native_writer_apply->>'operation'
+                <> 'semantic_native_posting_writer_apply'
+            OR (
+                native_writer_apply->>'applied'
+            )::boolean IS DISTINCT FROM true
+            OR native_writer_apply->>'writer_entrypoint'
+                <> 'c_spi_native_posting_writer_apply'
+            OR (
+                native_writer_apply->>'maintenance_lock_acquired'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_writer_apply->>'maintenance_lock_released'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_writer_apply
+                ->>'final_c_index_am_posting_writer_attached'
+            )::boolean IS DISTINCT FROM false
+            OR native_writer_apply->>'writer_contract_gap'
+                <> 'final_c_index_am_posting_writer_not_attached'
+            OR native_writer_apply->>'current_orchestration'
+                <> 'c_spi_native_posting_writer_over_c_primitives'
+            OR native_writer_apply->>'target_orchestration'
+                <> 'single_c_index_am_posting_writer'
+            OR (
+                native_writer_apply
+                #>>'{{lock_owned_apply,lock_owned_encoded_data_plane_used}}'
+            )::boolean IS DISTINCT FROM true
+            OR native_writer_apply->>'semantic_posting_materialization_route'
+                <> 'native_semantic_append_merge_apply_from_encoded' THEN
+            RAISE EXCEPTION
+                'public native posting writer contract mismatch: %',
+                native_writer_apply;
+        END IF;
+
+        SELECT ii42_runtime_service_status()
+        INTO service_status;
+        IF (service_status->>'successes')::int
+            <= (service_status_before_maintain->>'successes')::int THEN
+            RAISE EXCEPTION
+                'public native posting writer did not use shared runtime service: before=% after=%',
+                service_status_before_maintain,
+                service_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a172_service.semantic_debt'::regclass,
+            'docs_native_body_idx'::regclass
+        )
+        INTO debt_status;
+        IF (debt_status->>'pending_total_tuples')::int <> 0
+            OR (debt_status->>'encoded_tuples')::int < 2
+            OR (
+                debt_status->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'public native posting writer debt status mismatch: %',
+                debt_status;
+        END IF;
+
+        semantic_delta_generation_id :=
+            ii42_model_mutable_semantic_delta_generation_id(
+                'docs_native_body_idx'::regclass
+            );
+        SELECT count(*)
+        INTO native_generation_rows
+        FROM a172_service.generations
+        WHERE generation_id = semantic_delta_generation_id;
+        IF native_generation_rows <> 0 THEN
+            RAISE EXCEPTION
+                'public native posting writer wrote generation-table delta rows: %',
+                native_generation_rows;
+        END IF;
+
+        SELECT ii42_model_mutable_overlay_status(
+            'a172_service.mutable_overlay'::regclass,
+            'docs_native_body_idx'::regclass
+        )
+        INTO overlay_status;
+        IF (overlay_status->>'delta_rows')::int <> 0
+            OR (overlay_status->>'tombstone_rows')::int <> 0 THEN
+            RAISE EXCEPTION
+                'public native posting writer wrote SQL overlay rows: %',
+                overlay_status;
+        END IF;
+
+        SELECT COALESCE(
+            jsonb_agg(
+                jsonb_build_object(
+                    'rank', q.rank,
+                    'doc_key', q.doc_key,
+                    'source_kind', q.source_kind,
+                    'from_delta', q.from_delta
+                )
+                ORDER BY q.rank
+            ),
+            '[]'::jsonb
+        )
+        INTO native_query_rows
+        FROM ii42_model_mutable_query_text(
+            'docs_native_body_idx'::regclass,
+            'runtime public native posting writer via shared service',
+            8
+        ) AS q;
+
+        IF NOT EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(native_query_rows) AS row(value)
+            WHERE row.value->>'doc_key' = 'runtime-native-doc-public-writer'
+                AND (row.value->>'from_delta')::boolean IS TRUE
+        ) THEN
+            RAISE EXCEPTION
+                'public native posting writer query missed native delta doc: %',
+                native_query_rows;
+        END IF;
+
+        SELECT ii42_onnxruntime_cache_state()
+        INTO cache_after_maintain;
+        IF (
+            cache_after_maintain->>'has_session'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'public native posting writer created backend-local ONNX cache: %',
+                cache_after_maintain;
+        END IF;
+
+        PERFORM ii42_onnxruntime_cache_clear();
+        SELECT ii42_runtime_service_status()
+        INTO service_status_before_maintain;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a172_service.semantic_debt'::regclass,
+            'docs_native_body_idx'::regclass,
             'runtime-native-doc-try-maintain',
             'encode',
             NULL::tid,
