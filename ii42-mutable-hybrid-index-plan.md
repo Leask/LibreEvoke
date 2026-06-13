@@ -503,6 +503,15 @@ The A172 runtime-service smoke now asserts this boundary directly: an in-flight
 transactional touch must return `mode=background_wakeup_deferred`, must not
 advance the shared runtime success counter before commit, and only the
 post-commit worker may consume the semantic debt through the shared runtime.
+The same smoke now also guards the native posting-writer contract while real
+native semantic debt is pending: the current C primitives and encoded native
+data-plane must be attached and ready, but `final_c_index_am_posting_writer`
+must remain explicitly unattached with
+`writer_contract_gap=final_c_index_am_posting_writer_not_attached`. After
+maintenance applies the encoded native page batch, the lock-owned apply result
+must preserve the same current/target orchestration boundary. This prevents
+tests from accidentally treating the current C/SPI bridge as the final
+C/index-AM writer.
 `ii42_model_semantic_debt_maintain_native(...)` remains only the explicit
 force-native operator/testing entrypoint, and it takes the same lock.
 

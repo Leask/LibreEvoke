@@ -1765,6 +1765,8 @@ def runtime_service_sql(model_path: Path) -> str:
         deployment_status jsonb;
         query_encoder_status jsonb;
         maintain_status jsonb;
+        native_writer_plan jsonb;
+        native_writer_apply jsonb;
         try_maintain_result text;
         due_result text;
         due_status jsonb;
@@ -2164,6 +2166,39 @@ def runtime_service_sql(model_path: Path) -> str:
             '{{"source": "a172-runtime-native-pages"}}'::jsonb
         );
 
+        SELECT ii42_model_semantic_native_posting_writer_plan(
+            'docs_native_body_idx'::regclass,
+            8
+        )
+        INTO native_writer_plan;
+        IF (
+            native_writer_plan->>'current_c_primitives_attached'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                native_writer_plan
+                ->>'encoded_native_data_plane_apply_ready'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_writer_plan
+                ->>'lock_owned_encoded_data_plane_first_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_writer_plan
+                ->>'final_c_index_am_posting_writer_attached'
+            )::boolean IS DISTINCT FROM false
+            OR native_writer_plan->>'writer_contract_gap'
+                <> 'final_c_index_am_posting_writer_not_attached'
+            OR native_writer_plan->>'writer_blocker'
+                <> 'single_call_c_index_am_posting_writer_not_attached'
+            OR native_writer_plan->>'current_orchestration'
+                <> 'c_spi_native_posting_writer_over_c_primitives'
+            OR native_writer_plan->>'target_orchestration'
+                <> 'single_c_index_am_posting_writer' THEN
+            RAISE EXCEPTION
+                'native posting writer plan contract mismatch: %',
+                native_writer_plan;
+        END IF;
+
         SELECT ii42_model_semantic_debt_maintain(
             'docs_native_body_idx'::regclass,
             8
@@ -2194,6 +2229,34 @@ def runtime_service_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'native semantic maintenance shared-runtime mismatch: %',
                 maintain_status;
+        END IF;
+
+        native_writer_apply :=
+            COALESCE(
+                maintain_status->'native_posting_writer_apply_locked',
+                '{{}}'::jsonb
+            );
+        IF (
+            native_writer_apply
+            ->>'lock_owned_encoded_data_plane_attempted'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                native_writer_apply
+                ->>'lock_owned_encoded_data_plane_used'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_writer_apply
+                ->>'final_c_index_am_posting_writer_attached'
+            )::boolean IS DISTINCT FROM false
+            OR native_writer_apply->>'writer_contract_gap'
+                <> 'final_c_index_am_posting_writer_not_attached'
+            OR native_writer_apply->>'current_orchestration'
+                <> 'caller_locked_posting_writer_over_c_primitives'
+            OR native_writer_apply->>'target_orchestration'
+                <> 'single_c_index_am_posting_writer' THEN
+            RAISE EXCEPTION
+                'native posting writer apply contract mismatch: %',
+                native_writer_apply;
         END IF;
 
         SELECT ii42_runtime_service_status()

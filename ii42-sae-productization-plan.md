@@ -1964,6 +1964,11 @@ Current completed slice:
      status-contract hardening only: native side-page storage, lifecycle repair,
      direct apply, and fold can be maintained today, but the final C/index-AM
      single-call writer is still intentionally not claimed as complete.
+     A172 now asserts the same boundary during a real native semantic debt
+     maintenance pass: encoded native data-plane apply must be ready and used,
+     while the plan and lock-owned apply result must still report the final
+     writer as unattached. This keeps regression coverage aligned with the
+     operator-facing status contract.
      `ii42_model_mutable_maintenance_status(...)` now mirrors the same final
      writer gap into both the delta-segment and maintenance aggregate status,
      including fallback states where the model generation is not yet available.
