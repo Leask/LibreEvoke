@@ -114,6 +114,40 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
         raise AssertionError(f'runtime service missed successes: {status}')
 
 
+def run_app_role_product_query(
+    psql_bin: Path,
+    socket_dir: Path,
+    port: int,
+) -> None:
+    output = psql(
+        psql_bin,
+        socket_dir,
+        port,
+        """
+        SET ROLE ii42_app_user;
+        SELECT count(*)
+        FROM ii42_model_query_text(
+            'docs_body_idx'::regclass,
+            'ordinary app role shared runtime query',
+            3
+        );
+        SELECT
+            ii42_model_query_encoder_status('docs_body_idx'::regclass)
+            ->>'product_query_model_holder',
+            ii42_model_query_encoder_status('docs_body_idx'::regclass)
+            ->>'backend_local_model_session_allowed_for_product_query',
+            ii42_model_query_encoder_status('docs_body_idx'::regclass)
+            ->>'backend_local_onnx_fallback_attached';
+        RESET ROLE;
+        """,
+    ).splitlines()
+
+    if not output or output[0] != '3':
+        raise AssertionError(f'app role product query mismatch: {output}')
+    if len(output) < 2 or output[1] != 'shared_runtime_service|false|false':
+        raise AssertionError(f'app role holder boundary mismatch: {output}')
+
+
 def runtime_service_sql(model_path: Path) -> str:
     escaped_path = str(model_path).replace("'", "''")
     return f'''
@@ -170,6 +204,12 @@ def runtime_service_sql(model_path: Path) -> str:
         ),
         '{{"purpose": "a172-runtime-service-smoke"}}'::jsonb
     );
+
+    CREATE ROLE ii42_app_user;
+    GRANT USAGE ON SCHEMA public, a172_service TO ii42_app_user;
+    GRANT SELECT ON TABLE docs TO ii42_app_user;
+    GRANT SELECT ON TABLE a172_service.models TO ii42_app_user;
+    GRANT SELECT ON TABLE a172_service.generations TO ii42_app_user;
 
     DO $$
     DECLARE
@@ -308,6 +348,7 @@ def main() -> None:
             try:
                 psql(psql_bin, socket_dir, port, runtime_service_sql(model_path))
                 run_concurrent_runtime_queries(socket_dir, port)
+                run_app_role_product_query(psql_bin, socket_dir, port)
             except Exception:
                 if log_path.exists():
                     print(log_path.read_text(encoding='utf-8'), file=sys.stderr)
