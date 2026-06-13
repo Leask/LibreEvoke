@@ -1419,6 +1419,7 @@ def runtime_service_sql(model_path: Path) -> str:
         semantic_delta_status jsonb;
         semantic_delta_generation_id text;
         native_generation_rows int;
+        native_query_rows jsonb;
         actual int[];
         expected int[] := ARRAY[1, 0, 2]::int[];
     BEGIN
@@ -1913,6 +1914,36 @@ def runtime_service_sql(model_path: Path) -> str:
                 overlay_status;
         END IF;
 
+        SELECT COALESCE(
+            jsonb_agg(
+                jsonb_build_object(
+                    'rank', q.rank,
+                    'doc_key', q.doc_key,
+                    'source_kind', q.source_kind,
+                    'from_delta', q.from_delta
+                )
+                ORDER BY q.rank
+            ),
+            '[]'::jsonb
+        )
+        INTO native_query_rows
+        FROM ii42_model_mutable_query_text(
+            'docs_native_body_idx'::regclass,
+            'runtime worker native semantic pages via shared service',
+            8
+        ) AS q;
+
+        IF NOT EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(native_query_rows) AS row(value)
+            WHERE row.value->>'doc_key' = 'runtime-native-doc'
+                AND (row.value->>'from_delta')::boolean IS TRUE
+        ) THEN
+            RAISE EXCEPTION
+                'native semantic maintenance query missed native delta doc: %',
+                native_query_rows;
+        END IF;
+
         SELECT ii42_onnxruntime_cache_state()
         INTO cache_after_maintain;
         IF (
@@ -2021,6 +2052,36 @@ def runtime_service_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'native semantic try-maintain wrote SQL overlay rows: %',
                 overlay_status;
+        END IF;
+
+        SELECT COALESCE(
+            jsonb_agg(
+                jsonb_build_object(
+                    'rank', q.rank,
+                    'doc_key', q.doc_key,
+                    'source_kind', q.source_kind,
+                    'from_delta', q.from_delta
+                )
+                ORDER BY q.rank
+            ),
+            '[]'::jsonb
+        )
+        INTO native_query_rows
+        FROM ii42_model_mutable_query_text(
+            'docs_native_body_idx'::regclass,
+            'runtime worker native semantic try-maintain via shared service',
+            8
+        ) AS q;
+
+        IF NOT EXISTS (
+            SELECT 1
+            FROM jsonb_array_elements(native_query_rows) AS row(value)
+            WHERE row.value->>'doc_key' = 'runtime-native-doc-try-maintain'
+                AND (row.value->>'from_delta')::boolean IS TRUE
+        ) THEN
+            RAISE EXCEPTION
+                'native semantic try-maintain query missed native delta doc: %',
+                native_query_rows;
         END IF;
 
         SELECT ii42_onnxruntime_cache_state()

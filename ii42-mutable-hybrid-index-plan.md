@@ -2257,8 +2257,10 @@ both the explicit semantic-debt maintainer and `ii42_index_try_maintain(...)`
 write native semantic pages directly, leave no generation-table semantic-delta
 row or SQL overlay row, consume the native debt-log snapshot, increment the
 shared runtime-service success counter, and keep the foreground backend-local
-ONNX cache empty. This closes the shared-holder proof for the native page route
-as well as the SQL bridge route across the operator and automatic maintenance
+ONNX cache empty. It also runs mutable text queries after both native-page
+maintenance entrypoints and verifies that the native delta docs are visible as
+delta hits. This closes the shared-holder proof for the native page route as
+well as the SQL bridge route across the operator and automatic maintenance
 entrypoints. The embedded index-AM query encoder and final C posting ingestion
 remain unattached, so future writer work has a precise blocker surface instead
 of a loose TODO.

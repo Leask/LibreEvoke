@@ -106,7 +106,8 @@ Implemented and verified:
   shared runtime service and verifies both explicit semantic-debt maintenance
   and automatic `ii42_index_try_maintain(...)` publish native semantic pages
   without generation-table delta rows, SQL overlay rows, or backend-local ONNX
-  sessions;
+  sessions, then verifies mutable text queries can see those native-page delta
+  docs;
 - backend-local ONNX session cache diagnostics and clear helper for direct
   runtime debugging only;
 - A172b runtime ABI/decode contract and `bm25sae_v1` scoring contract SQL
