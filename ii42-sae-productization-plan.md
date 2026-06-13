@@ -2096,7 +2096,10 @@ Current completed slice:
      native sync per VACUUM pass. This makes delete convergence automatic while
      preserving SQL semantics: statement-time DELETE marks heap visibility,
      VACUUM records index delete debt, and background semantic maintenance
-     publishes tombstone state.
+     publishes tombstone state. The smoke suite now exercises the automatic
+     path by letting `ii42_index_maintain_due(...)` consume the VACUUM-origin
+     delete debt and verify the resulting tombstones instead of manually
+     resolving the debt rows.
 
 Next engineering work:
 

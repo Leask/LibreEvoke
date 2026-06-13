@@ -6408,7 +6408,11 @@ def a210_dml_delete_vacuum_verify_sql() -> str:
         probe_count int;
         delete_count int;
         debt_status jsonb;
-        resolve_status jsonb;
+        overlay_status jsonb;
+        due_index regclass;
+        due_result text;
+        maintain_attempt int;
+        target_maintained boolean := false;
     BEGIN
         SELECT count(*)
         INTO probe_count
@@ -6488,45 +6492,78 @@ def a210_dml_delete_vacuum_verify_sql() -> str:
                 debt_status;
         END IF;
 
+        FOR maintain_attempt IN 1..8 LOOP
+            due_index := NULL;
+            due_result := NULL;
+
+            SELECT index_oid, result
+            INTO due_index, due_result
+            FROM ii42_index_maintain_due(10)
+            WHERE index_oid = 'docs_dml_delete_a150_idx'::regclass
+            LIMIT 1;
+
+            IF due_index = 'docs_dml_delete_a150_idx'::regclass THEN
+                target_maintained := true;
+            END IF;
+
+            SELECT ii42_model_semantic_debt_status(
+                'a150.semantic_debt'::regclass,
+                'docs_dml_delete_a150_idx'::regclass
+            )
+            INTO debt_status;
+
+            EXIT WHEN (debt_status->>'pending_total_tuples')::int = 0;
+        END LOOP;
+
+        IF target_maintained IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 VACUUM delete debt was not picked by maintain_due: %',
+                debt_status;
+        END IF;
+
+        IF (debt_status->>'pending_total_tuples')::int <> 0
+            OR (
+                debt_status->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                debt_status
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 VACUUM delete maintain_due convergence mismatch: %',
+                debt_status;
+        END IF;
+
+        SELECT ii42_model_mutable_overlay_status(
+            'a150.mutable_overlay'::regclass,
+            'docs_dml_delete_a150_idx'::regclass
+        )
+        INTO overlay_status;
+
+        IF (overlay_status->>'tombstone_rows')::int <> probe_count THEN
+            RAISE EXCEPTION
+                'A210 VACUUM delete maintain_due tombstone mismatch: %',
+                overlay_status;
+        END IF;
+
         FOR probe_doc_key, probe_ctid IN
             SELECT doc_key, heap_tid
             FROM a150.dml_delete_probe
             ORDER BY doc_key
         LOOP
-            SELECT ii42_model_semantic_debt_resolve(
-                'a150.semantic_debt'::regclass,
-                'docs_dml_delete_a150_idx'::regclass,
-                probe_doc_key,
-                'cleared',
-                NULL,
-                '{"worker": "a210-dml-delete-vacuum-cleanup"}'::jsonb
-            )
-            INTO resolve_status;
-
-            IF (resolve_status->>'rows_affected')::int <> 1
-                OR resolve_status->>'resolver'
-                    <> 'c_semantic_debt_resolve' THEN
+            IF NOT EXISTS (
+                SELECT 1
+                FROM a150.mutable_overlay
+                WHERE index_oid = 'docs_dml_delete_a150_idx'::regclass
+                    AND doc_key = probe_doc_key
+                    AND heap_tid = probe_ctid
+                    AND operation = 'tombstone'
+            ) THEN
                 RAISE EXCEPTION
-                    'A210 VACUUM delete cleanup mismatch for %: %',
-                    probe_doc_key,
-                    resolve_status;
+                    'A210 VACUUM delete maintain_due missed tombstone for %',
+                    probe_doc_key;
             END IF;
         END LOOP;
-
-        SELECT ii42_model_semantic_debt_status(
-            'a150.semantic_debt'::regclass,
-            'docs_dml_delete_a150_idx'::regclass
-        )
-        INTO debt_status;
-
-        IF (debt_status->>'pending_total_tuples')::int <> 0
-            OR (
-                debt_status->>'native_semantic_debt_log_present'
-            )::boolean IS DISTINCT FROM false THEN
-            RAISE EXCEPTION
-                'A210 VACUUM delete cleanup status mismatch: %',
-                debt_status;
-        END IF;
     END;
     $$;
     '''
