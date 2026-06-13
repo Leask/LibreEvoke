@@ -7991,6 +7991,7 @@ AS $$
             'native_semantic_debt_counter_mirror_attached', true,
             'native_semantic_debt_ingestion_attached', false,
             'native_debt_log_batch_selection_bridge_attached', true,
+            'c_spi_query_time_encoder_invocation_attached', true,
             'c_spi_query_time_encoder_failure_accounting_attached', true,
             'c_spi_native_posting_writer_bridge_attached', true,
             'embedded_index_am_query_encoder_attached', false,
@@ -10903,6 +10904,20 @@ BEGIN
                 )::boolean,
                 false
             ),
+        'c_spi_query_time_encoder_invocation_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'c_spi_query_time_encoder_invocation_attached'
+                )::boolean,
+                false
+            ),
+        'c_spi_query_time_encoder_invocation_scope',
+            COALESCE(
+                ingestion_plan
+                    ->>'c_spi_query_time_encoder_invocation_scope',
+                'ii42_model_encode_text_c_over_sql_encode'
+            ),
         'query_time_encoder_failure_accounting_attached',
             COALESCE(
                 (
@@ -10911,6 +10926,17 @@ BEGIN
                 )::boolean,
                 false
             ),
+        'c_spi_query_time_encoder_failure_accounting_attached',
+            COALESCE(
+                (
+                    ingestion_plan
+                    ->>'c_spi_query_time_encoder_failure_accounting_attached'
+                )::boolean,
+                false
+            ),
+        'c_spi_query_time_encoder_failure_accounting_scope',
+            ingestion_plan
+            ->>'c_spi_query_time_encoder_failure_accounting_scope',
         'index_am_query_time_encoder_invocation_attached',
             COALESCE(
                 (
@@ -11069,6 +11095,8 @@ DECLARE
     maintenance_encoder_failure_accounting_attached boolean := false;
     query_time_encoder_invocation_attached boolean := false;
     query_time_encoder_failure_accounting_attached boolean := false;
+    c_spi_query_time_encoder_invocation_attached boolean := false;
+    c_spi_query_time_encoder_failure_accounting_attached boolean := false;
     index_am_query_time_encoder_invocation_attached boolean := false;
     index_am_query_time_encoder_failure_accounting_attached boolean := false;
     handoff_blocker text := 'none';
@@ -11099,6 +11127,10 @@ BEGIN
             'maintenance_encoder_failure_accounting_attached', false,
             'query_time_encoder_invocation_attached', false,
             'query_time_encoder_failure_accounting_attached', false,
+            'c_spi_query_time_encoder_invocation_attached', false,
+            'c_spi_query_time_encoder_invocation_scope',
+                'semantic_bridge_unconfigured',
+            'c_spi_query_time_encoder_failure_accounting_attached', false,
             'encoder_failure_accounting_attached', false,
             'final_c_index_am_posting_storage_attached', false,
             'sql_ledger_authoritative', true,
@@ -11171,6 +11203,20 @@ BEGIN
         (
             batch_plan
             ->>'query_time_encoder_failure_accounting_attached'
+        )::boolean,
+        false
+    );
+    c_spi_query_time_encoder_invocation_attached := COALESCE(
+        (
+            batch_plan
+            ->>'c_spi_query_time_encoder_invocation_attached'
+        )::boolean,
+        false
+    );
+    c_spi_query_time_encoder_failure_accounting_attached := COALESCE(
+        (
+            batch_plan
+            ->>'c_spi_query_time_encoder_failure_accounting_attached'
         )::boolean,
         false
     );
@@ -11248,6 +11294,17 @@ BEGIN
             ),
         'query_time_encoder_failure_accounting_attached',
             query_time_encoder_failure_accounting_attached,
+        'c_spi_query_time_encoder_invocation_attached',
+            c_spi_query_time_encoder_invocation_attached,
+        'c_spi_query_time_encoder_invocation_scope',
+            COALESCE(
+                batch_plan->>'c_spi_query_time_encoder_invocation_scope',
+                'ii42_model_encode_text_c_over_sql_encode'
+            ),
+        'c_spi_query_time_encoder_failure_accounting_attached',
+            c_spi_query_time_encoder_failure_accounting_attached,
+        'c_spi_query_time_encoder_failure_accounting_scope',
+            batch_plan->>'c_spi_query_time_encoder_failure_accounting_scope',
         'index_am_query_time_encoder_invocation_attached',
             index_am_query_time_encoder_invocation_attached,
         'index_am_query_time_encoder_failure_accounting_attached',
@@ -11304,6 +11361,10 @@ BEGIN
                 NOT query_time_encoder_invocation_attached,
             'query_time_encoder_failure_accounting_not_attached',
                 NOT query_time_encoder_failure_accounting_attached,
+            'c_spi_query_time_encoder_invocation_not_attached',
+                NOT c_spi_query_time_encoder_invocation_attached,
+            'c_spi_query_time_encoder_failure_accounting_not_attached',
+                NOT c_spi_query_time_encoder_failure_accounting_attached,
             'index_am_query_time_encoder_invocation_not_attached',
                 NOT index_am_query_time_encoder_invocation_attached,
             'index_am_query_time_encoder_failure_accounting_not_attached',

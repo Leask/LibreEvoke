@@ -1989,8 +1989,9 @@ maintenance status expose `encoded_native_data_plane_apply_ready`, the exact
 blocker, and `lock_owned_encoded_data_plane_first_attached` separately from the
 final `writer_ready` flag, so scheduling can prefer the encoded native-page path
 without over-claiming that final C/index-AM posting ingestion is attached.
-The native ingestion and posting-writer readiness surfaces now also carry the
-C/SPI query-time encoder seams:
+The native ingestion plan, bounded batch, authority-handoff plan, and
+posting-writer readiness surfaces now also carry the C/SPI query-time encoder
+seams:
 `c_spi_query_time_encoder_invocation_attached=true` means product text-query
 helpers route normal query text encoding through `ii42_model_encode_text_c(...)`,
 and `c_spi_query_time_encoder_failure_accounting_attached=true` means status
@@ -2147,6 +2148,10 @@ which is attached at the SQL product-helper boundary through
 through `ii42_model_try_encode_text_c(...)`, a stricter C/SPI wrapper that
 validates the index/owner seam while preserving the same JSON failure-accounting
 contract.
+The handoff plan now mirrors both C/SPI query encoder flags and reports them as
+blockers, so worker scheduling can distinguish "C/SPI query encoder seam is
+attached" from "embedded index-AM query encoder is still pending" without
+expanding the lower-level batch JSON.
 The product query holder is explicitly the shared runtime service:
 `ii42_model_query_encoder_status(...)` reports that runtime service use is
 required, backend-local ONNX fallback is not attached, and any such fallback is

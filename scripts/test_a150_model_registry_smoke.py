@@ -1547,6 +1547,10 @@ def smoke_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 mutable_contract
+                #>>'{{a200_scope,c_spi_query_time_encoder_invocation_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
                 #>>'{{a200_scope,c_spi_query_time_encoder_failure_accounting_attached}}'
             )::boolean IS DISTINCT FROM true
             OR (
@@ -5088,6 +5092,20 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 native_ingestion_batch
+                ->>'c_spi_query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_ingestion_batch
+                ->>'c_spi_query_time_encoder_invocation_scope'
+                <> 'ii42_model_encode_text_c_over_sql_encode'
+            OR (
+                native_ingestion_batch
+                ->>'c_spi_query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_ingestion_batch
+                ->>'c_spi_query_time_encoder_failure_accounting_scope'
+                <> 'ii42_model_try_encode_text_c_over_sql_try_encode'
+            OR (
+                native_ingestion_batch
                 ->>'index_am_query_time_encoder_invocation_attached'
             )::boolean IS DISTINCT FROM false
             OR (
@@ -5299,6 +5317,20 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 native_authority_handoff_plan
+                ->>'c_spi_query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_authority_handoff_plan
+                ->>'c_spi_query_time_encoder_invocation_scope'
+                <> 'ii42_model_encode_text_c_over_sql_encode'
+            OR (
+                native_authority_handoff_plan
+                ->>'c_spi_query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_authority_handoff_plan
+                ->>'c_spi_query_time_encoder_failure_accounting_scope'
+                <> 'ii42_model_try_encode_text_c_over_sql_try_encode'
+            OR (
+                native_authority_handoff_plan
                 ->>'index_am_query_time_encoder_invocation_attached'
             )::boolean IS DISTINCT FROM false
             OR (
@@ -5346,6 +5378,14 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 native_authority_handoff_plan
                 #>>'{authority_handoff_blockers,query_time_encoder_failure_accounting_not_attached}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                #>>'{authority_handoff_blockers,c_spi_query_time_encoder_invocation_not_attached}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                #>>'{authority_handoff_blockers,c_spi_query_time_encoder_failure_accounting_not_attached}'
             )::boolean IS DISTINCT FROM false
             OR (
                 native_authority_handoff_plan
@@ -7067,6 +7107,20 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 native_ingestion_batch->>'record_stream_batch_ready'
             )::boolean IS DISTINCT FROM true
             OR (
+                native_ingestion_batch
+                ->>'c_spi_query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_ingestion_batch
+                ->>'c_spi_query_time_encoder_invocation_scope'
+                <> 'ii42_model_encode_text_c_over_sql_encode'
+            OR (
+                native_ingestion_batch
+                ->>'c_spi_query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_ingestion_batch
+                ->>'c_spi_query_time_encoder_failure_accounting_scope'
+                <> 'ii42_model_try_encode_text_c_over_sql_try_encode'
+            OR (
                 native_ingestion_batch->>'batch_can_feed_direct_ingestion'
             )::boolean IS DISTINCT FROM false
             OR native_ingestion_batch->>'batch_blocker'
@@ -7135,12 +7189,34 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 native_authority_handoff_plan
                 ->>'final_c_index_am_posting_storage_attached'
             )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                ->>'c_spi_query_time_encoder_invocation_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_authority_handoff_plan
+                ->>'c_spi_query_time_encoder_invocation_scope'
+                <> 'ii42_model_encode_text_c_over_sql_encode'
+            OR (
+                native_authority_handoff_plan
+                ->>'c_spi_query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
+            OR native_authority_handoff_plan
+                ->>'c_spi_query_time_encoder_failure_accounting_scope'
+                <> 'ii42_model_try_encode_text_c_over_sql_try_encode'
             OR native_authority_handoff_plan
                 ->>'remaining_direct_index_am_posting_blocker'
                 <> 'final_c_index_am_posting_storage_not_attached'
             OR (
                 native_authority_handoff_plan
                 #>>'{authority_handoff_blockers,native_record_stream_not_authoritative}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                #>>'{authority_handoff_blockers,c_spi_query_time_encoder_invocation_not_attached}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_authority_handoff_plan
+                #>>'{authority_handoff_blockers,c_spi_query_time_encoder_failure_accounting_not_attached}'
             )::boolean IS DISTINCT FROM false
             OR (
                 native_authority_handoff_plan

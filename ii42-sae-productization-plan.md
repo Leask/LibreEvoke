@@ -1834,10 +1834,10 @@ Current completed slice:
     tombstone start block, page count, generation, record count, and byte length
     as one physical identity contract. A same-size rewrite or generation drift
     therefore fails the fold instead of being reported as preserved.
-100. A210 propagates C/SPI query encoder failure accounting through the native
-    semantic ingestion and posting-writer readiness surfaces. Both
-    `ii42_model_semantic_native_ingestion_plan(...)` and
-    `ii42_model_semantic_native_posting_writer_plan(...)` now expose
+100. A210 propagates C/SPI query encoder invocation and failure accounting
+    through the native semantic ingestion readiness surfaces. The plan, bounded
+    batch, authority-handoff plan, and posting-writer plan now expose
+    `c_spi_query_time_encoder_invocation_attached=true` and
     `c_spi_query_time_encoder_failure_accounting_attached=true` separately from
     SQL helper accounting and the still-unattached embedded index-AM encoder
     path. This keeps the lifecycle status accurate while the final C/index-AM
