@@ -136,6 +136,11 @@ RETURNS void
 AS 'MODULE_PATHNAME', 'ii42_index_maintenance_unlock'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
+CREATE FUNCTION ii42_index_maintenance_lock_held(index_name regclass)
+RETURNS boolean
+AS 'MODULE_PATHNAME', 'ii42_index_maintenance_lock_held'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
 COMMENT ON FUNCTION ii42_index_try_maintenance_lock(regclass) IS
 $ii42_comment$
 Try to acquire the ii42 per-index maintenance lock used by C background
@@ -148,6 +153,13 @@ $ii42_comment$
 Release the ii42 per-index maintenance lock acquired by
 ii42_index_try_maintenance_lock. This is an internal lifecycle coordination
 helper for SQL maintenance wrappers.
+$ii42_comment$;
+
+COMMENT ON FUNCTION ii42_index_maintenance_lock_held(regclass) IS
+$ii42_comment$
+Return whether the current backend already holds the ii42 per-index maintenance
+lock. Locked native semantic helpers use this to enforce their caller-owned lock
+contract instead of treating `caller_must_hold_maintenance_lock` as metadata.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_index_native_semantic_delta_status(index_name regclass)
@@ -11837,6 +11849,14 @@ BEGIN
             batch_plan->>'index_name',
             index_name::text;
     END IF;
+    IF ii42_index_maintenance_lock_held(index_name) IS DISTINCT FROM true THEN
+        RAISE EXCEPTION
+            'ii42 encoded native posting writer locked apply requires caller-owned maintenance lock'
+            USING HINT =
+                'Acquire ii42_index_try_maintenance_lock(index) before calling '
+                || 'the locked encoded posting-writer helper, or use '
+                || 'ii42_model_semantic_native_posting_writer_apply(index).';
+    END IF;
 
     IF COALESCE(
         (batch_plan->>'record_stream_batch_ready')::boolean,
@@ -12119,6 +12139,14 @@ BEGIN
     IF max_rows IS NOT NULL AND max_rows < 1 THEN
         RAISE EXCEPTION
             'ii42 native semantic posting writer max_rows must be >= 1';
+    END IF;
+    IF ii42_index_maintenance_lock_held(index_name) IS DISTINCT FROM true THEN
+        RAISE EXCEPTION
+            'ii42 native semantic posting writer locked apply requires caller-owned maintenance lock'
+            USING HINT =
+                'Acquire ii42_index_try_maintenance_lock(index) before calling '
+                || 'the locked posting-writer helper, or use '
+                || 'ii42_model_semantic_native_posting_writer_apply(index).';
     END IF;
 
     before_plan := ii42_model_semantic_native_posting_writer_plan(

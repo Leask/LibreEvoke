@@ -1058,10 +1058,13 @@ def smoke_sql(model_path: Path) -> str:
 
         IF to_regprocedure(
             'ii42_index_try_maintenance_lock(regclass)'
-        ) IS NULL
-            OR to_regprocedure(
-                'ii42_index_maintenance_unlock(regclass)'
-            ) IS NULL THEN
+            ) IS NULL
+                OR to_regprocedure(
+                    'ii42_index_maintenance_unlock(regclass)'
+                ) IS NULL
+                OR to_regprocedure(
+                    'ii42_index_maintenance_lock_held(regclass)'
+                ) IS NULL THEN
             RAISE EXCEPTION 'ii42 maintenance lock helpers are missing';
         END IF;
 
@@ -6587,6 +6590,24 @@ def a200d_semantic_debt_maintain_sql() -> str:
             '{"source": "a210-locked-native-writer"}'::jsonb
         );
 
+        native_posting_writer_guard_error := NULL;
+        BEGIN
+            PERFORM ii42_model_semantic_native_posting_writer_apply_locked(
+                'docs_a150_idx'::regclass,
+                10
+            );
+        EXCEPTION WHEN others THEN
+            native_posting_writer_guard_error := SQLERRM;
+        END;
+
+        IF native_posting_writer_guard_error
+            <> 'ii42 native semantic posting writer locked apply requires caller-owned maintenance lock'
+        THEN
+            RAISE EXCEPTION
+                'A210 locked native posting writer did not enforce lock: %',
+                native_posting_writer_guard_error;
+        END IF;
+
         native_posting_writer_locked :=
             ii42_index_try_maintenance_lock('docs_a150_idx'::regclass);
         IF native_posting_writer_locked IS DISTINCT FROM true THEN
@@ -7565,6 +7586,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         encoded_writer_records jsonb;
         encoded_writer_status jsonb;
         encoded_writer_error text;
+        encoded_writer_guard_error text;
         lock_after_encoded_writer_error boolean;
         merge_batch jsonb;
         merge_plan jsonb;
@@ -7580,6 +7602,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         blocked_tail_fold_plan jsonb;
         tail_fold_try_result text;
         tail_fold_result jsonb;
+        tail_fold_guard_error text;
         tail_fold_manifest_status jsonb;
         maintenance_plan_status jsonb;
         payload_plan jsonb;
@@ -7636,6 +7659,27 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         FROM jsonb_array_elements(encoded_apply_batch->'records')
             AS record(value)
         WHERE record.value->>'operation' <> 'delete';
+
+        encoded_writer_guard_error := NULL;
+        BEGIN
+            PERFORM ii42_model_semantic_native_posting_writer_apply_from_encoded_locked(
+                'docs_direct_encoded_tail_a150_idx'::regclass,
+                encoded_apply_batch,
+                encoded_apply_records,
+                16,
+                true
+            );
+        EXCEPTION WHEN others THEN
+            encoded_writer_guard_error := SQLERRM;
+        END;
+
+        IF encoded_writer_guard_error
+            <> 'ii42 encoded native posting writer locked apply requires caller-owned maintenance lock'
+        THEN
+            RAISE EXCEPTION
+                'A210 locked encoded native writer did not enforce lock: %',
+                encoded_writer_guard_error;
+        END IF;
 
         SELECT ii42_model_semantic_native_ingestion_apply_empty_tail_from_encoded(
             'docs_direct_encoded_tail_a150_idx'::regclass,
@@ -10043,6 +10087,24 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'A210 native semantic tail fold plan mismatch: %',
                 tail_fold_plan;
+        END IF;
+
+        tail_fold_guard_error := NULL;
+        BEGIN
+            PERFORM ii42_model_semantic_native_tail_fold_apply_locked(
+                'docs_direct_a150_idx'::regclass,
+                16
+            );
+        EXCEPTION WHEN others THEN
+            tail_fold_guard_error := SQLERRM;
+        END;
+
+        IF tail_fold_guard_error
+            <> 'ii42 native semantic tail fold locked apply requires caller-owned maintenance lock'
+        THEN
+            RAISE EXCEPTION
+                'A210 locked native tail fold did not enforce lock: %',
+                tail_fold_guard_error;
         END IF;
 
         ALTER INDEX docs_direct_a150_idx SET (auto_rebuild_threshold = 1);

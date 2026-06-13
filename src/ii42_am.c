@@ -926,6 +926,7 @@ Datum ii42_generation_cache_clear(PG_FUNCTION_ARGS);
 Datum ii42_generation_cache_state(PG_FUNCTION_ARGS);
 Datum ii42_index_try_maintenance_lock(PG_FUNCTION_ARGS);
 Datum ii42_index_maintenance_unlock(PG_FUNCTION_ARGS);
+Datum ii42_index_maintenance_lock_held(PG_FUNCTION_ARGS);
 Datum ii42_index_shared_preload_resident(PG_FUNCTION_ARGS);
 Datum ii42_generation_cache_preload(PG_FUNCTION_ARGS);
 Datum ii42_index_native_semantic_delta_status(PG_FUNCTION_ARGS);
@@ -2939,6 +2940,21 @@ ii42_am_try_maintenance_lock(Oid index_oid)
 }
 
 static bool
+ii42_am_maintenance_lock_held(Oid index_oid)
+{
+    LOCKTAG tag;
+
+    SET_LOCKTAG_ADVISORY(
+        tag,
+        MyDatabaseId,
+        II42_AM_MAINTENANCE_LOCK_TAG,
+        index_oid,
+        0
+    );
+    return LockHeldByMe(&tag, ExclusiveLock, false);
+}
+
+static bool
 ii42_am_try_maintenance_worker_slot(int *slot_out)
 {
     int limit;
@@ -3040,6 +3056,31 @@ ii42_index_maintenance_unlock(PG_FUNCTION_ARGS)
 
     ii42_am_maintenance_unlock(index_oid);
     PG_RETURN_VOID();
+}
+
+PG_FUNCTION_INFO_V1(ii42_index_maintenance_lock_held);
+Datum
+ii42_index_maintenance_lock_held(PG_FUNCTION_ARGS)
+{
+    Oid index_oid = PG_GETARG_OID(0);
+    Relation indexRelation;
+    bool held;
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_owner(indexRelation);
+        held = ii42_am_maintenance_lock_held(index_oid);
+    }
+    PG_FINALLY();
+    {
+        index_close(indexRelation, AccessShareLock);
+    }
+    PG_END_TRY();
+
+    PG_RETURN_BOOL(held);
 }
 
 static void
@@ -6520,6 +6561,20 @@ ii42_model_semantic_native_tail_fold_apply_locked(PG_FUNCTION_ARGS)
         index_close(indexRelation, AccessShareLock);
     }
     PG_END_TRY();
+
+    if (!ii42_am_maintenance_lock_held(index_oid))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("ii42 native semantic tail fold locked apply requires "
+                       "caller-owned maintenance lock"),
+                errhint("Acquire ii42_index_try_maintenance_lock(index) "
+                        "before calling the locked tail-fold helper, or use "
+                        "ii42_index_try_maintain(index).")
+            )
+        );
+    }
 
     spi_result = SPI_connect();
     if (spi_result != SPI_OK_CONNECT)

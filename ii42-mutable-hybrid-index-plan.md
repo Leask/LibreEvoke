@@ -2195,11 +2195,14 @@ writer path. The writer readiness profile now reports
 instead of being an implied SQL detail. The encoded writer entrypoint also owns
 its per-index maintenance lock in the C wrapper now; SQL apply helpers only see
 the lock state and the C `PG_TRY/PG_CATCH` cleanup releases the advisory lock on
-normal return or ERROR. The next implementation slice is direct native semantic
-posting ingestion from the index AM/worker path, not basic tombstone visibility,
-delete-all lifecycle correctness, doc-id correctness, fold lifecycle
-correctness, append/merge visibility semantics, merge wrapper encoder contract
-drift, or encoded-writer maintenance-lock cleanup.
+normal return or ERROR. The lock-owned helper boundary now also verifies that
+the current backend already holds that maintenance lock before running locked
+posting-writer, pre-encoded posting-writer, or tail-fold code. The next
+implementation slice is direct native semantic posting ingestion from the index
+AM/worker path, not basic tombstone visibility, delete-all lifecycle
+correctness, doc-id correctness, fold lifecycle correctness, append/merge
+visibility semantics, merge wrapper encoder contract drift, or locked-helper
+maintenance-lock cleanup.
 
 ## Non-Goals For A200
 

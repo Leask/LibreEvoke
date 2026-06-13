@@ -2030,6 +2030,13 @@ Current completed slice:
      `backend_local_onnx_fallback_blocker=
      product_query_requires_shared_runtime_service`. This is a contract proof,
      not a claim that the future embedded index-AM query encoder is attached.
+121. A210 now enforces caller-owned maintenance locks at the locked native
+     helper boundary. `ii42_index_maintenance_lock_held(...)` exposes the
+     current backend's per-index lock state through the PostgreSQL lock manager,
+     and the locked native posting-writer, pre-encoded posting-writer, and
+     tail-fold entrypoints fail fast when called without that lock. The public
+     C/SPI writer wrapper still acquires/releases the lock for callers; the
+     locked helpers are no longer protected only by JSON metadata.
 
 Next engineering work:
 
