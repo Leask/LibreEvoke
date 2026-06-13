@@ -2117,6 +2117,11 @@ Current completed slice:
      remains unattached. Eventual mode still records the same encode debt and
      converges through maintenance. This keeps `realtime` from becoming
      BM25-fresh/SAE-stale state that only fails later at query time.
+129. A210 now locks down the model-backed `manual` lifecycle. Manual DML marks
+     the ii42 index stale and records lightweight pending-write/delete counters,
+     but it does not queue semantic encode debt or wake semantic maintenance.
+     Explicit `ii42_index_maintain(...)` remains the operator-owned convergence
+     path and the smoke verifies that stale/pending-write state clears there.
 
 Next engineering work:
 

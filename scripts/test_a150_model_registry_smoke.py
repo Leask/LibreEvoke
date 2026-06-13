@@ -611,6 +611,28 @@ def smoke_sql(model_path: Path) -> str:
         consistency = 'eventual'
     );
 
+    CREATE TABLE docs_manual_model (
+        id serial PRIMARY KEY,
+        body text
+    );
+    INSERT INTO docs_manual_model (body) VALUES ('manual base document');
+
+    CREATE INDEX docs_manual_model_idx
+    ON docs_manual_model
+    USING ii42 (body)
+    WITH (
+        model = 'pplx_sae_m150_a150_smoke',
+        model_path = '{escaped_path}',
+        generation_table = 'a150.generations',
+        generation_id = 'smoke_generation',
+        atom_space = 'a150_smoke',
+        scoring_profile = 'bm25sae_v1',
+        semantic_overlay_table = 'a150.mutable_overlay',
+        semantic_debt_table = 'a150.semantic_debt',
+        semantic_maintenance_max_rows = 2,
+        consistency = 'manual'
+    );
+
     DO $$
     DECLARE
         opts jsonb;
@@ -4323,6 +4345,9 @@ def a200c_semantic_debt_sql() -> str:
         encoded_payload jsonb;
         maintenance_status jsonb;
         realtime_readiness_status jsonb;
+        manual_debt_status jsonb;
+        manual_details record;
+        manual_maintain_result text;
         pending_state text;
         dml_bridge_ctid tid;
         dml_bridge_doc_key text;
@@ -4374,6 +4399,52 @@ def a200c_semantic_debt_sql() -> str:
             RAISE EXCEPTION
                 'A200c native semantic debt boundary mismatch: %',
                 debt_status;
+        END IF;
+
+        INSERT INTO docs_manual_model (body)
+        VALUES ('manual semantic change');
+        UPDATE docs_manual_model
+        SET body = 'manual semantic change updated'
+        WHERE body = 'manual semantic change';
+
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_manual_model_idx'::regclass
+        )
+        INTO manual_debt_status;
+
+        IF (manual_debt_status->>'pending_total_tuples')::int <> 0 THEN
+            RAISE EXCEPTION
+                'A210 manual model-backed DML should not queue semantic debt: %',
+                manual_debt_status;
+        END IF;
+
+        SELECT *
+        INTO manual_details
+        FROM ii42_index_details('docs_manual_model_idx'::regclass);
+
+        IF manual_details.consistency <> 'manual'
+            OR manual_details.stale IS DISTINCT FROM true
+            OR manual_details.pending_writes < 2 THEN
+            RAISE EXCEPTION
+                'A210 manual model-backed DML stale state mismatch: %',
+                row_to_json(manual_details);
+        END IF;
+
+        SELECT ii42_index_maintain('docs_manual_model_idx'::regclass)
+        INTO manual_maintain_result;
+
+        SELECT *
+        INTO manual_details
+        FROM ii42_index_details('docs_manual_model_idx'::regclass);
+
+        IF manual_maintain_result NOT LIKE '%stale=false%'
+            OR manual_details.stale IS DISTINCT FROM false
+            OR manual_details.pending_writes <> 0 THEN
+            RAISE EXCEPTION
+                'A210 manual explicit maintenance mismatch: result=%, details=%',
+                manual_maintain_result,
+                row_to_json(manual_details);
         END IF;
 
         ALTER INDEX docs_a150_idx SET (consistency = 'realtime');

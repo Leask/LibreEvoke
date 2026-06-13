@@ -522,7 +522,10 @@ Recommended use:
 
 Behavior:
 
-- foreground DML records debt;
+- foreground DML marks stale and records lightweight pending-write/delete
+  counters, but does not record exact semantic encode debt;
+- explicit `ii42_index_maintain(...)`, `ii42_index_refresh(...)`, or
+  `REINDEX INDEX` rebuilds the index when the operator chooses;
 - query uses the last valid index state plus any allowed visible delta;
 - no automatic semantic rebuild is required;
 - status must clearly expose lexical and semantic debt.
@@ -648,7 +651,9 @@ possible.
 1. Existing index AM extracts lexical fields.
 2. Lexical postings follow the configured consistency policy.
 3. If the index has a model configuration:
-   - `manual` and `eventual`: record semantic encode debt;
+   - `manual`: mark stale for explicit maintenance, without queuing semantic
+     encode debt;
+   - `eventual`: record semantic encode debt;
    - `realtime`: synchronously encode and write semantic postings, or fail if
      runtime is unavailable.
 4. Update pending counters:
@@ -771,7 +776,7 @@ Recommended policy:
 
 - build time: encode all rows as part of normal index build;
 - `eventual` insert/update: queue semantic debt, do not block foreground writes;
-- `manual` insert/update: queue semantic debt only;
+- `manual` insert/update: mark stale only; do not queue semantic debt;
 - `realtime`: synchronous encode only if explicitly configured and runtime is
   ready;
 - compaction: batch encode pending docs before building the new segment.
