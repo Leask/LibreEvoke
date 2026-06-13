@@ -1710,6 +1710,26 @@ def smoke_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM false
             OR (
                 mutable_status
+                #>>'{{query_semantics,index_am_query_time_encoder_invocation_blocker}}'
+            ) <> 'index_am_query_time_encoder_invocation_not_attached'
+            OR (
+                mutable_status
+                #>>'{{query_semantics,index_am_query_time_encoder_failure_accounting_blocker}}'
+            ) <> 'index_am_query_time_encoder_failure_accounting_not_attached'
+            OR (
+                mutable_status
+                #>>'{{query_semantics,query_time_encoder_contract_gap}}'
+            ) <> 'index_am_query_time_encoder_not_attached'
+            OR (
+                mutable_status
+                #>>'{{query_semantics,product_query_model_holder}}'
+            ) <> 'shared_runtime_service'
+            OR (
+                mutable_status
+                #>>'{{query_semantics,backend_local_model_session_allowed_for_product_query}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_status
                 #>>'{{segments,delta_segment,remaining_native_semantic_index_am_work}}'
             ) <> 'general direct index-AM semantic posting ingestion'
             OR (
@@ -2473,6 +2493,20 @@ def a160_generation_sql() -> str:
             OR (
                 query_encoder_status
                 ->>'index_am_query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM false
+            OR query_encoder_status
+                ->>'index_am_query_time_encoder_invocation_blocker'
+                <> 'index_am_query_time_encoder_invocation_not_attached'
+            OR query_encoder_status
+                ->>'index_am_query_time_encoder_failure_accounting_blocker'
+                <> 'index_am_query_time_encoder_failure_accounting_not_attached'
+            OR query_encoder_status->>'query_time_encoder_contract_gap'
+                <> 'index_am_query_time_encoder_not_attached'
+            OR query_encoder_status->>'product_query_model_holder'
+                <> 'shared_runtime_service'
+            OR (
+                query_encoder_status
+                ->>'backend_local_model_session_allowed_for_product_query'
             )::boolean IS DISTINCT FROM false
             OR (
                 query_encoder_status

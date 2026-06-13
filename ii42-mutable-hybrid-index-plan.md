@@ -2017,6 +2017,10 @@ semantic debt, tombstones, and fold state safely.
 `ii42_model_mutable_maintenance_status(...)` also mirrors the same gap into the
 delta-segment and maintenance aggregate status, so scheduler/operator code can
 read one status document without separately expanding the raw writer plan.
+The query encoder status uses the same explicit boundary shape: product text
+queries name `shared_runtime_service` as the model holder, report that
+backend-local model sessions are not allowed for product queries, and keep the
+embedded index-AM query encoder gap visible until that seam is actually moved.
 The lock-owned worker/manual posting-writer seam now emits the equivalent
 `lock_owned_native_page_validation` object after mutation. This matters because
 background workers, `ii42_index_maintain_due(...)`, and direct

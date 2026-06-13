@@ -20265,8 +20265,16 @@ BEGIN
             'sql_query_time_encoder_invocation_attached', false,
             'sql_query_time_encoder_failure_accounting_attached', false,
             'index_am_query_time_encoder_invocation_attached', false,
+            'index_am_query_time_encoder_invocation_blocker',
+                'index_am_query_time_encoder_invocation_not_attached',
             'index_am_query_time_encoder_failure_accounting_attached',
                 false,
+            'index_am_query_time_encoder_failure_accounting_blocker',
+                'index_am_query_time_encoder_failure_accounting_not_attached',
+            'query_time_encoder_contract_gap',
+                'index_am_query_time_encoder_not_attached',
+            'product_query_model_holder', 'shared_runtime_service',
+            'backend_local_model_session_allowed_for_product_query', false,
             'query_time_encoder_product_path_ready', false,
             'text_query_ready', false,
             'runtime_ready', false,
@@ -21994,11 +22002,41 @@ BEGIN
                     )::boolean,
                     false
                 ),
+            'index_am_query_time_encoder_invocation_blocker',
+                COALESCE(
+                    query_encoder_status
+                        ->>'index_am_query_time_encoder_invocation_blocker',
+                    'index_am_query_time_encoder_invocation_not_attached'
+                ),
             'index_am_query_time_encoder_failure_accounting_attached',
                 COALESCE(
                     (
                         query_encoder_status
                         ->>'index_am_query_time_encoder_failure_accounting_attached'
+                    )::boolean,
+                    false
+                ),
+            'index_am_query_time_encoder_failure_accounting_blocker',
+                COALESCE(
+                    query_encoder_status
+                        ->>'index_am_query_time_encoder_failure_accounting_blocker',
+                    'index_am_query_time_encoder_failure_accounting_not_attached'
+                ),
+            'query_time_encoder_contract_gap',
+                COALESCE(
+                    query_encoder_status->>'query_time_encoder_contract_gap',
+                    'index_am_query_time_encoder_not_attached'
+                ),
+            'product_query_model_holder',
+                COALESCE(
+                    query_encoder_status->>'product_query_model_holder',
+                    'shared_runtime_service'
+                ),
+            'backend_local_model_session_allowed_for_product_query',
+                COALESCE(
+                    (
+                        query_encoder_status
+                        ->>'backend_local_model_session_allowed_for_product_query'
                     )::boolean,
                     false
                 ),
@@ -23882,7 +23920,15 @@ BEGIN
         'c_spi_query_time_encoder_failure_accounting_scope',
             'ii42_model_try_encode_text_c_over_sql_try_encode',
         'index_am_query_time_encoder_invocation_attached', false,
+        'index_am_query_time_encoder_invocation_blocker',
+            'index_am_query_time_encoder_invocation_not_attached',
         'index_am_query_time_encoder_failure_accounting_attached', false,
+        'index_am_query_time_encoder_failure_accounting_blocker',
+            'index_am_query_time_encoder_failure_accounting_not_attached',
+        'query_time_encoder_contract_gap',
+            'index_am_query_time_encoder_not_attached',
+        'product_query_model_holder', 'shared_runtime_service',
+        'backend_local_model_session_allowed_for_product_query', false,
         'query_time_encoder_product_path_ready',
             sql_invocation_attached
             AND sql_failure_accounting_attached

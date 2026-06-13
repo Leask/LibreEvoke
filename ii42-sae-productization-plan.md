@@ -1908,6 +1908,12 @@ Current completed slice:
      `ii42_model_mutable_maintenance_status(...)` now mirrors the same final
      writer gap into both the delta-segment and maintenance aggregate status,
      including fallback states where the model generation is not yet available.
+     Query-time encoder status follows the same pattern: it now reports
+     `product_query_model_holder=shared_runtime_service`,
+     `backend_local_model_session_allowed_for_product_query=false`, and
+     `query_time_encoder_contract_gap=index_am_query_time_encoder_not_attached`
+     so the product shared-holder boundary is visible without claiming an
+     embedded index-AM query encoder.
 108. A210 aligns SQL lightweight-fold readiness with the C native side-page
      validators. `ii42_model_mutable_maintenance_status(...)` now gates
      `lightweight_multi_delta_fold_execution_ready` on native semantic delta,
