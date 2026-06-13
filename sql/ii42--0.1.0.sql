@@ -11590,7 +11590,8 @@ CREATE FUNCTION ii42_model_semantic_native_posting_writer_apply_from_encoded_loc
     index_name regclass,
     batch_plan jsonb,
     encoded_records jsonb,
-    impact_head_size int4 DEFAULT NULL
+    impact_head_size int4,
+    raise_on_error boolean
 )
 RETURNS jsonb
 LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
@@ -11669,6 +11670,9 @@ BEGIN
                 END IF;
             END IF;
         EXCEPTION WHEN others THEN
+            IF raise_on_error THEN
+                RAISE;
+            END IF;
             encoded_apply_error := SQLERRM;
             encoded_apply_reason := 'encoded_data_plane_error';
         END;
@@ -11685,6 +11689,7 @@ BEGIN
         'index_name', index_name::text,
         'requested_impact_head_size', impact_head_size,
         'effective_impact_head_size', effective_head_size,
+        'raise_on_error', raise_on_error,
         'caller_must_hold_maintenance_lock', true,
         'maintenance_lock_acquired', true,
         'maintenance_lock_source', 'caller_owned_maintenance_lock',
@@ -11753,6 +11758,41 @@ BEGIN
         'batch_plan', batch_plan
     );
 END;
+$$;
+
+COMMENT ON FUNCTION
+ii42_model_semantic_native_posting_writer_apply_from_encoded_locked(
+    regclass,
+    jsonb,
+    jsonb,
+    int4,
+    boolean
+) IS
+$ii42_comment$
+Run the A210 pre-encoded native page writer while the caller already owns the
+per-index maintenance lock. `raise_on_error=false` is the worker/default mode
+used before falling back to internal debt maintenance; `raise_on_error=true` is
+for explicit public pre-encoded writer calls that must preserve strict bad-input
+errors while still using the same lock-owned encoded data-plane seam.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_native_posting_writer_apply_from_encoded_locked(
+    index_name regclass,
+    batch_plan jsonb,
+    encoded_records jsonb,
+    impact_head_size int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE sql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_model_semantic_native_posting_writer_apply_from_encoded_locked(
+        index_name,
+        batch_plan,
+        encoded_records,
+        impact_head_size,
+        false
+    );
 $$;
 
 COMMENT ON FUNCTION

@@ -1912,6 +1912,14 @@ encoding the selected batch, and the helper chooses empty-tail or append/merge
 native page apply without taking or releasing the per-index maintenance lock.
 This makes the current pre-encoded SQL/C-primitive writer a single replaceable
 seam for the future C/index-AM writer.
+The public pre-encoded writer wrapper now uses the same seam in strict mode:
+`ii42_model_semantic_native_posting_writer_apply_from_encoded(...)` still owns
+the public C maintenance-lock acquire/release and strict bad-input ERROR
+semantics, but it delegates the actual encoded native-page mutation to
+`ii42_model_semantic_native_posting_writer_apply_from_encoded_locked(...,
+raise_on_error=true)`. Worker/manual paths keep the non-strict wrapper so they
+can fall back to internal debt maintenance without changing the data-plane
+contract.
 `ii42_model_semantic_native_ingestion_encoded_handoff_profile(...)` now moves
 the pre-encoded worker handoff validation into C as well. Empty-tail and
 append/merge page-apply builders both consume that single profile for

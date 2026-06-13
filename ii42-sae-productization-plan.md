@@ -1785,6 +1785,14 @@ Current completed slice:
     manual maintenance share one replaceable encoded data-plane boundary. This
     is still SQL/C-primitive orchestration; the final C/index-AM writer remains
     intentionally reported as unattached.
+97. A210 routes the public pre-encoded C/SPI writer through that same seam.
+    `ii42_model_semantic_native_posting_writer_apply_from_encoded(...)` still
+    owns the public maintenance-lock wrapper and still raises strict bad-input
+    errors, but its mutating data plane now delegates to the
+    `raise_on_error=true` lock-owned helper instead of carrying a second
+    empty-tail/append-merge SQL orchestration. This keeps worker, manual, and
+    explicit pre-encoded writer paths aligned around one encoded native-page
+    boundary before the final C/index-AM writer lands.
 
 Next engineering work:
 

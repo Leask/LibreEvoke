@@ -945,6 +945,10 @@ def smoke_sql(model_path: Path) -> str:
             ) IS NULL
             OR to_regprocedure(
                 'ii42_model_semantic_native_posting_writer_apply'
+                || '_from_encoded_locked(regclass,jsonb,jsonb,int4,boolean)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_model_semantic_native_posting_writer_apply'
                 || '_from_encoded(regclass,jsonb,int4,int4)'
             ) IS NULL
             OR to_regprocedure(
@@ -7205,6 +7209,12 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 <> 'native_semantic_append_merge_apply_from_encoded'
             OR encoded_writer_status#>>'{{direct_merge_apply,operation}}'
                 <> 'semantic_native_ingestion_apply_merge_from_encoded'
+            OR encoded_writer_status#>>'{{lock_owned_encoded_apply,operation}}'
+                <> 'semantic_native_posting_writer_apply_from_encoded_locked'
+            OR (
+                encoded_writer_status
+                #>>'{{lock_owned_encoded_apply,raise_on_error}}'
+            )::boolean IS DISTINCT FROM true
             OR encoded_writer_status
                 #>>'{{native_execution_profile,worker_handoff_contract}}'
                 <> 'A210.encoded_native_page_apply.v1'
