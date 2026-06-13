@@ -83,9 +83,10 @@ Implemented and verified:
   direct semantic maintenance plus the automatic `ii42_index_maintain_due(...)`
   helper and committed `ii42_index_touch_maintenance()` worker wakeup advance
   through the shared runtime service. It also commits real eventual
-  model-backed `INSERT` and indexed-text `UPDATE` operations and proves the
-  post-commit background worker materializes the DML semantic debt without
-  creating a backend-local ONNX session in the foreground backend;
+  model-backed `INSERT`, indexed-text `UPDATE`, and `DELETE` plus `VACUUM`
+  operations and proves the post-commit/post-VACUUM background worker
+  materializes DML semantic deltas and tombstones without creating a
+  backend-local ONNX session in the foreground backend;
 - backend-local ONNX session cache diagnostics and clear helper for direct
   runtime debugging only;
 - A172b runtime ABI/decode contract and `bm25sae_v1` scoring contract SQL

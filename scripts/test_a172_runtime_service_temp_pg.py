@@ -210,6 +210,81 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
                         f'overlay_rows={overlay_rows}',
                     )
 
+            def fetch_delete_debt_row(doc_key: str, heap_tid: object) -> dict:
+                cur.execute(
+                    """
+                    SELECT state, metadata
+                    FROM a172_service.semantic_debt
+                    WHERE index_oid = 'docs_body_idx'::regclass
+                        AND doc_key = %s
+                        AND heap_tid = %s::tid
+                        AND operation = 'delete'
+                    ORDER BY updated_at DESC
+                    LIMIT 1
+                    """,
+                    (doc_key, str(heap_tid)),
+                )
+                row = cur.fetchone()
+                if row is None:
+                    raise AssertionError(
+                        'DML delete VACUUM did not record semantic debt: '
+                        f'doc_key={doc_key}, tid={heap_tid}',
+                    )
+                state, metadata = row
+                if state not in {'pending', 'cleared'}:
+                    raise AssertionError(
+                        f'DML delete debt state mismatch: {state}',
+                    )
+                if metadata.get('recorded_by') != 'ii42_ambulkdelete':
+                    raise AssertionError(
+                        f'DML delete debt metadata mismatch: {metadata}',
+                    )
+                if metadata.get('recording_scope') != 'index_am_vacuum_delete':
+                    raise AssertionError(
+                        f'DML delete debt scope mismatch: {metadata}',
+                    )
+                return metadata
+
+            def wait_for_delete_convergence(
+                expected_cleared: int,
+                min_tombstones: int,
+                label: str,
+            ) -> None:
+                debt_status = None
+                overlay_status = None
+                for _ in range(240):
+                    cur.execute(
+                        """
+                        SELECT ii42_model_semantic_debt_status(
+                            'a172_service.semantic_debt'::regclass,
+                            'docs_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    debt_status = cur.fetchone()[0]
+                    cur.execute(
+                        """
+                        SELECT ii42_model_mutable_overlay_status(
+                            'a172_service.mutable_overlay'::regclass,
+                            'docs_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    overlay_status = cur.fetchone()[0]
+                    if (
+                        int(debt_status['pending_total_tuples']) == 0
+                        and int(debt_status['cleared_tuples'])
+                            >= expected_cleared
+                        and int(overlay_status['tombstone_rows'])
+                            >= min_tombstones
+                    ):
+                        return
+                    time.sleep(0.05)
+                raise AssertionError(
+                    f'DML {label} delete worker did not converge: '
+                    f'debt={debt_status}, overlay={overlay_status}',
+                )
+
             cur.execute('SELECT ii42_onnxruntime_cache_clear()')
             successes_before_insert = runtime_successes()
 
@@ -255,6 +330,20 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
 
             assert_overlay_row(inserted_doc_key, inserted_tid)
             assert_overlay_row(updated_doc_key, updated_tid)
+
+            cur.execute('SELECT ii42_onnxruntime_cache_clear()')
+            cur.execute('DELETE FROM docs WHERE id = 4')
+            cur.execute('VACUUM docs')
+            delete_metadata = fetch_delete_debt_row(
+                updated_doc_key,
+                updated_tid,
+            )
+            if int(delete_metadata.get('batch_size', 0)) < 1:
+                raise AssertionError(
+                    f'DML delete debt batch metadata mismatch: '
+                    f'{delete_metadata}',
+                )
+            wait_for_delete_convergence(1, 1, 'delete')
 
             cur.execute('SELECT ii42_onnxruntime_cache_state()')
             cache_after = cur.fetchone()[0]
