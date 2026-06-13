@@ -6219,7 +6219,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         INTO maintain_status;
 
         IF maintain_status->>'reason'
-                <> 'native_encode_merge_apply_converged'
+                <> 'native_append_merge_apply_from_encoded_converged'
             OR (maintain_status->>'maintained')::boolean
                 IS DISTINCT FROM true
             OR (
@@ -6239,27 +6239,41 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 maintain_status->>'native_only_semantic_delta'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status->>'direct_merge_apply_used'
+                maintain_status->>'native_posting_writer_route_used'
+            )::boolean IS DISTINCT FROM true
+            OR maintain_status->>'native_posting_writer_entrypoint'
+                <> 'sql_locked_native_posting_writer_apply'
+            OR maintain_status->>'native_posting_writer_current_orchestration'
+                <> 'caller_locked_posting_writer_over_c_primitives'
+            OR maintain_status->>'native_posting_writer_target_orchestration'
+                <> 'single_c_index_am_posting_writer'
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_used'
             )::boolean IS DISTINCT FROM true
             OR (maintain_status->>'processed_rows')::int <> 1
             OR (maintain_status->>'encoded_rows')::int <> 1
             OR maintain_status->>'semantic_delta_materialization_source'
-                <> 'native_semantic_append_merge_apply'
+                <> 'native_semantic_append_merge_apply_from_encoded'
             OR (
                 maintain_status
                 #>>'{native_semantic_debt_log_repair_sync,pending_total_tuples}'
             )::int <> 1
             OR (
                 maintain_status
-                #>>'{direct_merge_apply,operation}'
-            ) <> 'semantic_native_ingestion_apply_merge'
+                #>>'{{semantic_delta_publish,operation}}'
+            ) <> 'semantic_native_ingestion_apply_merge_from_encoded'
             OR (
                 maintain_status
-                #>>'{direct_merge_apply,native_counter_sync,pending_total_tuples}'
-            )::int <> 0
+                #>>'{native_posting_writer_apply_locked,operation}'
+            ) <> 'semantic_native_posting_writer_apply_locked'
             OR (
                 maintain_status
-                #>>'{direct_merge_apply,native_counter_sync,native_semantic_debt_log_synced}'
+                #>>'{native_posting_writer_apply_locked,lock_owned_encoded_data_plane_used}'
             )::boolean IS DISTINCT FROM true
             OR (
                 maintain_status
@@ -6578,7 +6592,7 @@ def a200d_semantic_debt_maintain_sql() -> str:
         INTO maintain_status;
 
         IF maintain_status->>'reason'
-                <> 'native_encode_merge_apply_converged'
+                <> 'native_append_merge_apply_from_encoded_converged'
             OR (
                 maintain_status->>'native_only_semantic_delta'
             )::boolean IS DISTINCT FROM true
@@ -6592,15 +6606,37 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 ->>'native_semantic_debt_log_batch_state_consumed'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status->>'direct_merge_apply_used'
+                maintain_status->>'native_posting_writer_route_used'
+            )::boolean IS DISTINCT FROM true
+            OR maintain_status->>'native_posting_writer_entrypoint'
+                <> 'sql_locked_native_posting_writer_apply'
+            OR maintain_status->>'native_posting_writer_current_orchestration'
+                <> 'caller_locked_posting_writer_over_c_primitives'
+            OR maintain_status->>'native_posting_writer_target_orchestration'
+                <> 'single_c_index_am_posting_writer'
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_used'
             )::boolean IS DISTINCT FROM true
             OR (maintain_status->>'encoded_rows')::int <> 1
             OR (
                 maintain_status
-                #>>'{semantic_delta_publish,operation}'
-            ) <> 'semantic_native_ingestion_apply_merge'
+                #>>'{{semantic_delta_publish,operation}}'
+            ) <> 'semantic_native_ingestion_apply_merge_from_encoded'
+            OR (
+                maintain_status
+                #>>'{native_posting_writer_apply_locked,operation}'
+            ) <> 'semantic_native_posting_writer_apply_locked'
+            OR (
+                maintain_status
+                #>>'{native_posting_writer_apply_locked,lock_owned_encoded_data_plane_used}'
+            )::boolean IS DISTINCT FROM true
             OR maintain_status->>'semantic_delta_materialization_source'
-                <> 'native_semantic_append_merge_apply' THEN
+                <> 'native_semantic_append_merge_apply_from_encoded' THEN
             RAISE EXCEPTION
                 'A210 native semantic public wrapper route mismatch: %',
                 maintain_status;
@@ -7582,17 +7618,30 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         )
         INTO maintain_status;
 
-        IF maintain_status->>'reason' <> 'native_encode_merge_apply_converged'
+        IF maintain_status->>'reason'
+                <> 'native_append_merge_apply_from_encoded_converged'
             OR (
                 maintain_status->>'maintained'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status->>'direct_merge_apply_used'
+                maintain_status->>'native_posting_writer_route_used'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_used'
             )::boolean IS DISTINCT FROM true
             OR (maintain_status->>'processed_rows')::int <> 1
             OR (maintain_status->>'encoded_rows')::int <> 1
             OR maintain_status->>'semantic_delta_materialization_source'
-                <> 'native_semantic_append_merge_apply'
+                <> 'native_semantic_append_merge_apply_from_encoded'
+            OR (
+                maintain_status
+                #>>'{{semantic_delta_publish,operation}}'
+            ) <> 'semantic_native_ingestion_apply_merge_from_encoded'
             OR (
                 maintain_status->>'native_semantic_delta_present_after_publish'
             )::boolean IS DISTINCT FROM true THEN
@@ -7727,12 +7776,15 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         )
         INTO maintain_status;
 
-        apply_status := maintain_status->'direct_empty_tail_apply';
+        apply_status := COALESCE(
+            maintain_status->'direct_empty_tail_apply',
+            maintain_status->'semantic_delta_publish'
+        );
 
         IF maintain_status->>'api_version' <> 'A210'
             OR maintain_status->>'operation' <> 'semantic_debt_maintain'
             OR maintain_status->>'reason'
-                <> 'native_empty_tail_apply_converged'
+                <> 'native_empty_tail_apply_from_encoded_converged'
             OR (
                 maintain_status->>'maintained'
             )::boolean IS DISTINCT FROM true
@@ -7740,15 +7792,20 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 maintain_status->>'native_only_semantic_delta'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status->>'direct_empty_tail_apply_attempted'
+                maintain_status->>'native_posting_writer_route_used'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status->>'direct_empty_tail_apply_used'
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_used'
             )::boolean IS DISTINCT FROM true
             OR (maintain_status->>'processed_rows')::int <> 1
             OR (maintain_status->>'encoded_rows')::int <> 1
             OR maintain_status->>'semantic_delta_materialization_source'
-                <> 'native_semantic_empty_tail_apply' THEN
+                <> 'native_semantic_empty_tail_apply_from_encoded' THEN
             RAISE EXCEPTION
                 'A210 maintain did not use direct empty-tail apply: %',
                 maintain_status;
@@ -7756,11 +7813,11 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
 
         IF apply_status->>'api_version' <> 'A210'
             OR apply_status->>'operation'
-                <> 'semantic_native_ingestion_apply_empty_tail'
+                <> 'semantic_native_ingestion_apply_empty_tail_from_encoded'
             OR (
                 apply_status->>'applied'
             )::boolean IS DISTINCT FROM true
-            OR apply_status->>'apply_blocker' <> 'none'
+            OR COALESCE(apply_status->>'apply_blocker', 'none') <> 'none'
             OR (
                 apply_status->>'direct_empty_tail_apply_attached'
             )::boolean IS DISTINCT FROM true
@@ -7881,7 +7938,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM true
             OR (semantic_delta_status->>'native_doc_map_records')::int <> 1
             OR semantic_delta_status->>'native_materialization_source'
-                <> 'native_semantic_ingestion_payload_plan'
+                <> 'native_semantic_ingestion_encoded_records'
             OR (
                 semantic_delta_status->>'foreground_uses_native_semantic_delta'
             )::boolean IS DISTINCT FROM true
@@ -8011,14 +8068,26 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         )
         INTO maintain_status;
 
+        apply_status := COALESCE(
+            maintain_status->'direct_empty_tail_apply',
+            maintain_status->'semantic_delta_publish'
+        );
+
         IF maintain_status->>'reason'
-                <> 'native_empty_tail_apply_converged'
+                <> 'native_empty_tail_apply_from_encoded_converged'
             OR (
-                maintain_status->>'direct_empty_tail_apply_used'
+                maintain_status->>'native_posting_writer_route_used'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status->'direct_empty_tail_apply'
-                ->>'native_doc_map_records'
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_used'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                apply_status->>'native_doc_map_records'
             )::int <> 1 THEN
             RAISE EXCEPTION
                 'A210 delete-all seed did not use empty-tail apply: %',
@@ -8069,65 +8138,74 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         )
         INTO maintain_status;
 
+        apply_status := COALESCE(
+            maintain_status->'direct_merge_apply',
+            maintain_status->'semantic_delta_publish'
+        );
+
         IF maintain_status->>'reason'
-                <> 'native_encode_merge_apply_converged'
+                <> 'native_append_merge_apply_from_encoded_converged'
             OR (
-                maintain_status->>'direct_merge_apply_used'
+                maintain_status->>'native_posting_writer_route_used'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_used'
             )::boolean IS DISTINCT FROM true
             OR (maintain_status->>'processed_rows')::int <> 1
             OR (maintain_status->>'encoded_rows')::int <> 0
             OR (maintain_status->>'tombstone_rows')::int <> 1
             OR (
-                maintain_status->'direct_merge_apply'
-                ->>'payload_rows'
+                apply_status->>'payload_rows'
             )::int <> 0
             OR (
-                maintain_status->'direct_merge_apply'
-                ->>'native_doc_map_records'
+                apply_status->>'native_doc_map_records'
             )::int <> 0
             OR (
-                maintain_status->'direct_merge_apply'
-                ->>'native_tombstone_records'
+                apply_status->>'native_tombstone_records'
             )::int <> 1
             OR (
-                maintain_status->'direct_merge_apply'
-                ->>'native_tombstone_only_tail'
+                apply_status->>'native_tombstone_only_tail'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_preflight,ready}}'
+                apply_status
+                #>>'{{resolve_preflight,ready}}'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_preflight,locks_requested}}'
+                apply_status
+                #>>'{{resolve_preflight,locks_requested}}'
             )::boolean IS DISTINCT FROM false
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_preflight,locks_acquired}}'
+                apply_status
+                #>>'{{resolve_preflight,locks_acquired}}'
             )::boolean IS DISTINCT FROM false
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_preflight,matched_rows}}'
+                apply_status
+                #>>'{{resolve_preflight,matched_rows}}'
             )::int <> 1
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_lock,ready}}'
+                apply_status
+                #>>'{{resolve_lock,ready}}'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_lock,locks_requested}}'
+                apply_status
+                #>>'{{resolve_lock,locks_requested}}'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_lock,locks_acquired}}'
+                apply_status
+                #>>'{{resolve_lock,locks_acquired}}'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_lock,matched_rows}}'
+                apply_status
+                #>>'{{resolve_lock,matched_rows}}'
             )::int <> 1
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,semantic_delta_status,native_direct_materialized_current}}'
+                apply_status
+                #>>'{{semantic_delta_status,native_direct_materialized_current}}'
             )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION
                 'A210 delete-all native merge apply mismatch: %',
@@ -8167,64 +8245,73 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         )
         INTO maintain_status;
 
+        apply_status := COALESCE(
+            maintain_status->'direct_merge_apply',
+            maintain_status->'semantic_delta_publish'
+        );
+
         IF maintain_status->>'reason'
-                <> 'native_encode_merge_apply_converged'
+                <> 'native_append_merge_apply_from_encoded_converged'
             OR (
-                maintain_status->>'direct_merge_apply_used'
+                maintain_status->>'native_posting_writer_route_used'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_used'
             )::boolean IS DISTINCT FROM true
             OR (maintain_status->>'processed_rows')::int <> 1
             OR (maintain_status->>'encoded_rows')::int <> 1
             OR (
-                maintain_status->'direct_merge_apply'
-                ->>'payload_rows'
+                apply_status->>'payload_rows'
             )::int <> 1
             OR (
-                maintain_status->'direct_merge_apply'
-                ->>'native_doc_map_records'
+                apply_status->>'native_doc_map_records'
             )::int <> 1
             OR (
-                maintain_status->'direct_merge_apply'
-                ->>'native_tombstone_records'
+                apply_status->>'native_tombstone_records'
             )::int <> 1
             OR (
-                maintain_status->'direct_merge_apply'
-                ->>'native_tombstone_only_tail'
+                apply_status->>'native_tombstone_only_tail'
             )::boolean IS DISTINCT FROM false
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_preflight,ready}}'
+                apply_status
+                #>>'{{resolve_preflight,ready}}'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_preflight,locks_requested}}'
+                apply_status
+                #>>'{{resolve_preflight,locks_requested}}'
             )::boolean IS DISTINCT FROM false
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_preflight,locks_acquired}}'
+                apply_status
+                #>>'{{resolve_preflight,locks_acquired}}'
             )::boolean IS DISTINCT FROM false
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_preflight,matched_rows}}'
+                apply_status
+                #>>'{{resolve_preflight,matched_rows}}'
             )::int <> 1
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_lock,ready}}'
+                apply_status
+                #>>'{{resolve_lock,ready}}'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_lock,locks_requested}}'
+                apply_status
+                #>>'{{resolve_lock,locks_requested}}'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_lock,locks_acquired}}'
+                apply_status
+                #>>'{{resolve_lock,locks_acquired}}'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,resolve_lock,matched_rows}}'
+                apply_status
+                #>>'{{resolve_lock,matched_rows}}'
             )::int <> 1
             OR (
-                maintain_status
-                #>>'{{direct_merge_apply,semantic_delta_status,native_direct_materialized_current}}'
+                apply_status
+                #>>'{{semantic_delta_status,native_direct_materialized_current}}'
             )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION
                 'A210 append after empty native tail mismatch: %',
@@ -8787,40 +8874,49 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         )
         INTO maintain_status;
 
+        apply_status := COALESCE(
+            maintain_status->'direct_merge_apply',
+            maintain_status->'semantic_delta_publish'
+        );
+
         IF maintain_status->>'api_version' <> 'A210'
             OR maintain_status->>'operation' <> 'semantic_debt_maintain'
             OR maintain_status->>'reason'
-                <> 'native_encode_merge_apply_converged'
+                <> 'native_append_merge_apply_from_encoded_converged'
             OR (
                 maintain_status->>'maintained'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status->>'direct_merge_apply_attempted'
+                maintain_status->>'native_posting_writer_route_used'
             )::boolean IS DISTINCT FROM true
             OR (
-                maintain_status->>'direct_merge_apply_used'
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_used'
             )::boolean IS DISTINCT FROM true
             OR (maintain_status->>'processed_rows')::int <> 1
             OR (maintain_status->>'encoded_rows')::int <> 1
             OR maintain_status->>'semantic_delta_materialization_source'
-                <> 'native_semantic_append_merge_apply'
+                <> 'native_semantic_append_merge_apply_from_encoded'
             OR (
-                maintain_status->'direct_merge_apply'
-                ->>'native_doc_map_records'
+                apply_status->>'native_doc_map_records'
             )::int <> 4
-            OR maintain_status#>>'{{native_execution_profile,route}}'
-                <> 'plpgsql_native_append_merge'
-            OR maintain_status#>>'{{native_execution_profile,tail_store_route}}'
+            OR apply_status#>>'{{native_execution_profile,route}}'
+                <> 'plpgsql_native_append_merge_from_encoded'
+            OR apply_status#>>'{{native_execution_profile,tail_store_route}}'
                 <> 'c_native_semantic_tail_store'
             OR (
-                maintain_status
+                apply_status
                 #>>'{{native_execution_profile,payload_rows}}'
             )::int <> 4
             OR (
-                maintain_status
+                apply_status
                 #>>'{{native_execution_profile,uses_sql_temp_tables}}'
             )::boolean IS DISTINCT FROM false
-            OR maintain_status
+            OR apply_status
                 #>>'{{native_execution_profile,merge_payload_builder}}'
                 <> 'c_native_merge_visibility_compact_builder' THEN
             RAISE EXCEPTION
@@ -8884,25 +8980,35 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         )
         INTO maintain_status;
 
+        apply_status := COALESCE(
+            maintain_status->'direct_merge_apply',
+            maintain_status->'semantic_delta_publish'
+        );
+
         IF maintain_status->>'reason'
-                <> 'native_encode_merge_apply_converged'
+                <> 'native_append_merge_apply_from_encoded_converged'
             OR (
-                maintain_status->>'direct_merge_apply_used'
+                maintain_status->>'native_posting_writer_route_used'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_used'
             )::boolean IS DISTINCT FROM true
             OR (maintain_status->>'processed_rows')::int <> 1
             OR (maintain_status->>'encoded_rows')::int <> 0
             OR (maintain_status->>'tombstone_rows')::int <> 1
             OR (
-                maintain_status->'direct_merge_apply'
-                ->>'native_tombstone_records'
+                apply_status->>'native_tombstone_records'
             )::int <> 1
             OR (
-                maintain_status->'direct_merge_apply'
-                ->>'native_tail_store_status_after'
+                apply_status->>'native_tail_store_status_after'
             ) NOT LIKE '%semantic_tombstone_present=true%'
             OR (
-                maintain_status->'direct_merge_apply'
-                ->>'native_tombstone_status_after'
+                apply_status->>'native_tombstone_status_after'
             ) NOT LIKE '%present=true%' THEN
             RAISE EXCEPTION
                 'A210 direct native delete merge mismatch: %',
@@ -8973,25 +9079,35 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         )
         INTO maintain_status;
 
+        apply_status := COALESCE(
+            maintain_status->'direct_merge_apply',
+            maintain_status->'semantic_delta_publish'
+        );
+
         IF maintain_status->>'reason'
-                <> 'native_encode_merge_apply_converged'
+                <> 'native_append_merge_apply_from_encoded_converged'
             OR (
-                maintain_status->>'direct_merge_apply_used'
+                maintain_status->>'native_posting_writer_route_used'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_used'
             )::boolean IS DISTINCT FROM true
             OR (maintain_status->>'processed_rows')::int <> 1
             OR (maintain_status->>'encoded_rows')::int <> 1
             OR (maintain_status->>'tombstone_rows')::int <> 1
             OR (
-                maintain_status->'direct_merge_apply'
-                ->>'native_tombstone_records'
+                apply_status->>'native_tombstone_records'
             )::int <> 2
             OR (
-                maintain_status->'direct_merge_apply'
-                ->>'native_tail_store_status_after'
+                apply_status->>'native_tail_store_status_after'
             ) NOT LIKE '%semantic_tombstone_present=true%'
             OR (
-                maintain_status->'direct_merge_apply'
-                ->>'native_tombstone_status_after'
+                apply_status->>'native_tombstone_status_after'
             ) NOT LIKE '%present=true%' THEN
             RAISE EXCEPTION
                 'A210 direct native replace merge mismatch: %',
@@ -9645,6 +9761,7 @@ def a200e_semantic_hardening_sql() -> str:
     DECLARE
         plan_status jsonb;
         maintain_status jsonb;
+        apply_status jsonb;
         debt_status jsonb;
         debt_log_consistency jsonb;
         overlay_status jsonb;
@@ -9814,18 +9931,31 @@ def a200e_semantic_hardening_sql() -> str:
         SELECT ii42_model_semantic_debt_maintain('docs_a150_idx'::regclass)
         INTO maintain_status;
 
+        apply_status := COALESCE(
+            maintain_status->'direct_merge_apply',
+            maintain_status->'semantic_delta_publish'
+        );
+
         IF maintain_status->>'api_version' <> 'A210'
             OR maintain_status->>'reason'
-                <> 'native_encode_merge_apply_converged'
+                <> 'native_append_merge_apply_from_encoded_converged'
             OR (maintain_status->>'effective_max_rows')::int <> 2
             OR (maintain_status->>'processed_rows')::int <> 2
             OR (maintain_status->>'encoded_rows')::int <> 2
             OR (maintain_status->>'failed_rows')::int <> 0
             OR (
-                maintain_status->>'direct_merge_apply_used'
+                maintain_status->>'native_posting_writer_route_used'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_used'
             )::boolean IS DISTINCT FROM true
             OR maintain_status->>'semantic_delta_materialization_source'
-                <> 'native_semantic_append_merge_apply'
+                <> 'native_semantic_append_merge_apply_from_encoded'
             OR (
                 maintain_status->>'native_semantic_delta_present_after_publish'
             )::boolean IS DISTINCT FROM true THEN
@@ -9847,18 +9977,30 @@ def a200e_semantic_hardening_sql() -> str:
         SELECT ii42_model_semantic_debt_maintain('docs_a150_idx'::regclass)
         INTO maintain_status;
 
+        apply_status := COALESCE(
+            maintain_status->'direct_merge_apply',
+            maintain_status->'semantic_delta_publish'
+        );
+
         IF maintain_status->>'reason'
-                <> 'native_encode_merge_apply_converged'
+                <> 'native_append_merge_apply_from_encoded_converged'
             OR (maintain_status->>'tombstone_rows')::int <> 1
             OR (
-                maintain_status->>'direct_merge_apply_used'
+                maintain_status->>'native_posting_writer_route_used'
             )::boolean IS DISTINCT FROM true
             OR (
                 maintain_status
-                #>>'{direct_merge_apply,native_tombstone_records}'
+                ->>'native_posting_writer_encoded_data_plane_attempted'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_used'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                apply_status->>'native_tombstone_records'
             )::int <> 1
             OR maintain_status->>'semantic_delta_materialization_source'
-                <> 'native_semantic_append_merge_apply'
+                <> 'native_semantic_append_merge_apply_from_encoded'
             OR (
                 maintain_status->>'native_semantic_delta_present_after_publish'
             )::boolean IS DISTINCT FROM true THEN

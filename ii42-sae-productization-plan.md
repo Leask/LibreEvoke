@@ -1821,6 +1821,21 @@ Current completed slice:
     the delta-segment and maintenance summaries. Operators and schedulers can
     therefore distinguish "current C/SPI writer is usable" from "final
     C/index-AM writer is still pending" without expanding nested plan JSON.
+102. A210 routes the public native semantic maintenance path through the
+    lock-owned posting-writer seam. When
+    `native_semantic_delta_maintenance=true`,
+    `ii42_model_semantic_debt_maintain(...)`,
+    `ii42_model_semantic_debt_maintain_native(...)`, and therefore
+    `ii42_index_maintain_due(...)` now converge on
+    `ii42_model_semantic_native_posting_writer_apply_locked(...)` while the
+    caller already owns the per-index maintenance lock. The top-level
+    `semantic_debt_maintain` result shape is preserved, but it now reports the
+    posting-writer contract, current/target orchestration, and whether the
+    encoded native data plane was attempted and used. The writer seam also
+    repairs stale native semantic debt-log snapshots before selecting a batch
+    and preserves repair-only convergence as a maintained result. This keeps
+    manual, due-helper, and worker-facing native semantic convergence on the
+    same replaceable seam before the final C/index-AM writer lands.
 
 Next engineering work:
 

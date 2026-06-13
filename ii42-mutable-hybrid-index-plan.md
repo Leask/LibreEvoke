@@ -1937,6 +1937,20 @@ semantics, but it delegates the actual encoded native-page mutation to
 raise_on_error=true)`. Worker/manual paths keep the non-strict wrapper so they
 can fall back to internal debt maintenance without changing the data-plane
 contract.
+The public native maintenance route now uses the same lock-owned writer seam.
+When `native_semantic_delta_maintenance=true`,
+`ii42_model_semantic_debt_maintain(...)` and the SQL
+`ii42_index_maintain_due(...)` helper call
+`ii42_model_semantic_native_posting_writer_apply_locked(...)` after taking the
+per-index maintenance lock, rather than calling the older internal native debt
+loop directly. `ii42_model_semantic_debt_maintain_native(...)` follows the same
+path as an explicit operator/testing override. The wrapper flattens
+`maintain_result` back into the existing `semantic_debt_maintain` JSON shape,
+then adds writer diagnostics for contract version, current orchestration,
+target orchestration, and encoded data-plane attempt/use. The lock-owned writer
+also repairs stale native semantic debt-log snapshots before batch selection;
+if that repair leaves no pending rows, the result still reports a maintained
+repair-only convergence instead of a misleading `no_pending` no-op.
 `ii42_model_semantic_native_ingestion_encoded_handoff_profile(...)` now moves
 the pre-encoded worker handoff validation into C as well. Empty-tail and
 append/merge page-apply builders both consume that single profile for

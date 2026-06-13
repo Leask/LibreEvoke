@@ -11849,6 +11849,7 @@ SET search_path FROM CURRENT
 AS $$
 DECLARE
     before_plan jsonb;
+    native_debt_log_repair_sync jsonb := '{}'::jsonb;
     batch_plan jsonb := '{}'::jsonb;
     encode_batch jsonb := '{}'::jsonb;
     encoded_records jsonb := '[]'::jsonb;
@@ -11862,6 +11863,7 @@ DECLARE
     fallback_to_internal boolean := false;
     encoded_apply_reason text := 'not_attempted';
     encoded_apply_error text;
+    native_debt_log_repaired_before_apply boolean := false;
 BEGIN
     IF max_rows IS NOT NULL AND max_rows < 1 THEN
         RAISE EXCEPTION
@@ -11872,6 +11874,23 @@ BEGIN
         index_name,
         max_rows
     );
+    IF COALESCE(
+        (
+            before_plan
+            #>>'{batch_plan,native_record_stream_consistent}'
+        )::boolean,
+        true
+    ) IS DISTINCT FROM true THEN
+        native_debt_log_repair_sync :=
+            ii42_model_semantic_debt_sync_configured_native_counters(
+                index_name
+            );
+        native_debt_log_repaired_before_apply := true;
+        before_plan := ii42_model_semantic_native_posting_writer_plan(
+            index_name,
+            max_rows
+        );
+    END IF;
     batch_plan := COALESCE(before_plan->'batch_plan', '{}'::jsonb);
 
     IF COALESCE(
@@ -11950,6 +11969,10 @@ BEGIN
                     'native_semantic_debt_log_batch_state',
                 'native_semantic_debt_log_records_consumed', true,
                 'native_semantic_debt_log_batch_state_consumed', true,
+                'native_semantic_debt_log_repaired_before_consume',
+                    native_debt_log_repaired_before_apply,
+                'native_semantic_debt_log_repair_sync',
+                    native_debt_log_repair_sync,
                 'native_maintenance_batch_state_refreshed_before_apply',
                     true,
                 'native_maintenance_batch_state',
@@ -12017,6 +12040,25 @@ BEGIN
                 max_rows,
                 true
             );
+        END IF;
+
+        IF native_debt_log_repaired_before_apply THEN
+            maintain_result := maintain_result || jsonb_build_object(
+                'native_semantic_debt_log_repaired_before_consume', true,
+                'native_semantic_debt_log_repair_sync',
+                    native_debt_log_repair_sync
+            );
+            IF COALESCE(
+                (maintain_result->>'maintained')::boolean,
+                false
+            ) IS DISTINCT FROM true
+                AND maintain_result->>'reason' = 'no_pending'
+            THEN
+                maintain_result := maintain_result || jsonb_build_object(
+                    'maintained', true,
+                    'reason', 'native_semantic_debt_log_repaired'
+                );
+            END IF;
         END IF;
     END IF;
 
@@ -12122,6 +12164,10 @@ BEGIN
         'lock_owned_encoded_empty_apply', empty_encoded_apply,
         'lock_owned_encoded_merge_apply', merge_encoded_apply,
         'lock_owned_encode_batch', encode_batch,
+        'native_semantic_debt_log_repaired_before_apply',
+            native_debt_log_repaired_before_apply,
+        'native_semantic_debt_log_repair_sync',
+            native_debt_log_repair_sync,
         'fallback_to_semantic_debt_maintain_internal', fallback_to_internal,
         'writer_ready_after',
             COALESCE((after_plan->>'writer_ready')::boolean, false),
@@ -19670,8 +19716,14 @@ DECLARE
     options jsonb;
     locked boolean := false;
     result jsonb;
+    writer_result jsonb := '{}'::jsonb;
+    native_route_enabled boolean := false;
 BEGIN
     options := ii42_index_model_options(index_name);
+    native_route_enabled := COALESCE(
+        (options->>'native_semantic_delta_maintenance')::boolean,
+        false
+    );
 
     locked := ii42_index_try_maintenance_lock(index_name);
     IF locked IS DISTINCT FROM true THEN
@@ -19687,14 +19739,51 @@ BEGIN
     END IF;
 
     BEGIN
-        result := ii42_model_semantic_debt_maintain_internal(
-            index_name,
-            max_rows,
-            COALESCE(
-                (options->>'native_semantic_delta_maintenance')::boolean,
+        IF native_route_enabled THEN
+            writer_result := ii42_model_semantic_native_posting_writer_apply_locked(
+                index_name,
+                max_rows
+            );
+            result := COALESCE(
+                writer_result->'maintain_result',
+                '{}'::jsonb
+            );
+            result := result || jsonb_build_object(
+                'native_posting_writer_route_used', true,
+                'native_posting_writer_contract',
+                    writer_result->>'writer_contract_version',
+                'native_posting_writer_entrypoint',
+                    writer_result->>'writer_entrypoint',
+                'native_posting_writer_current_orchestration',
+                    writer_result->>'current_orchestration',
+                'native_posting_writer_target_orchestration',
+                    writer_result->>'target_orchestration',
+                'native_posting_writer_encoded_data_plane_attempted',
+                    COALESCE(
+                        (
+                            writer_result
+                            ->>'lock_owned_encoded_data_plane_attempted'
+                        )::boolean,
+                        false
+                    ),
+                'native_posting_writer_encoded_data_plane_used',
+                    COALESCE(
+                        (
+                            writer_result
+                            ->>'lock_owned_encoded_data_plane_used'
+                        )::boolean,
+                        false
+                    ),
+                'native_posting_writer_apply_locked',
+                    writer_result
+            );
+        ELSE
+            result := ii42_model_semantic_debt_maintain_internal(
+                index_name,
+                max_rows,
                 false
-            )
-        );
+            );
+        END IF;
     EXCEPTION WHEN others THEN
         PERFORM ii42_index_maintenance_unlock(index_name);
         RAISE;
@@ -19733,6 +19822,7 @@ AS $$
 DECLARE
     locked boolean := false;
     result jsonb;
+    writer_result jsonb := '{}'::jsonb;
 BEGIN
     locked := ii42_index_try_maintenance_lock(index_name);
     IF locked IS DISTINCT FROM true THEN
@@ -19748,10 +19838,42 @@ BEGIN
     END IF;
 
     BEGIN
-        result := ii42_model_semantic_debt_maintain_internal(
+        writer_result := ii42_model_semantic_native_posting_writer_apply_locked(
             index_name,
-            max_rows,
-            true
+            max_rows
+        );
+        result := COALESCE(
+            writer_result->'maintain_result',
+            '{}'::jsonb
+        );
+        result := result || jsonb_build_object(
+            'native_posting_writer_route_used', true,
+            'native_posting_writer_contract',
+                writer_result->>'writer_contract_version',
+            'native_posting_writer_entrypoint',
+                writer_result->>'writer_entrypoint',
+            'native_posting_writer_current_orchestration',
+                writer_result->>'current_orchestration',
+            'native_posting_writer_target_orchestration',
+                writer_result->>'target_orchestration',
+            'native_posting_writer_encoded_data_plane_attempted',
+                COALESCE(
+                    (
+                        writer_result
+                        ->>'lock_owned_encoded_data_plane_attempted'
+                    )::boolean,
+                    false
+                ),
+            'native_posting_writer_encoded_data_plane_used',
+                COALESCE(
+                    (
+                        writer_result
+                        ->>'lock_owned_encoded_data_plane_used'
+                    )::boolean,
+                    false
+                ),
+            'native_posting_writer_apply_locked',
+                writer_result
         );
     EXCEPTION WHEN others THEN
         PERFORM ii42_index_maintenance_unlock(index_name);
