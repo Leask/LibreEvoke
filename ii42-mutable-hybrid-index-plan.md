@@ -1893,6 +1893,13 @@ scope, the C/SPI preflight resolver, native stream authority, consumed batch
 manifest hash, and actual semantic posting materialization route at the top
 level while keeping
 `single_call_c_index_am_posting_writer_attached=false`.
+The lock-owned bridge now tries the encoded worker data-plane first: it encodes
+the selected debt-log batch into `A210.native_ingestion_encoded_records.v1`,
+attempts empty-tail or append/merge native page apply under the already-held
+maintenance lock, and only falls back to the older internal debt-maintain loop
+when the encoded path is blocked or fails. This narrows the remaining mutable
+index gap to the final C/index-AM writer without changing the current SQL-ledger
+authority boundary.
 `ii42_model_semantic_native_ingestion_encoded_handoff_profile(...)` now moves
 the pre-encoded worker handoff validation into C as well. Empty-tail and
 append/merge page-apply builders both consume that single profile for

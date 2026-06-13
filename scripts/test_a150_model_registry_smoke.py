@@ -5647,7 +5647,11 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 native_posting_writer_apply->>'applied'
             )::boolean IS DISTINCT FROM true
             OR native_posting_writer_apply->>'reason'
-                <> 'semantic_debt_processed_and_delta_published'
+                NOT IN (
+                    'semantic_debt_processed_and_delta_published',
+                    'native_empty_tail_apply_from_encoded_converged',
+                    'native_append_merge_apply_from_encoded_converged'
+                )
             OR (
                 native_posting_writer_apply
                 ->>'single_call_c_spi_native_posting_writer_attached'
@@ -5721,7 +5725,11 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 <> 'generation_table_bridge_with_native_mirror'
             OR native_posting_writer_apply
                 ->>'semantic_posting_materialization_route'
-                <> 'native_semantic_pages_only'
+                NOT IN (
+                    'native_semantic_pages_only',
+                    'native_semantic_empty_tail_apply_from_encoded',
+                    'native_semantic_append_merge_apply_from_encoded'
+                )
             OR (
                 native_posting_writer_apply->>'writer_ready_after'
             )::boolean IS DISTINCT FROM false
@@ -5732,45 +5740,114 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 native_posting_writer_apply;
         END IF;
 
+        IF (
+            native_posting_writer_apply
+            #>>'{lock_owned_apply,lock_owned_encoded_data_plane_attempted}'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                (
+                    native_posting_writer_apply
+                    #>>'{lock_owned_apply,lock_owned_encoded_data_plane_used}'
+                )::boolean IS DISTINCT FROM true
+                AND (
+                    native_posting_writer_apply
+                    #>>'{lock_owned_apply,fallback_to_semantic_debt_maintain_internal}'
+                )::boolean IS DISTINCT FROM true
+            )
+            OR NULLIF(
+                native_posting_writer_apply
+                    #>>'{lock_owned_apply,lock_owned_encoded_apply_reason}',
+                ''
+            ) IS NULL THEN
+            RAISE EXCEPTION
+                'A210 native posting writer encoded data-plane mismatch: %',
+                native_posting_writer_apply;
+        END IF;
+
         maintain_status := native_posting_writer_apply->'maintain_result';
 
-        IF maintain_status->>'api_version' <> 'A200e'
-            OR maintain_status->>'operation' <> 'semantic_debt_maintain'
-            OR (
-                maintain_status->>'native_only_semantic_delta'
-            )::boolean IS DISTINCT FROM true
-            OR maintain_status->>'semantic_debt_input_source'
-                <> 'native_semantic_debt_log_batch_state'
-            OR (
-                maintain_status->>'native_semantic_debt_log_records_consumed'
-            )::boolean IS DISTINCT FROM true
-            OR (
-                maintain_status
-                ->>'native_semantic_debt_log_batch_state_consumed'
-            )::boolean IS DISTINCT FROM true
-            OR (
-                maintain_status
-                ->>'native_maintenance_batch_state_refreshed_before_apply'
-            )::boolean IS DISTINCT FROM true
-            OR (
-                maintain_status
-                #>>'{native_maintenance_batch_state,operation}'
-            ) <> 'native_semantic_debt_log_batch_state'
-            OR (maintain_status->>'encoded_rows')::int <> 1
-            OR (
-                maintain_status
-                #>>'{semantic_delta_publish,operation}'
-            ) <> 'semantic_delta_publish_native'
-            OR (
-                maintain_status
-                #>>'{semantic_delta_publish,native_only_materialization}'
-            )::boolean IS DISTINCT FROM true
-            OR maintain_status->>'semantic_delta_materialization_source'
-                <> 'native_semantic_pages_only'
-            OR (
-                maintain_status->>'native_semantic_delta_present_after_publish'
-            )::boolean IS DISTINCT FROM true THEN
-            RAISE EXCEPTION 'A210 native semantic maintain mismatch: %',
+        IF maintain_status->>'api_version' = 'A210' THEN
+            IF maintain_status->>'operation' <> 'semantic_debt_maintain'
+                OR (
+                    maintain_status->>'native_only_semantic_delta'
+                )::boolean IS DISTINCT FROM true
+                OR maintain_status->>'semantic_debt_input_source'
+                    <> 'native_semantic_debt_log_batch_state'
+                OR (
+                    maintain_status->>'native_semantic_debt_log_records_consumed'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    maintain_status
+                    ->>'native_semantic_debt_log_batch_state_consumed'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    maintain_status
+                    ->>'native_maintenance_batch_state_refreshed_before_apply'
+                )::boolean IS DISTINCT FROM true
+                OR (maintain_status->>'encoded_rows')::int <> 1
+                OR maintain_status->>'semantic_delta_materialization_source'
+                    NOT IN (
+                        'native_semantic_empty_tail_apply_from_encoded',
+                        'native_semantic_append_merge_apply_from_encoded'
+                    )
+                OR (
+                    maintain_status
+                    #>>'{semantic_delta_publish,operation}'
+                ) NOT IN (
+                    'semantic_native_ingestion_apply_empty_tail_from_encoded',
+                    'semantic_native_ingestion_apply_merge_from_encoded'
+                )
+                OR (
+                    maintain_status
+                    #>>'{semantic_delta_publish,applied}'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    maintain_status->>'native_semantic_delta_present_after_publish'
+                )::boolean IS DISTINCT FROM true THEN
+                RAISE EXCEPTION 'A210 native semantic maintain mismatch: %',
+                    maintain_status;
+            END IF;
+        ELSIF maintain_status->>'api_version' = 'A200e' THEN
+            IF maintain_status->>'operation' <> 'semantic_debt_maintain'
+                OR (
+                    maintain_status->>'native_only_semantic_delta'
+                )::boolean IS DISTINCT FROM true
+                OR maintain_status->>'semantic_debt_input_source'
+                    <> 'native_semantic_debt_log_batch_state'
+                OR (
+                    maintain_status->>'native_semantic_debt_log_records_consumed'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    maintain_status
+                    ->>'native_semantic_debt_log_batch_state_consumed'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    maintain_status
+                    ->>'native_maintenance_batch_state_refreshed_before_apply'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    maintain_status
+                    #>>'{native_maintenance_batch_state,operation}'
+                ) <> 'native_semantic_debt_log_batch_state'
+                OR (maintain_status->>'encoded_rows')::int <> 1
+                OR (
+                    maintain_status
+                    #>>'{semantic_delta_publish,operation}'
+                ) <> 'semantic_delta_publish_native'
+                OR (
+                    maintain_status
+                    #>>'{semantic_delta_publish,native_only_materialization}'
+                )::boolean IS DISTINCT FROM true
+                OR maintain_status->>'semantic_delta_materialization_source'
+                    <> 'native_semantic_pages_only'
+                OR (
+                    maintain_status->>'native_semantic_delta_present_after_publish'
+                )::boolean IS DISTINCT FROM true THEN
+                RAISE EXCEPTION 'A210 native semantic maintain mismatch: %',
+                    maintain_status;
+            END IF;
+        ELSE
+            RAISE EXCEPTION 'A210 native semantic maintain version mismatch: %',
                 maintain_status;
         END IF;
 
@@ -5880,6 +5957,8 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 NOT IN (
                     'native_semantic_empty_tail_apply',
                     'native_semantic_append_merge_apply',
+                    'native_semantic_empty_tail_apply_from_encoded',
+                    'native_semantic_append_merge_apply_from_encoded',
                     'native_semantic_pages_only'
                 )
             OR (
@@ -5888,6 +5967,25 @@ def a200d_semantic_debt_maintain_sql() -> str:
             )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION
                 'A210 locked native posting writer apply mismatch: %',
+                native_posting_writer_locked_apply;
+        END IF;
+
+        IF (
+            native_posting_writer_locked_apply
+            ->>'lock_owned_encoded_data_plane_attempted'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                (
+                    native_posting_writer_locked_apply
+                    ->>'lock_owned_encoded_data_plane_used'
+                )::boolean IS DISTINCT FROM true
+                AND (
+                    native_posting_writer_locked_apply
+                    ->>'fallback_to_semantic_debt_maintain_internal'
+                )::boolean IS DISTINCT FROM true
+            ) THEN
+            RAISE EXCEPTION
+                'A210 locked native writer encoded data-plane mismatch: %',
                 native_posting_writer_locked_apply;
         END IF;
 

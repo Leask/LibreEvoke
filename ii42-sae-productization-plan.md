@@ -1757,6 +1757,18 @@ Current completed slice:
     public-vs-worker lock ownership split while still keeping
     `single_call_c_index_am_posting_writer_attached=false` until the C/SPI body
     is replaced by the final index-AM posting writer.
+94. A210 makes the lock-owned posting writer try the encoded native data-plane
+    before falling back to the legacy internal debt-maintain loop.
+    `ii42_model_semantic_native_posting_writer_apply_locked(...)` now builds the
+    bounded batch plan, encodes that batch into
+    `A210.native_ingestion_encoded_records.v1`, then tries the empty-tail and
+    append/merge `_from_encoded` native page apply helpers under the caller-owned
+    maintenance lock. If that path is blocked or errors, the function records the
+    blocker and falls back to `ii42_model_semantic_debt_maintain_internal(...)`.
+    This lets workers and public maintenance converge through the same encoded
+    worker handoff contract while still keeping
+    `single_call_c_index_am_posting_writer_attached=false` until the final
+    C/index-AM writer replaces the C/SPI orchestration.
 
 Next engineering work:
 

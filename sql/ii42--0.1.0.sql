@@ -11521,8 +11521,19 @@ SET search_path FROM CURRENT
 AS $$
 DECLARE
     before_plan jsonb;
+    batch_plan jsonb := '{}'::jsonb;
+    encode_batch jsonb := '{}'::jsonb;
+    encoded_records jsonb := '[]'::jsonb;
+    empty_encoded_apply jsonb := '{}'::jsonb;
+    merge_encoded_apply jsonb := '{}'::jsonb;
+    encoded_apply jsonb := '{}'::jsonb;
     maintain_result jsonb := '{}'::jsonb;
     after_plan jsonb;
+    encoded_apply_attempted boolean := false;
+    encoded_apply_used boolean := false;
+    fallback_to_internal boolean := false;
+    encoded_apply_reason text := 'not_attempted';
+    encoded_apply_error text;
 BEGIN
     IF max_rows IS NOT NULL AND max_rows < 1 THEN
         RAISE EXCEPTION
@@ -11533,16 +11544,145 @@ BEGIN
         index_name,
         max_rows
     );
+    batch_plan := COALESCE(before_plan->'batch_plan', '{}'::jsonb);
 
     IF COALESCE(
         (before_plan->>'semantic_bridge_configured')::boolean,
         false
     ) THEN
-        maintain_result := ii42_model_semantic_debt_maintain_internal(
-            index_name,
-            max_rows,
-            true
-        );
+        IF COALESCE(
+            (batch_plan->>'record_stream_batch_ready')::boolean,
+            false
+        ) THEN
+            encoded_apply_attempted := true;
+            encoded_apply_reason := 'encoded_data_plane_not_applied';
+
+            BEGIN
+                encode_batch :=
+                    ii42_model_semantic_native_ingestion_encode_batch(
+                        index_name,
+                        batch_plan,
+                        false
+                    );
+                encoded_records := COALESCE(
+                    encode_batch->'encoded_records',
+                    '[]'::jsonb
+                );
+
+                IF COALESCE(
+                    (encode_batch->>'encode_failed_rows')::int4,
+                    0
+                ) = 0 THEN
+                    empty_encoded_apply :=
+                        ii42_model_semantic_native_ingestion_apply_empty_tail_from_encoded(
+                            index_name,
+                            batch_plan,
+                            encoded_records,
+                            128
+                        );
+
+                    IF COALESCE(
+                        (empty_encoded_apply->>'applied')::boolean,
+                        false
+                    ) THEN
+                        encoded_apply := empty_encoded_apply;
+                        encoded_apply_used := true;
+                        encoded_apply_reason :=
+                            'native_empty_tail_apply_from_encoded_converged';
+                    ELSE
+                        merge_encoded_apply :=
+                            ii42_model_semantic_native_ingestion_apply_merge_from_encoded(
+                                index_name,
+                                batch_plan,
+                                encoded_records,
+                                128
+                            );
+                        IF COALESCE(
+                            (merge_encoded_apply->>'applied')::boolean,
+                            false
+                        ) THEN
+                            encoded_apply := merge_encoded_apply;
+                            encoded_apply_used := true;
+                            encoded_apply_reason :=
+                                'native_append_merge_apply_from_encoded_converged';
+                        ELSE
+                            encoded_apply_reason := COALESCE(
+                                merge_encoded_apply->>'apply_blocker',
+                                empty_encoded_apply->>'apply_blocker',
+                                'encoded_data_plane_not_applied'
+                            );
+                        END IF;
+                    END IF;
+                ELSE
+                    encoded_apply_reason := 'encoded_rows_failed';
+                END IF;
+            EXCEPTION WHEN others THEN
+                encoded_apply_error := SQLERRM;
+                encoded_apply_reason := 'encoded_data_plane_error';
+            END;
+        ELSE
+            encoded_apply_reason := COALESCE(
+                batch_plan->>'batch_blocker',
+                before_plan->>'writer_blocker',
+                'batch_not_ready'
+            );
+        END IF;
+
+        IF encoded_apply_used THEN
+            maintain_result := jsonb_build_object(
+                'api_version', 'A210',
+                'operation', 'semantic_debt_maintain',
+                'maintained', true,
+                'reason', encoded_apply_reason,
+                'native_only_semantic_delta', true,
+                'semantic_debt_input_source',
+                    'native_semantic_debt_log_batch_state',
+                'native_semantic_debt_log_records_consumed', true,
+                'native_semantic_debt_log_batch_state_consumed', true,
+                'native_maintenance_batch_state_refreshed_before_apply',
+                    true,
+                'native_maintenance_batch_state',
+                    (batch_plan - 'records') || jsonb_build_object(
+                        'batch_manifest_sha256',
+                            batch_plan->>'batch_manifest_sha256'
+                    ),
+                'processed_rows',
+                    COALESCE((batch_plan->>'batch_row_count')::int4, 0),
+                'resolved_rows',
+                    COALESCE((encoded_apply->>'resolved_rows')::int4, 0),
+                'encoded_rows',
+                    COALESCE((encoded_apply->>'encoded_rows')::int4, 0),
+                'delete_rows',
+                    COALESCE((encoded_apply->>'delete_rows')::int4, 0),
+                'replace_rows',
+                    COALESCE((encoded_apply->>'replace_rows')::int4, 0),
+                'native_tombstone_rows',
+                    COALESCE(
+                        (encoded_apply->>'native_tombstone_records')::int4,
+                        0
+                    ),
+                'semantic_delta_materialization_source', CASE
+                    WHEN encoded_apply->>'operation'
+                        = 'semantic_native_ingestion_apply_empty_tail_from_encoded'
+                        THEN 'native_semantic_empty_tail_apply_from_encoded'
+                    ELSE 'native_semantic_append_merge_apply_from_encoded'
+                END,
+                'native_semantic_delta_present_after_publish', true,
+                'semantic_delta_publish', encoded_apply,
+                'native_execution_profile',
+                    COALESCE(
+                        encoded_apply->'native_execution_profile',
+                        '{}'::jsonb
+                    )
+            );
+        ELSE
+            fallback_to_internal := true;
+            maintain_result := ii42_model_semantic_debt_maintain_internal(
+                index_name,
+                max_rows,
+                true
+            );
+        END IF;
     END IF;
 
     after_plan := ii42_model_semantic_native_posting_writer_plan(
@@ -11635,10 +11775,19 @@ BEGIN
             ),
         'semantic_posting_materialization_route',
             COALESCE(
+                maintain_result->>'semantic_posting_materialization_route',
                 maintain_result->>'semantic_delta_materialization_source',
                 'none'
             )
     ) || jsonb_build_object(
+        'lock_owned_encoded_data_plane_attempted', encoded_apply_attempted,
+        'lock_owned_encoded_data_plane_used', encoded_apply_used,
+        'lock_owned_encoded_apply_reason', encoded_apply_reason,
+        'lock_owned_encoded_apply_error', encoded_apply_error,
+        'lock_owned_encoded_empty_apply', empty_encoded_apply,
+        'lock_owned_encoded_merge_apply', merge_encoded_apply,
+        'lock_owned_encode_batch', encode_batch,
+        'fallback_to_semantic_debt_maintain_internal', fallback_to_internal,
         'writer_ready_after',
             COALESCE((after_plan->>'writer_ready')::boolean, false),
         'writer_blocker_after',
