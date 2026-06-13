@@ -206,9 +206,12 @@ Verified A200e/A200f properties:
   later step.
 - heap deletes follow PostgreSQL index-AM semantics: there is no per-row DELETE
   statement callback, so ii42 records semantic delete debt from the
-  `ambulkdelete`/VACUUM exact-delete callback. Those rows use the same
-  heap-TID document key as foreground DML inserts and are mirrored into native
-  debt-log pages before background semantic maintenance consumes them.
+  `ambulkdelete`/VACUUM exact-delete callback. The AM batches confirmed-dead
+  heap TIDs through `ii42_model_semantic_debt_record_index_batch(...)`, so one
+  VACUUM pass records all semantic delete debt and syncs the native mirror
+  once. Those rows use the same heap-TID document key as foreground DML inserts
+  and are mirrored into native debt-log pages before background semantic
+  maintenance consumes them.
 - `ii42_model_mutable_compaction_plan(...)` reports active-generation compaction
   readiness and makes clear that rebuilt generation publish is still required;
 - `ii42_model_mutable_compaction_finalize(...)` can remove retired-generation

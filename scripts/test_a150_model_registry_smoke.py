@@ -1519,6 +1519,14 @@ def smoke_sql(model_path: Path) -> str:
             ) <> 'vacuum_exact_delete_debt_to_sql_ledger_and_native_log_mirror'
             OR (
                 mutable_contract
+                #>>'{{a200_scope,index_am_vacuum_semantic_delete_debt_batch_helper_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,index_am_vacuum_semantic_delete_debt_batch_helper}}'
+            ) <> 'ii42_model_semantic_debt_record_index_batch'
+            OR (
+                mutable_contract
                 #>>'{{a200_scope,native_semantic_index_am_ingestion_attached}}'
             )::boolean IS DISTINCT FROM false
             OR (
@@ -6324,45 +6332,56 @@ def a210_dml_delete_vacuum_setup_sql(model_path: Path) -> str:
 
     DO $$
     DECLARE
+        probe_index int;
         probe_ctid tid;
         probe_doc_key text;
         resolve_status jsonb;
         debt_status jsonb;
     BEGIN
-        INSERT INTO docs_dml_delete (body)
-        VALUES ('automatic semantic dml delete bridge')
-        RETURNING ctid INTO probe_ctid;
+        FOR probe_index IN 1..3 LOOP
+            INSERT INTO docs_dml_delete (body)
+            VALUES (
+                'automatic semantic dml delete bridge '
+                || probe_index::text
+            )
+            RETURNING ctid INTO probe_ctid;
 
-        SELECT doc_key
-        INTO probe_doc_key
-        FROM a150.semantic_debt
-        WHERE index_oid = 'docs_dml_delete_a150_idx'::regclass
-            AND heap_tid = probe_ctid
-            AND operation = 'encode'
-            AND state = 'pending'
-        ORDER BY updated_at DESC
-        LIMIT 1;
+            SELECT doc_key
+            INTO probe_doc_key
+            FROM a150.semantic_debt
+            WHERE index_oid = 'docs_dml_delete_a150_idx'::regclass
+                AND heap_tid = probe_ctid
+                AND operation = 'encode'
+                AND state = 'pending'
+            ORDER BY updated_at DESC
+            LIMIT 1;
 
-        IF probe_doc_key IS NULL THEN
-            RAISE EXCEPTION
-                'A210 DML delete setup did not record encode debt';
-        END IF;
+            IF probe_doc_key IS NULL THEN
+                RAISE EXCEPTION
+                    'A210 DML delete setup did not record encode debt';
+            END IF;
 
-        SELECT ii42_model_semantic_debt_resolve(
-            'a150.semantic_debt'::regclass,
-            'docs_dml_delete_a150_idx'::regclass,
-            probe_doc_key,
-            'cleared',
-            NULL,
-            '{{"worker": "a210-dml-delete-setup-cleanup"}}'::jsonb
-        )
-        INTO resolve_status;
+            SELECT ii42_model_semantic_debt_resolve(
+                'a150.semantic_debt'::regclass,
+                'docs_dml_delete_a150_idx'::regclass,
+                probe_doc_key,
+                'cleared',
+                NULL,
+                '{{"worker": "a210-dml-delete-setup-cleanup"}}'::jsonb
+            )
+            INTO resolve_status;
 
-        IF (resolve_status->>'rows_affected')::int <> 1 THEN
-            RAISE EXCEPTION
-                'A210 DML delete setup cleanup mismatch: %',
-                resolve_status;
-        END IF;
+            IF (resolve_status->>'rows_affected')::int <> 1 THEN
+                RAISE EXCEPTION
+                    'A210 DML delete setup cleanup mismatch: %',
+                    resolve_status;
+            END IF;
+
+            INSERT INTO a150.dml_delete_probe (doc_key, heap_tid)
+            VALUES (probe_doc_key, probe_ctid);
+
+            DELETE FROM docs_dml_delete WHERE ctid = probe_ctid;
+        END LOOP;
 
         SELECT ii42_model_semantic_debt_status(
             'a150.semantic_debt'::regclass,
@@ -6375,11 +6394,6 @@ def a210_dml_delete_vacuum_setup_sql(model_path: Path) -> str:
                 'A210 DML delete setup left pending debt: %',
                 debt_status;
         END IF;
-
-        INSERT INTO a150.dml_delete_probe (doc_key, heap_tid)
-        VALUES (probe_doc_key, probe_ctid);
-
-        DELETE FROM docs_dml_delete WHERE ctid = probe_ctid;
     END;
     $$;
     '''
@@ -6391,33 +6405,67 @@ def a210_dml_delete_vacuum_verify_sql() -> str:
     DECLARE
         probe_doc_key text;
         probe_ctid tid;
+        probe_count int;
+        delete_count int;
         debt_status jsonb;
         resolve_status jsonb;
     BEGIN
-        SELECT doc_key, heap_tid
-        INTO probe_doc_key, probe_ctid
-        FROM a150.dml_delete_probe
-        LIMIT 1;
+        SELECT count(*)
+        INTO probe_count
+        FROM a150.dml_delete_probe;
 
-        IF probe_doc_key IS NULL THEN
+        IF probe_count <> 3 THEN
             RAISE EXCEPTION 'A210 DML delete probe row is missing';
         END IF;
 
-        IF NOT EXISTS (
+        SELECT count(*)
+        INTO delete_count
+        FROM a150.semantic_debt debt
+        JOIN a150.dml_delete_probe probe
+            ON probe.doc_key = debt.doc_key
+            AND probe.heap_tid = debt.heap_tid
+        WHERE debt.index_oid = 'docs_dml_delete_a150_idx'::regclass
+            AND debt.operation = 'delete'
+            AND debt.state = 'pending'
+            AND debt.input_text IS NULL
+            AND debt.metadata->>'recorded_by' = 'ii42_ambulkdelete'
+            AND debt.metadata->>'recording_scope' = 'index_am_vacuum_delete'
+            AND (debt.metadata->>'batch_size')::int = probe_count;
+
+        IF delete_count <> probe_count THEN
+            RAISE EXCEPTION
+                'A210 VACUUM delete bridge recorded % semantic delete debts, expected %',
+                delete_count,
+                probe_count;
+        END IF;
+
+        IF EXISTS (
+            SELECT 1
+            FROM a150.dml_delete_probe probe
+            WHERE NOT EXISTS (
+                SELECT 1
+                FROM a150.semantic_debt debt
+                WHERE debt.index_oid = 'docs_dml_delete_a150_idx'::regclass
+                    AND debt.doc_key = probe.doc_key
+                    AND debt.heap_tid = probe.heap_tid
+                    AND debt.operation = 'delete'
+                    AND debt.state = 'pending'
+            )
+        ) THEN
+            RAISE EXCEPTION
+                'A210 VACUUM delete bridge missed at least one semantic debt';
+        END IF;
+
+        IF EXISTS (
             SELECT 1
             FROM a150.semantic_debt
             WHERE index_oid = 'docs_dml_delete_a150_idx'::regclass
-                AND doc_key = probe_doc_key
-                AND heap_tid = probe_ctid
                 AND operation = 'delete'
                 AND state = 'pending'
-                AND input_text IS NULL
-                AND metadata->>'recorded_by' = 'ii42_ambulkdelete'
-                AND metadata->>'recording_scope' = 'index_am_vacuum_delete'
+                AND metadata->>'recording_scope' <> 'index_am_vacuum_delete'
         ) THEN
             RAISE EXCEPTION
-                'A210 VACUUM delete bridge did not record semantic delete debt for %',
-                probe_doc_key;
+                'A210 VACUUM delete bridge scope mismatch';
         END IF;
 
         SELECT ii42_model_semantic_debt_status(
@@ -6426,8 +6474,8 @@ def a210_dml_delete_vacuum_verify_sql() -> str:
         )
         INTO debt_status;
 
-        IF (debt_status->>'pending_total_tuples')::int <> 1
-            OR (debt_status->>'pending_delete_tuples')::int <> 1
+        IF (debt_status->>'pending_total_tuples')::int <> probe_count
+            OR (debt_status->>'pending_delete_tuples')::int <> probe_count
             OR (
                 debt_status->>'native_semantic_debt_log_present'
             )::boolean IS DISTINCT FROM true
@@ -6440,22 +6488,30 @@ def a210_dml_delete_vacuum_verify_sql() -> str:
                 debt_status;
         END IF;
 
-        SELECT ii42_model_semantic_debt_resolve(
-            'a150.semantic_debt'::regclass,
-            'docs_dml_delete_a150_idx'::regclass,
-            probe_doc_key,
-            'cleared',
-            NULL,
-            '{"worker": "a210-dml-delete-vacuum-cleanup"}'::jsonb
-        )
-        INTO resolve_status;
+        FOR probe_doc_key, probe_ctid IN
+            SELECT doc_key, heap_tid
+            FROM a150.dml_delete_probe
+            ORDER BY doc_key
+        LOOP
+            SELECT ii42_model_semantic_debt_resolve(
+                'a150.semantic_debt'::regclass,
+                'docs_dml_delete_a150_idx'::regclass,
+                probe_doc_key,
+                'cleared',
+                NULL,
+                '{"worker": "a210-dml-delete-vacuum-cleanup"}'::jsonb
+            )
+            INTO resolve_status;
 
-        IF (resolve_status->>'rows_affected')::int <> 1
-            OR resolve_status->>'resolver' <> 'c_semantic_debt_resolve' THEN
-            RAISE EXCEPTION
-                'A210 VACUUM delete cleanup mismatch: %',
-                resolve_status;
-        END IF;
+            IF (resolve_status->>'rows_affected')::int <> 1
+                OR resolve_status->>'resolver'
+                    <> 'c_semantic_debt_resolve' THEN
+                RAISE EXCEPTION
+                    'A210 VACUUM delete cleanup mismatch for %: %',
+                    probe_doc_key,
+                    resolve_status;
+            END IF;
+        END LOOP;
 
         SELECT ii42_model_semantic_debt_status(
             'a150.semantic_debt'::regclass,

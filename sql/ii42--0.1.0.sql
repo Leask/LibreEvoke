@@ -7975,6 +7975,9 @@ AS $$
             'index_am_vacuum_semantic_delete_debt_recording_attached', true,
             'index_am_vacuum_semantic_delete_debt_recording_scope',
                 'vacuum_exact_delete_debt_to_sql_ledger_and_native_log_mirror',
+            'index_am_vacuum_semantic_delete_debt_batch_helper_attached', true,
+            'index_am_vacuum_semantic_delete_debt_batch_helper',
+                'ii42_model_semantic_debt_record_index_batch',
             'adds_compaction_finalizer', true,
             'adds_physical_semantic_delta', true,
             'adds_native_semantic_delta_pages', true,
@@ -19201,6 +19204,194 @@ $ii42_comment$
 Record semantic debt through the index's configured debt-table reloption. This
 A200f bridge is the foreground DML-facing SQL contract before native index-AM
 semantic debt pages are attached.
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_semantic_debt_record_index_batch(
+    index_name regclass,
+    doc_keys text[],
+    operation text DEFAULT 'encode',
+    doc_ctids tid[] DEFAULT NULL,
+    input_texts text[] DEFAULT NULL,
+    base_doc_ords int4[] DEFAULT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    debt_table regclass;
+    generation_id text;
+    requested_rows int4 := 0;
+    row_count int8 := 0;
+    native_counter_sync jsonb;
+BEGIN
+    requested_rows := COALESCE(cardinality(doc_keys), 0);
+    IF requested_rows = 0 THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_debt_record_index_batch',
+            'index_name', index_name::text,
+            'requested_rows', 0,
+            'rows_affected', 0,
+            'state', 'empty'
+        );
+    END IF;
+    IF operation NOT IN ('encode', 'replace', 'delete') THEN
+        RAISE EXCEPTION 'unsupported ii42 semantic debt operation: %',
+            operation;
+    END IF;
+    IF EXISTS (
+        SELECT 1
+        FROM unnest(doc_keys) AS doc_key
+        WHERE NULLIF(doc_key, '') IS NULL
+    ) THEN
+        RAISE EXCEPTION 'ii42 semantic debt doc_key must not be empty';
+    END IF;
+    IF doc_ctids IS NOT NULL
+        AND cardinality(doc_ctids) <> requested_rows THEN
+        RAISE EXCEPTION
+            'ii42 semantic debt doc_ctids length % does not match doc_keys length %',
+            cardinality(doc_ctids),
+            requested_rows;
+    END IF;
+    IF input_texts IS NOT NULL
+        AND cardinality(input_texts) <> requested_rows THEN
+        RAISE EXCEPTION
+            'ii42 semantic debt input_texts length % does not match doc_keys length %',
+            cardinality(input_texts),
+            requested_rows;
+    END IF;
+    IF base_doc_ords IS NOT NULL
+        AND cardinality(base_doc_ords) <> requested_rows THEN
+        RAISE EXCEPTION
+            'ii42 semantic debt base_doc_ords length % does not match doc_keys length %',
+            cardinality(base_doc_ords),
+            requested_rows;
+    END IF;
+    IF operation IN ('encode', 'replace') AND input_texts IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 semantic debt operation % requires input_texts',
+            operation;
+    END IF;
+
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'semantic_debt_table', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing semantic_debt_table option',
+            index_name;
+    END IF;
+    generation_id := options->>'generation_id';
+    IF NULLIF(generation_id, '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+
+    debt_table := (options->>'semantic_debt_table')::regclass;
+    EXECUTE format(
+        'WITH rows AS ('
+        || '    SELECT '
+        || '        u.ordinality, '
+        || '        u.doc_key, '
+        || '        CASE WHEN $6 IS NULL THEN NULL::tid '
+        || '             ELSE $6[u.ordinality] END AS doc_ctid, '
+        || '        CASE WHEN $7 IS NULL THEN NULL::text '
+        || '             ELSE $7[u.ordinality] END AS input_text, '
+        || '        CASE WHEN $8 IS NULL THEN NULL::int4 '
+        || '             ELSE $8[u.ordinality] END AS base_doc_ord '
+        || '    FROM unnest($5::text[]) WITH ORDINALITY '
+        || '        AS u(doc_key, ordinality)'
+        || '), normalized AS ('
+        || '    SELECT '
+        || '        doc_key, '
+        || '        doc_ctid, '
+        || '        COALESCE('
+        || '            base_doc_ord, '
+        || '            CASE WHEN doc_key LIKE ''base_doc_ord:%%'' '
+        || '                THEN substring('
+        || '                    doc_key FROM ''^base_doc_ord:([0-9]+)$'''
+        || '                )::int4 '
+        || '            END'
+        || '        ) AS base_doc_ord, '
+        || '        input_text '
+        || '    FROM rows'
+        || ') '
+        || 'INSERT INTO %s ('
+        || '    index_oid, index_name, generation_id, doc_key, heap_tid, '
+        || '    base_doc_ord, operation, state, input_text, '
+        || '    input_text_hash, input_bytes, metadata, updated_at'
+        || ') '
+        || 'SELECT '
+        || '    $1, $2, $3, doc_key, doc_ctid, base_doc_ord, $4, '
+        || '    ''pending'', input_text, '
+        || '    CASE WHEN input_text IS NULL THEN NULL ELSE md5(input_text) END, '
+        || '    COALESCE(octet_length(input_text), 0), '
+        || '    COALESCE($9, ''{}''::jsonb), now() '
+        || 'FROM normalized '
+        || 'ON CONFLICT (index_oid, generation_id, doc_key) DO UPDATE SET '
+        || '    index_name = EXCLUDED.index_name, '
+        || '    heap_tid = EXCLUDED.heap_tid, '
+        || '    base_doc_ord = EXCLUDED.base_doc_ord, '
+        || '    operation = EXCLUDED.operation, '
+        || '    state = ''pending'', '
+        || '    input_text = EXCLUDED.input_text, '
+        || '    input_text_hash = EXCLUDED.input_text_hash, '
+        || '    input_bytes = EXCLUDED.input_bytes, '
+        || '    last_error = NULL, '
+        || '    metadata = EXCLUDED.metadata, '
+        || '    updated_at = now(), '
+        || '    resolved_at = NULL',
+        debt_table
+    )
+    USING
+        index_name::oid,
+        index_name::text,
+        generation_id,
+        operation,
+        doc_keys,
+        doc_ctids,
+        input_texts,
+        base_doc_ords,
+        metadata;
+    GET DIAGNOSTICS row_count = ROW_COUNT;
+
+    native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
+        debt_table,
+        index_name
+    );
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_debt_record_index_batch',
+        'index_name', index_name::text,
+        'configured_debt_table', debt_table::text,
+        'generation_id', generation_id,
+        'debt_operation', operation,
+        'state', 'pending',
+        'requested_rows', requested_rows,
+        'rows_affected', row_count,
+        'foreground_dml_bridge', true,
+        'native_counter_sync', native_counter_sync
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_debt_record_index_batch(
+    regclass,
+    text[],
+    text,
+    tid[],
+    text[],
+    int4[],
+    jsonb
+) IS
+$ii42_comment$
+Record or replace a batch of semantic debt rows through the index's configured
+debt-table reloption. A210 uses this from VACUUM exact-delete callbacks so one
+bulk-delete pass can record all semantic delete debt and sync the native mirror
+once, while preserving the SQL ledger as the current authority.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_compaction_plan(

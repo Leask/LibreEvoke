@@ -2088,14 +2088,15 @@ Current completed slice:
      follow-up scope.
 127. A210 also connects heap deletes to semantic debt through PostgreSQL's
      index-AM VACUUM path. Because index AMs do not receive a per-row DELETE
-     statement callback, `ambulkdelete` now records `delete` debt for exact dead
-     heap TIDs after the VACUUM callback confirms them. The row uses
-     `recorded_by=ii42_ambulkdelete` and `recording_scope=index_am_vacuum_delete`,
-     then follows the same SQL-ledger-to-native-debt-log mirror as insert/update
-     encode debt. This makes delete convergence automatic while preserving SQL
-     semantics: statement-time DELETE marks heap visibility, VACUUM records
-     index delete debt, and background semantic maintenance publishes tombstone
-     state.
+     statement callback, `ambulkdelete` now batches exact dead heap TIDs through
+     `ii42_model_semantic_debt_record_index_batch(...)` after the VACUUM
+     callback confirms them. The rows use `recorded_by=ii42_ambulkdelete` and
+     `recording_scope=index_am_vacuum_delete`, then follow the same
+     SQL-ledger-to-native-debt-log mirror as insert/update encode debt with one
+     native sync per VACUUM pass. This makes delete convergence automatic while
+     preserving SQL semantics: statement-time DELETE marks heap visibility,
+     VACUUM records index delete debt, and background semantic maintenance
+     publishes tombstone state.
 
 Next engineering work:
 

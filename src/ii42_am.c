@@ -1025,6 +1025,10 @@ static ArrayType *ii42_am_text_array_from_cstrings(
     char **tokens,
     size_t len
 );
+static ArrayType *ii42_am_tid_array_from_values(
+    const ItemPointerData *items,
+    size_t len
+);
 static void ii42_am_prepare_phrase_query_search_state(
     ii42_am_cache_entry *entry,
     Relation indexRelation,
@@ -20976,6 +20980,89 @@ ii42_am_semantic_doc_key_from_tid(ItemPointer heap_tid)
     );
 }
 
+typedef struct ii42_am_semantic_delete_debt_batch
+{
+    char **doc_keys;
+    ItemPointerData *heap_tids;
+    size_t len;
+    size_t cap;
+} ii42_am_semantic_delete_debt_batch;
+
+static void
+ii42_am_semantic_delete_debt_batch_append(
+    ii42_am_semantic_delete_debt_batch *batch,
+    ItemPointer heap_tid
+)
+{
+    if (!ItemPointerIsValid(heap_tid))
+    {
+        return;
+    }
+
+    if (batch->len == batch->cap)
+    {
+        size_t new_cap;
+
+        new_cap = batch->cap == 0 ? 16 : batch->cap * 2;
+        if (new_cap < batch->cap ||
+            new_cap > ((size_t) INT_MAX))
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 semantic delete debt batch is too large"))
+            );
+        }
+
+        if (batch->doc_keys == NULL)
+        {
+            batch->doc_keys = palloc(sizeof(*batch->doc_keys) * new_cap);
+            batch->heap_tids = palloc(sizeof(*batch->heap_tids) * new_cap);
+        }
+        else
+        {
+            batch->doc_keys = repalloc(
+                batch->doc_keys,
+                sizeof(*batch->doc_keys) * new_cap
+            );
+            batch->heap_tids = repalloc(
+                batch->heap_tids,
+                sizeof(*batch->heap_tids) * new_cap
+            );
+        }
+        batch->cap = new_cap;
+    }
+
+    batch->doc_keys[batch->len] =
+        ii42_am_semantic_doc_key_from_tid(heap_tid);
+    batch->heap_tids[batch->len] = *heap_tid;
+    batch->len++;
+}
+
+static void
+ii42_am_semantic_delete_debt_batch_free(
+    ii42_am_semantic_delete_debt_batch *batch
+)
+{
+    size_t i;
+
+    for (i = 0; i < batch->len; i++)
+    {
+        if (batch->doc_keys[i] != NULL)
+        {
+            pfree(batch->doc_keys[i]);
+        }
+    }
+    if (batch->doc_keys != NULL)
+    {
+        pfree(batch->doc_keys);
+    }
+    if (batch->heap_tids != NULL)
+    {
+        pfree(batch->heap_tids);
+    }
+    memset(batch, 0, sizeof(*batch));
+}
+
 static void
 ii42_am_record_semantic_debt_record(
     Relation indexRelation,
@@ -21201,31 +21288,177 @@ ii42_am_record_semantic_dml_encode_debt(
 }
 
 static void
-ii42_am_record_semantic_vacuum_delete_debt(
+ii42_am_record_semantic_vacuum_delete_debt_batch(
     Relation indexRelation,
-    ItemPointer heap_tid
+    const ii42_am_semantic_delete_debt_batch *batch
 )
 {
-    char *doc_key;
+    char *schema_name = NULL;
+    char *quoted_schema_name = NULL;
+    char *query = NULL;
+    ArrayType *doc_keys_array;
+    ArrayType *heap_tids_array;
+    text *operation_text;
+    text *recorded_by_text;
+    text *recording_scope_text;
+    MemoryContext caller_context;
+    Oid argtypes[8] = {
+        OIDOID, TEXTARRAYOID, TEXTOID, TIDARRAYOID,
+        TEXTOID, TEXTOID, BOOLOID, INT4OID
+    };
+    Datum args[8];
+    char nulls[8] = {' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '};
+    int ret;
+    bool spi_connected = false;
 
-    if (!ItemPointerIsValid(heap_tid) ||
+    if (batch == NULL ||
+        batch->len == 0 ||
         !ii42_am_semantic_bridge_configured(indexRelation))
     {
         return;
     }
+    if (batch->len > (size_t) INT_MAX)
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 semantic delete debt batch is too large"))
+        );
+    }
 
-    doc_key = ii42_am_semantic_doc_key_from_tid(heap_tid);
-    ii42_am_record_semantic_debt_record(
-        indexRelation,
-        doc_key,
-        "delete",
-        heap_tid,
-        NULL,
-        "ii42_ambulkdelete",
-        "index_am_vacuum_delete",
-        false
+    caller_context = CurrentMemoryContext;
+    doc_keys_array = ii42_am_text_array_from_cstrings(
+        batch->doc_keys,
+        batch->len
     );
-    pfree(doc_key);
+    heap_tids_array = ii42_am_tid_array_from_values(
+        batch->heap_tids,
+        batch->len
+    );
+    operation_text = cstring_to_text("delete");
+    recorded_by_text = cstring_to_text("ii42_ambulkdelete");
+    recording_scope_text = cstring_to_text("index_am_vacuum_delete");
+
+    ret = SPI_connect();
+    if (ret != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("SPI_connect failed: %d", ret)));
+    }
+
+    PG_TRY();
+    {
+        spi_connected = true;
+        ret = SPI_execute(
+            "SELECT n.nspname "
+            "FROM pg_catalog.pg_extension e "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
+            "WHERE e.extname = 'ii42'",
+            true,
+            1
+        );
+        if (ret != SPI_OK_SELECT)
+        {
+            ereport(ERROR, (errmsg("SPI_execute failed: %d", ret)));
+        }
+        if (SPI_processed > 0)
+        {
+            schema_name = SPI_getvalue(
+                SPI_tuptable->vals[0],
+                SPI_tuptable->tupdesc,
+                1
+            );
+        }
+        if (schema_name == NULL)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 extension schema could not be resolved"))
+            );
+        }
+
+        {
+            MemoryContext old_context;
+
+            old_context = MemoryContextSwitchTo(caller_context);
+            quoted_schema_name = pstrdup(quote_identifier(schema_name));
+            query = psprintf(
+                "SELECT %s.ii42_model_semantic_debt_record_index_batch("
+                "    $1::oid::regclass,"
+                "    $2,"
+                "    $3,"
+                "    $4,"
+                "    NULL::text[],"
+                "    NULL::int4[],"
+                "    jsonb_build_object("
+                "        'recorded_by', $5,"
+                "        'recording_scope', $6,"
+                "        'index_unchanged', $7::boolean,"
+                "        'batch_size', $8::int4"
+                "    )"
+                ")",
+                quoted_schema_name
+            );
+            MemoryContextSwitchTo(old_context);
+        }
+
+        args[0] = ObjectIdGetDatum(RelationGetRelid(indexRelation));
+        args[1] = PointerGetDatum(doc_keys_array);
+        args[2] = PointerGetDatum(operation_text);
+        args[3] = PointerGetDatum(heap_tids_array);
+        args[4] = PointerGetDatum(recorded_by_text);
+        args[5] = PointerGetDatum(recording_scope_text);
+        args[6] = BoolGetDatum(false);
+        args[7] = Int32GetDatum((int32) batch->len);
+
+        ret = SPI_execute_with_args(
+            query,
+            8,
+            argtypes,
+            args,
+            nulls,
+            false,
+            1
+        );
+        if (ret != SPI_OK_SELECT || SPI_processed != 1)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("ii42 semantic VACUUM delete debt batch failed"),
+                    errdetail(
+                        "SPI result %d, processed " UINT64_FORMAT ".",
+                        ret,
+                        (uint64) SPI_processed
+                    )
+                )
+            );
+        }
+
+        SPI_finish();
+        spi_connected = false;
+    }
+    PG_CATCH();
+    {
+        if (spi_connected)
+        {
+            SPI_finish();
+        }
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    pfree(doc_keys_array);
+    pfree(heap_tids_array);
+    pfree(operation_text);
+    pfree(recorded_by_text);
+    pfree(recording_scope_text);
+    if (quoted_schema_name != NULL)
+    {
+        pfree(quoted_schema_name);
+    }
+    if (query != NULL)
+    {
+        pfree(query);
+    }
 }
 
 static bool
@@ -21468,6 +21701,7 @@ ii42_am_record_exact_deletes(
     ii42_am_payload payload = {0};
     ii42_tid_builder delta_tids = {0};
     ii42_docid_builder deleted_doc_ids = {0};
+    ii42_am_semantic_delete_debt_batch semantic_delete_debt = {0};
     bool *deleted_flags = NULL;
     uint32 recorded = 0;
     size_t total_docs;
@@ -21502,6 +21736,9 @@ ii42_am_record_exact_deletes(
         {
             ii42_tid_builder_free(&delta_tids);
             ii42_docid_builder_free(&deleted_doc_ids);
+            ii42_am_semantic_delete_debt_batch_free(
+                &semantic_delete_debt
+            );
             ii42_am_payload_free(&payload);
             if (deleted_flags != NULL)
             {
@@ -21517,8 +21754,8 @@ ii42_am_record_exact_deletes(
         if (!deleted_flags[i] && callback(&payload.doc_tids[i], callback_state))
         {
             ii42_am_note_tombstone_record(indexRelation, (uint32_t) i);
-            ii42_am_record_semantic_vacuum_delete_debt(
-                indexRelation,
+            ii42_am_semantic_delete_debt_batch_append(
+                &semantic_delete_debt,
                 &payload.doc_tids[i]
             );
             deleted_flags[i] = true;
@@ -21536,6 +21773,9 @@ ii42_am_record_exact_deletes(
             {
                 ii42_tid_builder_free(&delta_tids);
                 ii42_docid_builder_free(&deleted_doc_ids);
+                ii42_am_semantic_delete_debt_batch_free(
+                    &semantic_delete_debt
+                );
                 ii42_am_payload_free(&payload);
                 if (deleted_flags != NULL)
                 {
@@ -21547,8 +21787,8 @@ ii42_am_record_exact_deletes(
                 indexRelation,
                 (uint32_t) doc_id
             );
-            ii42_am_record_semantic_vacuum_delete_debt(
-                indexRelation,
+            ii42_am_semantic_delete_debt_batch_append(
+                &semantic_delete_debt,
                 &delta_tids.tids[i]
             );
             deleted_flags[doc_id] = true;
@@ -21556,8 +21796,13 @@ ii42_am_record_exact_deletes(
         }
     }
 
+    ii42_am_record_semantic_vacuum_delete_debt_batch(
+        indexRelation,
+        &semantic_delete_debt
+    );
     ii42_tid_builder_free(&delta_tids);
     ii42_docid_builder_free(&deleted_doc_ids);
+    ii42_am_semantic_delete_debt_batch_free(&semantic_delete_debt);
     ii42_am_payload_free(&payload);
     if (deleted_flags != NULL)
     {
@@ -24590,6 +24835,43 @@ ii42_am_int4_array_from_values(const int32 *items, size_t len)
         4,
         true,
         TYPALIGN_INT
+    );
+    pfree(values);
+    return array;
+}
+
+static ArrayType *
+ii42_am_tid_array_from_values(const ItemPointerData *items, size_t len)
+{
+    Datum *values;
+    int16 typlen;
+    bool typbyval;
+    char typalign;
+    size_t i;
+    ArrayType *array;
+
+    if (len == 0)
+    {
+        return construct_empty_array(TIDOID);
+    }
+    if (len > (size_t) INT_MAX)
+    {
+        ereport(ERROR, (errmsg("ii42 tid array is too large")));
+    }
+
+    get_typlenbyvalalign(TIDOID, &typlen, &typbyval, &typalign);
+    values = palloc(sizeof(*values) * len);
+    for (i = 0; i < len; i++)
+    {
+        values[i] = PointerGetDatum(&items[i]);
+    }
+    array = construct_array(
+        values,
+        (int) len,
+        TIDOID,
+        typlen,
+        typbyval,
+        typalign
     );
     pfree(values);
     return array;
