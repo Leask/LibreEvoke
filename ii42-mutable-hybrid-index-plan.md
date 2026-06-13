@@ -2208,8 +2208,12 @@ also resolves semantic debt through the shared runtime boundary. It also holds
 the per-index maintenance lock from a second backend, proves direct semantic
 maintenance returns `maintenance_lock_busy` without calling the shared runtime
 or creating a backend-local ONNX session, then releases the lock and verifies
-the same debt converges through the shared runtime service. The same smoke now
-records another semantic debt row, commits a
+the same debt converges through the shared runtime service. It also repeats the
+lock-busy scenario for the automatic path: `ii42_index_maintain_due(...)` emits
+no progress while the lock is held, `ii42_index_touch_maintenance()` accepts the
+non-blocking wakeup without encoding, and the same debt converges through the
+background worker after the lock is released. The same smoke now records
+another semantic debt row, commits a
 `ii42_index_touch_maintenance()` wakeup, and waits for the background worker to
 fold that debt through the shared runtime service. This covers the direct
 maintenance encode path, the due-helper path, and the committed touch/worker

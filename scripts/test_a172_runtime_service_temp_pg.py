@@ -324,6 +324,260 @@ def run_maintenance_lock_contention_probe(
                 )
 
 
+def run_touch_lock_contention_probe(socket_dir: Path, port: int) -> None:
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+    doc_key = 'runtime-touch-lock-doc'
+    input_text = 'runtime touch lock contention should retry'
+
+    with (
+        psycopg.connect(dsn, autocommit=False) as lock_conn,
+        psycopg.connect(dsn, autocommit=True) as worker_conn,
+    ):
+        lock_acquired = False
+        successes_before_busy = 0
+        encoded_before = 0
+        try:
+            with lock_conn.cursor() as lock_cur:
+                for _ in range(40):
+                    lock_cur.execute(
+                        """
+                        SELECT ii42_index_try_maintenance_lock(
+                            'docs_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    lock_acquired = bool(lock_cur.fetchone()[0])
+                    if lock_acquired:
+                        break
+                    time.sleep(0.05)
+
+                if not lock_acquired:
+                    raise AssertionError(
+                        'could not acquire maintenance lock for A172 touch '
+                        'probe',
+                    )
+
+                lock_cur.execute(
+                    """
+                    SELECT ii42_index_maintenance_lock_held(
+                        'docs_body_idx'::regclass
+                    )
+                    """,
+                )
+                if bool(lock_cur.fetchone()[0]) is not True:
+                    raise AssertionError(
+                        'maintenance lock helper did not report held lock '
+                        'for A172 touch probe',
+                    )
+
+                with worker_conn.cursor() as worker_cur:
+                    worker_cur.execute('SELECT ii42_onnxruntime_cache_clear()')
+                    worker_cur.execute('SELECT ii42_runtime_service_status()')
+                    runtime_status = worker_cur.fetchone()[0]
+                    successes_before_busy = int(runtime_status['successes'])
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_semantic_debt_status(
+                            'a172_service.semantic_debt'::regclass,
+                            'docs_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    encoded_before = int(
+                        worker_cur.fetchone()[0]['encoded_tuples'],
+                    )
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_generation_cache_state_json(
+                            'docs_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    cache_state = worker_cur.fetchone()[0]
+                    wakeups_before = int(
+                        cache_state['maintenance'][
+                            'foreground_delta_offload_wakeups'
+                        ],
+                    )
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_semantic_debt_record(
+                            'a172_service.semantic_debt'::regclass,
+                            'docs_body_idx'::regclass,
+                            %s,
+                            'encode',
+                            NULL::tid,
+                            %s,
+                            NULL,
+                            '{"source": "a172-runtime-touch-lock"}'::jsonb
+                        )
+                        """,
+                        (doc_key, input_text),
+                    )
+
+                    worker_cur.execute(
+                        """
+                        SELECT count(*)
+                        FROM ii42_index_maintain_due(10)
+                        WHERE index_oid = 'docs_body_idx'::regclass
+                        """,
+                    )
+                    due_rows = int(worker_cur.fetchone()[0])
+                    if due_rows != 0:
+                        raise AssertionError(
+                            'maintain_due emitted progress while lock busy: '
+                            f'{due_rows}',
+                        )
+
+                    worker_cur.execute('SELECT ii42_index_touch_maintenance()')
+                    touch_status = worker_cur.fetchone()[0]
+                    if 'touched=true' not in touch_status:
+                        raise AssertionError(
+                            'touch maintenance did not accept busy-lock '
+                            f'wakeup: {touch_status}',
+                        )
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_generation_cache_state_json(
+                            'docs_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    cache_state = worker_cur.fetchone()[0]
+                    wakeups_after = int(
+                        cache_state['maintenance'][
+                            'foreground_delta_offload_wakeups'
+                        ],
+                    )
+                    if wakeups_after <= wakeups_before:
+                        raise AssertionError(
+                            'touch wakeup counter did not advance while '
+                            f'lock busy: before={wakeups_before}, '
+                            f'after={wakeups_after}',
+                        )
+
+                    time.sleep(1.2)
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_semantic_debt_status(
+                            'a172_service.semantic_debt'::regclass,
+                            'docs_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    debt_status = worker_cur.fetchone()[0]
+                    if int(debt_status['pending_total_tuples']) < 1:
+                        raise AssertionError(
+                            'busy-lock touch worker consumed semantic debt: '
+                            f'{debt_status}',
+                        )
+
+                    worker_cur.execute('SELECT ii42_runtime_service_status()')
+                    successes_after_busy = int(
+                        worker_cur.fetchone()[0]['successes'],
+                    )
+                    if successes_after_busy != successes_before_busy:
+                        raise AssertionError(
+                            'busy-lock touch worker reached shared runtime: '
+                            f'before={successes_before_busy}, '
+                            f'after={successes_after_busy}',
+                        )
+
+                    worker_cur.execute('SELECT ii42_onnxruntime_cache_state()')
+                    local_cache = worker_cur.fetchone()[0]
+                    if bool(local_cache['has_session']) is not False:
+                        raise AssertionError(
+                            'busy-lock touch worker created backend-local '
+                            f'ONNX cache: {local_cache}',
+                        )
+        finally:
+            if lock_acquired:
+                with lock_conn.cursor() as lock_cur:
+                    lock_cur.execute(
+                        """
+                        SELECT ii42_index_maintenance_unlock(
+                            'docs_body_idx'::regclass
+                        )
+                        """,
+                    )
+            lock_conn.commit()
+
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute('SELECT ii42_index_touch_maintenance()')
+            touch_status = cur.fetchone()[0]
+            if 'touched=true' not in touch_status:
+                raise AssertionError(
+                    'post-lock touch maintenance did not accept wakeup: '
+                    f'{touch_status}',
+                )
+
+            debt_status = None
+            successes_after = successes_before_busy
+            for _ in range(160):
+                cur.execute(
+                    """
+                    SELECT ii42_model_semantic_debt_status(
+                        'a172_service.semantic_debt'::regclass,
+                        'docs_body_idx'::regclass
+                    )
+                    """,
+                )
+                debt_status = cur.fetchone()[0]
+                cur.execute('SELECT ii42_runtime_service_status()')
+                successes_after = int(cur.fetchone()[0]['successes'])
+                if (
+                    int(debt_status['pending_total_tuples']) == 0
+                    and int(debt_status['encoded_tuples']) > encoded_before
+                    and successes_after > successes_before_busy
+                ):
+                    break
+                time.sleep(0.05)
+
+            if debt_status is None:
+                raise AssertionError('post-lock touch did not read debt status')
+            if (
+                int(debt_status['pending_total_tuples']) != 0
+                or int(debt_status['encoded_tuples']) <= encoded_before
+                or successes_after <= successes_before_busy
+            ):
+                raise AssertionError(
+                    'post-lock touch worker did not converge through shared '
+                    f'runtime: debt={debt_status}, '
+                    f'before={successes_before_busy}, '
+                    f'after={successes_after}',
+                )
+
+            cur.execute(
+                """
+                SELECT count(*)
+                FROM a172_service.mutable_overlay
+                WHERE index_oid = 'docs_body_idx'::regclass
+                    AND doc_key = %s
+                    AND operation = 'delta'
+                """,
+                (doc_key,),
+            )
+            overlay_rows = int(cur.fetchone()[0])
+            if overlay_rows != 1:
+                raise AssertionError(
+                    'post-lock touch worker did not materialize overlay row: '
+                    f'{overlay_rows}',
+                )
+
+            cur.execute('SELECT ii42_onnxruntime_cache_state()')
+            local_cache = cur.fetchone()[0]
+            if bool(local_cache['has_session']) is not False:
+                raise AssertionError(
+                    'post-lock touch worker created backend-local ONNX cache: '
+                    f'{local_cache}',
+                )
+
+
 def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
     dsn = f'host={socket_dir} port={port} dbname=postgres'
     insert_body = 'automatic runtime service dml insert'
@@ -1231,6 +1485,7 @@ def main() -> None:
             try:
                 psql(psql_bin, socket_dir, port, runtime_service_sql(model_path))
                 run_maintenance_lock_contention_probe(socket_dir, port)
+                run_touch_lock_contention_probe(socket_dir, port)
                 run_dml_background_maintenance_probe(socket_dir, port)
                 run_concurrent_runtime_queries(socket_dir, port)
                 run_app_role_product_query(psql_bin, socket_dir, port)

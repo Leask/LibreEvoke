@@ -85,7 +85,10 @@ Implemented and verified:
   through the shared runtime service. It also holds the per-index maintenance
   lock from another backend and proves direct semantic maintenance returns
   `maintenance_lock_busy` without touching the shared runtime or a backend-local
-  ONNX session, then converges the same debt after the lock is released. It also
+  ONNX session, then converges the same debt after the lock is released. The
+  same lock-busy probe now covers the automatic path too: maintain-due emits no
+  progress while the lock is held, touch wakeup stays non-blocking, and the
+  background worker converges the same debt after the lock is released. It also
   commits real eventual model-backed `INSERT`, indexed-text `UPDATE`, and
   `DELETE` plus `VACUUM` operations and proves the post-commit/post-VACUUM
   background worker materializes DML semantic deltas and tombstones without
