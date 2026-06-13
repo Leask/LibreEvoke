@@ -2083,9 +2083,19 @@ Current completed slice:
      key, source text, and `recorded_by=ii42_aminsert`, then mirror the pending
      row into native debt-log pages through the existing SQL-ledger authority
      path. This closes the automatic DML-to-debt recording gap without claiming
-     final native semantic debt ownership: delete/tombstone direct hooks,
-     native-authoritative debt rows, and single-call native posting storage
-     remain in the explicit A210 follow-up scope.
+     final native semantic debt ownership: native-authoritative debt/tombstone
+     rows and single-call native posting storage remain in the explicit A210
+     follow-up scope.
+127. A210 also connects heap deletes to semantic debt through PostgreSQL's
+     index-AM VACUUM path. Because index AMs do not receive a per-row DELETE
+     statement callback, `ambulkdelete` now records `delete` debt for exact dead
+     heap TIDs after the VACUUM callback confirms them. The row uses
+     `recorded_by=ii42_ambulkdelete` and `recording_scope=index_am_vacuum_delete`,
+     then follows the same SQL-ledger-to-native-debt-log mirror as insert/update
+     encode debt. This makes delete convergence automatic while preserving SQL
+     semantics: statement-time DELETE marks heap visibility, VACUUM records
+     index delete debt, and background semantic maintenance publishes tombstone
+     state.
 
 Next engineering work:
 
@@ -2125,8 +2135,9 @@ Next engineering work:
    - replace configured foreground semantic debt SQL bridge rows with native
      index-AM semantic debt records. Foreground DML now reaches the configured
      SQL ledger automatically and mirrors rows into the native debt-log stream,
-     and encoded native-page apply can resolve consumed SQL debt rows through
-     C/SPI, but SQL rows still carry the authoritative lifecycle state;
+     VACUUM exact deletes do the same for semantic delete debt, and encoded
+     native-page apply can resolve consumed SQL debt rows through C/SPI, but SQL
+     rows still carry the authoritative lifecycle state;
    - move query-time encoder execution/failure accounting and final semantic
      posting storage behind the new
      `ii42_model_semantic_native_posting_writer_apply(...)` entrypoint, then

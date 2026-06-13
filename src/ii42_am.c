@@ -20966,53 +20966,70 @@ ii42_am_semantic_input_text_from_values(
     return input.data;
 }
 
+static char *
+ii42_am_semantic_doc_key_from_tid(ItemPointer heap_tid)
+{
+    return psprintf(
+        "heap_tid:%u:%u",
+        ItemPointerGetBlockNumber(heap_tid),
+        ItemPointerGetOffsetNumber(heap_tid)
+    );
+}
+
 static void
-ii42_am_record_semantic_dml_encode_debt(
+ii42_am_record_semantic_debt_record(
     Relation indexRelation,
-    Datum *values,
-    bool *isnull,
+    const char *doc_key,
+    const char *operation,
     ItemPointer heap_tid,
+    const char *input_text,
+    const char *recorded_by,
+    const char *recording_scope,
     bool indexUnchanged
 )
 {
-    char *input_text;
-    char *doc_key;
     char *schema_name = NULL;
     char *quoted_schema_name = NULL;
     char *query = NULL;
     text *doc_key_text;
+    text *operation_text;
     text *input_text_datum;
+    text *recorded_by_text;
+    text *recording_scope_text;
     MemoryContext caller_context;
-    Oid argtypes[5] = {OIDOID, TEXTOID, TIDOID, TEXTOID, BOOLOID};
-    Datum args[5];
+    Oid argtypes[8] = {
+        OIDOID, TEXTOID, TEXTOID, TIDOID,
+        TEXTOID, TEXTOID, TEXTOID, BOOLOID
+    };
+    Datum args[8];
+    char nulls[8] = {' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '};
     int ret;
     bool spi_connected = false;
 
-    if (indexUnchanged ||
+    if (doc_key == NULL ||
+        operation == NULL ||
+        recorded_by == NULL ||
+        recording_scope == NULL ||
         !ItemPointerIsValid(heap_tid) ||
         !ii42_am_semantic_bridge_configured(indexRelation))
     {
         return;
     }
 
-    input_text = ii42_am_semantic_input_text_from_values(
-        indexRelation,
-        values,
-        isnull
-    );
-    if (input_text == NULL)
-    {
-        return;
-    }
-
     caller_context = CurrentMemoryContext;
-    doc_key = psprintf(
-        "heap_tid:%u:%u",
-        ItemPointerGetBlockNumber(heap_tid),
-        ItemPointerGetOffsetNumber(heap_tid)
-    );
     doc_key_text = cstring_to_text(doc_key);
-    input_text_datum = cstring_to_text(input_text);
+    operation_text = cstring_to_text(operation);
+    if (input_text != NULL)
+    {
+        input_text_datum = cstring_to_text(input_text);
+    }
+    else
+    {
+        input_text_datum = NULL;
+        nulls[4] = 'n';
+    }
+    recorded_by_text = cstring_to_text(recorded_by);
+    recording_scope_text = cstring_to_text(recording_scope);
 
     ret = SPI_connect();
     if (ret != SPI_OK_CONNECT)
@@ -21060,14 +21077,14 @@ ii42_am_record_semantic_dml_encode_debt(
                 "SELECT %s.ii42_model_semantic_debt_record_index("
                 "    $1::oid::regclass,"
                 "    $2,"
-                "    'encode',"
-                "    $3::tid,"
-                "    $4,"
+                "    $3,"
+                "    $4::tid,"
+                "    $5,"
                 "    NULL::int4,"
                 "    jsonb_build_object("
-                "        'recorded_by', 'ii42_aminsert',"
-                "        'recording_scope', 'index_am_dml_encode',"
-                "        'index_unchanged', $5::boolean"
+                "        'recorded_by', $6,"
+                "        'recording_scope', $7,"
+                "        'index_unchanged', $8::boolean"
                 "    )"
                 ")",
                 quoted_schema_name
@@ -21077,16 +21094,19 @@ ii42_am_record_semantic_dml_encode_debt(
 
         args[0] = ObjectIdGetDatum(RelationGetRelid(indexRelation));
         args[1] = PointerGetDatum(doc_key_text);
-        args[2] = PointerGetDatum(heap_tid);
-        args[3] = PointerGetDatum(input_text_datum);
-        args[4] = BoolGetDatum(indexUnchanged);
+        args[2] = PointerGetDatum(operation_text);
+        args[3] = PointerGetDatum(heap_tid);
+        args[4] = PointerGetDatum(input_text_datum);
+        args[5] = PointerGetDatum(recorded_by_text);
+        args[6] = PointerGetDatum(recording_scope_text);
+        args[7] = BoolGetDatum(indexUnchanged);
 
         ret = SPI_execute_with_args(
             query,
-            5,
+            8,
             argtypes,
             args,
-            NULL,
+            nulls,
             false,
             1
         );
@@ -21119,9 +21139,13 @@ ii42_am_record_semantic_dml_encode_debt(
     PG_END_TRY();
 
     pfree(doc_key_text);
-    pfree(input_text_datum);
-    pfree(doc_key);
-    pfree(input_text);
+    pfree(operation_text);
+    if (input_text_datum != NULL)
+    {
+        pfree(input_text_datum);
+    }
+    pfree(recorded_by_text);
+    pfree(recording_scope_text);
     if (quoted_schema_name != NULL)
     {
         pfree(quoted_schema_name);
@@ -21130,6 +21154,78 @@ ii42_am_record_semantic_dml_encode_debt(
     {
         pfree(query);
     }
+}
+
+static void
+ii42_am_record_semantic_dml_encode_debt(
+    Relation indexRelation,
+    Datum *values,
+    bool *isnull,
+    ItemPointer heap_tid,
+    bool indexUnchanged
+)
+{
+    char *doc_key;
+    char *input_text;
+
+    if (indexUnchanged ||
+        !ItemPointerIsValid(heap_tid) ||
+        !ii42_am_semantic_bridge_configured(indexRelation))
+    {
+        return;
+    }
+
+    input_text = ii42_am_semantic_input_text_from_values(
+        indexRelation,
+        values,
+        isnull
+    );
+    if (input_text == NULL)
+    {
+        return;
+    }
+
+    doc_key = ii42_am_semantic_doc_key_from_tid(heap_tid);
+    ii42_am_record_semantic_debt_record(
+        indexRelation,
+        doc_key,
+        "encode",
+        heap_tid,
+        input_text,
+        "ii42_aminsert",
+        "index_am_dml_encode",
+        indexUnchanged
+    );
+    pfree(doc_key);
+    pfree(input_text);
+}
+
+static void
+ii42_am_record_semantic_vacuum_delete_debt(
+    Relation indexRelation,
+    ItemPointer heap_tid
+)
+{
+    char *doc_key;
+
+    if (!ItemPointerIsValid(heap_tid) ||
+        !ii42_am_semantic_bridge_configured(indexRelation))
+    {
+        return;
+    }
+
+    doc_key = ii42_am_semantic_doc_key_from_tid(heap_tid);
+    ii42_am_record_semantic_debt_record(
+        indexRelation,
+        doc_key,
+        "delete",
+        heap_tid,
+        NULL,
+        "ii42_ambulkdelete",
+        "index_am_vacuum_delete",
+        false
+    );
+    pfree(doc_key);
 }
 
 static bool
@@ -21421,6 +21517,10 @@ ii42_am_record_exact_deletes(
         if (!deleted_flags[i] && callback(&payload.doc_tids[i], callback_state))
         {
             ii42_am_note_tombstone_record(indexRelation, (uint32_t) i);
+            ii42_am_record_semantic_vacuum_delete_debt(
+                indexRelation,
+                &payload.doc_tids[i]
+            );
             deleted_flags[i] = true;
             recorded++;
         }
@@ -21446,6 +21546,10 @@ ii42_am_record_exact_deletes(
             ii42_am_note_tombstone_record(
                 indexRelation,
                 (uint32_t) doc_id
+            );
+            ii42_am_record_semantic_vacuum_delete_debt(
+                indexRelation,
+                &delta_tids.tids[i]
             );
             deleted_flags[doc_id] = true;
             recorded++;

@@ -204,6 +204,11 @@ Verified A200e/A200f properties:
   current bridge records encode debt into the SQL ledger and mirrors pending
   rows into the native debt-log pages; direct native debt ownership remains a
   later step.
+- heap deletes follow PostgreSQL index-AM semantics: there is no per-row DELETE
+  statement callback, so ii42 records semantic delete debt from the
+  `ambulkdelete`/VACUUM exact-delete callback. Those rows use the same
+  heap-TID document key as foreground DML inserts and are mirrored into native
+  debt-log pages before background semantic maintenance consumes them.
 - `ii42_model_mutable_compaction_plan(...)` reports active-generation compaction
   readiness and makes clear that rebuilt generation publish is still required;
 - `ii42_model_mutable_compaction_finalize(...)` can remove retired-generation
@@ -1022,7 +1027,9 @@ the native implementation must preserve.
   contract;
 - compact SQL overlay/debt into native index-AM storage or a durable shared
   delta/base generation publish path;
-- add direct delete/tombstone hooks once the native authority path is in place;
+- move VACUUM-derived delete debt from SQL-authoritative rows to
+  native-authoritative tombstone records once the native authority path is in
+  place;
 - add crash, WAL, long-running backend cache, and large-corpus latency tests.
 
 ### A210: Shared Delta Generation Convergence

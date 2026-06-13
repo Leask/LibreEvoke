@@ -7972,6 +7972,9 @@ AS $$
             'index_am_foreground_semantic_debt_recording_attached', true,
             'index_am_foreground_semantic_debt_recording_scope',
                 'eventual_insert_update_encode_debt_to_sql_ledger_and_native_log_mirror',
+            'index_am_vacuum_semantic_delete_debt_recording_attached', true,
+            'index_am_vacuum_semantic_delete_debt_recording_scope',
+                'vacuum_exact_delete_debt_to_sql_ledger_and_native_log_mirror',
             'adds_compaction_finalizer', true,
             'adds_physical_semantic_delta', true,
             'adds_native_semantic_delta_pages', true,
@@ -7992,7 +7995,8 @@ AS $$
             'native_semantic_lifecycle_execution_route',
                 'sql_control_plane_to_c_spi_native_page_primitives',
             'native_semantic_debt_counter_mirror_attached', true,
-            'native_semantic_debt_ingestion_attached', false,
+            'native_semantic_debt_ingestion_attached', false
+        ) || jsonb_build_object(
             'native_debt_log_batch_selection_bridge_attached', true,
             'c_spi_query_time_encoder_invocation_attached', true,
             'c_spi_query_time_encoder_failure_accounting_attached', true,
