@@ -1915,6 +1915,13 @@ path has a C entrypoint that validates the index/model boundary and delegates to
 the SQL helper status surface. That is intentionally distinct from the final
 embedded index-AM encoder flags, which remain false until query text encoding is
 owned fully by the index-AM/worker boundary.
+The aggregate mutable maintenance status now mirrors these replaceable seams at
+the scheduler-facing level. It reports the C/SPI query failure-accounting
+entrypoint, the current C/SPI posting writer, the lock-owned worker writer, and
+the lock-owned encoded writer directly under both `segments.delta_segment` and
+`maintenance` where appropriate. This keeps issue #18-style scheduling decisions
+on one summary surface while still preserving the nested plans as the detailed
+source of truth.
 The encoded native-page apply decision is now isolated behind
 `ii42_model_semantic_native_posting_writer_apply_from_encoded_locked(...)`.
 The lock-owned worker/manual writer bridge delegates to that helper after

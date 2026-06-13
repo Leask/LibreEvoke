@@ -5205,6 +5205,38 @@ def a200c_semantic_debt_sql() -> str:
         )::boolean IS DISTINCT FROM true
             OR (
                 maintenance_status
+                #>>'{segments,delta_segment,native_semantic_c_spi_query_time_encoder_failure_accounting_attached}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_semantic_c_spi_query_time_encoder_failure_accounting_attached}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{segments,delta_segment,native_semantic_c_spi_posting_writer_attached}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_semantic_c_spi_posting_writer_attached}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_semantic_lock_owned_worker_posting_writer_attached}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{maintenance,native_semantic_lock_owned_encoded_posting_writer_attached}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{segments,delta_segment,native_semantic_lock_owned_worker_posting_writer_attached}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
+                #>>'{segments,delta_segment,native_semantic_lock_owned_encoded_posting_writer_attached}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintenance_status
                 #>>'{native_semantic_posting_writer_plan,encoded_native_data_plane_apply_blocker}'
             ) <> 'none'
             OR (

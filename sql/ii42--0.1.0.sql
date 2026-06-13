@@ -20688,6 +20688,38 @@ BEGIN
                         )::boolean,
                         false
                     ),
+                'native_semantic_c_spi_query_time_encoder_failure_accounting_attached',
+                    COALESCE(
+                        (
+                            native_ingestion_plan
+                            ->>'c_spi_query_time_encoder_failure_accounting_attached'
+                        )::boolean,
+                        false
+                    ),
+                'native_semantic_c_spi_posting_writer_attached',
+                    COALESCE(
+                        (
+                            native_posting_writer_plan
+                            ->>'single_call_c_spi_native_posting_writer_attached'
+                        )::boolean,
+                        false
+                    ),
+                'native_semantic_lock_owned_worker_posting_writer_attached',
+                    COALESCE(
+                        (
+                            native_posting_writer_plan
+                            ->>'lock_owned_worker_posting_writer_attached'
+                        )::boolean,
+                        false
+                    ),
+                'native_semantic_lock_owned_encoded_posting_writer_attached',
+                    COALESCE(
+                        (
+                            native_posting_writer_plan
+                            ->>'lock_owned_encoded_posting_writer_attached'
+                        )::boolean,
+                        false
+                    ),
                 'native_semantic_empty_tail_apply_attached',
                     COALESCE(
                         (
@@ -20876,6 +20908,38 @@ BEGIN
                     (
                         native_ingestion_plan
                         ->>'native_semantic_c_index_am_posting_ingestion_attached'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_c_spi_query_time_encoder_failure_accounting_attached',
+                COALESCE(
+                    (
+                        native_ingestion_plan
+                        ->>'c_spi_query_time_encoder_failure_accounting_attached'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_c_spi_posting_writer_attached',
+                COALESCE(
+                    (
+                        native_posting_writer_plan
+                        ->>'single_call_c_spi_native_posting_writer_attached'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_lock_owned_worker_posting_writer_attached',
+                COALESCE(
+                    (
+                        native_posting_writer_plan
+                        ->>'lock_owned_worker_posting_writer_attached'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_lock_owned_encoded_posting_writer_attached',
+                COALESCE(
+                    (
+                        native_posting_writer_plan
+                        ->>'lock_owned_encoded_posting_writer_attached'
                     )::boolean,
                     false
                 ),

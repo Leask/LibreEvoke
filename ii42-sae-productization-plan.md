@@ -1814,6 +1814,13 @@ Current completed slice:
     SQL helper accounting and the still-unattached embedded index-AM encoder
     path. This keeps the lifecycle status accurate while the final C/index-AM
     posting writer remains the remaining mutable-index boundary.
+101. A210 promotes the same C/SPI seam state to aggregate mutable maintenance
+    status. `ii42_model_mutable_maintenance_status(...)` now exposes
+    C/SPI query failure accounting, the current C/SPI posting writer, the
+    lock-owned worker writer, and the lock-owned encoded writer directly under
+    the delta-segment and maintenance summaries. Operators and schedulers can
+    therefore distinguish "current C/SPI writer is usable" from "final
+    C/index-AM writer is still pending" without expanding nested plan JSON.
 
 Next engineering work:
 
