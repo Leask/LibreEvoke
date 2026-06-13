@@ -15713,6 +15713,211 @@ mutable BM25+SAE indexes: after success, foreground queries no longer need the
 native semantic tail or tombstone side pages for the folded generation.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_tail_fold_manifest_status(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    generation_table regclass;
+    generation_id text;
+    generation bytea;
+    metadata jsonb := '{}'::jsonb;
+    manifest jsonb := '{}'::jsonb;
+    payload_profile jsonb := '{}'::jsonb;
+    payload_validation text;
+    payload_sha256 text;
+    payload_bytes int8 := 0;
+    computed_manifest_sha256 text;
+    manifest_payload_rows int4;
+    manifest_payload_bytes int8;
+    manifest_index_oid oid;
+    manifest_present boolean := false;
+    format_valid boolean := false;
+    hash_scope_valid boolean := false;
+    manifest_hash_valid boolean := false;
+    index_oid_valid boolean := false;
+    generation_id_valid boolean := false;
+    payload_hash_valid boolean := false;
+    payload_bytes_valid boolean := false;
+    payload_rows_valid boolean := false;
+    payload_validation_valid boolean := false;
+    manifest_valid boolean := false;
+    validation_reason text := 'native_tail_fold_manifest_missing';
+BEGIN
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'generation_table', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_table option',
+            index_name;
+    END IF;
+    IF NULLIF(options->>'generation_id', '') IS NULL THEN
+        RAISE EXCEPTION
+            'ii42 model index % is missing generation_id option',
+            index_name;
+    END IF;
+
+    generation_table := (options->>'generation_table')::regclass;
+    generation_id := options->>'generation_id';
+    EXECUTE format(
+        'SELECT generation, metadata FROM %s WHERE generation_id = $1',
+        generation_table
+    )
+    INTO generation, metadata
+    USING generation_id;
+    metadata := COALESCE(metadata, '{}'::jsonb);
+
+    IF generation IS NULL THEN
+        RETURN jsonb_build_object(
+            'api_version', 'A210',
+            'operation', 'semantic_native_tail_fold_manifest_status',
+            'index_name', index_name::text,
+            'generation_table', generation_table::text,
+            'generation_id', generation_id,
+            'manifest_present', false,
+            'manifest_valid', false,
+            'validation_reason', 'base_generation_missing'
+        );
+    END IF;
+
+    manifest := COALESCE(metadata->'native_tail_fold_manifest', '{}'::jsonb);
+    manifest_present := jsonb_typeof(manifest) = 'object'
+        AND manifest <> '{}'::jsonb;
+    payload_bytes := octet_length(generation);
+    payload_sha256 := ii42_bytea_sha256(generation);
+    payload_validation := ii42_evidence_atom_validate(generation);
+    SELECT to_jsonb(profile)
+    INTO payload_profile
+    FROM ii42_evidence_atom_profile(generation) AS profile;
+
+    IF manifest_present THEN
+        computed_manifest_sha256 :=
+            ii42_bytea_sha256(
+                convert_to((manifest - 'manifest_sha256')::text, 'UTF8')
+            );
+        manifest_payload_rows := CASE
+            WHEN COALESCE(manifest->>'payload_rows', '') ~ '^[0-9]+$'
+            THEN (manifest->>'payload_rows')::int4
+            ELSE NULL
+        END;
+        manifest_payload_bytes := CASE
+            WHEN COALESCE(manifest->>'payload_bytes', '') ~ '^[0-9]+$'
+            THEN (manifest->>'payload_bytes')::int8
+            ELSE NULL
+        END;
+        manifest_index_oid := CASE
+            WHEN COALESCE(manifest->>'index_oid', '') ~ '^[0-9]+$'
+            THEN (manifest->>'index_oid')::oid
+            ELSE NULL
+        END;
+
+        format_valid := COALESCE(
+            manifest->>'format' = 'A210.native_tail_fold_manifest.v1',
+            false
+        );
+        hash_scope_valid := COALESCE(
+            manifest->>'manifest_hash_scope' =
+                'A210.native_tail_fold_manifest_without_manifest_sha256',
+            false
+        );
+        manifest_hash_valid :=
+            NULLIF(manifest->>'manifest_sha256', '') IS NOT NULL
+            AND manifest->>'manifest_sha256' = computed_manifest_sha256;
+        index_oid_valid := COALESCE(
+            manifest_index_oid = index_name::oid,
+            false
+        );
+        generation_id_valid := COALESCE(
+            manifest->>'generation_id' = generation_id,
+            false
+        );
+        payload_hash_valid := COALESCE(
+            manifest->>'payload_sha256' = payload_sha256,
+            false
+        );
+        payload_bytes_valid := COALESCE(
+            manifest_payload_bytes = payload_bytes,
+            false
+        );
+        payload_rows_valid := COALESCE(
+            manifest_payload_rows =
+                COALESCE((payload_profile->>'doc_count')::int4, -1),
+            false
+        );
+        payload_validation_valid := COALESCE(
+            manifest->>'payload_validation' = payload_validation
+            AND payload_validation LIKE '%valid=true%',
+            false
+        );
+    END IF;
+
+    manifest_valid := manifest_present
+        AND format_valid
+        AND hash_scope_valid
+        AND manifest_hash_valid
+        AND index_oid_valid
+        AND generation_id_valid
+        AND payload_hash_valid
+        AND payload_bytes_valid
+        AND payload_rows_valid
+        AND payload_validation_valid;
+
+    validation_reason := CASE
+        WHEN manifest_valid THEN 'ok'
+        WHEN NOT manifest_present THEN 'native_tail_fold_manifest_missing'
+        WHEN NOT format_valid THEN 'native_tail_fold_manifest_format_invalid'
+        WHEN NOT hash_scope_valid THEN 'native_tail_fold_manifest_hash_scope_invalid'
+        WHEN NOT manifest_hash_valid THEN 'native_tail_fold_manifest_hash_mismatch'
+        WHEN NOT index_oid_valid THEN 'native_tail_fold_manifest_index_mismatch'
+        WHEN NOT generation_id_valid THEN 'native_tail_fold_manifest_generation_mismatch'
+        WHEN NOT payload_hash_valid THEN 'native_tail_fold_payload_hash_mismatch'
+        WHEN NOT payload_bytes_valid THEN 'native_tail_fold_payload_bytes_mismatch'
+        WHEN NOT payload_rows_valid THEN 'native_tail_fold_payload_rows_mismatch'
+        WHEN NOT payload_validation_valid THEN 'native_tail_fold_payload_invalid'
+        ELSE 'native_tail_fold_manifest_invalid'
+    END;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_native_tail_fold_manifest_status',
+        'index_name', index_name::text,
+        'generation_table', generation_table::text,
+        'generation_id', generation_id,
+        'manifest_present', manifest_present,
+        'manifest_valid', manifest_valid,
+        'validation_reason', validation_reason,
+        'manifest_sha256', manifest->>'manifest_sha256',
+        'computed_manifest_sha256', computed_manifest_sha256,
+        'manifest_hash_valid', manifest_hash_valid,
+        'format_valid', format_valid,
+        'hash_scope_valid', hash_scope_valid,
+        'index_oid_valid', index_oid_valid,
+        'generation_id_valid', generation_id_valid,
+        'payload_hash_valid', payload_hash_valid,
+        'payload_bytes_valid', payload_bytes_valid,
+        'payload_rows_valid', payload_rows_valid,
+        'payload_validation_valid', payload_validation_valid,
+        'payload_sha256', payload_sha256,
+        'payload_bytes', payload_bytes,
+        'payload_validation', payload_validation,
+        'payload_profile', payload_profile,
+        'native_tail_fold_manifest', manifest
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_tail_fold_manifest_status(
+    regclass
+) IS
+$ii42_comment$
+Validate the persisted A210 native tail-fold manifest on the active model base
+generation. This is the post-fold lifecycle check that remains available after
+native semantic/tombstone/debt-log side pages have been cleared.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_native_ingestion_apply_empty_tail_from_encoded(
     index_name regclass,
     batch_plan jsonb,

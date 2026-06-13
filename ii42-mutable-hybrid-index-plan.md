@@ -383,6 +383,12 @@ apply paths both include `manifest_sha256` with the explicit
 execution profile reports that same value. This keeps the fold input contract
 stable while the remaining fold-builder and posting-ingestion work migrates
 from the current SQL/C bridge toward the final C/index-AM implementation.
+After a successful fold, `ii42_model_semantic_native_tail_fold_manifest_status`
+validates the persisted manifest against the active base payload. This matters
+because the native semantic/tombstone/debt-log side pages are cleared after
+fold apply; the folded base generation itself must carry enough verifiable
+metadata for operators and future C maintenance code to prove payload identity
+without re-reading the retired native tail.
 
 Semantic maintenance now also repairs a stale native semantic debt-log snapshot
 before consuming semantic debt. The SQL ledger remains authoritative, but a

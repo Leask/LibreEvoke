@@ -943,6 +943,10 @@ def smoke_sql(model_path: Path) -> str:
                 'ii42_model_semantic_native_tail_fold_plan(regclass,int4)'
             ) IS NULL
             OR to_regprocedure(
+                'ii42_model_semantic_native_tail_fold_manifest_status'
+                || '(regclass)'
+            ) IS NULL
+            OR to_regprocedure(
                 'ii42_model_semantic_native_tail_fold_build_payload'
                 || '(bytea,bytea,jsonb,jsonb,int4)'
             ) IS NULL
@@ -6609,6 +6613,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         tail_fold_plan jsonb;
         blocked_tail_fold_plan jsonb;
         tail_fold_result jsonb;
+        tail_fold_manifest_status jsonb;
         maintenance_plan_status jsonb;
         payload_plan jsonb;
         overlay_status jsonb;
@@ -9065,6 +9070,45 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 'A210 folded generation manifest mismatch: % / %',
                 folded_metadata,
                 tail_fold_result->'native_tail_fold_apply';
+        END IF;
+
+        SELECT ii42_model_semantic_native_tail_fold_manifest_status(
+            'docs_direct_a150_idx'::regclass
+        )
+        INTO tail_fold_manifest_status;
+
+        IF (
+                tail_fold_manifest_status->>'manifest_valid'
+            )::boolean IS DISTINCT FROM true
+            OR tail_fold_manifest_status->>'validation_reason' <> 'ok'
+            OR (
+                tail_fold_manifest_status->>'manifest_hash_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                tail_fold_manifest_status->>'payload_hash_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                tail_fold_manifest_status->>'payload_bytes_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                tail_fold_manifest_status->>'payload_rows_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                tail_fold_manifest_status->>'payload_validation_valid'
+            )::boolean IS DISTINCT FROM true
+            OR tail_fold_manifest_status->>'manifest_sha256'
+                <> tail_fold_result->'native_tail_fold_apply'
+                    #>>'{{native_tail_fold_manifest,manifest_sha256}}'
+            OR tail_fold_manifest_status->>'payload_sha256'
+                <> tail_fold_result->'native_tail_fold_apply'
+                    ->>'payload_sha256'
+            OR (
+                tail_fold_manifest_status
+                #>>'{{payload_profile,doc_count}}'
+            )::int <> 6 THEN
+            RAISE EXCEPTION
+                'A210 folded generation manifest status mismatch: %',
+                tail_fold_manifest_status;
         END IF;
 
         SELECT array_agg(doc_id ORDER BY doc_ord)

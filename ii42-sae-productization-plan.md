@@ -1727,6 +1727,14 @@ Current completed slice:
     consistency. This gives future C fold-builder migration a stable
     no-regression key without changing payload bytes or claiming the final
     C/index-AM fold path is attached.
+90. A210 adds post-fold manifest validation for folded base generations.
+    `ii42_model_semantic_native_tail_fold_manifest_status(...)` validates the
+    active generation payload against the persisted native-tail fold manifest
+    after native semantic/tombstone/debt-log side pages have been cleared. It
+    checks manifest hash scope, manifest fingerprint, generation identity,
+    payload hash, bytes, row count, and payload parser validation. This closes
+    the operator-facing verification gap between "fold apply succeeded" and
+    "the active base still proves which native tail inputs it folded".
 
 Next engineering work:
 
