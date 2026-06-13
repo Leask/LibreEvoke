@@ -1354,14 +1354,128 @@ def run_native_dml_background_maintenance_probe(
 
                 assert_native_sql_bridge_empty('rollback')
 
+            def assert_native_debt_unchanged(
+                before: dict,
+                after: dict,
+                label: str,
+            ) -> None:
+                if (
+                    int(after['pending_total_tuples'])
+                        != int(before['pending_total_tuples'])
+                    or int(after['encoded_tuples'])
+                        != int(before['encoded_tuples'])
+                    or int(after['cleared_tuples'])
+                        != int(before['cleared_tuples'])
+                    or bool(after['native_semantic_debt_log_present'])
+                        != bool(before['native_semantic_debt_log_present'])
+                ):
+                    raise AssertionError(
+                        f'native {label} changed semantic debt counters: '
+                        f'before={before}, after={after}',
+                    )
+
+            def expect_native_realtime_dml_failure(
+                sql: str,
+                params: tuple,
+                label: str,
+            ) -> None:
+                try:
+                    cur.execute(sql, params)
+                except psycopg.Error as exc:
+                    if (
+                        'ii42 realtime model-backed DML requires synchronous '
+                        'semantic posting'
+                    ) not in str(exc):
+                        raise AssertionError(
+                            f'native realtime {label} failed differently: '
+                            f'{exc}',
+                        ) from exc
+                    return
+                raise AssertionError(
+                    f'native realtime {label} unexpectedly succeeded',
+                )
+
             cur.execute('SELECT ii42_onnxruntime_cache_clear()')
             initial_debt = native_debt_status()
             encoded_before = int(initial_debt['encoded_tuples'])
             cleared_before = int(initial_debt['cleared_tuples'])
-            pending_before = int(initial_debt['pending_total_tuples'])
-            native_log_before = bool(
-                initial_debt['native_semantic_debt_log_present'],
+
+            realtime_successes_before = runtime_successes()
+            try:
+                cur.execute(
+                    "ALTER INDEX docs_native_body_idx SET "
+                    "(consistency = 'realtime')",
+                )
+                expect_native_realtime_dml_failure(
+                    """
+                    INSERT INTO docs_native (id, body)
+                    VALUES (5, %s)
+                    """,
+                    (
+                        'native realtime semantic insert must fail before '
+                        'runtime service',
+                    ),
+                    'insert',
+                )
+                expect_native_realtime_dml_failure(
+                    """
+                    UPDATE docs_native
+                    SET body = %s
+                    WHERE id = 1
+                    """,
+                    (
+                        'native realtime semantic update must fail before '
+                        'runtime service',
+                    ),
+                    'update',
+                )
+            finally:
+                cur.execute(
+                    "ALTER INDEX docs_native_body_idx SET "
+                    "(consistency = 'eventual')",
+                )
+
+            cur.execute(
+                """
+                SELECT count(*)
+                FROM docs_native
+                WHERE id = 5
+                    OR body = %s
+                    OR (
+                        id = 1
+                        AND body <> 'native alpha cuda'
+                    )
+                """,
+                (
+                    'native realtime semantic insert must fail before '
+                    'runtime service',
+                ),
             )
+            realtime_heap_rows = int(cur.fetchone()[0])
+            if realtime_heap_rows != 0:
+                raise AssertionError(
+                    'native realtime DML fail-fast changed heap rows: '
+                    f'{realtime_heap_rows}',
+                )
+            assert_native_debt_unchanged(
+                initial_debt,
+                native_debt_status(),
+                'realtime DML fail-fast',
+            )
+            realtime_successes_after = runtime_successes()
+            if realtime_successes_after != realtime_successes_before:
+                raise AssertionError(
+                    'native realtime DML fail-fast touched shared runtime: '
+                    f'before={realtime_successes_before}, '
+                    f'after={realtime_successes_after}',
+                )
+            cur.execute('SELECT ii42_onnxruntime_cache_state()')
+            realtime_cache = cur.fetchone()[0]
+            if bool(realtime_cache['has_session']):
+                raise AssertionError(
+                    'native realtime DML fail-fast created backend-local '
+                    f'ONNX cache: {realtime_cache}',
+                )
 
             rollback_successes_before = runtime_successes()
             with psycopg.connect(dsn, autocommit=False) as rollback_conn:
@@ -1404,23 +1518,11 @@ def run_native_dml_background_maintenance_probe(
                 rollback_tid,
             )
             rollback_debt_after = native_debt_status()
-            if (
-                int(rollback_debt_after['pending_total_tuples'])
-                    != pending_before
-                or int(rollback_debt_after['encoded_tuples'])
-                    != encoded_before
-                or int(rollback_debt_after['cleared_tuples'])
-                    != cleared_before
-                or bool(
-                    rollback_debt_after[
-                        'native_semantic_debt_log_present'
-                    ],
-                ) != native_log_before
-            ):
-                raise AssertionError(
-                    'native rollback changed semantic debt counters: '
-                    f'before={initial_debt}, after={rollback_debt_after}',
-                )
+            assert_native_debt_unchanged(
+                initial_debt,
+                rollback_debt_after,
+                'rollback',
+            )
             rollback_successes_after = runtime_successes()
             if rollback_successes_after != rollback_successes_before:
                 raise AssertionError(

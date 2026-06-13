@@ -90,7 +90,8 @@ Implemented and verified:
   progress while the lock is held, touch wakeup stays non-blocking, and the
   background worker converges the same debt after the lock is released. It also
   proves `realtime` model-backed INSERT/UPDATE and configured mutable text query
-  freshness guards fail before shared-runtime or backend-local ONNX work. It
+  freshness guards fail before shared-runtime or backend-local ONNX work, and
+  repeats the DML fail-fast boundary for the native semantic page index. It
   commits real eventual model-backed `INSERT`, indexed-text `UPDATE`, and
   `DELETE` plus `VACUUM` operations, proves a non-indexed update does not create
   semantic debt, mutable overlay rows, or shared-runtime model work, and proves
