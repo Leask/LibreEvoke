@@ -2006,6 +2006,14 @@ delta, native debt-log, and native tombstone present/valid state. This makes the
 public seam prove that native side-page lifecycle state is structurally readable
 after apply, while still keeping `single_call_c_index_am_posting_writer_attached`
 false until the final index-AM writer body replaces C/SPI orchestration.
+The same public and lock-owned writer result contracts now expose the final
+writer gap directly through `final_c_index_am_posting_writer_attached=false`,
+`final_c_index_am_posting_writer_blocker=single_call_c_index_am_posting_writer_not_attached`,
+`writer_contract_gap=final_c_index_am_posting_writer_not_attached`, and
+`final_writer_migration_target=single_c_index_am_posting_writer`. This prevents
+operators, tests, and future agents from treating the C/SPI bridge as the final
+index-AM writer while still allowing the bridge to maintain native side pages,
+semantic debt, tombstones, and fold state safely.
 The lock-owned worker/manual posting-writer seam now emits the equivalent
 `lock_owned_native_page_validation` object after mutation. This matters because
 background workers, `ii42_index_maintain_due(...)`, and direct

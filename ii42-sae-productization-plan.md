@@ -1895,7 +1895,17 @@ Current completed slice:
      lock-owned calls the same post-apply native semantic delta/debt/tombstone
      validity signal that the public C/SPI wrappers already expose, without
      claiming the final C/index-AM posting writer is attached.
-107. A210 aligns SQL lightweight-fold readiness with the C native side-page
+107. A210 makes the unfinished final writer boundary explicit in every native
+     posting-writer contract. The non-mutating plan, public C/SPI wrappers, and
+     lock-owned worker/manual apply path now all expose
+     `final_c_index_am_posting_writer_attached=false`,
+     `final_c_index_am_posting_writer_blocker=single_call_c_index_am_posting_writer_not_attached`,
+     `writer_contract_gap=final_c_index_am_posting_writer_not_attached`, and
+     `final_writer_migration_target=single_c_index_am_posting_writer`. This is a
+     status-contract hardening only: native side-page storage, lifecycle repair,
+     direct apply, and fold can be maintained today, but the final C/index-AM
+     single-call writer is still intentionally not claimed as complete.
+108. A210 aligns SQL lightweight-fold readiness with the C native side-page
      validators. `ii42_model_mutable_maintenance_status(...)` now gates
      `lightweight_multi_delta_fold_execution_ready` on native semantic delta,
      native debt-log, and native tombstone structural validity from
@@ -1906,7 +1916,7 @@ Current completed slice:
      inside `lightweight_multi_delta_fold_payload_state`. This prevents status
      surfaces from advertising a fold that the C helper would reject because a
      native side-page segment is structurally invalid.
-108. A210 also makes the direct C lightweight-fold attempt surface those native
+109. A210 also makes the direct C lightweight-fold attempt surface those native
      side-page blockers before fallback. If the native semantic delta, native
      debt-log, or native tombstone segment is structurally invalid,
      `ii42_index_try_maintain(...)` returns a non-progress
@@ -1915,7 +1925,7 @@ Current completed slice:
      through to lexical online rebuild. Counter-only and incomplete lexical
      delta payloads still keep the old heap-backed rebuild fallback; only
      native side-page structural invalidity is promoted to a lifecycle blocker.
-109. A210 adds a C/SPI locked entrypoint for native semantic tail fold apply.
+110. A210 adds a C/SPI locked entrypoint for native semantic tail fold apply.
      `ii42_model_semantic_native_tail_fold_apply_locked(...)` wraps the
      existing fold plan/apply/manifest path under the caller-owned maintenance
      lock, returns the same `semantic_native_tail_fold` result shape, and adds
@@ -1928,7 +1938,7 @@ Current completed slice:
      statement snapshot. The A150 smoke locks that seam by checking helper
      presence, maintenance-plan route/contract fields, wrapper diagnostics, and
      post-fold manifest validation after try-maintain.
-110. A210 extends native side-page lifecycle coverage across repeated
+111. A210 extends native side-page lifecycle coverage across repeated
      lightweight folds. `scripts/test_native_semantic_delta_storage.py` now runs
      a repeated native-tail lifecycle matrix: semantic delta, debt-log, and
      tombstone side pages are rewritten, survive immediate restart and VACUUM,
@@ -1937,7 +1947,7 @@ Current completed slice:
      This caught and fixes a truncation-boundary bug where lightweight fold tail
      reclamation preserved native semantic delta/debt-log pages but could
      truncate a live native tombstone segment that sat after them.
-111. A210 now validates native semantic side pages after relation-tail
+112. A210 now validates native semantic side pages after relation-tail
      reclamation, not only before it. The C paths for lightweight folds and
      heap-backed online rebuilds re-run native semantic delta, debt-log, and
      tombstone validation after opportunistic tail truncation and fail the

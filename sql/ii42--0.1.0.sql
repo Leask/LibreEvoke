@@ -11520,6 +11520,20 @@ BEGIN
             index_am_query_failure_accounting_attached,
         'single_call_c_index_am_posting_writer_attached',
             final_writer_attached,
+        'final_c_index_am_posting_writer_attached',
+            final_writer_attached,
+        'final_c_index_am_posting_writer_blocker',
+            CASE
+                WHEN final_writer_attached THEN 'none'
+                ELSE 'single_call_c_index_am_posting_writer_not_attached'
+            END,
+        'writer_contract_gap',
+            CASE
+                WHEN final_writer_attached THEN 'none'
+                ELSE 'final_c_index_am_posting_writer_not_attached'
+            END,
+        'final_writer_migration_target',
+            'single_c_index_am_posting_writer',
         'native_semantic_c_index_am_posting_ingestion_attached',
             final_writer_attached,
         'direct_native_semantic_posting_ingestion_attached',
@@ -12160,6 +12174,13 @@ BEGIN
         'single_call_c_spi_native_posting_writer_contract',
             'A210.native_posting_writer_apply_locked.v1',
         'single_call_c_index_am_posting_writer_attached', false,
+        'final_c_index_am_posting_writer_attached', false,
+        'final_c_index_am_posting_writer_blocker',
+            'single_call_c_index_am_posting_writer_not_attached',
+        'writer_contract_gap',
+            'final_c_index_am_posting_writer_not_attached',
+        'final_writer_migration_target',
+            'single_c_index_am_posting_writer',
         'current_orchestration',
             'caller_locked_posting_writer_over_c_primitives',
         'target_orchestration', 'single_c_index_am_posting_writer',

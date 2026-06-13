@@ -4446,6 +4446,17 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM false
             OR (
                 native_posting_writer_plan
+                ->>'final_c_index_am_posting_writer_attached'
+            )::boolean IS DISTINCT FROM false
+            OR native_posting_writer_plan
+                ->>'final_c_index_am_posting_writer_blocker'
+                <> 'single_call_c_index_am_posting_writer_not_attached'
+            OR native_posting_writer_plan->>'writer_contract_gap'
+                <> 'final_c_index_am_posting_writer_not_attached'
+            OR native_posting_writer_plan->>'final_writer_migration_target'
+                <> 'single_c_index_am_posting_writer'
+            OR (
+                native_posting_writer_plan
                 ->>'native_semantic_c_index_am_posting_ingestion_attached'
             )::boolean IS DISTINCT FROM false
             OR (
@@ -5895,6 +5906,17 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 native_posting_writer_apply
                 ->>'single_call_c_index_am_posting_writer_attached'
             )::boolean IS DISTINCT FROM false
+            OR (
+                native_posting_writer_apply
+                ->>'final_c_index_am_posting_writer_attached'
+            )::boolean IS DISTINCT FROM false
+            OR native_posting_writer_apply
+                ->>'final_c_index_am_posting_writer_blocker'
+                <> 'single_call_c_index_am_posting_writer_not_attached'
+            OR native_posting_writer_apply->>'writer_contract_gap'
+                <> 'final_c_index_am_posting_writer_not_attached'
+            OR native_posting_writer_apply->>'final_writer_migration_target'
+                <> 'single_c_index_am_posting_writer'
             OR native_posting_writer_apply->>'writer_entrypoint'
                 <> 'c_spi_native_posting_writer_apply'
             OR native_posting_writer_apply->>'current_orchestration'
@@ -6213,6 +6235,18 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 native_posting_writer_locked_apply
                 ->>'single_call_c_index_am_posting_writer_attached'
             )::boolean IS DISTINCT FROM false
+            OR (
+                native_posting_writer_locked_apply
+                ->>'final_c_index_am_posting_writer_attached'
+            )::boolean IS DISTINCT FROM false
+            OR native_posting_writer_locked_apply
+                ->>'final_c_index_am_posting_writer_blocker'
+                <> 'single_call_c_index_am_posting_writer_not_attached'
+            OR native_posting_writer_locked_apply->>'writer_contract_gap'
+                <> 'final_c_index_am_posting_writer_not_attached'
+            OR native_posting_writer_locked_apply
+                ->>'final_writer_migration_target'
+                <> 'single_c_index_am_posting_writer'
             OR (
                 native_posting_writer_locked_apply
                 ->>'native_record_stream_batch_consumed'
@@ -6619,6 +6653,17 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 native_posting_writer_plan
                 ->>'single_call_c_index_am_posting_writer_attached'
             )::boolean IS DISTINCT FROM false
+            OR (
+                native_posting_writer_plan
+                ->>'final_c_index_am_posting_writer_attached'
+            )::boolean IS DISTINCT FROM false
+            OR native_posting_writer_plan
+                ->>'final_c_index_am_posting_writer_blocker'
+                <> 'single_call_c_index_am_posting_writer_not_attached'
+            OR native_posting_writer_plan->>'writer_contract_gap'
+                <> 'final_c_index_am_posting_writer_not_attached'
+            OR native_posting_writer_plan->>'final_writer_migration_target'
+                <> 'single_c_index_am_posting_writer'
             OR (
                 native_posting_writer_plan->>'writer_ready'
             )::boolean IS DISTINCT FROM false
@@ -7440,6 +7485,17 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 encoded_writer_status
                 ->>'encoded_worker_data_plane_attached'
             )::boolean IS DISTINCT FROM true
+            OR (
+                encoded_writer_status
+                ->>'final_c_index_am_posting_writer_attached'
+            )::boolean IS DISTINCT FROM false
+            OR encoded_writer_status
+                ->>'final_c_index_am_posting_writer_blocker'
+                <> 'single_call_c_index_am_posting_writer_not_attached'
+            OR encoded_writer_status->>'writer_contract_gap'
+                <> 'final_c_index_am_posting_writer_not_attached'
+            OR encoded_writer_status->>'final_writer_migration_target'
+                <> 'single_c_index_am_posting_writer'
             OR (
                 encoded_writer_status->>'direct_empty_tail_apply_used'
             )::boolean IS DISTINCT FROM false
