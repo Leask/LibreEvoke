@@ -325,6 +325,301 @@ def run_maintenance_lock_contention_probe(
                 )
 
 
+def run_native_posting_writer_lock_contention_probe(
+    socket_dir: Path,
+    port: int,
+) -> None:
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+    doc_key = 'runtime-native-writer-lock-doc'
+    input_text = 'runtime native posting writer lock contention should skip'
+
+    with (
+        psycopg.connect(dsn, autocommit=False) as lock_conn,
+        psycopg.connect(dsn, autocommit=True) as worker_conn,
+    ):
+        lock_acquired = False
+        try:
+            with lock_conn.cursor() as lock_cur:
+                for _ in range(40):
+                    lock_cur.execute(
+                        """
+                        SELECT ii42_index_try_maintenance_lock(
+                            'docs_native_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    lock_acquired = bool(lock_cur.fetchone()[0])
+                    if lock_acquired:
+                        break
+                    time.sleep(0.05)
+
+                if not lock_acquired:
+                    raise AssertionError(
+                        'could not acquire native writer maintenance lock',
+                    )
+
+                with worker_conn.cursor() as worker_cur:
+                    worker_cur.execute('SELECT ii42_onnxruntime_cache_clear()')
+                    worker_cur.execute('SELECT ii42_runtime_service_status()')
+                    service_before = worker_cur.fetchone()[0]
+                    successes_before = int(service_before['successes'])
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_semantic_debt_status(
+                            'a172_service.semantic_debt'::regclass,
+                            'docs_native_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    debt_before = worker_cur.fetchone()[0]
+                    encoded_before = int(debt_before['encoded_tuples'])
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_mutable_semantic_delta_generation_id(
+                            'docs_native_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    delta_generation_id = worker_cur.fetchone()[0]
+
+                    worker_cur.execute(
+                        """
+                        SELECT count(*)
+                        FROM a172_service.generations
+                        WHERE generation_id = %s
+                        """,
+                        (delta_generation_id,),
+                    )
+                    generation_rows_before = int(worker_cur.fetchone()[0])
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_mutable_overlay_status(
+                            'a172_service.mutable_overlay'::regclass,
+                            'docs_native_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    overlay_before = worker_cur.fetchone()[0]
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_semantic_debt_record(
+                            'a172_service.semantic_debt'::regclass,
+                            'docs_native_body_idx'::regclass,
+                            %s,
+                            'encode',
+                            NULL::tid,
+                            %s,
+                            NULL,
+                            '{"source": "a172-native-writer-lock"}'::jsonb
+                        )
+                        """,
+                        (doc_key, input_text),
+                    )
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_semantic_native_posting_writer_apply(
+                            'docs_native_body_idx'::regclass,
+                            8
+                        )
+                        """,
+                    )
+                    writer_status = worker_cur.fetchone()[0]
+                    if writer_status.get('applied') is not False:
+                        raise AssertionError(
+                            'busy native writer reported progress: '
+                            f'{writer_status}',
+                        )
+                    if writer_status.get('reason') != 'maintenance_lock_busy':
+                        raise AssertionError(
+                            'busy native writer returned wrong reason: '
+                            f'{writer_status}',
+                        )
+                    if writer_status.get('maintenance_lock_acquired') is not False:
+                        raise AssertionError(
+                            'busy native writer claimed lock ownership: '
+                            f'{writer_status}',
+                        )
+                    if writer_status.get('maintenance_lock_released') is not False:
+                        raise AssertionError(
+                            'busy native writer released an unowned lock: '
+                            f'{writer_status}',
+                        )
+
+                    worker_cur.execute('SELECT ii42_runtime_service_status()')
+                    service_after_busy = worker_cur.fetchone()[0]
+                    if int(service_after_busy['successes']) != successes_before:
+                        raise AssertionError(
+                            'busy native writer reached shared runtime: '
+                            f'before={successes_before}, '
+                            f'after={service_after_busy}',
+                        )
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_semantic_debt_status(
+                            'a172_service.semantic_debt'::regclass,
+                            'docs_native_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    debt_after_busy = worker_cur.fetchone()[0]
+                    if int(debt_after_busy['encoded_tuples']) != encoded_before:
+                        raise AssertionError(
+                            'busy native writer encoded debt despite lock: '
+                            f'before={debt_before}, after={debt_after_busy}',
+                        )
+                    if int(debt_after_busy['pending_total_tuples']) < 1:
+                        raise AssertionError(
+                            'busy native writer consumed pending debt: '
+                            f'{debt_after_busy}',
+                        )
+                    if bool(
+                        debt_after_busy['native_semantic_debt_log_present'],
+                    ) is not True:
+                        raise AssertionError(
+                            'busy native writer lost native debt log: '
+                            f'{debt_after_busy}',
+                        )
+
+                    worker_cur.execute(
+                        """
+                        SELECT count(*)
+                        FROM a172_service.generations
+                        WHERE generation_id = %s
+                        """,
+                        (delta_generation_id,),
+                    )
+                    generation_rows_after = int(worker_cur.fetchone()[0])
+                    if generation_rows_after != generation_rows_before:
+                        raise AssertionError(
+                            'busy native writer wrote generation-table rows: '
+                            f'before={generation_rows_before}, '
+                            f'after={generation_rows_after}',
+                        )
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_mutable_overlay_status(
+                            'a172_service.mutable_overlay'::regclass,
+                            'docs_native_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    overlay_after_busy = worker_cur.fetchone()[0]
+                    if (
+                        overlay_after_busy['delta_rows']
+                        != overlay_before['delta_rows']
+                        or overlay_after_busy['tombstone_rows']
+                        != overlay_before['tombstone_rows']
+                    ):
+                        raise AssertionError(
+                            'busy native writer changed SQL overlay: '
+                            f'before={overlay_before}, '
+                            f'after={overlay_after_busy}',
+                        )
+
+                    worker_cur.execute('SELECT ii42_onnxruntime_cache_state()')
+                    cache_state = worker_cur.fetchone()[0]
+                    if bool(cache_state['has_session']) is not False:
+                        raise AssertionError(
+                            'busy native writer created backend-local ONNX '
+                            f'cache: {cache_state}',
+                        )
+        finally:
+            if lock_acquired:
+                with lock_conn.cursor() as lock_cur:
+                    lock_cur.execute(
+                        """
+                        SELECT ii42_index_maintenance_unlock(
+                            'docs_native_body_idx'::regclass
+                        )
+                        """,
+                    )
+            lock_conn.commit()
+
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute('SELECT ii42_runtime_service_status()')
+            successes_before = int(cur.fetchone()[0]['successes'])
+
+            cur.execute(
+                """
+                SELECT ii42_model_semantic_native_posting_writer_apply(
+                    'docs_native_body_idx'::regclass,
+                    8
+                )
+                """,
+            )
+            writer_status = cur.fetchone()[0]
+            if writer_status.get('applied') is not True:
+                raise AssertionError(
+                    'post-lock native writer did not converge: '
+                    f'{writer_status}',
+                )
+            if (
+                writer_status.get('semantic_posting_materialization_route')
+                != 'native_semantic_append_merge_apply_from_encoded'
+            ):
+                raise AssertionError(
+                    'post-lock native writer used unexpected route: '
+                    f'{writer_status}',
+                )
+
+            cur.execute('SELECT ii42_runtime_service_status()')
+            successes_after = int(cur.fetchone()[0]['successes'])
+            if successes_after <= successes_before:
+                raise AssertionError(
+                    'post-lock native writer did not use shared runtime: '
+                    f'before={successes_before}, after={successes_after}',
+                )
+
+            cur.execute(
+                """
+                SELECT ii42_model_semantic_debt_status(
+                    'a172_service.semantic_debt'::regclass,
+                    'docs_native_body_idx'::regclass
+                )
+                """,
+            )
+            debt_status = cur.fetchone()[0]
+            if int(debt_status['pending_total_tuples']) != 0:
+                raise AssertionError(
+                    'post-lock native writer left pending debt: '
+                    f'{debt_status}',
+                )
+
+            cur.execute(
+                """
+                SELECT array_agg(doc_key ORDER BY rank)
+                FROM ii42_model_mutable_query_text(
+                    'docs_native_body_idx'::regclass,
+                    %s,
+                    8
+                )
+                """,
+                (input_text,),
+            )
+            doc_keys = cur.fetchone()[0] or []
+            if doc_key not in doc_keys:
+                raise AssertionError(
+                    'post-lock native writer query missed doc: '
+                    f'{doc_keys}',
+                )
+
+            cur.execute('SELECT ii42_onnxruntime_cache_state()')
+            cache_state = cur.fetchone()[0]
+            if bool(cache_state['has_session']) is not False:
+                raise AssertionError(
+                    'post-lock native writer created backend-local ONNX cache: '
+                    f'{cache_state}',
+                )
+
+
 def run_touch_lock_contention_probe(socket_dir: Path, port: int) -> None:
     dsn = f'host={socket_dir} port={port} dbname=postgres'
     doc_key = 'runtime-touch-lock-doc'
@@ -3366,6 +3661,10 @@ def main() -> None:
                 run_touch_lock_contention_probe(socket_dir, port)
                 run_dml_background_maintenance_probe(socket_dir, port)
                 run_native_dml_background_maintenance_probe(socket_dir, port)
+                run_native_posting_writer_lock_contention_probe(
+                    socket_dir,
+                    port,
+                )
                 run_concurrent_runtime_queries(socket_dir, port)
                 run_app_role_product_query(psql_bin, socket_dir, port)
                 run_shared_field_delta_probe(psql_bin, socket_dir, port)

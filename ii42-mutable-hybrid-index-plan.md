@@ -528,6 +528,12 @@ batch changes before apply, `ii42_model_semantic_native_posting_writer_apply_fro
 must reject the stale rows, leave debt and native side pages intact, avoid
 backend-local ONNX, release the maintenance lock on the error path, and allow a
 later ordinary public writer pass to converge.
+The ordinary public native posting writer now has the same non-blocking
+lock-contention proof: when another backend already owns the per-index
+maintenance lock, `ii42_model_semantic_native_posting_writer_apply(...)` returns
+`maintenance_lock_busy`, leaves SQL debt, native debt-log state, generation-table
+deltas, SQL overlay rows, shared-runtime counters, and backend-local ONNX state
+unchanged, then converges through append/merge after the lock is released.
 `ii42_model_semantic_debt_maintain_native(...)` remains only the explicit
 force-native operator/testing entrypoint, and it takes the same lock.
 
@@ -2365,6 +2371,9 @@ semantic page storage and lightweight multi-delta fold are therefore implemented
 and regression-covered at the lifecycle level. Automatic
 `ii42_index_try_maintain(...)` also proves the worker-facing native route can
 converge shared-runtime semantic debt without backend-local model ownership. The
+public native posting writer now also proves lock-busy no-progress semantics
+from a competing backend before converging the same debt through append/merge
+after the lock is released. The
 next implementation slice is replacing the remaining C/SPI lock-owned SQL writer
 bridge with direct native C posting ingestion, not basic tombstone visibility,
 delete-all lifecycle correctness, doc-id correctness, fold lifecycle

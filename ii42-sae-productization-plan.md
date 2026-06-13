@@ -2190,6 +2190,18 @@ Current completed slice:
      but it does not queue semantic encode debt or wake semantic maintenance.
      Explicit `ii42_index_maintain(...)` remains the operator-owned convergence
      path and the smoke verifies that stale/pending-write state clears there.
+130. A172/A210 now covers public native posting-writer lock contention with a
+     real competing backend. The runtime-enabled smoke holds
+     `docs_native_body_idx`'s maintenance lock from a second connection, records
+     pending native semantic debt, then calls
+     `ii42_model_semantic_native_posting_writer_apply(...)` through the public
+     C/SPI wrapper. The wrapper must return `maintenance_lock_busy` without
+     encoding, mutating native pages, writing generation-table or SQL-overlay
+     deltas, touching backend-local ONNX state, or claiming lock ownership. After
+     the lock is released, the same pending debt must converge through the
+     append/merge native-page route and remain query-visible. This hardens the
+     current C/SPI seam while preserving the final-writer truth that
+     `single_call_c_index_am_posting_writer_attached` stays false.
 
 Next engineering work:
 
