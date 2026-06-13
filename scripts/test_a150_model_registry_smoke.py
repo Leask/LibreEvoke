@@ -6303,7 +6303,8 @@ def a210_dml_delete_vacuum_setup_sql(model_path: Path) -> str:
     return f'''
     CREATE TABLE docs_dml_delete (
         id serial PRIMARY KEY,
-        body text
+        body text,
+        note text
     );
     INSERT INTO docs_dml_delete (body)
     VALUES ('dml delete seed row');
@@ -6422,6 +6423,30 @@ def a210_dml_delete_vacuum_setup_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'A210 DML encode maintain_due delta mismatch: %',
                 overlay_status;
+        END IF;
+
+        UPDATE docs_dml_delete
+        SET note = 'automatic semantic dml unchanged update ignored'
+        WHERE id = 1
+        RETURNING ctid INTO probe_ctid;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_dml_delete_a150_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (debt_status->>'pending_total_tuples')::int <> 0
+            OR (
+                debt_status->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                debt_status
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 DML non-indexed update recorded semantic debt: %',
+                debt_status;
         END IF;
 
         UPDATE docs_dml_delete

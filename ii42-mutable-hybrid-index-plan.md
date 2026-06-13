@@ -205,8 +205,10 @@ Verified A200e/A200f properties:
   rows into the native debt-log pages. The A210 smoke now drives both
   insert-origin and changed-update encode debt rows through
   `ii42_index_maintain_due(...)` and verifies the resulting semantic deltas plus
-  clean native debt-log mirrors, so ordinary eventual INSERT/changed-UPDATE
-  semantic debt has an automatic convergence proof. Direct native debt ownership
+  clean native debt-log mirrors. The same fixture verifies that non-indexed
+  updates do not create semantic debt. Ordinary eventual INSERT/changed-UPDATE
+  semantic debt therefore has an automatic convergence proof without expanding
+  maintenance pressure for unrelated updates. Direct native debt ownership
   remains a later step.
 - heap deletes follow PostgreSQL index-AM semantics: there is no per-row DELETE
   statement callback, so ii42 records semantic delete debt from the

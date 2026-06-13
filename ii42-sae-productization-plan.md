@@ -141,9 +141,10 @@ Implemented and verified:
   convergence and clean after explicit maintenance. The same smoke now also
   lets `ii42_index_maintain_due(...)` consume insert-origin and changed-update
   semantic encode debt rows and verifies the resulting delta overlay plus clean
-  native debt-log mirror, so foreground INSERT/changed-UPDATE encode debt and
-  VACUUM-origin delete debt both have automatic maintenance convergence
-  coverage;
+  native debt-log mirror, while non-indexed updates do not create semantic
+  debt. Foreground INSERT/changed-UPDATE encode debt and VACUUM-origin delete
+  debt both have automatic maintenance convergence coverage without expanding
+  semantic maintenance pressure for unrelated updates;
 - Query SRF result TIDs now follow the same HOT/MVCC visibility boundary used
   by PostgreSQL index scans. The visibility helper returns the currently visible
   heap tuple TID for SQL-facing SRF results, so non-indexed HOT updates do not
