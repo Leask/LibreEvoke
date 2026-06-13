@@ -176,6 +176,7 @@ def runtime_service_sql(model_path: Path) -> str:
         service_status jsonb;
         runtime_status jsonb;
         deployment_status jsonb;
+        query_encoder_status jsonb;
         actual int[];
         expected int[] := ARRAY[1, 0, 2]::int[];
     BEGIN
@@ -206,6 +207,33 @@ def runtime_service_sql(model_path: Path) -> str:
         )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'text query should be deployment-ready: %',
                 deployment_status;
+        END IF;
+
+        SELECT ii42_model_query_encoder_status('docs_body_idx'::regclass)
+        INTO query_encoder_status;
+        IF (
+            query_encoder_status
+            ->>'query_time_encoder_product_path_ready'
+        )::boolean IS DISTINCT FROM true
+            OR query_encoder_status->>'product_query_model_holder'
+                <> 'shared_runtime_service'
+            OR (
+                query_encoder_status
+                ->>'runtime_service_required_for_product_query'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                query_encoder_status
+                ->>'backend_local_model_session_allowed_for_product_query'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                query_encoder_status
+                ->>'backend_local_onnx_fallback_attached'
+            )::boolean IS DISTINCT FROM false
+            OR query_encoder_status->>'backend_local_onnx_fallback_blocker'
+                <> 'product_query_requires_shared_runtime_service' THEN
+            RAISE EXCEPTION
+                'query encoder shared-holder boundary mismatch: %',
+                query_encoder_status;
         END IF;
 
         SELECT array_agg(doc_ord ORDER BY rank)
