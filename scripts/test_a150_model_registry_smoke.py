@@ -4388,6 +4388,18 @@ def a200c_semantic_debt_sql() -> str:
                 RAISE;
             END IF;
         END;
+        BEGIN
+            UPDATE docs
+            SET body = 'realtime semantic update must fail before debt'
+            WHERE id = 1;
+            RAISE EXCEPTION
+                'A210 realtime semantic UPDATE unexpectedly queued debt';
+        EXCEPTION WHEN others THEN
+            IF SQLERRM NOT LIKE
+                'ii42 realtime model-backed DML requires synchronous semantic posting%' THEN
+                RAISE;
+            END IF;
+        END;
         ALTER INDEX docs_a150_idx SET (consistency = 'eventual');
 
         SELECT ii42_model_semantic_debt_status(
