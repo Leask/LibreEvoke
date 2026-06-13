@@ -16546,6 +16546,27 @@ mutable BM25+SAE indexes: after success, foreground queries no longer need the
 native semantic tail or tombstone side pages for the folded generation.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_tail_fold_apply_locked(
+    index_name regclass,
+    impact_head_size int4 DEFAULT NULL
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME',
+    'ii42_model_semantic_native_tail_fold_apply_locked'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_tail_fold_apply_locked(
+    regclass,
+    int4
+) IS
+$ii42_comment$
+Run the A210 native semantic tail-fold apply path while the caller already owns
+the per-index maintenance lock. This is a C/SPI lifecycle seam around the
+existing C-builder/native-page primitives: it keeps the direct fold result
+shape, adds wrapper/manifest diagnostics, and keeps the final single C/index-AM
+tail-fold implementation explicitly unattached.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_native_tail_fold_manifest_status(
     index_name regclass
 )
@@ -18577,7 +18598,30 @@ BEGIN
             'requires_debt_converged', true,
             'pending_total_tuples', pending_total,
             'failed_tuples', failed_rows,
-            'execution_route', 'ii42_model_semantic_native_tail_fold',
+            'tail_fold_apply_locked_attached',
+                to_regprocedure(
+                    'ii42_model_semantic_native_tail_fold_apply_locked'
+                    || '(regclass,int4)'
+                ) IS NOT NULL,
+            'tail_fold_apply_contract',
+                CASE
+                    WHEN to_regprocedure(
+                        'ii42_model_semantic_native_tail_fold_apply_locked'
+                        || '(regclass,int4)'
+                    ) IS NOT NULL
+                    THEN 'A210.native_tail_fold_apply_locked.v1'
+                    ELSE NULL
+                END,
+            'execution_route',
+                CASE
+                    WHEN to_regprocedure(
+                        'ii42_model_semantic_native_tail_fold_apply_locked'
+                        || '(regclass,int4)'
+                    ) IS NOT NULL
+                    THEN 'ii42_model_semantic_native_tail_fold_apply_locked'
+                    ELSE 'ii42_model_semantic_native_tail_fold'
+                END,
+            'single_call_c_index_am_tail_fold_attached', false,
             'next_implementation_step',
                 CASE
                     WHEN native_tail_fold_due
@@ -19279,7 +19323,7 @@ BEGIN
                     false
                 ) THEN
                     native_tail_fold_apply :=
-                        ii42_model_semantic_native_tail_fold(
+                        ii42_model_semantic_native_tail_fold_apply_locked(
                             index_name,
                             NULL
                         );

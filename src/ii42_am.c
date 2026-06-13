@@ -942,6 +942,7 @@ Datum ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS);
 Datum ii42_model_semantic_native_posting_writer_apply_from_encoded(
     PG_FUNCTION_ARGS
 );
+Datum ii42_model_semantic_native_tail_fold_apply_locked(PG_FUNCTION_ARGS);
 Datum ii42_model_try_encode_text_c(PG_FUNCTION_ARGS);
 Datum ii42_field_aware_query_tokens(PG_FUNCTION_ARGS);
 static void ii42_am_scan_init(
@@ -6411,6 +6412,232 @@ ii42_model_semantic_native_posting_writer_apply_from_encoded(PG_FUNCTION_ARGS)
         {
             ii42_am_maintenance_unlock(index_oid);
         }
+        SPI_finish();
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
+
+    PG_RETURN_POINTER(result);
+}
+
+PG_FUNCTION_INFO_V1(ii42_model_semantic_native_tail_fold_apply_locked);
+Datum
+ii42_model_semantic_native_tail_fold_apply_locked(PG_FUNCTION_ARGS)
+{
+    Oid index_oid;
+    int32 impact_head_size = 0;
+    bool impact_head_size_isnull;
+    Relation indexRelation;
+    Oid argtypes[2] = {OIDOID, INT4OID};
+    Datum values[2];
+    char nulls[2] = {' ', ' '};
+    char *schema_name = NULL;
+    char *query;
+    int spi_result;
+    Datum result_datum;
+    bool isnull = false;
+    Jsonb *result_tmp;
+    Jsonb *result;
+    Size result_size;
+
+    if (PG_ARGISNULL(0))
+    {
+        ereport(
+            ERROR,
+            (errmsg("ii42 native semantic tail fold index is required"))
+        );
+    }
+    index_oid = PG_GETARG_OID(0);
+    impact_head_size_isnull = PG_ARGISNULL(1);
+    if (!impact_head_size_isnull)
+    {
+        impact_head_size = PG_GETARG_INT32(1);
+        if (impact_head_size < 1)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 native semantic tail fold impact_head_size "
+                        "must be >= 1"))
+            );
+        }
+    }
+
+    ii42_init_reloptions();
+    indexRelation = index_open(index_oid, AccessShareLock);
+    PG_TRY();
+    {
+        ii42_am_require_index_relation(indexRelation);
+        ii42_am_require_index_owner(indexRelation);
+    }
+    PG_FINALLY();
+    {
+        index_close(indexRelation, AccessShareLock);
+    }
+    PG_END_TRY();
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(ERROR, (errmsg("SPI_connect failed: %d", spi_result)));
+    }
+
+    PG_TRY();
+    {
+        spi_result = SPI_execute(
+            "SELECT n.nspname "
+            "FROM pg_catalog.pg_extension e "
+            "JOIN pg_catalog.pg_namespace n ON n.oid = e.extnamespace "
+            "WHERE e.extname = 'ii42'",
+            true,
+            1
+        );
+        if (spi_result != SPI_OK_SELECT)
+        {
+            ereport(ERROR, (errmsg("SPI_execute failed: %d", spi_result)));
+        }
+        if (SPI_processed > 0)
+        {
+            schema_name = SPI_getvalue(
+                SPI_tuptable->vals[0],
+                SPI_tuptable->tupdesc,
+                1
+            );
+        }
+        if (schema_name == NULL)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 extension schema could not be resolved"))
+            );
+        }
+
+        query = psprintf(
+            "WITH before_plan AS ("
+            "    SELECT %s.ii42_model_semantic_native_tail_fold_plan("
+            "        $1::oid::regclass, $2"
+            "    ) AS p"
+            "), fold_apply AS ("
+            "    SELECT CASE WHEN COALESCE("
+            "        (before_plan.p->>'fold_ready')::boolean, false"
+            "    ) THEN "
+            "        %s.ii42_model_semantic_native_tail_fold("
+            "            $1::oid::regclass, $2"
+            "        ) "
+            "    ELSE jsonb_build_object("
+            "        'api_version', 'A210',"
+            "        'operation', 'semantic_native_tail_fold',"
+            "        'index_name', $1::oid::regclass::text,"
+            "        'applied', false,"
+            "        'fold_blocker', COALESCE("
+            "            before_plan.p->>'fold_blocker',"
+            "            'fold_not_ready'"
+            "        ),"
+            "        'native_execution_profile', jsonb_build_object("
+            "            'route', 'c_spi_native_tail_fold_apply_locked',"
+            "            'source', 'native_semantic_tail_fold_plan',"
+            "            'target', 'active_base_generation',"
+            "            'heap_scan_required', false,"
+            "            'c_index_am_fold_attached', false,"
+            "            'next_c_migration_step',"
+            "                'single_c_index_am_tail_fold'"
+            "        )"
+            "    ) END AS f "
+            "    FROM before_plan"
+            "), manifest_status AS ("
+            "    SELECT CASE WHEN COALESCE("
+            "        (fold_apply.f->>'applied')::boolean, false"
+            "    ) THEN "
+            "        %s.ii42_model_semantic_native_tail_fold_manifest_status("
+            "            $1::oid::regclass"
+            "        ) "
+            "    ELSE '{}'::jsonb END AS s "
+            "    FROM fold_apply"
+            ") "
+            "SELECT fold_apply.f || jsonb_build_object("
+            "    'tail_fold_entrypoint',"
+            "        'c_spi_native_tail_fold_apply_locked',"
+            "    'tail_fold_contract_version',"
+            "        'A210.native_tail_fold_apply_locked.v1',"
+            "    'caller_must_hold_maintenance_lock', true,"
+            "    'single_call_c_spi_native_tail_fold_attached', true,"
+            "    'single_call_c_index_am_tail_fold_attached', false,"
+            "    'current_orchestration',"
+            "        'c_spi_native_tail_fold_apply_over_c_primitives',"
+            "    'target_orchestration', 'single_c_index_am_tail_fold',"
+            "    'before_fold_ready', COALESCE("
+            "        (before_plan.p->>'fold_ready')::boolean, false"
+            "    ),"
+            "    'before_fold_blocker', COALESCE("
+            "        before_plan.p->>'fold_blocker', 'none'"
+            "    ),"
+            "    'manifest_status_after', manifest_status.s,"
+            "    'before_plan', before_plan.p"
+            ") "
+            "FROM before_plan, fold_apply, manifest_status",
+            quote_identifier(schema_name),
+            quote_identifier(schema_name),
+            quote_identifier(schema_name)
+        );
+
+        values[0] = ObjectIdGetDatum(index_oid);
+        if (impact_head_size_isnull)
+        {
+            values[1] = (Datum) 0;
+            nulls[1] = 'n';
+        }
+        else
+        {
+            values[1] = Int32GetDatum(impact_head_size);
+        }
+
+        spi_result = SPI_execute_with_args(
+            query,
+            2,
+            argtypes,
+            values,
+            nulls,
+            false,
+            0
+        );
+        if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
+        {
+            uint64 processed = SPI_processed;
+
+            ereport(
+                ERROR,
+                (
+                    errmsg("ii42 native semantic tail fold apply failed"),
+                    errdetail(
+                        "SPI result %d, processed " UINT64_FORMAT ".",
+                        spi_result,
+                        processed
+                    )
+                )
+            );
+        }
+
+        result_datum = SPI_getbinval(
+            SPI_tuptable->vals[0],
+            SPI_tuptable->tupdesc,
+            1,
+            &isnull
+        );
+        if (isnull)
+        {
+            ereport(
+                ERROR,
+                (errmsg("ii42 native semantic tail fold apply returned null"))
+            );
+        }
+
+        result_tmp = DatumGetJsonbP(result_datum);
+        result_size = VARSIZE_ANY(result_tmp);
+        result = (Jsonb *) SPI_palloc(result_size);
+        memcpy(result, result_tmp, result_size);
+        SPI_finish();
+    }
+    PG_CATCH();
+    {
         SPI_finish();
         PG_RE_THROW();
     }

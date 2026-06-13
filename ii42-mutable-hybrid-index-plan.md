@@ -324,6 +324,15 @@ consume the maintenance pass. Ordinary counter-only or incomplete lexical
 payload debt still falls through to the heap-backed rebuild path, because those
 states are lexical payload availability problems rather than native lifecycle
 corruption.
+Native tail fold apply now also has the same migration seam as the posting
+writer. `ii42_model_semantic_native_tail_fold_apply_locked(...)` is a C/SPI
+entrypoint for callers that already hold the per-index maintenance lock. It
+delegates to the existing strict fold plan/apply/manifest flow, preserves the
+direct `semantic_native_tail_fold` result shape, and attaches post-fold manifest
+status plus wrapper diagnostics. Native-only semantic maintenance now uses that
+locked entrypoint when the tail is fold-ready, while
+`single_call_c_index_am_tail_fold_attached=false` remains explicit until the
+final C/index-AM fold implementation replaces the C/SPI seam.
 
 The current A210 slice also splits payload construction into
 `ii42_model_semantic_native_ingestion_build_payload_from_encoded(...)`. The

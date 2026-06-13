@@ -1894,6 +1894,15 @@ Current completed slice:
      through to lexical online rebuild. Counter-only and incomplete lexical
      delta payloads still keep the old heap-backed rebuild fallback; only
      native side-page structural invalidity is promoted to a lifecycle blocker.
+109. A210 adds a C/SPI locked entrypoint for native semantic tail fold apply.
+     `ii42_model_semantic_native_tail_fold_apply_locked(...)` wraps the
+     existing fold plan/apply/manifest path under the caller-owned maintenance
+     lock, returns the same `semantic_native_tail_fold` result shape, and adds
+     wrapper plus post-fold manifest diagnostics. Native-only semantic
+     maintenance now calls this locked entrypoint when a converged native tail
+     is fold-ready. This reduces the remaining migration surface to the final
+     single C/index-AM tail-fold implementation; it does not claim that final
+     implementation is attached.
 
 Next engineering work:
 
