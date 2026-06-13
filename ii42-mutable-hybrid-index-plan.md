@@ -211,7 +211,11 @@ Verified A200e/A200f properties:
   maintenance pressure for unrelated updates. The fixture also queries the
   affected rows before semantic convergence, proving that eventual mode keeps
   INSERT, indexed UPDATE, and non-indexed HOT-style UPDATE results SQL-visible
-  through the ordinary BM25/SRF path while semantic maintenance catches up.
+  through the ordinary BM25/SRF path while semantic maintenance catches up. The
+  native DML fixture now also mirrors the SQL overlay rollback contract: a
+  transaction-local native INSERT records pending debt inside the transaction,
+  but rollback leaves no heap row, SQL ledger row, SQL overlay/generation bridge
+  row, native debt-log counter drift, or shared-runtime maintenance work.
   Direct native debt ownership remains a later step.
 - heap deletes follow PostgreSQL index-AM semantics: there is no per-row DELETE
   statement callback, so ii42 records semantic delete debt from the

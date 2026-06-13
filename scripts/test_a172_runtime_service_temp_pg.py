@@ -1062,6 +1062,7 @@ def run_native_dml_background_maintenance_probe(
     dsn = f'host={socket_dir} port={port} dbname=postgres'
     insert_body = 'automatic native runtime service dml insert'
     update_body = 'automatic native runtime service dml update'
+    rollback_body = 'aborted native runtime service dml insert'
 
     with psycopg.connect(dsn, autocommit=True) as conn:
         with conn.cursor() as cur:
@@ -1313,10 +1314,125 @@ def run_native_dml_background_maintenance_probe(
                         f'doc_key={doc_key}, rows={rows}',
                     )
 
+            def assert_no_native_rollback_residue(
+                doc_key: str,
+                heap_tid: object,
+            ) -> None:
+                cur.execute(
+                    """
+                    SELECT count(*)
+                    FROM docs_native
+                    WHERE id = 4
+                        OR body = %s
+                    """,
+                    (rollback_body,),
+                )
+                heap_rows = int(cur.fetchone()[0])
+                if heap_rows != 0:
+                    raise AssertionError(
+                        f'native rollback left heap rows: {heap_rows}',
+                    )
+
+                cur.execute(
+                    """
+                    SELECT count(*)
+                    FROM a172_service.semantic_debt
+                    WHERE index_oid = 'docs_native_body_idx'::regclass
+                        AND (
+                            input_text = %s
+                            OR doc_key = %s
+                            OR heap_tid = %s::tid
+                        )
+                    """,
+                    (rollback_body, doc_key, str(heap_tid)),
+                )
+                debt_rows = int(cur.fetchone()[0])
+                if debt_rows != 0:
+                    raise AssertionError(
+                        f'native rollback left semantic debt: {debt_rows}',
+                    )
+
+                assert_native_sql_bridge_empty('rollback')
+
             cur.execute('SELECT ii42_onnxruntime_cache_clear()')
             initial_debt = native_debt_status()
             encoded_before = int(initial_debt['encoded_tuples'])
             cleared_before = int(initial_debt['cleared_tuples'])
+            pending_before = int(initial_debt['pending_total_tuples'])
+            native_log_before = bool(
+                initial_debt['native_semantic_debt_log_present'],
+            )
+
+            rollback_successes_before = runtime_successes()
+            with psycopg.connect(dsn, autocommit=False) as rollback_conn:
+                with rollback_conn.cursor() as rollback_cur:
+                    rollback_cur.execute(
+                        """
+                        INSERT INTO docs_native (id, body)
+                        VALUES (4, %s)
+                        RETURNING ctid
+                        """,
+                        (rollback_body,),
+                    )
+                    rollback_tid = rollback_cur.fetchone()[0]
+                    rollback_cur.execute(
+                        """
+                        SELECT doc_key
+                        FROM a172_service.semantic_debt
+                        WHERE index_oid = 'docs_native_body_idx'::regclass
+                            AND heap_tid = %s::tid
+                            AND input_text = %s
+                            AND operation = 'encode'
+                            AND state = 'pending'
+                        ORDER BY updated_at DESC
+                        LIMIT 1
+                        """,
+                        (str(rollback_tid), rollback_body),
+                    )
+                    row = rollback_cur.fetchone()
+                    if row is None:
+                        raise AssertionError(
+                            'native rollback probe did not record '
+                            'transactional debt',
+                        )
+                    rollback_doc_key = row[0]
+                rollback_conn.rollback()
+
+            time.sleep(1.2)
+            assert_no_native_rollback_residue(
+                rollback_doc_key,
+                rollback_tid,
+            )
+            rollback_debt_after = native_debt_status()
+            if (
+                int(rollback_debt_after['pending_total_tuples'])
+                    != pending_before
+                or int(rollback_debt_after['encoded_tuples'])
+                    != encoded_before
+                or int(rollback_debt_after['cleared_tuples'])
+                    != cleared_before
+                or bool(
+                    rollback_debt_after[
+                        'native_semantic_debt_log_present'
+                    ],
+                ) != native_log_before
+            ):
+                raise AssertionError(
+                    'native rollback changed semantic debt counters: '
+                    f'before={initial_debt}, after={rollback_debt_after}',
+                )
+            rollback_successes_after = runtime_successes()
+            if rollback_successes_after != rollback_successes_before:
+                raise AssertionError(
+                    'native rollback reached shared runtime service: '
+                    f'before={rollback_successes_before}, '
+                    f'after={rollback_successes_after}',
+                )
+            assert_native_query_omits_doc(
+                rollback_body,
+                rollback_doc_key,
+                'rollback',
+            )
 
             successes_before_insert = runtime_successes()
             cur.execute(

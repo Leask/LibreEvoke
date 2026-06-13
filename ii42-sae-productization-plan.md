@@ -180,7 +180,11 @@ Implemented and verified:
   that eventual-mode INSERT, changed UPDATE, and non-indexed HOT-style UPDATE
   rows remain SQL-visible through the BM25/SRF path before semantic convergence,
   while deleted rows are already filtered by the SQL SRF path before VACUUM
-  records semantic delete debt and stay hidden after tombstone convergence;
+  records semantic delete debt and stay hidden after tombstone convergence. The
+  native path now also has rollback symmetry coverage: a transaction-local
+  native INSERT records semantic debt while open, then rollback leaves no heap
+  row, SQL debt, SQL overlay/generation bridge row, native debt-log counter
+  drift, or shared-runtime maintenance work;
 - Query SRF result TIDs now follow the same HOT/MVCC visibility boundary used
   by PostgreSQL index scans. The visibility helper returns the currently visible
   heap tuple TID for SQL-facing SRF results, so non-indexed HOT updates do not
