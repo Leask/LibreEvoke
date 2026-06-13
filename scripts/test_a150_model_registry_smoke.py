@@ -4376,6 +4376,32 @@ def a200c_semantic_debt_sql() -> str:
                 debt_status;
         END IF;
 
+        ALTER INDEX docs_a150_idx SET (consistency = 'realtime');
+        BEGIN
+            INSERT INTO docs (body)
+            VALUES ('realtime semantic dml must fail before debt');
+            RAISE EXCEPTION
+                'A210 realtime semantic DML unexpectedly queued debt';
+        EXCEPTION WHEN others THEN
+            IF SQLERRM NOT LIKE
+                'ii42 realtime model-backed DML requires synchronous semantic posting%' THEN
+                RAISE;
+            END IF;
+        END;
+        ALTER INDEX docs_a150_idx SET (consistency = 'eventual');
+
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (debt_status->>'pending_total_tuples')::int <> 0 THEN
+            RAISE EXCEPTION
+                'A210 realtime semantic DML left pending debt: %',
+                debt_status;
+        END IF;
+
         INSERT INTO docs (body)
         VALUES ('automatic semantic dml bridge')
         RETURNING ctid INTO dml_bridge_ctid;

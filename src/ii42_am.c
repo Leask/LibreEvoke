@@ -21271,6 +21271,37 @@ ii42_am_record_semantic_dml_encode_debt(
     {
         return;
     }
+    if (ii42_am_get_consistency(indexRelation) ==
+        II42_AM_CONSISTENCY_REALTIME)
+    {
+        /*
+         * Realtime is an all-components promise: lexical postings and semantic
+         * postings must become current together. Until the synchronous
+         * semantic posting writer is attached, accepting the write and only
+         * recording encode debt would turn realtime into BM25-fresh/SAE-stale
+         * hybrid state. Eventual indexes intentionally use this debt path.
+         */
+        ereport(
+            ERROR,
+            (
+                errmsg(
+                    "ii42 realtime model-backed DML requires synchronous "
+                    "semantic posting for index \"%s\"",
+                    RelationGetRelationName(indexRelation)
+                ),
+                errdetail(
+                    "This index has semantic DML debt configured, but the "
+                    "synchronous realtime semantic posting writer is not "
+                    "attached."
+                ),
+                errhint(
+                    "Use consistency=eventual for deferred semantic "
+                    "maintenance, or retry after the realtime semantic "
+                    "posting writer is attached."
+                )
+            )
+        );
+    }
 
     doc_key = ii42_am_semantic_doc_key_from_tid(heap_tid);
     ii42_am_record_semantic_debt_record(

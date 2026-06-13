@@ -2110,6 +2110,13 @@ Current completed slice:
      path by letting `ii42_index_maintain_due(...)` consume the VACUUM-origin
      delete debt and verify the resulting tombstones instead of manually
      resolving the debt rows.
+128. A210 now makes realtime model-backed DML fail fast before semantic debt is
+     queued. If a mutable model-backed index has semantic overlay/debt reloptions
+     and a foreground INSERT or changed UPDATE would need semantic encode debt,
+     the index AM rejects the write while the synchronous semantic posting writer
+     remains unattached. Eventual mode still records the same encode debt and
+     converges through maintenance. This keeps `realtime` from becoming
+     BM25-fresh/SAE-stale state that only fails later at query time.
 
 Next engineering work:
 

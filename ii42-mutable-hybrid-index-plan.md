@@ -1431,7 +1431,11 @@ Phase 1/2 implementation:
   impossible realtime query does not consume shared runtime/model work first.
   The lower-level atom-query path performs the same pending-debt preflight before
   overlay relation access, so realtime semantic debt cannot fall through into
-  local overlay scans or temp-table setup;
+  local overlay scans or temp-table setup. Realtime semantic DML is now guarded
+  at the index-AM debt-recording boundary as well: if a model-backed index has
+  semantic overlay/debt reloptions and the semantic input changes, the write
+  fails until a synchronous semantic posting writer is attached. Eventual
+  remains the recommended mutable policy for deferred semantic maintenance;
 - semantic shared-holder readiness now separates three foreground states:
   `semantic_delta_query_complete` means the current semantic delta is usable by
   the foreground query, `semantic_delta_foreground_offload_active` means a
@@ -2269,8 +2273,6 @@ maintenance-lock cleanup.
 
 ## Open Questions
 
-- Should model-backed `realtime` be disabled until synchronous encoding is
-  proven acceptable?
 - Should semantic pending docs be query-visible as BM25-only candidates under
   `eventual`, or should hybrid query explicitly mark them as semantically
   missing?
