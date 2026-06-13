@@ -2209,7 +2209,10 @@ now records another semantic debt row, commits a
 `ii42_index_touch_maintenance()` wakeup, and waits for the background worker to
 fold that debt through the shared runtime service. This covers the direct
 maintenance encode path, the due-helper path, and the committed touch/worker
-automatic maintenance path, not only the query path.
+automatic maintenance path, not only the query path. It also performs a real
+eventual `INSERT` into the model-backed table, verifies that `ii42_aminsert`
+records semantic encode debt, and waits for the post-commit background worker
+to materialize that DML row through the same shared-runtime boundary.
 The embedded index-AM query encoder and final posting storage remain unattached,
 so future writer work has a precise blocker surface instead of a loose TODO.
 Aggregate mutable maintenance status embeds the same profile and mirrors the
