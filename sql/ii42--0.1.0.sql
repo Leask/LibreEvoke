@@ -11630,6 +11630,7 @@ DECLARE
     empty_encoded_apply jsonb := '{}'::jsonb;
     merge_encoded_apply jsonb := '{}'::jsonb;
     encoded_apply jsonb := '{}'::jsonb;
+    after_native_state jsonb := '{}'::jsonb;
     effective_head_size int4 := COALESCE(impact_head_size, 128);
     encoded_apply_reason text := 'encoded_data_plane_not_applied';
     encoded_apply_error text;
@@ -11707,6 +11708,8 @@ BEGIN
         END;
     END IF;
 
+    after_native_state := ii42_generation_cache_state_json(index_name);
+
     RETURN jsonb_build_object(
         'api_version', 'A210',
         'operation',
@@ -11759,6 +11762,66 @@ BEGIN
                 batch_plan->>'batch_manifest_sha256'
             )
     ) || jsonb_build_object(
+        'lock_owned_native_page_validation_checked', true,
+        'lock_owned_native_page_validation_source',
+            'ii42_generation_cache_state_json_after_lock_owned_apply',
+        'lock_owned_native_semantic_delta_present',
+            COALESCE(
+                (
+                    after_native_state
+                    #>>'{native_semantic_delta,present}'
+                )::boolean,
+                false
+            ),
+        'lock_owned_native_semantic_delta_valid',
+            COALESCE(
+                (
+                    after_native_state
+                    #>>'{native_semantic_delta,valid}'
+                )::boolean,
+                false
+            ),
+        'lock_owned_native_semantic_debt_log_present',
+            COALESCE(
+                (
+                    after_native_state
+                    #>>'{native_semantic_debt,log_present}'
+                )::boolean,
+                false
+            ),
+        'lock_owned_native_semantic_debt_log_valid',
+            COALESCE(
+                (
+                    after_native_state
+                    #>>'{native_semantic_debt,log_valid}'
+                )::boolean,
+                false
+            ),
+        'lock_owned_native_semantic_tombstone_present',
+            COALESCE(
+                (
+                    after_native_state
+                    #>>'{native_semantic_tombstone,present}'
+                )::boolean,
+                false
+            ),
+        'lock_owned_native_semantic_tombstone_valid',
+            COALESCE(
+                (
+                    after_native_state
+                    #>>'{native_semantic_tombstone,valid}'
+                )::boolean,
+                false
+            ),
+        'lock_owned_native_page_validation',
+            jsonb_build_object(
+                'native_semantic_delta',
+                    after_native_state->'native_semantic_delta',
+                'native_semantic_debt',
+                    after_native_state->'native_semantic_debt',
+                'native_semantic_tombstone',
+                    after_native_state->'native_semantic_tombstone'
+            ),
         'semantic_posting_materialization_route', CASE
             WHEN empty_encoded_apply->>'operation'
                 = 'semantic_native_ingestion_apply_empty_tail_from_encoded'
@@ -11858,6 +11921,7 @@ DECLARE
     encoded_apply jsonb := '{}'::jsonb;
     maintain_result jsonb := '{}'::jsonb;
     after_plan jsonb;
+    after_native_state jsonb := '{}'::jsonb;
     encoded_apply_attempted boolean := false;
     encoded_apply_used boolean := false;
     fallback_to_internal boolean := false;
@@ -12066,6 +12130,7 @@ BEGIN
         index_name,
         max_rows
     );
+    after_native_state := ii42_generation_cache_state_json(index_name);
 
     RETURN jsonb_build_object(
         'api_version', 'A210',
@@ -12157,6 +12222,66 @@ BEGIN
                 'none'
             )
     ) || jsonb_build_object(
+        'lock_owned_native_page_validation_checked', true,
+        'lock_owned_native_page_validation_source',
+            'ii42_generation_cache_state_json_after_lock_owned_apply',
+        'lock_owned_native_semantic_delta_present',
+            COALESCE(
+                (
+                    after_native_state
+                    #>>'{native_semantic_delta,present}'
+                )::boolean,
+                false
+            ),
+        'lock_owned_native_semantic_delta_valid',
+            COALESCE(
+                (
+                    after_native_state
+                    #>>'{native_semantic_delta,valid}'
+                )::boolean,
+                false
+            ),
+        'lock_owned_native_semantic_debt_log_present',
+            COALESCE(
+                (
+                    after_native_state
+                    #>>'{native_semantic_debt,log_present}'
+                )::boolean,
+                false
+            ),
+        'lock_owned_native_semantic_debt_log_valid',
+            COALESCE(
+                (
+                    after_native_state
+                    #>>'{native_semantic_debt,log_valid}'
+                )::boolean,
+                false
+            ),
+        'lock_owned_native_semantic_tombstone_present',
+            COALESCE(
+                (
+                    after_native_state
+                    #>>'{native_semantic_tombstone,present}'
+                )::boolean,
+                false
+            ),
+        'lock_owned_native_semantic_tombstone_valid',
+            COALESCE(
+                (
+                    after_native_state
+                    #>>'{native_semantic_tombstone,valid}'
+                )::boolean,
+                false
+            ),
+        'lock_owned_native_page_validation',
+            jsonb_build_object(
+                'native_semantic_delta',
+                    after_native_state->'native_semantic_delta',
+                'native_semantic_debt',
+                    after_native_state->'native_semantic_debt',
+                'native_semantic_tombstone',
+                    after_native_state->'native_semantic_tombstone'
+            ),
         'lock_owned_encoded_data_plane_attempted', encoded_apply_attempted,
         'lock_owned_encoded_data_plane_used', encoded_apply_used,
         'lock_owned_encoded_apply_reason', encoded_apply_reason,

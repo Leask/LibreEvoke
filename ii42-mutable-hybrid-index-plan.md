@@ -1974,6 +1974,14 @@ delta, native debt-log, and native tombstone present/valid state. This makes the
 public seam prove that native side-page lifecycle state is structurally readable
 after apply, while still keeping `single_call_c_index_am_posting_writer_attached`
 false until the final index-AM writer body replaces C/SPI orchestration.
+The lock-owned worker/manual posting-writer seam now emits the equivalent
+`lock_owned_native_page_validation` object after mutation. This matters because
+background workers, `ii42_index_maintain_due(...)`, and direct
+`ii42_index_try_maintain(...)` priority semantic maintenance can call
+`ii42_model_semantic_native_posting_writer_apply_locked(...)` without going
+through the public C wrapper. Those paths now prove that native semantic delta,
+native debt-log, and native tombstone pages are readable and valid at the seam
+where the final C/index-AM writer will attach.
 `ii42_model_semantic_native_ingestion_encoded_handoff_profile(...)` now moves
 the pre-encoded worker handoff validation into C as well. Empty-tail and
 append/merge page-apply builders both consume that single profile for

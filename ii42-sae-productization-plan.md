@@ -1864,6 +1864,16 @@ Current completed slice:
      pass from folding or publishing unrelated lexical debt ahead of a native
      semantic tail that is already fold-ready, while still leaving ordinary
      non-priority semantic debt below lexical rebuild pressure.
+106. A210 makes the lock-owned native posting-writer seam prove native side-page
+     state as well. Both
+     `ii42_model_semantic_native_posting_writer_apply_locked(...)` and
+     `ii42_model_semantic_native_posting_writer_apply_from_encoded_locked(...)`
+     now attach `lock_owned_native_page_validation` sourced from
+     `ii42_generation_cache_state_json(...)` after mutation. This gives
+     worker-driven maintenance, SQL due-helper maintenance, and manual
+     lock-owned calls the same post-apply native semantic delta/debt/tombstone
+     validity signal that the public C/SPI wrappers already expose, without
+     claiming the final C/index-AM posting writer is attached.
 
 Next engineering work:
 

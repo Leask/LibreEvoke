@@ -5866,6 +5866,25 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 #>>'{lock_owned_apply,maintenance_lock_source}'
                 <> 'caller_owned_maintenance_lock'
             OR (
+                native_posting_writer_apply
+                #>>'{lock_owned_apply,lock_owned_native_page_validation_checked}'
+            )::boolean IS DISTINCT FROM true
+            OR native_posting_writer_apply
+                #>>'{lock_owned_apply,lock_owned_native_page_validation_source}'
+                <> 'ii42_generation_cache_state_json_after_lock_owned_apply'
+            OR (
+                native_posting_writer_apply
+                #>>'{lock_owned_apply,lock_owned_native_semantic_delta_present}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_apply
+                #>>'{lock_owned_apply,lock_owned_native_semantic_delta_valid}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_apply
+                #>>'{lock_owned_apply,lock_owned_native_page_validation,native_semantic_delta,valid}'
+            )::boolean IS DISTINCT FROM true
+            OR (
                 native_posting_writer_apply->>'sql_ledger_authoritative'
             )::boolean IS DISTINCT FROM true
             OR native_posting_writer_apply->>'sql_ledger_authority_scope'
@@ -7369,6 +7388,25 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 encoded_writer_status
                 #>>'{{lock_owned_encoded_apply,raise_on_error}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                encoded_writer_status
+                #>>'{{lock_owned_encoded_apply,lock_owned_native_page_validation_checked}}'
+            )::boolean IS DISTINCT FROM true
+            OR encoded_writer_status
+                #>>'{{lock_owned_encoded_apply,lock_owned_native_page_validation_source}}'
+                <> 'ii42_generation_cache_state_json_after_lock_owned_apply'
+            OR (
+                encoded_writer_status
+                #>>'{{lock_owned_encoded_apply,lock_owned_native_semantic_delta_present}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                encoded_writer_status
+                #>>'{{lock_owned_encoded_apply,lock_owned_native_semantic_delta_valid}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                encoded_writer_status
+                #>>'{{lock_owned_encoded_apply,lock_owned_native_page_validation,native_semantic_delta,valid}}'
             )::boolean IS DISTINCT FROM true
             OR encoded_writer_status
                 #>>'{{native_execution_profile,worker_handoff_contract}}'
@@ -9456,6 +9494,21 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                     <> 'native_semantic_tail_fold'
                 OR tail_fold_result->>'maintenance_lock_source'
                     <> 'caller_owned_maintenance_lock'
+                OR (
+                    tail_fold_result
+                    ->>'lock_owned_native_page_validation_checked'
+                )::boolean IS DISTINCT FROM true
+                OR tail_fold_result
+                    ->>'lock_owned_native_page_validation_source'
+                    <> 'ii42_generation_cache_state_json_after_lock_owned_apply'
+                OR (
+                    tail_fold_result
+                    ->>'lock_owned_native_semantic_delta_valid'
+                )::boolean IS DISTINCT FROM true
+                OR (
+                    tail_fold_result
+                    #>>'{{lock_owned_native_page_validation,native_semantic_delta,valid}}'
+                )::boolean IS DISTINCT FROM true
                 OR (
                     tail_fold_result
                     ->>'single_call_c_index_am_posting_writer_attached'
