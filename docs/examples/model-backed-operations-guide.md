@@ -398,6 +398,10 @@ If `worker_ready` is false, BM25 and precomputed atom queries can still work,
 but ONNX-backed `ii42_model_query_text(...)` and text-table generation jobs
 must be treated as unavailable. Ordinary SQL backends do not load model
 sessions; they call the shared runtime worker.
+The direct `ii42_runtime_service_query_atoms(model_path, text)` helper remains
+superuser-only because it accepts an arbitrary server-local checkout path.
+Granted ordinary roles should use `ii42_model_search(...)` or
+`ii42_model_query_text(...)` against a superuser-owned model-backed index.
 
 ```sql
 SELECT ii42_model_generation_build_from_text_table(

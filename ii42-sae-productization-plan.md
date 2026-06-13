@@ -998,7 +998,14 @@ Current completed slice:
      `queue_waits`, `queue_timeouts`, `queue_total_wait_ms`, and
      `queue_max_wait_ms`;
    - temp-PostgreSQL smoke now runs repeated plus concurrent text queries and
-     asserts zero busy rejections.
+     asserts zero busy rejections;
+   - the privilege boundary is explicit: direct
+     `ii42_runtime_service_query_atoms(model_path, text)` calls remain
+     superuser-only, while `ii42_model_encode_text(...)` is the controlled
+     security-definer product seam for granted ordinary SQL roles querying a
+     superuser-owned ONNX-backed model index. The privilege smoke also rejects
+     an ordinary-owned index with a `model_path` reloption before model
+     execution.
 31. A174/A176 adds `scripts/benchmark_ii42_product_path.py`, a product-path
    benchmark harness that starts a temporary ii42-enabled PostgreSQL cluster,
    builds BM25/field-aware BM25 indexes, optionally loads JSONL corpora, builds

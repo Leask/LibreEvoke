@@ -23505,7 +23505,7 @@ CREATE FUNCTION ii42_model_encode_text(
     input_text text
 )
 RETURNS jsonb
-LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+LANGUAGE plpgsql SECURITY DEFINER VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
 DECLARE
@@ -23516,6 +23516,7 @@ DECLARE
     onnx_result jsonb;
     atom_ids int4[];
     atom_weights real[];
+    index_owner_is_superuser boolean := false;
 BEGIN
     IF NULLIF(input_text, '') IS NULL THEN
         RAISE EXCEPTION 'ii42 model input text must not be empty';
@@ -23552,6 +23553,31 @@ BEGIN
         FROM jsonb_array_elements_text(query_spec->'weights')
             WITH ORDINALITY AS weight(value, ordinality);
     ELSIF runtime = 'onnxruntime' THEN
+        /*
+         * The direct model-path runtime API stays superuser-only because it can
+         * read server-local checkout files. The product path is narrower: a
+         * superuser-created model index may expose text search to ordinary SQL
+         * roles, but an ordinary role must not be able to create an arbitrary
+         * model_path reloption and then use this SECURITY DEFINER wrapper to
+         * read it through the runtime worker.
+         */
+        SELECT r.rolsuper
+        INTO index_owner_is_superuser
+        FROM pg_catalog.pg_class AS c
+        JOIN pg_catalog.pg_roles AS r
+          ON r.rolname = pg_catalog.pg_get_userbyid(c.relowner)
+        WHERE c.oid = index_name;
+
+        IF index_owner_is_superuser IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'ONNX-backed ii42 model index % must be owned by a superuser',
+                index_name
+                USING HINT =
+                    'Register the server-local model checkout and create the '
+                    || 'model-backed index as a superuser, then grant ordinary '
+                    || 'SQL roles access to the product query surface.';
+        END IF;
+
         onnx_result := ii42_runtime_service_query_atoms(
             runtime_config->>'model_path',
             input_text

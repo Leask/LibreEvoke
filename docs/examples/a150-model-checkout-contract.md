@@ -71,6 +71,10 @@ SELECT ii42_model_create_table('public', 'ii42_models');
 Import or register a checkout. The path is resolved on the database server, not
 on the client machine. The first A150 implementation requires superuser for this
 step because it reads a server-local manifest file.
+For ONNX-backed product search, the model-backed index must also be created by
+a superuser. Ordinary SQL roles may query a granted product index, but they
+cannot use their own `model_path` reloption to read arbitrary server-local
+checkout files through the shared runtime worker.
 
 Use `ii42_model_import(...)` when the manifest should provide `model_id` and
 runtime configuration:
