@@ -1259,6 +1259,12 @@ Phase 1/2 implementation:
   wakes maintenance instead of forcing per-backend delta work, and once shared
   text-delta or tombstone generations are current, weighted field-aware queries
   attach those layers without incrementing foreground offload wakeups;
+- A172 now locks that contract with a connection-pool-style field-aware smoke:
+  a different backend first sees the resident base as an eventual base-only read
+  while uncovered append debt is still waiting for shared publication, proves
+  `foreground_delta_local_builds` does not increase, then runs maintenance to
+  publish the shared text delta and proves the same weighted field-aware query
+  sees the fresh row through the shared holder without a private overlay build;
 - `ii42_model_mutable_maintenance_status(...)` now mirrors lexical and tombstone
   shared-holder readiness from `ii42_generation_cache_state_json(...)` under
   `shared_holder_readiness`. The model-backed operator surface therefore shows

@@ -749,6 +749,12 @@ Current implementation:
   `maintenance.foreground_delta_local_builds`. This lets operators verify that
   connection-pooled hot indexes are staying on shared holder paths instead of
   privately rebuilding text delta overlays in each backend;
+- A172's temp PostgreSQL smoke now includes the connection-pool field-aware text
+  path: a backend with a shared-resident base but unpublished append debt returns
+  a base-only eventual result without increasing local-build counters, and the
+  fresh row becomes visible only after maintenance publishes the shared text
+  delta. This keeps issue #18's "do not build backend-local deltas just because a
+  pooled backend missed the first publish" behavior covered by regression tests;
 - maintenance launch diagnostics now also expose
   `maintenance.pending_maintenance_worker_launches`, and model-backed
   `shared_holder_readiness` mirrors it. Dynamic touch wakeups reserve worker

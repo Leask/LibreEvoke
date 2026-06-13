@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import json
 import subprocess
 import sys
 import tempfile
@@ -1036,6 +1037,193 @@ def run_app_role_product_query(
         raise AssertionError(f'app role holder boundary mismatch: {output}')
 
 
+def run_shared_field_delta_probe(
+    psql_bin: Path,
+    socket_dir: Path,
+    port: int,
+) -> None:
+    def fetch_cache_state() -> dict:
+        output = psql(
+            psql_bin,
+            socket_dir,
+            port,
+            """
+            SELECT ii42_generation_cache_state_json(
+                'lexical_shared_delta_probe_idx'::regclass
+            )::text;
+            """,
+        )
+        return json.loads(output.splitlines()[-1])
+
+    psql(
+        psql_bin,
+        socket_dir,
+        port,
+        """
+        CREATE TABLE lexical_shared_delta_probe (
+            id int PRIMARY KEY,
+            title_tokens text[] NOT NULL,
+            body_tokens text[] NOT NULL
+        );
+        INSERT INTO lexical_shared_delta_probe VALUES
+            (1, ARRAY['shared','alpha'], ARRAY['holder','base']),
+            (2, ARRAY['shared','beta'], ARRAY['holder','base']);
+
+        CREATE INDEX lexical_shared_delta_probe_idx
+        ON lexical_shared_delta_probe USING ii42 (title_tokens, body_tokens)
+        WITH (
+            consistency = 'eventual',
+            field_aware = true,
+            auto_rebuild_threshold = 1000,
+            query_overlay_max_records = 10
+        );
+        """,
+    )
+
+    preload_result = psql(
+        psql_bin,
+        socket_dir,
+        port,
+        """
+        SELECT ii42_generation_cache_preload(
+            'lexical_shared_delta_probe_idx'::regclass
+        );
+        """,
+    )
+    if 'tier=shared_preload' not in preload_result:
+        raise AssertionError(
+            'A172 shared lexical base did not preload into holder: '
+            f'{preload_result}',
+        )
+
+    state_before = fetch_cache_state()
+    if (
+        state_before['shared_holder_effective']['base_resident'] is not True
+        or state_before['maintenance']['foreground_delta_local_builds'] != 0
+    ):
+        raise AssertionError(
+            f'A172 shared lexical initial state mismatch: {state_before}',
+        )
+
+    psql(
+        psql_bin,
+        socket_dir,
+        port,
+        """
+        INSERT INTO lexical_shared_delta_probe VALUES
+            (3, ARRAY['shared','fresh'], ARRAY['holder','delta']);
+        """,
+    )
+
+    state_after_insert = fetch_cache_state()
+    if (
+        state_after_insert['debt']['pending_writes'] != 1
+        or state_after_insert['debt']['delta_records'] < 1
+        or state_after_insert['shared_holder_effective']['base_resident']
+        is not True
+    ):
+        raise AssertionError(
+            'A172 shared lexical delta state mismatch: '
+            f'{state_after_insert}',
+        )
+    local_builds_before = state_after_insert[
+        'maintenance'
+    ]['foreground_delta_local_builds']
+
+    def query_ids() -> list[int]:
+        query_output = psql(
+            psql_bin,
+            socket_dir,
+            port,
+            """
+            SELECT COALESCE(json_agg(id ORDER BY score DESC, id)::text, '[]')
+            FROM (
+                SELECT d.id, h.score
+                FROM ii42_field_aware_query_tokens(
+                    'lexical_shared_delta_probe_idx'::regclass,
+                    ARRAY['fresh','shared'],
+                    ARRAY['title_tokens','body_tokens'],
+                    ARRAY[2.0,1.0]::real[],
+                    5
+                ) h
+                JOIN lexical_shared_delta_probe d ON d.ctid = h.ctid
+            ) AS ranked;
+            """,
+        )
+        return json.loads(query_output.splitlines()[-1])
+
+    base_only_ids = query_ids()
+    if 3 in base_only_ids:
+        raise AssertionError(
+            'A172 shared lexical query unexpectedly built local delta before '
+            f'shared publish: {base_only_ids}',
+        )
+
+    state_after_query = fetch_cache_state()
+    local_builds_after = state_after_query[
+        'maintenance'
+    ]['foreground_delta_local_builds']
+    if (
+        local_builds_after != local_builds_before
+        or state_after_query['shared_holder_effective'][
+            'base_resident'
+        ] is not True
+        or state_after_query['shared_holder_effective'][
+            'needs_background_convergence'
+        ] is not True
+    ):
+        raise AssertionError(
+            'A172 shared lexical base-only eventual query state mismatch: '
+            f'{state_after_insert} -> {state_after_query}',
+        )
+
+    maintain_output = psql(
+        psql_bin,
+        socket_dir,
+        port,
+        """
+        SELECT ii42_index_try_maintain(
+            'lexical_shared_delta_probe_idx'::regclass
+        );
+        """,
+    )
+    if (
+        'reason=shared_delta' not in maintain_output
+        and 'shared_text_delta_published=true' not in maintain_output
+    ):
+        raise AssertionError(
+            'A172 shared lexical maintenance did not publish delta: '
+            f'{maintain_output}',
+        )
+
+    shared_delta_ids = query_ids()
+    if not shared_delta_ids or shared_delta_ids[0] != 3:
+        raise AssertionError(
+            'A172 shared lexical delta query missed fresh row after shared '
+            f'publish: {shared_delta_ids}',
+        )
+
+    state_after_publish_query = fetch_cache_state()
+    local_builds_final = state_after_publish_query[
+        'maintenance'
+    ]['foreground_delta_local_builds']
+    if (
+        local_builds_final != local_builds_before
+        or state_after_publish_query[
+            'shared_holder_effective'
+        ]['lexical_delta_covered'] is not True
+        or state_after_publish_query[
+            'shared_holder_effective'
+        ]['covered_delta_query_complete'] is not True
+        or state_after_publish_query['shared_preload']['text_delta_current']
+        is not True
+    ):
+        raise AssertionError(
+            'A172 shared lexical query used backend-local delta after shared '
+            f'publish: {state_after_query} -> {state_after_publish_query}',
+        )
+
+
 def runtime_service_sql(model_path: Path) -> str:
     escaped_path = str(model_path).replace("'", "''")
     return f'''
@@ -1546,6 +1734,7 @@ def main() -> None:
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
         with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as f:
             f.write("\nshared_preload_libraries = 'ii42'\n")
+            f.write("ii42.shared_generation_cache_size = '64MB'\n")
             f.write("listen_addresses = ''\n")
             f.write("max_worker_processes = 16\n")
             f.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
@@ -1571,6 +1760,7 @@ def main() -> None:
                 run_dml_background_maintenance_probe(socket_dir, port)
                 run_concurrent_runtime_queries(socket_dir, port)
                 run_app_role_product_query(psql_bin, socket_dir, port)
+                run_shared_field_delta_probe(psql_bin, socket_dir, port)
             except Exception:
                 if log_path.exists():
                     print(log_path.read_text(encoding='utf-8'), file=sys.stderr)
