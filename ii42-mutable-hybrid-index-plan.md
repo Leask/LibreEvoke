@@ -334,7 +334,14 @@ direct `semantic_native_tail_fold` result shape, and attaches post-fold manifest
 status plus wrapper diagnostics. Native-only semantic maintenance now uses that
 locked entrypoint when the tail is fold-ready, while
 `single_call_c_index_am_tail_fold_attached=false` remains explicit until the
-final C/index-AM fold implementation replaces the C/SPI seam.
+final C/index-AM fold implementation replaces the C/SPI seam. Plan/apply/status
+surfaces now also carry
+`single_call_c_index_am_tail_fold_blocker=
+single_call_c_index_am_tail_fold_not_attached`,
+`tail_fold_contract_gap=single_call_c_index_am_tail_fold_not_attached`, and
+`final_tail_fold_migration_target=
+single_c_index_am_base_native_tombstone_fold` so the remaining gap is visible
+without reading the implementation.
 
 The current A210 slice also splits payload construction into
 `ii42_model_semantic_native_ingestion_build_payload_from_encoded(...)`. The

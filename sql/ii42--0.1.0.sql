@@ -16008,6 +16008,13 @@ BEGIN
         'semantic_debt', debt_status,
         'native_debt_log_consistency', debt_log_consistency,
         'native_tail_fold_manifest', fold_manifest,
+        'single_call_c_index_am_tail_fold_attached', false,
+        'single_call_c_index_am_tail_fold_blocker',
+            'single_call_c_index_am_tail_fold_not_attached',
+        'tail_fold_contract_gap',
+            'single_call_c_index_am_tail_fold_not_attached',
+        'final_tail_fold_migration_target',
+            'single_c_index_am_base_native_tombstone_fold',
         'native_execution_profile', jsonb_build_object(
             'route', 'plpgsql_native_tail_fold',
             'source', 'native_semantic_tail_plus_tombstones_plus_base_generation',
@@ -16049,8 +16056,15 @@ BEGIN
             'tail_payload_load_route', 'c_native_semantic_tail_payload_load',
             'heap_scan_required', false,
             'c_index_am_fold_attached', false,
+            'single_call_c_index_am_tail_fold_attached', false,
+            'single_call_c_index_am_tail_fold_blocker',
+                'single_call_c_index_am_tail_fold_not_attached',
+            'tail_fold_contract_gap',
+                'single_call_c_index_am_tail_fold_not_attached',
+            'final_tail_fold_migration_target',
+                'single_c_index_am_base_native_tombstone_fold',
             'next_c_migration_step',
-                'direct_native_semantic_posting_ingestion'
+                'single_call_c_index_am_base_native_tombstone_fold'
         ),
         'base_metadata', base_metadata,
         'base_generation_profile', base_generation_profile,
@@ -16432,10 +16446,24 @@ BEGIN
                     'c_native_semantic_tail_payload_load',
                 'heap_scan_required', false,
                 'c_index_am_fold_attached', false,
+                'single_call_c_index_am_tail_fold_attached', false,
+                'single_call_c_index_am_tail_fold_blocker',
+                    'single_call_c_index_am_tail_fold_not_attached',
+                'tail_fold_contract_gap',
+                    'single_call_c_index_am_tail_fold_not_attached',
+                'final_tail_fold_migration_target',
+                    'single_c_index_am_base_native_tombstone_fold',
                 'next_c_migration_step',
-                    'direct_native_semantic_posting_ingestion'
+                    'single_call_c_index_am_base_native_tombstone_fold'
             ),
-            'semantic_debt', debt_status
+            'semantic_debt', debt_status,
+            'single_call_c_index_am_tail_fold_attached', false,
+            'single_call_c_index_am_tail_fold_blocker',
+                'single_call_c_index_am_tail_fold_not_attached',
+            'tail_fold_contract_gap',
+                'single_call_c_index_am_tail_fold_not_attached',
+            'final_tail_fold_migration_target',
+                'single_c_index_am_base_native_tombstone_fold'
         );
     END IF;
 
@@ -16522,6 +16550,13 @@ BEGIN
         'native_debt_log_status_after', native_debt_log_status_after,
         'native_debt_log_consistency_before', debt_log_consistency,
         'native_tail_fold_manifest', fold_manifest,
+        'single_call_c_index_am_tail_fold_attached', false,
+        'single_call_c_index_am_tail_fold_blocker',
+            'single_call_c_index_am_tail_fold_not_attached',
+        'tail_fold_contract_gap',
+            'single_call_c_index_am_tail_fold_not_attached',
+        'final_tail_fold_migration_target',
+            'single_c_index_am_base_native_tombstone_fold',
         'overlay_rows_deleted', overlay_deleted,
         'debt_rows_deleted', debt_deleted,
         'native_counter_sync', native_counter_sync,
@@ -16565,8 +16600,15 @@ BEGIN
             'heap_scan_required', false,
             'tail_clear_route', native_tail_clear_route,
             'c_index_am_fold_attached', false,
+            'single_call_c_index_am_tail_fold_attached', false,
+            'single_call_c_index_am_tail_fold_blocker',
+                'single_call_c_index_am_tail_fold_not_attached',
+            'tail_fold_contract_gap',
+                'single_call_c_index_am_tail_fold_not_attached',
+            'final_tail_fold_migration_target',
+                'single_c_index_am_base_native_tombstone_fold',
             'next_c_migration_step',
-                'direct_native_semantic_posting_ingestion'
+                'single_call_c_index_am_base_native_tombstone_fold'
         ),
         'metadata', publish_metadata
     );
@@ -18660,6 +18702,12 @@ BEGIN
                     ELSE 'ii42_model_semantic_native_tail_fold'
                 END,
             'single_call_c_index_am_tail_fold_attached', false,
+            'single_call_c_index_am_tail_fold_blocker',
+                'single_call_c_index_am_tail_fold_not_attached',
+            'tail_fold_contract_gap',
+                'single_call_c_index_am_tail_fold_not_attached',
+            'final_tail_fold_migration_target',
+                'single_c_index_am_base_native_tombstone_fold',
             'next_implementation_step',
                 CASE
                     WHEN native_tail_fold_due
@@ -21235,6 +21283,32 @@ BEGIN
                         )::boolean,
                         false
                     ),
+                'native_semantic_final_c_index_am_tail_fold_attached',
+                    COALESCE(
+                        (
+                            semantic_maintenance_plan
+                            #>>'{native_semantic_tail_fold,single_call_c_index_am_tail_fold_attached}'
+                        )::boolean,
+                        false
+                    ),
+                'native_semantic_final_c_index_am_tail_fold_blocker',
+                    COALESCE(
+                        semantic_maintenance_plan
+                        #>>'{native_semantic_tail_fold,single_call_c_index_am_tail_fold_blocker}',
+                        'single_call_c_index_am_tail_fold_not_attached'
+                    ),
+                'native_semantic_tail_fold_contract_gap',
+                    COALESCE(
+                        semantic_maintenance_plan
+                        #>>'{native_semantic_tail_fold,tail_fold_contract_gap}',
+                        'single_call_c_index_am_tail_fold_not_attached'
+                    ),
+                'native_semantic_final_tail_fold_migration_target',
+                    COALESCE(
+                        semantic_maintenance_plan
+                        #>>'{native_semantic_tail_fold,final_tail_fold_migration_target}',
+                        'single_c_index_am_base_native_tombstone_fold'
+                    ),
                 'remaining_native_semantic_index_am_work',
                     COALESCE(
                         native_ingestion_plan
@@ -21507,6 +21581,32 @@ BEGIN
                     )::boolean,
                     false
                 ),
+            'native_semantic_final_c_index_am_tail_fold_attached',
+                COALESCE(
+                    (
+                        semantic_maintenance_plan
+                        #>>'{native_semantic_tail_fold,single_call_c_index_am_tail_fold_attached}'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_final_c_index_am_tail_fold_blocker',
+                COALESCE(
+                    semantic_maintenance_plan
+                    #>>'{native_semantic_tail_fold,single_call_c_index_am_tail_fold_blocker}',
+                    'single_call_c_index_am_tail_fold_not_attached'
+                ),
+            'native_semantic_tail_fold_contract_gap',
+                COALESCE(
+                    semantic_maintenance_plan
+                    #>>'{native_semantic_tail_fold,tail_fold_contract_gap}',
+                    'single_call_c_index_am_tail_fold_not_attached'
+                ),
+            'native_semantic_final_tail_fold_migration_target',
+                COALESCE(
+                    semantic_maintenance_plan
+                    #>>'{native_semantic_tail_fold,final_tail_fold_migration_target}',
+                    'single_c_index_am_base_native_tombstone_fold'
+                ),
             'remaining_native_semantic_index_am_work',
                 COALESCE(
                     native_ingestion_plan
@@ -21557,6 +21657,32 @@ BEGIN
                 lightweight_fold_blocker,
             'lightweight_multi_delta_fold_payload_state',
                 fold_payload_state,
+            'native_semantic_final_c_index_am_tail_fold_attached',
+                COALESCE(
+                    (
+                        semantic_maintenance_plan
+                        #>>'{native_semantic_tail_fold,single_call_c_index_am_tail_fold_attached}'
+                    )::boolean,
+                    false
+                ),
+            'native_semantic_final_c_index_am_tail_fold_blocker',
+                COALESCE(
+                    semantic_maintenance_plan
+                    #>>'{native_semantic_tail_fold,single_call_c_index_am_tail_fold_blocker}',
+                    'single_call_c_index_am_tail_fold_not_attached'
+                ),
+            'native_semantic_tail_fold_contract_gap',
+                COALESCE(
+                    semantic_maintenance_plan
+                    #>>'{native_semantic_tail_fold,tail_fold_contract_gap}',
+                    'single_call_c_index_am_tail_fold_not_attached'
+                ),
+            'native_semantic_final_tail_fold_migration_target',
+                COALESCE(
+                    semantic_maintenance_plan
+                    #>>'{native_semantic_tail_fold,final_tail_fold_migration_target}',
+                    'single_c_index_am_base_native_tombstone_fold'
+                ),
             'native_side_pages_valid_for_lightweight_fold',
                 native_side_pages_valid_for_fold,
             'native_side_page_validation_blocker',
@@ -21708,7 +21834,8 @@ BEGIN
             'lightweight_multi_delta_fold_post_fold_manifest_required',
                 true
         ),
-        'shared_holder_readiness', jsonb_build_object(
+        'shared_holder_readiness', (
+            jsonb_build_object(
             'base_generation_ready', generation_ready,
             'lexical_delta_covered',
                 COALESCE(
@@ -21983,6 +22110,35 @@ BEGIN
                 ),
             'semantic_bridge_error',
                 semantic_delta_error
+            )
+            || jsonb_build_object(
+                'native_semantic_final_c_index_am_tail_fold_attached',
+                    COALESCE(
+                        (
+                            semantic_maintenance_plan
+                            #>>'{native_semantic_tail_fold,single_call_c_index_am_tail_fold_attached}'
+                        )::boolean,
+                        false
+                    ),
+                'native_semantic_final_c_index_am_tail_fold_blocker',
+                    COALESCE(
+                        semantic_maintenance_plan
+                        #>>'{native_semantic_tail_fold,single_call_c_index_am_tail_fold_blocker}',
+                        'single_call_c_index_am_tail_fold_not_attached'
+                    ),
+                'native_semantic_tail_fold_contract_gap',
+                    COALESCE(
+                        semantic_maintenance_plan
+                        #>>'{native_semantic_tail_fold,tail_fold_contract_gap}',
+                        'single_call_c_index_am_tail_fold_not_attached'
+                    ),
+                'native_semantic_final_tail_fold_migration_target',
+                    COALESCE(
+                        semantic_maintenance_plan
+                        #>>'{native_semantic_tail_fold,final_tail_fold_migration_target}',
+                        'single_c_index_am_base_native_tombstone_fold'
+                    )
+            )
         ),
         'query_semantics', jsonb_build_object(
             'uses_single_hybrid_query_path', true,

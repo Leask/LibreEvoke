@@ -1967,6 +1967,21 @@ Current completed slice:
      both fold and online rebuild results.
      This is still lifecycle hardening, not the final single C/index-AM posting
      ingestion or tail-fold implementation.
+113. A210 now exposes the final native tail-fold contract gap consistently.
+     `ii42_model_semantic_native_tail_fold_plan(...)`,
+     `ii42_model_semantic_native_tail_fold(...)`,
+     `ii42_model_semantic_native_tail_fold_apply_locked(...)`, and
+     `ii42_model_mutable_maintenance_status(...)` all surface
+     `single_call_c_index_am_tail_fold_attached=false`,
+     `single_call_c_index_am_tail_fold_blocker=
+     single_call_c_index_am_tail_fold_not_attached`,
+     `tail_fold_contract_gap=single_call_c_index_am_tail_fold_not_attached`,
+     and
+     `final_tail_fold_migration_target=
+     single_c_index_am_base_native_tombstone_fold`.
+     This keeps native semantic page storage and lightweight multi-delta fold
+     lifecycle marked complete while making the remaining final embedded
+     index-AM fold merge explicit.
 
 Next engineering work:
 

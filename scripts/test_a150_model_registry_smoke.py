@@ -1545,6 +1545,18 @@ def smoke_sql(model_path: Path) -> str:
             OR (
                 mutable_contract
                 #>>'{{a200_scope,single_call_c_index_am_tail_fold_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,single_call_c_index_am_tail_fold_blocker}}'
+            ) <> 'single_call_c_index_am_tail_fold_not_attached'
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,current_query_encoder_model_holder}}'
+            ) <> 'shared_runtime_service'
+            OR (
+                mutable_contract
+                #>>'{{a200_scope,backend_local_model_session_allowed_for_product_query}}'
             )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION
                 'A200 native semantic scope flags are inconsistent: %',
@@ -9572,7 +9584,16 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 maintenance_plan_status
                 #>>'{{native_semantic_tail_fold,single_call_c_index_am_tail_fold_attached}}'
-            )::boolean IS DISTINCT FROM false THEN
+            )::boolean IS DISTINCT FROM false
+            OR maintenance_plan_status
+                #>>'{{native_semantic_tail_fold,single_call_c_index_am_tail_fold_blocker}}'
+                <> 'single_call_c_index_am_tail_fold_not_attached'
+            OR maintenance_plan_status
+                #>>'{{native_semantic_tail_fold,tail_fold_contract_gap}}'
+                <> 'single_call_c_index_am_tail_fold_not_attached'
+            OR maintenance_plan_status
+                #>>'{{native_semantic_tail_fold,final_tail_fold_migration_target}}'
+                <> 'single_c_index_am_base_native_tombstone_fold' THEN
             RAISE EXCEPTION
                 'A210 native semantic tail fold due mismatch: %',
                 maintenance_plan_status;
@@ -9748,6 +9769,32 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 tail_fold_plan
                 #>>'{{native_execution_profile,c_index_am_fold_attached}}'
             )::boolean IS DISTINCT FROM false
+            OR (
+                tail_fold_plan
+                ->>'single_call_c_index_am_tail_fold_attached'
+            )::boolean IS DISTINCT FROM false
+            OR tail_fold_plan->>'single_call_c_index_am_tail_fold_blocker'
+                <> 'single_call_c_index_am_tail_fold_not_attached'
+            OR tail_fold_plan->>'tail_fold_contract_gap'
+                <> 'single_call_c_index_am_tail_fold_not_attached'
+            OR tail_fold_plan->>'final_tail_fold_migration_target'
+                <> 'single_c_index_am_base_native_tombstone_fold'
+            OR (
+                tail_fold_plan
+                #>>'{{native_execution_profile,single_call_c_index_am_tail_fold_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR tail_fold_plan
+                #>>'{{native_execution_profile,single_call_c_index_am_tail_fold_blocker}}'
+                <> 'single_call_c_index_am_tail_fold_not_attached'
+            OR tail_fold_plan
+                #>>'{{native_execution_profile,tail_fold_contract_gap}}'
+                <> 'single_call_c_index_am_tail_fold_not_attached'
+            OR tail_fold_plan
+                #>>'{{native_execution_profile,final_tail_fold_migration_target}}'
+                <> 'single_c_index_am_base_native_tombstone_fold'
+            OR tail_fold_plan
+                #>>'{{native_execution_profile,next_c_migration_step}}'
+                <> 'single_call_c_index_am_base_native_tombstone_fold'
         THEN
             RAISE EXCEPTION
                 'A210 native semantic tail fold plan mismatch: %',
@@ -9873,6 +9920,18 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 tail_fold_result->'native_tail_fold_apply'
                 ->>'single_call_c_index_am_tail_fold_attached'
             )::boolean IS DISTINCT FROM false
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'single_call_c_index_am_tail_fold_blocker'
+            ) <> 'single_call_c_index_am_tail_fold_not_attached'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'tail_fold_contract_gap'
+            ) <> 'single_call_c_index_am_tail_fold_not_attached'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'final_tail_fold_migration_target'
+            ) <> 'single_c_index_am_base_native_tombstone_fold'
             OR (
                 tail_fold_result->'native_tail_fold_apply'
                 ->>'current_orchestration'
@@ -10036,6 +10095,22 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM false
             OR (
                 tail_fold_result
+                #>>'{{native_execution_profile,single_call_c_index_am_tail_fold_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR tail_fold_result
+                #>>'{{native_execution_profile,single_call_c_index_am_tail_fold_blocker}}'
+                <> 'single_call_c_index_am_tail_fold_not_attached'
+            OR tail_fold_result
+                #>>'{{native_execution_profile,tail_fold_contract_gap}}'
+                <> 'single_call_c_index_am_tail_fold_not_attached'
+            OR tail_fold_result
+                #>>'{{native_execution_profile,final_tail_fold_migration_target}}'
+                <> 'single_c_index_am_base_native_tombstone_fold'
+            OR tail_fold_result
+                #>>'{{native_execution_profile,next_c_migration_step}}'
+                <> 'single_call_c_index_am_base_native_tombstone_fold'
+            OR (
+                tail_fold_result
                 #>>'{{native_execution_profile,tail_clear_route}}'
             ) <> 'c_native_semantic_tail_clear_via_model_generation_upsert'
         THEN
@@ -10122,6 +10197,22 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR maintenance_plan_status
                 #>>'{{segments,base_segment,folded_native_base_manifest_valid}}'
                 <> 'true'
+            OR (
+                maintenance_plan_status
+                #>>'{{maintenance,native_semantic_final_c_index_am_tail_fold_attached}}'
+            )::boolean IS DISTINCT FROM false
+            OR maintenance_plan_status
+                #>>'{{maintenance,native_semantic_final_c_index_am_tail_fold_blocker}}'
+                <> 'single_call_c_index_am_tail_fold_not_attached'
+            OR maintenance_plan_status
+                #>>'{{maintenance,native_semantic_tail_fold_contract_gap}}'
+                <> 'single_call_c_index_am_tail_fold_not_attached'
+            OR maintenance_plan_status
+                #>>'{{shared_holder_readiness,native_semantic_final_c_index_am_tail_fold_blocker}}'
+                <> 'single_call_c_index_am_tail_fold_not_attached'
+            OR maintenance_plan_status
+                #>>'{{segments,delta_segment,native_semantic_tail_fold_contract_gap}}'
+                <> 'single_call_c_index_am_tail_fold_not_attached'
         THEN
             RAISE EXCEPTION
                 'A210 folded manifest not surfaced in maintenance status: %',
