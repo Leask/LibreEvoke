@@ -1395,6 +1395,36 @@ def run_native_dml_background_maintenance_probe(
                     f'native realtime {label} unexpectedly succeeded',
                 )
 
+            def expect_native_realtime_query_failure(
+                query_text: str,
+                label: str,
+            ) -> None:
+                try:
+                    cur.execute(
+                        """
+                        SELECT count(*)
+                        FROM ii42_model_mutable_query_text(
+                            'docs_native_body_idx'::regclass,
+                            %s,
+                            8
+                        )
+                        """,
+                        (query_text,),
+                    )
+                except psycopg.Error as exc:
+                    if (
+                        'ii42 realtime model query requires current semantic '
+                        'materialization'
+                    ) not in str(exc):
+                        raise AssertionError(
+                            f'native realtime {label} failed differently: '
+                            f'{exc}',
+                        ) from exc
+                    return
+                raise AssertionError(
+                    f'native realtime {label} unexpectedly succeeded',
+                )
+
             cur.execute('SELECT ii42_onnxruntime_cache_clear()')
             initial_debt = native_debt_status()
             encoded_before = int(initial_debt['encoded_tuples'])
@@ -1536,20 +1566,77 @@ def run_native_dml_background_maintenance_probe(
                 'rollback',
             )
 
-            successes_before_insert = runtime_successes()
             cur.execute(
                 """
-                INSERT INTO docs_native (id, body)
-                VALUES (3, %s)
-                RETURNING ctid
+                SELECT ii42_index_try_maintenance_lock(
+                    'docs_native_body_idx'::regclass
+                )
                 """,
-                (insert_body,),
             )
-            cur.fetchone()
-            inserted_doc_key, _ = fetch_native_dml_debt_row(
-                insert_body,
-                'insert',
-            )
+            insert_lock_acquired = bool(cur.fetchone()[0])
+            if not insert_lock_acquired:
+                raise AssertionError(
+                    'could not acquire native maintenance lock for realtime '
+                    'query preflight probe',
+                )
+            successes_before_insert = runtime_successes()
+            try:
+                cur.execute(
+                    """
+                    INSERT INTO docs_native (id, body)
+                    VALUES (3, %s)
+                    RETURNING ctid
+                    """,
+                    (insert_body,),
+                )
+                cur.fetchone()
+                inserted_doc_key, _ = fetch_native_dml_debt_row(
+                    insert_body,
+                    'insert',
+                )
+                query_debt_before = native_debt_status()
+                query_successes_before = runtime_successes()
+                cur.execute(
+                    "ALTER INDEX docs_native_body_idx SET "
+                    "(consistency = 'realtime')",
+                )
+                expect_native_realtime_query_failure(
+                    'native realtime freshness preflight must run before '
+                    'runtime service',
+                    'text query preflight',
+                )
+                assert_native_debt_unchanged(
+                    query_debt_before,
+                    native_debt_status(),
+                    'realtime text query preflight',
+                )
+                query_successes_after = runtime_successes()
+                if query_successes_after != query_successes_before:
+                    raise AssertionError(
+                        'native realtime query preflight touched shared '
+                        f'runtime: before={query_successes_before}, '
+                        f'after={query_successes_after}',
+                    )
+                cur.execute('SELECT ii42_onnxruntime_cache_state()')
+                query_cache = cur.fetchone()[0]
+                if bool(query_cache['has_session']):
+                    raise AssertionError(
+                        'native realtime query preflight created '
+                        f'backend-local ONNX cache: {query_cache}',
+                    )
+            finally:
+                cur.execute(
+                    "ALTER INDEX docs_native_body_idx SET "
+                    "(consistency = 'eventual')",
+                )
+                cur.execute(
+                    """
+                    SELECT ii42_index_maintenance_unlock(
+                        'docs_native_body_idx'::regclass
+                    )
+                    """,
+                )
+
             wait_for_native_convergence(
                 encoded_before + 1,
                 cleared_before,

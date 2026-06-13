@@ -91,7 +91,8 @@ Implemented and verified:
   background worker converges the same debt after the lock is released. It also
   proves `realtime` model-backed INSERT/UPDATE and configured mutable text query
   freshness guards fail before shared-runtime or backend-local ONNX work, and
-  repeats the DML fail-fast boundary for the native semantic page index. It
+  repeats both the DML fail-fast boundary and pending-debt text-query preflight
+  boundary for the native semantic page index. It
   commits real eventual model-backed `INSERT`, indexed-text `UPDATE`, and
   `DELETE` plus `VACUUM` operations, proves a non-indexed update does not create
   semantic debt, mutable overlay rows, or shared-runtime model work, and proves

@@ -2248,8 +2248,11 @@ query fails on realtime freshness before query encoding can reach the shared
 runtime. The native DML probe now repeats the fail-fast boundary for
 `native_semantic_delta_maintenance=true`, proving native realtime INSERT/UPDATE
 also fail without heap changes, semantic debt/native debt-log drift,
-shared-runtime work, or backend-local ONNX. It then repeats the same maintenance
-check through
+shared-runtime work, or backend-local ONNX. It then holds the native maintenance
+lock around a real eventual INSERT, flips the same index to `realtime`, and
+proves the configured text query fails on pending-debt freshness before query
+encoding can reach the shared runtime. It then releases the lock and repeats the
+same maintenance check through
 `ii42_index_maintain_due(...)`, proving the automatic due-helper entrypoint also
 resolves semantic debt through the shared runtime boundary. It also holds the
 per-index maintenance lock from a second backend, proves direct semantic
