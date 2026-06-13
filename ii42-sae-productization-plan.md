@@ -88,7 +88,8 @@ Implemented and verified:
   materializes DML semantic deltas and tombstones without creating a
   backend-local ONNX session in the foreground backend. The same probe verifies
   aborted model-backed DML leaves no heap row, semantic debt, or mutable overlay
-  residue after rollback;
+  residue after rollback and does not send the aborted row to the shared
+  runtime service;
 - backend-local ONNX session cache diagnostics and clear helper for direct
   runtime debugging only;
 - A172b runtime ABI/decode contract and `bm25sae_v1` scoring contract SQL

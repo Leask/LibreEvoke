@@ -121,6 +121,12 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
     update_body = 'automatic runtime service dml update'
     rollback_body = 'aborted runtime service dml insert'
 
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute('SELECT ii42_onnxruntime_cache_clear()')
+            cur.execute('SELECT ii42_runtime_service_status()')
+            rollback_successes_before = int(cur.fetchone()[0]['successes'])
+
     with psycopg.connect(dsn, autocommit=False) as rollback_conn:
         with rollback_conn.cursor() as cur:
             cur.execute(
@@ -376,6 +382,13 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
 
             time.sleep(1.2)
             assert_no_rollback_residue(rollback_doc_key, rollback_tid)
+            rollback_successes_after = runtime_successes()
+            if rollback_successes_after != rollback_successes_before:
+                raise AssertionError(
+                    'rolled back DML reached shared runtime service: '
+                    f'before={rollback_successes_before}, '
+                    f'after={rollback_successes_after}',
+                )
             cur.execute('SELECT ii42_onnxruntime_cache_clear()')
             successes_before_insert = runtime_successes()
 

@@ -2217,7 +2217,7 @@ the post-commit/post-VACUUM background worker to materialize DML deltas and
 tombstones through the same shared-runtime boundary. The same probe also
 inserts a model-backed row inside an aborted transaction and verifies that the
 transactional semantic debt, heap row, and mutable overlay residue all disappear
-after rollback.
+after rollback without sending that aborted row to the shared runtime service.
 The embedded index-AM query encoder and final posting storage remain unattached,
 so future writer work has a precise blocker surface instead of a loose TODO.
 Aggregate mutable maintenance status embeds the same profile and mirrors the
