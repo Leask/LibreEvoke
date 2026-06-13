@@ -35324,9 +35324,9 @@ ii42_am_try_maintain_sql_semantic_delta(
             /*
              * This helper is called from ii42_am_try_maintain_index_oid()
              * after the per-index maintenance lock has already been acquired.
-             * Use the internal SQL implementation here; public/manual SQL
-             * entrypoints must go through ii42_model_semantic_debt_maintain()
-             * so they acquire the same lock before entering this lifecycle.
+             * Native-only semantic maintenance should still surface the
+             * posting-writer contract, but it must not recursively call the
+             * public writer wrapper because that wrapper takes the same lock.
              */
             qualified_sql = psprintf(
                 "WITH plan AS ("
@@ -35334,33 +35334,64 @@ ii42_am_try_maintain_sql_semantic_delta(
                 "        %u::oid::regclass"
                 "    ) AS p"
                 "), maintain AS ("
-                "    SELECT %s.ii42_model_semantic_debt_maintain_internal("
-                "        %u::oid::regclass,"
-                "        GREATEST("
-                "            1,"
-                "            COALESCE((p->>'worker_batch_rows')::int4, 32)"
-                "        ),"
-                "        COALESCE("
-                "            (p#>>'{maintenance_policy,"
+                "    SELECT CASE WHEN COALESCE("
+                "        (p#>>'{maintenance_policy,"
                 "native_only_semantic_delta_maintenance}')::boolean,"
+                "        false"
+                "    ) THEN "
+                "        %s.ii42_model_semantic_native_posting_writer_"
+                "apply_locked("
+                "            %u::oid::regclass,"
+                "            GREATEST("
+                "                1,"
+                "                COALESCE("
+                "                    (p->>'worker_batch_rows')::int4,"
+                "                    32"
+                "                )"
+                "            )"
+                "        ) "
+                "    ELSE "
+                "        %s.ii42_model_semantic_debt_maintain_internal("
+                "            %u::oid::regclass,"
+                "            GREATEST("
+                "                1,"
+                "                COALESCE("
+                "                    (p->>'worker_batch_rows')::int4,"
+                "                    32"
+                "                )"
+                "            ),"
                 "            false"
-                "        )"
-                "    ) AS m "
+                "        ) "
+                "    END AS m "
                 "    FROM plan "
                 "    WHERE COALESCE((p->>'maintenance_due')::boolean, false)"
                 ") "
                 "SELECT "
                 "    EXISTS (SELECT 1 FROM maintain), "
                 "    COALESCE((SELECT bool_or("
-                "        COALESCE((m->>'maintained')::boolean, false)"
+                "        COALESCE("
+                "            (m->>'maintained')::boolean,"
+                "            (m->>'applied')::boolean,"
+                "            false"
+                "        )"
                 "    ) FROM maintain), false), "
                 "    COALESCE((SELECT bool_or("
                 "        NULLIF(m->>'semantic_delta_error', '') IS NOT NULL "
                 "        OR NULLIF("
+                "            m#>>'{maintain_result,semantic_delta_error}',"
+                "            ''"
+                "        ) IS NOT NULL "
+                "        OR NULLIF("
                 "            m#>>'{semantic_delta_publish,error}',"
+                "            ''"
+                "        ) IS NOT NULL "
+                "        OR NULLIF("
+                "            m#>>'{maintain_result,semantic_delta_publish,error}',"
                 "            ''"
                 "        ) IS NOT NULL"
                 "    ) FROM maintain), false)",
+                quote_identifier(schema_name),
+                index_oid,
                 quote_identifier(schema_name),
                 index_oid,
                 quote_identifier(schema_name),

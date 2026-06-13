@@ -358,6 +358,13 @@ The ordinary C/SPI entrypoint now also has the same relation-owner guard and
 SPI cleanup boundary as the pre-encoded writer path. Passing a non-ii42 index is
 rejected before SQL orchestration starts, and C wrapper errors do not rely on
 transaction cleanup to unwind SPI state.
+`ii42_model_semantic_native_posting_writer_apply_locked(...)` is the
+worker-owned-lock variant of the same contract. The C maintenance worker already
+serializes an index with the per-index maintenance lock, so native-only semantic
+maintenance uses this helper to expose the posting-writer lifecycle without
+calling the public wrapper and deadlocking on the same lock. This keeps manual,
+worker, and future C/index-AM posting-writer routes aligned around one JSON
+contract while the current data plane still runs over SQL/C primitives.
 The encoded empty-tail and append/merge apply results now also expose
 `worker_handoff_contract = A210.encoded_native_page_apply.v1` plus the
 native-debt batch manifest hash, resolve-lock summary, and resolve-batch summary

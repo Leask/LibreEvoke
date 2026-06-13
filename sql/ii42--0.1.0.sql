@@ -11493,6 +11493,166 @@ reports SQL-ledger preflight readiness, and keeps the single-call final writer
 flag false until SQL orchestration is replaced by index-AM writer code.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_semantic_native_posting_writer_apply_locked(
+    index_name regclass,
+    max_rows int4 DEFAULT NULL
+)
+RETURNS jsonb
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    before_plan jsonb;
+    maintain_result jsonb := '{}'::jsonb;
+    after_plan jsonb;
+BEGIN
+    IF max_rows IS NOT NULL AND max_rows < 1 THEN
+        RAISE EXCEPTION
+            'ii42 native semantic posting writer max_rows must be >= 1';
+    END IF;
+
+    before_plan := ii42_model_semantic_native_posting_writer_plan(
+        index_name,
+        max_rows
+    );
+
+    IF COALESCE(
+        (before_plan->>'semantic_bridge_configured')::boolean,
+        false
+    ) THEN
+        maintain_result := ii42_model_semantic_debt_maintain_internal(
+            index_name,
+            max_rows,
+            true
+        );
+    END IF;
+
+    after_plan := ii42_model_semantic_native_posting_writer_plan(
+        index_name,
+        max_rows
+    );
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_native_posting_writer_apply_locked',
+        'writer_contract_version',
+            'A210.native_posting_writer_apply_locked.v1',
+        'writer_entrypoint',
+            'sql_locked_native_posting_writer_apply',
+        'index_name', index_name::text,
+        'requested_max_rows', max_rows,
+        'maintained',
+            COALESCE((maintain_result->>'maintained')::boolean, false),
+        'applied',
+            COALESCE((maintain_result->>'maintained')::boolean, false),
+        'reason', CASE
+            WHEN COALESCE(
+                (before_plan->>'semantic_bridge_configured')::boolean,
+                false
+            )
+            THEN COALESCE(maintain_result->>'reason', 'unknown')
+            ELSE before_plan->>'writer_blocker'
+        END,
+        'caller_must_hold_maintenance_lock', true,
+        'maintenance_lock_acquired', true,
+        'maintenance_lock_source', 'caller_owned_maintenance_lock',
+        'single_call_c_spi_native_posting_writer_attached', true,
+        'single_call_c_spi_native_posting_writer_contract',
+            'A210.native_posting_writer_apply_locked.v1',
+        'single_call_c_index_am_posting_writer_attached', false,
+        'current_orchestration',
+            'caller_locked_posting_writer_over_c_primitives',
+        'target_orchestration', 'single_c_index_am_posting_writer',
+        'sql_ledger_authoritative', true,
+        'sql_ledger_authority_scope',
+            COALESCE(
+                before_plan->>'sql_ledger_authority_scope',
+                'resolve_preflight_repair_and_row_locks'
+            ),
+        'sql_ledger_preflight_resolver',
+            before_plan#>>'{sql_ledger_preflight,resolver}',
+        'native_record_stream_is_authoritative',
+            COALESCE(
+                (
+                    before_plan->>'native_record_stream_is_authoritative'
+                )::boolean,
+                false
+            ),
+        'native_record_stream_authority_scope',
+            COALESCE(
+                before_plan->>'native_record_stream_authority_scope',
+                before_plan#>>'{batch_plan,native_record_stream_authority_scope}',
+                'none'
+            ),
+        'native_record_selection_authority',
+            COALESCE(
+                before_plan->>'native_record_selection_authority',
+                before_plan#>>'{batch_plan,native_record_selection_authority}',
+                'sql_debt_ledger'
+            ),
+        'native_record_stream_batch_consumed',
+            COALESCE(
+                (
+                    maintain_result
+                    ->>'native_semantic_debt_log_batch_state_consumed'
+                )::boolean,
+                false
+            ),
+        'applied_batch_manifest_sha256',
+            COALESCE(
+                maintain_result
+                    #>>'{native_maintenance_batch_state,batch_manifest_sha256}',
+                before_plan->>'batch_manifest_sha256'
+            ),
+        'before_batch_manifest_sha256',
+            before_plan->>'batch_manifest_sha256',
+        'after_batch_manifest_sha256',
+            after_plan->>'batch_manifest_sha256',
+        'semantic_posting_materialization_target',
+            COALESCE(
+                before_plan->>'semantic_posting_materialization_target',
+                before_plan
+                    #>>'{batch_plan,semantic_posting_materialization_target}',
+                'native_semantic_pages'
+            ),
+        'semantic_posting_materialization_route',
+            COALESCE(
+                maintain_result->>'semantic_delta_materialization_source',
+                'none'
+            )
+    ) || jsonb_build_object(
+        'writer_ready_after',
+            COALESCE((after_plan->>'writer_ready')::boolean, false),
+        'writer_blocker_after',
+            COALESCE(
+                after_plan->>'writer_blocker',
+                'posting_writer_plan_unavailable'
+            ),
+        'native_execution_profile',
+            COALESCE(
+                maintain_result->'native_execution_profile',
+                '{}'::jsonb
+            ),
+        'semantic_delta_error', maintain_result->>'semantic_delta_error',
+        'semantic_delta_publish', maintain_result->'semantic_delta_publish',
+        'maintain_result', maintain_result,
+        'before_plan', before_plan,
+        'after_plan', after_plan
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_semantic_native_posting_writer_apply_locked(
+    regclass,
+    int4
+) IS
+$ii42_comment$
+Run the A210 native semantic posting-writer contract when the caller already
+owns the per-index maintenance lock. C workers use this lock-owned bridge so
+worker-driven native semantic convergence and manual writer calls report the
+same writer-level lifecycle contract without recursively taking the lock.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_semantic_native_posting_writer_apply(
     index_name regclass,
     max_rows int4 DEFAULT NULL

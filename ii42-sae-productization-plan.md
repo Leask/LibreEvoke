@@ -1740,6 +1740,14 @@ Current completed slice:
     no longer need to call the manifest helper separately to see whether the
     folded base generation still has a present, valid, fingerprint-matched
     native-tail fold manifest after side pages have been cleared.
+92. A210 routes C-worker native-only semantic maintenance through the same
+    posting-writer seam as the manual path. The worker already owns the
+    per-index maintenance lock, so it now calls
+    `ii42_model_semantic_native_posting_writer_apply_locked(...)` instead of
+    bypassing the writer contract or recursively taking the public writer lock.
+    This preserves the current SQL/C-primitive orchestration while keeping
+    worker-driven native semantic page convergence and operator-driven apply on
+    the same observable lifecycle contract.
 
 Next engineering work:
 

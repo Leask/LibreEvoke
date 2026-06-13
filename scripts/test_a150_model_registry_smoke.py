@@ -937,6 +937,10 @@ def smoke_sql(model_path: Path) -> str:
             ) IS NULL
             OR to_regprocedure(
                 'ii42_model_semantic_native_posting_writer_apply'
+                || '_locked(regclass,int4)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_model_semantic_native_posting_writer_apply'
                 || '_from_encoded(regclass,jsonb,int4,int4)'
             ) IS NULL
             OR to_regprocedure(
@@ -5299,8 +5303,10 @@ def a200d_semantic_debt_maintain_sql() -> str:
         native_authority_handoff_plan jsonb;
         native_posting_writer_plan jsonb;
         native_posting_writer_apply jsonb;
+        native_posting_writer_locked_apply jsonb;
         native_payload_plan jsonb;
         native_posting_writer_guard_error text;
+        native_posting_writer_locked boolean;
     BEGIN
         PERFORM ii42_model_semantic_debt_record(
             'a150.semantic_debt'::regclass,
@@ -5773,6 +5779,91 @@ def a200d_semantic_debt_maintain_sql() -> str:
             RAISE EXCEPTION
                 'A210 native semantic maintain lifecycle mismatch: %',
                 semantic_delta_status;
+        END IF;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass,
+            'native-maintain-locked-doc',
+            'encode',
+            NULL::tid,
+            'native locked posting writer semantic pages only',
+            NULL,
+            '{"source": "a210-locked-native-writer"}'::jsonb
+        );
+
+        native_posting_writer_locked :=
+            ii42_index_try_maintenance_lock('docs_a150_idx'::regclass);
+        IF native_posting_writer_locked IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 locked native posting writer could not acquire lock';
+        END IF;
+
+        BEGIN
+            SELECT ii42_model_semantic_native_posting_writer_apply_locked(
+                'docs_a150_idx'::regclass,
+                10
+            )
+            INTO native_posting_writer_locked_apply;
+        EXCEPTION WHEN others THEN
+            PERFORM ii42_index_maintenance_unlock(
+                'docs_a150_idx'::regclass
+            );
+            RAISE;
+        END;
+
+        PERFORM ii42_index_maintenance_unlock('docs_a150_idx'::regclass);
+
+        IF native_posting_writer_locked_apply->>'api_version' <> 'A210'
+            OR native_posting_writer_locked_apply->>'operation'
+                <> 'semantic_native_posting_writer_apply_locked'
+            OR (
+                native_posting_writer_locked_apply->>'applied'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_locked_apply
+                ->>'caller_must_hold_maintenance_lock'
+            )::boolean IS DISTINCT FROM true
+            OR native_posting_writer_locked_apply->>'maintenance_lock_source'
+                <> 'caller_owned_maintenance_lock'
+            OR native_posting_writer_locked_apply->>'writer_entrypoint'
+                <> 'sql_locked_native_posting_writer_apply'
+            OR native_posting_writer_locked_apply->>'current_orchestration'
+                <> 'caller_locked_posting_writer_over_c_primitives'
+            OR (
+                native_posting_writer_locked_apply
+                ->>'single_call_c_spi_native_posting_writer_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_locked_apply
+                ->>'single_call_c_index_am_posting_writer_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_posting_writer_locked_apply
+                ->>'native_record_stream_batch_consumed'
+            )::boolean IS DISTINCT FROM true
+            OR NULLIF(
+                native_posting_writer_locked_apply
+                    ->>'applied_batch_manifest_sha256',
+                ''
+            ) IS NULL
+            OR native_posting_writer_locked_apply
+                ->>'semantic_posting_materialization_target'
+                <> 'generation_table_bridge_with_native_mirror'
+            OR native_posting_writer_locked_apply
+                ->>'semantic_posting_materialization_route'
+                NOT IN (
+                    'native_semantic_empty_tail_apply',
+                    'native_semantic_append_merge_apply',
+                    'native_semantic_pages_only'
+                )
+            OR (
+                native_posting_writer_locked_apply
+                #>>'{maintain_result,native_only_semantic_delta}'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 locked native posting writer apply mismatch: %',
+                native_posting_writer_locked_apply;
         END IF;
 
         PERFORM ii42_model_semantic_debt_record(
