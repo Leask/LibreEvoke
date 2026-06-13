@@ -34,6 +34,11 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help='Start an isolated PostgreSQL server without shared preload.',
     )
+    parser.add_argument(
+        '--shared-preload',
+        action='store_true',
+        help='Load ii42 in shared_preload_libraries for holder-path checks.',
+    )
     return parser.parse_args()
 
 
@@ -193,6 +198,44 @@ def register_functions(
             """
         ).format(sql.Identifier(schema), sql.Literal(str(library)))
     )
+    conn.execute(
+        sql.SQL(
+            """
+            CREATE FUNCTION {}.ii42_sae_generation_publish_shared(
+                generation_table regclass,
+                generation_id text,
+                payload_kind text
+            )
+            RETURNS boolean
+            AS {}, 'ii42_sae_generation_publish_shared'
+            LANGUAGE C VOLATILE PARALLEL UNSAFE
+            """
+        ).format(sql.Identifier(schema), sql.Literal(str(library)))
+    )
+    conn.execute(
+        sql.SQL(
+            """
+            CREATE FUNCTION {}.ii42_sae_generation_shared_resident(
+                generation_table regclass,
+                generation_id text,
+                payload_kind text
+            )
+            RETURNS boolean
+            AS {}, 'ii42_sae_generation_shared_resident'
+            LANGUAGE C STABLE PARALLEL SAFE
+            """
+        ).format(sql.Identifier(schema), sql.Literal(str(library)))
+    )
+    conn.execute(
+        sql.SQL(
+            """
+            CREATE FUNCTION {}.ii42_sae_shared_resident_available()
+            RETURNS boolean
+            AS {}, 'ii42_sae_shared_resident_available'
+            LANGUAGE C STABLE PARALLEL SAFE
+            """
+        ).format(sql.Identifier(schema), sql.Literal(str(library)))
+    )
 
 
 def fetch_direct_rankings(
@@ -219,7 +262,9 @@ def fetch_direct_rankings(
 
 def fetch_by_id_rankings(
     conn: psycopg.Connection,
-    schema: str,
+    function_schema: str,
+    generation_table: str,
+    generation_id: str,
     query_filter: str | None = None,
 ) -> dict[str, list[int]]:
     rows = conn.execute(
@@ -228,14 +273,14 @@ def fetch_by_id_rankings(
             SELECT query_id, doc_ord
             FROM {}.ii42_unified_payload_query_by_id(
                 %s::regclass,
-                'smoke',
+                %s,
                 %s,
                 NULL
             )
             ORDER BY query_id, rank
             """
-        ).format(sql.Identifier(schema)),
-        (f'{schema}.unified_generations', query_filter),
+        ).format(sql.Identifier(function_schema)),
+        (generation_table, generation_id, query_filter),
     ).fetchall()
     rankings: dict[str, list[int]] = {}
     for query_id, doc_ord in rows:
@@ -338,8 +383,21 @@ def run_smoke(
     doc_count, expected = read_payload_expectations(payload_path)
 
     with psycopg.connect(dsn, autocommit=True) as conn:
-        register_functions(conn, args.schema, library.resolve())
-        actual = fetch_direct_rankings(conn, args.schema, payload)
+        if args.shared_preload:
+            conn.execute('CREATE EXTENSION IF NOT EXISTS ii42')
+            conn.execute(sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(
+                sql.Identifier(args.schema),
+            ))
+            conn.execute(
+                sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(args.schema))
+            )
+            function_schema = 'public'
+        else:
+            register_functions(conn, args.schema, library.resolve())
+            function_schema = args.schema
+        generation_table = f'{args.schema}.unified_generations'
+
+        actual = fetch_direct_rankings(conn, function_schema, payload)
         if actual != expected:
             raise AssertionError(
                 f'direct unified rankings diverged:\n'
@@ -362,23 +420,143 @@ def run_smoke(
             ).format(sql.Identifier(args.schema)),
             ('smoke', payload),
         )
-        by_id = fetch_by_id_rankings(conn, args.schema)
+        conn.execute(
+            sql.SQL(
+                'INSERT INTO {}.unified_generations VALUES (%s, %s)'
+            ).format(sql.Identifier(args.schema)),
+            ('autoload', payload),
+        )
+        conn.execute(
+            sql.SQL(
+                'INSERT INTO {}.unified_generations VALUES (%s, %s)'
+            ).format(sql.Identifier(args.schema)),
+            ('corrupt', b'not-a-valid-generation'),
+        )
+        published = conn.execute(
+            sql.SQL(
+                """
+                SELECT {}.ii42_sae_generation_publish_shared(
+                    %s::regclass,
+                    'smoke',
+                    'block_max'
+                )
+                """
+            ).format(sql.Identifier(function_schema)),
+            (generation_table,),
+        ).fetchone()[0]
+        if bool(published):
+            resident = conn.execute(
+                sql.SQL(
+                    """
+                    SELECT {}.ii42_sae_generation_shared_resident(
+                        %s::regclass,
+                        'smoke',
+                        'block_max'
+                    )
+                    """
+                ).format(sql.Identifier(function_schema)),
+                (generation_table,),
+            ).fetchone()[0]
+            if not bool(resident):
+                raise AssertionError('expected shared resident UBMX probe')
+        by_id = fetch_by_id_rankings(
+            conn,
+            function_schema,
+            generation_table,
+            'smoke',
+        )
         if by_id != expected:
             raise AssertionError(
                 f'by-id unified rankings diverged:\n'
                 f'expected={expected}\nactual={by_id}'
             )
+        if conn.execute(
+            sql.SQL(
+                """
+                SELECT {}.ii42_sae_generation_shared_resident(
+                    %s::regclass,
+                    'autoload',
+                    'block_max'
+                )
+                """
+            ).format(sql.Identifier(function_schema)),
+            (generation_table,),
+        ).fetchone()[0]:
+            raise AssertionError('autoload UBMX generation was resident early')
+        autoload = fetch_by_id_rankings(
+            conn,
+            function_schema,
+            generation_table,
+            'autoload',
+        )
+        if autoload != expected:
+            raise AssertionError(
+                f'autoload unified rankings diverged:\n'
+                f'expected={expected}\nactual={autoload}'
+            )
+        holder_available = conn.execute(
+            sql.SQL('SELECT {}.ii42_sae_shared_resident_available()').format(
+                sql.Identifier(function_schema),
+            )
+        ).fetchone()[0]
+        if args.shared_preload and not holder_available:
+            raise AssertionError('shared-preload smoke did not initialize holder')
+        if holder_available:
+            corrupt_published = conn.execute(
+                sql.SQL(
+                    """
+                    SELECT {}.ii42_sae_generation_publish_shared(
+                        %s::regclass,
+                        'corrupt',
+                        'block_max'
+                    )
+                    """
+                ).format(sql.Identifier(function_schema)),
+                (generation_table,),
+            ).fetchone()[0]
+            if corrupt_published:
+                raise AssertionError('corrupt UBMX generation published')
+            corrupt_resident = conn.execute(
+                sql.SQL(
+                    """
+                    SELECT {}.ii42_sae_generation_shared_resident(
+                        %s::regclass,
+                        'corrupt',
+                        'block_max'
+                    )
+                    """
+                ).format(sql.Identifier(function_schema)),
+                (generation_table,),
+            ).fetchone()[0]
+            if corrupt_resident:
+                raise AssertionError('corrupt UBMX generation is resident')
+            autoload_resident = conn.execute(
+                sql.SQL(
+                    """
+                    SELECT {}.ii42_sae_generation_shared_resident(
+                        %s::regclass,
+                        'autoload',
+                        'block_max'
+                    )
+                    """
+                ).format(sql.Identifier(function_schema)),
+                (generation_table,),
+            ).fetchone()[0]
+            if not autoload_resident:
+                raise AssertionError(
+                    'UBMX fallback load did not publish shared resident'
+                )
 
         filtered = fetch_direct_rankings(
             conn,
-            args.schema,
+            function_schema,
             payload,
             query_filter='query-beta',
         )
         if filtered != {'query-beta': expected['query-beta']}:
             raise AssertionError(f'query_filter failed: {filtered}')
 
-        assert_tid_mapping(conn, args.schema, payload, doc_count)
+        assert_tid_mapping(conn, function_schema, payload, doc_count)
 
     print('unified BM25+SAE PostgreSQL payload smoke passed')
 
@@ -389,7 +567,10 @@ def main() -> int:
     if args.keep_output:
         base = Path(tempfile.mkdtemp(prefix='sae_unified_pg_'))
         print(f'keeping smoke output in {base}')
-        temp_pg = TempPostgres(base) if args.temp_postgres else None
+        temp_pg = (
+            TempPostgres(base, args.shared_preload)
+            if args.temp_postgres else None
+        )
         try:
             if temp_pg is not None:
                 temp_pg.start()
@@ -400,7 +581,10 @@ def main() -> int:
         return 0
     with tempfile.TemporaryDirectory(prefix='sae_unified_pg_') as tmp:
         base = Path(tmp)
-        temp_pg = TempPostgres(base) if args.temp_postgres else None
+        temp_pg = (
+            TempPostgres(base, args.shared_preload)
+            if args.temp_postgres else None
+        )
         try:
             if temp_pg is not None:
                 temp_pg.start()

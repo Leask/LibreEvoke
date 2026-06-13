@@ -155,9 +155,16 @@ def setup_primary(args: argparse.Namespace, pgdata: Path, port: int) -> None:
             ON docs USING ii42 (tokens)
             WITH (
                 consistency = 'eventual',
-                auto_rebuild_threshold = 1,
+                auto_rebuild_threshold = 1000000,
                 auto_preload = 1
             );
+        INSERT INTO docs
+        VALUES
+            (2001, ARRAY['standby', 'freshdelta', 'replay']),
+            (2002, ARRAY['standby', 'doomeddelta', 'replay']);
+        DELETE FROM docs WHERE id = 2002;
+        VACUUM docs;
+        CHECKPOINT;
         ''',
     )
 
@@ -246,8 +253,119 @@ def wait_for_standby_resident(
     )
 
 
+def wait_for_standby_shared_delta(
+    args: argparse.Namespace,
+    standby_pgdata: Path,
+    standby_port: int,
+) -> str:
+    deadline = time.monotonic() + args.timeout
+    last_state = ''
+
+    while time.monotonic() < deadline:
+        try:
+            last_state = cache_state(args, standby_pgdata, standby_port)
+            text_current = state_value(last_state, 'shared_text_delta_current')
+            tombstone_current = state_value(
+                last_state,
+                'shared_tombstone_current',
+            )
+            if text_current == 'true' and tombstone_current == 'true':
+                return last_state
+        except subprocess.CalledProcessError:
+            pass
+
+        psql(
+            args,
+            standby_pgdata,
+            standby_port,
+            "SELECT public.ii42_generation_cache_preload('docs_bm25_idx');",
+        )
+        time.sleep(0.5)
+
+    raise AssertionError(
+        'standby did not publish shared delta/tombstone generations: '
+        f'last_state={last_state}'
+    )
+
+
+def verify_standby_shared_delta_query(
+    args: argparse.Namespace,
+    standby_pgdata: Path,
+    standby_port: int,
+) -> str:
+    result = psql(
+        args,
+        standby_pgdata,
+        standby_port,
+        '''
+        SELECT coalesce(array_agg(d.id ORDER BY h.score DESC, d.id), '{}')
+        FROM public.ii42_query_tokens(
+            'docs_bm25_idx'::regclass,
+            ARRAY['freshdelta'],
+            10,
+            NULL
+        ) AS h
+        JOIN docs AS d ON d.ctid = h.ctid;
+        SELECT coalesce(array_agg(d.id ORDER BY h.score DESC, d.id), '{}')
+        FROM public.ii42_query_tokens(
+            'docs_bm25_idx'::regclass,
+            ARRAY['doomeddelta'],
+            10,
+            NULL
+        ) AS h
+        JOIN docs AS d ON d.ctid = h.ctid;
+        ''',
+    ).splitlines()
+
+    if '2001' not in result[0].strip('{}').split(','):
+        raise AssertionError(
+            'standby shared text delta did not return fresh row: '
+            f'{result}'
+        )
+    if '2002' in result[1].strip('{}').split(','):
+        raise AssertionError(
+            'standby shared tombstone did not suppress deleted row: '
+            f'{result}'
+        )
+    return '|'.join(result)
+
+
 def primary_epoch(args: argparse.Namespace, pgdata: Path, port: int) -> int:
     return int(state_value(cache_state(args, pgdata, port), 'cache_epoch'))
+
+
+def verify_standby_maintenance_noops(
+    args: argparse.Namespace,
+    standby_pgdata: Path,
+    standby_port: int,
+) -> str:
+    result = psql(
+        args,
+        standby_pgdata,
+        standby_port,
+        '''
+        SELECT pg_is_in_recovery();
+        SELECT public.ii42_index_try_maintain('docs_bm25_idx');
+        SELECT public.ii42_index_maintain('docs_bm25_idx');
+        SELECT public.ii42_index_refresh('docs_bm25_idx');
+        SELECT count(*) FROM public.ii42_index_maintain_due(10);
+        ''',
+    ).splitlines()
+
+    if result[0] != 't':
+        raise AssertionError(f'standby is not in recovery: {result}')
+    for line in result[1:4]:
+        if 'reason=recovery' not in line:
+            raise AssertionError(
+                'standby maintenance did not no-op with recovery reason: '
+                f'{result}'
+            )
+    if result[4] != '0':
+        raise AssertionError(
+            'standby maintain_due returned maintenance rows: '
+            f'{result}'
+        )
+    return '|'.join(result[1:])
 
 
 def rebuild_on_primary(args: argparse.Namespace, pgdata: Path, port: int) -> int:
@@ -256,7 +374,8 @@ def rebuild_on_primary(args: argparse.Namespace, pgdata: Path, port: int) -> int
         pgdata,
         port,
         '''
-        INSERT INTO docs VALUES (2001, ARRAY['standby','preload','updated']);
+        ALTER INDEX docs_bm25_idx SET (auto_rebuild_threshold = 1);
+        INSERT INTO docs VALUES (3001, ARRAY['standby','preload','updated']);
         SELECT public.ii42_index_maintain('docs_bm25_idx');
         CHECKPOINT;
         ''',
@@ -292,6 +411,21 @@ def main() -> None:
             standby_port,
             initial_epoch,
         )
+        initial_delta_state = wait_for_standby_shared_delta(
+            args,
+            standby_pgdata,
+            standby_port,
+        )
+        initial_delta_query = verify_standby_shared_delta_query(
+            args,
+            standby_pgdata,
+            standby_port,
+        )
+        standby_noop_state = verify_standby_maintenance_noops(
+            args,
+            standby_pgdata,
+            standby_port,
+        )
         updated_epoch = rebuild_on_primary(args, primary_pgdata, primary_port)
         updated_state = wait_for_standby_resident(
             args,
@@ -300,6 +434,9 @@ def main() -> None:
             updated_epoch,
         )
         print('initial_standby_state=' + initial_state)
+        print('initial_standby_delta_state=' + initial_delta_state)
+        print('initial_standby_delta_query=' + initial_delta_query)
+        print('standby_maintenance_noops=' + standby_noop_state)
         print('updated_standby_state=' + updated_state)
         print('shared preload standby auto_preload smoke passed')
     finally:

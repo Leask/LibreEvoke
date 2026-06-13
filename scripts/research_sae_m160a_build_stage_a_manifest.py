@@ -44,6 +44,12 @@ def parse_args() -> argparse.Namespace:
         default=Path('/home/huoju/leask/runs/m150-beir-full-pplx'),
     )
     parser.add_argument(
+        '--beir-root',
+        type=Path,
+        default=Path('/home/huoju/leask/data/beir_official'),
+        help='Official BEIR root used to exclude held-out test query text.',
+    )
+    parser.add_argument(
         '--external-pplx-root',
         type=Path,
         default=Path('/home/huoju/leask/runs/m130-pplx-all-data-corpus'),
@@ -59,13 +65,26 @@ def parse_args() -> argparse.Namespace:
         default=Path('/home/huoju/leask/runs/m160a-broad-neutral-manifest'),
     )
     parser.add_argument('--beir-repeat', type=int, default=1)
+    parser.add_argument('--beir-query-repeat', type=int, default=None)
     parser.add_argument('--wikipedia-repeat', type=int, default=16)
     parser.add_argument('--arxiv-repeat', type=int, default=16)
     parser.add_argument('--pubmed-repeat', type=int, default=16)
     parser.add_argument('--external-beir-repeat', type=int, default=4)
+    parser.add_argument('--wikipedia-query-repeat', type=int, default=None)
+    parser.add_argument('--arxiv-query-repeat', type=int, default=None)
+    parser.add_argument('--pubmed-query-repeat', type=int, default=None)
+    parser.add_argument('--external-beir-query-repeat', type=int, default=None)
     parser.add_argument('--query-repeat', type=int, default=2)
     parser.add_argument('--min-neutral-docs', type=int, default=190_000)
     parser.add_argument('--min-neutral-queries', type=int, default=45_000)
+    parser.add_argument(
+        '--exclude-test-query-text',
+        action='store_true',
+        help=(
+            'Write filtered BEIR query JSONL files that exclude query ids from '
+            'qrels/test.tsv. Documents remain full-corpus representation data.'
+        ),
+    )
     parser.add_argument('--force-split', action='store_true')
     return parser.parse_args()
 
@@ -110,6 +129,53 @@ def count_jsonl(path: Path) -> int:
         for _ in handle:
             count += 1
     return count
+
+
+def read_qrel_query_ids(path: Path) -> set[str]:
+    if not path.exists():
+        return set()
+    query_ids: set[str] = set()
+    with path.open(encoding='utf-8') as handle:
+        for line_index, line in enumerate(handle):
+            line = line.strip()
+            if not line:
+                continue
+            if line_index == 0 and line.lower().startswith('query-id'):
+                continue
+            query_ids.add(line.split('\t', 1)[0])
+    return query_ids
+
+
+def filter_queries(
+    *,
+    input_path: Path,
+    output_path: Path,
+    excluded_query_ids: set[str],
+) -> dict[str, Any]:
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    kept = 0
+    dropped = 0
+    dims: Counter[int] = Counter()
+    with input_path.open(encoding='utf-8') as source:
+        with output_path.open('w', encoding='utf-8') as target:
+            for line in source:
+                line = line.strip()
+                if not line:
+                    continue
+                row = json.loads(line)
+                row_id = str(row.get('id'))
+                if row_id in excluded_query_ids:
+                    dropped += 1
+                    continue
+                target.write(json.dumps(row, sort_keys=True) + '\n')
+                kept += 1
+                dims[len(row.get('embedding') or [])] += 1
+    return {
+        'dropped_test_queries': dropped,
+        'embedding_dims': {str(key): value for key, value in sorted(dims.items())},
+        'kept_queries': kept,
+        'output_path': str(output_path),
+    }
 
 
 def split_external_kind(
@@ -198,7 +264,24 @@ def beir_specs(args: argparse.Namespace) -> tuple[list[dict[str, Any]], int, int
     return specs, doc_total, query_total
 
 
-def repeat_for_source(args: argparse.Namespace, source: str) -> int:
+def repeat_for_source(
+    args: argparse.Namespace,
+    source: str,
+    *,
+    kind: str,
+) -> int:
+    if kind == 'queries':
+        if source == 'wikipedia' and args.wikipedia_query_repeat is not None:
+            return args.wikipedia_query_repeat
+        if source == 'arxiv' and args.arxiv_query_repeat is not None:
+            return args.arxiv_query_repeat
+        if source == 'pubmed' and args.pubmed_query_repeat is not None:
+            return args.pubmed_query_repeat
+        if (
+            source == 'beir15_non_heldout_corpus'
+            and args.external_beir_query_repeat is not None
+        ):
+            return args.external_beir_query_repeat
     if source == 'wikipedia':
         return args.wikipedia_repeat
     if source == 'arxiv':
@@ -265,7 +348,7 @@ def write_manifest(args: argparse.Namespace) -> dict[str, Any]:
             path = row['documents_path']
             label = f'beir:{row["dataset"]}'
             repeat = args.beir_repeat
-            docs_handle.write(f'{path}\t{label}\t{repeat}\n')
+            docs_handle.write(f'{path}\t{label}\t{repeat}\t{row["documents"]}\n')
             rows = int(row['documents']) * repeat
             doc_records += rows
             doc_specs.append(
@@ -278,12 +361,12 @@ def write_manifest(args: argparse.Namespace) -> dict[str, Any]:
                 },
             )
         for source, count in sorted(doc_summary['counts'].items()):
-            repeat = repeat_for_source(args, source)
+            repeat = repeat_for_source(args, source, kind='documents')
             if repeat < 1:
                 continue
             path = args.external_split_root / f'documents.{source}.jsonl'
             label = f'neutral:{source}'
-            docs_handle.write(f'{path}\t{label}\t{repeat}\n')
+            docs_handle.write(f'{path}\t{label}\t{repeat}\t{count}\n')
             rows = int(count) * repeat
             doc_records += rows
             doc_specs.append(
@@ -299,27 +382,51 @@ def write_manifest(args: argparse.Namespace) -> dict[str, Any]:
     with queries_list.open('w', encoding='utf-8') as queries_handle:
         for row in beir:
             path = row['queries_path']
+            queries = int(row['queries'])
+            filter_report: dict[str, Any] | None = None
+            if args.exclude_test_query_text:
+                dataset = str(row['dataset'])
+                excluded = read_qrel_query_ids(
+                    args.beir_root / dataset / 'qrels' / 'test.tsv',
+                )
+                filtered_path = (
+                    args.output_root
+                    / 'beir_non_test_queries'
+                    / f'{dataset}.queries.jsonl'
+                )
+                filter_report = filter_queries(
+                    input_path=Path(path),
+                    output_path=filtered_path,
+                    excluded_query_ids=excluded,
+                )
+                path = str(filtered_path)
+                queries = int(filter_report['kept_queries'])
             label = f'beir_query:{row["dataset"]}'
-            repeat = args.beir_repeat
-            queries_handle.write(f'{path}\t{label}\t{repeat}\n')
-            rows = int(row['queries']) * repeat
-            query_records += rows
-            query_specs.append(
-                {
-                    'label': label,
-                    'path': path,
-                    'repeat': repeat,
-                    'rows_after_repeat_before_query_repeat': rows,
-                    'unique_rows': int(row['queries']),
-                },
+            repeat = (
+                args.beir_repeat
+                if args.beir_query_repeat is None
+                else args.beir_query_repeat
             )
+            queries_handle.write(f'{path}\t{label}\t{repeat}\t{queries}\n')
+            rows = queries * repeat
+            query_records += rows
+            spec = {
+                'label': label,
+                'path': path,
+                'repeat': repeat,
+                'rows_after_repeat_before_query_repeat': rows,
+                'unique_rows': queries,
+            }
+            if filter_report is not None:
+                spec['test_query_filter'] = filter_report
+            query_specs.append(spec)
         for source, count in sorted(query_summary['counts'].items()):
-            repeat = repeat_for_source(args, source)
+            repeat = repeat_for_source(args, source, kind='queries')
             if repeat < 1:
                 continue
             path = args.external_split_root / f'queries.{source}.jsonl'
             label = f'neutral_query:{source}'
-            queries_handle.write(f'{path}\t{label}\t{repeat}\n')
+            queries_handle.write(f'{path}\t{label}\t{repeat}\t{count}\n')
             rows = int(count) * repeat
             query_records += rows
             query_specs.append(

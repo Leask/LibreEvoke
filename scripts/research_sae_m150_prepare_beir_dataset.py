@@ -22,6 +22,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--max-text-chars', type=int, default=6000)
     parser.add_argument('--min-text-chars', type=int, default=1)
     parser.add_argument(
+        '--keep-empty-documents',
+        action=argparse.BooleanOptionalAction,
+        default=True,
+        help=(
+            'Keep official corpus rows even when title/text are empty. Some '
+            'BEIR qrels reference empty documents; dropping them silently '
+            'breaks strict full-corpus training surfaces.'
+        ),
+    )
+    parser.add_argument(
         '--synthetic-query-limit',
         type=int,
         default=50000,
@@ -89,11 +99,16 @@ def document_rows(args: argparse.Namespace) -> Iterable[dict[str, Any]]:
         raw_id = str(row.get('_id') or row.get('id') or '')
         text = combine_title_body(row, limit=args.max_text_chars)
         if len(text) < args.min_text_chars:
-            continue
+            if not args.keep_empty_documents:
+                continue
+            text = f'[empty BEIR document] dataset={args.dataset} id={raw_id}'
         yield {
             'id': f'beir15:{args.dataset}:d:{raw_id}',
             'metadata': {
                 'dataset': args.dataset,
+                'empty_text_placeholder': len(
+                    combine_title_body(row, limit=args.max_text_chars),
+                ) < args.min_text_chars,
                 'm150_source': 'beir15_full_corpus',
                 'raw_id': raw_id,
                 'title': clean_text(row.get('title'), limit=512),

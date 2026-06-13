@@ -28,6 +28,7 @@ class Profile:
     name: str
     bm25_weight: float
     bm25_candidate_limit: int
+    mode: str = 'additive'
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,10 @@ def dataset_from_query_id(query_id: str) -> str:
     parts = query_id.split(':')
     if len(parts) >= 4 and parts[0] == 'beir15':
         return parts[1]
+    if len(parts) >= 4 and parts[0] in {'m39', 'm60'}:
+        if parts[1] == 'm39-trec-covid-broad-neighborhood':
+            return 'trec-covid'
+        return parts[1]
     return 'unknown'
 
 
@@ -103,6 +108,7 @@ def score_fusion(
     *,
     bm25_weight: float,
     bm25_candidate_limit: int,
+    mode: str = 'additive',
     top_k: int,
 ) -> list[tuple[str, float]]:
     sae_scores = normalized(sae)
@@ -110,11 +116,19 @@ def score_fusion(
     candidates = set(sae_scores)
     if bm25_candidate_limit > 0:
         candidates.update(bm25_scores)
-    scores = {
-        doc_id: sae_scores.get(doc_id, 0.0)
-        + bm25_weight * bm25_scores.get(doc_id, 0.0)
-        for doc_id in candidates
-    }
+    scores = {}
+    for doc_id in candidates:
+        sae_score = sae_scores.get(doc_id, 0.0)
+        bm25_score = bm25_scores.get(doc_id, 0.0)
+        if mode == 'additive':
+            bm25_part = bm25_score
+        elif mode == 'residual':
+            bm25_part = bm25_score * max(0.0, 1.0 - sae_score)
+        elif mode == 'excess':
+            bm25_part = max(0.0, bm25_score - sae_score)
+        else:
+            raise ValueError(f'unsupported fusion mode: {mode}')
+        scores[doc_id] = sae_score + bm25_weight * bm25_part
     ranked = sorted(scores.items(), key=lambda item: (-item[1], item[0]))
     return ranked[:top_k]
 
@@ -207,6 +221,7 @@ def profile_rows(
                 row.get('bm25') or [],
                 bm25_weight=profile.bm25_weight,
                 bm25_candidate_limit=profile.bm25_candidate_limit,
+                mode=profile.mode,
                 top_k=top_k,
             )
             metrics = ranking_metrics(

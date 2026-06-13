@@ -45,3 +45,5 @@
   - PID 或 session 信息；
   - 当前状态和下一步建议。
 - 运行长时间任务，训练或者预计算数据使用 tmux detached session
+- 所有python相关的运行都使用docker，不要在host上运行
+- 在docker中创建的目录，如果要删除或者修改，也需要使用docker环境。

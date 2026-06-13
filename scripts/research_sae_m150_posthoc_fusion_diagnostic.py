@@ -73,6 +73,10 @@ def dataset_from_query_id(query_id: str) -> str:
     parts = query_id.split(':')
     if len(parts) >= 4 and parts[0] == 'beir15':
         return parts[1]
+    if len(parts) >= 4 and parts[0] in {'m39', 'm60'}:
+        if parts[1] == 'm39-trec-covid-broad-neighborhood':
+            return 'trec-covid'
+        return parts[1]
     return 'unknown'
 
 

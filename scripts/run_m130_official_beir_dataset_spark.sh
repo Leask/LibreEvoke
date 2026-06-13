@@ -36,7 +36,11 @@ MAX_EVAL_QUERIES=${MAX_EVAL_QUERIES:-0}
 QUERY_SAMPLE_SEED=${QUERY_SAMPLE_SEED:-130}
 EXCLUDE_QUERY_IDS_JSON=${EXCLUDE_QUERY_IDS_JSON:-}
 REUSE_DOCS_FROM=${REUSE_DOCS_FROM:-}
+REUSE_QUERIES_FROM=${REUSE_QUERIES_FROM:-}
 QREL_DOC_ID_PREFIX=${QREL_DOC_ID_PREFIX:-}
+QREL_QUERY_ID_PREFIX=${QREL_QUERY_ID_PREFIX:-}
+BM25_RANKINGS_CACHE=${BM25_RANKINGS_CACHE:-}
+BM25_SAE_FIXED_POLICIES=${BM25_SAE_FIXED_POLICIES:-"fixed_balanced_residual_w0.5_bm25top100:residual:0.5:100,fixed_recall_excess_w0.3_bm25top100:excess:0.3:100,fixed_r20_residual_w0.75_bm25top50:residual:0.75:50"}
 
 ssh "$SPARK_HOST" \
     REMOTE_ROOT="$REMOTE_ROOT" \
@@ -66,7 +70,11 @@ ssh "$SPARK_HOST" \
     QUERY_SAMPLE_SEED="$QUERY_SAMPLE_SEED" \
     EXCLUDE_QUERY_IDS_JSON="$EXCLUDE_QUERY_IDS_JSON" \
     REUSE_DOCS_FROM="$REUSE_DOCS_FROM" \
+    REUSE_QUERIES_FROM="$REUSE_QUERIES_FROM" \
     QREL_DOC_ID_PREFIX="$QREL_DOC_ID_PREFIX" \
+    QREL_QUERY_ID_PREFIX="$QREL_QUERY_ID_PREFIX" \
+    BM25_RANKINGS_CACHE="$BM25_RANKINGS_CACHE" \
+    BM25_SAE_FIXED_POLICIES="$BM25_SAE_FIXED_POLICIES" \
     bash -s <<'REMOTE'
 set -euo pipefail
 
@@ -99,12 +107,20 @@ fi
 if [ -n "$QREL_DOC_ID_PREFIX" ]; then
     prepare_args+=(--qrel-doc-id-prefix "$QREL_DOC_ID_PREFIX")
 fi
+if [ -n "$QREL_QUERY_ID_PREFIX" ]; then
+    prepare_args+=(--qrel-query-id-prefix "$QREL_QUERY_ID_PREFIX")
+fi
 python3 "$REPO_DIR/scripts/research_sae_prepare_official_beir_dataset.py" \
     "${prepare_args[@]}"
 
 if [ -n "$REUSE_DOCS_FROM" ] && [ -f "$REUSE_DOCS_FROM/documents.jsonl" ]; then
     ln -f "$REUSE_DOCS_FROM/documents.jsonl" "$WORK_ROOT/documents.jsonl" \
         || ln -sf "$REUSE_DOCS_FROM/documents.jsonl" "$WORK_ROOT/documents.jsonl"
+fi
+if [ -n "$REUSE_QUERIES_FROM" ] \
+    && [ -f "$REUSE_QUERIES_FROM/queries.jsonl" ]; then
+    ln -f "$REUSE_QUERIES_FROM/queries.jsonl" "$WORK_ROOT/queries.jsonl" \
+        || ln -sf "$REUSE_QUERIES_FROM/queries.jsonl" "$WORK_ROOT/queries.jsonl"
 fi
 
 docker run --rm \
@@ -136,26 +152,36 @@ if [ ! -f '$WORK_ROOT/documents.jsonl' ]; then
         --resume \
         --progress-every 1000
 fi
-python3 scripts/research_sae_m130_st_embed_jsonl.py \
-    --input '$WORK_ROOT/queries.input.jsonl' \
-    --output '$WORK_ROOT/queries.jsonl' \
-    --model-id '$PPLX_MODEL_ID' \
-    --batch-size '$QUERY_BATCH_SIZE' \
-    --device cuda \
-    --trust-remote-code \
-    --max-seq-length '$PPLX_MAX_SEQ_LENGTH' \
-    --max-text-chars '$PPLX_MAX_TEXT_CHARS' \
-    --resume \
-    --progress-every 1000
+if [ ! -f '$WORK_ROOT/queries.jsonl' ]; then
+    python3 scripts/research_sae_m130_st_embed_jsonl.py \
+        --input '$WORK_ROOT/queries.input.jsonl' \
+        --output '$WORK_ROOT/queries.jsonl' \
+        --model-id '$PPLX_MODEL_ID' \
+        --batch-size '$QUERY_BATCH_SIZE' \
+        --device cuda \
+        --trust-remote-code \
+        --max-seq-length '$PPLX_MAX_SEQ_LENGTH' \
+        --max-text-chars '$PPLX_MAX_TEXT_CHARS' \
+        --resume \
+        --progress-every 1000
+fi
 read SAE_WEIGHT BM25_WEIGHT < <(
     python3 scripts/research_sae_checkpoint_scales.py '$CHECKPOINT'
 )
+fixed_policy_args=()
+IFS=, read -r -a FIXED_POLICY_VALUES <<< "$BM25_SAE_FIXED_POLICIES"
+for policy in "\${FIXED_POLICY_VALUES[@]}"; do
+    fixed_policy_args+=(--bm25-sae-fixed-policy "\$policy")
+done
+bm25_source_args=(--bm25-cache '$WORK_ROOT/bm25_index_cache.pkl')
+if [ -n '$BM25_RANKINGS_CACHE' ]; then
+    bm25_source_args=(--bm25-rankings-cache '$BM25_RANKINGS_CACHE')
+fi
 python3 scripts/research_sae_m110_full_corpus_index_eval.py \
     --corpus-root '$WORK_ROOT' \
     --checkpoint '$CHECKPOINT' \
     --output-dir '$WORK_ROOT/eval' \
     --write-rankings \
-    --bm25-cache '$WORK_ROOT/bm25_index_cache.pkl' \
     --score-fusion-sae-weight \"\$SAE_WEIGHT\" \
     --score-fusion-bm25-weight \"\$BM25_WEIGHT\" \
     --doc-active-k '$DOC_ACTIVE_K' \
@@ -163,7 +189,9 @@ python3 scripts/research_sae_m110_full_corpus_index_eval.py \
     --max-df-ratio '$MAX_DF_RATIO' \
     --query-batch-size '$EVAL_QUERY_BATCH_SIZE' \
     --doc-batch-size '$EVAL_DOC_BATCH_SIZE' \
-    --device cuda
+    --device cuda \
+    "\${bm25_source_args[@]}" \
+    "\${fixed_policy_args[@]}"
 "
 SCRIPT
 
@@ -185,7 +213,11 @@ MAX_EVAL_QUERIES='$MAX_EVAL_QUERIES' \
 QUERY_SAMPLE_SEED='$QUERY_SAMPLE_SEED' \
 EXCLUDE_QUERY_IDS_JSON='$EXCLUDE_QUERY_IDS_JSON' \
 REUSE_DOCS_FROM='$REUSE_DOCS_FROM' \
+REUSE_QUERIES_FROM='$REUSE_QUERIES_FROM' \
 QREL_DOC_ID_PREFIX='$QREL_DOC_ID_PREFIX' \
+QREL_QUERY_ID_PREFIX='$QREL_QUERY_ID_PREFIX' \
+BM25_RANKINGS_CACHE='$BM25_RANKINGS_CACHE' \
+BM25_SAE_FIXED_POLICIES='$BM25_SAE_FIXED_POLICIES' \
 bash '$RUN_SCRIPT' 2>&1 | tee '$LOG'"
 
 echo "started $SESSION; log=$LOG; work=$WORK_ROOT"
