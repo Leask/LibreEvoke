@@ -2015,10 +2015,12 @@ Current completed slice:
 119. A210 narrows the configured mutable text-query preflight to
      `ii42_model_mutable_realtime_readiness(...)`. The helper reads only index
      model reloptions, semantic debt counters, and semantic-delta currentness; it
-     does not read deployment/runtime/query-encoder status and does not require a
-     model session. `ii42_model_mutable_query_text(...)` now uses that helper
-     before encoding, while aggregate maintenance status embeds the same helper
-     result under `consistency.realtime_readiness`.
+     short-circuits before semantic-delta status when eventual policy or pending
+     semantic debt already determines the result. It does not read
+     deployment/runtime/query-encoder status and does not require a model session.
+     `ii42_model_mutable_query_text(...)` now uses that helper before encoding,
+     while aggregate maintenance status embeds the same helper result under
+     `consistency.realtime_readiness`.
 
 Next engineering work:
 

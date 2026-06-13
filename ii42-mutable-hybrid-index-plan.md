@@ -1462,10 +1462,11 @@ Phase 1/2 implementation:
   `ii42_model_mutable_realtime_readiness(...)` reads only reloptions, semantic
   debt counters, and semantic-delta currentness. It intentionally does not read
   deployment/runtime/query-encoder status and does not require a model session.
-  `ii42_model_mutable_query_text(...)` uses that helper before runtime encoding,
-  and aggregate mutable status embeds the same helper result under
-  `consistency.realtime_readiness` so operator status and product query
-  fail-fast behavior cannot drift.
+  It also short-circuits before semantic-delta status when eventual policy or
+  pending semantic debt already determines readiness. `ii42_model_mutable_query_text(...)`
+  uses that helper before runtime encoding, and aggregate mutable status embeds
+  the same helper result under `consistency.realtime_readiness` so operator
+  status and product query fail-fast behavior cannot drift.
 - online/native side-page race results are also classified as non-progress:
   `reason=meta_changed` from lightweight fold and
   `reason=native_semantic_meta_changed` from heap-backed online publish are

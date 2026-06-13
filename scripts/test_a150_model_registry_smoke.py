@@ -2961,7 +2961,15 @@ def a200b_mutable_overlay_sql() -> str:
             OR (
                 realtime_readiness_status
                 ->>'realtime_semantic_query_ready'
-            )::boolean IS DISTINCT FROM true THEN
+            )::boolean IS DISTINCT FROM true
+            OR (
+                realtime_readiness_status
+                ->>'semantic_delta_status_read'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                realtime_readiness_status
+                ->>'semantic_delta_status_skipped_reason'
+            ) <> 'not_realtime' THEN
             RAISE EXCEPTION
                 'A210 narrow eventual realtime readiness mismatch: %',
                 realtime_readiness_status;
@@ -2997,7 +3005,15 @@ def a200b_mutable_overlay_sql() -> str:
             )::boolean IS DISTINCT FROM false
             OR (
                 realtime_readiness_status->>'model_session_required'
-            )::boolean IS DISTINCT FROM false THEN
+            )::boolean IS DISTINCT FROM false
+            OR (
+                realtime_readiness_status
+                ->>'semantic_delta_status_read'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                realtime_readiness_status
+                ->>'semantic_delta_status_skipped_reason'
+            ) IS NOT NULL THEN
             RAISE EXCEPTION
                 'A210 narrow realtime readiness mismatch: %',
                 realtime_readiness_status;
@@ -4287,7 +4303,15 @@ def a200c_semantic_debt_sql() -> str:
             )::boolean IS DISTINCT FROM false
             OR (
                 realtime_readiness_status->>'model_session_required'
-            )::boolean IS DISTINCT FROM false THEN
+            )::boolean IS DISTINCT FROM false
+            OR (
+                realtime_readiness_status
+                ->>'semantic_delta_status_read'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                realtime_readiness_status
+                ->>'semantic_delta_status_skipped_reason'
+            ) <> 'pending_semantic_debt_for_realtime' THEN
             RAISE EXCEPTION
                 'A210 narrow pending debt readiness mismatch: %',
                 realtime_readiness_status;

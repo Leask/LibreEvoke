@@ -9543,6 +9543,8 @@ DECLARE
     semantic_delta_status jsonb;
     semantic_debt_error text;
     semantic_delta_error text;
+    semantic_delta_status_read boolean := false;
+    semantic_delta_status_skipped_reason text;
     semantic_pending_rows int8 := 0;
     realtime_ready boolean := true;
     realtime_blocker text := 'none';
@@ -9572,8 +9574,19 @@ BEGIN
         END;
     END IF;
 
-    IF semantic_delta_configured THEN
+    semantic_delta_status_skipped_reason := CASE
+        WHEN consistency_policy IS DISTINCT FROM 'realtime' THEN 'not_realtime'
+        WHEN semantic_debt_error IS NOT NULL
+            THEN 'semantic_debt_status_unavailable'
+        WHEN semantic_pending_rows > 0
+            THEN 'pending_semantic_debt_for_realtime'
+        WHEN NOT semantic_delta_configured THEN 'semantic_delta_unconfigured'
+        ELSE NULL
+    END;
+
+    IF semantic_delta_status_skipped_reason IS NULL THEN
         BEGIN
+            semantic_delta_status_read := true;
             semantic_delta_status :=
                 ii42_model_mutable_semantic_delta_status(index_name);
         EXCEPTION WHEN others THEN
@@ -9623,6 +9636,9 @@ BEGIN
         'realtime_pending_semantic_rows', semantic_pending_rows,
         'semantic_debt_status', COALESCE(semantic_debt_status, '{}'::jsonb),
         'semantic_delta_status', COALESCE(semantic_delta_status, '{}'::jsonb),
+        'semantic_delta_status_read', semantic_delta_status_read,
+        'semantic_delta_status_skipped_reason',
+            semantic_delta_status_skipped_reason,
         'semantic_debt_error', semantic_debt_error,
         'semantic_delta_error', semantic_delta_error,
         'runtime_or_deployment_status_read', false,
@@ -9636,8 +9652,10 @@ COMMENT ON FUNCTION ii42_model_mutable_realtime_readiness(regclass) IS
 $ii42_comment$
 Return the narrow A210 realtime semantic-readiness preflight for mutable model
 queries. It reads only index reloptions, semantic debt counters, and semantic
-delta currentness; it intentionally does not read deployment/runtime/query
-encoder status and does not require a backend-local model session.
+delta currentness. It short-circuits before semantic-delta status when eventual
+policy or pending semantic debt already determines the result; it intentionally
+does not read deployment/runtime/query encoder status and does not require a
+backend-local model session.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_semantic_delta_publish_shared(
