@@ -6042,11 +6042,16 @@ AS $$
                 (SELECT value::boolean FROM kv
                  WHERE key = 'native_semantic_delta_maintenance' LIMIT 1),
                 false
-            ) AS native_semantic_delta_maintenance
+            ) AS native_semantic_delta_maintenance,
+            COALESCE(
+                (SELECT value FROM kv WHERE key = 'consistency' LIMIT 1),
+                'realtime'
+            ) AS consistency
     )
     SELECT jsonb_build_object(
         'index_name', $1::text,
         'access_method', (SELECT access_method FROM idx),
+        'consistency', (SELECT consistency FROM resolved),
         'model', (SELECT model FROM resolved),
         'model_path', (SELECT model_path FROM resolved),
         'generation_table', (SELECT generation_table FROM resolved),
@@ -9010,6 +9015,9 @@ DECLARE
     foreground_semantic_delta_query_source text;
     native_delta_bytes bytea;
     native_delta_payload bytea;
+    consistency_policy text := 'realtime';
+    realtime_semantic_delta_ready boolean := true;
+    realtime_semantic_delta_blocker text := 'none';
 BEGIN
     options := ii42_index_model_options(index_name);
     IF NULLIF(options->>'semantic_overlay_table', '') IS NULL
@@ -9027,6 +9035,7 @@ BEGIN
     overlay_table := (options->>'semantic_overlay_table')::regclass;
     generation_table := (options->>'generation_table')::regclass;
     generation_id := options->>'generation_id';
+    consistency_policy := COALESCE(options->>'consistency', 'realtime');
     allow_native_semantic_hot_fallback := COALESCE(
         (options->>'allow_native_semantic_hot_fallback')::boolean,
         false
@@ -9266,6 +9275,16 @@ BEGIN
         );
     materialized_current :=
         generation_table_materialized_current OR native_materialized_current;
+    realtime_semantic_delta_ready :=
+        consistency_policy IS DISTINCT FROM 'realtime'
+        OR overlay_delta_rows = 0
+        OR materialized_current;
+    realtime_semantic_delta_blocker := CASE
+        WHEN consistency_policy IS DISTINCT FROM 'realtime' THEN 'none'
+        WHEN overlay_delta_rows = 0 THEN 'none'
+        WHEN materialized_current THEN 'none'
+        ELSE 'semantic_delta_generation_not_materialized_for_realtime'
+    END;
     shared_preload_resident := ii42_index_shared_preload_resident(index_name);
     shared_resident_holder_available := ii42_sae_shared_resident_available();
     IF generation_table_materialized_current THEN
@@ -9383,6 +9402,11 @@ BEGIN
     )
     || jsonb_build_object(
         'shared_preload_resident', shared_preload_resident,
+        'consistency_policy', consistency_policy,
+        'realtime_requires_materialized_semantic_delta',
+            consistency_policy = 'realtime',
+        'realtime_semantic_delta_ready', realtime_semantic_delta_ready,
+        'realtime_semantic_delta_blocker', realtime_semantic_delta_blocker,
         'shared_resident_available', shared_resident_holder_available,
         'shared_resident_holder_available',
             shared_resident_holder_available,
@@ -20985,6 +21009,24 @@ BEGIN
                 is_model_configured
                 AND consistency_policy IS DISTINCT FROM 'eventual',
             'realtime_requires_synchronous_semantic_encode', true,
+            'realtime_semantic_query_ready',
+                COALESCE(
+                    (
+                        semantic_delta_status
+                        ->>'realtime_semantic_delta_ready'
+                    )::boolean,
+                    consistency_policy IS DISTINCT FROM 'realtime'
+                ),
+            'realtime_semantic_query_blocker',
+                COALESCE(
+                    semantic_delta_status
+                        ->>'realtime_semantic_delta_blocker',
+                    CASE
+                        WHEN consistency_policy = 'realtime'
+                        THEN 'semantic_delta_status_unavailable'
+                        ELSE 'none'
+                    END
+                ),
             'single_policy_for_lexical_and_semantic', true
         ),
         'lexical_debt', jsonb_build_object(
@@ -22949,6 +22991,10 @@ DECLARE
     native_direct_delta_current boolean := false;
     effective_delta_rows int8 := 0;
     base_doc_ids_authoritative boolean := false;
+    consistency_policy text := 'realtime';
+    semantic_debt_table regclass;
+    semantic_debt_status jsonb;
+    semantic_pending_rows int8 := 0;
 BEGIN
     IF k IS NULL OR k <= 0 THEN
         RAISE EXCEPTION 'ii42 mutable model query k must be positive';
@@ -22982,6 +23028,32 @@ BEGIN
         (config#>>'{index,allow_native_semantic_hot_fallback}')::boolean,
         false
     );
+    consistency_policy := COALESCE(
+        config#>>'{index,consistency}',
+        'realtime'
+    );
+    IF NULLIF(config#>>'{index,semantic_debt_table}', '') IS NOT NULL THEN
+        BEGIN
+            semantic_debt_table :=
+                (config#>>'{index,semantic_debt_table}')::regclass;
+            semantic_debt_status := ii42_model_semantic_debt_status(
+                semantic_debt_table,
+                index_name
+            );
+            semantic_pending_rows := COALESCE(
+                (semantic_debt_status->>'pending_total_tuples')::int8,
+                0
+            );
+        EXCEPTION WHEN others THEN
+            IF consistency_policy = 'realtime' THEN
+                RAISE EXCEPTION
+                    'ii42 realtime model query cannot verify semantic debt state for %',
+                    index_name
+                    USING DETAIL = SQLERRM;
+            END IF;
+            semantic_pending_rows := 0;
+        END;
+    END IF;
     query_limit := GREATEST(k * 4, k + 16);
 
     EXECUTE format(
@@ -23276,6 +23348,28 @@ BEGIN
         AND NOT materialized_delta_shared_resident
         AND NOT use_native_materialized_delta THEN
         use_materialized_delta := false;
+    END IF;
+    IF consistency_policy = 'realtime'
+        AND (
+            semantic_pending_rows > 0
+            OR (
+                overlay_delta_rows > 0
+                AND NOT use_materialized_delta
+            )
+        ) THEN
+        RAISE EXCEPTION
+            'ii42 realtime model query requires current semantic materialization for %',
+            index_name
+            USING DETAIL = format(
+                'pending_semantic_rows=%s, overlay_delta_rows=%s, '
+                || 'materialized_delta_available=%s',
+                semantic_pending_rows,
+                overlay_delta_rows,
+                use_materialized_delta
+            ),
+            HINT =
+                'Use consistency=eventual for base-plus-worker-wakeup reads, '
+                || 'or run semantic maintenance before realtime model queries.';
     END IF;
 
     load_delta_docs := overlay_delta_rows > 0

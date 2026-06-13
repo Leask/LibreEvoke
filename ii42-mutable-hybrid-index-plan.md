@@ -1380,11 +1380,15 @@ Phase 1/2 implementation:
   map returned doc ordinals back to overlay identities, avoiding a full backend
   copy of delta atom arrays. The expensive full overlay signature is now also
   delayed until a matching materialized semantic delta exists; unpublished or
-  shared-holder-miss reads use a counts-only overlay probe and worker wakeup,
-  leaving full `delta_postings`/byte accounting to maintenance/status APIs;
-  standalone indexes keep the correctness-preserving local fallback. Callers
-  can still pass explicit `true`/`false` for debugging or controlled
-  experiments;
+  shared-holder-miss eventual reads use a counts-only overlay probe and worker
+  wakeup, leaving full `delta_postings`/byte accounting to maintenance/status
+  APIs; standalone eventual indexes keep the correctness-preserving local
+  fallback. Callers can still pass explicit `true`/`false` for debugging or
+  controlled experiments. Realtime model-backed mutable queries do not use that
+  escape hatch implicitly: if semantic debt is pending, or overlay rows are not
+  represented by a current materialized semantic delta, status reports
+  `semantic_delta_generation_not_materialized_for_realtime` and the query fails
+  fast instead of silently returning an eventual base-only view;
 - semantic shared-holder readiness now separates three foreground states:
   `semantic_delta_query_complete` means the current semantic delta is usable by
   the foreground query, `semantic_delta_foreground_offload_active` means a

@@ -1982,6 +1982,15 @@ Current completed slice:
      This keeps native semantic page storage and lightweight multi-delta fold
      lifecycle marked complete while making the remaining final embedded
      index-AM fold merge explicit.
+114. A210 now makes realtime model-backed mutable query semantics fail-fast
+     instead of silently degrading to eventual behavior. `ii42_index_model_options`
+     exposes the `consistency` reloption to the model layer, semantic-delta
+     status reports `realtime_semantic_delta_ready` and
+     `realtime_semantic_delta_blocker`, and
+     `ii42_model_mutable_query_atoms(...)` refuses realtime queries when pending
+     semantic debt or unpublished overlay rows would require a base-only
+     freshness downgrade. Eventual indexes keep the existing base+tombstone read
+     plus maintenance wakeup behavior.
 
 Next engineering work:
 

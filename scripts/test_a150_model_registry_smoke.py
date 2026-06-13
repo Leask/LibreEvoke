@@ -650,6 +650,10 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'scoring_profile option not round-tripped: %', opts;
         END IF;
 
+        IF opts->>'consistency' <> 'eventual' THEN
+            RAISE EXCEPTION 'consistency option not round-tripped: %', opts;
+        END IF;
+
         IF ii42_index_shared_preload_resident('docs_a150_idx'::regclass)
             IS DISTINCT FROM false THEN
             RAISE EXCEPTION
@@ -2921,6 +2925,65 @@ def a200b_mutable_overlay_sql() -> str:
                 'A210 semantic delta pre-publish status mismatch: %',
                 semantic_delta_status;
         END IF;
+        IF semantic_delta_status->>'consistency_policy' <> 'eventual'
+            OR (
+                semantic_delta_status->>'realtime_semantic_delta_ready'
+            )::boolean IS DISTINCT FROM true
+            OR semantic_delta_status->>'realtime_semantic_delta_blocker'
+                <> 'none' THEN
+            RAISE EXCEPTION
+                'A210 eventual semantic delta policy mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        ALTER INDEX docs_a150_idx SET (consistency = 'realtime');
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO semantic_delta_status;
+        IF semantic_delta_status->>'consistency_policy' <> 'realtime'
+            OR (
+                semantic_delta_status->>'realtime_semantic_delta_ready'
+            )::boolean IS DISTINCT FROM false
+            OR semantic_delta_status->>'realtime_semantic_delta_blocker'
+                <> 'semantic_delta_generation_not_materialized_for_realtime' THEN
+            RAISE EXCEPTION
+                'A210 realtime pending semantic delta status mismatch: %',
+                semantic_delta_status;
+        END IF;
+        SELECT ii42_model_mutable_maintenance_status(
+            'docs_a150_idx'::regclass
+        )
+        INTO status;
+        IF (
+            status#>>'{{consistency,realtime_semantic_query_ready}}'
+        )::boolean IS DISTINCT FROM false
+            OR status#>>'{{consistency,realtime_semantic_query_blocker}}'
+                <> 'semantic_delta_generation_not_materialized_for_realtime'
+        THEN
+            RAISE EXCEPTION
+                'A210 realtime mutable maintenance status mismatch: %',
+                status;
+        END IF;
+        BEGIN
+            PERFORM *
+            FROM ii42_model_mutable_query_atoms(
+                'docs_a150_idx'::regclass,
+                'a150.mutable_overlay'::regclass,
+                ARRAY[{atom_sql}]::int4[],
+                ARRAY[{weight_sql}]::real[],
+                3
+            );
+            RAISE EXCEPTION
+                'A210 realtime query unexpectedly allowed pending semantic delta';
+        EXCEPTION WHEN others THEN
+            IF SQLERRM NOT LIKE
+                'ii42 realtime model query requires current semantic materialization%' THEN
+                RAISE;
+            END IF;
+        END;
+        ALTER INDEX docs_a150_idx SET (consistency = 'eventual');
+
         IF (
             semantic_delta_status->>'shared_resident_available'
         )::boolean IS DISTINCT FROM shared_holder_available
