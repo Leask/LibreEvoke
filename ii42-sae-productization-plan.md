@@ -1856,6 +1856,14 @@ Current completed slice:
      falling through to an online rebuild. Ordinary low-priority semantic debt
      still yields to lexical rebuild pressure, matching the SQL due helper and C
      worker comparator without broadening rebuild scope.
+105. A210 aligns global maintenance ordering for native tail fold as a lifecycle
+     transition. `ii42_index_maintain_due(...)`, the semantic maintenance-plan
+     priority list, and the C worker comparator now rank native semantic
+     tail-fold after direct native apply but before lexical shared-delta publish,
+     tombstone publish, and covered lexical fold. This prevents a global worker
+     pass from folding or publishing unrelated lexical debt ahead of a native
+     semantic tail that is already fold-ready, while still leaving ordinary
+     non-priority semantic debt below lexical rebuild pressure.
 
 Next engineering work:
 

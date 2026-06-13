@@ -7054,6 +7054,7 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
         folded_doc_ids text[];
         folded_query_doc_ids text[];
         folded_metadata jsonb;
+        priority_order text[];
         direct_source text;
         delta_generation_id text;
         native_generation_rows int;
@@ -9220,6 +9221,11 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             'docs_direct_a150_idx'::regclass
         )
         INTO maintenance_plan_status;
+        SELECT array_agg(value)
+        INTO priority_order
+        FROM jsonb_array_elements_text(
+            maintenance_plan_status#>'{{maintenance_priority,ordering}}'
+        ) AS entry(value);
 
         IF maintenance_plan_status->>'reason'
                 <> 'native_semantic_tail_fold_due'
@@ -9246,6 +9252,18 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             RAISE EXCEPTION
                 'A210 native semantic tail fold due mismatch: %',
                 maintenance_plan_status;
+        END IF;
+        IF array_position(priority_order, 'native_semantic_tail_fold') IS NULL
+            OR array_position(priority_order, 'lexical_delta_publish_due')
+                IS NULL
+            OR array_position(priority_order, 'covered_delta_fold_due') IS NULL
+            OR array_position(priority_order, 'native_semantic_tail_fold')
+                > array_position(priority_order, 'lexical_delta_publish_due')
+            OR array_position(priority_order, 'native_semantic_tail_fold')
+                > array_position(priority_order, 'covered_delta_fold_due') THEN
+            RAISE EXCEPTION
+                'A210 native tail-fold priority order mismatch: %',
+                priority_order;
         END IF;
 
         PERFORM ii42_index_native_semantic_debt_log_store(

@@ -2231,6 +2231,13 @@ BEGIN
           ) DESC,
           COALESCE(
               (
+                  semantic_plan.plan
+                  #>>'{maintenance_priority,native_semantic_tail_fold}'
+              )::boolean,
+              false
+          ) DESC,
+          COALESCE(
+              (
                   cache_state.state_json
                   #>>'{shared_holder_effective,lexical_delta_publish_due}'
               )::boolean,
@@ -2247,13 +2254,6 @@ BEGIN
               (
                   cache_state.state_json
                   #>>'{shared_holder_effective,covered_delta_fold_due}'
-              )::boolean,
-              false
-          ) DESC,
-          COALESCE(
-              (
-                  semantic_plan.plan
-                  #>>'{maintenance_priority,native_semantic_tail_fold}'
               )::boolean,
               false
           ) DESC,
@@ -18371,10 +18371,10 @@ BEGIN
                     'native_semantic_repair_or_clear',
                     'native_semantic_debt_log_repair',
                     'native_semantic_direct_apply',
+                    'native_semantic_tail_fold',
                     'lexical_delta_publish_due',
                     'tombstone_delta_publish_due',
                     'covered_delta_fold_due',
-                    'native_semantic_tail_fold',
                     'urgent',
                     'stale',
                     'hot',

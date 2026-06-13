@@ -374,6 +374,12 @@ attempted but blocked, try-maintain reports `mode=semantic_delta_priority`
 instead of rewriting the base payload. Lower-priority semantic debt still yields
 to lexical rebuilds, so this does not turn every semantic tail into a rebuild
 blocker.
+The global scheduler now treats native tail fold as part of that native
+lifecycle band too: both `ii42_index_maintain_due(...)` and the C worker
+comparator rank tail fold after direct native apply and before lexical
+shared-delta publish, tombstone publish, or covered lexical fold. That keeps
+native semantic compaction from being starved by unrelated lexical fold work
+without changing the fallback rule for ordinary semantic debt.
 The encoded empty-tail and append/merge apply results now also expose
 `worker_handoff_contract = A210.encoded_native_page_apply.v1` plus the
 native-debt batch manifest hash, resolve-lock summary, and resolve-batch summary

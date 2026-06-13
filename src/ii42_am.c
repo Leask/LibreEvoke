@@ -37412,12 +37412,11 @@ ii42_am_cmp_maintenance_candidate(const void *left, const void *right)
     /*
      * Keep this aligned with ii42_index_maintain_due(...): first repair
      * semantic shared-resident misses, repair native semantic page mirrors,
-     * then run direct native semantic debt apply before shared-holder publish
-     * work for lexical/tombstone deltas and payload-complete lexical folds.
-     * Native semantic tail folds still run before ordinary stale/hot/debt
-     * catch-up. Within the lower-priority queue, keep auto-preload intent and
-     * already-materialized semantic publish/delete ahead of raw record/byte
-     * debt, matching ii42_index_maintain_due(...).
+     * then run direct native semantic debt apply and native tail fold before
+     * shared-holder publish work for lexical/tombstone deltas and
+     * payload-complete lexical folds. Within the lower-priority queue, keep
+     * auto-preload intent and already-materialized semantic publish/delete
+     * ahead of raw record/byte debt, matching ii42_index_maintain_due(...).
      * This makes hot shared generations and native mirrors useful quickly
      * instead of letting a full rebuild queue be the only convergence path.
      */
@@ -37435,6 +37434,11 @@ ii42_am_cmp_maintenance_candidate(const void *left, const void *right)
     {
         return a->native_semantic_direct_apply_due ? -1 : 1;
     }
+    if (a->native_semantic_tail_fold_due !=
+        b->native_semantic_tail_fold_due)
+    {
+        return a->native_semantic_tail_fold_due ? -1 : 1;
+    }
     if (a->lexical_delta_publish_due != b->lexical_delta_publish_due)
     {
         return a->lexical_delta_publish_due ? -1 : 1;
@@ -37446,11 +37450,6 @@ ii42_am_cmp_maintenance_candidate(const void *left, const void *right)
     if (a->covered_delta_fold_due != b->covered_delta_fold_due)
     {
         return a->covered_delta_fold_due ? -1 : 1;
-    }
-    if (a->native_semantic_tail_fold_due !=
-        b->native_semantic_tail_fold_due)
-    {
-        return a->native_semantic_tail_fold_due ? -1 : 1;
     }
     if (a->urgent != b->urgent)
     {
