@@ -200,6 +200,12 @@ SELECT ii42_model_semantic_debt_record_index(
 );
 ```
 
+The record helpers are foreground-safe: they write the authoritative SQL debt
+ledger and return `native_counter_sync.sync_deferred=true`. Native debt-log page
+mirrors are repaired by normal maintenance after commit, for example through
+`ii42_index_maintain_due(...)` or `ii42_model_semantic_debt_maintain(...)`, so
+rolled-back foreground transactions cannot leave durable native side-page debt.
+
 Insert or replace one semantic delta row:
 
 ```sql

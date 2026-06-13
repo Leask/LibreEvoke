@@ -2247,10 +2247,13 @@ Next engineering work:
      now only an operator/testing override, not a separate default route;
    - replace configured foreground semantic debt SQL bridge rows with native
      index-AM semantic debt records. Foreground DML now reaches the configured
-     SQL ledger automatically and mirrors rows into the native debt-log stream,
-     VACUUM exact deletes do the same for semantic delete debt, and encoded
-     native-page apply can resolve consumed SQL debt rows through C/SPI, but SQL
-     rows still carry the authoritative lifecycle state;
+     SQL ledger automatically and deliberately defers native debt-log page
+     synchronization until post-commit maintenance, so non-MVCC native side
+     pages cannot outlive a rolled-back heap transaction. VACUUM exact deletes
+     follow the same SQL-ledger-first path for semantic delete debt. Encoded
+     native-page apply can resolve consumed SQL debt rows through C/SPI, but
+     SQL rows still carry the authoritative lifecycle state until final native
+     ownership is promoted;
    - move query-time encoder execution/failure accounting and final semantic
      posting storage behind the new
      `ii42_model_semantic_native_posting_writer_apply(...)` entrypoint, then

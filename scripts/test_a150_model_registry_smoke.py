@@ -79,6 +79,51 @@ def run_psql_expect_error(
         )
 
 
+def db_cleanup_sql(dbname: str, create: bool) -> str:
+    create_sql = ''
+    if create:
+        create_sql = f'CREATE DATABASE {dbname} TEMPLATE template0;'
+    return f'''
+        SELECT pg_terminate_backend(pid)
+        FROM pg_stat_activity
+        WHERE datname = '{dbname}'
+          AND pid <> pg_backend_pid()
+          AND NOT (
+              COALESCE(backend_type, '') LIKE 'ii42%'
+              OR COALESCE(application_name, '') LIKE 'ii42%'
+          );
+
+        DO $$
+        DECLARE
+            deadline timestamptz :=
+                clock_timestamp() + interval '15 seconds';
+        BEGIN
+            LOOP
+                EXIT WHEN NOT EXISTS (
+                    SELECT 1
+                    FROM pg_stat_activity
+                    WHERE datname = '{dbname}'
+                      AND pid <> pg_backend_pid()
+                      AND (
+                          COALESCE(backend_type, '') LIKE 'ii42%'
+                          OR COALESCE(application_name, '') LIKE 'ii42%'
+                      )
+                );
+                IF clock_timestamp() >= deadline THEN
+                    RAISE EXCEPTION
+                        'timed out waiting for ii42 background workers on %',
+                        '{dbname}';
+                END IF;
+                PERFORM pg_sleep(0.1);
+            END LOOP;
+        END;
+        $$;
+
+        DROP DATABASE IF EXISTS {dbname};
+        {create_sql}
+        '''
+
+
 def validate_db_name(dbname: str) -> None:
     if DB_NAME_RE.fullmatch(dbname) is None:
         raise ValueError(f'unsafe database name: {dbname}')
@@ -86,33 +131,12 @@ def validate_db_name(dbname: str) -> None:
 
 def reset_db(args: argparse.Namespace) -> None:
     validate_db_name(args.db)
-    run_psql(
-        args,
-        args.admin_db,
-        f'''
-        SELECT pg_terminate_backend(pid)
-        FROM pg_stat_activity
-        WHERE datname = '{args.db}'
-          AND pid <> pg_backend_pid();
-        DROP DATABASE IF EXISTS {args.db};
-        CREATE DATABASE {args.db} TEMPLATE template0;
-        ''',
-    )
+    run_psql(args, args.admin_db, db_cleanup_sql(args.db, create=True))
 
 
 def drop_db(args: argparse.Namespace) -> None:
     validate_db_name(args.db)
-    run_psql(
-        args,
-        args.admin_db,
-        f'''
-        SELECT pg_terminate_backend(pid)
-        FROM pg_stat_activity
-        WHERE datname = '{args.db}'
-          AND pid <> pg_backend_pid();
-        DROP DATABASE IF EXISTS {args.db};
-        ''',
-    )
+    run_psql(args, args.admin_db, db_cleanup_sql(args.db, create=False))
 
 
 def write_model_checkout(root: Path) -> Path:
@@ -12396,7 +12420,19 @@ def a200f_mutable_compaction_sql() -> str:
                 bridge_status->>'foreground_dml_bridge'
             )::boolean IS DISTINCT FROM true
             OR bridge_status->>'configured_debt_table'
-                <> 'a150.semantic_debt' THEN
+                <> 'a150.semantic_debt'
+            OR (
+                bridge_status
+                #>>'{native_counter_sync,sql_ledger_authoritative}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                bridge_status
+                #>>'{native_counter_sync,native_semantic_debt_log_synced}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                bridge_status
+                #>>'{native_counter_sync,sync_deferred}'
+            )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'A200f configured debt bridge mismatch: %',
                 bridge_status;
         END IF;
