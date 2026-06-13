@@ -96,7 +96,10 @@ Implemented and verified:
   semantic debt, mutable overlay rows, or shared-runtime model work, and proves
   the post-commit/post-VACUUM background worker materializes DML semantic deltas
   and tombstones without creating a backend-local ONNX session in the foreground
-  backend. The same probe verifies aborted model-backed DML leaves no heap row,
+  backend. It also checks query semantics for those maintained DML rows: INSERT
+  and indexed UPDATE are returned as delta hits, and the post-VACUUM DELETE
+  tombstone suppresses the updated doc. The same probe verifies aborted
+  model-backed DML leaves no heap row,
   semantic debt, or mutable overlay residue after rollback and does not send the
   aborted row to the shared runtime service. It also runs an
   independent `native_semantic_delta_maintenance=true` index through the same

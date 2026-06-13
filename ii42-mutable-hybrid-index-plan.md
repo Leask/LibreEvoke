@@ -2242,7 +2242,12 @@ semantic debt, mutable overlay rows, or shared-runtime model calls, verifies
 that `ii42_aminsert` records semantic encode debt and `ii42_ambulkdelete`
 records semantic delete debt, and waits for the post-commit/post-VACUUM
 background worker to materialize DML deltas and tombstones through the same
-shared-runtime boundary. The same probe also inserts a model-backed row inside
+shared-runtime boundary. The probe also queries those maintained DML rows:
+eventual INSERT and indexed UPDATE must be visible as delta hits, while the
+post-VACUUM DELETE tombstone must suppress the updated doc from the same mutable
+text query. This ties CRUD lifecycle coverage to SQL query semantics rather than
+only debt and overlay counters. The same probe also inserts a model-backed row
+inside
 an aborted transaction and verifies that the transactional semantic debt, heap
 row, and mutable overlay residue all disappear after rollback without sending
 that aborted row to the shared runtime service. It now also creates an

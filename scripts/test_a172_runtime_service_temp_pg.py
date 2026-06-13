@@ -714,6 +714,47 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
                         f'overlay_rows={overlay_rows}',
                     )
 
+            def query_text_rows(query_text: str) -> list[tuple]:
+                cur.execute(
+                    """
+                    SELECT doc_key, source_kind, from_delta
+                    FROM ii42_model_mutable_query_text(
+                        'docs_body_idx'::regclass,
+                        %s,
+                        8
+                    )
+                    """,
+                    (query_text,),
+                )
+                return cur.fetchall()
+
+            def assert_query_contains_delta_doc(
+                query_text: str,
+                doc_key: str,
+                label: str,
+            ) -> None:
+                rows = query_text_rows(query_text)
+                if not any(
+                    row[0] == doc_key and bool(row[2])
+                    for row in rows
+                ):
+                    raise AssertionError(
+                        f'DML {label} query did not return delta doc: '
+                        f'doc_key={doc_key}, rows={rows}',
+                    )
+
+            def assert_query_omits_doc(
+                query_text: str,
+                doc_key: str,
+                label: str,
+            ) -> None:
+                rows = query_text_rows(query_text)
+                if any(row[0] == doc_key for row in rows):
+                    raise AssertionError(
+                        f'DML {label} query returned tombstoned doc: '
+                        f'doc_key={doc_key}, rows={rows}',
+                    )
+
             def fetch_delete_debt_row(doc_key: str, heap_tid: object) -> dict:
                 cur.execute(
                     """
@@ -948,6 +989,11 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
             inserted_tid = cur.fetchone()[0]
             inserted_doc_key = fetch_dml_debt_row(insert_body, 'insert')[0]
             wait_for_convergence(4, successes_before_insert, 'insert')
+            assert_query_contains_delta_doc(
+                insert_body,
+                inserted_doc_key,
+                'insert',
+            )
 
             successes_before_update = runtime_successes()
             cur.execute(
@@ -962,6 +1008,11 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
             updated_tid = cur.fetchone()[0]
             updated_doc_key = fetch_dml_debt_row(update_body, 'update')[0]
             wait_for_convergence(5, successes_before_update, 'update')
+            assert_query_contains_delta_doc(
+                update_body,
+                updated_doc_key,
+                'update',
+            )
 
             cur.execute(
                 """
@@ -993,6 +1044,7 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
                     f'{delete_metadata}',
                 )
             wait_for_delete_convergence(1, 1, 'delete')
+            assert_query_omits_doc(update_body, updated_doc_key, 'delete')
 
             cur.execute('SELECT ii42_onnxruntime_cache_state()')
             cache_after = cur.fetchone()[0]
