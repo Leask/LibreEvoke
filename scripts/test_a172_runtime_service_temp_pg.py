@@ -119,6 +119,39 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
     dsn = f'host={socket_dir} port={port} dbname=postgres'
     insert_body = 'automatic runtime service dml insert'
     update_body = 'automatic runtime service dml update'
+    rollback_body = 'aborted runtime service dml insert'
+
+    with psycopg.connect(dsn, autocommit=False) as rollback_conn:
+        with rollback_conn.cursor() as cur:
+            cur.execute(
+                """
+                INSERT INTO docs (id, body)
+                VALUES (5, %s)
+                RETURNING ctid
+                """,
+                (rollback_body,),
+            )
+            rollback_tid = cur.fetchone()[0]
+            cur.execute(
+                """
+                SELECT doc_key
+                FROM a172_service.semantic_debt
+                WHERE index_oid = 'docs_body_idx'::regclass
+                    AND heap_tid = %s::tid
+                    AND input_text = %s
+                    AND state = 'pending'
+                ORDER BY updated_at DESC
+                LIMIT 1
+                """,
+                (str(rollback_tid), rollback_body),
+            )
+            row = cur.fetchone()
+            if row is None:
+                raise AssertionError(
+                    'DML rollback probe did not record transactional debt',
+                )
+            rollback_doc_key = row[0]
+        rollback_conn.rollback()
 
     with psycopg.connect(dsn, autocommit=True) as conn:
         with conn.cursor() as cur:
@@ -285,6 +318,64 @@ def run_dml_background_maintenance_probe(socket_dir: Path, port: int) -> None:
                     f'debt={debt_status}, overlay={overlay_status}',
                 )
 
+            def assert_no_rollback_residue(
+                doc_key: str,
+                heap_tid: object,
+            ) -> None:
+                cur.execute(
+                    """
+                    SELECT count(*)
+                    FROM docs
+                    WHERE id = 5
+                        OR body = %s
+                    """,
+                    (rollback_body,),
+                )
+                heap_rows = int(cur.fetchone()[0])
+                if heap_rows != 0:
+                    raise AssertionError(
+                        f'rolled back DML left heap rows: {heap_rows}',
+                    )
+
+                cur.execute(
+                    """
+                    SELECT count(*)
+                    FROM a172_service.semantic_debt
+                    WHERE index_oid = 'docs_body_idx'::regclass
+                        AND (
+                            input_text = %s
+                            OR doc_key = %s
+                            OR heap_tid = %s::tid
+                        )
+                    """,
+                    (rollback_body, doc_key, str(heap_tid)),
+                )
+                debt_rows = int(cur.fetchone()[0])
+                if debt_rows != 0:
+                    raise AssertionError(
+                        f'rolled back DML left semantic debt: {debt_rows}',
+                    )
+
+                cur.execute(
+                    """
+                    SELECT count(*)
+                    FROM a172_service.mutable_overlay
+                    WHERE index_oid = 'docs_body_idx'::regclass
+                        AND (
+                            doc_key = %s
+                            OR heap_tid = %s::tid
+                        )
+                    """,
+                    (doc_key, str(heap_tid)),
+                )
+                overlay_rows = int(cur.fetchone()[0])
+                if overlay_rows != 0:
+                    raise AssertionError(
+                        f'rolled back DML left overlay rows: {overlay_rows}',
+                    )
+
+            time.sleep(1.2)
+            assert_no_rollback_residue(rollback_doc_key, rollback_tid)
             cur.execute('SELECT ii42_onnxruntime_cache_clear()')
             successes_before_insert = runtime_successes()
 
