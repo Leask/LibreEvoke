@@ -6424,6 +6424,90 @@ def a210_dml_delete_vacuum_setup_sql(model_path: Path) -> str:
                 overlay_status;
         END IF;
 
+        UPDATE docs_dml_delete
+        SET body = 'automatic semantic dml changed update maintain due'
+        WHERE id = 1
+        RETURNING ctid INTO probe_ctid;
+
+        SELECT doc_key
+        INTO probe_doc_key
+        FROM a150.semantic_debt
+        WHERE index_oid = 'docs_dml_delete_a150_idx'::regclass
+            AND heap_tid = probe_ctid
+            AND operation = 'encode'
+            AND state = 'pending'
+        ORDER BY updated_at DESC
+        LIMIT 1;
+
+        IF probe_doc_key IS NULL THEN
+            RAISE EXCEPTION
+                'A210 DML changed update did not record semantic debt';
+        END IF;
+
+        target_maintained := false;
+
+        FOR maintain_attempt IN 1..8 LOOP
+            due_index := NULL;
+            due_result := NULL;
+
+            SELECT index_oid, result
+            INTO due_index, due_result
+            FROM ii42_index_maintain_due(10)
+            WHERE index_oid = 'docs_dml_delete_a150_idx'::regclass
+            LIMIT 1;
+
+            IF due_index = 'docs_dml_delete_a150_idx'::regclass THEN
+                target_maintained := true;
+            END IF;
+
+            SELECT ii42_model_semantic_debt_status(
+                'a150.semantic_debt'::regclass,
+                'docs_dml_delete_a150_idx'::regclass
+            )
+            INTO debt_status;
+
+            EXIT WHEN (debt_status->>'pending_total_tuples')::int = 0;
+        END LOOP;
+
+        IF target_maintained IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 DML changed update debt was not picked by maintain_due: %',
+                debt_status;
+        END IF;
+
+        IF (debt_status->>'pending_total_tuples')::int <> 0
+            OR (
+                debt_status->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                debt_status
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 DML changed update convergence mismatch: %',
+                debt_status;
+        END IF;
+
+        SELECT ii42_model_mutable_overlay_status(
+            'a150.mutable_overlay'::regclass,
+            'docs_dml_delete_a150_idx'::regclass
+        )
+        INTO overlay_status;
+
+        IF (overlay_status->>'delta_rows')::int < 2
+            OR NOT EXISTS (
+                SELECT 1
+                FROM a150.mutable_overlay
+                WHERE index_oid = 'docs_dml_delete_a150_idx'::regclass
+                    AND doc_key = probe_doc_key
+                    AND heap_tid = probe_ctid
+                    AND operation = 'delta'
+            ) THEN
+            RAISE EXCEPTION
+                'A210 DML changed update delta mismatch: %',
+                overlay_status;
+        END IF;
+
         FOR probe_index IN 1..3 LOOP
             INSERT INTO docs_dml_delete (body)
             VALUES (
