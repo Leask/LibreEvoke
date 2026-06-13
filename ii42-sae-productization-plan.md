@@ -1748,6 +1748,15 @@ Current completed slice:
     This preserves the current SQL/C-primitive orchestration while keeping
     worker-driven native semantic page convergence and operator-driven apply on
     the same observable lifecycle contract.
+93. A210 aligns the public/manual native posting-writer wrapper with that same
+    lock-owned seam. `ii42_model_semantic_native_posting_writer_apply(...)` now
+    takes the per-index maintenance lock in C, delegates the mutating work to
+    `ii42_model_semantic_native_posting_writer_apply_locked(...)`, reports the
+    outer `c_wrapper_maintenance_lock`, and keeps the inner debt-maintain result
+    limited to semantic debt/native publish facts. This removes the remaining
+    public-vs-worker lock ownership split while still keeping
+    `single_call_c_index_am_posting_writer_attached=false` until the C/SPI body
+    is replaced by the final index-AM posting writer.
 
 Next engineering work:
 

@@ -11686,11 +11686,11 @@ COMMENT ON FUNCTION ii42_model_semantic_native_posting_writer_apply(
 ) IS
 $ii42_comment$
 Run the current A210 native semantic posting-writer entrypoint as one C/SPI
-call. This is the migration seam for the final C/index-AM writer: it takes the
-normal maintenance lock through ii42_model_semantic_debt_maintain_native(...),
-reuses the validated native debt-log batch, C/SPI preflight/resolve helpers,
-compact payload builders, and native page stores, and reports the before/after
-writer plan. It deliberately keeps
+call. This is the migration seam for the final C/index-AM writer: the C wrapper
+takes the normal per-index maintenance lock, delegates to the lock-owned native
+posting-writer bridge, reuses the validated native debt-log batch, C/SPI
+preflight/resolve helpers, compact payload builders, and native page stores, and
+reports the before/after writer plan. It deliberately keeps
 single_call_c_index_am_posting_writer_attached=false until this C/SPI entrypoint
 is replaced by index-AM writer code.
 $ii42_comment$;

@@ -5663,6 +5663,25 @@ def a200d_semantic_debt_maintain_sql() -> str:
             OR native_posting_writer_apply->>'target_orchestration'
                 <> 'single_c_index_am_posting_writer'
             OR (
+                native_posting_writer_apply->>'caller_must_hold_maintenance_lock'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                native_posting_writer_apply->>'maintenance_lock_acquired'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_apply->>'maintenance_lock_released'
+            )::boolean IS DISTINCT FROM true
+            OR native_posting_writer_apply->>'maintenance_lock_source'
+                <> 'c_wrapper_maintenance_lock'
+            OR native_posting_writer_apply->>'maintenance_lock_release_route'
+                <> 'c_wrapper_pg_try_cleanup'
+            OR native_posting_writer_apply
+                #>>'{lock_owned_apply,operation}'
+                <> 'semantic_native_posting_writer_apply_locked'
+            OR native_posting_writer_apply
+                #>>'{lock_owned_apply,maintenance_lock_source}'
+                <> 'caller_owned_maintenance_lock'
+            OR (
                 native_posting_writer_apply->>'sql_ledger_authoritative'
             )::boolean IS DISTINCT FROM true
             OR native_posting_writer_apply->>'sql_ledger_authority_scope'
@@ -5717,11 +5736,6 @@ def a200d_semantic_debt_maintain_sql() -> str:
 
         IF maintain_status->>'api_version' <> 'A200e'
             OR maintain_status->>'operation' <> 'semantic_debt_maintain'
-            OR (
-                maintain_status->>'maintenance_lock_acquired'
-            )::boolean IS DISTINCT FROM true
-            OR maintain_status->>'maintenance_lock_source'
-                <> 'ii42_index_try_maintenance_lock'
             OR (
                 maintain_status->>'native_only_semantic_delta'
             )::boolean IS DISTINCT FROM true

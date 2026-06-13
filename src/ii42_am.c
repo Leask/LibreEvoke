@@ -5553,9 +5553,9 @@ ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS)
     Oid index_oid;
     int32 max_rows = 0;
     bool max_rows_isnull;
-    Oid argtypes[2] = {OIDOID, INT4OID};
-    Datum values[2];
-    char nulls[2] = {' ', ' '};
+    Oid argtypes[3] = {OIDOID, INT4OID, BOOLOID};
+    Datum values[3];
+    char nulls[3] = {' ', ' ', ' '};
     char *schema_name = NULL;
     char *query;
     Relation indexRelation;
@@ -5565,6 +5565,7 @@ ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS)
     Jsonb *result_tmp;
     Jsonb *result;
     Size result_size;
+    bool maintenance_locked = false;
 
     if (PG_ARGISNULL(0))
     {
@@ -5637,23 +5638,56 @@ ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS)
             );
         }
 
+        maintenance_locked = ii42_am_try_maintenance_lock(index_oid);
+
         query = psprintf(
-            "WITH before_plan AS ("
+            "WITH lock_attempt AS ("
+            "    SELECT $3::boolean AS locked"
+            "), before_plan AS ("
             "    SELECT %s.ii42_model_semantic_native_posting_writer_plan("
             "        $1::oid::regclass, $2"
             "    ) AS p"
-            "), maintain AS ("
+            "), writer_apply AS ("
             "    SELECT CASE "
-            "        WHEN COALESCE("
+            "        WHEN lock_attempt.locked AND COALESCE("
             "            (p->>'semantic_bridge_configured')::boolean,"
             "            false"
             "        ) "
-            "        THEN %s.ii42_model_semantic_debt_maintain_native("
+            "        THEN %s.ii42_model_semantic_native_posting_writer_"
+            "apply_locked("
             "            $1::oid::regclass, $2"
             "        ) "
-            "        ELSE '{}'::jsonb "
+            "        ELSE jsonb_build_object("
+            "            'api_version', 'A210',"
+            "            'operation',"
+            "                'semantic_native_posting_writer_apply_locked',"
+            "            'writer_contract_version',"
+            "                'A210.native_posting_writer_apply_locked.v1',"
+            "            'writer_entrypoint',"
+            "                'sql_locked_native_posting_writer_apply',"
+            "            'applied', false,"
+            "            'maintained', false,"
+            "            'caller_must_hold_maintenance_lock', true,"
+            "            'maintenance_lock_acquired', lock_attempt.locked,"
+            "            'maintenance_lock_source',"
+            "                'c_wrapper_maintenance_lock',"
+            "            'single_call_c_spi_native_posting_writer_attached', true,"
+            "            'single_call_c_spi_native_posting_writer_contract',"
+            "                'A210.native_posting_writer_apply_locked.v1',"
+            "            'single_call_c_index_am_posting_writer_attached', false,"
+            "            'current_orchestration',"
+            "                'caller_locked_posting_writer_over_c_primitives',"
+            "            'reason', CASE "
+            "                WHEN NOT lock_attempt.locked "
+            "                    THEN 'maintenance_lock_busy' "
+            "                ELSE COALESCE("
+            "                    before_plan.p->>'writer_blocker',"
+            "                    'semantic_bridge_unconfigured'"
+            "                ) "
+            "            END"
+            "        ) "
             "    END AS m "
-            "    FROM before_plan"
+            "    FROM lock_attempt, before_plan"
             "), after_plan AS ("
             "    SELECT %s.ii42_model_semantic_native_posting_writer_plan("
             "        $1::oid::regclass, $2"
@@ -5669,7 +5703,9 @@ ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS)
             "    'index_name', $1::oid::regclass::text,"
             "    'requested_max_rows', $2,"
             "    'applied',"
-            "        COALESCE((m->>'maintained')::boolean, false),"
+            "        COALESCE((m->>'applied')::boolean,"
+            "                 (m->>'maintained')::boolean,"
+            "                 false),"
             "    'reason', CASE "
             "        WHEN COALESCE("
             "            (before_plan.p->>'semantic_bridge_configured')"
@@ -5679,6 +5715,8 @@ ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS)
             "        THEN COALESCE(m->>'reason', 'unknown') "
             "        ELSE before_plan.p->>'writer_blocker' "
             "    END,"
+            "    'caller_must_hold_maintenance_lock', false,"
+            "    'maintenance_lock_source', 'c_wrapper_maintenance_lock',"
             "    'single_call_c_spi_native_posting_writer_attached', true,"
             "    'single_call_c_spi_native_posting_writer_contract',"
             "        'A210.native_posting_writer_apply.v1',"
@@ -5720,6 +5758,9 @@ ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS)
             "    'native_record_stream_batch_consumed',"
             "        COALESCE("
             "            (m"
+            "             ->>'native_record_stream_batch_consumed')"
+            "             ::boolean,"
+            "            (m"
             "             ->>'native_semantic_debt_log_batch_state_consumed')"
             "             ::boolean,"
             "            false"
@@ -5746,6 +5787,7 @@ ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS)
             "        ),"
             "    'semantic_posting_materialization_route',"
             "        COALESCE("
+            "            m->>'semantic_posting_materialization_route',"
             "            m->>'semantic_delta_materialization_source',"
             "            'none'"
             "        ),"
@@ -5758,15 +5800,19 @@ ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS)
             "            'posting_writer_plan_unavailable'"
             "        ),"
             "    'maintenance_lock_acquired',"
-            "        COALESCE((m->>'maintenance_lock_acquired')::boolean,"
-            " false),"
+            "        lock_attempt.locked,"
+            "    'maintenance_lock_released', lock_attempt.locked,"
+            "    'maintenance_lock_release_route',"
+            "        'c_wrapper_pg_try_cleanup',"
             "    'native_execution_profile',"
             "        COALESCE(m->'native_execution_profile', '{}'::jsonb),"
-            "    'maintain_result', m,"
+            "    'lock_owned_apply', m,"
+            "    'maintain_result',"
+            "        COALESCE(m->'maintain_result', '{}'::jsonb),"
             "    'before_plan', before_plan.p,"
             "    'after_plan', after_plan.p"
             ") "
-            "FROM before_plan, maintain, after_plan",
+            "FROM lock_attempt, before_plan, writer_apply, after_plan",
             quote_identifier(schema_name),
             quote_identifier(schema_name),
             quote_identifier(schema_name)
@@ -5782,10 +5828,11 @@ ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS)
         {
             values[1] = Int32GetDatum(max_rows);
         }
+        values[2] = BoolGetDatum(maintenance_locked);
 
         spi_result = SPI_execute_with_args(
             query,
-            2,
+            3,
             argtypes,
             values,
             nulls,
@@ -5827,10 +5874,19 @@ ii42_model_semantic_native_posting_writer_apply(PG_FUNCTION_ARGS)
         result_size = VARSIZE_ANY(result_tmp);
         result = (Jsonb *) SPI_palloc(result_size);
         memcpy(result, result_tmp, result_size);
+        if (maintenance_locked)
+        {
+            ii42_am_maintenance_unlock(index_oid);
+            maintenance_locked = false;
+        }
         SPI_finish();
     }
     PG_CATCH();
     {
+        if (maintenance_locked)
+        {
+            ii42_am_maintenance_unlock(index_oid);
+        }
         SPI_finish();
         PG_RE_THROW();
     }
