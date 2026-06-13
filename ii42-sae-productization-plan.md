@@ -2007,6 +2007,11 @@ Current completed slice:
      realtime semantic readiness before calling the shared runtime service, and
      smoke coverage uses a deliberately missing mock fixture to prove the query
      fails on freshness rather than invoking the encoder first.
+118. A210 also moves the atom-query pending-debt guard ahead of overlay access.
+     When realtime semantic debt is already known, `ii42_model_mutable_query_atoms(...)`
+     now fails before counting or loading the overlay relation; the smoke uses a
+     deliberately wrong overlay relation to prove freshness preflight wins over
+     overlay schema access.
 
 Next engineering work:
 

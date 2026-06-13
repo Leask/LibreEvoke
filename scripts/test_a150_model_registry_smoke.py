@@ -4221,6 +4221,23 @@ def a200c_semantic_debt_sql() -> str:
                 'A210 realtime pending debt readiness mismatch: %',
                 maintenance_status;
         END IF;
+        BEGIN
+            PERFORM *
+            FROM ii42_model_mutable_query_atoms(
+                'docs_a150_idx'::regclass,
+                'docs'::regclass,
+                ARRAY[0, 1, 2]::int4[],
+                ARRAY[1.0, 1.0, 1.0]::real[],
+                3
+            );
+            RAISE EXCEPTION
+                'A210 realtime atom query unexpectedly read overlay before debt preflight';
+        EXCEPTION WHEN others THEN
+            IF SQLERRM NOT LIKE
+                'ii42 realtime model query requires current semantic materialization%' THEN
+                RAISE;
+            END IF;
+        END;
         ALTER INDEX docs_a150_idx SET (consistency = 'eventual');
 
         IF (

@@ -23073,6 +23073,19 @@ BEGIN
             semantic_pending_rows := 0;
         END;
     END IF;
+    IF consistency_policy = 'realtime' AND semantic_pending_rows > 0 THEN
+        RAISE EXCEPTION
+            'ii42 realtime model query requires current semantic materialization for %',
+            index_name
+            USING DETAIL = format(
+                'pending_semantic_rows=%s, overlay_delta_rows=unknown, '
+                || 'materialized_delta_available=false',
+                semantic_pending_rows
+            ),
+            HINT =
+                'Use consistency=eventual for base-plus-worker-wakeup reads, '
+                || 'or run semantic maintenance before realtime model queries.';
+    END IF;
     query_limit := GREATEST(k * 4, k + 16);
 
     EXECUTE format(
