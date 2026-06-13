@@ -1997,13 +1997,15 @@ flip. The profile now distinguishes maintenance-time encoder failure accounting,
 which is attached through the debt worker path, from query-time text encoding,
 which is attached at the SQL product-helper boundary through
 `ii42_model_query_text(...)`, `ii42_model_mutable_query_text(...)`, and
-`ii42_model_try_encode_text(...)`. The embedded index-AM query encoder and final
-posting storage remain unattached, so future writer work has a precise blocker
-surface instead of a loose TODO. Aggregate mutable maintenance status embeds the
-same profile and mirrors the current handoff readiness/blocker in both the delta
-segment and maintenance sections. It defers full SQL-ledger preflight until a
-model generation exists, reporting `model_generation_unavailable` for early
-indexes.
+`ii42_model_try_encode_text(...)`. That non-mutating boundary is also exposed
+through `ii42_model_try_encode_text_c(...)`, a C/SPI wrapper that validates the
+index/owner seam while preserving the same JSON failure-accounting contract.
+The embedded index-AM query encoder and final posting storage remain unattached,
+so future writer work has a precise blocker surface instead of a loose TODO.
+Aggregate mutable maintenance status embeds the same profile and mirrors the
+current handoff readiness/blocker in both the delta segment and maintenance
+sections. It defers full SQL-ledger preflight until a model generation exists,
+reporting `model_generation_unavailable` for early indexes.
 `ii42_model_semantic_native_ingestion_payload_plan(index, max_rows, head_size)`
 then proves the next piece of that path without mutating the index: it encodes
 the native batch directly, hands the encoded doc/atom rows to

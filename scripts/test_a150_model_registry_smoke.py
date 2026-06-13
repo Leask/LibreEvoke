@@ -1112,6 +1112,11 @@ def smoke_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'ii42_model_try_encode_text is missing';
         END IF;
 
+        IF to_regprocedure('ii42_model_try_encode_text_c(regclass,text)')
+            IS NULL THEN
+            RAISE EXCEPTION 'ii42_model_try_encode_text_c is missing';
+        END IF;
+
         IF to_regprocedure('ii42_model_query_encoder_status(regclass)')
             IS NULL THEN
             RAISE EXCEPTION 'ii42_model_query_encoder_status is missing';
@@ -2419,6 +2424,10 @@ def a160_generation_sql() -> str:
             )::boolean IS DISTINCT FROM true
             OR (
                 query_encoder_status
+                ->>'c_spi_query_time_encoder_failure_accounting_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                query_encoder_status
                 ->>'index_am_query_time_encoder_invocation_attached'
             )::boolean IS DISTINCT FROM false
             OR (
@@ -2460,6 +2469,36 @@ def a160_generation_sql() -> str:
                 <> 'query_time_non_mutating_encode'
             OR NULLIF(try_encode_failure->>'encode_error', '') IS NULL THEN
             RAISE EXCEPTION 'A210 try encode failure mismatch: %',
+                try_encode_failure;
+        END IF;
+
+        SELECT ii42_model_try_encode_text_c(
+            'docs_a150_idx'::regclass,
+            'semantic runtime query'
+        )
+        INTO try_encode_status;
+
+        IF (try_encode_status->>'ok')::boolean IS DISTINCT FROM true
+            OR (try_encode_status->>'atom_count')::int <> 3
+            OR try_encode_status->>'runtime' <> 'mock' THEN
+            RAISE EXCEPTION 'A210 C/SPI try encode success mismatch: %',
+                try_encode_status;
+        END IF;
+
+        SELECT ii42_model_try_encode_text_c(
+            'docs_a150_idx'::regclass,
+            ''
+        )
+        INTO try_encode_failure;
+
+        IF (try_encode_failure->>'ok')::boolean IS DISTINCT FROM false
+            OR (
+                try_encode_failure->>'failure_accounted'
+            )::boolean IS DISTINCT FROM true
+            OR try_encode_failure->>'failure_scope'
+                <> 'query_time_non_mutating_encode'
+            OR NULLIF(try_encode_failure->>'encode_error', '') IS NULL THEN
+            RAISE EXCEPTION 'A210 C/SPI try encode failure mismatch: %',
                 try_encode_failure;
         END IF;
 

@@ -23187,6 +23187,21 @@ while status/probe callers can record a non-mutating encoder failure without
 touching semantic debt, native pages, or mutable overlays.
 $ii42_comment$;
 
+CREATE FUNCTION ii42_model_try_encode_text_c(
+    index_name regclass,
+    input_text text
+)
+RETURNS jsonb
+AS 'MODULE_PATHNAME', 'ii42_model_try_encode_text_c'
+LANGUAGE C VOLATILE PARALLEL UNSAFE;
+
+COMMENT ON FUNCTION ii42_model_try_encode_text_c(regclass, text) IS
+$ii42_comment$
+C/SPI query-time wrapper for ii42_model_try_encode_text. It validates the index
+owner boundary and exposes the same non-mutating failure accounting JSON through
+a C entrypoint, without yet moving text encoding into the index AM.
+$ii42_comment$;
+
 CREATE FUNCTION ii42_model_query_encoder_status(
     index_name regclass
 )
@@ -23199,10 +23214,12 @@ DECLARE
     deployment_error text;
     has_encode_text boolean;
     has_try_encode_text boolean;
+    has_try_encode_text_c boolean;
     has_query_text boolean;
     has_mutable_query_text boolean;
     sql_invocation_attached boolean := false;
     sql_failure_accounting_attached boolean := false;
+    c_spi_failure_accounting_attached boolean := false;
 BEGIN
     has_encode_text :=
         to_regprocedure(
@@ -23211,6 +23228,10 @@ BEGIN
     has_try_encode_text :=
         to_regprocedure(
             'ii42_model_try_encode_text(regclass,text)'
+        ) IS NOT NULL;
+    has_try_encode_text_c :=
+        to_regprocedure(
+            'ii42_model_try_encode_text_c(regclass,text)'
         ) IS NOT NULL;
     has_query_text :=
         to_regprocedure(
@@ -23228,6 +23249,9 @@ BEGIN
     sql_failure_accounting_attached :=
         has_try_encode_text
         AND has_encode_text;
+    c_spi_failure_accounting_attached :=
+        has_try_encode_text_c
+        AND sql_failure_accounting_attached;
 
     BEGIN
         deployment_status := ii42_model_deployment_status(index_name);
@@ -23247,11 +23271,16 @@ BEGIN
             sql_failure_accounting_attached,
         'sql_query_time_encoder_failure_accounting_scope',
             'ii42_model_try_encode_text_non_mutating_status',
+        'c_spi_query_time_encoder_failure_accounting_attached',
+            c_spi_failure_accounting_attached,
+        'c_spi_query_time_encoder_failure_accounting_scope',
+            'ii42_model_try_encode_text_c_over_sql_try_encode',
         'index_am_query_time_encoder_invocation_attached', false,
         'index_am_query_time_encoder_failure_accounting_attached', false,
         'query_time_encoder_product_path_ready',
             sql_invocation_attached
             AND sql_failure_accounting_attached
+            AND c_spi_failure_accounting_attached
             AND COALESCE(
                 (deployment_status->>'text_query_ready')::boolean,
                 false
@@ -23279,6 +23308,7 @@ BEGIN
         'dense_runtime_dependency', false,
         'has_encode_text', has_encode_text,
         'has_try_encode_text', has_try_encode_text,
+        'has_try_encode_text_c', has_try_encode_text_c,
         'has_query_text', has_query_text,
         'has_mutable_query_text', has_mutable_query_text,
         'deployment_status', deployment_status,
@@ -23291,9 +23321,10 @@ COMMENT ON FUNCTION ii42_model_query_encoder_status(regclass) IS
 $ii42_comment$
 Report A210 query-time text-encoder readiness for model-backed ii42 indexes.
 This status intentionally separates the SQL product helper path, which is
-attached through ii42_model_query_text/ii42_model_mutable_query_text, from a
-future index-AM embedded encoder path. It also exposes the non-mutating
-try-encode failure accounting boundary used by status checks and operators.
+attached through ii42_model_query_text/ii42_model_mutable_query_text, the C/SPI
+try-encode failure-accounting wrapper, and a future index-AM embedded encoder
+path. It also exposes the non-mutating try-encode boundary used by status checks
+and operators.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_query_text(

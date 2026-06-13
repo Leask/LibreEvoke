@@ -1793,6 +1793,14 @@ Current completed slice:
     empty-tail/append-merge SQL orchestration. This keeps worker, manual, and
     explicit pre-encoded writer paths aligned around one encoded native-page
     boundary before the final C/index-AM writer lands.
+98. A210 exposes query-time encoder failure accounting through a C/SPI seam.
+    `ii42_model_try_encode_text_c(...)` validates the index/owner boundary and
+    delegates to the existing non-mutating `ii42_model_try_encode_text(...)`
+    status helper, so product probes can exercise the C entrypoint without
+    mutating semantic debt or native pages. `ii42_model_query_encoder_status(...)`
+    reports this separately as
+    `c_spi_query_time_encoder_failure_accounting_attached=true`, while the final
+    embedded `index_am_query_time_encoder_*` flags remain false.
 
 Next engineering work:
 
