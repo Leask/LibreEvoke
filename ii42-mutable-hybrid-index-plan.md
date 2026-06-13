@@ -1450,7 +1450,10 @@ Phase 1/2 implementation:
   at the index-AM debt-recording boundary as well: if a model-backed index has
   semantic overlay/debt reloptions and the semantic input changes, the write
   fails until a synchronous semantic posting writer is attached. Eventual
-  remains the recommended mutable policy for deferred semantic maintenance;
+  remains the recommended mutable policy for deferred semantic maintenance. A172
+  now repeats the DML and text-query realtime guards in the runtime-enabled ONNX
+  fixture and verifies the fail-fast path leaves shared-runtime counters and
+  backend-local ONNX cache state unchanged;
 - semantic shared-holder readiness now separates three foreground states:
   `semantic_delta_query_complete` means the current semantic delta is usable by
   the foreground query, `semantic_delta_foreground_offload_active` means a
@@ -2212,10 +2215,15 @@ query does not create a backend-local model session.
 The A172 runtime-service smoke also records ONNX-backed semantic encode debt,
 runs semantic debt maintenance, and verifies that maintenance advances the
 shared runtime-service success counter while the foreground backend-local ONNX
-cache remains empty. It then repeats the same check through
-`ii42_index_maintain_due(...)`, proving the automatic due-helper entrypoint
-also resolves semantic debt through the shared runtime boundary. It also holds
-the per-index maintenance lock from a second backend, proves direct semantic
+cache remains empty. The same runtime-enabled fixture flips the index to
+`realtime` and proves semantic INSERT/UPDATE fail before queueing debt or
+touching either the shared runtime service or a backend-local ONNX session. After
+it records pending semantic debt, it also proves the configured mutable text
+query fails on realtime freshness before query encoding can reach the shared
+runtime. It then repeats the same maintenance check through
+`ii42_index_maintain_due(...)`, proving the automatic due-helper entrypoint also
+resolves semantic debt through the shared runtime boundary. It also holds the
+per-index maintenance lock from a second backend, proves direct semantic
 maintenance returns `maintenance_lock_busy` without calling the shared runtime
 or creating a backend-local ONNX session, then releases the lock and verifies
 the same debt converges through the shared runtime service. It also repeats the

@@ -89,14 +89,16 @@ Implemented and verified:
   same lock-busy probe now covers the automatic path too: maintain-due emits no
   progress while the lock is held, touch wakeup stays non-blocking, and the
   background worker converges the same debt after the lock is released. It also
+  proves `realtime` model-backed INSERT/UPDATE and configured mutable text query
+  freshness guards fail before shared-runtime or backend-local ONNX work. It
   commits real eventual model-backed `INSERT`, indexed-text `UPDATE`, and
-  `DELETE` plus `VACUUM` operations, proves a non-indexed update does not
-  create semantic debt, mutable overlay rows, or shared-runtime model work, and
-  proves the post-commit/post-VACUUM background worker materializes DML semantic
-  deltas and tombstones without creating a backend-local ONNX session in the
-  foreground backend. The same probe verifies aborted model-backed DML leaves no
-  heap row, semantic debt, or mutable overlay residue after rollback and does
-  not send the aborted row to the shared runtime service. It also runs an
+  `DELETE` plus `VACUUM` operations, proves a non-indexed update does not create
+  semantic debt, mutable overlay rows, or shared-runtime model work, and proves
+  the post-commit/post-VACUUM background worker materializes DML semantic deltas
+  and tombstones without creating a backend-local ONNX session in the foreground
+  backend. The same probe verifies aborted model-backed DML leaves no heap row,
+  semantic debt, or mutable overlay residue after rollback and does not send the
+  aborted row to the shared runtime service. It also runs an
   independent `native_semantic_delta_maintenance=true` index through the same
   shared runtime service and verifies both explicit semantic-debt maintenance
   and automatic `ii42_index_try_maintain(...)` publish native semantic pages
@@ -2056,7 +2058,10 @@ Current completed slice:
      encoding. `ii42_model_mutable_query_text(...)` now checks aggregate
      realtime semantic readiness before calling the shared runtime service, and
      smoke coverage uses a deliberately missing mock fixture to prove the query
-     fails on freshness rather than invoking the encoder first.
+     fails on freshness rather than invoking the encoder first. The A172
+     runtime-service fixture now repeats the same pending-debt guard with a live
+     ONNX-backed model and verifies the shared-runtime success counter is
+     unchanged.
 118. A210 also moves the atom-query pending-debt guard ahead of overlay access.
      When realtime semantic debt is already known, `ii42_model_mutable_query_atoms(...)`
      now fails before counting or loading the overlay relation; the smoke uses a
@@ -2148,7 +2153,9 @@ Current completed slice:
      and a foreground INSERT or changed UPDATE would need semantic encode debt,
      the index AM rejects the write while the synchronous semantic posting writer
      remains unattached. Eventual mode still records the same encode debt and
-     converges through maintenance. This keeps `realtime` from becoming
+     converges through maintenance. The A172 runtime-enabled fixture now proves
+     these rejected writes do not touch either the shared runtime service or a
+     backend-local ONNX session. This keeps `realtime` from becoming
      BM25-fresh/SAE-stale state that only fails later at query time.
 129. A210 now locks down the model-backed `manual` lifecycle. Manual DML marks
      the ii42 index stale and records lightweight pending-write/delete counters,

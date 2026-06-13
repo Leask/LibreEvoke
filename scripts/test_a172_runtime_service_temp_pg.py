@@ -1466,6 +1466,71 @@ def runtime_service_sql(model_path: Path) -> str:
                 cache_before_maintain;
         END IF;
 
+        ALTER INDEX docs_body_idx SET (consistency = 'realtime');
+        SELECT ii42_runtime_service_status()
+        INTO service_status_before_maintain;
+
+        BEGIN
+            INSERT INTO docs (id, body, marker)
+            VALUES (
+                4,
+                'realtime semantic dml must fail before runtime service',
+                'realtime'
+            );
+            RAISE EXCEPTION
+                'A172 realtime INSERT unexpectedly reached semantic debt';
+        EXCEPTION WHEN others THEN
+            IF SQLERRM NOT LIKE
+                'ii42 realtime model-backed DML requires synchronous semantic posting%' THEN
+                RAISE;
+            END IF;
+        END;
+
+        BEGIN
+            UPDATE docs
+            SET body = 'realtime semantic update must fail before runtime service'
+            WHERE id = 1;
+            RAISE EXCEPTION
+                'A172 realtime UPDATE unexpectedly reached semantic debt';
+        EXCEPTION WHEN others THEN
+            IF SQLERRM NOT LIKE
+                'ii42 realtime model-backed DML requires synchronous semantic posting%' THEN
+                RAISE;
+            END IF;
+        END;
+
+        SELECT ii42_runtime_service_status()
+        INTO service_status;
+        IF (service_status->>'successes')::int
+            <> (service_status_before_maintain->>'successes')::int THEN
+            RAISE EXCEPTION
+                'realtime DML fail-fast touched shared runtime: before=% after=%',
+                service_status_before_maintain,
+                service_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a172_service.semantic_debt'::regclass,
+            'docs_body_idx'::regclass
+        )
+        INTO debt_status;
+        IF (debt_status->>'pending_total_tuples')::int <> 0 THEN
+            RAISE EXCEPTION
+                'realtime DML fail-fast left semantic debt: %',
+                debt_status;
+        END IF;
+
+        SELECT ii42_onnxruntime_cache_state()
+        INTO cache_after_maintain;
+        IF (
+            cache_after_maintain->>'has_session'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'realtime DML fail-fast created backend-local ONNX cache: %',
+                cache_after_maintain;
+        END IF;
+        ALTER INDEX docs_body_idx SET (consistency = 'eventual');
+
         SELECT ii42_runtime_service_status()
         INTO service_status_before_maintain;
 
@@ -1479,6 +1544,47 @@ def runtime_service_sql(model_path: Path) -> str:
             NULL,
             '{{"source": "a172-runtime-service-maintain"}}'::jsonb
         );
+
+        ALTER INDEX docs_body_idx SET (consistency = 'realtime');
+        SELECT ii42_runtime_service_status()
+        INTO service_status_before_maintain;
+
+        BEGIN
+            PERFORM *
+            FROM ii42_model_mutable_query_text(
+                'docs_body_idx'::regclass,
+                'realtime freshness preflight must run before encoding',
+                3
+            );
+            RAISE EXCEPTION
+                'A172 realtime text query unexpectedly encoded stale debt';
+        EXCEPTION WHEN others THEN
+            IF SQLERRM NOT LIKE
+                'ii42 realtime model query requires current semantic materialization%' THEN
+                RAISE;
+            END IF;
+        END;
+
+        SELECT ii42_runtime_service_status()
+        INTO service_status;
+        IF (service_status->>'successes')::int
+            <> (service_status_before_maintain->>'successes')::int THEN
+            RAISE EXCEPTION
+                'realtime query preflight touched shared runtime: before=% after=%',
+                service_status_before_maintain,
+                service_status;
+        END IF;
+
+        SELECT ii42_onnxruntime_cache_state()
+        INTO cache_after_maintain;
+        IF (
+            cache_after_maintain->>'has_session'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'realtime query preflight created backend-local ONNX cache: %',
+                cache_after_maintain;
+        END IF;
+        ALTER INDEX docs_body_idx SET (consistency = 'eventual');
 
         SELECT ii42_model_semantic_debt_maintain(
             'docs_body_idx'::regclass,
