@@ -10091,6 +10091,24 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
 
         tail_fold_guard_error := NULL;
         BEGIN
+            PERFORM ii42_model_semantic_native_tail_fold(
+                'docs_direct_a150_idx'::regclass,
+                16
+            );
+        EXCEPTION WHEN others THEN
+            tail_fold_guard_error := SQLERRM;
+        END;
+
+        IF tail_fold_guard_error
+            <> 'ii42 native semantic tail fold requires caller-owned maintenance lock'
+        THEN
+            RAISE EXCEPTION
+                'A210 native tail-fold mutator did not enforce lock: %',
+                tail_fold_guard_error;
+        END IF;
+
+        tail_fold_guard_error := NULL;
+        BEGIN
             PERFORM ii42_model_semantic_native_tail_fold_apply_locked(
                 'docs_direct_a150_idx'::regclass,
                 16

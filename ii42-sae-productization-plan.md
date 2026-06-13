@@ -2037,6 +2037,12 @@ Current completed slice:
      tail-fold entrypoints fail fast when called without that lock. The public
      C/SPI writer wrapper still acquires/releases the lock for callers; the
      locked helpers are no longer protected only by JSON metadata.
+122. A210 closes the direct native tail-fold mutator lock boundary. The base
+     `ii42_model_semantic_native_tail_fold(...)` function now also requires the
+     caller-owned maintenance lock before reading or mutating the active
+     generation, native semantic side pages, tombstone pages, or semantic debt
+     rows. The locked C wrapper therefore remains the normal worker bridge, but
+     direct SQL calls cannot bypass maintenance ownership.
 
 Next engineering work:
 

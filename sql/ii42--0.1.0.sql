@@ -16334,6 +16334,14 @@ BEGIN
         RAISE EXCEPTION
             'ii42 native semantic tail fold impact_head_size must be positive';
     END IF;
+    IF ii42_index_maintenance_lock_held(index_name) IS DISTINCT FROM true THEN
+        RAISE EXCEPTION
+            'ii42 native semantic tail fold requires caller-owned maintenance lock'
+            USING HINT =
+                'Acquire ii42_index_try_maintenance_lock(index) before calling '
+                || 'the native tail-fold mutator, or use '
+                || 'ii42_index_try_maintain(index).';
+    END IF;
 
     options := ii42_index_model_options(index_name);
     IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
@@ -16808,6 +16816,9 @@ Fold a converged native semantic tail and native tombstone segment into the
 active model base generation. This is the active-generation compaction step for
 mutable BM25+SAE indexes: after success, foreground queries no longer need the
 native semantic tail or tombstone side pages for the folded generation.
+Callers must already hold the per-index maintenance lock; ordinary callers
+should use ii42_index_try_maintain(index) instead of invoking this mutator
+directly.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_native_tail_fold_apply_locked(
