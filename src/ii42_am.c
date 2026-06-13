@@ -16862,7 +16862,8 @@ static bool
 ii42_am_lightweight_multi_delta_fold_eligible(
     Relation indexRelation,
     const ii42_am_meta_page *meta,
-    const ii42_am_payload_health_state *health
+    const ii42_am_payload_health_state *health,
+    const char **blocker_out
 )
 {
     uint64 pending_total;
@@ -16870,19 +16871,35 @@ ii42_am_lightweight_multi_delta_fold_eligible(
     ii42_am_native_semantic_delta_validation_state native_debt_log_validation;
     ii42_am_native_semantic_delta_validation_state native_tombstone_validation;
 
+    if (blocker_out != NULL)
+    {
+        *blocker_out = "not_eligible";
+    }
     if (indexRelation == NULL || meta == NULL || health == NULL)
     {
+        if (blocker_out != NULL)
+        {
+            *blocker_out = "invalid_arguments";
+        }
         return false;
     }
     if (!ii42_am_eventual_policy_enabled(indexRelation) ||
         !ii42_am_meta_uses_segmented_storage(meta) ||
         !ii42_am_source_type_supports_shared_lexical_delta(meta->source_type))
     {
+        if (blocker_out != NULL)
+        {
+            *blocker_out = "policy_or_storage_not_eligible";
+        }
         return false;
     }
     if (health->corrupt || health->rebuild_required ||
         (meta->flags & II42_AM_FLAG_STALE) != 0)
     {
+        if (blocker_out != NULL)
+        {
+            *blocker_out = "payload_health_not_eligible";
+        }
         return false;
     }
     if (meta->semantic_delta_bytes_len > 0 ||
@@ -16900,6 +16917,10 @@ ii42_am_lightweight_multi_delta_fold_eligible(
              * native semantic tail. Invalid native mirrors must first converge
              * through semantic repair/clear or the existing heap-backed path.
              */
+            if (blocker_out != NULL)
+            {
+                *blocker_out = "native_semantic_delta_invalid";
+            }
             return false;
         }
     }
@@ -16919,6 +16940,10 @@ ii42_am_lightweight_multi_delta_fold_eligible(
              * across a corrupt native debt log would make later semantic
              * maintenance diagnostics ambiguous.
              */
+            if (blocker_out != NULL)
+            {
+                *blocker_out = "native_semantic_debt_log_invalid";
+            }
             return false;
         }
     }
@@ -16937,14 +16962,30 @@ ii42_am_lightweight_multi_delta_fold_eligible(
              * tail. Folding lexical deltas across an invalid tombstone segment
              * risks resurrecting stale semantic identities.
              */
+            if (blocker_out != NULL)
+            {
+                *blocker_out = "native_semantic_tombstone_invalid";
+            }
             return false;
         }
     }
 
     pending_total = (uint64) meta->pending_write_tuples +
         (uint64) meta->pending_delete_tuples;
-    if (pending_total == 0 || meta->delta_record_count == 0)
+    if (pending_total == 0)
     {
+        if (blocker_out != NULL)
+        {
+            *blocker_out = "not_fold_due";
+        }
+        return false;
+    }
+    if (meta->delta_record_count == 0)
+    {
+        if (blocker_out != NULL)
+        {
+            *blocker_out = "counter_only_or_unrecorded_payload";
+        }
         return false;
     }
 
@@ -16954,8 +16995,28 @@ ii42_am_lightweight_multi_delta_fold_eligible(
      * from indexUnchanged updates or oversized values still requires the
      * existing heap-backed rebuild path because there is no payload to fold.
      */
-    return (uint64) meta->delta_record_count == pending_total &&
-        ii42_am_can_use_delta_overlay(meta);
+    if ((uint64) meta->delta_record_count != pending_total)
+    {
+        if (blocker_out != NULL)
+        {
+            *blocker_out = "incomplete_delta_payload";
+        }
+        return false;
+    }
+    if (!ii42_am_can_use_delta_overlay(meta))
+    {
+        if (blocker_out != NULL)
+        {
+            *blocker_out = "delta_overlay_not_usable";
+        }
+        return false;
+    }
+
+    if (blocker_out != NULL)
+    {
+        *blocker_out = "none";
+    }
+    return true;
 }
 
 static text *
@@ -17023,6 +17084,7 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
     bool native_semantic_tombstone_preserved = true;
     text *result = NULL;
     bool eligible;
+    const char *eligibility_blocker = "not_eligible";
 
     if (!ConditionalLockRelation(indexRelation, ShareLock))
     {
@@ -17079,7 +17141,8 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
         eligible = ii42_am_lightweight_multi_delta_fold_eligible(
             indexRelation,
             &start_meta,
-            &health
+            &health,
+            &eligibility_blocker
         );
 
         if (eligible)
@@ -17375,6 +17438,36 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                     native_semantic_tombstone_preserved ? "true" : "false"
                 ));
             }
+        }
+        else if (eligibility_blocker != NULL &&
+                 (
+                     strcmp(
+                         eligibility_blocker,
+                         "native_semantic_delta_invalid"
+                     ) == 0 ||
+                     strcmp(
+                         eligibility_blocker,
+                         "native_semantic_debt_log_invalid"
+                     ) == 0 ||
+                     strcmp(
+                         eligibility_blocker,
+                         "native_semantic_tombstone_invalid"
+                     ) == 0
+                 ))
+        {
+            /*
+             * Do not let lexical rebuild silently preserve a structurally
+             * invalid native side-page segment. Surface the semantic lifecycle
+             * blocker first; semantic repair/clear must converge the native
+             * tail before any lexical fold/rebuild pressure is consumed.
+             */
+            result = cstring_to_text(psprintf(
+                "ii42_maintenance_result(maintained=false, "
+                "reason=%s, mode=lightweight_delta_fold, "
+                "native_side_page_validation_blocker=%s)",
+                eligibility_blocker,
+                eligibility_blocker
+            ));
         }
         else
         {

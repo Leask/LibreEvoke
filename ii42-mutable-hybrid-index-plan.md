@@ -316,6 +316,14 @@ the native semantic delta, native debt-log, and native tombstone side pages
 inside `lightweight_multi_delta_fold_payload_state`. A scheduler can therefore
 see the same structural blocker that would make the C fold helper refuse a
 fold, instead of learning that only after attempting the fold.
+The direct C try-maintain path now uses that same boundary. A structurally
+invalid native semantic delta, native debt log, or native tombstone segment
+returns an explicit non-progress `lightweight_delta_fold` result with
+`native_side_page_validation_blocker=...` before lexical online rebuild can
+consume the maintenance pass. Ordinary counter-only or incomplete lexical
+payload debt still falls through to the heap-backed rebuild path, because those
+states are lexical payload availability problems rather than native lifecycle
+corruption.
 
 The current A210 slice also splits payload construction into
 `ii42_model_semantic_native_ingestion_build_payload_from_encoded(...)`. The

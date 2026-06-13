@@ -1885,6 +1885,15 @@ Current completed slice:
      inside `lightweight_multi_delta_fold_payload_state`. This prevents status
      surfaces from advertising a fold that the C helper would reject because a
      native side-page segment is structurally invalid.
+108. A210 also makes the direct C lightweight-fold attempt surface those native
+     side-page blockers before fallback. If the native semantic delta, native
+     debt-log, or native tombstone segment is structurally invalid,
+     `ii42_index_try_maintain(...)` returns a non-progress
+     `lightweight_delta_fold` result with
+     `native_side_page_validation_blocker=...` instead of silently falling
+     through to lexical online rebuild. Counter-only and incomplete lexical
+     delta payloads still keep the old heap-backed rebuild fallback; only
+     native side-page structural invalidity is promoted to a lifecycle blocker.
 
 Next engineering work:
 
