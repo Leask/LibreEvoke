@@ -1554,7 +1554,7 @@ def smoke_sql(model_path: Path) -> str:
             OR (
                 mutable_contract
                 #>>'{{a200_scope,index_am_foreground_semantic_debt_recording_scope}}'
-            ) <> 'eventual_insert_update_encode_debt_to_sql_ledger_and_native_log_mirror'
+            ) <> 'eventual_insert_update_encode_debt_to_sql_ledger_deferred_native_log_mirror'
             OR (
                 mutable_contract
                 #>>'{{a200_scope,index_am_vacuum_semantic_delete_debt_recording_attached}}'
@@ -1562,7 +1562,7 @@ def smoke_sql(model_path: Path) -> str:
             OR (
                 mutable_contract
                 #>>'{{a200_scope,index_am_vacuum_semantic_delete_debt_recording_scope}}'
-            ) <> 'vacuum_exact_delete_debt_to_sql_ledger_and_native_log_mirror'
+            ) <> 'vacuum_exact_delete_debt_to_sql_ledger_deferred_native_log_mirror'
             OR (
                 mutable_contract
                 #>>'{{a200_scope,index_am_vacuum_semantic_delete_debt_batch_helper_attached}}'

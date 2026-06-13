@@ -15,8 +15,10 @@ Current scope:
 
 Real ONNX query execution and document-side encoder execution are still limited
 to engineering fixtures unless the extension is built with runtime support.
-Native index-AM foreground DML hooks and production compaction are not enabled
-yet.
+Native index-AM foreground DML hooks are enabled for eventual SQL-ledger
+semantic debt recording. Native debt-log page mirrors are repaired by
+maintenance after commit. Final native semantic posting ownership and
+production compaction are still being hardened.
 
 A200f mutable maintenance helpers are available. They expose the planned
 consistency and debt shape, include a SQL delta/tombstone overlay prototype,
@@ -294,8 +296,10 @@ FROM ii42_model_mutable_query_text(
 ```
 
 This remains an overlay/debt prototype. It validates mutable query and
-maintenance semantics, but native semantic pages are still needed before
-foreground DML writes semantic postings into index-AM pages.
+maintenance semantics. Eventual foreground DML records authoritative SQL debt
+first, then maintenance repairs native debt-log pages and publishes semantic
+pages. Realtime mode intentionally fails fast until synchronous semantic
+posting ownership can satisfy SQL freshness semantics.
 
 Inspect compaction readiness:
 
