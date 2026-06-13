@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import argparse
+import concurrent.futures
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+import psycopg
 
 from test_a172_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
 
@@ -66,6 +69,49 @@ def psql(
         input=sql,
     )
     return result.stdout.strip()
+
+
+def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+
+    def query_once(worker_id: int) -> int:
+        with psycopg.connect(dsn, autocommit=True) as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT count(*)
+                    FROM ii42_model_query_text(
+                        'docs_body_idx'::regclass,
+                        %s,
+                        3
+                    )
+                    """,
+                    (f'concurrent runtime worker {worker_id}',),
+                )
+                row = cur.fetchone()
+        if row is None:
+            raise AssertionError('concurrent query returned no row')
+        return int(row[0])
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as executor:
+        futures = [
+            executor.submit(query_once, worker_id)
+            for worker_id in range(8)
+        ]
+        counts = [future.result() for future in futures]
+
+    if counts != [3] * 8:
+        raise AssertionError(f'unexpected concurrent row counts: {counts}')
+
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute('SELECT ii42_runtime_service_status()')
+            status = cur.fetchone()[0]
+
+    if int(status['busy_rejections']) != 0:
+        raise AssertionError(f'runtime service rejected work: {status}')
+    if int(status['successes']) < 34:
+        raise AssertionError(f'runtime service missed successes: {status}')
 
 
 def runtime_service_sql(model_path: Path) -> str:
@@ -176,8 +222,17 @@ def runtime_service_sql(model_path: Path) -> str:
                 actual;
         END IF;
 
+        FOR i IN 1..25 LOOP
+            PERFORM count(*)
+            FROM ii42_model_query_text(
+                'docs_body_idx'::regclass,
+                'runtime worker repeated text query regression',
+                3
+            );
+        END LOOP;
+
         SELECT ii42_runtime_service_status() INTO service_status;
-        IF (service_status->>'successes')::int < 1 THEN
+        IF (service_status->>'successes')::int < 26 THEN
             RAISE EXCEPTION 'runtime service did not record success: %',
                 service_status;
         END IF;
@@ -224,6 +279,7 @@ def main() -> None:
             started = True
             try:
                 psql(psql_bin, socket_dir, port, runtime_service_sql(model_path))
+                run_concurrent_runtime_queries(socket_dir, port)
             except Exception:
                 if log_path.exists():
                     print(log_path.read_text(encoding='utf-8'), file=sys.stderr)
