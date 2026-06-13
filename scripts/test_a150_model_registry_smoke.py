@@ -2404,6 +2404,60 @@ def a170_runtime_sql(model_path: Path) -> str:
     '''
 
 
+def a170_runtime_service_holder_boundary_sql() -> str:
+    return '''
+    DO $$
+    DECLARE
+        cache_before jsonb;
+        cache_after jsonb;
+        saw_expected_error boolean := false;
+    BEGIN
+        PERFORM ii42_onnxruntime_cache_clear();
+
+        SELECT ii42_onnxruntime_cache_state()
+        INTO cache_before;
+
+        IF (cache_before->>'has_session')::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'backend-local ONNX cache should start empty: %',
+                cache_before;
+        END IF;
+
+        BEGIN
+            PERFORM *
+            FROM ii42_model_query_text(
+                'docs_a170_idx'::regclass,
+                'semantic sparse atoms',
+                3
+            );
+        EXCEPTION WHEN OTHERS THEN
+            IF SQLERRM LIKE '%ii42 SAE runtime service is not available%'
+                OR SQLERRM LIKE '%ii42 SAE runtime worker is not ready%' THEN
+                saw_expected_error := true;
+            ELSE
+                RAISE;
+            END IF;
+        END;
+
+        IF saw_expected_error IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'ONNX product query unexpectedly succeeded without service';
+        END IF;
+
+        SELECT ii42_onnxruntime_cache_state()
+        INTO cache_after;
+
+        IF (cache_after->>'has_session')::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'product query created backend-local ONNX cache: before=% after=%',
+                cache_before,
+                cache_after;
+        END IF;
+    END;
+    $$;
+    '''
+
+
 def a160_generation_sql() -> str:
     payload_hex, query_atoms, query_weights, expected_doc_ords = (
         make_a160_evidence_payload()
@@ -11745,6 +11799,11 @@ def main() -> None:
                 f"SELECT ii42_model_manifest('{a170_model_path}');",
             )
             run_psql(args, args.db, a170_runtime_sql(a170_model_path))
+            run_psql(
+                args,
+                args.db,
+                a170_runtime_service_holder_boundary_sql(),
+            )
             run_psql_expect_error(
                 args,
                 args.db,

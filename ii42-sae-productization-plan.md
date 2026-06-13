@@ -149,7 +149,9 @@ Implemented and verified:
 - A173 runtime-service requirement smoke proves that an ONNX-backed product
   index without `shared_preload_libraries = 'ii42'` reports the shared runtime
   as unavailable and rejects string-first product search instead of falling
-  back to backend-local model loading;
+  back to backend-local model loading. The smoke also clears and checks the
+  backend-local ONNX cache around that rejected product query, proving that the
+  failure path does not silently instantiate a per-backend model session;
 - manifest-driven ONNX Runtime input/output tensor names through
   `runtime_io`;
 - top-level model deployment readiness summary for atom/text query paths;
@@ -2030,6 +2032,8 @@ Current completed slice:
      `backend_local_onnx_fallback_blocker=
      product_query_requires_shared_runtime_service`. This is a contract proof,
      not a claim that the future embedded index-AM query encoder is attached.
+     The A170/A210 smoke now also verifies the runtime-service failure path does
+     not populate `ii42_onnxruntime_cache_state()` in the calling backend.
 121. A210 now enforces caller-owned maintenance locks at the locked native
      helper boundary. `ii42_index_maintenance_lock_held(...)` exposes the
      current backend's per-index lock state through the PostgreSQL lock manager,

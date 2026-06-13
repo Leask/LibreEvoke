@@ -2146,7 +2146,10 @@ index/owner seam while preserving the same JSON failure-accounting contract.
 The product query holder is explicitly the shared runtime service:
 `ii42_model_query_encoder_status(...)` reports that runtime service use is
 required, backend-local ONNX fallback is not attached, and any such fallback is
-blocked by the `product_query_requires_shared_runtime_service` contract.
+blocked by the `product_query_requires_shared_runtime_service` contract. The
+A170/A210 smoke clears the backend-local ONNX cache before a product text query
+against an ONNX-backed index without a runtime service and verifies the rejected
+query does not create a backend-local model session.
 The embedded index-AM query encoder and final posting storage remain unattached,
 so future writer work has a precise blocker surface instead of a loose TODO.
 Aggregate mutable maintenance status embeds the same profile and mirrors the
