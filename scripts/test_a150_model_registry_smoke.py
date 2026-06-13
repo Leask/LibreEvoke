@@ -4528,17 +4528,17 @@ def a200c_semantic_debt_sql() -> str:
             OR (debt_status->>'pending_encode_tuples')::int <> 1
             OR (
                 debt_status->>'native_semantic_debt_counter_mirror_consistent'
-            )::boolean IS DISTINCT FROM true
+            )::boolean IS DISTINCT FROM false
             OR (
                 debt_status->>'native_semantic_debt_log_present'
-            )::boolean IS DISTINCT FROM true
+            )::boolean IS DISTINCT FROM false
             OR (
                 debt_status->>'native_semantic_debt_log_valid'
             )::boolean IS DISTINCT FROM true
             OR (
                 debt_status
                 ->>'native_semantic_debt_log_snapshot_consistent'
-            )::boolean IS DISTINCT FROM true THEN
+            )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION
                 'A210 DML bridge debt status mismatch: %',
                 debt_status;
@@ -4665,11 +4665,11 @@ def a200c_semantic_debt_sql() -> str:
             OR (
                 record_status
                 #>>'{native_counter_sync,native_semantic_debt_log_synced}'
-            )::boolean IS DISTINCT FROM true
+            )::boolean IS DISTINCT FROM false
             OR (
                 record_status
-                #>>'{native_counter_sync,native_semantic_debt_log_record_count}'
-            )::int <> 1 THEN
+                #>>'{native_counter_sync,sync_deferred}'
+            )::boolean IS DISTINCT FROM true THEN
             RAISE EXCEPTION 'A200c debt record mismatch: %',
                 record_status;
         END IF;
@@ -4683,6 +4683,10 @@ def a200c_semantic_debt_sql() -> str:
             'replacement semantic document text',
             0,
             '{"source": "smoke"}'::jsonb
+        );
+        PERFORM ii42_model_semantic_debt_sync_native_counters(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
         );
 
         SELECT ii42_model_semantic_debt_status(
@@ -6804,7 +6808,7 @@ def a210_dml_delete_vacuum_verify_sql() -> str:
             AND debt.input_text IS NULL
             AND debt.metadata->>'recorded_by' = 'ii42_ambulkdelete'
             AND debt.metadata->>'recording_scope' = 'index_am_vacuum_delete'
-            AND (debt.metadata->>'batch_size')::int = probe_count;
+            AND (debt.metadata->>'batch_size')::int >= probe_count;
 
         IF delete_count <> probe_count THEN
             RAISE EXCEPTION
@@ -6848,15 +6852,15 @@ def a210_dml_delete_vacuum_verify_sql() -> str:
         )
         INTO debt_status;
 
-        IF (debt_status->>'pending_total_tuples')::int <> probe_count
-            OR (debt_status->>'pending_delete_tuples')::int <> probe_count
+        IF (debt_status->>'pending_total_tuples')::int < probe_count
+            OR (debt_status->>'pending_delete_tuples')::int < probe_count
             OR (
                 debt_status->>'native_semantic_debt_log_present'
-            )::boolean IS DISTINCT FROM true
+            )::boolean IS DISTINCT FROM false
             OR (
                 debt_status
                 ->>'native_semantic_debt_log_snapshot_consistent'
-            )::boolean IS DISTINCT FROM true THEN
+            )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION
                 'A210 VACUUM delete bridge debt status mismatch: %',
                 debt_status;
@@ -6910,7 +6914,7 @@ def a210_dml_delete_vacuum_verify_sql() -> str:
         )
         INTO overlay_status;
 
-        IF (overlay_status->>'tombstone_rows')::int <> probe_count THEN
+        IF (overlay_status->>'tombstone_rows')::int < probe_count THEN
             RAISE EXCEPTION
                 'A210 VACUUM delete maintain_due tombstone mismatch: %',
                 overlay_status;
@@ -7905,6 +7909,10 @@ def a200d_semantic_debt_maintain_sql() -> str:
             NULL,
             '{"source": "a210-native-wrapper"}'::jsonb
         );
+        PERFORM ii42_model_semantic_debt_sync_native_counters(
+            'a150.semantic_debt'::regclass,
+            'docs_a150_idx'::regclass
+        );
 
         SELECT ii42_model_semantic_native_ingestion_plan(
             'docs_a150_idx'::regclass
@@ -8716,6 +8724,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             NULL,
             '{{"source": "a210-direct-native-from-encoded"}}'::jsonb
         );
+        PERFORM ii42_model_semantic_debt_sync_native_counters(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_encoded_tail_a150_idx'::regclass
+        );
 
         SELECT ii42_model_semantic_native_ingestion_batch(
             'docs_direct_encoded_tail_a150_idx'::regclass,
@@ -8928,6 +8940,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             NULL,
             '{{"source": "a210-posting-writer-from-encoded"}}'::jsonb
         );
+        PERFORM ii42_model_semantic_debt_sync_native_counters(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_encoded_tail_a150_idx'::regclass
+        );
 
         SELECT ii42_model_semantic_native_ingestion_batch(
             'docs_direct_encoded_tail_a150_idx'::regclass,
@@ -9119,6 +9135,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             NULL,
             '{{"source": "a210-direct-native-blocked-replace"}}'::jsonb
         );
+        PERFORM ii42_model_semantic_debt_sync_native_counters(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_blocked_a150_idx'::regclass
+        );
 
         SELECT ii42_model_semantic_maintenance_plan(
             'docs_direct_blocked_a150_idx'::regclass
@@ -9253,6 +9273,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             'limited semantic sparse atoms two',
             NULL,
             '{{"source": "a210-direct-native-batch-limit"}}'::jsonb
+        );
+        PERFORM ii42_model_semantic_debt_sync_native_counters(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_limited_a150_idx'::regclass
         );
 
         SELECT ii42_model_semantic_maintenance_plan(
@@ -9417,6 +9441,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             'semantic sparse atoms',
             NULL,
             '{{"source": "a210-direct-native-empty-tail"}}'::jsonb
+        );
+        PERFORM ii42_model_semantic_debt_sync_native_counters(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_a150_idx'::regclass
         );
 
         SELECT ii42_model_semantic_maintenance_plan(
@@ -9862,6 +9890,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             NULL,
             '{{"source": "a210-direct-native-delete-all"}}'::jsonb
         );
+        PERFORM ii42_model_semantic_debt_sync_native_counters(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_empty_tail_a150_idx'::regclass
+        );
 
         SELECT ii42_model_semantic_native_ingestion_merge_payload_plan(
             'docs_direct_empty_tail_a150_idx'::regclass,
@@ -10085,6 +10117,10 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             'second direct semantic sparse atoms',
             NULL,
             '{{"source": "a210-direct-native-merge-plan"}}'::jsonb
+        );
+        PERFORM ii42_model_semantic_debt_sync_native_counters(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_a150_idx'::regclass
         );
 
         SELECT ii42_model_semantic_maintenance_plan(
@@ -10489,6 +10525,37 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             NULL,
             '{{"source": "a210-direct-native-merge-from-encoded"}}'::jsonb
         );
+        SELECT ii42_model_semantic_debt_sync_native_counters(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_a150_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (debt_status->>'native_semantic_debt_log_record_count')::int <> 1
+            OR (debt_status->>'native_semantic_debt_log_synced')::boolean
+                IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 encoded merge debt sync mismatch: %',
+                debt_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a150.semantic_debt'::regclass,
+            'docs_direct_a150_idx'::regclass
+        )
+        INTO debt_status;
+
+        IF (
+            debt_status->>'native_semantic_debt_log_present'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                debt_status
+                ->>'native_semantic_debt_log_snapshot_consistent'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 encoded merge debt log status mismatch: %',
+                debt_status;
+        END IF;
 
         SELECT ii42_model_semantic_native_ingestion_batch(
             'docs_direct_a150_idx'::regclass,

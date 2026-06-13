@@ -201,8 +201,10 @@ Verified A200e/A200f properties:
   table;
 - foreground index-AM inserts and changed updates now call the configured
   semantic debt bridge automatically for text-like model-backed indexes. The
-  current bridge records encode debt into the SQL ledger and mirrors pending
-  rows into the native debt-log pages. The A210 smoke now drives both
+  current bridge records encode debt into the SQL ledger only; it deliberately
+  defers native debt-log page synchronization until post-commit maintenance so
+  non-MVCC native side pages cannot outlive a rolled-back heap transaction. The
+  A210 smoke now drives both
   insert-origin and changed-update encode debt rows through
   `ii42_index_maintain_due(...)` and verifies the resulting semantic deltas plus
   clean native debt-log mirrors. The same fixture verifies that non-indexed
@@ -221,10 +223,11 @@ Verified A200e/A200f properties:
   statement callback, so ii42 records semantic delete debt from the
   `ambulkdelete`/VACUUM exact-delete callback. The AM batches confirmed-dead
   heap TIDs through `ii42_model_semantic_debt_record_index_batch(...)`, so one
-  VACUUM pass records all semantic delete debt and syncs the native mirror
-  once. Those rows use the same heap-TID document key as foreground DML inserts
-  and are mirrored into native debt-log pages before background semantic
-  maintenance consumes them. The A210 smoke now drives those VACUUM-origin
+  VACUUM pass records all semantic delete debt in the SQL ledger while native
+  debt-log sync remains a maintenance-owned repair step. Those rows use the
+  same heap-TID document key as foreground DML inserts and are mirrored into
+  native debt-log pages only after the SQL-visible operation is safely outside
+  the foreground callback. The A210 smoke now drives those VACUUM-origin
   delete rows through `ii42_index_maintain_due(...)` and verifies they converge
   into tombstones without a manual resolve path. It also checks that deleted
   rows are not returned by the SQL SRF path before VACUUM records semantic
@@ -525,9 +528,10 @@ semantic deltas empty, and keep the same final-writer gap visible.
 The public pre-encoded wrapper is covered as a strict handoff boundary too: if
 encoded rows were produced for an older native debt-log manifest and the pending
 batch changes before apply, `ii42_model_semantic_native_posting_writer_apply_from_encoded(...)`
-must reject the stale rows, leave debt and native side pages intact, avoid
-backend-local ONNX, release the maintenance lock on the error path, and allow a
-later ordinary public writer pass to converge.
+must reject the stale rows with `native_record_stream_inconsistent`, leave debt
+and native side pages intact, avoid backend-local ONNX, release the maintenance
+lock on the error path, and allow a later ordinary public writer pass to
+converge.
 The ordinary public native posting writer now has the same non-blocking
 lock-contention proof: when another backend already owns the per-index
 maintenance lock, `ii42_model_semantic_native_posting_writer_apply(...)` returns

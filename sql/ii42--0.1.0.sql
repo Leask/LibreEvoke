@@ -18249,9 +18249,18 @@ BEGIN
         input_bytes,
         metadata;
     GET DIAGNOSTICS row_count = ROW_COUNT;
-    native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
-        debt_table,
-        index_name
+    native_counter_sync := jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_debt_sync_native_counters',
+        'index_name', index_name::text,
+        'debt_table', debt_table::text,
+        'generation_id', generation_id,
+        'native_semantic_debt_log_synced', false,
+        'native_index_am_counters_attached', true,
+        'native_semantic_debt_counter_mirror_attached', true,
+        'sql_ledger_authoritative', true,
+        'sync_deferred', true,
+        'reason', 'deferred_until_post_commit_maintenance'
     );
 
     RETURN jsonb_build_object(
@@ -18283,8 +18292,11 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_record(
 ) IS
 $ii42_comment$
 Record or replace one A200c semantic debt row for a model-backed ii42 index.
-Foreground DML hooks can use this as the semantic pending-doc ledger while the
-existing ii42 maintenance workers remain the only scheduler.
+This helper is intentionally SQL-ledger-only: it must not publish native
+debt-log page bytes from the caller's transaction, because those native page
+writes are not MVCC rollback-aware. Existing ii42 maintenance workers repair the
+native debt-log mirror after commit while they hold the per-index maintenance
+lock.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_resolve_c(
@@ -19357,9 +19369,18 @@ BEGIN
         metadata;
     GET DIAGNOSTICS row_count = ROW_COUNT;
 
-    native_counter_sync := ii42_model_semantic_debt_sync_native_counters(
-        debt_table,
-        index_name
+    native_counter_sync := jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'semantic_debt_sync_native_counters',
+        'index_name', index_name::text,
+        'debt_table', debt_table::text,
+        'generation_id', generation_id,
+        'native_semantic_debt_log_synced', false,
+        'native_index_am_counters_attached', true,
+        'native_semantic_debt_counter_mirror_attached', true,
+        'sql_ledger_authoritative', true,
+        'sync_deferred', true,
+        'reason', 'deferred_until_post_commit_maintenance'
     );
 
     RETURN jsonb_build_object(
@@ -19390,8 +19411,10 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_record_index_batch(
 $ii42_comment$
 Record or replace a batch of semantic debt rows through the index's configured
 debt-table reloption. A210 uses this from VACUUM exact-delete callbacks so one
-bulk-delete pass can record all semantic delete debt and sync the native mirror
-once, while preserving the SQL ledger as the current authority.
+bulk-delete pass can record all semantic delete debt while preserving the SQL
+ledger as the current authority. Native debt-log sync is deferred to the normal
+maintenance path so foreground index-AM callbacks never publish non-MVCC page
+state from a transaction that can still roll back.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_compaction_plan(

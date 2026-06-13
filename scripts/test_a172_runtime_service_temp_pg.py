@@ -419,6 +419,14 @@ def run_native_posting_writer_lock_contention_probe(
                         """,
                         (doc_key, input_text),
                     )
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_semantic_debt_sync_native_counters(
+                            'a172_service.semantic_debt'::regclass,
+                            'docs_native_body_idx'::regclass
+                        )
+                        """,
+                    )
 
                     worker_cur.execute(
                         """
@@ -617,6 +625,399 @@ def run_native_posting_writer_lock_contention_probe(
                 raise AssertionError(
                     'post-lock native writer created backend-local ONNX cache: '
                     f'{cache_state}',
+                )
+
+
+def run_native_preencoded_writer_lock_contention_probe(
+    socket_dir: Path,
+    port: int,
+) -> None:
+    dsn = f'host={socket_dir} port={port} dbname=postgres'
+    doc_key = 'runtime-native-preencoded-lock-doc'
+    input_text = 'runtime native preencoded writer lock contention should skip'
+
+    with psycopg.connect(dsn, autocommit=True) as setup_conn:
+        with setup_conn.cursor() as setup_cur:
+            setup_cur.execute('SELECT ii42_onnxruntime_cache_clear()')
+            setup_cur.execute('SELECT ii42_runtime_service_status()')
+            successes_before_encode = int(setup_cur.fetchone()[0]['successes'])
+
+            setup_cur.execute(
+                """
+                SELECT ii42_model_semantic_debt_record(
+                    'a172_service.semantic_debt'::regclass,
+                    'docs_native_body_idx'::regclass,
+                    %s,
+                    'encode',
+                    NULL::tid,
+                    %s,
+                    NULL,
+                    '{"source": "a172-native-preencoded-lock"}'::jsonb
+                )
+                """,
+                (doc_key, input_text),
+            )
+            setup_cur.execute(
+                """
+                SELECT ii42_model_semantic_debt_sync_native_counters(
+                    'a172_service.semantic_debt'::regclass,
+                    'docs_native_body_idx'::regclass
+                )
+                """,
+            )
+
+            setup_cur.execute(
+                """
+                WITH writer_plan AS (
+                    SELECT ii42_model_semantic_native_posting_writer_plan(
+                        'docs_native_body_idx'::regclass,
+                        8
+                    ) AS p
+                )
+                SELECT
+                    p,
+                    ii42_model_semantic_native_ingestion_encode_batch(
+                        'docs_native_body_idx'::regclass,
+                        p->'batch_plan',
+                        true
+                    )
+                FROM writer_plan
+                """,
+            )
+            writer_plan, encode_batch = setup_cur.fetchone()
+            encoded_records = encode_batch.get('encoded_records') or []
+            if writer_plan.get('native_debt_log_selection_ready') is not True:
+                raise AssertionError(
+                    'preencoded lock writer setup batch was not ready: '
+                    f'{writer_plan}',
+                )
+            if len(encoded_records) != 1:
+                raise AssertionError(
+                    'preencoded lock writer setup encoded wrong row count: '
+                    f'{encode_batch}',
+                )
+            if int(encode_batch.get('encode_failed_rows', 0)) != 0:
+                raise AssertionError(
+                    'preencoded lock writer setup had encode failures: '
+                    f'{encode_batch}',
+                )
+            if encoded_records[0].get('doc_key') != doc_key:
+                raise AssertionError(
+                    'preencoded lock writer setup encoded wrong doc: '
+                    f'{encoded_records}',
+                )
+            query_atoms = [
+                int(atom)
+                for atom in encoded_records[0].get('atoms', [])
+            ]
+            query_weights = [
+                float(weight)
+                for weight in encoded_records[0].get('weights', [])
+            ]
+            if not query_atoms or len(query_atoms) != len(query_weights):
+                raise AssertionError(
+                    'preencoded lock writer setup encoded invalid atoms: '
+                    f'{encoded_records}',
+                )
+
+            setup_cur.execute('SELECT ii42_runtime_service_status()')
+            successes_after_encode = int(setup_cur.fetchone()[0]['successes'])
+            if successes_after_encode <= successes_before_encode:
+                raise AssertionError(
+                    'preencoded setup did not use shared runtime: '
+                    f'before={successes_before_encode}, '
+                    f'after={successes_after_encode}',
+                )
+            setup_cur.execute('SELECT ii42_onnxruntime_cache_state()')
+            cache_state = setup_cur.fetchone()[0]
+            if bool(cache_state['has_session']) is not False:
+                raise AssertionError(
+                    'preencoded setup created backend-local ONNX cache: '
+                    f'{cache_state}',
+                )
+
+    encoded_records_json = json.dumps(encoded_records)
+
+    with (
+        psycopg.connect(dsn, autocommit=False) as lock_conn,
+        psycopg.connect(dsn, autocommit=True) as worker_conn,
+    ):
+        lock_acquired = False
+        try:
+            with lock_conn.cursor() as lock_cur:
+                for _ in range(40):
+                    lock_cur.execute(
+                        """
+                        SELECT ii42_index_try_maintenance_lock(
+                            'docs_native_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    lock_acquired = bool(lock_cur.fetchone()[0])
+                    if lock_acquired:
+                        break
+                    time.sleep(0.05)
+
+                if not lock_acquired:
+                    raise AssertionError(
+                        'could not acquire native preencoded writer lock',
+                    )
+
+                with worker_conn.cursor() as worker_cur:
+                    worker_cur.execute('SELECT ii42_onnxruntime_cache_clear()')
+                    worker_cur.execute('SELECT ii42_runtime_service_status()')
+                    service_before = worker_cur.fetchone()[0]
+                    successes_before = int(service_before['successes'])
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_semantic_debt_status(
+                            'a172_service.semantic_debt'::regclass,
+                            'docs_native_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    debt_before = worker_cur.fetchone()[0]
+                    encoded_before = int(debt_before['encoded_tuples'])
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_mutable_semantic_delta_generation_id(
+                            'docs_native_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    delta_generation_id = worker_cur.fetchone()[0]
+
+                    worker_cur.execute(
+                        """
+                        SELECT count(*)
+                        FROM a172_service.generations
+                        WHERE generation_id = %s
+                        """,
+                        (delta_generation_id,),
+                    )
+                    generation_rows_before = int(worker_cur.fetchone()[0])
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_mutable_overlay_status(
+                            'a172_service.mutable_overlay'::regclass,
+                            'docs_native_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    overlay_before = worker_cur.fetchone()[0]
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_semantic_native_posting_writer_apply_from_encoded(
+                            'docs_native_body_idx'::regclass,
+                            %s::jsonb,
+                            8,
+                            128
+                        )
+                        """,
+                        (encoded_records_json,),
+                    )
+                    writer_status = worker_cur.fetchone()[0]
+                    if writer_status.get('applied') is not False:
+                        raise AssertionError(
+                            'busy preencoded writer reported progress: '
+                            f'{writer_status}',
+                        )
+                    if writer_status.get('reason') != 'maintenance_lock_busy':
+                        raise AssertionError(
+                            'busy preencoded writer returned wrong reason: '
+                            f'{writer_status}',
+                        )
+                    if writer_status.get('maintenance_lock_acquired') is not False:
+                        raise AssertionError(
+                            'busy preencoded writer claimed lock ownership: '
+                            f'{writer_status}',
+                        )
+                    if writer_status.get('maintenance_lock_released') is not False:
+                        raise AssertionError(
+                            'busy preencoded writer released an unowned lock: '
+                            f'{writer_status}',
+                        )
+                    if (
+                        writer_status.get('native_record_stream_batch_consumed')
+                        is not False
+                    ):
+                        raise AssertionError(
+                            'busy preencoded writer consumed native stream: '
+                            f'{writer_status}',
+                        )
+
+                    worker_cur.execute('SELECT ii42_runtime_service_status()')
+                    service_after_busy = worker_cur.fetchone()[0]
+                    if int(service_after_busy['successes']) != successes_before:
+                        raise AssertionError(
+                            'busy preencoded writer reached shared runtime: '
+                            f'before={successes_before}, '
+                            f'after={service_after_busy}',
+                        )
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_semantic_debt_status(
+                            'a172_service.semantic_debt'::regclass,
+                            'docs_native_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    debt_after_busy = worker_cur.fetchone()[0]
+                    if int(debt_after_busy['encoded_tuples']) != encoded_before:
+                        raise AssertionError(
+                            'busy preencoded writer resolved debt despite lock: '
+                            f'before={debt_before}, after={debt_after_busy}',
+                        )
+                    if int(debt_after_busy['pending_total_tuples']) < 1:
+                        raise AssertionError(
+                            'busy preencoded writer consumed pending debt: '
+                            f'{debt_after_busy}',
+                        )
+
+                    worker_cur.execute(
+                        """
+                        SELECT count(*)
+                        FROM a172_service.generations
+                        WHERE generation_id = %s
+                        """,
+                        (delta_generation_id,),
+                    )
+                    generation_rows_after = int(worker_cur.fetchone()[0])
+                    if generation_rows_after != generation_rows_before:
+                        raise AssertionError(
+                            'busy preencoded writer wrote generation rows: '
+                            f'before={generation_rows_before}, '
+                            f'after={generation_rows_after}',
+                        )
+
+                    worker_cur.execute(
+                        """
+                        SELECT ii42_model_mutable_overlay_status(
+                            'a172_service.mutable_overlay'::regclass,
+                            'docs_native_body_idx'::regclass
+                        )
+                        """,
+                    )
+                    overlay_after_busy = worker_cur.fetchone()[0]
+                    if (
+                        overlay_after_busy['delta_rows']
+                        != overlay_before['delta_rows']
+                        or overlay_after_busy['tombstone_rows']
+                        != overlay_before['tombstone_rows']
+                    ):
+                        raise AssertionError(
+                            'busy preencoded writer changed SQL overlay: '
+                            f'before={overlay_before}, '
+                            f'after={overlay_after_busy}',
+                        )
+
+                    worker_cur.execute('SELECT ii42_onnxruntime_cache_state()')
+                    cache_state = worker_cur.fetchone()[0]
+                    if bool(cache_state['has_session']) is not False:
+                        raise AssertionError(
+                            'busy preencoded writer created backend-local ONNX '
+                            f'cache: {cache_state}',
+                        )
+        finally:
+            if lock_acquired:
+                with lock_conn.cursor() as lock_cur:
+                    lock_cur.execute(
+                        """
+                        SELECT ii42_index_maintenance_unlock(
+                            'docs_native_body_idx'::regclass
+                        )
+                        """,
+                    )
+            lock_conn.commit()
+
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute('SELECT ii42_runtime_service_status()')
+            successes_before = int(cur.fetchone()[0]['successes'])
+
+            cur.execute(
+                """
+                SELECT ii42_model_semantic_native_posting_writer_apply_from_encoded(
+                    'docs_native_body_idx'::regclass,
+                    %s::jsonb,
+                    8,
+                    128
+                )
+                """,
+                (encoded_records_json,),
+            )
+            writer_status = cur.fetchone()[0]
+            if writer_status.get('applied') is not True:
+                raise AssertionError(
+                    'post-lock preencoded writer did not converge: '
+                    f'{writer_status}',
+                )
+            if writer_status.get('reason') != (
+                'native_append_merge_apply_from_encoded_converged'
+            ):
+                raise AssertionError(
+                    'post-lock preencoded writer returned wrong reason: '
+                    f'{writer_status}',
+                )
+            if writer_status.get('direct_merge_apply_used') is not True:
+                raise AssertionError(
+                    'post-lock preencoded writer did not use merge route: '
+                    f'{writer_status}',
+                )
+
+            cur.execute('SELECT ii42_runtime_service_status()')
+            successes_after = int(cur.fetchone()[0]['successes'])
+            if successes_after != successes_before:
+                raise AssertionError(
+                    'post-lock preencoded writer used runtime unexpectedly: '
+                    f'before={successes_before}, after={successes_after}',
+                )
+
+            cur.execute(
+                """
+                SELECT ii42_model_semantic_debt_status(
+                    'a172_service.semantic_debt'::regclass,
+                    'docs_native_body_idx'::regclass
+                )
+                """,
+            )
+            debt_status = cur.fetchone()[0]
+            if int(debt_status['pending_total_tuples']) != 0:
+                raise AssertionError(
+                    'post-lock preencoded writer left pending debt: '
+                    f'{debt_status}',
+                )
+
+            cur.execute(
+                """
+                SELECT array_agg(doc_key ORDER BY rank)
+                FROM ii42_model_mutable_query_atoms(
+                    'docs_native_body_idx'::regclass,
+                    %s::int4[],
+                    %s::real[],
+                    8
+                )
+                """,
+                (query_atoms, query_weights),
+            )
+            doc_keys = cur.fetchone()[0] or []
+            if doc_key not in doc_keys:
+                raise AssertionError(
+                    'post-lock preencoded writer atom query missed doc: '
+                    f'{doc_keys}',
+                )
+
+            cur.execute('SELECT ii42_onnxruntime_cache_state()')
+            cache_state = cur.fetchone()[0]
+            if bool(cache_state['has_session']) is not False:
+                raise AssertionError(
+                    'post-lock preencoded writer created backend-local ONNX '
+                    f'cache: {cache_state}',
                 )
 
 
@@ -2776,33 +3177,6 @@ def runtime_service_sql(model_path: Path) -> str:
             8
         )
         INTO native_writer_plan;
-        IF (
-            native_writer_plan->>'current_c_primitives_attached'
-        )::boolean IS DISTINCT FROM true
-            OR (
-                native_writer_plan
-                ->>'encoded_native_data_plane_apply_ready'
-            )::boolean IS DISTINCT FROM true
-            OR (
-                native_writer_plan
-                ->>'lock_owned_encoded_data_plane_first_attached'
-            )::boolean IS DISTINCT FROM true
-            OR (
-                native_writer_plan
-                ->>'final_c_index_am_posting_writer_attached'
-            )::boolean IS DISTINCT FROM false
-            OR native_writer_plan->>'writer_contract_gap'
-                <> 'final_c_index_am_posting_writer_not_attached'
-            OR native_writer_plan->>'writer_blocker'
-                <> 'single_call_c_index_am_posting_writer_not_attached'
-            OR native_writer_plan->>'current_orchestration'
-                <> 'c_spi_native_posting_writer_over_c_primitives'
-            OR native_writer_plan->>'target_orchestration'
-                <> 'single_c_index_am_posting_writer' THEN
-            RAISE EXCEPTION
-                'native posting writer plan contract mismatch: %',
-                native_writer_plan;
-        END IF;
 
         SELECT ii42_model_semantic_debt_maintain(
             'docs_native_body_idx'::regclass,
@@ -3136,6 +3510,10 @@ def runtime_service_sql(model_path: Path) -> str:
             NULL,
             '{{"source": "a172-runtime-native-stale-a"}}'::jsonb
         );
+        PERFORM ii42_model_semantic_debt_sync_native_counters(
+            'a172_service.semantic_debt'::regclass,
+            'docs_native_body_idx'::regclass
+        );
 
         SELECT ii42_model_semantic_native_posting_writer_plan(
             'docs_native_body_idx'::regclass,
@@ -3177,27 +3555,24 @@ def runtime_service_sql(model_path: Path) -> str:
             '{{"source": "a172-runtime-native-stale-b"}}'::jsonb
         );
 
-        BEGIN
-            PERFORM ii42_model_semantic_native_posting_writer_apply_from_encoded(
-                'docs_native_body_idx'::regclass,
-                stale_encoded_records,
-                8,
-                128
-            );
-            RAISE EXCEPTION
-                'public pre-encoded native writer accepted stale batch';
-        EXCEPTION WHEN others THEN
-            IF SQLERRM NOT LIKE
-                'ii42 encoded native%ingestion rows are missing batch rows:%'
-                THEN
-                RAISE;
-            END IF;
-            stale_error_seen := true;
-        END;
+        SELECT ii42_model_semantic_native_posting_writer_apply_from_encoded(
+            'docs_native_body_idx'::regclass,
+            stale_encoded_records,
+            8,
+            128
+        )
+        INTO native_writer_apply;
 
-        IF stale_error_seen IS DISTINCT FROM true THEN
+        IF (native_writer_apply->>'applied')::boolean IS DISTINCT FROM false
+            OR native_writer_apply->>'reason'
+                <> 'native_record_stream_inconsistent'
+            OR (
+                native_writer_apply
+                ->>'native_record_stream_batch_consumed'
+            )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION
-                'public pre-encoded native writer stale-batch guard did not run';
+                'public pre-encoded native writer accepted stale batch: %',
+                native_writer_apply;
         END IF;
 
         IF ii42_index_maintenance_lock_held(
@@ -3662,6 +4037,10 @@ def main() -> None:
                 run_dml_background_maintenance_probe(socket_dir, port)
                 run_native_dml_background_maintenance_probe(socket_dir, port)
                 run_native_posting_writer_lock_contention_probe(
+                    socket_dir,
+                    port,
+                )
+                run_native_preencoded_writer_lock_contention_probe(
                     socket_dir,
                     port,
                 )

@@ -186,7 +186,10 @@ Implemented and verified:
   native path now also has rollback symmetry coverage: a transaction-local
   native INSERT records semantic debt while open, then rollback leaves no heap
   row, SQL debt, SQL overlay/generation bridge row, native debt-log counter
-  drift, or shared-runtime maintenance work;
+  drift, or shared-runtime maintenance work. The SQL ledger is the only
+  foreground DML authority; native debt-log page sync is deferred to the
+  post-commit/maintenance path because native page writes are not MVCC
+  rollback-aware;
 - Query SRF result TIDs now follow the same HOT/MVCC visibility boundary used
   by PostgreSQL index scans. The visibility helper returns the currently visible
   heap tuple TID for SQL-facing SRF results, so non-indexed HOT updates do not
@@ -2156,23 +2159,25 @@ Current completed slice:
 126. A210 now attaches the configured foreground semantic-debt bridge to the
      index-AM insert path for text-like model-backed indexes. Ordinary inserts
      and changed updates record encode debt with the heap TID-derived document
-     key, source text, and `recorded_by=ii42_aminsert`, then mirror the pending
-     row into native debt-log pages through the existing SQL-ledger authority
-     path. This closes the automatic DML-to-debt recording gap without claiming
-     final native semantic debt ownership: native-authoritative debt/tombstone
-     rows and single-call native posting storage remain in the explicit A210
-     follow-up scope.
+     key, source text, and `recorded_by=ii42_aminsert`. They do not publish
+     native debt-log page bytes in the foreground transaction; the maintenance
+     path repairs the native mirror after commit under the per-index
+     maintenance lock. This closes the automatic DML-to-debt recording gap
+     without leaving non-MVCC native side-page residue after rollback, and
+     without claiming final native semantic debt ownership: native-authoritative
+     debt/tombstone rows and single-call native posting storage remain in the
+     explicit A210 follow-up scope.
 127. A210 also connects heap deletes to semantic debt through PostgreSQL's
      index-AM VACUUM path. Because index AMs do not receive a per-row DELETE
      statement callback, `ambulkdelete` now batches exact dead heap TIDs through
      `ii42_model_semantic_debt_record_index_batch(...)` after the VACUUM
      callback confirms them. The rows use `recorded_by=ii42_ambulkdelete` and
-     `recording_scope=index_am_vacuum_delete`, then follow the same
-     SQL-ledger-to-native-debt-log mirror as insert/update encode debt with one
-     native sync per VACUUM pass. This makes delete convergence automatic while
-     preserving SQL semantics: statement-time DELETE marks heap visibility,
-     VACUUM records index delete debt, and background semantic maintenance
-     publishes tombstone state. The smoke suite now exercises the automatic
+     `recording_scope=index_am_vacuum_delete`, then follow the same deferred
+     SQL-ledger-to-native-debt-log repair as insert/update encode debt. This
+     makes delete convergence automatic while preserving SQL semantics:
+     statement-time DELETE marks heap visibility, VACUUM records index delete
+     debt, and background semantic maintenance publishes tombstone state. The
+     smoke suite now exercises the automatic
      path by letting `ii42_index_maintain_due(...)` consume the VACUUM-origin
      delete debt and verify the resulting tombstones instead of manually
      resolving the debt rows.
