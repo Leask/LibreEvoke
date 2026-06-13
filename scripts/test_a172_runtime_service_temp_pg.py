@@ -1627,10 +1627,26 @@ def runtime_service_sql(model_path: Path) -> str:
 
         SELECT ii42_index_touch_maintenance()
         INTO touch_status;
-        IF touch_status NOT LIKE '%touched=true%' THEN
+        IF touch_status NOT LIKE '%touched=true%'
+            OR touch_status NOT LIKE '%mode=background_wakeup_deferred%' THEN
             RAISE EXCEPTION
-                'touch maintenance did not accept wakeup: %',
+                'touch maintenance did not defer transactional wakeup: %',
                 touch_status;
+        END IF;
+
+        PERFORM pg_sleep(1.2);
+        SELECT ii42_runtime_service_status()
+        INTO service_status;
+        IF (service_status->>'successes')::int8
+            <> (
+                SELECT successes_before
+                FROM a172_touch_probe
+                ORDER BY successes_before DESC
+                LIMIT 1
+            ) THEN
+            RAISE EXCEPTION
+                'transactional touch launched worker before commit: %',
+                service_status;
         END IF;
     END;
     $$;

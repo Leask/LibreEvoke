@@ -499,6 +499,10 @@ required for native semantic storage because the page append can be physically
 visible before the SQL overlay/debt rows that describe it are committed; a
 worker launched too early could otherwise treat the native side pages as stale
 or unrelated tail state.
+The A172 runtime-service smoke now asserts this boundary directly: an in-flight
+transactional touch must return `mode=background_wakeup_deferred`, must not
+advance the shared runtime success counter before commit, and only the
+post-commit worker may consume the semantic debt through the shared runtime.
 `ii42_model_semantic_debt_maintain_native(...)` remains only the explicit
 force-native operator/testing entrypoint, and it takes the same lock.
 

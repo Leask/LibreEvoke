@@ -761,7 +761,11 @@ Current implementation:
   capacity in shared memory before registering a background worker, release the
   reservation on registration failure, slot claim, slot miss, or early worker
   exit, and keep the shared-preload smoke checking both the legacy and
-  structured status surfaces;
+  structured status surfaces. Transactional touch wakeups are explicitly
+  commit-deferred: A172 now verifies that `ii42_index_touch_maintenance()` returns
+  `mode=background_wakeup_deferred` inside an open transaction and that the
+  shared runtime service cannot consume the corresponding semantic debt until
+  after commit;
 - `ii42_sae_generation_publish_shared(...)` is the explicit maintenance/operator
   hook for moving a compact generation-table row into the shared holder before
   a pooled backend query sees it. A210 semantic delta publish uses this hook
