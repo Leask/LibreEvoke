@@ -518,6 +518,11 @@ semantic tail already exists. That path must take and release the normal
 maintenance lock, use the shared runtime service for encoding, append/merge the
 encoded batch into native semantic pages, leave generation-table and SQL-overlay
 semantic deltas empty, and keep the same final-writer gap visible.
+The public pre-encoded wrapper is covered as a strict handoff boundary too: if
+encoded rows were produced for an older native debt-log manifest and the pending
+batch changes before apply, `ii42_model_semantic_native_posting_writer_apply_from_encoded(...)`
+must reject the stale rows, leave debt and native side pages intact, avoid
+backend-local ONNX, and allow a later ordinary public writer pass to converge.
 `ii42_model_semantic_debt_maintain_native(...)` remains only the explicit
 force-native operator/testing entrypoint, and it takes the same lock.
 
