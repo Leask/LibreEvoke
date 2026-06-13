@@ -1458,6 +1458,14 @@ Phase 1/2 implementation:
   delta therefore does not retry the same bridge failure twice or report a
   successful worker cycle until a real shared-holder publish, semantic debt
   encode, or lexical fold has happened;
+- realtime mutable model preflight is now a narrow observation path.
+  `ii42_model_mutable_realtime_readiness(...)` reads only reloptions, semantic
+  debt counters, and semantic-delta currentness. It intentionally does not read
+  deployment/runtime/query-encoder status and does not require a model session.
+  `ii42_model_mutable_query_text(...)` uses that helper before runtime encoding,
+  and aggregate mutable status embeds the same helper result under
+  `consistency.realtime_readiness` so operator status and product query
+  fail-fast behavior cannot drift.
 - online/native side-page race results are also classified as non-progress:
   `reason=meta_changed` from lightweight fold and
   `reason=native_semantic_meta_changed` from heap-backed online publish are

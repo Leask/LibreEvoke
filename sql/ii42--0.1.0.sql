@@ -9524,7 +9524,121 @@ so a metadata-current but corrupt bridge row can no longer suppress a valid
 native mirror. The status path is counts-first: it computes the full atom-array
 overlay signature only when an existing materialized generation needs an exact
 currentness comparison.
-	$ii42_comment$;
+$ii42_comment$;
+
+CREATE FUNCTION ii42_model_mutable_realtime_readiness(
+    index_name regclass
+)
+RETURNS jsonb
+LANGUAGE plpgsql STABLE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    options jsonb;
+    consistency_policy text := 'realtime';
+    semantic_bridge_configured boolean := false;
+    semantic_delta_configured boolean := false;
+    semantic_debt_table regclass;
+    semantic_debt_status jsonb;
+    semantic_delta_status jsonb;
+    semantic_debt_error text;
+    semantic_delta_error text;
+    semantic_pending_rows int8 := 0;
+    realtime_ready boolean := true;
+    realtime_blocker text := 'none';
+BEGIN
+    options := ii42_index_model_options(index_name);
+    consistency_policy := COALESCE(options->>'consistency', 'realtime');
+    semantic_bridge_configured :=
+        NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL
+        OR NULLIF(options->>'semantic_debt_table', '') IS NOT NULL;
+    semantic_delta_configured :=
+        NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL;
+
+    IF NULLIF(options->>'semantic_debt_table', '') IS NOT NULL THEN
+        BEGIN
+            semantic_debt_table := (options->>'semantic_debt_table')::regclass;
+            semantic_debt_status := ii42_model_semantic_debt_status(
+                semantic_debt_table,
+                index_name
+            );
+            semantic_pending_rows := COALESCE(
+                (semantic_debt_status->>'pending_total_tuples')::int8,
+                0
+            );
+        EXCEPTION WHEN others THEN
+            semantic_debt_error := SQLERRM;
+            semantic_pending_rows := 0;
+        END;
+    END IF;
+
+    IF semantic_delta_configured THEN
+        BEGIN
+            semantic_delta_status :=
+                ii42_model_mutable_semantic_delta_status(index_name);
+        EXCEPTION WHEN others THEN
+            semantic_delta_error := SQLERRM;
+        END;
+    END IF;
+
+    realtime_ready := CASE
+        WHEN consistency_policy IS DISTINCT FROM 'realtime' THEN true
+        WHEN semantic_debt_error IS NOT NULL THEN false
+        WHEN semantic_pending_rows > 0 THEN false
+        WHEN semantic_delta_error IS NOT NULL THEN false
+        WHEN semantic_delta_configured THEN COALESCE(
+            (
+                semantic_delta_status
+                ->>'realtime_semantic_delta_ready'
+            )::boolean,
+            false
+        )
+        ELSE true
+    END;
+    realtime_blocker := CASE
+        WHEN consistency_policy IS DISTINCT FROM 'realtime' THEN 'none'
+        WHEN semantic_debt_error IS NOT NULL
+            THEN 'semantic_debt_status_unavailable'
+        WHEN semantic_pending_rows > 0
+            THEN 'pending_semantic_debt_for_realtime'
+        WHEN semantic_delta_error IS NOT NULL
+            THEN 'semantic_delta_status_unavailable'
+        WHEN realtime_ready THEN 'none'
+        WHEN semantic_delta_configured THEN COALESCE(
+            semantic_delta_status->>'realtime_semantic_delta_blocker',
+            'semantic_delta_status_unavailable'
+        )
+        ELSE 'none'
+    END;
+
+    RETURN jsonb_build_object(
+        'api_version', 'A210',
+        'operation', 'model_mutable_realtime_readiness',
+        'index_name', index_name::text,
+        'consistency_policy', consistency_policy,
+        'semantic_bridge_configured', semantic_bridge_configured,
+        'semantic_delta_configured', semantic_delta_configured,
+        'realtime_semantic_query_ready', realtime_ready,
+        'realtime_semantic_query_blocker', realtime_blocker,
+        'realtime_pending_semantic_rows', semantic_pending_rows,
+        'semantic_debt_status', COALESCE(semantic_debt_status, '{}'::jsonb),
+        'semantic_delta_status', COALESCE(semantic_delta_status, '{}'::jsonb),
+        'semantic_debt_error', semantic_debt_error,
+        'semantic_delta_error', semantic_delta_error,
+        'runtime_or_deployment_status_read', false,
+        'model_session_required', false,
+        'shared_runtime_service_required_for_this_check', false
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_model_mutable_realtime_readiness(regclass) IS
+$ii42_comment$
+Return the narrow A210 realtime semantic-readiness preflight for mutable model
+queries. It reads only index reloptions, semantic debt counters, and semantic
+delta currentness; it intentionally does not read deployment/runtime/query
+encoder status and does not require a backend-local model session.
+$ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_semantic_delta_publish_shared(
     index_name regclass
@@ -20261,6 +20375,8 @@ DECLARE
     current_semantic_materialization_strategy text := 'none';
     target_semantic_materialization_strategy text := 'none';
     next_semantic_materialization_step text := 'none';
+    realtime_readiness_status jsonb;
+    realtime_readiness_error text;
     semantic_pending_rows int8 := 0;
     realtime_semantic_query_ready boolean := true;
     realtime_semantic_query_blocker text := 'none';
@@ -20998,30 +21114,39 @@ BEGIN
         (semantic_debt_status->>'pending_total_tuples')::int8,
         0
     );
-    realtime_semantic_query_ready := CASE
-        WHEN consistency_policy IS DISTINCT FROM 'realtime' THEN true
-        WHEN semantic_bridge_configured AND semantic_debt_status IS NULL
-            THEN false
-        WHEN semantic_pending_rows > 0 THEN false
-        ELSE COALESCE(
+    BEGIN
+        realtime_readiness_status :=
+            ii42_model_mutable_realtime_readiness(index_name);
+        consistency_policy := COALESCE(
+            realtime_readiness_status->>'consistency_policy',
+            consistency_policy
+        );
+        semantic_pending_rows := COALESCE(
             (
-                semantic_delta_status
-                ->>'realtime_semantic_delta_ready'
+                realtime_readiness_status
+                ->>'realtime_pending_semantic_rows'
+            )::int8,
+            semantic_pending_rows
+        );
+        realtime_semantic_query_ready := COALESCE(
+            (
+                realtime_readiness_status
+                ->>'realtime_semantic_query_ready'
             )::boolean,
             false
-        )
-    END;
-    realtime_semantic_query_blocker := CASE
-        WHEN consistency_policy IS DISTINCT FROM 'realtime' THEN 'none'
-        WHEN semantic_bridge_configured AND semantic_debt_status IS NULL
-            THEN 'semantic_debt_status_unavailable'
-        WHEN semantic_pending_rows > 0
-            THEN 'pending_semantic_debt_for_realtime'
-        WHEN realtime_semantic_query_ready THEN 'none'
-        ELSE COALESCE(
-            semantic_delta_status->>'realtime_semantic_delta_blocker',
-            'semantic_delta_status_unavailable'
-        )
+        );
+        realtime_semantic_query_blocker := COALESCE(
+            realtime_readiness_status->>'realtime_semantic_query_blocker',
+            'semantic_readiness_unavailable'
+        );
+    EXCEPTION WHEN others THEN
+        realtime_readiness_error := SQLERRM;
+        realtime_semantic_query_ready :=
+            consistency_policy IS DISTINCT FROM 'realtime';
+        realtime_semantic_query_blocker := CASE
+            WHEN consistency_policy IS DISTINCT FROM 'realtime' THEN 'none'
+            ELSE 'semantic_readiness_unavailable'
+        END;
     END;
 
     RETURN jsonb_build_object(
@@ -21046,6 +21171,26 @@ BEGIN
             'realtime_semantic_query_blocker',
                 realtime_semantic_query_blocker,
             'realtime_pending_semantic_rows', semantic_pending_rows,
+            'realtime_readiness',
+                COALESCE(
+                    realtime_readiness_status,
+                    jsonb_build_object(
+                        'api_version', 'A210',
+                        'operation', 'model_mutable_realtime_readiness',
+                        'index_name', index_name::text,
+                        'realtime_semantic_query_ready',
+                            realtime_semantic_query_ready,
+                        'realtime_semantic_query_blocker',
+                            realtime_semantic_query_blocker,
+                        'realtime_pending_semantic_rows',
+                            semantic_pending_rows,
+                        'error', realtime_readiness_error,
+                        'runtime_or_deployment_status_read', false,
+                        'model_session_required', false
+                    )
+                ),
+            'runtime_or_deployment_status_read_for_readiness',
+                false,
             'single_policy_for_lexical_and_semantic', true
         ),
         'lexical_debt', jsonb_build_object(
@@ -24313,7 +24458,6 @@ DECLARE
     encoded jsonb;
     query_atoms int4[];
     query_weights real[];
-    options jsonb;
     consistency_status jsonb;
 BEGIN
     IF k IS NULL OR k <= 0 THEN
@@ -24323,37 +24467,33 @@ BEGIN
         RAISE EXCEPTION 'ii42 mutable model query text must not be empty';
     END IF;
 
-    options := ii42_index_model_options(index_name);
-    IF COALESCE(options->>'consistency', 'realtime') = 'realtime' THEN
-        consistency_status :=
-            ii42_model_mutable_maintenance_status(index_name)->'consistency';
-        IF COALESCE(
-            (
-                consistency_status
-                ->>'realtime_semantic_query_ready'
-            )::boolean,
-            false
-        ) IS DISTINCT FROM true THEN
-            RAISE EXCEPTION
-                'ii42 realtime model query requires current semantic materialization for %',
-                index_name
-                USING DETAIL = format(
-                    'blocker=%s, pending_semantic_rows=%s',
-                    COALESCE(
-                        consistency_status
-                            ->>'realtime_semantic_query_blocker',
-                        'semantic_readiness_unavailable'
-                    ),
-                    COALESCE(
-                        consistency_status
-                            ->>'realtime_pending_semantic_rows',
-                        'unknown'
-                    )
+    consistency_status := ii42_model_mutable_realtime_readiness(index_name);
+    IF COALESCE(
+        (
+            consistency_status
+            ->>'realtime_semantic_query_ready'
+        )::boolean,
+        false
+    ) IS DISTINCT FROM true THEN
+        RAISE EXCEPTION
+            'ii42 realtime model query requires current semantic materialization for %',
+            index_name
+            USING DETAIL = format(
+                'blocker=%s, pending_semantic_rows=%s',
+                COALESCE(
+                    consistency_status
+                        ->>'realtime_semantic_query_blocker',
+                    'semantic_readiness_unavailable'
                 ),
-                HINT =
-                    'Use consistency=eventual for base-plus-worker-wakeup reads, '
-                    || 'or run semantic maintenance before realtime model queries.';
-        END IF;
+                COALESCE(
+                    consistency_status
+                        ->>'realtime_pending_semantic_rows',
+                    'unknown'
+                )
+            ),
+            HINT =
+                'Use consistency=eventual for base-plus-worker-wakeup reads, '
+                || 'or run semantic maintenance before realtime model queries.';
     END IF;
 
     encoded := ii42_model_encode_text(index_name, query_text);

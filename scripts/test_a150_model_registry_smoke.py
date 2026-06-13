@@ -769,6 +769,13 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         IF to_regprocedure(
+            'ii42_model_mutable_realtime_readiness(regclass)'
+        ) IS NULL THEN
+            RAISE EXCEPTION
+                'ii42_model_mutable_realtime_readiness is missing';
+        END IF;
+
+        IF to_regprocedure(
             'ii42_model_mutable_semantic_delta_publish_shared(regclass)'
         ) IS NULL THEN
             RAISE EXCEPTION
@@ -2755,6 +2762,7 @@ def a200b_mutable_overlay_sql() -> str:
         status jsonb;
         delta_status jsonb;
         semantic_delta_status jsonb;
+        realtime_readiness_status jsonb;
         maintenance_status jsonb;
         plan_status jsonb;
         maintain_status jsonb;
@@ -2935,6 +2943,29 @@ def a200b_mutable_overlay_sql() -> str:
                 'A210 eventual semantic delta policy mismatch: %',
                 semantic_delta_status;
         END IF;
+        SELECT ii42_model_mutable_realtime_readiness(
+            'docs_a150_idx'::regclass
+        )
+        INTO realtime_readiness_status;
+        IF (
+            realtime_readiness_status
+            ->>'runtime_or_deployment_status_read'
+        )::boolean IS DISTINCT FROM false
+            OR (
+                realtime_readiness_status->>'model_session_required'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                realtime_readiness_status
+                ->>'shared_runtime_service_required_for_this_check'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                realtime_readiness_status
+                ->>'realtime_semantic_query_ready'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'A210 narrow eventual realtime readiness mismatch: %',
+                realtime_readiness_status;
+        END IF;
 
         ALTER INDEX docs_a150_idx SET (consistency = 'realtime');
         SELECT ii42_model_mutable_semantic_delta_status(
@@ -2951,6 +2982,26 @@ def a200b_mutable_overlay_sql() -> str:
                 'A210 realtime pending semantic delta status mismatch: %',
                 semantic_delta_status;
         END IF;
+        SELECT ii42_model_mutable_realtime_readiness(
+            'docs_a150_idx'::regclass
+        )
+        INTO realtime_readiness_status;
+        IF (
+            realtime_readiness_status->>'realtime_semantic_query_ready'
+        )::boolean IS DISTINCT FROM false
+            OR realtime_readiness_status->>'realtime_semantic_query_blocker'
+                <> 'semantic_delta_generation_not_materialized_for_realtime'
+            OR (
+                realtime_readiness_status
+                ->>'runtime_or_deployment_status_read'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                realtime_readiness_status->>'model_session_required'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 narrow realtime readiness mismatch: %',
+                realtime_readiness_status;
+        END IF;
         SELECT ii42_model_mutable_maintenance_status(
             'docs_a150_idx'::regclass
         )
@@ -2963,6 +3014,18 @@ def a200b_mutable_overlay_sql() -> str:
         THEN
             RAISE EXCEPTION
                 'A210 realtime mutable maintenance status mismatch: %',
+                status;
+        END IF;
+        IF (
+            status
+            #>>'{{consistency,realtime_readiness,runtime_or_deployment_status_read}}'
+        )::boolean IS DISTINCT FROM false
+            OR (
+                status
+                #>>'{{consistency,realtime_readiness,model_session_required}}'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 aggregate readiness helper leaked runtime path: %',
                 status;
         END IF;
         BEGIN
@@ -4086,6 +4149,7 @@ def a200c_semantic_debt_sql() -> str:
         encoded_handoff_stale_profile jsonb;
         encoded_payload jsonb;
         maintenance_status jsonb;
+        realtime_readiness_status jsonb;
         pending_state text;
     BEGIN
         SELECT ii42_model_semantic_debt_status(
@@ -4201,6 +4265,33 @@ def a200c_semantic_debt_sql() -> str:
         END IF;
 
         ALTER INDEX docs_a150_idx SET (consistency = 'realtime');
+        SELECT ii42_model_mutable_realtime_readiness(
+            'docs_a150_idx'::regclass
+        )
+        INTO realtime_readiness_status;
+        IF (
+            realtime_readiness_status
+            ->>'realtime_semantic_query_ready'
+        )::boolean IS DISTINCT FROM false
+            OR (
+                realtime_readiness_status
+                ->>'realtime_pending_semantic_rows'
+            )::int <> 2
+            OR (
+                realtime_readiness_status
+                ->>'realtime_semantic_query_blocker'
+            ) <> 'pending_semantic_debt_for_realtime'
+            OR (
+                realtime_readiness_status
+                ->>'runtime_or_deployment_status_read'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                realtime_readiness_status->>'model_session_required'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'A210 narrow pending debt readiness mismatch: %',
+                realtime_readiness_status;
+        END IF;
         SELECT ii42_model_mutable_maintenance_status(
             'docs_a150_idx'::regclass
         )
