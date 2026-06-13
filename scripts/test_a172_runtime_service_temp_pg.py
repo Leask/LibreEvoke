@@ -1771,6 +1771,7 @@ def runtime_service_sql(model_path: Path) -> str:
         stale_encode_batch jsonb;
         stale_encoded_records jsonb;
         stale_error_seen boolean := false;
+        stale_lock_reacquired boolean := false;
         try_maintain_result text;
         due_result text;
         due_status jsonb;
@@ -2597,6 +2598,29 @@ def runtime_service_sql(model_path: Path) -> str:
         IF stale_error_seen IS DISTINCT FROM true THEN
             RAISE EXCEPTION
                 'public pre-encoded native writer stale-batch guard did not run';
+        END IF;
+
+        IF ii42_index_maintenance_lock_held(
+            'docs_native_body_idx'::regclass
+        ) IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'stale pre-encoded writer left maintenance lock held';
+        END IF;
+
+        stale_lock_reacquired :=
+            ii42_index_try_maintenance_lock('docs_native_body_idx'::regclass);
+        IF stale_lock_reacquired IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'stale pre-encoded writer did not release maintenance lock';
+        END IF;
+        PERFORM ii42_index_maintenance_unlock(
+            'docs_native_body_idx'::regclass
+        );
+        IF ii42_index_maintenance_lock_held(
+            'docs_native_body_idx'::regclass
+        ) IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'stale pre-encoded writer lock release probe leaked lock';
         END IF;
 
         SELECT ii42_model_semantic_debt_status(
