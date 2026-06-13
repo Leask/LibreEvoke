@@ -1836,6 +1836,16 @@ Current completed slice:
     and preserves repair-only convergence as a maintained result. This keeps
     manual, due-helper, and worker-facing native semantic convergence on the
     same replaceable seam before the final C/index-AM writer lands.
+103. A210 makes public posting-writer wrappers prove native page state after
+     apply. Both `ii42_model_semantic_native_posting_writer_apply(...)` and
+     `ii42_model_semantic_native_posting_writer_apply_from_encoded(...)` now
+     attach a `c_wrapper_native_page_validation` snapshot sourced from
+     `ii42_generation_cache_state_json(...)` after mutation. The snapshot reports
+     post-apply native semantic delta, native debt-log, and native tombstone
+     present/valid state at the public wrapper boundary. This strengthens the
+     lifecycle proof for the current C/SPI seam without changing the strict final
+     writer truth: `single_call_c_index_am_posting_writer_attached=false` until
+     SQL orchestration is replaced by the index-AM writer body.
 
 Next engineering work:
 

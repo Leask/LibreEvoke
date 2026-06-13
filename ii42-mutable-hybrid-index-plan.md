@@ -1951,6 +1951,14 @@ target orchestration, and encoded data-plane attempt/use. The lock-owned writer
 also repairs stale native semantic debt-log snapshots before batch selection;
 if that repair leaves no pending rows, the result still reports a maintained
 repair-only convergence instead of a misleading `no_pending` no-op.
+The public posting-writer wrappers now also validate native page state after the
+mutation step. Ordinary and pre-encoded writer calls attach a
+`c_wrapper_native_page_validation` object sourced from
+`ii42_generation_cache_state_json(...)`, carrying post-apply native semantic
+delta, native debt-log, and native tombstone present/valid state. This makes the
+public seam prove that native side-page lifecycle state is structurally readable
+after apply, while still keeping `single_call_c_index_am_posting_writer_attached`
+false until the final index-AM writer body replaces C/SPI orchestration.
 `ii42_model_semantic_native_ingestion_encoded_handoff_profile(...)` now moves
 the pre-encoded worker handoff validation into C as well. Empty-tail and
 append/merge page-apply builders both consume that single profile for

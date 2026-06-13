@@ -5840,6 +5840,25 @@ def a200d_semantic_debt_maintain_sql() -> str:
                 <> 'c_wrapper_maintenance_lock'
             OR native_posting_writer_apply->>'maintenance_lock_release_route'
                 <> 'c_wrapper_pg_try_cleanup'
+            OR (
+                native_posting_writer_apply
+                ->>'c_wrapper_native_page_validation_checked'
+            )::boolean IS DISTINCT FROM true
+            OR native_posting_writer_apply
+                ->>'c_wrapper_native_page_validation_source'
+                <> 'ii42_generation_cache_state_json_after_apply'
+            OR (
+                native_posting_writer_apply
+                ->>'c_wrapper_native_semantic_delta_present'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_apply
+                ->>'c_wrapper_native_semantic_delta_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                native_posting_writer_apply
+                #>>'{c_wrapper_native_page_validation,native_semantic_delta,valid}'
+            )::boolean IS DISTINCT FROM true
             OR native_posting_writer_apply
                 #>>'{lock_owned_apply,operation}'
                 <> 'semantic_native_posting_writer_apply_locked'
@@ -7297,6 +7316,25 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM true
             OR encoded_writer_status->>'maintenance_lock_release_route'
                 <> 'c_wrapper_pg_try_cleanup'
+            OR (
+                encoded_writer_status
+                ->>'c_wrapper_native_page_validation_checked'
+            )::boolean IS DISTINCT FROM true
+            OR encoded_writer_status
+                ->>'c_wrapper_native_page_validation_source'
+                <> 'ii42_generation_cache_state_json_after_apply'
+            OR (
+                encoded_writer_status
+                ->>'c_wrapper_native_semantic_delta_present'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                encoded_writer_status
+                ->>'c_wrapper_native_semantic_delta_valid'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                encoded_writer_status
+                #>>'{{c_wrapper_native_page_validation,native_semantic_delta,valid}}'
+            )::boolean IS DISTINCT FROM true
             OR encoded_writer_status->>'writer_entrypoint'
                 <> 'c_spi_native_posting_writer_apply_from_encoded'
             OR encoded_writer_status->>'encoded_input_contract'
