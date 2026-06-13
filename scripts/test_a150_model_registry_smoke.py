@@ -964,6 +964,10 @@ def smoke_sql(model_path: Path) -> str:
             ) IS NULL
             OR to_regprocedure(
                 'ii42_model_semantic_native_tail_fold(regclass,int4)'
+            ) IS NULL
+            OR to_regprocedure(
+                'ii42_model_semantic_native_tail_fold_apply_locked'
+                || '(regclass,int4)'
             ) IS NULL THEN
             RAISE EXCEPTION
                 'ii42 semantic debt native log snapshot helpers are missing';
@@ -9356,7 +9360,21 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
             OR (
                 maintenance_plan_status
                 #>>'{{native_semantic_tail_fold,semantic_doc_threshold}}'
-            )::int <> 4 THEN
+            )::int <> 4
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_tail_fold,tail_fold_apply_locked_attached}}'
+            )::boolean IS DISTINCT FROM true
+            OR maintenance_plan_status
+                #>>'{{native_semantic_tail_fold,tail_fold_apply_contract}}'
+                <> 'A210.native_tail_fold_apply_locked.v1'
+            OR maintenance_plan_status
+                #>>'{{native_semantic_tail_fold,execution_route}}'
+                <> 'ii42_model_semantic_native_tail_fold_apply_locked'
+            OR (
+                maintenance_plan_status
+                #>>'{{native_semantic_tail_fold,single_call_c_index_am_tail_fold_attached}}'
+            )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION
                 'A210 native semantic tail fold due mismatch: %',
                 maintenance_plan_status;
@@ -9637,6 +9655,50 @@ def a210_direct_native_empty_tail_apply_sql(model_path: Path) -> str:
                 tail_fold_result->'native_tail_fold_apply'
                 ->>'fold_blocker'
             ) <> 'none'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'tail_fold_entrypoint'
+            ) <> 'c_spi_native_tail_fold_apply_locked'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'tail_fold_contract_version'
+            ) <> 'A210.native_tail_fold_apply_locked.v1'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'caller_must_hold_maintenance_lock'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'single_call_c_spi_native_tail_fold_attached'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'single_call_c_index_am_tail_fold_attached'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'current_orchestration'
+            ) <> 'c_spi_native_tail_fold_apply_over_c_primitives'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'target_orchestration'
+            ) <> 'single_c_index_am_tail_fold'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'before_fold_ready'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                ->>'before_fold_blocker'
+            ) <> 'none'
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                #>>'{{manifest_status_after,manifest_valid}}'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                tail_fold_result->'native_tail_fold_apply'
+                #>>'{{manifest_status_after,validation_reason}}'
+            ) <> 'ok'
             OR (
                 tail_fold_result->'native_tail_fold_apply'
                 ->>'base_rows_kept'

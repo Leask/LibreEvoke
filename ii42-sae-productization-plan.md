@@ -1902,7 +1902,11 @@ Current completed slice:
      maintenance now calls this locked entrypoint when a converged native tail
      is fold-ready. This reduces the remaining migration surface to the final
      single C/index-AM tail-fold implementation; it does not claim that final
-     implementation is attached.
+     implementation is attached. The C wrapper now runs post-fold manifest
+     validation in a second SPI command so diagnostics do not read the pre-fold
+     statement snapshot. The A150 smoke locks that seam by checking helper
+     presence, maintenance-plan route/contract fields, wrapper diagnostics, and
+     post-fold manifest validation after try-maintain.
 
 Next engineering work:
 

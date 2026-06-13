@@ -6429,10 +6429,14 @@ ii42_model_semantic_native_tail_fold_apply_locked(PG_FUNCTION_ARGS)
     bool impact_head_size_isnull;
     Relation indexRelation;
     Oid argtypes[2] = {OIDOID, INT4OID};
+    Oid status_argtypes[2] = {OIDOID, JSONBOID};
     Datum values[2];
+    Datum status_values[2];
     char nulls[2] = {' ', ' '};
+    char status_nulls[2] = {' ', ' '};
     char *schema_name = NULL;
     char *query;
+    char *status_query;
     int spi_result;
     Datum result_datum;
     bool isnull = false;
@@ -6543,15 +6547,6 @@ ii42_model_semantic_native_tail_fold_apply_locked(PG_FUNCTION_ARGS)
             "        )"
             "    ) END AS f "
             "    FROM before_plan"
-            "), manifest_status AS ("
-            "    SELECT CASE WHEN COALESCE("
-            "        (fold_apply.f->>'applied')::boolean, false"
-            "    ) THEN "
-            "        %s.ii42_model_semantic_native_tail_fold_manifest_status("
-            "            $1::oid::regclass"
-            "        ) "
-            "    ELSE '{}'::jsonb END AS s "
-            "    FROM fold_apply"
             ") "
             "SELECT fold_apply.f || jsonb_build_object("
             "    'tail_fold_entrypoint',"
@@ -6570,11 +6565,10 @@ ii42_model_semantic_native_tail_fold_apply_locked(PG_FUNCTION_ARGS)
             "    'before_fold_blocker', COALESCE("
             "        before_plan.p->>'fold_blocker', 'none'"
             "    ),"
-            "    'manifest_status_after', manifest_status.s,"
+            "    'manifest_status_after', '{}'::jsonb,"
             "    'before_plan', before_plan.p"
             ") "
-            "FROM before_plan, fold_apply, manifest_status",
-            quote_identifier(schema_name),
+            "FROM before_plan, fold_apply",
             quote_identifier(schema_name),
             quote_identifier(schema_name)
         );
@@ -6627,6 +6621,80 @@ ii42_model_semantic_native_tail_fold_apply_locked(PG_FUNCTION_ARGS)
             ereport(
                 ERROR,
                 (errmsg("ii42 native semantic tail fold apply returned null"))
+            );
+        }
+
+        result_tmp = DatumGetJsonbP(result_datum);
+        result_size = VARSIZE_ANY(result_tmp);
+        result = (Jsonb *) SPI_palloc(result_size);
+        memcpy(result, result_tmp, result_size);
+
+        /*
+         * The fold helper mutates the generation table. Querying manifest
+         * status inside the same SQL statement can see the statement snapshot
+         * from before the fold, so run the post-fold diagnostic as a second
+         * SPI command after advancing the command counter.
+         */
+        CommandCounterIncrement();
+        status_query = psprintf(
+            "WITH manifest_status AS ("
+            "    SELECT CASE WHEN COALESCE("
+            "        ($2::jsonb->>'applied')::boolean, false"
+            "    ) THEN "
+            "        %s.ii42_model_semantic_native_tail_fold_manifest_status("
+            "            $1::oid::regclass"
+            "        ) "
+            "    ELSE '{}'::jsonb END AS s"
+            ") "
+            "SELECT $2::jsonb || jsonb_build_object("
+            "    'manifest_status_after', s"
+            ") "
+            "FROM manifest_status",
+            quote_identifier(schema_name)
+        );
+
+        status_values[0] = ObjectIdGetDatum(index_oid);
+        status_values[1] = JsonbPGetDatum(result);
+        spi_result = SPI_execute_with_args(
+            status_query,
+            2,
+            status_argtypes,
+            status_values,
+            status_nulls,
+            false,
+            0
+        );
+        if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
+        {
+            uint64 processed = SPI_processed;
+
+            ereport(
+                ERROR,
+                (
+                    errmsg("ii42 native semantic tail fold status failed"),
+                    errdetail(
+                        "SPI result %d, processed " UINT64_FORMAT ".",
+                        spi_result,
+                        processed
+                    )
+                )
+            );
+        }
+
+        result_datum = SPI_getbinval(
+            SPI_tuptable->vals[0],
+            SPI_tuptable->tupdesc,
+            1,
+            &isnull
+        );
+        if (isnull)
+        {
+            ereport(
+                ERROR,
+                (
+                    errmsg("ii42 native semantic tail fold status returned "
+                           "null")
+                )
             );
         }
 
