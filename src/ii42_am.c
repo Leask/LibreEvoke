@@ -16863,24 +16863,46 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
     size_t folded_docs = 0;
     uint64 start_rebuild_count = 0;
     uint32 native_semantic_prewarmed_pages = 0;
+    BlockNumber native_semantic_start_blkno_before = InvalidBlockNumber;
+    BlockNumber native_semantic_start_blkno_after = InvalidBlockNumber;
     uint32 native_semantic_pages_before = 0;
     uint32 native_semantic_pages_after = 0;
+    uint32 native_semantic_generation_before = 0;
+    uint32 native_semantic_generation_after = 0;
+    uint32 native_semantic_records_before = 0;
+    uint32 native_semantic_records_after = 0;
     uint64 native_semantic_bytes_before = 0;
     uint64 native_semantic_bytes_after = 0;
     bool native_semantic_present_before = false;
     bool native_semantic_present_after = false;
     bool native_semantic_preserved = true;
     uint32 native_semantic_debt_log_prewarmed_pages = 0;
+    BlockNumber native_semantic_debt_log_start_blkno_before =
+        InvalidBlockNumber;
+    BlockNumber native_semantic_debt_log_start_blkno_after =
+        InvalidBlockNumber;
     uint32 native_semantic_debt_log_pages_before = 0;
     uint32 native_semantic_debt_log_pages_after = 0;
+    uint32 native_semantic_debt_log_generation_before = 0;
+    uint32 native_semantic_debt_log_generation_after = 0;
+    uint32 native_semantic_debt_log_records_before = 0;
+    uint32 native_semantic_debt_log_records_after = 0;
     uint64 native_semantic_debt_log_bytes_before = 0;
     uint64 native_semantic_debt_log_bytes_after = 0;
     bool native_semantic_debt_log_present_before = false;
     bool native_semantic_debt_log_present_after = false;
     bool native_semantic_debt_log_preserved = true;
     uint32 native_semantic_tombstone_prewarmed_pages = 0;
+    BlockNumber native_semantic_tombstone_start_blkno_before =
+        InvalidBlockNumber;
+    BlockNumber native_semantic_tombstone_start_blkno_after =
+        InvalidBlockNumber;
     uint32 native_semantic_tombstone_pages_before = 0;
     uint32 native_semantic_tombstone_pages_after = 0;
+    uint32 native_semantic_tombstone_generation_before = 0;
+    uint32 native_semantic_tombstone_generation_after = 0;
+    uint32 native_semantic_tombstone_records_before = 0;
+    uint32 native_semantic_tombstone_records_after = 0;
     uint64 native_semantic_tombstone_bytes_before = 0;
     uint64 native_semantic_tombstone_bytes_after = 0;
     bool native_semantic_tombstone_present_before = false;
@@ -16907,20 +16929,38 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
         native_semantic_present_before =
             start_meta.semantic_delta_bytes_len > 0 &&
             start_meta.semantic_delta_data_pages > 0;
+        native_semantic_start_blkno_before =
+            start_meta.semantic_delta_start_blkno;
         native_semantic_pages_before = start_meta.semantic_delta_data_pages;
+        native_semantic_generation_before =
+            start_meta.semantic_delta_generation;
+        native_semantic_records_before =
+            start_meta.semantic_delta_record_count;
         native_semantic_bytes_before = start_meta.semantic_delta_bytes_len;
         native_semantic_debt_log_present_before =
             start_meta.semantic_debt_log_bytes_len > 0 &&
             start_meta.semantic_debt_log_data_pages > 0;
+        native_semantic_debt_log_start_blkno_before =
+            start_meta.semantic_debt_log_start_blkno;
         native_semantic_debt_log_pages_before =
             start_meta.semantic_debt_log_data_pages;
+        native_semantic_debt_log_generation_before =
+            start_meta.semantic_debt_log_generation;
+        native_semantic_debt_log_records_before =
+            start_meta.semantic_debt_log_record_count;
         native_semantic_debt_log_bytes_before =
             start_meta.semantic_debt_log_bytes_len;
         native_semantic_tombstone_present_before =
             start_meta.semantic_tombstone_bytes_len > 0 &&
             start_meta.semantic_tombstone_data_pages > 0;
+        native_semantic_tombstone_start_blkno_before =
+            start_meta.semantic_tombstone_start_blkno;
         native_semantic_tombstone_pages_before =
             start_meta.semantic_tombstone_data_pages;
+        native_semantic_tombstone_generation_before =
+            start_meta.semantic_tombstone_generation;
+        native_semantic_tombstone_records_before =
+            start_meta.semantic_tombstone_record_count;
         native_semantic_tombstone_bytes_before =
             start_meta.semantic_tombstone_bytes_len;
         eligible = ii42_am_lightweight_multi_delta_fold_eligible(
@@ -17015,30 +17055,54 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                 native_semantic_present_after =
                     current_meta.semantic_delta_bytes_len > 0 &&
                     current_meta.semantic_delta_data_pages > 0;
+                native_semantic_start_blkno_after =
+                    current_meta.semantic_delta_start_blkno;
                 native_semantic_pages_after =
                     current_meta.semantic_delta_data_pages;
+                native_semantic_generation_after =
+                    current_meta.semantic_delta_generation;
+                native_semantic_records_after =
+                    current_meta.semantic_delta_record_count;
                 native_semantic_bytes_after =
                     current_meta.semantic_delta_bytes_len;
                 native_semantic_debt_log_present_after =
                     current_meta.semantic_debt_log_bytes_len > 0 &&
                     current_meta.semantic_debt_log_data_pages > 0;
+                native_semantic_debt_log_start_blkno_after =
+                    current_meta.semantic_debt_log_start_blkno;
                 native_semantic_debt_log_pages_after =
                     current_meta.semantic_debt_log_data_pages;
+                native_semantic_debt_log_generation_after =
+                    current_meta.semantic_debt_log_generation;
+                native_semantic_debt_log_records_after =
+                    current_meta.semantic_debt_log_record_count;
                 native_semantic_debt_log_bytes_after =
                     current_meta.semantic_debt_log_bytes_len;
                 native_semantic_tombstone_present_after =
                     current_meta.semantic_tombstone_bytes_len > 0 &&
                     current_meta.semantic_tombstone_data_pages > 0;
+                native_semantic_tombstone_start_blkno_after =
+                    current_meta.semantic_tombstone_start_blkno;
                 native_semantic_tombstone_pages_after =
                     current_meta.semantic_tombstone_data_pages;
+                native_semantic_tombstone_generation_after =
+                    current_meta.semantic_tombstone_generation;
+                native_semantic_tombstone_records_after =
+                    current_meta.semantic_tombstone_record_count;
                 native_semantic_tombstone_bytes_after =
                     current_meta.semantic_tombstone_bytes_len;
                 native_semantic_preserved =
                     !native_semantic_present_before ||
                     (
                         native_semantic_present_after &&
+                        native_semantic_start_blkno_after ==
+                            native_semantic_start_blkno_before &&
                         native_semantic_pages_after ==
                             native_semantic_pages_before &&
+                        native_semantic_generation_after ==
+                            native_semantic_generation_before &&
+                        native_semantic_records_after ==
+                            native_semantic_records_before &&
                         native_semantic_bytes_after ==
                             native_semantic_bytes_before
                     );
@@ -17046,8 +17110,14 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                     !native_semantic_debt_log_present_before ||
                     (
                         native_semantic_debt_log_present_after &&
+                        native_semantic_debt_log_start_blkno_after ==
+                            native_semantic_debt_log_start_blkno_before &&
                         native_semantic_debt_log_pages_after ==
                             native_semantic_debt_log_pages_before &&
+                        native_semantic_debt_log_generation_after ==
+                            native_semantic_debt_log_generation_before &&
+                        native_semantic_debt_log_records_after ==
+                            native_semantic_debt_log_records_before &&
                         native_semantic_debt_log_bytes_after ==
                             native_semantic_debt_log_bytes_before
                     );
@@ -17055,8 +17125,14 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                     !native_semantic_tombstone_present_before ||
                     (
                         native_semantic_tombstone_present_after &&
+                        native_semantic_tombstone_start_blkno_after ==
+                            native_semantic_tombstone_start_blkno_before &&
                         native_semantic_tombstone_pages_after ==
                             native_semantic_tombstone_pages_before &&
+                        native_semantic_tombstone_generation_after ==
+                            native_semantic_tombstone_generation_before &&
+                        native_semantic_tombstone_records_after ==
+                            native_semantic_tombstone_records_before &&
                         native_semantic_tombstone_bytes_after ==
                             native_semantic_tombstone_bytes_before
                     );
@@ -17121,17 +17197,26 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                     "native_semantic_tombstone_prewarmed_pages=%u, "
                     "native_semantic_present_before=%s, "
                     "native_semantic_present_after=%s, "
+                    "native_semantic_start_blkno_after=%u, "
                     "native_semantic_pages_after=%u, "
+                    "native_semantic_generation_after=%u, "
+                    "native_semantic_records_after=%u, "
                     "native_semantic_bytes_after=%llu, "
                     "native_semantic_preserved=%s, "
                     "native_semantic_debt_log_present_before=%s, "
                     "native_semantic_debt_log_present_after=%s, "
+                    "native_semantic_debt_log_start_blkno_after=%u, "
                     "native_semantic_debt_log_pages_after=%u, "
+                    "native_semantic_debt_log_generation_after=%u, "
+                    "native_semantic_debt_log_records_after=%u, "
                     "native_semantic_debt_log_bytes_after=%llu, "
                     "native_semantic_debt_log_preserved=%s, "
                     "native_semantic_tombstone_present_before=%s, "
                     "native_semantic_tombstone_present_after=%s, "
+                    "native_semantic_tombstone_start_blkno_after=%u, "
                     "native_semantic_tombstone_pages_after=%u, "
+                    "native_semantic_tombstone_generation_after=%u, "
+                    "native_semantic_tombstone_records_after=%u, "
                     "native_semantic_tombstone_bytes_after=%llu, "
                     "native_semantic_tombstone_preserved=%s)",
                     folded_docs,
@@ -17145,7 +17230,10 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                     native_semantic_tombstone_prewarmed_pages,
                     native_semantic_present_before ? "true" : "false",
                     native_semantic_present_after ? "true" : "false",
+                    native_semantic_start_blkno_after,
                     native_semantic_pages_after,
+                    native_semantic_generation_after,
+                    native_semantic_records_after,
                     (unsigned long long) native_semantic_bytes_after,
                     native_semantic_preserved ? "true" : "false",
                     native_semantic_debt_log_present_before
@@ -17154,7 +17242,10 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                     native_semantic_debt_log_present_after
                         ? "true"
                         : "false",
+                    native_semantic_debt_log_start_blkno_after,
                     native_semantic_debt_log_pages_after,
+                    native_semantic_debt_log_generation_after,
+                    native_semantic_debt_log_records_after,
                     (unsigned long long) native_semantic_debt_log_bytes_after,
                     native_semantic_debt_log_preserved ? "true" : "false",
                     native_semantic_tombstone_present_before
@@ -17163,7 +17254,10 @@ ii42_am_try_lightweight_multi_delta_fold(Relation indexRelation)
                     native_semantic_tombstone_present_after
                         ? "true"
                         : "false",
+                    native_semantic_tombstone_start_blkno_after,
                     native_semantic_tombstone_pages_after,
+                    native_semantic_tombstone_generation_after,
+                    native_semantic_tombstone_records_after,
                     (unsigned long long) native_semantic_tombstone_bytes_after,
                     native_semantic_tombstone_preserved ? "true" : "false"
                 ));

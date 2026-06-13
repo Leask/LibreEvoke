@@ -1801,6 +1801,11 @@ Current completed slice:
     reports this separately as
     `c_spi_query_time_encoder_failure_accounting_attached=true`, while the final
     embedded `index_am_query_time_encoder_*` flags remain false.
+99. A210 tightens lightweight fold preservation for native semantic side pages.
+    The fold now treats native semantic payload, native debt-log, and native
+    tombstone start block, page count, generation, record count, and byte length
+    as one physical identity contract. A same-size rewrite or generation drift
+    therefore fails the fold instead of being reported as preserved.
 
 Next engineering work:
 

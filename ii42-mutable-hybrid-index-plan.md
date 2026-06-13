@@ -1512,8 +1512,11 @@ The current shared delta implementation is intentionally narrow:
   but they are no longer merely advisory: if a fold would return
   `native_semantic_preserved=false`, `native_semantic_debt_log_preserved=false`,
   or `native_semantic_tombstone_preserved=false`, the helper raises an error
-  instead of continuing with a partially broken lifecycle. The native
-  page smoke now also forces a semantic-tail-first layout, grows lexical delta
+  instead of continuing with a partially broken lifecycle. Preservation is now
+  checked against native start block, data pages, generation, record count, and
+  byte length, so a same-size side-page rewrite cannot slip through the
+  lightweight fold lifecycle as a false positive. The native page smoke now also
+  forces a semantic-tail-first layout, grows lexical delta
   records behind that tail until the delta spans multiple pages, then folds those
   records while preserving the native semantic payload. The same smoke rewrites
   the native semantic payload while those lexical delta records are still

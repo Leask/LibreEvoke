@@ -1527,6 +1527,12 @@ def verify_lightweight_fold_preserves_native_payload(
                 OR maintain_result
                     NOT LIKE '%native_semantic_pages_after=2%'
                 OR maintain_result
+                    NOT LIKE '%native_semantic_start_blkno_after=%'
+                OR maintain_result
+                    NOT LIKE '%native_semantic_generation_after=%'
+                OR maintain_result
+                    NOT LIKE '%native_semantic_records_after=7%'
+                OR maintain_result
                     NOT LIKE '%native_semantic_bytes_after=9000%'
                 OR maintain_result
                     NOT LIKE '%native_semantic_preserved=true%' THEN
@@ -1541,6 +1547,12 @@ def verify_lightweight_fold_preserves_native_payload(
                 OR maintain_result NOT LIKE
                     '%native_semantic_debt_log_pages_after=3%'
                 OR maintain_result NOT LIKE
+                    '%native_semantic_debt_log_start_blkno_after=%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_debt_log_generation_after=%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_debt_log_records_after=21%'
+                OR maintain_result NOT LIKE
                     '%native_semantic_debt_log_bytes_after=21000%'
                 OR maintain_result NOT LIKE
                     '%native_semantic_debt_log_preserved=true%' THEN
@@ -1554,6 +1566,12 @@ def verify_lightweight_fold_preserves_native_payload(
                     '%native_semantic_tombstone_present_after=true%'
                 OR maintain_result NOT LIKE
                     '%native_semantic_tombstone_pages_after=2%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_tombstone_start_blkno_after=%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_tombstone_generation_after=%'
+                OR maintain_result NOT LIKE
+                    '%native_semantic_tombstone_records_after=17%'
                 OR maintain_result NOT LIKE
                     '%native_semantic_tombstone_bytes_after=13000%'
                 OR maintain_result NOT LIKE
