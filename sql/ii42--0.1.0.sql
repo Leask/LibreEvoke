@@ -25216,16 +25216,56 @@ RETURNS TABLE(
     rerank_doc_terms int8,
     memory_bytes int8
 )
-LANGUAGE SQL VOLATILE PARALLEL UNSAFE
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
 SET search_path FROM CURRENT
 AS $$
+DECLARE
+    options jsonb;
+    overlay_table regclass;
+BEGIN
+    options := ii42_index_model_options(index_name);
+    IF NULLIF(options->>'semantic_overlay_table', '') IS NOT NULL THEN
+        overlay_table := (options->>'semantic_overlay_table')::regclass;
+
+        RETURN QUERY
+        SELECT
+            q.rank,
+            q.ctid,
+            q.doc_ord,
+            q.score,
+            q.selected_terms,
+            q.candidate_docs,
+            q.scored_docs,
+            0::int8 AS generator_entry_visits,
+            0::int8 AS generator_decoded_postings,
+            q.candidate_postings,
+            0::int8 AS rerank_binary_steps,
+            0::int8 AS rerank_slice_hits,
+            0::int8 AS rerank_score_terms,
+            q.rerank_doc_terms,
+            q.memory_bytes
+        FROM ii42_model_mutable_query_text(
+            index_name,
+            overlay_table,
+            query_text,
+            k,
+            doc_tids,
+            NULL
+        ) AS q;
+        RETURN;
+    END IF;
+
+    RETURN QUERY
     SELECT *
-    FROM ii42_model_query_text($1, $2, $3, $4)
+    FROM ii42_model_query_text(index_name, query_text, k, doc_tids);
+END;
 $$;
 
 COMMENT ON FUNCTION ii42_model_search(regclass, text, int4, tid[]) IS
 $ii42_comment$
 Product-facing string-first model-backed II-42 search entrypoint. It keeps the
 existing BM25-only ii42_search API unchanged while model-backed indexes
-converge.
+converge. When the index declares `semantic_overlay_table`, the product path
+uses the mutable base+delta+tombstone route and projects it back to the stable
+query result shape; otherwise it uses the immutable generation query.
 $ii42_comment$;

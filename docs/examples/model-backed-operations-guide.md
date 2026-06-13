@@ -284,7 +284,21 @@ SELECT ii42_model_semantic_debt_resolve(
 );
 ```
 
-Run the experimental A200f configured base+delta+tombstone search path:
+Run the product string-first search path:
+
+```sql
+SELECT *
+FROM ii42_model_search(
+    'docs_body_ii42_idx'::regclass,
+    'CUDA graph neural network optimization',
+    10
+);
+```
+
+When the index declares `semantic_overlay_table`, `ii42_model_search(...)`
+automatically uses the configured base+delta+tombstone path and returns the
+stable product result shape. Use the lower-level mutable helper only when
+debugging overlay details such as `doc_key`, `source_kind`, or delta scores:
 
 ```sql
 SELECT *
@@ -295,11 +309,10 @@ FROM ii42_model_mutable_query_text(
 );
 ```
 
-This remains an overlay/debt prototype. It validates mutable query and
-maintenance semantics. Eventual foreground DML records authoritative SQL debt
-first, then maintenance repairs native debt-log pages and publishes semantic
-pages. Realtime mode intentionally fails fast until synchronous semantic
-posting ownership can satisfy SQL freshness semantics.
+Eventual foreground DML records authoritative SQL debt first, then maintenance
+repairs native debt-log pages and publishes semantic pages. Realtime mode
+intentionally fails fast until synchronous semantic posting ownership can
+satisfy SQL freshness semantics.
 
 Inspect compaction readiness:
 

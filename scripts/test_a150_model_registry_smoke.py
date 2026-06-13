@@ -2964,6 +2964,9 @@ def a200b_mutable_overlay_sql() -> str:
         second_materialized_keys text[];
         native_only_keys text[];
         post_fold_native_only_keys text[];
+        mutable_doc_ords int[];
+        product_search_doc_ords int[];
+        product_search_base_traversal_visits int8;
         semantic_delta_rows int;
         semantic_delta_generation_id text;
         native_generation_rows int;
@@ -4178,6 +4181,34 @@ def a200b_mutable_overlay_sql() -> str:
                 'A200c configured mutable text query mismatch: expected % actual %',
                 overlay_keys,
                 text_keys;
+        END IF;
+
+        SELECT array_agg(doc_ord ORDER BY rank)
+        INTO mutable_doc_ords
+        FROM ii42_model_mutable_query_text(
+            'docs_a150_idx'::regclass,
+            'semantic sparse atoms',
+            3
+        );
+
+        SELECT
+            array_agg(doc_ord ORDER BY rank),
+            COALESCE(sum(generator_entry_visits), 0)
+        INTO product_search_doc_ords, product_search_base_traversal_visits
+        FROM ii42_model_search(
+            'docs_a150_idx'::regclass,
+            'semantic sparse atoms',
+            3
+        );
+
+        IF product_search_doc_ords IS DISTINCT FROM mutable_doc_ords
+            OR product_search_base_traversal_visits <> 0 THEN
+            RAISE EXCEPTION
+                'A210 product search did not route through mutable query: '
+                'product_ords=%, mutable_ords=%, base_visits=%',
+                product_search_doc_ords,
+                mutable_doc_ords,
+                product_search_base_traversal_visits;
         END IF;
     END;
     $$;

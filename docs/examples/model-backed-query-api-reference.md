@@ -20,6 +20,8 @@ Current execution status:
 - `runtime = "onnxruntime"` manifests execute in runtime-enabled builds and
   fail with a clear runtime-disabled error in default builds;
 - debug/parity callers can supply atoms directly;
+- indexes with `semantic_overlay_table` use the mutable base+delta+tombstone
+  search route from the product entrypoint;
 - no query-time pgvector, VectorChord, or dense retrieval is used by the
   model-backed API.
 
@@ -52,10 +54,16 @@ FROM ii42_model_search(
 BM25-only `ii42_search(...)` wrapper yet. That keeps current lexical users
 stable while model-backed indexes converge.
 
+For mutable model-backed indexes, `ii42_model_search(...)` automatically uses
+the configured `semantic_overlay_table` so tombstones and published semantic
+delta rows are honored. It still returns the stable product result shape. The
+lower-level `ii42_model_query_text(...)` remains an immutable-generation
+diagnostic boundary.
+
 ## Low-Level Text Query
 
-`ii42_model_query_text(...)` is the lower-level text-to-atoms query boundary
-used by product search, tests, and runtime diagnostics:
+`ii42_model_query_text(...)` is the lower-level text-to-atoms immutable
+generation query boundary used by tests and runtime diagnostics:
 
 ```sql
 SELECT *
