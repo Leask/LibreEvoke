@@ -2234,12 +2234,19 @@ semantic debt, mutable overlay rows, or shared-runtime model calls, verifies
 that `ii42_aminsert` records semantic encode debt and `ii42_ambulkdelete`
 records semantic delete debt, and waits for the post-commit/post-VACUUM
 background worker to materialize DML deltas and tombstones through the same
-shared-runtime boundary. The same probe also
-inserts a model-backed row inside an aborted transaction and verifies that the
-transactional semantic debt, heap row, and mutable overlay residue all disappear
-after rollback without sending that aborted row to the shared runtime service.
-The embedded index-AM query encoder and final posting storage remain unattached,
-so future writer work has a precise blocker surface instead of a loose TODO.
+shared-runtime boundary. The same probe also inserts a model-backed row inside
+an aborted transaction and verifies that the transactional semantic debt, heap
+row, and mutable overlay residue all disappear after rollback without sending
+that aborted row to the shared runtime service. It now also creates an
+independent `native_semantic_delta_maintenance=true` model-backed index in the
+same shared-runtime fixture, records semantic encode debt, and verifies that
+maintenance writes native semantic pages directly, leaves no generation-table
+semantic-delta row or SQL overlay row, consumes the native debt-log snapshot,
+increments the shared runtime-service success counter, and keeps the foreground
+backend-local ONNX cache empty. This closes the shared-holder proof for the
+native page route as well as the SQL bridge route. The embedded index-AM query
+encoder and final posting storage remain unattached, so future writer work has a
+precise blocker surface instead of a loose TODO.
 Aggregate mutable maintenance status embeds the same profile and mirrors the
 current handoff readiness/blocker in both the delta segment and maintenance
 sections. It defers full SQL-ledger preflight until a model generation exists,
@@ -2298,14 +2305,16 @@ raw C native semantic payload/tail/tombstone page primitives now also acquire
 the same per-index maintenance lock when called outside an existing maintenance
 scope, so direct diagnostic page writes cannot race normal lifecycle
 maintenance. The native storage smoke now holds that lock from a second backend
-and proves direct delta, tail, and tombstone page mutators fail without
-changing existing bytes. Native debt counter/debt-log mirror primitives remain
-separate because they are part of DML debt bookkeeping as well as maintenance. The
-next implementation slice is direct native semantic posting ingestion from the index
-AM/worker path, not basic tombstone visibility, delete-all lifecycle
-correctness, doc-id correctness, fold lifecycle correctness, append/merge
-visibility semantics, merge wrapper encoder contract drift, or locked-helper
-maintenance-lock cleanup.
+and proves direct delta, tail, and tombstone page mutators fail without changing
+existing bytes. Native debt counter/debt-log mirror primitives remain separate
+because they are part of DML debt bookkeeping as well as maintenance. Native
+semantic page storage and lightweight multi-delta fold are therefore implemented
+and regression-covered at the lifecycle level. The next implementation slice is
+direct native semantic posting ingestion from the index AM/worker path, not
+basic tombstone visibility, delete-all lifecycle correctness, doc-id
+correctness, fold lifecycle correctness, append/merge visibility semantics,
+merge wrapper encoder contract drift, shared-runtime native-page holder proof,
+or locked-helper maintenance-lock cleanup.
 
 ## Non-Goals For A200
 

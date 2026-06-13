@@ -1274,6 +1274,31 @@ def runtime_service_sql(model_path: Path) -> str:
         auto_rebuild_semantic_pending_docs = 1
     );
 
+    CREATE TABLE docs_native (
+        id int PRIMARY KEY,
+        body text NOT NULL
+    );
+    INSERT INTO docs_native (id, body) VALUES
+        (1, 'native alpha cuda'),
+        (2, 'native semantic gpu');
+
+    CREATE INDEX docs_native_body_idx
+    ON docs_native
+    USING ii42 (body)
+    WITH (
+        model = 'ii42_a172_tiny_onnx',
+        model_path = '{escaped_path}',
+        generation_table = 'a172_service.generations',
+        generation_id = 'tiny_native_generation',
+        atom_space = 'a172_tiny_atoms',
+        scoring_profile = 'bm25sae_v1',
+        consistency = eventual,
+        semantic_overlay_table = 'a172_service.mutable_overlay',
+        semantic_debt_table = 'a172_service.semantic_debt',
+        semantic_maintenance_max_rows = 8,
+        native_semantic_delta_maintenance = true
+    );
+
     SELECT ii42_model_generation_upsert(
         'docs_body_idx'::regclass,
         ii42_evidence_atom_build_generation(
@@ -1293,6 +1318,27 @@ def runtime_service_sql(model_path: Path) -> str:
             ARRAY[0.90, 0.40, 0.35, 1.00, 0.20, 0.95]::real[]
         ),
         '{{"purpose": "a172-runtime-service-smoke"}}'::jsonb
+    );
+
+    SELECT ii42_model_generation_upsert(
+        'docs_native_body_idx'::regclass,
+        ii42_evidence_atom_build_generation(
+            2,
+            ARRAY['doc-native-a', 'doc-native-b']::text[],
+            ARRAY[
+                'latent:gpu',
+                'token:cuda',
+                'token:optimization'
+            ]::text[],
+            ARRAY[1, 0, 0]::int2[],
+            ARRAY[0, 2, 4]::int4[],
+            ARRAY[0, 1, 0, 2]::int4[],
+            ARRAY[0.42, 0.95, 0.33, 0.80]::real[],
+            ARRAY[0, 2, 3, 4]::int4[],
+            ARRAY[1, 0, 1, 0]::int4[],
+            ARRAY[0.95, 0.42, 0.33, 0.80]::real[]
+        ),
+        '{{"purpose": "a172-native-runtime-service-smoke"}}'::jsonb
     );
 
     CREATE ROLE ii42_app_user;
@@ -1317,6 +1363,9 @@ def runtime_service_sql(model_path: Path) -> str:
         due_maintain_status jsonb;
         debt_status jsonb;
         overlay_status jsonb;
+        semantic_delta_status jsonb;
+        semantic_delta_generation_id text;
+        native_generation_rows int;
         actual int[];
         expected int[] := ARRAY[1, 0, 2]::int[];
     BEGIN
@@ -1582,6 +1631,136 @@ def runtime_service_sql(model_path: Path) -> str:
         )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION
                 'maintain_due created backend-local ONNX cache: %',
+                cache_after_maintain;
+        END IF;
+
+        PERFORM ii42_onnxruntime_cache_clear();
+        SELECT ii42_runtime_service_status()
+        INTO service_status_before_maintain;
+
+        PERFORM ii42_model_semantic_debt_record(
+            'a172_service.semantic_debt'::regclass,
+            'docs_native_body_idx'::regclass,
+            'runtime-native-doc',
+            'encode',
+            NULL::tid,
+            'runtime worker native semantic pages via shared service',
+            NULL,
+            '{{"source": "a172-runtime-native-pages"}}'::jsonb
+        );
+
+        SELECT ii42_model_semantic_debt_maintain(
+            'docs_native_body_idx'::regclass,
+            8
+        )
+        INTO maintain_status;
+
+        IF maintain_status->>'operation' <> 'semantic_debt_maintain'
+            OR (
+                maintain_status->>'maintained'
+            )::boolean IS DISTINCT FROM true
+            OR maintain_status->>'reason'
+                <> 'native_empty_tail_apply_from_encoded_converged'
+            OR (
+                maintain_status->>'native_only_semantic_delta'
+            )::boolean IS DISTINCT FROM true
+            OR maintain_status->>'semantic_debt_input_source'
+                <> 'native_semantic_debt_log_batch_state'
+            OR (
+                maintain_status->>'native_posting_writer_route_used'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                maintain_status
+                ->>'native_posting_writer_encoded_data_plane_used'
+            )::boolean IS DISTINCT FROM true
+            OR (maintain_status->>'encoded_rows')::int <> 1
+            OR maintain_status->>'semantic_delta_materialization_source'
+                <> 'native_semantic_empty_tail_apply_from_encoded' THEN
+            RAISE EXCEPTION
+                'native semantic maintenance shared-runtime mismatch: %',
+                maintain_status;
+        END IF;
+
+        SELECT ii42_runtime_service_status()
+        INTO service_status;
+        IF (service_status->>'successes')::int
+            <= (service_status_before_maintain->>'successes')::int THEN
+            RAISE EXCEPTION
+                'native semantic maintenance did not use shared runtime service: before=% after=%',
+                service_status_before_maintain,
+                service_status;
+        END IF;
+
+        SELECT ii42_model_semantic_debt_status(
+            'a172_service.semantic_debt'::regclass,
+            'docs_native_body_idx'::regclass
+        )
+        INTO debt_status;
+        IF (debt_status->>'pending_total_tuples')::int <> 0
+            OR (debt_status->>'encoded_tuples')::int <> 1
+            OR (
+                debt_status->>'native_semantic_debt_log_present'
+            )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'native semantic maintenance debt status mismatch: %',
+                debt_status;
+        END IF;
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_native_body_idx'::regclass
+        )
+        INTO semantic_delta_status;
+        IF (
+            semantic_delta_status->>'native_materialized_current'
+        )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status->>'native_direct_materialized_current'
+            )::boolean IS DISTINCT FROM true
+            OR (
+                semantic_delta_status
+                ->>'generation_table_materialized_current'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                semantic_delta_status->>'foreground_uses_native_semantic_delta'
+            )::boolean IS DISTINCT FROM true THEN
+            RAISE EXCEPTION
+                'native semantic delta status mismatch: %',
+                semantic_delta_status;
+        END IF;
+
+        semantic_delta_generation_id :=
+            ii42_model_mutable_semantic_delta_generation_id(
+                'docs_native_body_idx'::regclass
+            );
+        SELECT count(*)
+        INTO native_generation_rows
+        FROM a172_service.generations
+        WHERE generation_id = semantic_delta_generation_id;
+        IF native_generation_rows <> 0 THEN
+            RAISE EXCEPTION
+                'native semantic maintenance wrote generation-table delta rows: %',
+                native_generation_rows;
+        END IF;
+
+        SELECT ii42_model_mutable_overlay_status(
+            'a172_service.mutable_overlay'::regclass,
+            'docs_native_body_idx'::regclass
+        )
+        INTO overlay_status;
+        IF (overlay_status->>'delta_rows')::int <> 0
+            OR (overlay_status->>'tombstone_rows')::int <> 0 THEN
+            RAISE EXCEPTION
+                'native semantic maintenance wrote SQL overlay rows: %',
+                overlay_status;
+        END IF;
+
+        SELECT ii42_onnxruntime_cache_state()
+        INTO cache_after_maintain;
+        IF (
+            cache_after_maintain->>'has_session'
+        )::boolean IS DISTINCT FROM false THEN
+            RAISE EXCEPTION
+                'native semantic maintenance created backend-local ONNX cache: %',
                 cache_after_maintain;
         END IF;
     END;
