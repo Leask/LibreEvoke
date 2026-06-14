@@ -111,8 +111,8 @@ generations and direct atom queries can still be used.
 | `ii42_model_search` | `(index_name regclass, query_text text, k int4 = 20, doc_tids tid[] = NULL)` | `SETOF record` | Product-facing string-first BM25+SAE query. Uses mutable base+delta+tombstone path when configured. | public |
 | `ii42_model_query_text` | `(index_name regclass, query_text text, k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Lower-level text query wrapper used by product search and diagnostics. | public |
 | `ii42_model_query_atoms` | `(index_name regclass, query_atoms int4[], query_weights real[], k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Query a model-backed generation with caller-supplied atoms. | public |
-| `ii42_model_mutable_query_text` | `(index_name regclass, query_text text, k int4 = 100, doc_tids tid[] = NULL, allow_local_semantic_delta_fallback bool = NULL)` | `SETOF record` | Text query over base generation plus semantic delta, overlay, and tombstones. | ops |
-| `ii42_model_mutable_query_atoms` | `(index_name regclass, query_atoms int4[], query_weights real[], k int4 = 100, doc_tids tid[] = NULL, allow_local_semantic_delta_fallback bool = NULL)` | `SETOF record` | Atom query over the mutable model-backed path. | ops |
+| `ii42_model_mutable_query_text` | `(index_name regclass, query_text text, k int4 = 100, doc_tids tid[] = NULL, allow_local_semantic_delta_fallback bool = NULL)` | `SETOF record` | Text query over base generation plus semantic delta, overlay, and tombstones; default NULL avoids backend-local semantic rebuilds. | ops |
+| `ii42_model_mutable_query_atoms` | `(index_name regclass, query_atoms int4[], query_weights real[], k int4 = 100, doc_tids tid[] = NULL, allow_local_semantic_delta_fallback bool = NULL)` | `SETOF record` | Atom query over the mutable model-backed path; default NULL avoids backend-local semantic rebuilds. | ops |
 
 ### Model Registry And Runtime
 

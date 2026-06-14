@@ -90,13 +90,12 @@ python3 scripts/test_a150_model_registry_smoke.py \
     --psql /opt/homebrew/opt/postgresql@18/bin/psql
 ```
 
-This script verifies A150/A160/A170 product path behavior: model registry
-creation, manifest validation, model reloption round-trip, generation publish
-and delete, runtime status, deterministic mock text queries, and clear ONNX
-runtime preflight errors. It also checks the A171 runtime contract and
-`bm25sae_v1` scoring contract helper, including scoring-profile artifact
-compatibility, ONNX Runtime build/probe diagnostics, and top-level deployment
-readiness status.
+This script verifies the model-backed product surface: model registry creation,
+manifest validation, model reloption round-trip, generation publish and delete,
+runtime status, deterministic mock text queries, and clear runtime preflight
+errors. It also checks the runtime contract and `bm25sae_v1` scoring contract
+helper, including scoring-profile artifact compatibility, ONNX Runtime
+build/probe diagnostics, and top-level deployment readiness status.
 
 Focused model-backed parity suite:
 
@@ -135,6 +134,28 @@ decoding follows `manifest.runtime_output`. Separate direct-debug assertions
 call `ii42_onnxruntime_query_atoms(...)` and verify that the superuser debug
 backend cache records an initial miss/load and a subsequent cache hit. Default
 builds without `II42_ENABLE_ONNXRUNTIME=1` skip this optional smoke.
+
+Focused A211 medium lifecycle/performance smoke:
+
+```bash
+python3 scripts/test_a211_medium_lifecycle_perf.py \
+    --docs 50000
+```
+
+This script verifies the current shared lifecycle shape for model-backed
+indexes: build, publish, text query through the shared runtime service,
+semantic debt recording for insert/update/delete, maintenance convergence,
+`REINDEX INDEX`, `DROP INDEX`, and the default no-backend-model fallback
+contract. It is lifecycle and performance evidence, not a final retrieval
+quality claim.
+
+The A190d SQL helpers expose resumable text-table generation control through
+`ii42_model_generation_build_job_start_text_table(...)`,
+`ii42_model_generation_build_job_run_text_chunk(...)`,
+`ii42_model_generation_build_job_run_text_batch(...)`, and
+`ii42_model_generation_build_job_cleanup(...)`. The remaining production work
+is large-corpus stress coverage, real model batching/runtime amortization, and
+safe publish/rollback/retention validation.
 
 Shared generation diagnostics are covered by the main integration regression.
 The regression checks that small indexes stay off the shared-cache descriptor

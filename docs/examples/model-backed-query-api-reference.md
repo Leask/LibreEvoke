@@ -152,8 +152,9 @@ Important fields:
 - `scoring_ready`: scoring contract, manifest, and artifact are compatible;
 - `runtime_ready`: runtime metadata is compatible and executable in this build.
 
-For ONNX manifests on current builds, `atom_query_ready` can be true while
-`text_query_ready` remains false because runtime execution is not linked yet.
+For ONNX manifests, `atom_query_ready` can be true while `text_query_ready`
+remains false when runtime execution is not linked, configured, or worker-ready
+in the current build.
 
 ## Failure Policy
 

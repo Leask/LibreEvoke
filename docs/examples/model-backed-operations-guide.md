@@ -457,9 +457,11 @@ SELECT ii42_model_generation_build_job_run_text_table(
 This worker is deliberately model-agnostic: it calls the manifest-selected
 runtime through `ii42_model_encode_text(...)`. The current implementation is a
 row-by-row engineering path suitable for fixtures and controlled builds. The
-A190 job runner exposes lifecycle state but is not chunk-resumable yet. The
-production builder still needs batching, resumability, and final
-tokenizer/model artifact semantics.
+A190 one-call job runner exposes lifecycle state but is not chunk-resumable.
+Use the A190d helpers below for resumable chunk and batch control. Production
+hardening still needs real model batching/runtime amortization, large-corpus
+stress coverage, safe rollback/retention validation, and final tokenizer/model
+artifact semantics.
 
 For a resumable text-table build, start a chunked job first:
 

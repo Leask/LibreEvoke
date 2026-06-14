@@ -162,7 +162,7 @@ operator or setup/teardown helpers according to deployment policy.
 | Model checkout contract | Usable contract | Fill final tokenizer/output/scoring manifest fields once the model is nominated |
 | Built-in encoder runtime | Usable fixture | Replace tiny fixture semantics with promoted-model semantics |
 | Shared runtime service | Usable single-slot implementation | Size queue/worker policy after real model latency and concurrency are known |
-| Generation build | Usable path | Add production batching/runtime amortization around model execution |
+| Generation build | Usable resumable control path | Add real model batching/runtime amortization and stress the A190d job path on large corpora |
 | Mutable lifecycle | A211 aligned | Keep BM25 and SAE on the single sparse-posting lifecycle |
 | Product query wrapper | Usable path | Keep `ii42_model_search(...)` stable while model artifacts evolve |
 | Maintenance policy | A211 aligned | Stress-test crash/restart/VACUUM/concurrency on larger corpora |
@@ -207,9 +207,9 @@ claim for the final model.
    - memory accounting and failure counters.
 3. Production generation build:
    - model-runtime batching;
-   - resumable large-corpus jobs;
-   - safe publish/rollback around previous generations;
-   - retention policy for staging atom tables and build artifacts.
+   - large-corpus stress coverage for the A190d resumable job path;
+   - safe publish/rollback around previous generations under failure;
+   - retention policy validation for staging atom tables and build artifacts.
 4. Lifecycle stress testing:
    - crash/restart during debt processing;
    - concurrent writes and VACUUM;

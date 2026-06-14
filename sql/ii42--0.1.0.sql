@@ -6208,7 +6208,8 @@ COMMENT ON FUNCTION ii42_model_generation_build_job_run_text_table(
 ) IS
 $ii42_comment$
 Run a job-visible runtime text-table generation build and publish its payload.
-This A190 helper records lifecycle state but is not chunk-resumable yet.
+This A190 one-call helper records lifecycle state but is not chunk-resumable.
+Use the A190d chunk or batch helpers for resumable text-table builds.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_generation_build_job_start_text_table(
