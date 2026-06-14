@@ -315,9 +315,9 @@ Current diagnostics:
 - `ii42_generation_cache_preload(index regclass)` warms the best
   available cache tier for one index. In a configured shared-preload
   deployment, it can populate the main shared-memory arena before application
-  traffic reaches the connection pool. For model-backed mutable indexes, it also
-  validates/prewarms native semantic payload and native semantic debt-log pages
-  when those native page segments are present and structurally valid.
+  traffic reaches the connection pool. For model-backed mutable indexes, it can
+  also publish eligible reusable semantic delta generations through the same
+  shared sparse-posting lifecycle used by ordinary lexical and tombstone deltas.
 
 Shared-preload references are leased by the active scan, SRF call, or
 transaction, not by the lifetime of an idle connection-pool backend. This keeps

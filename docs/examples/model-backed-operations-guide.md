@@ -15,17 +15,15 @@ Current scope:
 
 Real ONNX query execution and document-side encoder execution are still limited
 to engineering fixtures unless the extension is built with runtime support.
-Native index-AM foreground DML hooks are enabled for eventual SQL-ledger
-semantic debt recording. Native debt-log page mirrors are repaired by
-maintenance after commit. Final native semantic posting ownership and
-production compaction are still being hardened.
+Eventual model-backed DML records authoritative SQL semantic debt. Maintenance
+then consumes that debt through the normal ii42 sparse-posting lifecycle and
+routes model execution through the shared runtime service.
 
-A200f mutable maintenance helpers are available. They expose the planned
-consistency and debt shape, include a SQL delta/tombstone overlay prototype,
-provide semantic debt processing through the existing maintenance due-helper and
-background worker fallback, report semantic threshold/WAL/VACUUM hardening
-state, and add a configured foreground-debt bridge plus retired-generation
-finalizer before physical semantic delta counters are attached to the index AM.
+A211 mutable maintenance helpers are available. They expose the shared
+BM25+SAE lifecycle contract, include relation-owned delta/tombstone overlay
+tables, provide semantic debt processing through the existing maintenance
+due-helper and background worker path, and keep the shared-holder encoder queue
+as the only SAE-specific lifecycle boundary.
 
 ## Register A Model
 
@@ -203,10 +201,9 @@ SELECT ii42_model_semantic_debt_record_index(
 ```
 
 The record helpers are foreground-safe: they write the authoritative SQL debt
-ledger and return `native_counter_sync.sync_deferred=true`. Native debt-log page
-mirrors are repaired by normal maintenance after commit, for example through
-`ii42_index_maintain_due(...)` or `ii42_model_semantic_debt_maintain(...)`, so
-rolled-back foreground transactions cannot leave durable native side-page debt.
+ledger. Normal maintenance then consumes pending rows through
+`ii42_index_maintain_due(...)` or `ii42_model_semantic_debt_maintain(...)`.
+Rolled-back foreground transactions do not leave semantic overlay or debt rows.
 
 Insert or replace one semantic delta row:
 
@@ -310,9 +307,9 @@ FROM ii42_model_mutable_query_text(
 ```
 
 Eventual foreground DML records authoritative SQL debt first, then maintenance
-repairs native debt-log pages and publishes semantic pages. Realtime mode
-intentionally fails fast until synchronous semantic posting ownership can
-satisfy SQL freshness semantics.
+encodes text through the shared holder and publishes ordinary semantic delta
+postings. Realtime mode intentionally fails fast until synchronous semantic
+posting ownership can satisfy SQL freshness semantics.
 
 Inspect compaction readiness:
 

@@ -299,6 +299,62 @@ def mutation_sql(docs: int) -> str:
     '''
 
 
+def assert_default_no_local_fallback_sql() -> str:
+    return '''
+    DO $$
+    DECLARE
+        status jsonb;
+        hit_count int4;
+    BEGIN
+        PERFORM ii42_model_mutable_delta_upsert(
+            'medium.mutable_overlay'::regclass,
+            'docs_body_idx'::regclass,
+            'debug-default-fallback-probe',
+            ARRAY[1, 3, 5]::int4[],
+            ARRAY[1.0, 0.5, 0.25]::real[],
+            NULL::tid,
+            ARRAY[1, 1, 1]::int2[],
+            '{"source": "a211-default-fallback-probe"}'::jsonb
+        );
+
+        SELECT ii42_model_mutable_semantic_delta_status(
+            'docs_body_idx'::regclass
+        )
+        INTO status;
+
+        IF status->>'foreground_semantic_delta_query_source'
+                <> 'base_eventual_worker_wakeup'
+            OR (
+                status
+                ->>'foreground_avoids_backend_local_semantic_delta_rebuild'
+            )::boolean IS DISTINCT FROM true
+            OR (status->>'fallback_local_build_possible')::boolean
+                IS DISTINCT FROM false
+            OR (status->>'explicit_debug_local_fallback_available')::boolean
+                IS DISTINCT FROM true THEN
+            RAISE EXCEPTION 'default fallback policy mismatch: %', status;
+        END IF;
+
+        SELECT count(*)
+        INTO hit_count
+        FROM ii42_model_search(
+            'docs_body_idx'::regclass,
+            'cuda graph neural network optimization',
+            5
+        );
+        IF hit_count <= 0 THEN
+            RAISE EXCEPTION 'product query returned no rows during fallback probe';
+        END IF;
+
+        DELETE FROM medium.mutable_overlay
+        WHERE index_oid = 'docs_body_idx'::regclass::oid
+          AND generation_id = 'a211_medium'
+          AND doc_key = 'debug-default-fallback-probe';
+    END;
+    $$;
+    '''
+
+
 def assert_health_sql(docs: int) -> str:
     return f'''
     DO $$
@@ -448,6 +504,14 @@ def main() -> None:
                 socket_dir,
                 args.port,
                 query_sql(),
+            )
+            timed(
+                metrics,
+                'default_no_local_fallback_assert',
+                psql_bin,
+                socket_dir,
+                args.port,
+                assert_default_no_local_fallback_sql(),
             )
             timed(
                 metrics,

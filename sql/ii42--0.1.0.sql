@@ -7725,7 +7725,6 @@ BEGIN
         );
     foreground_query_offloads_semantic_delta :=
         overlay_delta_rows > 0
-        AND shared_preload_resident
         AND (
             NOT materialized_current
             OR (
@@ -7747,8 +7746,8 @@ BEGIN
             'shared_resident_semantic_delta'
         WHEN materialized_current AND NOT shared_preload_resident THEN
             'generation_table_semantic_delta'
-        WHEN NOT materialized_current AND NOT shared_preload_resident THEN
-            'local_build_and_worker_wakeup'
+        WHEN NOT materialized_current THEN
+            'base_eventual_worker_wakeup'
         WHEN foreground_query_offloads_semantic_delta THEN
             'base_eventual_worker_wakeup'
         ELSE
@@ -7828,6 +7827,8 @@ BEGIN
             AND shared_resident_holder_available
             AND NOT shared_resident_current,
         'fallback_local_build_possible',
+            false,
+        'explicit_debug_local_fallback_available',
             NOT materialized_current
     )
     || jsonb_build_object(
@@ -7848,9 +7849,9 @@ matches the current SQL overlay signature. Operators and maintenance workers
 use this to decide whether to publish/delete or republish a materialized
 semantic delta. When a shared resident holder is available,
 `query_prefers_materialized_semantic_delta` only becomes true after the current
-semantic delta is resident too; otherwise shared-preload foreground queries
-prefer base eventual reads plus worker wakeup over backend-local payload
-parsing. Generation-table semantic payloads must parse as evidence-atom
+semantic delta is resident too; otherwise product foreground queries prefer
+base eventual reads plus worker wakeup over backend-local payload parsing.
+Generation-table semantic payloads must parse as evidence-atom
 payloads before they count as current. The status path is counts-first: it
 computes the full atom-array overlay signature only when an existing
 materialized generation needs an exact currentness comparison.
@@ -10773,7 +10774,7 @@ DECLARE
     delta_metadata jsonb;
     overlay_signature jsonb;
     use_materialized_delta boolean := false;
-    use_local_delta_fallback boolean := true;
+    use_local_delta_fallback boolean := false;
     shared_preload_resident boolean := false;
     shared_resident_holder_available boolean := false;
     materialized_delta_shared_resident boolean := false;
@@ -10940,8 +10941,7 @@ BEGIN
     shared_preload_resident := ii42_index_shared_preload_resident(index_name);
     shared_resident_holder_available := ii42_sae_shared_resident_available();
     IF allow_local_semantic_delta_fallback IS NULL THEN
-        use_local_delta_fallback :=
-            NOT shared_preload_resident;
+        use_local_delta_fallback := false;
     ELSE
         use_local_delta_fallback := allow_local_semantic_delta_fallback;
     END IF;
@@ -11115,11 +11115,10 @@ BEGIN
                 ON m.delta_doc_ord = d.doc_ord;
         ELSIF use_local_delta_fallback THEN
             /*
-             * Keep the foreground query correct with a local fallback, but
-             * make it a shared-holder touch too: background maintenance can
-             * publish the reusable semantic delta generation for the next
-             * backend instead of letting every pooled backend rebuild this
-             * temporary payload independently.
+             * Explicit debug/standalone fallback. Product queries pass NULL
+             * and therefore avoid backend-local semantic delta materialization:
+             * background maintenance should publish a reusable semantic delta
+             * generation through the shared sparse lifecycle instead.
              */
             PERFORM ii42_index_touch_maintenance();
 
@@ -11400,12 +11399,12 @@ COMMENT ON FUNCTION ii42_model_mutable_query_atoms(
     boolean
 ) IS
 $ii42_comment$
-A200b experimental base+delta+tombstone atom query. It reads the immutable
-model-backed base generation and a SQL overlay through one ranking surface.
-When `allow_local_semantic_delta_fallback` is NULL, shared-preload resident
-indexes automatically avoid foreground backend-local semantic delta rebuilds
-and prefer base-only eventual reads plus worker wakeup until the reusable delta
-generation is published. Passing true keeps standalone/debug fallback behavior.
+A211 base+delta+tombstone atom query. It reads the immutable model-backed base
+generation and relation-owned overlay rows through one ranking surface. When
+`allow_local_semantic_delta_fallback` is NULL, the product path avoids
+foreground backend-local semantic delta rebuilds and prefers base-only eventual
+reads plus worker wakeup until the reusable delta generation is published.
+Passing true is reserved for explicit debug/standalone fallback behavior.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_query_atoms(
@@ -11472,13 +11471,12 @@ COMMENT ON FUNCTION ii42_model_mutable_query_atoms(
     boolean
 ) IS
 $ii42_comment$
-A200c configured mutable atom query. It resolves `semantic_overlay_table` from
-the ii42 index reloptions and then runs the A200b base+delta+tombstone query.
-By default this uses automatic shared-holder policy: shared-preload resident
-indexes avoid foreground local semantic rebuilds, while standalone indexes keep
-the local fallback. Realtime model-backed indexes fail fast when pending
-semantic debt or unpublished overlay rows would require an eventual base-only
-semantic freshness downgrade.
+A211 configured mutable atom query. It resolves `semantic_overlay_table` from
+the ii42 index reloptions and then runs the base+delta+tombstone query. Product
+defaults do not use foreground local semantic rebuilds; callers must pass true
+explicitly for debug/standalone fallback behavior. Realtime model-backed indexes
+fail fast when pending semantic debt or unpublished overlay rows would require
+an eventual base-only semantic freshness downgrade.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_encode_text(
@@ -11950,11 +11948,10 @@ COMMENT ON FUNCTION ii42_model_mutable_query_text(
     boolean
 ) IS
 $ii42_comment$
-A200b experimental string-to-atoms mutable query. It uses the configured model
-runtime and then queries immutable base generation plus SQL delta/tombstone
-overlay through the same A200b ranking surface. The default NULL policy
-automatically disables local semantic fallback for shared-preload resident
-indexes and keeps it for standalone indexes.
+A211 string-to-atoms mutable query. It uses the configured model runtime and
+then queries immutable base generation plus SQL delta/tombstone overlay through
+the same ranking surface. The default NULL policy disables foreground local
+semantic fallback; pass true only for explicit debug/standalone fallback runs.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_query_text(
@@ -12018,11 +12015,11 @@ COMMENT ON FUNCTION ii42_model_mutable_query_text(
     boolean
 ) IS
 $ii42_comment$
-A200c configured mutable text query. It resolves `semantic_overlay_table` from
-the ii42 index reloptions and then runs the A200b base+delta+tombstone text
-query. The default NULL policy automatically prefers base-only eventual reads
-plus worker wakeup for shared-preload resident indexes until the reusable
-semantic delta generation is available. Realtime model-backed text queries
+A211 configured mutable text query. It resolves `semantic_overlay_table` from
+the ii42 index reloptions and then runs the base+delta+tombstone text query.
+The default NULL policy prefers base-only eventual reads plus worker wakeup
+until the reusable semantic delta generation is available. Realtime
+model-backed text queries
 run a semantic freshness preflight before runtime encoding, then inherit the same
 guard as atom queries. They refuse pending semantic debt instead of spending
 shared runtime/model work on a query that cannot satisfy realtime semantics.
