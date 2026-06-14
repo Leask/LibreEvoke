@@ -465,8 +465,7 @@ application traffic reaches an index; otherwise it warms the DSM tier for
 share-eligible generations or the selected backend-local path for small indexes.
 For model-backed mutable indexes, semantic freshness is tracked by the SQL debt
 ledger and converged by the same shared sparse-posting generation path as the
-lexical delta/tombstone layers; preload does not expose a separate semantic
-debt-log lifecycle.
+lexical delta/tombstone layers.
 
 `ii42_sae_generation_shared_resident(generation_table, generation_id,
 payload_kind)` is a generation-specific residency probe. It returns `false`

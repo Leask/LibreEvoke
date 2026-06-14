@@ -272,10 +272,9 @@ def smoke_sql(model_path: Path) -> str:
             )::boolean IS DISTINCT FROM true
             OR contract#>>'{{product_scope,semantic_encoder_queue_owner}}'
                 <> 'shared_holder'
-            OR (
-                contract
-                #>>'{{product_scope,backend_local_model_session_allowed_for_product_query}}'
-            )::boolean IS DISTINCT FROM false
+            OR contract
+                #>>'{{product_scope,product_query_model_session_owner}}'
+                <> 'shared_runtime_service'
             OR (
                 contract#>>'{{product_scope,index_am_owns_query_encoder}}'
             )::boolean IS DISTINCT FROM false THEN

@@ -157,7 +157,8 @@ SELECT ii42_model_mutable_maintenance_status(
 Current A211 status is intentionally conservative:
 
 - it confirms that BM25+SAE uses one whole-index consistency policy;
-- it confirms that no separate SAE scheduler is introduced;
+- it confirms that lexical and semantic debt use the same ii42 maintenance
+  scheduler;
 - it reports lexical debt from `ii42_index_details(...)`;
 - it reports semantic debt from `semantic_debt_table` when the index reloption
   is configured;
@@ -168,8 +169,7 @@ Current A211 status is intentionally conservative:
   compaction pressure through `ii42_model_semantic_maintenance_plan(...)`;
 - configured foreground semantic-debt recording and retired-generation cleanup
   are available;
-- semantic convergence stays on the shared sparse-posting generation path rather
-  than a separate semantic lifecycle.
+- semantic convergence stays on the shared sparse-posting generation path.
 
 Record one document that needs semantic encoding:
 

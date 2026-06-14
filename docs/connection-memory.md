@@ -112,7 +112,7 @@ still uses shared publication instead of privately loading one copy per backend.
 Without shared-preload it warms the DSM tier for share-eligible large
 generations. For model-backed mutable indexes, semantic freshness is tracked by
 the SQL debt ledger and converged through the shared sparse-posting generation
-path, not through a separate semantic debt-log lifecycle.
+path.
 
 A simple warmup script can preload selected indexes after deploy or restart:
 

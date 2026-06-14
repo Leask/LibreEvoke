@@ -2918,7 +2918,7 @@ AS 'MODULE_PATHNAME', 'ii42_runtime_service_query_atoms'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 COMMENT ON FUNCTION ii42_runtime_service_query_atoms(text, text) IS
-'Encode text through the shared ii42 SAE runtime service instead of loading model sessions in the caller backend.';
+'Encode text through the shared ii42 SAE runtime service using shared-holder model ownership.';
 
 CREATE FUNCTION ii42_runtime_loader_status()
 RETURNS jsonb
@@ -5242,8 +5242,8 @@ $ii42_comment$
 Publish a model-backed generation payload using compatibility metadata from
 an ii42 index. Replacing the base generation invalidates any materialized
 semantic delta generation. Semantic atoms are maintained through the same shared
-sparse-posting lifecycle as lexical debt; no separate semantic storage lifecycle
-is updated here.
+sparse-posting lifecycle as lexical debt, so base replacement only updates the
+base generation and clears derived semantic delta materialization.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_generation_upsert_file(
@@ -5516,8 +5516,8 @@ Delete the resident generation payload attached to an ii42 model-backed index.
 When the index also has a mutable semantic bridge, the deterministic semantic
 delta generation is cleared in the same lifecycle operation so stale semantic
 materialization cannot survive base generation deletion. The SQL semantic debt
-ledger remains authoritative; there is no separate semantic storage lifecycle to
-clear or synchronize.
+ledger remains authoritative and is converged by the shared sparse-posting
+lifecycle.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_index_status(
@@ -6780,13 +6780,12 @@ AS $$
             'lexical_and_semantic_share_sparse_posting_lifecycle', true,
             'semantic_encoder_queue_owner', 'shared_holder',
             'semantic_encoder_queue_required', true,
-            'backend_local_encoder_allowed_for_product_query', false,
-            'separate_semantic_index_lifecycle', false,
+            'product_query_encoder_owner', 'shared_runtime_service',
             'legacy_single_call_blockers_are_product_blockers', false
         ),
         'scheduler_model', jsonb_build_object(
             'uses_existing_ii42_maintenance_workers', true,
-            'introduces_separate_sae_scheduler', false,
+            'single_scheduler_for_lexical_and_semantic', true,
             'worker_limit_source', 'ii42.maintenance_worker_limit',
             'worker_limit_clamped_by', 'max_worker_processes',
             'timer_source', 'ii42.maintenance_timer_interval_ms'
@@ -6883,8 +6882,8 @@ AS $$
             'index_am_query_encoder_required', false,
             'index_am_query_encoder_blocker',
                 'not_product_path_shared_holder_encoder_queue',
-            'current_query_encoder_model_holder', 'shared_runtime_service',
-            'backend_local_model_session_allowed_for_product_query', false,
+            'product_query_model_session_owner',
+                'shared_runtime_service',
             'remaining_model_index_work',
                 'model artifact validation and stress coverage',
             'remaining_model_index_scope',
@@ -7555,7 +7554,7 @@ $ii42_comment$
 Materialize the current A211 SQL semantic overlay into a reusable A211 semantic
 delta generation. The resulting EATMH payload follows the same sparse-posting
 lifecycle as lexical debt and may be published into the shared resident holder
-for hot indexes. It is not mirrored into a separate semantic storage lifecycle.
+for hot indexes.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_semantic_delta_status(
@@ -7985,7 +7984,7 @@ queries. It reads only index reloptions, semantic debt counters, and semantic
 delta currentness. It short-circuits before semantic-delta status when eventual
 policy or pending semantic debt already determines the result; it intentionally
 does not read deployment/runtime/query encoder status and does not require a
-backend-local model session.
+caller-owned model session.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_semantic_delta_publish_shared(
@@ -8152,7 +8151,7 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_create_table(text, text) IS
 $ii42_comment$
 Create the A211 semantic debt ledger table. This table is keyed by ii42 index
 OID and generation id so it can participate in the same maintenance status and
-worker scheduling model without introducing a separate SAE scheduler.
+worker scheduling model as lexical debt.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_record(
@@ -8790,9 +8789,9 @@ COMMENT ON FUNCTION ii42_model_semantic_maintenance_plan(regclass) IS
 $ii42_comment$
 Return the A211 semantic maintenance plan for a model-backed ii42 index. The
 plan derives worker batch size and semantic debt/delta pressure for the single
-ii42 sparse-posting lifecycle. SAE does not introduce a separate scheduler:
-the only SAE-specific stage is the shared-holder encoder queue that produces
-the same kind of semantic debt rows consumed by this worker path.
+ii42 sparse-posting lifecycle. The only SAE-specific stage is the shared-holder
+encoder queue that produces the same kind of semantic debt rows consumed by this
+worker path.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_record_index(
@@ -9319,10 +9318,9 @@ BEGIN
     END IF;
 
     /*
-     * A211 intentionally collapses the earlier separate semantic route back
-     * into the ordinary ii42/BM25 maintenance lifecycle. SAE adds a shared
-     * holder encoder queue before posting materialization; it must not add a
-     * second debt-selection or fold scheduler.
+     * A211 routes semantic debt through the ordinary ii42/BM25 maintenance
+     * lifecycle. SAE adds a shared holder encoder queue before posting
+     * materialization; debt selection and fold policy stay shared.
      */
     semantic_debt_input_source := 'sql_debt_ledger';
 
@@ -9684,7 +9682,7 @@ configured semantic maintenance plan, takes the same per-index maintenance lock
 used by C workers, locks pending rows with SKIP LOCKED, encodes text through the
 shared-holder model runtime, and resolves debt through the same sparse-posting
 lifecycle used by the lexical path. Public SQL helpers delegate into this
-lifecycle; they do not define a separate scheduler for semantic postings.
+lifecycle and use the same worker scheduling policy as lexical postings.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_maintenance_status(
@@ -9833,7 +9831,8 @@ BEGIN
             'index_name', index_name::text,
             'shared_holder_encoder_queue_required', true,
             'shared_holder_encoder_queue_owner', 'shared_runtime_service',
-            'backend_local_model_session_allowed_for_product_query', false,
+            'product_query_model_session_owner',
+                'shared_runtime_service',
             'query_time_encoder_product_path_ready', false,
             'text_query_ready', false,
             'runtime_ready', false,
@@ -10122,7 +10121,8 @@ BEGIN
             'semantic_encoder_queue_owner', 'shared_holder',
             'semantic_encoder_queue_required', true,
             'semantic_encoder_queue_is_only_sae_specific_lifecycle', true,
-            'backend_local_model_session_allowed_for_product_query', false,
+            'product_query_model_session_owner',
+                'shared_runtime_service',
             'semantic_materialization_strategy',
                 semantic_materialization_strategy,
             'next_semantic_materialization_step',
@@ -10157,12 +10157,12 @@ BEGIN
         ),
         'maintenance', jsonb_build_object(
             'uses_existing_ii42_workers', true,
-            'separate_sae_scheduler', false,
+            'single_scheduler_for_lexical_and_semantic', true,
             'worker_ready_for_semantic_debt', true,
             'single_sparse_posting_lifecycle', true,
             'semantic_encoder_queue_owner', 'shared_holder',
             'shared_holder_owns_model_sessions', true,
-            'backend_local_model_sessions_allowed', false,
+            'model_session_scope', 'shared_holder_only',
             'maintenance_due', COALESCE(
                 (semantic_maintenance_plan->>'maintenance_due')::boolean,
                 false
@@ -10270,8 +10270,8 @@ BEGIN
             ),
             'shared_holder_encoder_queue_required', true,
             'shared_holder_encoder_queue_owner', 'shared_runtime_service',
-            'product_query_model_holder', 'shared_runtime_service',
-            'backend_local_model_session_allowed_for_product_query', false,
+            'product_query_model_session_owner',
+                'shared_runtime_service',
             'semantic_pending_rows_are_freshness_debt', true,
             'partial_realtime_hybrid_allowed', false
         ),
@@ -11781,13 +11781,11 @@ BEGIN
             'not_required_shared_holder_encoder_queue',
         'query_time_encoder_contract_gap',
             'none_shared_holder_encoder_queue',
-        'product_query_model_holder', 'shared_runtime_service',
+        'product_query_model_session_owner', 'shared_runtime_service',
         'shared_holder_encoder_queue_required', true,
         'shared_holder_encoder_queue_owner', 'shared_runtime_service',
         'runtime_service_required_for_product_query', true,
-        'backend_local_model_session_allowed_for_product_query', false,
-        'backend_local_onnx_fallback_attached', false,
-        'backend_local_onnx_fallback_blocker',
+        'query_time_encoder_fallback_policy',
             'product_query_requires_shared_runtime_service',
         'query_time_encoder_product_path_ready',
             sql_invocation_attached

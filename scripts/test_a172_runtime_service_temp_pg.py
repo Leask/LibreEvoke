@@ -194,15 +194,10 @@ def runtime_service_sql(model_path: Path) -> str:
 
         SELECT ii42_model_query_encoder_status('docs_body_idx'::regclass)
         INTO query_encoder_status;
-        IF query_encoder_status->>'product_query_model_holder'
+        IF query_encoder_status->>'product_query_model_session_owner'
                 <> 'shared_runtime_service'
-            OR (
-                query_encoder_status
-                ->>'backend_local_model_session_allowed_for_product_query'
-            )::boolean IS DISTINCT FROM false
-            OR (
-                query_encoder_status->>'backend_local_onnx_fallback_attached'
-            )::boolean IS DISTINCT FROM false THEN
+            OR query_encoder_status->>'query_time_encoder_fallback_policy'
+                <> 'product_query_requires_shared_runtime_service' THEN
             RAISE EXCEPTION
                 'query encoder holder boundary mismatch: %',
                 query_encoder_status;
@@ -402,18 +397,19 @@ def run_app_role_product_query(
         );
         SELECT
             ii42_model_query_encoder_status('docs_body_idx'::regclass)
-            ->>'product_query_model_holder',
+            ->>'product_query_model_session_owner',
             ii42_model_query_encoder_status('docs_body_idx'::regclass)
-            ->>'backend_local_model_session_allowed_for_product_query',
-            ii42_model_query_encoder_status('docs_body_idx'::regclass)
-            ->>'backend_local_onnx_fallback_attached';
+            ->>'query_time_encoder_fallback_policy';
         RESET ROLE;
         """,
     ).splitlines()
 
     if not output or output[0] != '3':
         raise AssertionError(f'app role product query mismatch: {output}')
-    if len(output) < 2 or output[1] != 'shared_runtime_service|false|false':
+    if len(output) < 2 or output[1] != (
+        'shared_runtime_service|'
+        'product_query_requires_shared_runtime_service'
+    ):
         raise AssertionError(f'app role holder boundary mismatch: {output}')
 
 

@@ -197,8 +197,8 @@ Product runtime owns model sessions in a shared worker:
   unavailable rather than falling back to per-backend model loading.
   `scripts/test_a173_runtime_service_required_smoke.py` locks this negative
   path by starting PostgreSQL without `shared_preload_libraries = 'ii42'` and
-  verifying that ONNX-backed product search fails before any backend-local
-  model session can be used.
+  verifying that ONNX-backed product search fails before any caller-owned model
+  session can be used.
 
 ## Error Rules
 
@@ -255,23 +255,23 @@ ONNX through the shared runtime worker and route returned atoms into the scorer.
 The current tokenizer/output decoder is a limited engineering contract, not the
 final promoted model tokenizer.
 
-Runtime-enabled builds still expose the direct-debug backend session cache:
+Runtime-enabled builds still expose a direct-debug session cache:
 
 ```sql
 SELECT ii42_onnxruntime_cache_state();
 SELECT ii42_onnxruntime_cache_clear();
 ```
 
-The direct-debug cache is backend-local and stores a bounded LRU of loaded ONNX
-sessions for `ii42_onnxruntime_query_atoms(...)`. Product text query does not
-use this cache; model sessions are owned by the runtime worker.
+The direct-debug cache stores a bounded LRU of loaded ONNX sessions for
+`ii42_onnxruntime_query_atoms(...)`. Product text query does not use this cache;
+model sessions are owned by the runtime worker.
 
 The retention policy is controlled per backend:
 
 ```sql
 SET ii42.onnxruntime_session_cache_size = 0; -- cold-load/debug mode
 SET ii42.onnxruntime_session_cache_size = 1; -- default single-session cache
-SET ii42.onnxruntime_session_cache_size = 4; -- retain more local models
+SET ii42.onnxruntime_session_cache_size = 4; -- larger direct-debug cache
 ```
 
 The current upper bound is `16` retained sessions per backend. The default

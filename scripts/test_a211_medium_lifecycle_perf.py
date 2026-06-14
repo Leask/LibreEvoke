@@ -395,12 +395,10 @@ def assert_health_sql(docs: int) -> str:
 
         SELECT ii42_model_query_encoder_status('docs_body_idx'::regclass)
         INTO encoder_status;
-        IF encoder_status->>'product_query_model_holder'
+        IF encoder_status->>'product_query_model_session_owner'
                 <> 'shared_runtime_service'
-            OR (
-                encoder_status
-                ->>'backend_local_model_session_allowed_for_product_query'
-            )::boolean IS DISTINCT FROM false THEN
+            OR encoder_status->>'query_time_encoder_fallback_policy'
+                <> 'product_query_requires_shared_runtime_service' THEN
             RAISE EXCEPTION 'encoder holder mismatch: %', encoder_status;
         END IF;
 

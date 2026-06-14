@@ -74,16 +74,17 @@ Implemented and verified:
 - A211 medium lifecycle/performance smoke covering build, query, insert/update
   semantic debt, delete semantic debt, maintenance, reindex, and drop-index.
 
-Explicitly retired from the product path:
+Current product invariants:
 
-- separate native semantic page storage;
-- native semantic debt-log pages;
-- native-only semantic posting writer APIs;
-- a separate semantic lifecycle, scheduler, fold policy, or maintenance queue;
-- backend-local model sessions for product query or product maintenance.
+- BM25 tokens and SAE atoms are both sparse postings under one index lifecycle;
+- the ii42 maintenance worker owns scheduling, locking, due ordering, fold
+  pressure, and rebuild fallback for both lexical and semantic debt;
+- the shared runtime holder owns model sessions and text-to-atoms execution;
+- product query and maintenance backends use SQL/runtime-service boundaries and
+  never retain model sessions locally.
 
-Historical research documents may still describe those retired experiments.
-This product plan should not reintroduce them.
+Historical research documents may still describe earlier experiments. This
+product plan is the canonical shape for the product path.
 
 ## Lifecycle Contract
 
@@ -123,8 +124,8 @@ the same mutable sparse path:
 base generation + semantic delta generation + overlay delta rows + tombstones
 ```
 
-Backends may inspect runtime/cache state, but product queries must not keep a
-model session in backend-local memory.
+Backends may inspect runtime/cache state, but product query model sessions live
+only in the shared runtime holder.
 
 ### Maintenance
 
@@ -144,7 +145,8 @@ single sparse-posting lifecycle.
 
 `REINDEX` and full rebuilds replace the base sparse generation and invalidate or
 clear related semantic materialization through the same generation replacement
-rules. No separate semantic side store should survive a base replacement.
+rules. The SQL debt ledger remains the authoritative semantic freshness state
+until maintenance converges it into shared sparse-posting generations.
 
 ### Drop
 
