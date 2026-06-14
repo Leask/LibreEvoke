@@ -3,6 +3,13 @@
 A170 is the first productization milestone where II-42 owns query-time
 `text -> sparse atoms` execution inside the PostgreSQL extension.
 
+This document is a historical milestone contract. The current product path has
+advanced beyond A170 and includes mutable semantic debt maintenance,
+shared-holder generation residency, and product-facing
+`ii42_model_search(...)`; see
+[Model-Backed Index Quickstart](model-backed-index-quickstart.md) and
+[Model-Backed Operations Guide](model-backed-operations-guide.md).
+
 The goal is not to add another dense retrieval dependency. Dense models remain
 training and evaluation teachers; the product query path should accept a string,
 run the configured sparse-atom encoder, and query the model-backed BM25+SAE
@@ -10,8 +17,9 @@ generation.
 
 ## Runtime Scope
 
-A170 adds query-time model execution only. It does not yet add mutable SAE
-generation maintenance or public API freeze.
+At the A170 milestone, the scope was query-time model execution only. Mutable
+SAE generation maintenance and public product APIs were added in later
+productization milestones.
 
 Included:
 

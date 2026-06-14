@@ -143,11 +143,13 @@ generations and direct atom queries can still be used.
 | `ii42_model_try_encode_text_c` | `(index_name regclass, input_text text)` | `jsonb` | Non-throwing C/SPI encode wrapper. | support |
 | `ii42_model_query_encoder_status` | `(index_name regclass)` | `jsonb` | Inspect query-time encoder integration and shared-runtime ownership. | ops |
 | `ii42_index_model_options` | `(index_name regclass)` | `jsonb` | Read model-backed index reloptions including model, generation, atom space, scoring, and mutable table bindings. | ops |
+| `ii42_a150_index_options` | `(index_name regclass)` | `jsonb` | Inspect raw A150/model-backed reloption parsing for compatibility diagnostics. | support |
 | `ii42_onnxruntime_build_info` | `()` | `jsonb` | Inspect compile-time ONNX Runtime support. | support |
 | `ii42_onnxruntime_probe` | `()` | `jsonb` | Probe ONNX Runtime C API availability. | support |
 | `ii42_onnxruntime_query_atoms` | `(model_path text, query_text text)` | `jsonb` | Direct-debug ONNX execution helper; product query does not use this cache. | support |
 | `ii42_onnxruntime_cache_state` | `()` | `jsonb` | Inspect the direct-debug ONNX session cache. | support |
 | `ii42_onnxruntime_cache_clear` | `()` | `int4` | Clear the direct-debug ONNX session cache. | support |
+| `ii42_sae_shared_resident_available` | `()` | `boolean` | Return whether the shared resident holder is available in this PostgreSQL process. | support |
 
 ### Generation Build And Publish
 
@@ -199,6 +201,23 @@ generations and direct atom queries can still be used.
 | `ii42_evidence_atom_dump_docs` | `(payload bytea, limit_rows int4 = NULL)` | `SETOF record` | Dump document-level payload entries. | support |
 | `ii42_evidence_atom_dump_docs_with_ids` | `(generation_table regclass, generation_id text, limit_rows int4 = NULL)` | `SETOF record` | Dump document entries from a stored generation. | support |
 
+### Legacy Research Payload Diagnostics
+
+These functions remain SQL-visible because existing research and parity tests
+still exercise the older read-only payload prototypes. They are not the product
+query path; production-facing model-backed search should use the
+`ii42_model_*` and `ii42_evidence_atom_*` surfaces above.
+
+| Function | Parameters | Returns | Purpose | Scope |
+|---|---|---|---|---|
+| `ii42_sae_block_max_query` | `(payload bytea, query_filter text = NULL, doc_tids tid[] = NULL)` | `SETOF record` | Experimental block-max payload traversal with filter text diagnostics. | support |
+| `ii42_sae_block_max_query_generation` | `(generation bytea, query_dims int4[], query_weights real[], k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Experimental compact SAE generation traversal with runtime query dimensions. | support |
+| `ii42_sae_block_max_query_generation_by_id` | `(generation_table regclass, generation_id text, query_dims int4[], query_weights real[], k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Stored-generation wrapper for the experimental block-max traversal. | support |
+| `ii42_sae_candidate_rerank_generation` | `(generation bytea, query_dims int4[], query_weights real[], k int4 = 100, active_dims int4 = 12, postings_per_dim int4 = 32, doc_tids tid[] = NULL)` | `SETOF record` | Experimental SAE candidate generation plus exact document-vector rerank. | support |
+| `ii42_sae_candidate_rerank_generation_by_id` | `(generation_table regclass, generation_id text, query_dims int4[], query_weights real[], k int4 = 100, active_dims int4 = 12, postings_per_dim int4 = 32, doc_tids tid[] = NULL)` | `SETOF record` | Stored-generation wrapper for experimental SAE candidate rerank. | support |
+| `ii42_unified_payload_query` | `(payload bytea, query_filter text = NULL, doc_tids tid[] = NULL)` | `SETOF record` | Experimental read-only unified BM25+SAE payload traversal. | support |
+| `ii42_unified_payload_query_by_id` | `(generation_table regclass, generation_id text, query_filter text = NULL, doc_tids tid[] = NULL)` | `SETOF record` | Stored-generation wrapper for experimental unified payload traversal. | support |
+
 ### Mutable Lifecycle And Semantic Debt
 
 | Function | Parameters | Returns | Purpose | Scope |
@@ -240,10 +259,16 @@ generation cache state for connection pools.
 | `ii42_index_refresh` | `(index_name regclass)` | `text` | Force refresh/rebuild. | Manual maintenance. |
 | `ii42_index_maintain` | `(index_name regclass)` | `text` | Run maintenance. | Manual/scheduled maintenance. |
 | `ii42_index_try_maintain` | `(index_name regclass)` | `text` | Try-lock maintenance primitive. | Scheduler-safe maintenance. |
+| `ii42_index_touch_maintenance` | `()` | `text` | Wake the generic maintenance path when shared-preload scheduling is unavailable or an external scheduler wants to nudge catch-up work. | Scheduler-safe maintenance. |
 | `ii42_index_maintain_due` | `(max_indexes integer = 1)` | `TABLE(index_oid regclass, result text)` | Maintain due indexes. | Scheduler/pg_cron integration. |
+| `ii42_index_try_maintenance_lock` | `(index_name regclass)` | `boolean` | Acquire the per-index maintenance lock used by SQL wrappers and workers. | support |
+| `ii42_index_maintenance_unlock` | `(index_name regclass)` | `void` | Release a held per-index maintenance lock. | support |
+| `ii42_index_maintenance_lock_held` | `(index_name regclass)` | `boolean` | Return whether the current backend owns the per-index maintenance lock. | support |
 | `ii42_generation_cache_preload` | `(index_name regclass)` | `text` | Preload index payload into generation cache. | Connection-pool warmup. |
 | `ii42_generation_cache_state` | `(index_name regclass)` | `text` | Inspect generation cache state. | Cache diagnostics. |
+| `ii42_generation_cache_state_json` | `(index_name regclass)` | `jsonb` | Structured generation and shared-preload state for operator checks and schedulers. | Cache diagnostics. |
 | `ii42_generation_cache_clear` | `()` | `int4` | Clear generation cache. | Cache ops/debugging. |
+| `ii42_index_shared_preload_resident` | `(index_name regclass)` | `boolean` | Check whether an index has a shared-preload resident holder. | Cache diagnostics. |
 
 ## Local Match / Score Helpers
 
@@ -271,6 +296,12 @@ scan, but they do not run index top-k retrieval.
 |---|---|---|---|---|
 | `ii42_highlight` | `(doc_tokens text[], query_text text, start_tag text = '<b>', end_tag text = '</b>', lowercase bool = false, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)`<br>`(doc_tokens varchar[], query_text text, start_tag text = '<b>', end_tag text = '</b>', lowercase bool = false, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)`<br>`(doc_text text, query_text text, start_tag text = '<b>', end_tag text = '</b>', lowercase bool = false, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)`<br>`(doc_text varchar, query_text text, start_tag text = '<b>', end_tag text = '</b>', lowercase bool = false, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)` | `text` | Highlight matches for token arrays or scalar text. | UI helper. |
 | `ii42_snippet` | `(doc_tokens text[], query_text text, max_tokens int4 = 24, start_tag text = '<b>', end_tag text = '</b>', lowercase bool = false, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)`<br>`(doc_tokens varchar[], query_text text, max_tokens int4 = 24, start_tag text = '<b>', end_tag text = '</b>', lowercase bool = false, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)`<br>`(doc_text text, query_text text, max_tokens int4 = 24, start_tag text = '<b>', end_tag text = '</b>', lowercase bool = false, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)`<br>`(doc_text varchar, query_text text, max_tokens int4 = 24, start_tag text = '<b>', end_tag text = '</b>', lowercase bool = false, stopwords text[] = NULL, stem_english bool = false, fold_diacritics bool = false)` | `text` | Build highlighted snippets for token arrays or scalar text. | UI helper. |
+
+## Payload Integrity Helpers
+
+| Function | Parameters | Returns | Purpose | Scope |
+|---|---|---|---|---|
+| `ii42_bytea_sha256` | `(payload bytea)` | `text` | Return a lowercase SHA-256 hex digest for payload integrity checks. | support |
 
 ## Result Types
 

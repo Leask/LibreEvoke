@@ -168,11 +168,17 @@ To remove the attached generation:
 SELECT ii42_model_generation_delete('docs_body_a150_idx'::regclass);
 ```
 
-## A160 Read-Only Query Skeleton
+## A160 Historical Read-Only Query Contract
 
-The current A160 skeleton connects index metadata to a precomputed
-evidence-atom generation. It still accepts query atoms directly; the built-in
-`query text -> atoms` runtime is the next milestone.
+This section records the A160 read-only query contract that preceded the
+current product path. The current product path also supports shared-runtime
+`query text -> atoms`, mutable semantic debt maintenance, and product-facing
+`ii42_model_search(...)`; see
+[Model-Backed Index Quickstart](model-backed-index-quickstart.md) and
+[Model-Backed Operations Guide](model-backed-operations-guide.md).
+
+The A160 contract connected index metadata to a precomputed evidence-atom
+generation and accepted query atoms directly.
 
 The helper validates generation compatibility before running the scorer. It
 rejects missing generation rows, model-id mismatches, atom-space mismatches, and
