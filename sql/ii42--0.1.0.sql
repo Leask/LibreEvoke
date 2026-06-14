@@ -12006,10 +12006,10 @@ A211 configured mutable text query. It resolves `semantic_overlay_table` from
 the ii42 index reloptions and then runs the base+delta+tombstone text query.
 The default NULL policy prefers base-only eventual reads plus worker wakeup
 until the reusable semantic delta generation is available. Realtime
-model-backed text queries
-run a semantic freshness preflight before runtime encoding, then inherit the same
-guard as atom queries. They refuse pending semantic debt instead of spending
-shared runtime/model work on a query that cannot satisfy realtime semantics.
+model-backed text queries run a semantic freshness preflight before runtime
+encoding, then inherit the same guard as atom queries. They refuse pending
+semantic debt instead of spending shared runtime/model work on a query that
+cannot satisfy realtime semantics.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_query_text(

@@ -112,8 +112,9 @@ the query API shape.
 
 ## Atom Query
 
-`ii42_model_query_atoms(...)` is the debug and parity entrypoint. It is useful
-for testing a generation before real query-time encoder execution is linked.
+`ii42_model_query_atoms(...)` is the direct atom-entrypoint for debug, parity,
+and offline atom-query checks. It is useful for testing generation/scoring
+compatibility without executing the text encoder.
 
 ```sql
 SELECT *

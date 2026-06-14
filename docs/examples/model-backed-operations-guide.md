@@ -14,8 +14,10 @@ Current scope:
 - cache inspection;
 - model upgrade and rollback by generation publish.
 
-Real ONNX query execution and document-side encoder execution are still limited
-to engineering fixtures unless the extension is built with runtime support.
+The validated ONNX smoke path currently uses engineering fixtures. Production
+ONNX query execution and runtime-backed document generation use the same shared
+runtime service once the extension is built with runtime support and a promoted
+model checkout is installed.
 Eventual model-backed DML records authoritative SQL semantic debt. Maintenance
 then consumes that debt through the normal ii42 sparse-posting lifecycle and
 routes model execution through the shared runtime service.

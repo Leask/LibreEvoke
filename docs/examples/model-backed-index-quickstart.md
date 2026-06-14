@@ -200,8 +200,9 @@ SELECT ii42_model_generation_build_from_text_table(
 
 This path calls `ii42_model_encode_text(...)` for each source row, so it works
 with the same manifest-selected runtime as query-time text search. It is a
-row-by-row engineering path; large corpora still need the production streaming
-builder with batching, progress checkpoints, and resumability.
+row-by-row engineering path; large corpora should use the A190d chunk/batch job
+helpers documented in the operations guide for resumable control and operator
+visible progress.
 
 ## 5. Inspect Status
 

@@ -200,15 +200,17 @@ FROM ii42_model_query_atoms(
 );
 ```
 
-## Current Scope
+## Historical A150/A160 Scope
 
-This first productization slice is a registry, index-metadata, and read-only
-generation-query layer. It deliberately does not execute the encoder inside
-PostgreSQL yet. Runtime text-to-atoms, document generation build, and model
-preload will be added on top of this generation-aware contract.
+The original A150/A160 productization slice was a registry, index-metadata, and
+read-only generation-query layer. It deliberately did not execute the encoder
+inside PostgreSQL yet. The current product path has since added shared-runtime
+text-to-atoms, runtime-backed document generation build helpers, model preload
+diagnostics, and mutable semantic debt maintenance on top of this
+generation-aware contract.
 
-The next runtime boundary is documented in
+The runtime boundary is documented in
 [`a170-runtime-contract.md`](a170-runtime-contract.md).
 
-For an end-to-end SQL flow using the current A150/A160 surface, see
+For an end-to-end SQL flow using the current model-backed surface, see
 [`model-backed-index-quickstart.md`](model-backed-index-quickstart.md).

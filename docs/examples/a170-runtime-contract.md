@@ -197,8 +197,11 @@ Product runtime owns model sessions in a shared worker:
 
 - `shared_preload_libraries = 'ii42'` is required for ONNX-backed SAE text
   encoding;
-- ordinary SQL backends submit requests through
-  `ii42_runtime_service_query_atoms(...)`;
+- ordinary SQL backends submit product query-time encode requests through the
+  internal shared runtime service path used by `ii42_model_search(...)` and
+  `ii42_model_query_text(...)`;
+- `ii42_runtime_service_query_atoms(...)` is a superuser-only diagnostic helper
+  for directly exercising that shared service with an explicit checkout path;
 - the runtime service currently uses the CPU ONNX provider, with future
   accelerator packages named `cuda` and `coreml`;
 - if the shared service is unavailable, model-backed SAE text query is
