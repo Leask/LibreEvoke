@@ -22,9 +22,11 @@ The project has two active SAE/BM25+SAE tracks:
    coverage loss; M170B/C then applies the M150 dense-miss/score-low/BM25+dense
    correction target.
 
-No SQL/API/native-index productization is approved yet. Engineering work is
-allowed only if it prepares reproducible evaluation, artifact management,
-runtime harnesses, or later read-only integration around these two tracks.
+SQL/API/native-index product freeze is not approved yet. Engineering
+productization may continue as a model-swappable layer around registry,
+runtime-service encoding, generation publishing, mutable lifecycle, and
+operations tooling. The project must not claim dense-removal readiness until
+the official full-corpus quality and cost gates pass.
 
 ## Current Root Documents
 
@@ -34,6 +36,8 @@ The repository root is intentionally small. Active entrypoints are:
 | --- | --- |
 | `README.md` | Main extension entrypoint |
 | `sae-current-status-and-engineering-readiness-report.md` | This current status file |
+| `ii42-sae-productization-plan.md` | Current model-swappable product engineering plan |
+| `ii42-mutable-hybrid-index-plan.md` | Current mutable BM25+SAE shared sparse lifecycle plan |
 | `sae-m130-bm25-sae-super-recall-plan.md` | Canonical M130 `bm25sae` training/evaluation plan |
 | `sae-m130-bm25-sae-results-report.md` | Current M130 candidate result and physical-cost report |
 | `sae-m150-broad-stage-a-from-scratch-plan.md` | M150 model/data plan |

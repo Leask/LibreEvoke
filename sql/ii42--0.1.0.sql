@@ -7820,11 +7820,7 @@ BEGIN
             generation_table_materialized_current
             AND shared_preload_resident
             AND shared_resident_holder_available
-            AND NOT shared_resident_current,
-        'fallback_local_build_possible',
-            false,
-        'explicit_debug_local_fallback_available',
-            NOT materialized_current
+            AND NOT shared_resident_current
     )
     || jsonb_build_object(
         'generation_table_payload_valid',
@@ -10228,13 +10224,6 @@ BEGIN
                 )::boolean,
                 false
             ),
-            'semantic_delta_local_fallback_possible', COALESCE(
-                (
-                    semantic_delta_status
-                    ->>'fallback_local_build_possible'
-                )::boolean,
-                false
-            ),
             'avoids_backend_local_semantic_delta_rebuild', COALESCE(
                 (
                     semantic_delta_status
@@ -10733,8 +10722,7 @@ CREATE FUNCTION ii42_model_mutable_query_atoms(
     input_query_atoms int4[],
     input_query_weights real[],
     k int4 DEFAULT 100,
-    doc_tids tid[] DEFAULT NULL,
-    allow_local_semantic_delta_fallback boolean DEFAULT NULL
+    doc_tids tid[] DEFAULT NULL
 )
 RETURNS TABLE(
     rank int4,
@@ -10764,17 +10752,14 @@ DECLARE
     query_limit int4;
     overlay_delta_rows int8 := 0;
     overlay_tombstone_rows int8 := 0;
-    delta_rows int8 := 0;
     delta_generation_id text;
     delta_generation bytea;
     delta_metadata jsonb;
     overlay_signature jsonb;
     use_materialized_delta boolean := false;
-    use_local_delta_fallback boolean := false;
     shared_preload_resident boolean := false;
     shared_resident_holder_available boolean := false;
     materialized_delta_shared_resident boolean := false;
-    load_delta_docs boolean := false;
     generation_table_delta_current boolean := false;
     generation_table_payload_validation text;
     generation_table_payload_valid boolean := false;
@@ -10936,14 +10921,8 @@ BEGIN
     use_materialized_delta := generation_table_delta_current;
     shared_preload_resident := ii42_index_shared_preload_resident(index_name);
     shared_resident_holder_available := ii42_sae_shared_resident_available();
-    IF allow_local_semantic_delta_fallback IS NULL THEN
-        use_local_delta_fallback := false;
-    ELSE
-        use_local_delta_fallback := allow_local_semantic_delta_fallback;
-    END IF;
 
     IF use_materialized_delta
-        AND NOT use_local_delta_fallback
         AND shared_resident_holder_available
         AND generation_table_delta_current THEN
         materialized_delta_shared_resident :=
@@ -10954,7 +10933,6 @@ BEGIN
             );
     END IF;
     IF use_materialized_delta
-        AND NOT use_local_delta_fallback
         AND NOT materialized_delta_shared_resident THEN
         use_materialized_delta := false;
     END IF;
@@ -10981,50 +10959,7 @@ BEGIN
                 || 'or run semantic maintenance before realtime model queries.';
     END IF;
 
-    load_delta_docs := overlay_delta_rows > 0
-        AND use_local_delta_fallback
-        AND NOT use_materialized_delta;
-    IF load_delta_docs THEN
-        DROP TABLE IF EXISTS pg_temp.ii42_mutable_delta_docs;
-        CREATE TEMP TABLE ii42_mutable_delta_docs (
-            doc_key text PRIMARY KEY,
-            heap_tid tid,
-            delta_doc_ord int4 NOT NULL,
-            atom_ids int4[] NOT NULL,
-            atom_weights real[] NOT NULL,
-            atom_sources int2[] NOT NULL
-        ) ON COMMIT DROP;
-
-        EXECUTE format(
-            'INSERT INTO pg_temp.ii42_mutable_delta_docs ('
-            || 'doc_key, heap_tid, delta_doc_ord, atom_ids, atom_weights, '
-            || 'atom_sources'
-            || ') '
-            || 'SELECT doc_key, heap_tid, '
-            || '(row_number() OVER (ORDER BY doc_key) - 1)::int4, '
-            || 'atom_ids, atom_weights, '
-            || 'COALESCE('
-            || 'atom_sources, '
-            || 'array_fill(0::int2, ARRAY[cardinality(atom_ids)])'
-            || ') '
-            || 'FROM %s AS delta '
-            || 'WHERE index_oid = $1 '
-            || 'AND generation_id = $2 '
-            || 'AND operation = ''delta'' '
-            || 'AND atom_ids IS NOT NULL '
-            || 'AND atom_weights IS NOT NULL '
-            || 'AND NOT EXISTS ('
-            || 'SELECT 1 FROM pg_temp.ii42_mutable_tombstones AS tomb '
-            || 'WHERE tomb.doc_key = delta.doc_key)',
-            overlay_table
-        )
-        USING index_name::oid, generation_id;
-        GET DIAGNOSTICS delta_rows = ROW_COUNT;
-    ELSE
-        delta_rows := overlay_delta_rows;
-    END IF;
-
-    effective_delta_rows := delta_rows;
+    effective_delta_rows := overlay_delta_rows;
 
     IF effective_delta_rows > 0 THEN
         DROP TABLE IF EXISTS pg_temp.ii42_mutable_delta_hits;
@@ -11108,55 +11043,6 @@ BEGIN
                 NULL
             ) AS d
             JOIN pg_temp.ii42_mutable_delta_map AS m
-                ON m.delta_doc_ord = d.doc_ord;
-        ELSIF use_local_delta_fallback THEN
-            /*
-             * Explicit debug/standalone fallback. Product queries pass NULL
-             * and therefore avoid backend-local semantic delta materialization:
-             * background maintenance should publish a reusable semantic delta
-             * generation through the shared sparse lifecycle instead.
-             */
-            PERFORM ii42_index_touch_maintenance();
-
-            delta_generation := ii42_evidence_atom_build_compact_generation_from_table(
-                'pg_temp.ii42_mutable_delta_docs'::regclass,
-                'doc_key'::name,
-                'atom_ids'::name,
-                'atom_weights'::name,
-                query_limit,
-                'atom_sources'::name
-            );
-
-            INSERT INTO pg_temp.ii42_mutable_delta_hits (
-                hit_ctid,
-                doc_ord,
-                doc_key,
-                score,
-                selected_terms,
-                candidate_docs,
-                scored_docs,
-                candidate_postings,
-                rerank_doc_terms,
-                memory_bytes
-            )
-            SELECT
-                m.heap_tid AS ctid,
-                d.doc_ord,
-                m.doc_key,
-                d.score,
-                d.selected_terms,
-                d.candidate_docs,
-                d.scored_docs,
-                d.candidate_postings,
-                d.rerank_doc_terms,
-                d.memory_bytes
-            FROM ii42_evidence_atom_query(
-                delta_generation,
-                input_query_atoms,
-                input_query_weights,
-                query_limit
-            ) AS d
-            JOIN pg_temp.ii42_mutable_delta_docs AS m
                 ON m.delta_doc_ord = d.doc_ord;
         ELSE
             /*
@@ -11391,16 +11277,14 @@ COMMENT ON FUNCTION ii42_model_mutable_query_atoms(
     int4[],
     real[],
     int4,
-    tid[],
-    boolean
+    tid[]
 ) IS
 $ii42_comment$
 A211 base+delta+tombstone atom query. It reads the immutable model-backed base
-generation and relation-owned overlay rows through one ranking surface. When
-`allow_local_semantic_delta_fallback` is NULL, the product path avoids
-foreground backend-local semantic delta rebuilds and prefers base-only eventual
-reads plus worker wakeup until the reusable delta generation is published.
-Passing true is reserved for explicit debug/standalone fallback behavior.
+generation and relation-owned overlay rows through one ranking surface. The
+product path never builds a caller-backend semantic delta generation; it uses a
+materialized/shared semantic delta when current, otherwise it performs a
+base-only eventual read and wakes the shared sparse lifecycle worker.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_query_atoms(
@@ -11408,8 +11292,7 @@ CREATE FUNCTION ii42_model_mutable_query_atoms(
     query_atoms int4[],
     query_weights real[],
     k int4 DEFAULT 100,
-    doc_tids tid[] DEFAULT NULL,
-    allow_local_semantic_delta_fallback boolean DEFAULT NULL
+    doc_tids tid[] DEFAULT NULL
 )
 RETURNS TABLE(
     rank int4,
@@ -11452,8 +11335,7 @@ BEGIN
         query_atoms,
         query_weights,
         k,
-        doc_tids,
-        allow_local_semantic_delta_fallback
+        doc_tids
     );
 END;
 $$;
@@ -11463,16 +11345,14 @@ COMMENT ON FUNCTION ii42_model_mutable_query_atoms(
     int4[],
     real[],
     int4,
-    tid[],
-    boolean
+    tid[]
 ) IS
 $ii42_comment$
 A211 configured mutable atom query. It resolves `semantic_overlay_table` from
-the ii42 index reloptions and then runs the base+delta+tombstone query. Product
-defaults do not use foreground local semantic rebuilds; callers must pass true
-explicitly for debug/standalone fallback behavior. Realtime model-backed indexes
-fail fast when pending semantic debt or unpublished overlay rows would require
-an eventual base-only semantic freshness downgrade.
+the ii42 index reloptions and then runs the base+delta+tombstone query. It
+never materializes semantic delta rows in the caller backend. Realtime
+model-backed indexes fail fast when pending semantic debt or unpublished
+overlay rows would require an eventual base-only semantic freshness downgrade.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_encode_text(
@@ -11725,7 +11605,7 @@ BEGIN
         ) IS NOT NULL;
     has_mutable_query_text :=
         to_regprocedure(
-            'ii42_model_mutable_query_text(regclass,text,integer,tid[],boolean)'
+            'ii42_model_mutable_query_text(regclass,text,integer,tid[])'
         ) IS NOT NULL;
 
     sql_invocation_attached :=
@@ -11834,8 +11714,7 @@ CREATE FUNCTION ii42_model_mutable_query_text(
     overlay_table regclass,
     query_text text,
     k int4 DEFAULT 100,
-    doc_tids tid[] DEFAULT NULL,
-    allow_local_semantic_delta_fallback boolean DEFAULT NULL
+    doc_tids tid[] DEFAULT NULL
 )
 RETURNS TABLE(
     rank int4,
@@ -11920,8 +11799,7 @@ BEGIN
         query_atoms,
         query_weights,
         k,
-        doc_tids,
-        allow_local_semantic_delta_fallback
+        doc_tids
     );
 END;
 $$;
@@ -11931,22 +11809,21 @@ COMMENT ON FUNCTION ii42_model_mutable_query_text(
     regclass,
     text,
     int4,
-    tid[],
-    boolean
+    tid[]
 ) IS
 $ii42_comment$
 A211 string-to-atoms mutable query. It uses the configured model runtime and
 then queries immutable base generation plus SQL delta/tombstone overlay through
-the same ranking surface. The default NULL policy disables foreground local
-semantic fallback; pass true only for explicit debug/standalone fallback runs.
+the same ranking surface. Semantic delta scoring uses only current
+materialized/shared generations; otherwise the query performs a base-only
+eventual read and wakes the worker.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_query_text(
     index_name regclass,
     query_text text,
     k int4 DEFAULT 100,
-    doc_tids tid[] DEFAULT NULL,
-    allow_local_semantic_delta_fallback boolean DEFAULT NULL
+    doc_tids tid[] DEFAULT NULL
 )
 RETURNS TABLE(
     rank int4,
@@ -11988,8 +11865,7 @@ BEGIN
         overlay_table,
         query_text,
         k,
-        doc_tids,
-        allow_local_semantic_delta_fallback
+        doc_tids
     );
 END;
 $$;
@@ -11998,18 +11874,17 @@ COMMENT ON FUNCTION ii42_model_mutable_query_text(
     regclass,
     text,
     int4,
-    tid[],
-    boolean
+    tid[]
 ) IS
 $ii42_comment$
 A211 configured mutable text query. It resolves `semantic_overlay_table` from
 the ii42 index reloptions and then runs the base+delta+tombstone text query.
-The default NULL policy prefers base-only eventual reads plus worker wakeup
-until the reusable semantic delta generation is available. Realtime
-model-backed text queries run a semantic freshness preflight before runtime
-encoding, then inherit the same guard as atom queries. They refuse pending
-semantic debt instead of spending shared runtime/model work on a query that
-cannot satisfy realtime semantics.
+It prefers current materialized/shared semantic delta generations and otherwise
+uses base-only eventual reads plus worker wakeup. Realtime model-backed text
+queries run a semantic freshness preflight before runtime encoding, then
+inherit the same guard as atom queries. They refuse pending semantic debt
+instead of spending shared runtime/model work on a query that cannot satisfy
+realtime semantics.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_query_text(
@@ -12143,8 +12018,7 @@ BEGIN
             overlay_table,
             query_text,
             k,
-            doc_tids,
-            NULL
+            doc_tids
         ) AS q;
         RETURN;
     END IF;

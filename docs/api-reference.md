@@ -373,10 +373,12 @@ for shared-resident model blobs: unreferenced generic blobs can be evicted when 
 hot relation-backed generation needs the arena.
 The `maintenance.foreground_delta_offload_wakeups` and
 `maintenance.foreground_delta_local_builds` counters distinguish two very
-different foreground outcomes: shared-holder resident queries that defer delta
-work to maintenance, and backend-local delta overlay builds. Hot shared-holder
-deployments should see offload wakeups for uncovered debt but should not see
-local-build growth on the same path.
+different lexical foreground outcomes: shared-holder resident queries that
+defer text/id delta work to maintenance, and bounded backend-local lexical
+delta overlay builds used only outside the hot shared-holder path. Model-backed
+SAE semantic deltas do not use a caller-backend generation route. Hot
+shared-holder deployments should see offload wakeups for uncovered debt but
+should not see local-build growth on the same path.
 The same contract applies to field-aware multicolumn text indexes: weighted
 field-aware queries attach current shared text-delta and tombstone layers, and
 only wake maintenance when the debt is not yet published into the shared holder.

@@ -299,7 +299,7 @@ def mutation_sql(docs: int) -> str:
     '''
 
 
-def assert_default_no_local_fallback_sql() -> str:
+def assert_no_backend_local_semantic_delta_sql() -> str:
     return '''
     DO $$
     DECLARE
@@ -309,12 +309,12 @@ def assert_default_no_local_fallback_sql() -> str:
         PERFORM ii42_model_mutable_delta_upsert(
             'medium.mutable_overlay'::regclass,
             'docs_body_idx'::regclass,
-            'debug-default-fallback-probe',
+            'semantic-delta-offload-probe',
             ARRAY[1, 3, 5]::int4[],
             ARRAY[1.0, 0.5, 0.25]::real[],
             NULL::tid,
             ARRAY[1, 1, 1]::int2[],
-            '{"source": "a211-default-fallback-probe"}'::jsonb
+            '{"source": "a211-semantic-delta-offload-probe"}'::jsonb
         );
 
         SELECT ii42_model_mutable_semantic_delta_status(
@@ -328,11 +328,11 @@ def assert_default_no_local_fallback_sql() -> str:
                 status
                 ->>'foreground_avoids_backend_local_semantic_delta_rebuild'
             )::boolean IS DISTINCT FROM true
-            OR (status->>'fallback_local_build_possible')::boolean
-                IS DISTINCT FROM false
-            OR (status->>'explicit_debug_local_fallback_available')::boolean
-                IS DISTINCT FROM true THEN
-            RAISE EXCEPTION 'default fallback policy mismatch: %', status;
+            OR status ? 'fallback_local_build_possible'
+            OR status ? 'explicit_debug_local_fallback_available' THEN
+            RAISE EXCEPTION
+                'semantic delta offload policy mismatch: %',
+                status;
         END IF;
 
         SELECT count(*)
@@ -343,13 +343,14 @@ def assert_default_no_local_fallback_sql() -> str:
             5
         );
         IF hit_count <= 0 THEN
-            RAISE EXCEPTION 'product query returned no rows during fallback probe';
+            RAISE EXCEPTION
+                'product query returned no rows during semantic delta probe';
         END IF;
 
         DELETE FROM medium.mutable_overlay
         WHERE index_oid = 'docs_body_idx'::regclass::oid
           AND generation_id = 'a211_medium'
-          AND doc_key = 'debug-default-fallback-probe';
+          AND doc_key = 'semantic-delta-offload-probe';
     END;
     $$;
     '''
@@ -507,11 +508,11 @@ def main() -> None:
             )
             timed(
                 metrics,
-                'default_no_local_fallback_assert',
+                'no_backend_local_semantic_delta_assert',
                 psql_bin,
                 socket_dir,
                 args.port,
-                assert_default_no_local_fallback_sql(),
+                assert_no_backend_local_semantic_delta_sql(),
             )
             timed(
                 metrics,
