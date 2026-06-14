@@ -8866,10 +8866,12 @@ ii42_am_init_gucs(void)
         );
         DefineCustomIntVariable(
             "ii42.onnxruntime_session_cache_size",
-            "Sets the retained per-backend ONNX Runtime session cache size.",
-            "Set to 0 to release ONNX sessions after every query. Positive "
-            "values retain a bounded backend-local LRU cache of loaded model "
-            "sessions.",
+            "Sets the ONNX Runtime session cache size for the shared runtime "
+            "worker and direct-debug helpers.",
+            "Set to 0 to release ONNX sessions after every request. Positive "
+            "values retain a bounded LRU cache in the runtime worker or in a "
+            "superuser direct-debug backend. Product query backends do not "
+            "hold model sessions.",
             &ii42_onnxruntime_session_cache_size,
             1,
             0,

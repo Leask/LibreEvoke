@@ -41,7 +41,7 @@ them for normal deployments.
 | --- | --- | --- |
 | `ii42.workspace_cache_bytes` | `32MB` | Maximum mutable query workspace retained by one backend after a query finishes. Workspaces larger than this are released at the end of the query. |
 | `ii42.workspace_idle_timeout` | `60s` | How long an idle backend may keep retained mutable workspace. Reclamation is lazy and happens the next time that backend touches a `ii42` index. |
-| `ii42.onnxruntime_session_cache_size` | `1` | Maximum retained ONNX Runtime sessions per backend for runtime-enabled builds. `0` releases a session after each query; positive values retain a bounded backend-local LRU cache, capped at `16`. |
+| `ii42.onnxruntime_session_cache_size` | `1` | Maximum retained ONNX Runtime sessions for the shared runtime worker or a superuser direct-debug backend. Product query backends do not hold model sessions. `0` releases a session after each request; positive values retain a bounded LRU cache, capped at `16`. |
 
 `workspace_cache_bytes = 0` releases mutable query workspace after every query.
 `workspace_cache_bytes = -1` keeps workspace without a size cap in the current
@@ -53,11 +53,12 @@ small fixed-size connection pools.
 query.
 
 `onnxruntime_session_cache_size = 0` is useful for cold-load tests and
-debugging model lifecycle issues. The default `1` avoids rebuilding the same
-ONNX session for repeated text queries on a backend. Values above `1` are useful
-when one connection serves multiple models, but the memory bound is per backend:
-effective retained sessions can reach `pool_size * cache_size`. Keep the value
-small until the promoted model artifact defines real memory costs.
+debugging model lifecycle issues. The default `1` lets the shared runtime
+worker keep one loaded model session for repeated text queries. It can also
+retain sessions in a superuser backend that calls the direct-debug
+`ii42_onnxruntime_query_atoms(...)` helper. Ordinary product query backends call
+the shared runtime worker and do not retain model sessions. Keep values above
+`1` small until the promoted model artifact defines real memory costs.
 
 `workspace_idle_timeout = -1` disables idle-time workspace release. If both
 `workspace_cache_bytes` and `workspace_idle_timeout` are set to `-1`, the

@@ -2883,7 +2883,7 @@ AS 'MODULE_PATHNAME', 'ii42_onnxruntime_query_atoms'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 COMMENT ON FUNCTION ii42_onnxruntime_query_atoms(text, text) IS
-'Run an A172 ONNX text-to-atoms fixture and return atom ids and weights.';
+'Run a superuser-only direct-debug ONNX text-to-atoms request and return atom ids and weights. Product query uses the shared runtime service instead.';
 
 CREATE FUNCTION ii42_onnxruntime_cache_clear()
 RETURNS boolean
@@ -2891,7 +2891,7 @@ AS 'MODULE_PATHNAME', 'ii42_onnxruntime_cache_clear'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 COMMENT ON FUNCTION ii42_onnxruntime_cache_clear() IS
-'Clear the current backend ONNX Runtime session cache when runtime support is enabled.';
+'Clear the ONNX Runtime session cache for the current direct-debug backend or runtime worker process.';
 
 CREATE FUNCTION ii42_onnxruntime_cache_state()
 RETURNS jsonb
@@ -2899,7 +2899,7 @@ AS 'MODULE_PATHNAME', 'ii42_onnxruntime_cache_state'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 COMMENT ON FUNCTION ii42_onnxruntime_cache_state() IS
-'Inspect current backend ONNX Runtime session cache diagnostics.';
+'Inspect ONNX Runtime session cache diagnostics for the current direct-debug backend or runtime worker process.';
 
 CREATE FUNCTION ii42_runtime_service_status()
 RETURNS jsonb

@@ -146,7 +146,7 @@ generations and direct atom queries can still be used.
 | `ii42_a150_index_options` | `(index_name regclass)` | `jsonb` | Inspect raw A150/model-backed reloption parsing for compatibility diagnostics. | support |
 | `ii42_onnxruntime_build_info` | `()` | `jsonb` | Inspect compile-time ONNX Runtime support. | support |
 | `ii42_onnxruntime_probe` | `()` | `jsonb` | Probe ONNX Runtime C API availability. | support |
-| `ii42_onnxruntime_query_atoms` | `(model_path text, query_text text)` | `jsonb` | Direct-debug ONNX execution helper; product query does not use this cache. | support |
+| `ii42_onnxruntime_query_atoms` | `(model_path text, query_text text)` | `jsonb` | Superuser direct-debug ONNX execution helper; product query uses the shared runtime service instead. | support |
 | `ii42_onnxruntime_cache_state` | `()` | `jsonb` | Inspect the direct-debug ONNX session cache. | support |
 | `ii42_onnxruntime_cache_clear` | `()` | `int4` | Clear the direct-debug ONNX session cache. | support |
 | `ii42_sae_shared_resident_available` | `()` | `boolean` | Return whether the shared resident holder is available in this PostgreSQL process. | support |
