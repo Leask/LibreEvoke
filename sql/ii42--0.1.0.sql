@@ -2537,7 +2537,7 @@ AS 'MODULE_PATHNAME', 'ii42_sae_block_max_query'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION ii42_sae_block_max_query(bytea, text, tid[]) IS
-'Experimental read-only SAE block-max payload traversal.';
+'Research read-only SAE block-max payload traversal.';
 
 CREATE FUNCTION ii42_sae_block_max_query_generation(
     generation bytea,
@@ -2570,7 +2570,7 @@ COMMENT ON FUNCTION ii42_sae_block_max_query_generation(
     int4,
     tid[]
 ) IS
-'Experimental compact read-only SAE generation traversal with runtime query dimensions.';
+'Research compact read-only SAE generation traversal with runtime query dimensions.';
 
 CREATE FUNCTION ii42_sae_candidate_rerank_generation(
     generation bytea,
@@ -2610,7 +2610,7 @@ COMMENT ON FUNCTION ii42_sae_candidate_rerank_generation(
     int4,
     tid[]
 ) IS
-'Experimental read-only SAE v4 impact-head candidate generation with exact doc-vector rerank.';
+'Research read-only SAE v4 impact-head candidate generation with exact doc-vector rerank.';
 
 CREATE FUNCTION ii42_evidence_atom_query(
     generation bytea,
@@ -2646,7 +2646,7 @@ COMMENT ON FUNCTION ii42_evidence_atom_query(
     int4,
     tid[]
 ) IS
-'Experimental read-only EATMH001 evidence-atom payload query with impact-head candidate generation and exact doc-row rerank.';
+'Read-only evidence-atom payload query with impact-head candidate generation and exact doc-row rerank.';
 
 CREATE FUNCTION ii42_evidence_atom_validate(generation bytea)
 RETURNS text
@@ -2730,7 +2730,7 @@ AS 'MODULE_PATHNAME', 'ii42_unified_payload_query'
 LANGUAGE C STABLE PARALLEL SAFE;
 
 COMMENT ON FUNCTION ii42_unified_payload_query(bytea, text, tid[]) IS
-'Experimental read-only unified BM25+SAE payload query with shared candidate generation and doc-vector rerank.';
+'Research read-only unified BM25+SAE payload query with shared candidate generation and doc-vector rerank.';
 
 CREATE FUNCTION ii42_sae_generation_create_table(
     schema_name text,
@@ -2741,7 +2741,7 @@ AS 'MODULE_PATHNAME', 'ii42_sae_generation_create_table'
 LANGUAGE C VOLATILE;
 
 COMMENT ON FUNCTION ii42_sae_generation_create_table(text, text) IS
-'Create the experimental read-only SAE resident generation table contract.';
+'Create the SAE/evidence generation table contract used by model-backed indexes.';
 
 CREATE FUNCTION ii42_sae_generation_upsert(
     generation_table regclass,
@@ -2759,7 +2759,7 @@ COMMENT ON FUNCTION ii42_sae_generation_upsert(
     bytea,
     jsonb
 ) IS
-'Insert or replace an experimental SAE resident generation payload.';
+'Insert or replace a SAE/evidence generation payload.';
 
 CREATE FUNCTION ii42_sae_generation_publish_shared(
     generation_table regclass,
@@ -2810,7 +2810,7 @@ AS 'MODULE_PATHNAME', 'ii42_sae_generation_delete'
 LANGUAGE C VOLATILE;
 
 COMMENT ON FUNCTION ii42_sae_generation_delete(regclass, text) IS
-'Delete an experimental SAE resident generation payload by id.';
+'Delete a SAE/evidence generation payload by id.';
 
 CREATE FUNCTION ii42_sae_generation_list(
     generation_table regclass
@@ -2825,7 +2825,7 @@ AS 'MODULE_PATHNAME', 'ii42_sae_generation_list'
 LANGUAGE C STABLE;
 
 COMMENT ON FUNCTION ii42_sae_generation_list(regclass) IS
-'List experimental SAE resident generations and metadata.';
+'List SAE/evidence generations and metadata.';
 
 CREATE FUNCTION ii42_sae_generation_cache_clear()
 RETURNS void
@@ -2833,7 +2833,7 @@ AS 'MODULE_PATHNAME', 'ii42_sae_generation_cache_clear'
 LANGUAGE C VOLATILE;
 
 COMMENT ON FUNCTION ii42_sae_generation_cache_clear() IS
-'Clear the backend-local parsed SAE/evidence generation cache.';
+'Clear the per-backend parsed generation payload cache.';
 
 CREATE FUNCTION ii42_sae_generation_cache_state()
 RETURNS TABLE(
@@ -3126,7 +3126,7 @@ COMMENT ON FUNCTION ii42_sae_block_max_query_generation_by_id(
     int4,
     tid[]
 ) IS
-'Query an experimental SAE generation payload by id. When the generation is resident in the shared holder, the backend parses resident bytes before falling back to the durable generation table row.';
+'Query a research block-max generation payload by id. When the generation is resident in the shared holder, the backend parses resident bytes before falling back to the durable generation table row.';
 
 CREATE FUNCTION ii42_sae_candidate_rerank_generation_by_id(
     generation_table regclass,
@@ -3168,7 +3168,7 @@ COMMENT ON FUNCTION ii42_sae_candidate_rerank_generation_by_id(
     int4,
     tid[]
 ) IS
-'Query an experimental SAE v4 candidate-rerank resident payload by id.';
+'Query a research SAE v4 candidate-rerank resident payload by id.';
 
 CREATE FUNCTION ii42_evidence_atom_query_by_id(
     generation_table regclass,
@@ -3991,7 +3991,7 @@ COMMENT ON FUNCTION ii42_unified_payload_query_by_id(
     text,
     tid[]
 ) IS
-'Query an experimental unified BM25+SAE resident payload by id. When the
+'Query a research unified BM25+SAE resident payload by id. When the
 generation is published into the shared resident holder, the function reads the
 payload bytes from the holder before falling back to the generation table.';
 
@@ -6781,8 +6781,7 @@ AS $$
             'lexical_and_semantic_share_sparse_posting_lifecycle', true,
             'semantic_encoder_queue_owner', 'shared_holder',
             'semantic_encoder_queue_required', true,
-            'product_query_encoder_owner', 'shared_runtime_service',
-            'legacy_single_call_blockers_are_product_blockers', false
+            'product_query_encoder_owner', 'shared_runtime_service'
         ),
         'scheduler_model', jsonb_build_object(
             'uses_existing_ii42_maintenance_workers', true,

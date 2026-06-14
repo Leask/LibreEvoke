@@ -210,13 +210,13 @@ query path; production-facing model-backed search should use the
 
 | Function | Parameters | Returns | Purpose | Scope |
 |---|---|---|---|---|
-| `ii42_sae_block_max_query` | `(payload bytea, query_filter text = NULL, doc_tids tid[] = NULL)` | `SETOF record` | Experimental block-max payload traversal with filter text diagnostics. | support |
-| `ii42_sae_block_max_query_generation` | `(generation bytea, query_dims int4[], query_weights real[], k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Experimental compact SAE generation traversal with runtime query dimensions. | support |
-| `ii42_sae_block_max_query_generation_by_id` | `(generation_table regclass, generation_id text, query_dims int4[], query_weights real[], k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Stored-generation wrapper for the experimental block-max traversal. | support |
-| `ii42_sae_candidate_rerank_generation` | `(generation bytea, query_dims int4[], query_weights real[], k int4 = 100, active_dims int4 = 12, postings_per_dim int4 = 32, doc_tids tid[] = NULL)` | `SETOF record` | Experimental SAE candidate generation plus exact document-vector rerank. | support |
-| `ii42_sae_candidate_rerank_generation_by_id` | `(generation_table regclass, generation_id text, query_dims int4[], query_weights real[], k int4 = 100, active_dims int4 = 12, postings_per_dim int4 = 32, doc_tids tid[] = NULL)` | `SETOF record` | Stored-generation wrapper for experimental SAE candidate rerank. | support |
-| `ii42_unified_payload_query` | `(payload bytea, query_filter text = NULL, doc_tids tid[] = NULL)` | `SETOF record` | Experimental read-only unified BM25+SAE payload traversal. | support |
-| `ii42_unified_payload_query_by_id` | `(generation_table regclass, generation_id text, query_filter text = NULL, doc_tids tid[] = NULL)` | `SETOF record` | Stored-generation wrapper for experimental unified payload traversal. | support |
+| `ii42_sae_block_max_query` | `(payload bytea, query_filter text = NULL, doc_tids tid[] = NULL)` | `SETOF record` | Research block-max payload traversal with filter text diagnostics. | support |
+| `ii42_sae_block_max_query_generation` | `(generation bytea, query_dims int4[], query_weights real[], k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Research compact SAE generation traversal with runtime query dimensions. | support |
+| `ii42_sae_block_max_query_generation_by_id` | `(generation_table regclass, generation_id text, query_dims int4[], query_weights real[], k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Stored-generation wrapper for the research block-max traversal. | support |
+| `ii42_sae_candidate_rerank_generation` | `(generation bytea, query_dims int4[], query_weights real[], k int4 = 100, active_dims int4 = 12, postings_per_dim int4 = 32, doc_tids tid[] = NULL)` | `SETOF record` | Research SAE candidate generation plus exact document-vector rerank. | support |
+| `ii42_sae_candidate_rerank_generation_by_id` | `(generation_table regclass, generation_id text, query_dims int4[], query_weights real[], k int4 = 100, active_dims int4 = 12, postings_per_dim int4 = 32, doc_tids tid[] = NULL)` | `SETOF record` | Stored-generation wrapper for research SAE candidate rerank. | support |
+| `ii42_unified_payload_query` | `(payload bytea, query_filter text = NULL, doc_tids tid[] = NULL)` | `SETOF record` | Research read-only unified BM25+SAE payload traversal. | support |
+| `ii42_unified_payload_query_by_id` | `(generation_table regclass, generation_id text, query_filter text = NULL, doc_tids tid[] = NULL)` | `SETOF record` | Stored-generation wrapper for research unified payload traversal. | support |
 
 ### Mutable Lifecycle And Semantic Debt
 

@@ -145,7 +145,7 @@ python3 scripts/test_a211_medium_lifecycle_perf.py \
 This script verifies the current shared lifecycle shape for model-backed
 indexes: build, publish, text query through the shared runtime service,
 semantic debt recording for insert/update/delete, maintenance convergence,
-`REINDEX INDEX`, `DROP INDEX`, and the default no-backend-model fallback
+`REINDEX INDEX`, `DROP INDEX`, and the no caller-backend semantic generation
 contract. It is lifecycle and performance evidence, not a final retrieval
 quality claim.
 

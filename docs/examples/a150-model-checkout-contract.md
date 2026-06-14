@@ -168,49 +168,15 @@ To remove the attached generation:
 SELECT ii42_model_generation_delete('docs_body_a150_idx'::regclass);
 ```
 
-## A160 Historical Read-Only Query Contract
+## Current Runtime And Mutable Path
 
-This section records the A160 read-only query contract that preceded the
-current product path. The current product path also supports shared-runtime
-`query text -> atoms`, mutable semantic debt maintenance, and product-facing
-`ii42_model_search(...)`; see
-[Model-Backed Index Quickstart](model-backed-index-quickstart.md) and
-[Model-Backed Operations Guide](model-backed-operations-guide.md).
+A150 is now only the model checkout and registry compatibility layer. The
+current product path adds shared-runtime text-to-atoms, runtime-backed document
+generation build helpers, product-facing `ii42_model_search(...)`, and A211
+mutable semantic debt maintenance. For current end-to-end examples, use
+[`model-backed-index-quickstart.md`](model-backed-index-quickstart.md) and
+[`model-backed-operations-guide.md`](model-backed-operations-guide.md).
 
-The A160 contract connected index metadata to a precomputed evidence-atom
-generation and accepted query atoms directly.
-
-The helper validates generation compatibility before running the scorer. It
-rejects missing generation rows, model-id mismatches, atom-space mismatches, and
-scoring-profile mismatches.
-It also rejects empty atom queries, atom/weight length mismatches, null atom or
-weight elements, and non-positive `k`.
-
-Use `ii42_model_index_status(...)` for non-throwing diagnostics during
-deployment. It reports index metadata, generation metadata, compatibility
-status, compatibility errors, and backend-local generation cache state.
-
-```sql
-SELECT *
-FROM ii42_model_query_atoms(
-    'docs_body_a150_idx'::regclass,
-    ARRAY[10, 42, 99]::int4[],
-    ARRAY[1.0, 0.7, 0.4]::real[],
-    20
-);
-```
-
-## Historical A150/A160 Scope
-
-The original A150/A160 productization slice was a registry, index-metadata, and
-read-only generation-query layer. It deliberately did not execute the encoder
-inside PostgreSQL yet. The current product path has since added shared-runtime
-text-to-atoms, runtime-backed document generation build helpers, model preload
-diagnostics, and mutable semantic debt maintenance on top of this
-generation-aware contract.
-
-The runtime boundary is documented in
-[`a170-runtime-contract.md`](a170-runtime-contract.md).
-
-For an end-to-end SQL flow using the current model-backed surface, see
-[`model-backed-index-quickstart.md`](model-backed-index-quickstart.md).
+The earlier A170 runtime milestone remains available as historical background in
+[`a170-runtime-contract.md`](a170-runtime-contract.md), but it is not the active
+product lifecycle contract.

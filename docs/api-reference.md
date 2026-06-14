@@ -396,7 +396,7 @@ base-sized mask.
 readiness under `shared_holder_readiness` for model-backed operational checks.
 `ii42_unified_payload_query_by_id(...)` and
 `ii42_sae_block_max_query_generation_by_id(...)` also participate in the
-generation-table holder contract for experimental UBMX `block_max` payloads:
+generation-table holder contract for research UBMX `block_max` payloads:
 they first try to attach resident bytes, then fall back to the durable
 generation table row when shared memory is unavailable or not yet populated.
 When a holder is available, durable fallback loads publish compact
