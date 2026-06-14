@@ -1,18 +1,18 @@
 # Model-Backed Index Quickstart
 
 This quickstart covers the current II-42 BM25+SAE product path: model
-checkout validation, model-backed generation publish/query, and the A211
-eventual mutable lifecycle. It does not require pgvector, VectorChord, or
-query-time dense retrieval.
+checkout validation, model-backed generation publish/query, shared-runtime
+text encoding, and eventual mutable lifecycle. It does not require pgvector,
+VectorChord, or query-time dense retrieval.
 
 Current scope:
 
-- A150 model registry and checkout validation;
-- A160 model-backed resident generation query;
+- model registry and checkout validation;
+- model-backed resident generation query;
 - query atoms are supplied directly for production parity checks;
-- A170 string-query path validates runtime metadata and routes deterministic
-  mock fixtures through the same generation path;
-- A211 eventual mutable overlay/debt maintenance shares the normal ii42 sparse
+- string-query path validates runtime metadata and routes deterministic mock
+  fixtures or ONNX-backed runtime output through the same generation path;
+- eventual mutable overlay/debt maintenance shares the normal ii42 sparse
   posting lifecycle;
 - ONNX Runtime manifests are accepted by the contract, but ONNX product text
   execution requires CPU runtime support and the shared runtime worker from
@@ -62,8 +62,8 @@ match the generation metadata before model-backed query helpers will score.
 
 ## 4. Publish A Prebuilt Generation
 
-Current A160 accepts a prebuilt evidence-atom payload. The product helper writes
-the required compatibility metadata from the index.
+The product path accepts a prebuilt evidence-atom payload. The helper writes the
+required compatibility metadata from the index.
 
 ```sql
 SELECT ii42_model_generation_upsert(
@@ -287,8 +287,8 @@ diagnostic wrapper used by tests and tooling, but new product examples should
 prefer `ii42_model_search(...)`.
 
 Current builds support deterministic `runtime = "mock"` fixtures for parity
-tests and validate `runtime = "onnxruntime"` A170 manifests. ONNX execution is
-connected through this same function once the runtime-enabled build and model
+tests and validate `runtime = "onnxruntime"` manifests. ONNX execution uses the
+same function once the runtime-enabled build, shared runtime worker, and model
 artifact are installed.
 
 ## 8. Delete The Attached Generation
@@ -297,7 +297,8 @@ artifact are installed.
 SELECT ii42_model_generation_delete('docs_body_ii42_idx'::regclass);
 ```
 
-## Next Milestone
+## Runtime Text Query
 
-A170 runtime-enabled builds load the configured runtime checkout and turn query
-strings into atoms before calling the same model-backed generation query path.
+Runtime-enabled builds load the configured checkout through the shared runtime
+worker and turn query strings into atoms before calling the same model-backed
+generation query path.

@@ -10724,7 +10724,7 @@ COMMENT ON FUNCTION ii42_model_query_atoms(
     int4,
     tid[]
 ) IS
-'A160 read-only atom-query helper. It resolves generation metadata from an ii42 index and queries a precomputed evidence-atom generation.';
+'Atom-query helper for model-backed ii42 indexes. It resolves generation metadata from an ii42 index and queries a precomputed evidence-atom generation.';
 
 CREATE FUNCTION ii42_model_mutable_query_atoms(
     index_name regclass,
@@ -12080,9 +12080,10 @@ COMMENT ON FUNCTION ii42_model_query_text(
     tid[]
 ) IS
 $ii42_comment$
-A170 lower-level string-to-atoms query boundary. Current builds validate runtime
-metadata and support deterministic mock fixtures; ONNX Runtime execution is
-wired through this contract when the runtime-enabled build is available.
+Lower-level string-to-atoms query boundary for model-backed ii42 indexes.
+Current builds validate runtime metadata and support deterministic mock
+fixtures; ONNX Runtime execution uses this contract when the runtime-enabled
+build and shared runtime worker are available.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_search(
