@@ -140,7 +140,7 @@ Use:
 
 ## Check Mutable Maintenance Status
 
-Inspect the A200 mutable hybrid maintenance contract:
+Inspect the A211 mutable hybrid maintenance contract:
 
 ```sql
 SELECT ii42_model_mutable_maintenance_contract();
@@ -154,7 +154,7 @@ SELECT ii42_model_mutable_maintenance_status(
 );
 ```
 
-Current A200f status is intentionally conservative:
+Current A211 status is intentionally conservative:
 
 - it confirms that BM25+SAE uses one whole-index consistency policy;
 - it confirms that no separate SAE scheduler is introduced;
@@ -164,11 +164,12 @@ Current A200f status is intentionally conservative:
 - it reports overlay counters from `semantic_overlay_table` when the index
   reloption is configured;
 - it marks semantic debt as worker-ready;
-- it reports A200e semantic threshold, batch, WAL-backed relation, and
+- it reports semantic threshold, batch, WAL-backed relation, and
   compaction pressure through `ii42_model_semantic_maintenance_plan(...)`;
 - configured foreground semantic-debt recording and retired-generation cleanup
   are available;
-- native compaction into index-AM pages remains future work.
+- semantic convergence stays on the shared sparse-posting generation path rather
+  than a separate semantic lifecycle.
 
 Record one document that needs semantic encoding:
 
@@ -185,7 +186,7 @@ SELECT ii42_model_semantic_debt_record(
 );
 ```
 
-Foreground DML-facing code should prefer the configured A200f bridge so it does
+Foreground DML-facing code should prefer the configured A211 bridge so it does
 not hard-code the debt table:
 
 ```sql

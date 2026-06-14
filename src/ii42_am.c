@@ -4774,7 +4774,7 @@ ii42_model_semantic_debt_resolve_c(PG_FUNCTION_ARGS)
         "    SELECT count(*)::int4 AS rows_affected FROM updated"
         ") "
         "SELECT jsonb_build_object("
-        "    'api_version', 'A200d',"
+        "    'api_version', 'A211',"
         "    'operation', 'semantic_debt_resolve',"
         "    'resolver', 'c_semantic_debt_resolve',"
         "    'index_name', $2::regclass::text,"
@@ -8543,7 +8543,7 @@ ii42_init_reloptions(void)
     add_string_reloption(
         ii42_relopt_kind,
         "semantic_overlay_table",
-        "A200 mutable semantic delta/tombstone overlay table",
+        "A211 mutable semantic delta/tombstone overlay table",
         NULL,
         NULL,
         AccessExclusiveLock
@@ -8551,7 +8551,7 @@ ii42_init_reloptions(void)
     add_string_reloption(
         ii42_relopt_kind,
         "semantic_debt_table",
-        "A200 mutable semantic debt ledger table",
+        "A211 mutable semantic debt ledger table",
         NULL,
         NULL,
         AccessExclusiveLock
@@ -13849,7 +13849,7 @@ ii42_am_should_defer_text_delta_to_shared_worker(
      * Only skip foreground delta materialization when the base generation for
      * this query is actually held by the shared-preload arena. A backend-local
      * cache entry in a shared-preload-capable server should keep the existing
-     * bounded local overlay behavior; the A210 offload rule is specifically
+     * bounded local overlay behavior; the shared-holder offload rule is
      * about protecting hot resident shared generations from per-backend delta
      * rebuilds.
      */
@@ -14194,7 +14194,7 @@ ii42_am_try_publish_shared_text_delta(
     }
 
     /*
-     * A210 stores append-only lexical deltas as a reusable shared mini-index.
+     * ii42 stores append-only lexical deltas as a reusable shared mini-index.
      * Textlike indexes build that mini-index from tokens; int4[] indexes build
      * it from already-tokenized ids. Tombstones use a separate shared negative
      * generation and query-time filter.
@@ -16089,10 +16089,10 @@ ii42_am_eventual_background_maintenance_due(
      * threshold before background convergence starts. This is the issue #18
      * failure mode: the shared base generation is healthy and resident, but
      * fresh rows live only as pending/delta debt, and connection-pool backends
-     * must not each build a private text delta. A210 first checks whether the
-     * matching shared text/tombstone delta generation already covers that debt;
-     * only uncovered resident debt is due so maintenance can publish the shared
-     * layer instead of pushing the work into foreground queries.
+     * must not each build a private text delta. The worker first checks whether
+     * the matching shared text/tombstone delta generation already covers that
+     * debt; only uncovered resident debt is due so maintenance can publish the
+     * shared layer instead of pushing the work into foreground queries.
      */
     if (pending_total > 0 &&
         ii42_am_shared_preload_cache_available())
@@ -29857,10 +29857,10 @@ ii42_am_try_publish_sql_semantic_delta_generation(
     bool isnull;
 
     /*
-     * The A210 semantic delta bridge currently lives in SQL/generation-table
-     * storage. Preload workers can still make hot model-backed indexes useful
-     * by publishing that reusable generation before the first pooled backend
-     * discovers and locally rebuilds the semantic delta payload.
+     * Semantic delta materialization lives in SQL/generation-table storage and
+     * is published through the shared sparse-posting lifecycle. Preload workers
+     * can make hot model-backed indexes useful before pooled backends encounter
+     * semantic freshness debt.
      */
     if (RecoveryInProgress())
     {
@@ -30044,10 +30044,10 @@ ii42_am_try_maintain_sql_semantic_delta(
     char *maintain_result = NULL;
 
     /*
-     * A210 keeps semantic debt in SQL bridge tables. Maintenance workers should
-     * consume that debt through the same touch/worker path as lexical delta
-     * maintenance, instead of falling through to a full base rebuild for a
-     * semantic-only tail.
+     * Semantic debt stays in SQL bridge tables until the normal maintenance
+     * worker consumes it through the same touch/worker path as lexical delta
+     * maintenance, instead of falling through to a full base rebuild just
+     * because semantic freshness debt is pending.
      */
     if (RecoveryInProgress())
     {
@@ -31278,7 +31278,7 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
                 {
                     /*
                      * Semantic bridge maintenance is allowed to fail or make
-                     * no progress without promoting that semantic-only tail
+                     * no progress without promoting semantic freshness debt
                      * into a base BM25 rebuild. The lexical AM still owns the
                      * relation-wide rebuild decision; semantic debt should
                      * either converge through the reusable delta bridge or stay
@@ -31325,7 +31325,7 @@ ii42_am_try_maintain_index_oid(Oid index_oid)
         else if (use_online && result == NULL)
         {
             /*
-             * Try-maintain may be woken by semantic-only metadata or by stale
+             * Try-maintain may be woken by semantic debt metadata or by stale
              * scheduler state. Do not turn that into a lexical base rebuild:
              * full/online rebuild should only run when the shared sparse posting
              * lifecycle says lexical base convergence is due.

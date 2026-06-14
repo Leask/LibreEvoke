@@ -270,11 +270,14 @@ def smoke_sql(model_path: Path) -> str:
             OR (
                 contract#>>'{{lifecycle_model,lexical_and_semantic_share_sparse_posting_lifecycle}}'
             )::boolean IS DISTINCT FROM true
-            OR contract#>>'{{a200_scope,semantic_encoder_queue_owner}}'
+            OR contract#>>'{{product_scope,semantic_encoder_queue_owner}}'
                 <> 'shared_holder'
             OR (
                 contract
-                #>>'{{a200_scope,backend_local_model_session_allowed_for_product_query}}'
+                #>>'{{product_scope,backend_local_model_session_allowed_for_product_query}}'
+            )::boolean IS DISTINCT FROM false
+            OR (
+                contract#>>'{{product_scope,index_am_owns_query_encoder}}'
             )::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION 'final lifecycle contract mismatch: %', contract;
         END IF;

@@ -309,12 +309,6 @@ Important:
 - `ii42_generation_cache_state(regclass)`
 - `ii42_generation_cache_state_json(regclass)`
 - `ii42_generation_cache_preload(regclass)`
-- `ii42_model_semantic_debt_native_log_snapshot(debt_table regclass,
-  index_name regclass)`
-- `ii42_model_semantic_debt_native_log_consistency(debt_table regclass,
-  index_name regclass)`
-- `ii42_model_semantic_debt_native_log_records(debt_table regclass,
-  index_name regclass)`
 
 `ii42_index_maintain(...)` is intended for scheduled convergence of
 pending or stale indexes. It no-ops when no maintenance is needed.
@@ -375,8 +369,8 @@ by a current shared delta/tombstone generation.
 The `shared_preload.generic_blob_*` fields report model/evidence generation
 bytes that live in the shared arena but are not relation-backed BM25 base,
 text-delta, or tombstone entries. These counters are the pressure diagnostics
-for A210 shared-resident model blobs: unreferenced generic blobs can be evicted
-when a hot relation-backed generation needs the arena.
+for shared-resident model blobs: unreferenced generic blobs can be evicted when a
+hot relation-backed generation needs the arena.
 The `maintenance.foreground_delta_offload_wakeups` and
 `maintenance.foreground_delta_local_builds` counters distinguish two very
 different foreground outcomes: shared-holder resident queries that defer delta
@@ -468,20 +462,11 @@ actually used:
 available generation-cache tier for the current deployment. In a configured
 shared-preload deployment it can populate the main shared-memory arena before
 application traffic reaches an index; otherwise it warms the DSM tier for
-share-eligible generations or the selected backend-local path for small
-indexes. For model-backed mutable indexes, the diagnostic string also reports
-native semantic payload and native semantic debt-log pages prewarmed from the
-index relation.
-
-`ii42_model_semantic_debt_native_log_snapshot(...)` returns the deterministic
-SQL-ledger snapshot that should be stored in native semantic debt-log pages.
-`ii42_model_semantic_debt_native_log_consistency(...)` compares that expected
-snapshot with the native page payload and reports whether the debt-log lifecycle
-is synchronized. `ii42_model_semantic_debt_native_log_records(...)` expands the
-validated native page payload into a row stream, including encode text, that
-future native semantic ingestion can consume. These helpers are
-diagnostics/staging surfaces for mutable model-backed indexes; they do not make
-native semantic posting ingestion authoritative.
+share-eligible generations or the selected backend-local path for small indexes.
+For model-backed mutable indexes, semantic freshness is tracked by the SQL debt
+ledger and converged by the same shared sparse-posting generation path as the
+lexical delta/tombstone layers; preload does not expose a separate semantic
+debt-log lifecycle.
 
 `ii42_sae_generation_shared_resident(generation_table, generation_id,
 payload_kind)` is a generation-specific residency probe. It returns `false`

@@ -6850,7 +6850,7 @@ AS $$
             'base_generation_upsert_invalidates_semantic_materialization', true,
             'large_corpus_threshold_plan_available', true
         ),
-        'a200_scope', jsonb_build_object(
+        'product_scope', jsonb_build_object(
             'adds_status_shape', true,
             'changes_write_path', true,
             'changes_query_path', true,
@@ -6879,17 +6879,16 @@ AS $$
         ) || jsonb_build_object(
             'c_spi_query_time_encoder_invocation_attached', true,
             'c_spi_query_time_encoder_failure_accounting_attached', true,
-            'embedded_index_am_query_encoder_attached', false,
-            'embedded_index_am_query_encoder_required', false,
-            'embedded_index_am_query_encoder_blocker',
-                'not_required_shared_holder_encoder_queue',
+            'index_am_owns_query_encoder', false,
+            'index_am_query_encoder_required', false,
+            'index_am_query_encoder_blocker',
+                'not_product_path_shared_holder_encoder_queue',
             'current_query_encoder_model_holder', 'shared_runtime_service',
             'backend_local_model_session_allowed_for_product_query', false,
             'remaining_model_index_work',
-                'shared-holder encoder queue hardening and stress coverage',
+                'model artifact validation and stress coverage',
             'remaining_model_index_scope',
                 jsonb_build_array(
-                    'shared-holder encoder queue ownership',
                     'crash-restart-vacuum-concurrency stress coverage',
                     'shared sparse lifecycle stress coverage'
                 ),
@@ -6970,9 +6969,9 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_overlay_create_table(text, text) IS
 $ii42_comment$
-Create the A200b SQL delta/tombstone overlay table contract. This is a
-prototype relation-owned overlay for validating mutable semantic behavior
-before semantic debt is stored directly in ii42 index-AM pages.
+Create the A211 SQL delta/tombstone overlay table contract. The overlay feeds
+the shared sparse posting generation lifecycle; it is not a second native
+semantic storage path.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_delta_upsert(
@@ -7065,7 +7064,7 @@ BEGIN
     GET DIAGNOSTICS row_count = ROW_COUNT;
 
     RETURN jsonb_build_object(
-        'api_version', 'A200b',
+        'api_version', 'A211',
         'operation', 'delta_upsert',
         'index_name', index_name::text,
         'overlay_table', overlay_table::text,
@@ -7089,9 +7088,9 @@ COMMENT ON FUNCTION ii42_model_mutable_delta_upsert(
     jsonb
 ) IS
 $ii42_comment$
-Upsert one A200b semantic delta document into the mutable overlay. This
-prototype records visible semantic postings without changing foreground
-index-AM DML paths.
+Upsert one A211 semantic delta document into the mutable overlay. Maintenance
+publishes these rows through the same shared sparse posting lifecycle as the
+lexical path.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_tombstone(
@@ -7163,7 +7162,7 @@ BEGIN
     GET DIAGNOSTICS row_count = ROW_COUNT;
 
     RETURN jsonb_build_object(
-        'api_version', 'A200b',
+        'api_version', 'A211',
         'operation', 'tombstone',
         'index_name', index_name::text,
         'overlay_table', overlay_table::text,
@@ -7184,7 +7183,7 @@ COMMENT ON FUNCTION ii42_model_mutable_tombstone(
     jsonb
 ) IS
 $ii42_comment$
-Record one A200b tombstone in the mutable overlay. Query helpers use these
+Record one A211 tombstone in the mutable overlay. Query helpers use these
 tombstones to skip base or delta documents before final top-k ranking.
 $ii42_comment$;
 
@@ -7226,7 +7225,7 @@ BEGIN
     USING index_name::oid, generation_id;
 
     RETURN jsonb_build_object(
-        'api_version', 'A200b',
+        'api_version', 'A211',
         'index_name', index_name::text,
         'overlay_table', overlay_table::text,
         'generation_id', generation_id,
@@ -7241,14 +7240,14 @@ BEGIN
         'semantic_delta_bytes', COALESCE(stats.semantic_delta_bytes, 0),
         'latest_update', stats.latest_update,
         'query_uses_base_plus_delta_overlay', true,
-        'next_implementation_step', 'shared_holder_encoder_queue_hardening'
+        'lifecycle_status', 'shared_sparse_lifecycle_active'
     );
 END;
 $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_overlay_status(regclass, regclass) IS
 $ii42_comment$
-Return A200b overlay counters for a model-backed ii42 index. These counters
+Return A211 overlay counters for a model-backed ii42 index. These counters
 represent the SQL overlay feeding the shared sparse posting lifecycle.
 $ii42_comment$;
 
@@ -7277,7 +7276,7 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_semantic_delta_generation_id(regclass) IS
 $ii42_comment$
-Return the deterministic A210 semantic delta generation id for a model-backed
+Return the deterministic A211 semantic delta generation id for a model-backed
 index. The id keeps semantic delta payloads separate from the immutable base
 generation while sharing the same generation table/cache contract.
 $ii42_comment$;
@@ -7334,7 +7333,7 @@ BEGIN
     USING index_name::oid, generation_id;
 
     RETURN jsonb_build_object(
-        'api_version', 'A210',
+        'api_version', 'A211',
         'index_oid', index_name::oid,
         'index_name', index_name::text,
         'overlay_table', overlay_table::text,
@@ -7353,7 +7352,7 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_overlay_signature(regclass, regclass) IS
 $ii42_comment$
-Return the A210 semantic overlay identity used to decide whether a published
+Return the A211 semantic overlay identity used to decide whether a published
 semantic delta generation still matches the SQL overlay. This is the SQL
 bridge used by the shared sparse-posting lifecycle.
 $ii42_comment$;
@@ -7415,7 +7414,7 @@ BEGIN
             delta_generation_id
         );
         RETURN jsonb_build_object(
-            'api_version', 'A210',
+            'api_version', 'A211',
             'operation', 'semantic_delta_publish',
             'published', false,
             'reason', 'no_semantic_delta_rows',
@@ -7466,7 +7465,7 @@ BEGIN
             delta_generation_id
         );
         RETURN jsonb_build_object(
-            'api_version', 'A210',
+            'api_version', 'A211',
             'operation', 'semantic_delta_publish',
             'published', false,
             'reason', 'all_delta_rows_tombstoned',
@@ -7489,7 +7488,7 @@ BEGIN
     );
     publish_metadata := jsonb_build_object(
         'role', 'semantic_delta',
-        'api_version', 'A210',
+        'api_version', 'A211',
         'builder', 'ii42_evidence_atom_build_compact_generation_from_table',
         'payload_format', 'EATMH002',
         'compact_payload', true,
@@ -7531,7 +7530,7 @@ BEGIN
     );
 
     RETURN jsonb_build_object(
-        'api_version', 'A210',
+        'api_version', 'A211',
         'operation', 'semantic_delta_publish',
         'published', true,
         'shared_resident_published', shared_resident_published,
@@ -7553,7 +7552,7 @@ COMMENT ON FUNCTION ii42_model_mutable_semantic_delta_publish(
     int4
 ) IS
 $ii42_comment$
-Materialize the current A200 SQL semantic overlay into a reusable A210 semantic
+Materialize the current A211 SQL semantic overlay into a reusable A211 semantic
 delta generation. The resulting EATMH payload follows the same sparse-posting
 lifecycle as lexical debt and may be published into the shared resident holder
 for hot indexes. It is not mirrored into a separate semantic storage lifecycle.
@@ -7601,7 +7600,7 @@ BEGIN
     IF NULLIF(options->>'semantic_overlay_table', '') IS NULL
         OR NULLIF(options->>'generation_table', '') IS NULL THEN
         RETURN jsonb_build_object(
-            'api_version', 'A210',
+            'api_version', 'A211',
             'index_name', index_name::text,
             'semantic_delta_generation_available', false,
             'materialized_generation_exists', false,
@@ -7670,7 +7669,7 @@ BEGIN
         overlay_signature_complete := true;
     ELSE
         overlay_signature := jsonb_build_object(
-            'api_version', 'A210',
+            'api_version', 'A211',
             'index_oid', index_name::oid,
             'index_name', index_name::text,
             'overlay_table', overlay_table::text,
@@ -7755,7 +7754,7 @@ BEGIN
     END;
 
     RETURN jsonb_build_object(
-        'api_version', 'A210',
+        'api_version', 'A211',
         'index_name', index_name::text,
         'generation_table', generation_table::text,
         'base_generation_id', generation_id,
@@ -7844,7 +7843,7 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_semantic_delta_status(regclass) IS
 $ii42_comment$
-Report whether the A210 reusable semantic delta generation exists and still
+Report whether the A211 reusable semantic delta generation exists and still
 matches the current SQL overlay signature. Operators and maintenance workers
 use this to decide whether to publish/delete or republish a materialized
 semantic delta. When a shared resident holder is available,
@@ -7956,7 +7955,7 @@ BEGIN
     END;
 
     RETURN jsonb_build_object(
-        'api_version', 'A210',
+        'api_version', 'A211',
         'operation', 'model_mutable_realtime_readiness',
         'index_name', index_name::text,
         'consistency_policy', consistency_policy,
@@ -7981,7 +7980,7 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_realtime_readiness(regclass) IS
 $ii42_comment$
-Return the narrow A210 realtime semantic-readiness preflight for mutable model
+Return the narrow A211 realtime semantic-readiness preflight for mutable model
 queries. It reads only index reloptions, semantic debt counters, and semantic
 delta currentness. It short-circuits before semantic-delta status when eventual
 policy or pending semantic debt already determines the result; it intentionally
@@ -8006,7 +8005,7 @@ BEGIN
     options := ii42_index_model_options(index_name);
     IF NULLIF(options->>'generation_table', '') IS NULL THEN
         RETURN jsonb_build_object(
-            'api_version', 'A210',
+            'api_version', 'A211',
             'operation', 'semantic_delta_publish_shared',
             'published', false,
             'reason', 'generation_table_unconfigured',
@@ -8024,7 +8023,7 @@ BEGIN
         false
     ) THEN
         RETURN jsonb_build_object(
-            'api_version', 'A210',
+            'api_version', 'A211',
             'operation', 'semantic_delta_publish_shared',
             'published', false,
             'reason', 'materialized_generation_not_current',
@@ -8040,7 +8039,7 @@ BEGIN
         false
     ) THEN
         RETURN jsonb_build_object(
-            'api_version', 'A210',
+            'api_version', 'A211',
             'operation', 'semantic_delta_publish_shared',
             'published', false,
             'reason', 'base_generation_not_shared_resident',
@@ -8058,7 +8057,7 @@ BEGIN
     );
 
     RETURN jsonb_build_object(
-        'api_version', 'A210',
+        'api_version', 'A211',
         'operation', 'semantic_delta_publish_shared',
         'published', published,
         'reason',
@@ -8082,7 +8081,7 @@ COMMENT ON FUNCTION ii42_model_mutable_semantic_delta_publish_shared(
     regclass
 ) IS
 $ii42_comment$
-Publish the current materialized A210 semantic delta generation into the shared
+Publish the current materialized A211 semantic delta generation into the shared
 resident holder without rebuilding the generation row. Maintenance uses this
 when the durable generation table is current but shared memory lost or evicted
 its resident copy. The index base generation must already be shared-resident;
@@ -8151,9 +8150,9 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_semantic_debt_create_table(text, text) IS
 $ii42_comment$
-Create the A200c semantic debt ledger table. This table is keyed by ii42 index
+Create the A211 semantic debt ledger table. This table is keyed by ii42 index
 OID and generation id so it can participate in the same maintenance status and
-future worker scheduling model without introducing a separate SAE scheduler.
+worker scheduling model without introducing a separate SAE scheduler.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_semantic_debt_record(
@@ -8257,7 +8256,7 @@ BEGIN
     );
 
     RETURN jsonb_build_object(
-        'api_version', 'A200c',
+        'api_version', 'A211',
         'operation', 'semantic_debt_record',
         'index_name', index_name::text,
         'debt_table', debt_table::text,
@@ -8284,7 +8283,7 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_record(
     jsonb
 ) IS
 $ii42_comment$
-Record or replace one A200c semantic debt row for a model-backed ii42 index.
+Record or replace one A211 semantic debt row for a model-backed ii42 index.
 This helper is intentionally SQL-ledger-only: it must not publish semantic
 generation bytes from the caller's transaction. Existing ii42 maintenance
 workers consume the SQL ledger after commit while they hold the per-index
@@ -8315,7 +8314,7 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_resolve_c(
     jsonb
 ) IS
 $ii42_comment$
-C/SPI implementation of the A200d semantic debt state transition. The public
+C/SPI implementation of the A211 semantic debt state transition. The public
 SQL wrapper validates state and resolves model options, while this helper owns
 the guarded row update and attempt/error accounting.
 $ii42_comment$;
@@ -8373,8 +8372,8 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_resolve(
     jsonb
 ) IS
 $ii42_comment$
-Resolve pending A200c semantic debt rows as encoded, cleared, or failed. This
-is the worker-facing state transition used by A200d/A200e semantic maintenance
+Resolve pending A211 semantic debt rows as encoded, cleared, or failed. This
+is the worker-facing state transition used by A211 semantic maintenance
 paths. Callers may pass
 `expected_debt_id`, `expected_operation`, `expected_input_text_hash`, or
 `expected_base_doc_ord` in metadata to make a worker resolve only the exact row
@@ -8453,7 +8452,7 @@ BEGIN
             OR COALESCE(stats.failed_rows, 0) > 0,
         'latest_update', stats.latest_update,
         'last_semantic_encode_error', stats.latest_error,
-        'next_implementation_step', 'shared_holder_encoder_queue_hardening'
+        'lifecycle_status', 'shared_sparse_lifecycle_active'
     );
 END;
 $$;
@@ -8671,7 +8670,7 @@ BEGIN
     END;
 
     RETURN jsonb_build_object(
-        'api_version', 'A200e',
+        'api_version', 'A211',
         'operation', 'semantic_maintenance_plan',
         'index_name', index_name::text,
         'maintenance_due', maintenance_due,
@@ -8752,7 +8751,7 @@ BEGIN
         'semantic_delta_generation', COALESCE(
             semantic_delta_status,
             jsonb_build_object(
-                'api_version', 'A210',
+                'api_version', 'A211',
                 'semantic_delta_generation_available', false,
                 'materialized_generation_current', false,
                 'needs_publish', materialized_delta_needs_publish,
@@ -8791,7 +8790,7 @@ COMMENT ON FUNCTION ii42_model_semantic_maintenance_plan(regclass) IS
 $ii42_comment$
 Return the A211 semantic maintenance plan for a model-backed ii42 index. The
 plan derives worker batch size and semantic debt/delta pressure for the single
-ii42 sparse-posting lifecycle. SAE does not introduce a semantic-only scheduler:
+ii42 sparse-posting lifecycle. SAE does not introduce a separate scheduler:
 the only SAE-specific stage is the shared-holder encoder queue that produces
 the same kind of semantic debt rows consumed by this worker path.
 $ii42_comment$;
@@ -8838,7 +8837,7 @@ BEGIN
     );
 
     RETURN result || jsonb_build_object(
-        'api_version', 'A200f',
+        'api_version', 'A211',
         'configured_debt_table', debt_table::text,
         'foreground_dml_bridge', true
     );
@@ -8856,7 +8855,7 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_record_index(
 ) IS
 $ii42_comment$
 Record semantic debt through the index's configured debt-table reloption. This
-A200f bridge is the foreground DML-facing SQL contract for the shared
+A211 bridge is the foreground DML-facing SQL contract for the shared
 sparse-posting lifecycle.
 $ii42_comment$;
 
@@ -8884,7 +8883,7 @@ BEGIN
     requested_rows := COALESCE(cardinality(doc_keys), 0);
     IF requested_rows = 0 THEN
         RETURN jsonb_build_object(
-            'api_version', 'A210',
+            'api_version', 'A211',
             'operation', 'semantic_debt_record_index_batch',
             'index_name', index_name::text,
             'requested_rows', 0,
@@ -9023,7 +9022,7 @@ BEGIN
     );
 
     RETURN jsonb_build_object(
-        'api_version', 'A210',
+        'api_version', 'A211',
         'operation', 'semantic_debt_record_index_batch',
         'index_name', index_name::text,
         'configured_debt_table', debt_table::text,
@@ -9049,7 +9048,7 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_record_index_batch(
 ) IS
 $ii42_comment$
 Record or replace a batch of semantic debt rows through the index's configured
-debt-table reloption. A210 uses this from VACUUM exact-delete callbacks so one
+debt-table reloption. A211 uses this from VACUUM exact-delete callbacks so one
 bulk-delete pass can record all semantic delete debt while preserving the SQL
 ledger as the current authority. Debt synchronization is deferred to the normal
 maintenance path so foreground index-AM callbacks never publish non-MVCC
@@ -9119,7 +9118,7 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_mutable_compaction_plan(regclass) IS
 $ii42_comment$
-Return the A200f/A200g compaction plan for mutable model-backed indexes. Active
+Return the A211 compaction plan for mutable model-backed indexes. Active
 generation compaction still requires publishing a rebuilt generation; this
 function exposes whether the SQL overlay/debt state is ready for that step,
 and whether retired generation rows can be finalized.
@@ -9205,7 +9204,7 @@ BEGIN
         EXCEPTION WHEN others THEN
             semantic_delta_finalize_error := SQLERRM;
             semantic_delta_finalize := jsonb_build_object(
-                'api_version', 'A210',
+                'api_version', 'A211',
                 'operation', 'semantic_delta_finalize',
                 'cleared', false,
                 'error', semantic_delta_finalize_error
@@ -9237,7 +9236,7 @@ COMMENT ON FUNCTION ii42_model_mutable_compaction_finalize(
     jsonb
 ) IS
 $ii42_comment$
-Finalize A200f SQL overlay/debt rows for retired semantic generations after an
+Finalize A211 SQL overlay/debt rows for retired semantic generations after an
 operator or worker has published a rebuilt active generation. The helper refuses
 to clear rows for the current active generation. Semantic delta cleanup uses the
 same generation-table/shared-resident path as normal semantic maintenance.
@@ -9287,7 +9286,7 @@ BEGIN
     IF NULLIF(options->>'semantic_overlay_table', '') IS NULL
         OR NULLIF(options->>'semantic_debt_table', '') IS NULL THEN
         RETURN jsonb_build_object(
-            'api_version', 'A200e',
+            'api_version', 'A211',
             'operation', 'semantic_debt_maintain',
             'index_name', index_name::text,
             'maintained', false,
@@ -9320,7 +9319,7 @@ BEGIN
     END IF;
 
     /*
-     * A211 intentionally collapses the earlier semantic-only route back
+     * A211 intentionally collapses the earlier separate semantic route back
      * into the ordinary ii42/BM25 maintenance lifecycle. SAE adds a shared
      * holder encoder queue before posting materialization; it must not add a
      * second debt-selection or fold scheduler.
@@ -9534,7 +9533,7 @@ BEGIN
     EXCEPTION WHEN others THEN
         semantic_delta_error := SQLERRM;
         semantic_delta_publish := jsonb_build_object(
-            'api_version', 'A210',
+            'api_version', 'A211',
             'operation', 'semantic_delta_publish',
             'published', false,
             'reason', 'semantic_delta_publish_failed',
@@ -9549,7 +9548,7 @@ BEGIN
             false
         );
     RETURN jsonb_build_object(
-        'api_version', 'A200e',
+        'api_version', 'A211',
         'operation', 'semantic_debt_maintain',
         'index_name', index_name::text,
         'overlay_table', overlay_table::text,
@@ -9626,7 +9625,7 @@ COMMENT ON FUNCTION ii42_model_semantic_debt_maintain_internal(
     int4
 ) IS
 $ii42_comment$
-Internal A210 semantic-debt maintenance implementation shared by the default
+Internal A211 semantic-debt maintenance implementation shared by the default
 generation-table/shared-resident materialization path. It consumes the
 authoritative SQL semantic debt ledger and writes semantic atom rows into the
 ordinary shared sparse posting lifecycle. Callers must already hold the
@@ -9649,7 +9648,7 @@ BEGIN
     locked := ii42_index_try_maintenance_lock(index_name);
     IF locked IS DISTINCT FROM true THEN
         RETURN jsonb_build_object(
-            'api_version', 'A210',
+            'api_version', 'A211',
             'operation', 'semantic_debt_maintain',
             'index_name', index_name::text,
             'maintained', false,
@@ -9684,8 +9683,8 @@ A211 worker-facing semantic maintenance step: it derives batch sizing from the
 configured semantic maintenance plan, takes the same per-index maintenance lock
 used by C workers, locks pending rows with SKIP LOCKED, encodes text through the
 shared-holder model runtime, and resolves debt through the same sparse-posting
-lifecycle used by the lexical path. There is no semantic-only scheduler or
-semantic-only public maintenance entrypoint.
+lifecycle used by the lexical path. Public SQL helpers delegate into this
+lifecycle; they do not define a separate scheduler for semantic postings.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_maintenance_status(
@@ -11633,7 +11632,7 @@ BEGIN
     BEGIN
         encoded := ii42_model_encode_text(index_name, input_text);
         RETURN jsonb_build_object(
-            'api_version', 'A210',
+            'api_version', 'A211',
             'operation', 'model_try_encode_text',
             'index_name', index_name::text,
             'ok', true,
@@ -11647,7 +11646,7 @@ BEGIN
         );
     EXCEPTION WHEN others THEN
         RETURN jsonb_build_object(
-            'api_version', 'A210',
+            'api_version', 'A211',
             'operation', 'model_try_encode_text',
             'index_name', index_name::text,
             'ok', false,
@@ -11664,7 +11663,7 @@ $$;
 COMMENT ON FUNCTION ii42_model_try_encode_text(regclass, text) IS
 $ii42_comment$
 Encode query text through the configured ii42 runtime and return a JSON status
-instead of propagating the exception. This is the A210 query-time failure
+instead of propagating the exception. This is the A211 query-time failure
 accounting boundary for product helpers: normal query functions still fail fast,
 while status/probe callers can record a non-mutating encoder failure without
 touching semantic debt, posting storage, or mutable overlays.
@@ -11753,7 +11752,7 @@ BEGIN
     END;
 
     RETURN jsonb_build_object(
-        'api_version', 'A210',
+        'api_version', 'A211',
         'operation', 'model_query_encoder_status',
         'index_name', index_name::text,
         'sql_query_time_encoder_invocation_attached',
@@ -11834,12 +11833,12 @@ $$;
 
 COMMENT ON FUNCTION ii42_model_query_encoder_status(regclass) IS
 $ii42_comment$
-Report A210 query-time text-encoder readiness for model-backed ii42 indexes.
+Report A211 query-time text-encoder readiness for model-backed ii42 indexes.
 This status intentionally separates the SQL product helper path, which is
 attached through ii42_model_query_text/ii42_model_mutable_query_text, the C/SPI
-normal encode wrapper, the C/SPI try-encode failure-accounting wrapper, and a
-future index-AM embedded encoder path. It also exposes the non-mutating
-try-encode boundary used by status checks and operators.
+normal encode wrapper, and the C/SPI try-encode failure-accounting wrapper. The
+index AM does not own model sessions on the product path; all text encoding goes
+through the shared runtime-service holder.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_mutable_query_text(
