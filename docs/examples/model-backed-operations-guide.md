@@ -1,7 +1,8 @@
 # Model-Backed Operations Guide
 
-This guide covers the current read-only operations path for II-42 BM25+SAE
-model-backed indexes.
+This guide covers the current operations path for II-42 BM25+SAE model-backed
+indexes, including generation publish/query and the A211 eventual mutable
+lifecycle.
 
 Current scope:
 

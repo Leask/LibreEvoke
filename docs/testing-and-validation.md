@@ -90,7 +90,7 @@ python3 scripts/test_a150_model_registry_smoke.py \
     --psql /opt/homebrew/opt/postgresql@18/bin/psql
 ```
 
-This script verifies A150/A160/A170 product skeleton behavior: model registry
+This script verifies A150/A160/A170 product path behavior: model registry
 creation, manifest validation, model reloption round-trip, generation publish
 and delete, runtime status, deterministic mock text queries, and clear ONNX
 runtime preflight errors. It also checks the A171 runtime contract and

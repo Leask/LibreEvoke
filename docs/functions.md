@@ -92,6 +92,142 @@ Hybrid fusion accepts generic candidate rows and therefore does not require
 | `ii42_hybrid_bm25_candidates` | `(source_name text, index_name regclass, query_text text, weight real = 1.0, candidate_k int4 = 100, normalizer text = 'identity', lowercase bool = NULL, stopwords text[] = NULL, stem_english bool = NULL, fold_diacritics bool = NULL)` | `SETOF ii42_result_hybrid_candidate` | Generate hybrid candidates from BM25 retrieval. | Hybrid fusion. |
 | `ii42_hybrid_fuse_candidates` | `(candidates ii42_result_hybrid_candidate[], k int4 = 10, fusion text = 'rrf', rrf_k real = 60.0, epsilon real = 0.000001)` | `SETOF ii42_result_hybrid_hit` | Fuse BM25/vector/rank candidates. | Hybrid fusion. |
 
+## Model-Backed BM25+SAE
+
+These functions support the model-backed product path:
+
+```text
+string query -> shared runtime service -> sparse atoms -> BM25+SAE postings
+```
+
+Dense retrieval is not part of this SQL query path. Runtime-enabled text query
+requires `shared_preload_libraries = 'ii42'`; otherwise precomputed atom
+generations and direct atom queries can still be used.
+
+### Product Query
+
+| Function | Parameters | Returns | Purpose | Scope |
+|---|---|---|---|---|
+| `ii42_model_search` | `(index_name regclass, query_text text, k int4, doc_tids tid[] = NULL)` | `SETOF record` | Product-facing string-first BM25+SAE query. Uses mutable base+delta+tombstone path when configured. | public |
+| `ii42_model_query_text` | `(index_name regclass, query_text text, k int4, doc_tids tid[] = NULL)` | `SETOF record` | Lower-level text query wrapper used by product search and diagnostics. | public |
+| `ii42_model_query_atoms` | `(index_name regclass, atom_ids int4[], atom_weights real[], k int4, doc_tids tid[] = NULL)` | `SETOF record` | Query a model-backed generation with caller-supplied atoms. | public |
+| `ii42_model_mutable_query_text` | `(index_name regclass, query_text text, k int4, doc_tids tid[] = NULL, include_debug bool = false)` | `SETOF record` | Text query over base generation plus semantic delta, overlay, and tombstones. | ops |
+| `ii42_model_mutable_query_atoms` | `(index_name regclass, atom_ids int4[], atom_weights real[], k int4, doc_tids tid[] = NULL, include_debug bool = false)` | `SETOF record` | Atom query over the mutable model-backed path. | ops |
+
+### Model Registry And Runtime
+
+| Function | Parameters | Returns | Purpose | Scope |
+|---|---|---|---|---|
+| `ii42_model_create_table` | `(schema_name text, table_name text)` | `void` | Create the model registry table. | ops |
+| `ii42_model_import` | `(registry regclass, model_path text, labels jsonb = '{}')` | `jsonb` | Validate and register a server-local model checkout. | ops |
+| `ii42_model_import_plan` | `(model_path text)` | `jsonb` | Preflight a checkout without writing registry rows. | ops |
+| `ii42_model_register` | `(registry regclass, model_id text, model_path text, manifest jsonb, labels jsonb = '{}')` | `jsonb` | Register a validated manifest explicitly. | ops |
+| `ii42_model_list` | `(registry regclass)` | `SETOF record` | List registered model checkouts. | ops |
+| `ii42_model_manifest` | `(registry regclass, model_id text)` | `jsonb` | Read a registered manifest. | ops |
+| `ii42_a150_model_create_table` | `(schema_name text, table_name text)` | `void` | A150 compatibility wrapper for registry creation. | support |
+| `ii42_a150_model_register` | `(registry regclass, model_id text, model_path text, manifest jsonb, labels jsonb = '{}')` | `jsonb` | A150 compatibility wrapper for registration. | support |
+| `ii42_a150_model_list` | `(registry regclass)` | `SETOF record` | A150 compatibility wrapper for list. | support |
+| `ii42_a150_model_manifest` | `(registry regclass, model_id text)` | `jsonb` | A150 compatibility wrapper for manifest read. | support |
+| `ii42_model_artifact_json` | `(model_path text, artifact_name text)` | `jsonb` | Read and validate a JSON artifact declared by the manifest. | ops |
+| `ii42_runtime_contract` | `()` | `jsonb` | Describe supported runtime ABI and output shape. | ops |
+| `ii42_scoring_profile_contract` | `(scoring_profile text = 'bm25sae_v1')` | `jsonb` | Describe the supported BM25+SAE scoring profile contract. | ops |
+| `ii42_runtime_loader_status` | `()` | `jsonb` | Inspect ONNX loader and shared runtime service state. | ops |
+| `ii42_runtime_service_status` | `()` | `jsonb` | Inspect the shared model-session holder and single-slot request state. | ops |
+| `ii42_runtime_service_query_atoms` | `(model_path text, query_text text)` | `jsonb` | Superuser-only direct request to the shared runtime service. | support |
+| `ii42_model_runtime_decode_contract` | `(index_name regclass)` | `jsonb` | Inspect tokenizer, normalization, output decoder, and batch controls. | ops |
+| `ii42_model_runtime_options` | `(index_name regclass)` | `jsonb` | Read validated runtime options from an index. | ops |
+| `ii42_model_runtime_status` | `(index_name regclass)` | `jsonb` | Non-throwing runtime readiness for an index. | ops |
+| `ii42_model_encode_text` | `(index_name regclass, input_text text)` | `jsonb` | Encode text through the configured runtime boundary. | support |
+| `ii42_model_try_encode_text` | `(index_name regclass, input_text text)` | `jsonb` | Non-throwing encode wrapper with failure accounting. | support |
+| `ii42_model_encode_text_c` | `(index_name regclass, input_text text)` | `jsonb` | C/SPI encode wrapper for shared-runtime integration checks. | support |
+| `ii42_model_try_encode_text_c` | `(index_name regclass, input_text text)` | `jsonb` | Non-throwing C/SPI encode wrapper. | support |
+| `ii42_model_query_encoder_status` | `(index_name regclass)` | `jsonb` | Inspect query-time encoder integration and shared-runtime ownership. | ops |
+| `ii42_index_model_options` | `(index_name regclass)` | `jsonb` | Read model-backed index reloptions including model, generation, atom space, scoring, and mutable table bindings. | ops |
+| `ii42_onnxruntime_build_info` | `()` | `jsonb` | Inspect compile-time ONNX Runtime support. | support |
+| `ii42_onnxruntime_probe` | `()` | `jsonb` | Probe ONNX Runtime C API availability. | support |
+| `ii42_onnxruntime_query_atoms` | `(model_path text, query_text text)` | `jsonb` | Direct-debug ONNX execution helper; product query does not use this cache. | support |
+| `ii42_onnxruntime_cache_state` | `()` | `jsonb` | Inspect the direct-debug ONNX session cache. | support |
+| `ii42_onnxruntime_cache_clear` | `()` | `int4` | Clear the direct-debug ONNX session cache. | support |
+
+### Generation Build And Publish
+
+| Function | Parameters | Returns | Purpose | Scope |
+|---|---|---|---|---|
+| `ii42_sae_generation_create_table` | `(schema_name text, table_name text)` | `void` | Create a model-backed generation table. | ops |
+| `ii42_sae_generation_upsert` | `(generation_table regclass, generation_id text, payload bytea, metadata jsonb = '{}')` | `jsonb` | Low-level generation upsert with caller-supplied metadata. | support |
+| `ii42_sae_generation_delete` | `(generation_table regclass, generation_id text)` | `jsonb` | Delete a generation row. | ops |
+| `ii42_sae_generation_list` | `(generation_table regclass)` | `SETOF record` | List generation rows. | ops |
+| `ii42_sae_generation_publish_shared` | `(generation_table regclass, generation_id text, payload_kind text = 'eatmh')` | `bool` | Publish generation bytes into the shared resident holder. | ops |
+| `ii42_sae_generation_shared_resident` | `(generation_table regclass, generation_id text, payload_kind text = 'eatmh')` | `bool` | Check shared-resident availability for one generation. | ops |
+| `ii42_sae_generation_cache_state` | `()` | `SETOF record` | Inspect parsed/resident model-backed generation cache state. | ops |
+| `ii42_sae_generation_cache_clear` | `()` | `int4` | Clear parsed model-backed generation cache state. | ops |
+| `ii42_model_generation_upsert` | `(index_name regclass, payload bytea, metadata jsonb = '{}')` | `jsonb` | Publish a payload using compatibility metadata from the index. | ops |
+| `ii42_model_generation_upsert_file` | `(index_name regclass, server_path text, metadata jsonb = '{}')` | `jsonb` | Publish a server-local generation artifact. | ops |
+| `ii42_model_generation_upsert_from_table` | `(index_name regclass, atom_table regclass, doc_id_col name, atom_ids_col name, atom_impacts_col name, max_doc_atoms int4, atom_sources_col name = NULL, metadata jsonb = '{}')` | `jsonb` | Build and publish from a precomputed atom table. | ops |
+| `ii42_model_generation_build_from_text_table` | `(index_name regclass, source_table regclass, doc_id_col name, text_col name, max_doc_atoms int4, metadata jsonb = '{}')` | `jsonb` | Runtime-backed row-by-row generation build from text. | ops |
+| `ii42_model_generation_build_plan` | `(index_name regclass, atom_table regclass, doc_id_col name, atom_ids_col name, atom_impacts_col name, max_doc_atoms int4, atom_sources_col name = NULL)` | `jsonb` | Validate publish readiness before building. | ops |
+| `ii42_model_generation_delete` | `(index_name regclass)` | `jsonb` | Delete the generation attached to an index and clear related materialization. | ops |
+| `ii42_model_generation_options` | `(index_name regclass)` | `jsonb` | Read generation-related index reloptions. | ops |
+| `ii42_model_index_status` | `(index_name regclass)` | `jsonb` | Inspect model-backed index/generation compatibility state. | ops |
+| `ii42_model_deployment_status` | `(index_name regclass)` | `jsonb` | Top-level deployment readiness for atom and text query. | ops |
+| `ii42_model_scoring_config` | `(profile text)` | `jsonb` | Read a scoring profile by name. | ops |
+| `ii42_model_scoring_status` | `(index_name regclass)` | `jsonb` | Inspect scoring profile readiness for an index. | ops |
+| `ii42_model_generation_build_job_create_table` | `(schema_name text, table_name text)` | `void` | Create an operator-visible generation build job table. | ops |
+| `ii42_model_generation_build_job_start` | `(job_table regclass, index_name regclass, atom_table regclass, doc_id_col name, atom_ids_col name, atom_impacts_col name, max_doc_atoms int4, atom_sources_col name = NULL, metadata jsonb = '{}')` | `jsonb` | Start a precomputed atom-table build job record. | ops |
+| `ii42_model_generation_build_job_start_text_table` | `(job_table regclass, index_name regclass, source_table regclass, doc_id_col name, text_col name, max_doc_atoms int4, metadata jsonb = '{}')` | `jsonb` | Start a runtime text-table build job record. | ops |
+| `ii42_model_generation_build_job_update` | `(job_table regclass, job_id text, status text, details jsonb = '{}')` | `jsonb` | Update build job state. | ops |
+| `ii42_model_generation_build_job_status` | `(job_table regclass, job_id text = NULL)` | `SETOF record` | Inspect generation build jobs. | ops |
+| `ii42_model_generation_build_job_cleanup` | `(job_table regclass, job_id text, drop_staging bool = false, delete_job bool = false)` | `jsonb` | Clean staging resources for a job. | ops |
+| `ii42_model_generation_build_job_run_text_table` | `(job_table regclass, index_name regclass, source_table regclass, doc_id_col name, text_col name, max_doc_atoms int4, metadata jsonb = '{}')` | `jsonb` | Run the text-table job path in one call. | ops |
+| `ii42_model_generation_build_job_run_text_batch` | `(job_table regclass, job_id text, limit_rows int4, metadata jsonb = '{}')` | `jsonb` | Process a bounded batch for a text-table build job. | ops |
+| `ii42_model_generation_build_job_run_text_chunk` | `(job_table regclass, job_id text, offset_rows int8, limit_rows int4, max_doc_atoms int4, publish_when_complete bool, metadata jsonb = '{}')` | `jsonb` | Process one chunk for a text-table build job. | ops |
+
+### Evidence-Atom Payload Utilities
+
+| Function | Parameters | Returns | Purpose | Scope |
+|---|---|---|---|---|
+| `ii42_evidence_atom_build_generation` | `(impact_head_size int4, doc_ids text[], atom_names text[], atom_sources int2[], doc_starts int4[], doc_atom_ids int4[], doc_impacts real[], head_starts int4[], head_doc_ords int4[], head_impacts real[])` | `bytea` | Build an EATMH001 payload from flat document-vector and impact-head arrays. | support |
+| `ii42_evidence_atom_build_compact_generation` | `(impact_head_size int4, doc_count int4, atom_count int4, doc_starts int4[], doc_atom_ids int4[], doc_impacts real[], head_starts int4[], head_doc_ords int4[], head_impacts real[])` | `bytea` | Build a compact EATMH002 payload from flat arrays. | support |
+| `ii42_evidence_atom_build_generation_from_table` | `(atom_table regclass, doc_id_col name, atom_ids_col name, atom_impacts_col name, max_doc_atoms int4, atom_sources_col name = NULL)` | `bytea` | Build EATMH001 from a table. | support |
+| `ii42_evidence_atom_build_compact_generation_from_table` | `(atom_table regclass, doc_id_col name, atom_ids_col name, atom_impacts_col name, max_doc_atoms int4, atom_sources_col name = NULL)` | `bytea` | Build EATMH002 from a table. | support |
+| `ii42_evidence_atom_validate` | `(payload bytea)` | `jsonb` | Validate an evidence-atom payload. | support |
+| `ii42_evidence_atom_profile` | `(payload bytea)` | `jsonb` | Summarize payload dimensions, docs, postings, and memory. | support |
+| `ii42_evidence_atom_table_status` | `(atom_table regclass, doc_id_col name, atom_ids_col name, atom_impacts_col name, atom_sources_col name = NULL)` | `jsonb` | Validate an atom table before build. | ops |
+| `ii42_evidence_atom_query` | `(payload bytea, atom_ids int4[], atom_weights real[], k int4)` | `SETOF record` | Query a payload directly with atom arrays. | support |
+| `ii42_evidence_atom_query_by_id` | `(generation_table regclass, generation_id text, atom_ids int4[], atom_weights real[], k int4, doc_tids tid[] = NULL)` | `SETOF record` | Query a stored generation by id. | support |
+| `ii42_evidence_atom_query_by_id_with_ids` | `(generation_table regclass, generation_id text, atom_ids int4[], atom_weights real[], k int4, doc_ids text[] = NULL)` | `SETOF record` | Query a stored generation by document ids. | support |
+| `ii42_evidence_atom_dump_docs` | `(payload bytea, limit_rows int4 = NULL)` | `SETOF record` | Dump document-level payload entries. | support |
+| `ii42_evidence_atom_dump_docs_with_ids` | `(generation_table regclass, generation_id text, limit_rows int4 = NULL)` | `SETOF record` | Dump document entries from a stored generation. | support |
+
+### Mutable Lifecycle And Semantic Debt
+
+| Function | Parameters | Returns | Purpose | Scope |
+|---|---|---|---|---|
+| `ii42_model_mutable_overlay_create_table` | `(schema_name text, table_name text)` | `void` | Create relation-owned semantic overlay/tombstone table. | ops |
+| `ii42_model_semantic_debt_create_table` | `(schema_name text, table_name text)` | `void` | Create relation-owned semantic debt table. | ops |
+| `ii42_model_mutable_overlay_status` | `(overlay_table regclass, index_name regclass)` | `jsonb` | Inspect overlay and tombstone counters. | ops |
+| `ii42_model_mutable_overlay_signature` | `(overlay_table regclass)` | `jsonb` | Inspect overlay table shape. | ops |
+| `ii42_model_mutable_delta_upsert` | `(overlay_table regclass, index_name regclass, doc_key text, atom_ids int4[], atom_weights real[], doc_tid tid = NULL, atom_sources int2[] = NULL, metadata jsonb = '{}')` | `jsonb` | Upsert one semantic delta document. | ops |
+| `ii42_model_mutable_tombstone` | `(overlay_table regclass, index_name regclass, doc_key text = NULL, doc_ord int4 = NULL)` | `jsonb` | Tombstone a base or delta document. | ops |
+| `ii42_model_semantic_debt_record` | `(debt_table regclass, index_name regclass, doc_key text, operation text, doc_tid tid, input_text text, old_doc_key text = NULL, metadata jsonb = '{}')` | `jsonb` | Record semantic encode/delete debt directly. | ops |
+| `ii42_model_semantic_debt_record_index` | `(index_name regclass, doc_key text, operation text, doc_tid tid, input_text text, old_doc_key text = NULL, metadata jsonb = '{}')` | `jsonb` | Record semantic debt through index reloptions. | ops |
+| `ii42_model_semantic_debt_record_index_batch` | `(index_name regclass, doc_keys text[], operations text[], doc_tids tid[], input_texts text[], old_doc_keys text[] = NULL, metadatas jsonb[] = NULL)` | `jsonb` | Batch record semantic debt through index reloptions. | ops |
+| `ii42_model_semantic_debt_status` | `(debt_table regclass, index_name regclass)` | `jsonb` | Inspect pending/failed semantic debt. | ops |
+| `ii42_model_semantic_debt_resolve` | `(debt_table regclass, index_name regclass, doc_key text, status text, error text = NULL, metadata jsonb = '{}')` | `jsonb` | Resolve a semantic debt row after encode/delete processing. | ops |
+| `ii42_model_semantic_debt_resolve_c` | `(debt_table regclass, index_name regclass, doc_key text, status text, error text = NULL, metadata jsonb = '{}')` | `jsonb` | C/SPI helper for resolving semantic debt. | support |
+| `ii42_model_semantic_maintenance_plan` | `(index_name regclass)` | `jsonb` | Derive semantic debt, delta, fold, and shared-resident maintenance plan. | ops |
+| `ii42_model_semantic_debt_maintain` | `(index_name regclass, max_rows int4 = NULL)` | `jsonb` | Process pending semantic debt through the shared sparse lifecycle. | ops |
+| `ii42_model_semantic_debt_maintain_internal` | `(index_name regclass, max_rows int4, require_lock bool)` | `jsonb` | Lock-aware implementation used by worker-facing wrappers. | support |
+| `ii42_model_mutable_semantic_delta_publish` | `(index_name regclass)` | `jsonb` | Materialize overlay rows into a semantic delta generation. | ops |
+| `ii42_model_mutable_semantic_delta_publish_shared` | `(index_name regclass)` | `jsonb` | Publish semantic delta materialization into the shared resident holder when available. | ops |
+| `ii42_model_mutable_semantic_delta_status` | `(index_name regclass)` | `jsonb` | Inspect semantic delta materialization and shared-resident state. | ops |
+| `ii42_model_mutable_semantic_delta_generation_id` | `(index_name regclass)` | `text` | Return the deterministic semantic delta generation id. | support |
+| `ii42_model_mutable_compaction_plan` | `(index_name regclass)` | `jsonb` | Inspect whether overlay/debt/tombstones should be compacted or rebuilt. | ops |
+| `ii42_model_mutable_compaction_finalize` | `(index_name regclass, retired_generation_id text, metadata jsonb = '{}')` | `jsonb` | Clear retired-generation overlay/debt rows after rebuild. | ops |
+| `ii42_model_mutable_realtime_readiness` | `(index_name regclass)` | `jsonb` | Preflight realtime semantic freshness. Eventual mode is the recommended large-index path. | ops |
+| `ii42_model_mutable_maintenance_contract` | `()` | `jsonb` | Report the shared BM25+SAE lifecycle contract. | ops |
+| `ii42_model_mutable_maintenance_status` | `(index_name regclass)` | `jsonb` | Report lifecycle, debt, runtime, and maintenance readiness for one index. | ops |
+
 ## Index Maintenance / Operational Diagnostics
 
 Use these to inspect index state, maintain mutable indexes, or prewarm shared

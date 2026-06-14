@@ -21,7 +21,7 @@ path should eventually run without query-time dense retrieval.
 
 ## Current Decision
 
-Productization may continue as a model-swappable engineering skeleton. A public
+Productization may continue as a model-swappable engineering layer. A public
 dense-removal claim is not approved until the selected BM25+SAE checkpoint
 passes the official full-corpus quality and cost gates.
 
@@ -60,7 +60,7 @@ Implemented and verified:
 - non-throwing model index/runtime status helpers;
 - ONNX Runtime C API loader/version discovery;
 - CPU ONNX Runtime build wiring when the development package is available;
-- shared runtime-service status and bounded query queue diagnostics;
+- shared runtime-service status and single-slot bounded-wait diagnostics;
 - tiny ONNX fixture execution through the shared runtime worker when ii42 is
   loaded with `shared_preload_libraries`;
 - direct-debug ONNX session diagnostics for non-product testing only;
@@ -159,12 +159,12 @@ operator or setup/teardown helpers according to deployment policy.
 | Track | Status | Next Decision |
 | --- | --- | --- |
 | Model quality gate | Open | Promote a checkpoint only after official full-corpus BM25+SAE beats BM25+dense with acceptable cost |
-| Model checkout contract | Usable skeleton | Fill final tokenizer/output/scoring manifest fields once the model is nominated |
+| Model checkout contract | Usable contract | Fill final tokenizer/output/scoring manifest fields once the model is nominated |
 | Built-in encoder runtime | Usable fixture | Replace tiny fixture semantics with promoted-model semantics |
-| Shared runtime service | Usable skeleton | Size queue/worker policy after real model latency and concurrency are known |
-| Generation build | Usable skeleton | Add production batching/runtime amortization around model execution |
+| Shared runtime service | Usable single-slot implementation | Size queue/worker policy after real model latency and concurrency are known |
+| Generation build | Usable path | Add production batching/runtime amortization around model execution |
 | Mutable lifecycle | A211 aligned | Keep BM25 and SAE on the single sparse-posting lifecycle |
-| Product query wrapper | Usable skeleton | Keep `ii42_model_search(...)` stable while model artifacts evolve |
+| Product query wrapper | Usable path | Keep `ii42_model_search(...)` stable while model artifacts evolve |
 | Maintenance policy | A211 aligned | Stress-test crash/restart/VACUUM/concurrency on larger corpora |
 | Benchmark gate | Partial | Run official full-corpus quality/cost matrix after model nomination |
 | Packaging | Open | Package CPU runtime by default and optional accelerator runtimes separately |

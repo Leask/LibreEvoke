@@ -1,15 +1,19 @@
 # Model-Backed Index Quickstart
 
-This quickstart covers the current read-only II-42 BM25+SAE product skeleton.
-It does not require pgvector, VectorChord, or query-time dense retrieval.
+This quickstart covers the current II-42 BM25+SAE product path: model
+checkout validation, model-backed generation publish/query, and the A211
+eventual mutable lifecycle. It does not require pgvector, VectorChord, or
+query-time dense retrieval.
 
 Current scope:
 
 - A150 model registry and checkout validation;
 - A160 model-backed resident generation query;
 - query atoms are supplied directly for production parity checks;
-- A170 string-query skeleton validates runtime metadata and routes deterministic
+- A170 string-query path validates runtime metadata and routes deterministic
   mock fixtures through the same generation path;
+- A211 eventual mutable overlay/debt maintenance shares the normal ii42 sparse
+  posting lifecycle;
 - ONNX Runtime manifests are accepted by the contract, but ONNX product text
   execution requires CPU runtime support and the shared runtime worker from
   `shared_preload_libraries = 'ii42'`.
