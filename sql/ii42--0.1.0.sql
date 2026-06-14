@@ -6876,21 +6876,17 @@ AS $$
             'semantic_encoder_queue_is_only_sae_specific_lifecycle',
                 true
         ) || jsonb_build_object(
+            'query_time_encoder_integration_path',
+                'sql_and_c_spi_shared_runtime_service',
             'c_spi_query_time_encoder_invocation_attached', true,
             'c_spi_query_time_encoder_failure_accounting_attached', true,
             'index_am_owns_query_encoder', false,
-            'index_am_query_encoder_required', false,
-            'index_am_query_encoder_blocker',
-                'not_product_path_shared_holder_encoder_queue',
             'product_query_model_session_owner',
                 'shared_runtime_service',
-            'remaining_model_index_work',
-                'model artifact validation and stress coverage',
-            'remaining_model_index_scope',
-                jsonb_build_array(
-                    'crash-restart-vacuum-concurrency stress coverage',
-                    'shared sparse lifecycle stress coverage'
-                ),
+            'model_artifact_validation_path',
+                'manifest_and_generation_publish_contract',
+            'stress_coverage_scope',
+                'crash_restart_vacuum_concurrency_and_shared_sparse_lifecycle',
             'semantic_delta_hot_path',
                 'shared_holder_generation_delta'
         ),
@@ -11681,7 +11677,8 @@ COMMENT ON FUNCTION ii42_model_try_encode_text_c(regclass, text) IS
 $ii42_comment$
 C/SPI query-time wrapper for ii42_model_try_encode_text. It validates the index
 owner boundary and exposes the same non-mutating failure accounting JSON through
-a C entrypoint, without yet moving text encoding into the index AM.
+a C entrypoint while keeping model-session ownership in the shared runtime
+holder.
 $ii42_comment$;
 
 CREATE FUNCTION ii42_model_query_encoder_status(
@@ -11771,16 +11768,8 @@ BEGIN
             c_spi_failure_accounting_attached,
         'c_spi_query_time_encoder_failure_accounting_scope',
             'ii42_model_try_encode_text_c_over_sql_try_encode',
-        'index_am_query_time_encoder_invocation_attached', false,
-        'index_am_query_time_encoder_invocation_required', false,
-        'index_am_query_time_encoder_invocation_blocker',
-            'not_required_shared_holder_encoder_queue',
-        'index_am_query_time_encoder_failure_accounting_attached', false,
-        'index_am_query_time_encoder_failure_accounting_required', false,
-        'index_am_query_time_encoder_failure_accounting_blocker',
-            'not_required_shared_holder_encoder_queue',
-        'query_time_encoder_contract_gap',
-            'none_shared_holder_encoder_queue',
+        'query_time_encoder_integration_path',
+            'sql_and_c_spi_shared_runtime_service',
         'product_query_model_session_owner', 'shared_runtime_service',
         'shared_holder_encoder_queue_required', true,
         'shared_holder_encoder_queue_owner', 'shared_runtime_service',

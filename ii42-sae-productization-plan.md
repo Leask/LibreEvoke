@@ -63,7 +63,7 @@ Implemented and verified:
 - shared runtime-service status and bounded query queue diagnostics;
 - tiny ONNX fixture execution through the shared runtime worker when ii42 is
   loaded with `shared_preload_libraries`;
-- backend-local ONNX session diagnostics for debugging only;
+- direct-debug ONNX session diagnostics for non-product testing only;
 - `ii42_model_encode_text(...)` as the shared text-to-atoms boundary;
 - `ii42_model_search(...)` as the string-first product search wrapper;
 - mutable overlay, tombstones, semantic debt ledger, maintenance plan,
@@ -183,7 +183,7 @@ The A211 medium smoke verifies:
 
 - contract/status expose one shared sparse-posting lifecycle;
 - product query encoding uses the shared runtime service;
-- backend-local ONNX cache remains empty for product query;
+- direct-debug ONNX cache remains empty for product query;
 - generation publish and search work on a 50k synthetic corpus;
 - insert/update/delete semantic debt records and converges through maintenance;
 - `REINDEX INDEX` works;

@@ -275,6 +275,9 @@ def smoke_sql(model_path: Path) -> str:
             OR contract
                 #>>'{{product_scope,product_query_model_session_owner}}'
                 <> 'shared_runtime_service'
+            OR contract
+                #>>'{{product_scope,query_time_encoder_integration_path}}'
+                <> 'sql_and_c_spi_shared_runtime_service'
             OR (
                 contract#>>'{{product_scope,index_am_owns_query_encoder}}'
             )::boolean IS DISTINCT FROM false THEN

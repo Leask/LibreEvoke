@@ -397,6 +397,8 @@ def assert_health_sql(docs: int) -> str:
         INTO encoder_status;
         IF encoder_status->>'product_query_model_session_owner'
                 <> 'shared_runtime_service'
+            OR encoder_status->>'query_time_encoder_integration_path'
+                <> 'sql_and_c_spi_shared_runtime_service'
             OR encoder_status->>'query_time_encoder_fallback_policy'
                 <> 'product_query_requires_shared_runtime_service' THEN
             RAISE EXCEPTION 'encoder holder mismatch: %', encoder_status;
@@ -404,7 +406,7 @@ def assert_health_sql(docs: int) -> str:
 
         SELECT ii42_onnxruntime_cache_state() INTO cache_state;
         IF (cache_state->>'has_session')::boolean IS DISTINCT FROM false THEN
-            RAISE EXCEPTION 'backend local model cache should be empty: %',
+            RAISE EXCEPTION 'direct-debug ONNX cache should be empty: %',
                 cache_state;
         END IF;
 

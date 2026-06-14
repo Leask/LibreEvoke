@@ -340,11 +340,12 @@ SELECT ii42_model_index_status('docs_body_ii42_idx'::regclass);
 SELECT * FROM ii42_sae_generation_cache_state();
 ```
 
-Current generation payload cache is backend-local for these model-backed
-payloads. Runtime model/session ownership is separate and belongs to the shared
-runtime worker. The existing shared preload policy for ordinary II-42 indexes
-remains separate until model-backed generation preload is wired into the shared
-preload path.
+Model-backed generations use the same generation-cache tiers as ordinary II-42
+payloads. In a shared-preload deployment, compact EATMH payload bytes can be
+published to or attached from the shared resident holder; otherwise the backend
+uses the ordinary DSM/backend-local generation-cache fallback for payload bytes.
+Runtime model/session ownership is separate and belongs only to the shared
+runtime worker.
 
 ## Upgrade And Rollback
 

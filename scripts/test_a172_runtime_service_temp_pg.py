@@ -196,6 +196,8 @@ def runtime_service_sql(model_path: Path) -> str:
         INTO query_encoder_status;
         IF query_encoder_status->>'product_query_model_session_owner'
                 <> 'shared_runtime_service'
+            OR query_encoder_status->>'query_time_encoder_integration_path'
+                <> 'sql_and_c_spi_shared_runtime_service'
             OR query_encoder_status->>'query_time_encoder_fallback_policy'
                 <> 'product_query_requires_shared_runtime_service' THEN
             RAISE EXCEPTION
@@ -217,7 +219,7 @@ def runtime_service_sql(model_path: Path) -> str:
         SELECT ii42_onnxruntime_cache_state() INTO cache_state;
         IF (cache_state->>'has_session')::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION
-                'backend-local ONNX cache should stay empty: %',
+                'direct-debug ONNX cache should stay empty: %',
                 cache_state;
         END IF;
 
@@ -399,6 +401,8 @@ def run_app_role_product_query(
             ii42_model_query_encoder_status('docs_body_idx'::regclass)
             ->>'product_query_model_session_owner',
             ii42_model_query_encoder_status('docs_body_idx'::regclass)
+            ->>'query_time_encoder_integration_path',
+            ii42_model_query_encoder_status('docs_body_idx'::regclass)
             ->>'query_time_encoder_fallback_policy';
         RESET ROLE;
         """,
@@ -408,6 +412,7 @@ def run_app_role_product_query(
         raise AssertionError(f'app role product query mismatch: {output}')
     if len(output) < 2 or output[1] != (
         'shared_runtime_service|'
+        'sql_and_c_spi_shared_runtime_service|'
         'product_query_requires_shared_runtime_service'
     ):
         raise AssertionError(f'app role holder boundary mismatch: {output}')
