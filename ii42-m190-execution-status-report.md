@@ -1458,3 +1458,44 @@ base BM25+SAE remains the final head owner
 This is closer to rerank-candidate expansion than to self-contained final
 ranking. If final SQL-only ranking remains required, the calibrator needs a
 feature-group no-harm gate before it can be reconsidered.
+
+### M222: Calibrator + Feature-Group Safety Gate
+
+M222 tested the natural follow-up from M221: let the bounded calibrator propose
+tail candidates, but only apply those candidates when runtime-safe feature
+groups looked non-harmful on the training fold. This combines:
+
+```text
+M221 bounded score calibrator
+M217-style feature-group safety
+base BM25+SAE remains top-rank owner
+```
+
+The gate uses no dataset id. It only sees groups such as query shape,
+BM25/SAE overlap, scorer shift, score entropy, fusion anchor, and their
+interpretable conjunctions.
+
+Five-dataset canary:
+
+| Variant | R@100 delta | MRR@20 delta | NDCG@10 delta | MAP@100 delta | Min R delta | Decision |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| raw M221 calibrator | +0.0007 | +0.0000 | +0.0000 | -0.0002 | -0.0112 | unsafe |
+| M222 gate floor 0.000 | +0.0001 | +0.0000 | +0.0000 | -0.0001 | -0.0072 | unsafe |
+| M222 gate floor 0.001 | +0.0005 | +0.0000 | +0.0000 | +0.0000 | -0.0008 | still unsafe |
+| M222 gate floor 0.002 | -0.0001 | +0.0000 | +0.0000 | -0.0000 | -0.0008 | no useful gain |
+
+Interpretation:
+
+1. The calibrator's raw signal is strong on some datasets (`fiqa`, `nfcorpus`,
+   `nq`), but the harmful cases are not filtered cleanly by the current feature
+   groups.
+2. Raising the group safety floor reduces `webis-touche2020` damage, but it
+   also blocks most useful tail admissions.
+3. This confirms the earlier pattern: learned calibration can find candidates,
+   but it is still not reliable enough as a self-contained final ranking
+   policy.
+
+Decision: do not promote M222 for final SQL ranking. The calibrator route is
+only useful if the downstream layer is allowed to rerank or validate admitted
+tail candidates. For the current self-contained top-100 ranking goal, M219
+remains the best safe branch.
