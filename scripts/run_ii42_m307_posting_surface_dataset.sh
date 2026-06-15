@@ -14,6 +14,7 @@ Environment:
   QUERY_SHARD_COUNT   Defaults to 1.
   MAX_QUERIES         Defaults to 0.
   CANDIDATE_K         Defaults to 300.
+  NO_FORCE_POSITIVES  Set to 1 for strict gates without qrel injection.
   DOC_BATCH_SIZE      Defaults to 4096.
   ENCODE_BATCH_SIZE   Defaults to 4096.
   DOC_ACTIVE_K        Defaults to 64.
@@ -46,6 +47,7 @@ QUERY_SHARD_INDEX="${QUERY_SHARD_INDEX:-0}"
 QUERY_SHARD_COUNT="${QUERY_SHARD_COUNT:-1}"
 MAX_QUERIES="${MAX_QUERIES:-0}"
 CANDIDATE_K="${CANDIDATE_K:-300}"
+NO_FORCE_POSITIVES="${NO_FORCE_POSITIVES:-0}"
 DOC_BATCH_SIZE="${DOC_BATCH_SIZE:-4096}"
 ENCODE_BATCH_SIZE="${ENCODE_BATCH_SIZE:-4096}"
 DOC_ACTIVE_K="${DOC_ACTIVE_K:-64}"
@@ -64,6 +66,8 @@ echo "[m307_runner] dataset=${DATASET}" | tee "${LOG_PATH}"
 echo "[m307_runner] dataset_root=${DATASET_ROOT}" | tee -a "${LOG_PATH}"
 echo "[m307_runner] qrels_path=${QRELS_PATH}" | tee -a "${LOG_PATH}"
 echo "[m307_runner] checkpoint=${CHECKPOINT}" | tee -a "${LOG_PATH}"
+echo "[m307_runner] no_force_positives=${NO_FORCE_POSITIVES}" \
+    | tee -a "${LOG_PATH}"
 echo "[m307_runner] shard=${QUERY_SHARD_INDEX}/${QUERY_SHARD_COUNT}" \
     | tee -a "${LOG_PATH}"
 
@@ -78,6 +82,7 @@ docker run --rm --gpus all --ipc=host \
     -e QUERY_SHARD_COUNT="${QUERY_SHARD_COUNT}" \
     -e MAX_QUERIES="${MAX_QUERIES}" \
     -e CANDIDATE_K="${CANDIDATE_K}" \
+    -e NO_FORCE_POSITIVES="${NO_FORCE_POSITIVES}" \
     -e DOC_BATCH_SIZE="${DOC_BATCH_SIZE}" \
     -e ENCODE_BATCH_SIZE="${ENCODE_BATCH_SIZE}" \
     -e DOC_ACTIVE_K="${DOC_ACTIVE_K}" \
@@ -89,6 +94,10 @@ docker run --rm --gpus all --ipc=host \
     "${DOCKER_IMAGE}" \
     bash -lc '
 set -euo pipefail
+extra_args=()
+if [ "${NO_FORCE_POSITIVES}" = "1" ]; then
+    extra_args+=(--no-force-positives)
+fi
 test -f "${DATASET_ROOT}/documents.jsonl"
 test -f "${DATASET_ROOT}/queries.jsonl"
 test -f "${QRELS_PATH}"
@@ -108,7 +117,8 @@ PYTHONPATH=scripts:/diffsae-codex/src python3 \
     --encode-batch-size "${ENCODE_BATCH_SIZE}" \
     --doc-active-k "${DOC_ACTIVE_K}" \
     --query-active-k "${QUERY_ACTIVE_K}" \
-    --device "${DEVICE}"
+    --device "${DEVICE}" \
+    "${extra_args[@]}"
 ' 2>&1 | tee -a "${LOG_PATH}"
 
 python3 - <<'PY' "${OUTPUT_ROOT}/posting_surface_summary.json" \

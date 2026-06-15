@@ -36,6 +36,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--query-shard-count', type=int, default=1)
     parser.add_argument('--candidate-k', type=int, default=300)
     parser.add_argument('--force-positive-limit', type=int, default=0)
+    parser.add_argument(
+        '--no-force-positives',
+        action='store_true',
+        help=(
+            'Do not append qrel positives that are absent from the posting '
+            'candidate heap. This is required for strict generalization gates.'
+        ),
+    )
     parser.add_argument('--bm25-weight', type=float, default=1.0)
     parser.add_argument('--sae-weight', type=float, default=1.0)
     parser.add_argument('--bm25-k1', type=float, default=1.2)
@@ -661,10 +669,13 @@ def selected_candidates(
     heap: Sequence[tuple[float, str]],
     relevant: set[str],
     force_positive_limit: int,
+    no_force_positives: bool,
 ) -> tuple[list[str], set[str]]:
     ranked = [doc_id for _score, doc_id in sorted(heap, reverse=True)]
     seen = set(ranked)
     forced: set[str] = set()
+    if no_force_positives:
+        return ranked, forced
     positives = sorted(relevant)
     if force_positive_limit > 0:
         positives = positives[:force_positive_limit]
@@ -776,6 +787,7 @@ def build_output_rows(
             heap=heap,
             relevant=relevant,
             force_positive_limit=args.force_positive_limit,
+            no_force_positives=args.no_force_positives,
         )
         candidates_by_query[query_id] = candidates
         forced_by_query[query_id] = forced
