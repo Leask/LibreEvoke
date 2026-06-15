@@ -278,7 +278,7 @@ Decision:
 
 ## M1000.6 Cost-Controlled Unified Admission
 
-Status: next.
+Status: completed smoke.
 
 Goal:
 
@@ -315,3 +315,66 @@ Non-goal:
 
 - Do not train an M307-style scorer until M1000.6 proves that a unified posting
   candidate set can be both high quality and bounded.
+
+Result:
+
+- Per-source capped admission preserved most or all M1000.5 quality on
+  `nfcorpus`, `scifact`, and `fiqa`.
+- `nfcorpus` cap `500` nearly matched full quality while cutting touched docs
+  from `2,427` to `679`.
+- `scifact` cap `1000-2000` nearly matched full quality; cap `500` was already
+  close while cutting touched docs from `5,073` to `849`.
+- `fiqa` cap `200` slightly improved Recall@100 while using only `361` touched
+  docs, and cap `2000` nearly recovered full NDCG/MAP while cutting touched
+  docs from `54,388` to `3,490`.
+
+Decision:
+
+- Bounded unified admission is now the main M1000 path.
+- The remaining work is to replace post-hoc source caps with real
+  impact-ordered posting traversal and adaptive cap selection.
+
+## M1000.7 Adaptive Bounded Traversal
+
+Status: next.
+
+Goal:
+
+- Turn the M1000.6 post-hoc cap simulation into a real sparse traversal
+  strategy.
+- Keep the same unified posting abstraction: `lex:*` terms and `sae:*` atoms.
+- Avoid dataset-specific profiles.
+
+Candidate signals:
+
+- Query token count.
+- Lexical BM25 score concentration.
+- SAE atom entropy/top-atom mass.
+- Predicted SAE posting fanout from atom df/idf.
+- Early overlap between lexical candidates and SAE candidates.
+
+Candidate policies:
+
+1. Static balanced cap.
+   Use one conservative cap such as `500` or `1000` for both sources.
+
+2. Query-adaptive cap.
+   Expand SAE cap when lexical concentration is low or SAE entropy is sharp;
+   shrink SAE cap when atom fanout is broad.
+
+3. Impact-ordered traversal.
+   Walk lexical and SAE postings by upper-bound impact and stop when the
+   candidate budget is filled.
+
+4. Rerank-ready evidence payload.
+   Store per-candidate lexical score, SAE score, source membership, matched term
+   counts, and atom fanout diagnostics so later M307-style scoring can use the
+   same bounded candidate set.
+
+Promotion signal:
+
+- Preserve M1000.6 cap quality on `nfcorpus`, `scifact`, and `fiqa`.
+- Show materially lower source traversal cost than the current full-source
+  simulation.
+- Produce a payload shape that can map cleanly into a future II-42 native
+  unified posting index.

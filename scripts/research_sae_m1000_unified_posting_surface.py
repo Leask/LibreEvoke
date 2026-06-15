@@ -74,6 +74,18 @@ def parse_args() -> argparse.Namespace:
         action='append',
         default=[],
     )
+    parser.add_argument(
+        '--admission-cap',
+        type=int,
+        action='append',
+        default=[],
+        help=(
+            'Optional per-source candidate cap for unified scoring. When set, '
+            'each query keeps only the top N lexical docs and top N SAE docs '
+            'before combining scores. This simulates a bounded two-source '
+            'admission profile without changing source scorer quality.'
+        ),
+    )
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument('--bm25-k1', type=float, default=1.5)
     parser.add_argument('--bm25-b', type=float, default=0.75)
@@ -401,6 +413,17 @@ def normalize_scores(scores: Mapping[int, float]) -> dict[int, float]:
     }
 
 
+def cap_scores(
+    scores: Mapping[int, float],
+    *,
+    cap: int | None,
+) -> dict[int, float]:
+    if cap is None or cap <= 0 or len(scores) <= cap:
+        return dict(scores)
+    heap = heapq.nlargest(cap, scores.items(), key=lambda item: item[1])
+    return {int(doc_index): float(score) for doc_index, score in heap}
+
+
 def combine_score_maps(
     *,
     lexical_maps: Sequence[Mapping[int, float]],
@@ -409,12 +432,15 @@ def combine_score_maps(
     scale: float,
     normalize: bool,
     top_k: int,
+    source_cap: int | None,
 ) -> tuple[list[list[tuple[str, float]]], dict[str, float]]:
     rankings: list[list[tuple[str, float]]] = []
     touched_counts: list[int] = []
     for lexical_scores, sae_scores in zip(lexical_maps, sae_maps):
         left = normalize_scores(lexical_scores) if normalize else dict(lexical_scores)
         right = normalize_scores(sae_scores) if normalize else dict(sae_scores)
+        left = cap_scores(left, cap=source_cap)
+        right = cap_scores(right, cap=source_cap)
         combined: dict[int, float] = defaultdict(float)
         for doc_index, score in left.items():
             combined[doc_index] += float(score)
@@ -459,6 +485,7 @@ def main() -> int:
     )
     df_max_ratios = args.sae_df_max_ratio or [0.0]
     sae_scales = args.sae_scale or [0.25, 0.5, 1.0, 2.0]
+    admission_caps = [None] + [cap for cap in args.admission_cap if cap > 0]
 
     qrels = load_qrels(args.qrels_path, dataset=args.dataset)
     query_ids, query_embeddings = load_queries(
@@ -566,43 +593,53 @@ def main() -> int:
                     for normalize in (False, True):
                         mode = 'norm' if normalize else 'raw'
                         for scale in sae_scales:
-                            combo_rank, combo_cost = combine_score_maps(
-                                lexical_maps=lexical_maps,
-                                sae_maps=sae_maps,
-                                doc_ids=lexical_index['doc_ids'],
-                                scale=scale,
-                                normalize=normalize,
-                                top_k=args.top_k,
-                            )
-                            key = (
-                                f'unified_{mode}_lex_sae{float_label(scale)}_'
-                                f'd{doc_active_k}_q{query_active_k}_'
-                                f'{ratio_label(df_max_ratio)}_{sae_label}'
-                            )
-                            results[key] = {
-                                'source': 'unified_lexical_sae_bm25',
-                                'normalize_scores': normalize,
-                                'sae_scale': scale,
-                                'doc_active_k': doc_active_k,
-                                'query_active_k': query_active_k,
-                                'sae_df_max_ratio': df_max_ratio,
-                                'binary_query': binary_query,
-                                'metrics': evaluate(
-                                    rankings=combo_rank,
-                                    query_ids=query_ids,
-                                    qrels=qrels,
-                                ),
-                                'cost': combo_cost,
-                            }
-                            metrics = results[key]['metrics']
-                            log(
-                                f'{key} '
-                                f"recall@100={metrics['recall@100']:.6f} "
-                                f"mrr@20={metrics['mrr@20']:.6f} "
-                                f"ndcg@10={metrics['ndcg@10']:.6f} "
-                                f"map@100={metrics['map@100']:.6f} "
-                                f"touched={combo_cost.get('avg_touched_docs', 0.0):.1f}",
-                            )
+                            for source_cap in admission_caps:
+                                cap_label = (
+                                    'full'
+                                    if source_cap is None
+                                    else f'cap{source_cap}'
+                                )
+                                combo_rank, combo_cost = combine_score_maps(
+                                    lexical_maps=lexical_maps,
+                                    sae_maps=sae_maps,
+                                    doc_ids=lexical_index['doc_ids'],
+                                    scale=scale,
+                                    normalize=normalize,
+                                    top_k=args.top_k,
+                                    source_cap=source_cap,
+                                )
+                                key = (
+                                    f'unified_{mode}_lex_sae{float_label(scale)}_'
+                                    f'd{doc_active_k}_q{query_active_k}_'
+                                    f'{ratio_label(df_max_ratio)}_{sae_label}_'
+                                    f'{cap_label}'
+                                )
+                                results[key] = {
+                                    'source': 'unified_lexical_sae_bm25',
+                                    'normalize_scores': normalize,
+                                    'sae_scale': scale,
+                                    'source_admission_cap': source_cap,
+                                    'doc_active_k': doc_active_k,
+                                    'query_active_k': query_active_k,
+                                    'sae_df_max_ratio': df_max_ratio,
+                                    'binary_query': binary_query,
+                                    'metrics': evaluate(
+                                        rankings=combo_rank,
+                                        query_ids=query_ids,
+                                        qrels=qrels,
+                                    ),
+                                    'cost': combo_cost,
+                                }
+                                metrics = results[key]['metrics']
+                                log(
+                                    f'{key} '
+                                    f"recall@100={metrics['recall@100']:.6f} "
+                                    f"mrr@20={metrics['mrr@20']:.6f} "
+                                    f"ndcg@10={metrics['ndcg@10']:.6f} "
+                                    f"map@100={metrics['map@100']:.6f} "
+                                    f'cap={cap_label} '
+                                    f"touched={combo_cost.get('avg_touched_docs', 0.0):.1f}",
+                                )
 
     output = {
         'config': {
@@ -615,6 +652,7 @@ def main() -> int:
             'query_active_k': args.query_active_k,
             'sae_df_max_ratio': df_max_ratios,
             'sae_scale': sae_scales,
+            'admission_cap': args.admission_cap,
             'top_k': args.top_k,
             'bm25_k1': args.bm25_k1,
             'bm25_b': args.bm25_b,

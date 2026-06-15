@@ -630,3 +630,96 @@ The core lesson from the paper now transfers cleanly to text: SAE atoms are more
 useful when they are treated as posting terms with corpus statistics, and
 lexical BM25 should be part of the same sparse evidence surface rather than a
 late mechanical fusion after two independent retrieval systems.
+
+## M1000.6 Bounded Unified Admission
+
+M1000.6 tested whether M1000.5 quality requires scoring the full lexical+SAE
+union, or whether a bounded per-source candidate union can preserve the gains.
+
+Implementation:
+
+- Added `--admission-cap` to
+  `scripts/research_sae_m1000_unified_posting_surface.py`.
+- Each query keeps only the top `N` lexical BM25 docs and top `N` SAE-BM25 docs
+  before unified scoring.
+- This is still a simulation: source scorers are computed first, then capped.
+  It validates the admission shape before implementing impact-ordered traversal.
+
+Artifacts:
+
+- Remote: `/home/huoju/leask/runs/ii42-m1000-official-unified-cap-v1`
+- Local: `/Volumes/Betty/Tmp/ii42-m1000/official-unified-cap-v1`
+
+Focused surface:
+
+- `doc_active_k=64`
+- `query_active_k=80`
+- `sae_df_max_ratio=0`
+- `sae_scale=1.0, 2.0`
+- `admission_cap=100, 200, 500, 1000, 2000`
+
+### Bounded Admission Curve
+
+The table tracks the strongest M1000.5 row,
+`unified_norm_lex_sae2_d64_q80_dfall_weighted`, under per-source caps.
+
+| Dataset | Cap | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Avg touched docs |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| nfcorpus | full | 0.3207 | 0.5403 | 0.3425 | 0.1567 | 2,427.0 |
+| nfcorpus | 100 | 0.3214 | 0.5366 | 0.3358 | 0.1537 | 146.3 |
+| nfcorpus | 200 | 0.3209 | 0.5370 | 0.3391 | 0.1556 | 285.5 |
+| nfcorpus | 500 | 0.3216 | 0.5397 | 0.3415 | 0.1564 | 679.3 |
+| nfcorpus | 1000 | 0.3206 | 0.5400 | 0.3416 | 0.1566 | 1,263.6 |
+| nfcorpus | 2000 | 0.3208 | 0.5404 | 0.3425 | 0.1567 | 2,044.0 |
+| scifact | full | 0.9760 | 0.7580 | 0.7882 | 0.7472 | 5,072.7 |
+| scifact | 100 | 0.9743 | 0.7445 | 0.7752 | 0.7337 | 174.8 |
+| scifact | 200 | 0.9760 | 0.7452 | 0.7773 | 0.7345 | 347.6 |
+| scifact | 500 | 0.9767 | 0.7523 | 0.7836 | 0.7412 | 849.3 |
+| scifact | 1000 | 0.9760 | 0.7572 | 0.7875 | 0.7462 | 1,626.2 |
+| scifact | 2000 | 0.9760 | 0.7580 | 0.7881 | 0.7471 | 2,979.4 |
+| fiqa | full | 0.7583 | 0.5249 | 0.4448 | 0.3839 | 54,387.9 |
+| fiqa | 100 | 0.7435 | 0.5090 | 0.4204 | 0.3629 | 182.3 |
+| fiqa | 200 | 0.7593 | 0.5097 | 0.4263 | 0.3673 | 361.5 |
+| fiqa | 500 | 0.7455 | 0.5179 | 0.4339 | 0.3736 | 892.8 |
+| fiqa | 1000 | 0.7455 | 0.5203 | 0.4395 | 0.3782 | 1,766.9 |
+| fiqa | 2000 | 0.7475 | 0.5223 | 0.4417 | 0.3810 | 3,489.5 |
+
+### Bounded Admission Readout
+
+The result is stronger than expected:
+
+- `nfcorpus`: cap `500` slightly improves Recall@100 and nearly matches full
+  MRR/NDCG/MAP while reducing touched docs from `2,427` to `679`.
+- `scifact`: cap `1000-2000` is almost indistinguishable from full quality, and
+  cap `500` already retains most quality while reducing touched docs from
+  `5,073` to `849`.
+- `fiqa`: cap `200` slightly improves Recall@100 while using only `361` docs,
+  and cap `2000` recovers nearly all top-rank quality while reducing touched
+  docs from `54,388` to `3,490`.
+
+This means the M1000.5 quality gain does not require scoring the whole
+lexical+SAE union. A bounded sparse admission policy is plausible.
+
+### Updated M1000.6 Decision
+
+Promote bounded unified admission as the next M1000 mainline.
+
+The next implementation step should be impact-ordered traversal rather than
+another scorer:
+
+1. Generate top lexical candidates and top SAE candidates independently.
+2. Merge them into a bounded candidate set.
+3. Apply unified scoring inside that candidate set.
+4. Replace this post-hoc cap simulation with real posting traversal that can
+   stop early without materializing full source maps.
+
+The current best default candidate cap is not fixed yet:
+
+- `cap500` is a good quality/cost balance on `nfcorpus` and `scifact`.
+- `cap1000-2000` is safer for top-rank quality.
+- `fiqa` shows that `cap200` can preserve recall, but `cap2000` is safer for
+  NDCG/MAP.
+
+The next experiment should therefore test adaptive caps based on query length,
+lexical score concentration, SAE atom entropy, and predicted SAE fanout. It
+must not use dataset-specific profiles.
