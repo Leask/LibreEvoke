@@ -135,6 +135,11 @@
     (UINT64_C(512) * 1024 * 1024)
 #define II42_AM_BACKGROUND_LAUNCH_STAMP_LIMIT 1024
 #define II42_AM_MALLOC_TRIM_THRESHOLD (64 * 1024 * 1024)
+#define II42_M208F_SHADOW_MAX_CANDIDATES 200
+#define II42_M208F_SHADOW_DEFAULT_POLICY_VERSION \
+    "m208d_canonical_policy_v1"
+#define II42_M208F_SHADOW_DEFAULT_CANDIDATE_WINDOW_ID \
+    "m207a3_stage10_materialized_top200_candidate_window"
 
 static void
 ii42_am_release_unused_malloc(void)
@@ -797,6 +802,14 @@ static void ii42_am_free_query_tokens(
     char **query_tokens,
     size_t query_len
 );
+static ArrayType *ii42_am_float4_array_from_values(
+    const float4 *items,
+    size_t len
+);
+static ArrayType *ii42_am_int4_array_from_values(
+    const int32 *items,
+    size_t len
+);
 static void ii42_am_read_index_text_options(
     Relation indexRelation,
     ii42_text_options *options_out,
@@ -1119,6 +1132,7 @@ static bool ii42_am_flush_running = false;
 static bool ii42_am_workspace_gucs_initialized = false;
 static bool ii42_am_maintenance_gucs_initialized = false;
 static bool ii42_am_shared_preload_gucs_initialized = false;
+static bool ii42_am_m208f_shadow_gucs_initialized = false;
 static bool ii42_am_maintenance_worker_counted_active = false;
 static bool ii42_am_maintenance_worker_exit_registered = false;
 static bool ii42_am_cache_exit_registered = false;
@@ -1140,6 +1154,14 @@ static int ii42_workspace_cache_bytes =
     II42_AM_DEFAULT_WORKSPACE_CACHE_BYTES;
 static int ii42_workspace_idle_timeout_ms =
     II42_AM_DEFAULT_WORKSPACE_IDLE_TIMEOUT_MS;
+static bool ii42_m208f_shadow_enabled = false;
+static int ii42_m208f_shadow_max_candidates =
+    II42_M208F_SHADOW_MAX_CANDIDATES;
+static char *ii42_m208f_shadow_policy_version =
+    II42_M208F_SHADOW_DEFAULT_POLICY_VERSION;
+static char *ii42_m208f_shadow_candidate_window_id =
+    II42_M208F_SHADOW_DEFAULT_CANDIDATE_WINDOW_ID;
+static char *ii42_m208f_shadow_event_table = "";
 static shmem_request_hook_type ii42_prev_shmem_request_hook = NULL;
 static shmem_startup_hook_type ii42_prev_shmem_startup_hook = NULL;
 static ii42_am_shared_preload_control *ii42_shared_preload = NULL;
@@ -6943,6 +6965,303 @@ ii42_am_shmem_startup(void)
 }
 
 static void
+ii42_am_append_json_string(StringInfo buffer, const char *value)
+{
+    const unsigned char *ptr;
+
+    appendStringInfoChar(buffer, '"');
+    if (value == NULL)
+    {
+        value = "";
+    }
+    for (ptr = (const unsigned char *) value; *ptr != '\0'; ptr++)
+    {
+        switch (*ptr)
+        {
+            case '"':
+            case '\\':
+                appendStringInfoChar(buffer, '\\');
+                appendStringInfoChar(buffer, (char) *ptr);
+                break;
+            case '\b':
+                appendStringInfoString(buffer, "\\b");
+                break;
+            case '\f':
+                appendStringInfoString(buffer, "\\f");
+                break;
+            case '\n':
+                appendStringInfoString(buffer, "\\n");
+                break;
+            case '\r':
+                appendStringInfoString(buffer, "\\r");
+                break;
+            case '\t':
+                appendStringInfoString(buffer, "\\t");
+                break;
+            default:
+                if (*ptr < 0x20)
+                {
+                    appendStringInfo(buffer, "\\u%04x", (unsigned int) *ptr);
+                }
+                else
+                {
+                    appendStringInfoChar(buffer, (char) *ptr);
+                }
+                break;
+        }
+    }
+    appendStringInfoChar(buffer, '"');
+}
+
+static char *
+ii42_am_quote_identifier(const char *identifier)
+{
+    StringInfoData buffer;
+    const char *ptr;
+
+    initStringInfo(&buffer);
+    appendStringInfoChar(&buffer, '"');
+    for (ptr = identifier; ptr != NULL && *ptr != '\0'; ptr++)
+    {
+        if (*ptr == '"')
+        {
+            appendStringInfoChar(&buffer, '"');
+        }
+        appendStringInfoChar(&buffer, *ptr);
+    }
+    appendStringInfoChar(&buffer, '"');
+    return buffer.data;
+}
+
+static char *
+ii42_m208f_shadow_relation_name(Oid relation_oid)
+{
+    char *namespace_name;
+    char *relation_name;
+    char *quoted_namespace;
+    char *quoted_relation;
+    char *qualified_name;
+
+    namespace_name = get_namespace_name(get_rel_namespace(relation_oid));
+    relation_name = get_rel_name(relation_oid);
+    if (namespace_name == NULL || relation_name == NULL)
+    {
+        ereport(ERROR, (errmsg("M208f shadow event table does not exist")));
+    }
+
+    quoted_namespace = ii42_am_quote_identifier(namespace_name);
+    quoted_relation = ii42_am_quote_identifier(relation_name);
+    qualified_name = psprintf("%s.%s", quoted_namespace, quoted_relation);
+    pfree(namespace_name);
+    pfree(relation_name);
+    pfree(quoted_namespace);
+    pfree(quoted_relation);
+    return qualified_name;
+}
+
+static Oid
+ii42_m208f_shadow_resolve_event_table_oid(void)
+{
+    Oid argtypes[1] = {TEXTOID};
+    Datum values[1];
+    char nulls[1] = {' '};
+    Datum oid_datum;
+    bool isnull = false;
+    int spi_result;
+
+    values[0] = CStringGetTextDatum(ii42_m208f_shadow_event_table);
+    spi_result = SPI_execute_with_args(
+        "SELECT to_regclass($1)::oid",
+        1,
+        argtypes,
+        values,
+        nulls,
+        true,
+        1
+    );
+    if (spi_result != SPI_OK_SELECT || SPI_processed != 1)
+    {
+        return InvalidOid;
+    }
+
+    oid_datum = SPI_getbinval(
+        SPI_tuptable->vals[0],
+        SPI_tuptable->tupdesc,
+        1,
+        &isnull
+    );
+    if (isnull)
+    {
+        return InvalidOid;
+    }
+    return DatumGetObjectId(oid_datum);
+}
+
+static bool
+ii42_m208f_shadow_event_table_configured(void)
+{
+    return ii42_m208f_shadow_event_table != NULL &&
+        ii42_m208f_shadow_event_table[0] != '\0';
+}
+
+static void
+ii42_m208f_shadow_capture_search(
+    const char *index_name,
+    const char *entrypoint,
+    int32 requested_k,
+    const ii42_search_state *state
+)
+{
+    Oid event_table_oid = InvalidOid;
+    Oid argtypes[9] = {
+        TEXTOID,
+        TEXTOID,
+        TEXTOID,
+        TEXTOID,
+        INT4OID,
+        INT4OID,
+        INT4ARRAYOID,
+        FLOAT4ARRAYOID,
+        TEXTOID
+    };
+    Datum values[9];
+    char nulls[9] = {' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ', ' '};
+    int32 *doc_ids = NULL;
+    float4 *scores = NULL;
+    ArrayType *doc_id_array = NULL;
+    ArrayType *score_array = NULL;
+    char *event_table_name = NULL;
+    char *query = NULL;
+    size_t candidate_count;
+    size_t i;
+    int spi_result;
+
+    if (!ii42_m208f_shadow_enabled ||
+        !ii42_m208f_shadow_event_table_configured() ||
+        state == NULL ||
+        entrypoint == NULL ||
+        index_name == NULL)
+    {
+        return;
+    }
+
+    candidate_count = Min(
+        state->topk.len,
+        (size_t) Min(
+            ii42_m208f_shadow_max_candidates,
+            II42_M208F_SHADOW_MAX_CANDIDATES
+        )
+    );
+    if (candidate_count > 0)
+    {
+        doc_ids = palloc(sizeof(*doc_ids) * candidate_count);
+        scores = palloc(sizeof(*scores) * candidate_count);
+        for (i = 0; i < candidate_count; i++)
+        {
+            doc_ids[i] = (int32) state->topk.doc_ids[i];
+            scores[i] = state->topk.scores[i];
+        }
+    }
+    doc_id_array = ii42_am_int4_array_from_values(doc_ids, candidate_count);
+    score_array = ii42_am_float4_array_from_values(scores, candidate_count);
+
+    spi_result = SPI_connect();
+    if (spi_result != SPI_OK_CONNECT)
+    {
+        ereport(
+            DEBUG1,
+            (errmsg("M208f shadow candidate capture skipped: SPI unavailable"))
+        );
+        goto cleanup;
+    }
+
+    event_table_oid = ii42_m208f_shadow_resolve_event_table_oid();
+    if (!OidIsValid(event_table_oid))
+    {
+        ereport(
+            DEBUG1,
+            (
+                errmsg(
+                    "M208f shadow candidate capture skipped: event table "
+                    "\"%s\" not found",
+                    ii42_m208f_shadow_event_table
+                )
+            )
+        );
+        SPI_finish();
+        goto cleanup;
+    }
+
+    event_table_name = ii42_m208f_shadow_relation_name(event_table_oid);
+    query = psprintf(
+        "INSERT INTO %s ("
+        "entrypoint, index_name, policy_version, candidate_window_id, "
+        "requested_k, candidate_count, candidate_doc_ids, "
+        "baseline_scores, metadata) "
+        "VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::jsonb)",
+        event_table_name
+    );
+    values[0] = CStringGetTextDatum(entrypoint);
+    values[1] = CStringGetTextDatum(index_name);
+    values[2] = CStringGetTextDatum(ii42_m208f_shadow_policy_version);
+    values[3] = CStringGetTextDatum(
+        ii42_m208f_shadow_candidate_window_id
+    );
+    values[4] = Int32GetDatum(Max(requested_k, 0));
+    values[5] = Int32GetDatum((int32) candidate_count);
+    values[6] = PointerGetDatum(doc_id_array);
+    values[7] = PointerGetDatum(score_array);
+    values[8] = CStringGetTextDatum(
+        "{\"source\":\"ii42_srf_candidate_capture\","
+        "\"qwen_score_execution\":false}"
+    );
+
+    spi_result = SPI_execute_with_args(
+        query,
+        9,
+        argtypes,
+        values,
+        nulls,
+        false,
+        0
+    );
+    if (spi_result < 0)
+    {
+        ereport(
+            DEBUG1,
+            (errmsg("M208f shadow candidate capture insert failed"))
+        );
+    }
+    SPI_finish();
+
+cleanup:
+    if (query != NULL)
+    {
+        pfree(query);
+    }
+    if (event_table_name != NULL)
+    {
+        pfree(event_table_name);
+    }
+    if (doc_id_array != NULL)
+    {
+        pfree(doc_id_array);
+    }
+    if (score_array != NULL)
+    {
+        pfree(score_array);
+    }
+    if (doc_ids != NULL)
+    {
+        pfree(doc_ids);
+    }
+    if (scores != NULL)
+    {
+        pfree(scores);
+    }
+}
+
+static void
 ii42_am_init_gucs(void)
 {
     if (!ii42_am_workspace_gucs_initialized)
@@ -7055,6 +7374,84 @@ ii42_am_init_gucs(void)
         ii42_am_maintenance_gucs_initialized = true;
     }
 
+    if (!ii42_am_m208f_shadow_gucs_initialized)
+    {
+        DefineCustomBoolVariable(
+            "ii42.m208f_shadow_enabled",
+            "Enables the M208f read-only Qwen shadow control plane.",
+            "This does not change ranking and does not execute a live shadow "
+            "scorer by itself. Keep disabled until the read-only runtime "
+            "capture hook, telemetry, and rollback gates have passed.",
+            &ii42_m208f_shadow_enabled,
+            false,
+            PGC_SUSET,
+            0,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomIntVariable(
+            "ii42.m208f_shadow_max_candidates",
+            "Sets the M208f shadow candidate window size.",
+            "The M208f-pre readiness gate approved only a baseline-visible "
+            "candidate window capped at 200 candidates per query.",
+            &ii42_m208f_shadow_max_candidates,
+            II42_M208F_SHADOW_MAX_CANDIDATES,
+            1,
+            II42_M208F_SHADOW_MAX_CANDIDATES,
+            PGC_SUSET,
+            0,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomStringVariable(
+            "ii42.m208f_shadow_policy_version",
+            "Sets the M208f shadow policy identifier.",
+            "Default is the M208d canonical offline policy. Changing this "
+            "does not load or execute a scorer; it labels control-plane and "
+            "telemetry records.",
+            &ii42_m208f_shadow_policy_version,
+            II42_M208F_SHADOW_DEFAULT_POLICY_VERSION,
+            PGC_SUSET,
+            0,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomStringVariable(
+            "ii42.m208f_shadow_candidate_window_id",
+            "Sets the M208f shadow candidate-window identifier.",
+            "Default is the frozen M208f-pre top-200 materialized candidate "
+            "window used to approve building read-only live shadow "
+            "integration.",
+            &ii42_m208f_shadow_candidate_window_id,
+            II42_M208F_SHADOW_DEFAULT_CANDIDATE_WINDOW_ID,
+            PGC_SUSET,
+            0,
+            NULL,
+            NULL,
+            NULL
+        );
+        DefineCustomStringVariable(
+            "ii42.m208f_shadow_event_table",
+            "Sets the M208f shadow append-only telemetry table.",
+            "When m208f_shadow_enabled is true, SQL SRF search entrypoints "
+            "copy their final baseline visible top-k window into this table "
+            "when it exists. Leave empty to disable runtime capture; create "
+            "the table through ii42_m208f_shadow_create_event_table before "
+            "enabling capture.",
+            &ii42_m208f_shadow_event_table,
+            "",
+            PGC_SUSET,
+            0,
+            NULL,
+            NULL,
+            NULL
+        );
+        ii42_am_m208f_shadow_gucs_initialized = true;
+    }
+
     if (!process_shared_preload_libraries_in_progress ||
         ii42_am_shared_preload_gucs_initialized)
     {
@@ -7079,6 +7476,76 @@ ii42_am_init_gucs(void)
         NULL
     );
     ii42_am_shared_preload_gucs_initialized = true;
+}
+
+PG_FUNCTION_INFO_V1(ii42_m208f_shadow_status_text);
+Datum
+ii42_m208f_shadow_status_text(PG_FUNCTION_ARGS)
+{
+    StringInfoData buffer;
+
+    initStringInfo(&buffer);
+    appendStringInfoChar(&buffer, '{');
+    appendStringInfoString(&buffer, "\"enabled\":");
+    appendStringInfoString(
+        &buffer,
+        ii42_m208f_shadow_enabled ? "true" : "false"
+    );
+    appendStringInfoString(&buffer, ",\"status\":");
+    ii42_am_append_json_string(
+        &buffer,
+        ii42_m208f_shadow_enabled
+            ? (ii42_m208f_shadow_event_table_configured()
+                ? "candidate_capture_enabled_qwen_scoring_not_installed"
+                : "enabled_without_event_table")
+            : "disabled"
+    );
+    appendStringInfoString(&buffer, ",\"runtime_capture_installed\":true");
+    appendStringInfoString(&buffer, ",\"candidate_capture_installed\":true");
+    appendStringInfoString(&buffer, ",\"live_shadow_execution\":false");
+    appendStringInfoString(&buffer, ",\"qwen_score_execution\":false");
+    appendStringInfoString(&buffer, ",\"limited_rollout_allowed\":false");
+    appendStringInfo(
+        &buffer,
+        ",\"max_candidates_per_query\":%d",
+        ii42_m208f_shadow_max_candidates
+    );
+    appendStringInfo(
+        &buffer,
+        ",\"max_candidates_allowed\":%d",
+        II42_M208F_SHADOW_MAX_CANDIDATES
+    );
+    appendStringInfoString(&buffer, ",\"policy_version\":");
+    ii42_am_append_json_string(
+        &buffer,
+        ii42_m208f_shadow_policy_version
+    );
+    appendStringInfoString(&buffer, ",\"candidate_window_id\":");
+    ii42_am_append_json_string(
+        &buffer,
+        ii42_m208f_shadow_candidate_window_id
+    );
+    appendStringInfoString(&buffer, ",\"event_table\":");
+    ii42_am_append_json_string(&buffer, ii42_m208f_shadow_event_table);
+    appendStringInfoString(&buffer, ",\"candidate_source\":");
+    ii42_am_append_json_string(
+        &buffer,
+        "baseline_visible_results_clamped_to_top200"
+    );
+    appendStringInfoString(&buffer, ",\"telemetry_contract\":");
+    ii42_am_append_json_string(
+        &buffer,
+        "ii42_m208f_shadow_create_event_table + "
+        "ii42_m208f_shadow_record_event"
+    );
+    appendStringInfoString(&buffer, ",\"next_gate\":");
+    ii42_am_append_json_string(
+        &buffer,
+        "connect Qwen scorer/cache and run real live shadow eval"
+    );
+    appendStringInfoChar(&buffer, '}');
+
+    PG_RETURN_TEXT_P(cstring_to_text(buffer.data));
 }
 
 void
@@ -27343,6 +27810,7 @@ ii42_field_aware_query_tokens(PG_FUNCTION_ARGS)
         int *field_indexes;
         float *field_weights;
         size_t num_fields;
+        char *shadow_index_name;
 
         ii42_init_reloptions();
         if (k < 0)
@@ -27399,7 +27867,7 @@ ii42_field_aware_query_tokens(PG_FUNCTION_ARGS)
             true,
             state
         );
-
+        shadow_index_name = pstrdup(RelationGetRelationName(indexRelation));
         pfree(field_indexes);
         pfree(field_weights);
         ii42_am_free_query_tokens(query_tokens, query_len);
@@ -27407,6 +27875,13 @@ ii42_field_aware_query_tokens(PG_FUNCTION_ARGS)
         index_close(indexRelation, AccessShareLock);
         ii42_am_cache_maybe_shrink_workspace(entry);
         ii42_am_cache_release_lease(entry);
+        ii42_m208f_shadow_capture_search(
+            shadow_index_name,
+            "ii42_field_aware_query_tokens",
+            k,
+            state
+        );
+        pfree(shadow_index_name);
 
         funcctx->user_fctx = state;
         if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
@@ -27460,6 +27935,7 @@ ii42_search_ids(PG_FUNCTION_ARGS)
         ii42_am_cache_entry *entry;
         size_t query_len;
         uint32_t *query_ids;
+        char *shadow_index_name;
 
         ii42_init_reloptions();
         if (k < 0)
@@ -27485,11 +27961,19 @@ ii42_search_ids(PG_FUNCTION_ARGS)
             (size_t) k,
             state
         );
+        shadow_index_name = pstrdup(RelationGetRelationName(indexRelation));
         pfree(query_ids);
         table_close(heapRelation, AccessShareLock);
         index_close(indexRelation, AccessShareLock);
         ii42_am_cache_maybe_shrink_workspace(entry);
         ii42_am_cache_release_lease(entry);
+        ii42_m208f_shadow_capture_search(
+            shadow_index_name,
+            "ii42_search_ids",
+            k,
+            state
+        );
+        pfree(shadow_index_name);
 
         funcctx->user_fctx = state;
         if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
@@ -27544,6 +28028,7 @@ ii42_search_tokens(PG_FUNCTION_ARGS)
         Oid source_type;
         char **query_tokens;
         size_t query_len;
+        char *shadow_index_name;
 
         ii42_init_reloptions();
         if (k < 0)
@@ -27577,12 +28062,19 @@ ii42_search_tokens(PG_FUNCTION_ARGS)
             (size_t) k,
             state
         );
-
+        shadow_index_name = pstrdup(RelationGetRelationName(indexRelation));
         ii42_am_free_query_tokens(query_tokens, query_len);
         table_close(heapRelation, AccessShareLock);
         index_close(indexRelation, AccessShareLock);
         ii42_am_cache_maybe_shrink_workspace(entry);
         ii42_am_cache_release_lease(entry);
+        ii42_m208f_shadow_capture_search(
+            shadow_index_name,
+            "ii42_search_tokens",
+            k,
+            state
+        );
+        pfree(shadow_index_name);
 
         funcctx->user_fctx = state;
         if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
@@ -27635,6 +28127,7 @@ ii42_search_query(PG_FUNCTION_ARGS)
         Relation heapRelation;
         ii42_am_cache_entry *entry;
         Oid source_type;
+        char *shadow_index_name;
 
         ii42_init_reloptions();
         if (k < 0)
@@ -27663,10 +28156,18 @@ ii42_search_query(PG_FUNCTION_ARGS)
             (size_t) k,
             state
         );
+        shadow_index_name = pstrdup(RelationGetRelationName(indexRelation));
         table_close(heapRelation, AccessShareLock);
         index_close(indexRelation, AccessShareLock);
         ii42_am_cache_maybe_shrink_workspace(entry);
         ii42_am_cache_release_lease(entry);
+        ii42_m208f_shadow_capture_search(
+            shadow_index_name,
+            "ii42_search_query",
+            k,
+            state
+        );
+        pfree(shadow_index_name);
 
         funcctx->user_fctx = state;
         if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=
@@ -27730,6 +28231,7 @@ ii42_search_query_cfg(PG_FUNCTION_ARGS)
         ii42_text_options options;
         char **stopwords = NULL;
         size_t stopword_len = 0;
+        char *shadow_index_name;
 
         ii42_init_reloptions();
         if (k < 0)
@@ -27832,11 +28334,19 @@ ii42_search_query_cfg(PG_FUNCTION_ARGS)
             (size_t) k,
             state
         );
+        shadow_index_name = pstrdup(RelationGetRelationName(indexRelation));
         ii42_am_free_query_tokens(stopwords, stopword_len);
         table_close(heapRelation, AccessShareLock);
         index_close(indexRelation, AccessShareLock);
         ii42_am_cache_maybe_shrink_workspace(entry);
         ii42_am_cache_release_lease(entry);
+        ii42_m208f_shadow_capture_search(
+            shadow_index_name,
+            "ii42_search_query_cfg",
+            k,
+            state
+        );
+        pfree(shadow_index_name);
 
         funcctx->user_fctx = state;
         if (get_call_result_type(fcinfo, NULL, &funcctx->tuple_desc) !=

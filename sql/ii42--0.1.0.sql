@@ -131,6 +131,178 @@ RETURNS text
 AS 'MODULE_PATHNAME', 'ii42_generation_cache_preload'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
+CREATE FUNCTION ii42_m208f_shadow_status_text()
+RETURNS text
+AS 'MODULE_PATHNAME', 'ii42_m208f_shadow_status_text'
+LANGUAGE C STABLE PARALLEL SAFE;
+
+CREATE FUNCTION ii42_m208f_shadow_status()
+RETURNS jsonb
+LANGUAGE SQL STABLE PARALLEL SAFE
+SET search_path FROM CURRENT
+AS $$
+    SELECT ii42_m208f_shadow_status_text()::jsonb
+$$;
+
+COMMENT ON FUNCTION ii42_m208f_shadow_status() IS
+'Report the M208f Qwen shadow control-plane gate. The initial integration is explicitly default-off and does not execute live shadow scoring.';
+
+CREATE FUNCTION ii42_m208f_shadow_create_event_table(
+    schema_name text DEFAULT 'public',
+    table_name text DEFAULT 'ii42_m208f_shadow_events'
+)
+RETURNS void
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+BEGIN
+    IF NULLIF(schema_name, '') IS NULL THEN
+        RAISE EXCEPTION 'schema name must not be empty';
+    END IF;
+    IF NULLIF(table_name, '') IS NULL THEN
+        RAISE EXCEPTION 'table name must not be empty';
+    END IF;
+
+    EXECUTE format(
+        $fmt$
+        CREATE TABLE IF NOT EXISTS %I.%I (
+            event_id bigserial PRIMARY KEY,
+            observed_at timestamptz NOT NULL DEFAULT clock_timestamp(),
+            entrypoint text NOT NULL,
+            index_name text,
+            policy_version text NOT NULL,
+            candidate_window_id text NOT NULL,
+            requested_k int4 NOT NULL,
+            candidate_count int4 NOT NULL,
+            candidate_doc_ids int4[] NOT NULL,
+            baseline_scores real[] NOT NULL,
+            qwen_score_count int4 NOT NULL DEFAULT 0,
+            shadow_status text NOT NULL DEFAULT 'pending',
+            first_error text,
+            metadata jsonb NOT NULL DEFAULT '{}'::jsonb,
+            CHECK (candidate_count BETWEEN 0 AND 200),
+            CHECK (candidate_count = cardinality(candidate_doc_ids)),
+            CHECK (candidate_count = cardinality(baseline_scores)),
+            CHECK (qwen_score_count >= 0)
+        )
+        $fmt$,
+        schema_name,
+        table_name
+    );
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_m208f_shadow_create_event_table(text, text) IS
+'Create the append-only M208f shadow telemetry table contract. Runtime ranking is not changed by creating this table.';
+
+CREATE FUNCTION ii42_m208f_shadow_record_event(
+    event_table regclass,
+    entrypoint text,
+    index_name text,
+    requested_k int4,
+    candidate_doc_ids int4[],
+    baseline_scores real[],
+    policy_version text DEFAULT NULL,
+    candidate_window_id text DEFAULT NULL,
+    metadata jsonb DEFAULT '{}'::jsonb
+)
+RETURNS int8
+LANGUAGE plpgsql VOLATILE PARALLEL UNSAFE
+SET search_path FROM CURRENT
+AS $$
+DECLARE
+    candidate_count int4;
+    event_id int8;
+    resolved_policy_version text;
+    resolved_candidate_window_id text;
+BEGIN
+    IF event_table IS NULL THEN
+        RAISE EXCEPTION 'event table is required';
+    END IF;
+    IF NULLIF(entrypoint, '') IS NULL THEN
+        RAISE EXCEPTION 'entrypoint is required';
+    END IF;
+    IF requested_k IS NULL OR requested_k < 0 THEN
+        RAISE EXCEPTION 'requested_k must be non-negative';
+    END IF;
+    IF candidate_doc_ids IS NULL OR baseline_scores IS NULL THEN
+        RAISE EXCEPTION 'candidate_doc_ids and baseline_scores are required';
+    END IF;
+
+    candidate_count := cardinality(candidate_doc_ids);
+    IF candidate_count IS NULL THEN
+        candidate_count := 0;
+    END IF;
+    IF candidate_count > 200 THEN
+        RAISE EXCEPTION
+            'M208f shadow candidate_count % exceeds top-200 gate',
+            candidate_count;
+    END IF;
+    IF candidate_count <> cardinality(baseline_scores) THEN
+        RAISE EXCEPTION
+            'M208f shadow candidate/baseline score length mismatch: % ids, % scores',
+            candidate_count,
+            cardinality(baseline_scores);
+    END IF;
+
+    resolved_policy_version := COALESCE(
+        NULLIF(policy_version, ''),
+        current_setting('ii42.m208f_shadow_policy_version', true),
+        'm208d_canonical_policy_v1'
+    );
+    resolved_candidate_window_id := COALESCE(
+        NULLIF(candidate_window_id, ''),
+        current_setting('ii42.m208f_shadow_candidate_window_id', true),
+        'm207a3_stage10_materialized_top200_candidate_window'
+    );
+
+    EXECUTE format(
+        $fmt$
+        INSERT INTO %s (
+            entrypoint,
+            index_name,
+            policy_version,
+            candidate_window_id,
+            requested_k,
+            candidate_count,
+            candidate_doc_ids,
+            baseline_scores,
+            metadata
+        )
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, COALESCE($9, '{}'::jsonb))
+        RETURNING event_id
+        $fmt$,
+        event_table
+    )
+    INTO event_id
+    USING
+        entrypoint,
+        index_name,
+        resolved_policy_version,
+        resolved_candidate_window_id,
+        requested_k,
+        candidate_count,
+        candidate_doc_ids,
+        baseline_scores,
+        metadata;
+
+    RETURN event_id;
+END;
+$$;
+
+COMMENT ON FUNCTION ii42_m208f_shadow_record_event(
+    regclass,
+    text,
+    text,
+    int4,
+    int4[],
+    real[],
+    text,
+    text,
+    jsonb
+) IS
+'Append one M208f shadow telemetry event. This validates the top-200 candidate-window contract and does not mutate query ranking.';
+
 CREATE FUNCTION ii42_index_policy_recommend(
     index_name regclass,
     profile text DEFAULT 'balanced'
