@@ -173,6 +173,13 @@ def runtime_service_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'runtime service is not ready: %',
                 service_status;
         END IF;
+        IF service_status->>'queue_policy' <> 'fifo_bounded'
+            OR service_status->>'queue_timeout_policy' <> 'none'
+            OR (service_status->>'queue_capacity')::int <= 0 THEN
+            RAISE EXCEPTION
+                'runtime FIFO queue policy mismatch: %',
+                service_status;
+        END IF;
 
         SELECT ii42_model_runtime_status('docs_body_idx'::regclass)
         INTO runtime_status;
@@ -331,6 +338,21 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
 
     if counts != [3] * 8:
         raise AssertionError(f'unexpected concurrent row counts: {counts}')
+
+    with psycopg.connect(dsn, autocommit=True) as conn:
+        with conn.cursor() as cur:
+            cur.execute('SELECT ii42_runtime_service_status()')
+            status = cur.fetchone()[0]
+    if status.get('queue_policy') != 'fifo_bounded':
+        raise AssertionError(f'FIFO queue policy missing: {status}')
+    if status.get('queue_timeout_policy') != 'none':
+        raise AssertionError(f'queue timeout policy changed: {status}')
+    if int(status.get('queue_capacity', 0)) <= 0:
+        raise AssertionError(f'FIFO queue capacity missing: {status}')
+    if int(status.get('requests', 0)) < 8:
+        raise AssertionError(f'concurrent queries did not hit service: {status}')
+    if int(status.get('successes', 0)) < 8:
+        raise AssertionError(f'concurrent queries did not complete: {status}')
 
 
 def run_maintenance_lock_contention_probe(

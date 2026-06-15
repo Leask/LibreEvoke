@@ -2907,7 +2907,7 @@ AS 'MODULE_PATHNAME', 'ii42_runtime_service_status'
 LANGUAGE C VOLATILE PARALLEL UNSAFE;
 
 COMMENT ON FUNCTION ii42_runtime_service_status() IS
-'Inspect the shared ii42 SAE runtime worker that owns model sessions.';
+'Inspect the shared ii42 SAE runtime worker, model ownership, and bounded FIFO request queue.';
 
 CREATE FUNCTION ii42_runtime_service_query_atoms(
     model_path text,

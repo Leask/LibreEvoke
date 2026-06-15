@@ -129,7 +129,7 @@ diagnostics.
 | `ii42_runtime_contract` | `()` | `jsonb` | Describe supported runtime ABI and output shape. | ops |
 | `ii42_scoring_profile_contract` | `(scoring_profile text = 'bm25sae_v1')` | `jsonb` | Describe the supported BM25+SAE scoring profile contract. | ops |
 | `ii42_runtime_loader_status` | `()` | `jsonb` | Inspect ONNX loader and shared runtime service state. | ops |
-| `ii42_runtime_service_status` | `()` | `jsonb` | Inspect the shared model-session holder and single-slot request state. | ops |
+| `ii42_runtime_service_status` | `()` | `jsonb` | Inspect the shared model-session holder and bounded FIFO request queue. | ops |
 | `ii42_runtime_service_query_atoms` | `(model_path text, query_text text)` | `jsonb` | Superuser-only direct request to the shared runtime service. | support |
 | `ii42_model_runtime_decode_contract` | `(index_name regclass)` | `jsonb` | Inspect tokenizer, normalization, output decoder, and batch controls. | ops |
 | `ii42_model_runtime_options` | `(index_name regclass)` | `jsonb` | Read validated runtime options from an index. | ops |

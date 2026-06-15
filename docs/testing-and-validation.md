@@ -152,6 +152,9 @@ and checks that product query does not populate the direct-debug backend cache.
 The privilege smoke confirms ordinary SQL roles can use granted
 `ii42_model_search(...)` indexes but cannot send arbitrary server-local model
 paths to the runtime service.
+The runtime service exposes a bounded FIFO queue: full queues wait for the next
+slot rather than failing on a queue timeout, while worker response failures
+remain observable through runtime status counters and SQL errors.
 
 Focused mutable lifecycle medium lifecycle/performance smoke:
 

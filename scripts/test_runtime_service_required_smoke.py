@@ -151,6 +151,12 @@ def runtime_required_sql(model_path: Path) -> str:
                 'runtime model owner contract changed: %',
                 service_status;
         END IF;
+        IF service_status->>'queue_policy' <> 'fifo_bounded'
+            OR service_status->>'queue_timeout_policy' <> 'none' THEN
+            RAISE EXCEPTION
+                'runtime queue policy contract changed: %',
+                service_status;
+        END IF;
 
         SELECT ii42_model_runtime_status('docs_body_idx'::regclass)
         INTO runtime_status;

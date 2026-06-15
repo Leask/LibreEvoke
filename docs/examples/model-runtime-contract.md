@@ -15,6 +15,9 @@ Product text execution requires the shared runtime service:
   service used by `ii42_model_search(...)`.
 - Model sessions are owned by the shared runtime worker, not by caller
   backends.
+- Encode requests enter a bounded shared-memory FIFO queue. When the queue is
+  full, caller backends wait for the next free FIFO slot instead of failing on a
+  queue timeout.
 - If the shared service is unavailable, SAE text query is unavailable instead
   of loading model sessions in caller backends.
 - `ii42_runtime_service_query_atoms(...)` remains a superuser-only diagnostic

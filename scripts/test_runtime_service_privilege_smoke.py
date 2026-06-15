@@ -137,6 +137,12 @@ def privilege_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'runtime service is not ready: %',
                 service_status;
         END IF;
+        IF service_status->>'queue_policy' <> 'fifo_bounded'
+            OR service_status->>'queue_timeout_policy' <> 'none' THEN
+            RAISE EXCEPTION
+                'runtime queue policy contract changed: %',
+                service_status;
+        END IF;
     END;
     $$;
 

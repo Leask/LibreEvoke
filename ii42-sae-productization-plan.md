@@ -61,7 +61,7 @@ Implemented and verified:
 - non-throwing model index/runtime status helpers;
 - ONNX Runtime C API loader/version discovery;
 - CPU ONNX Runtime build wiring when the development package is available;
-- shared runtime-service status and single-slot bounded-wait diagnostics;
+- shared runtime-service status and bounded FIFO queue diagnostics;
 - tiny ONNX fixture execution through the shared runtime worker when ii42 is
   loaded with `shared_preload_libraries`;
 - direct-debug ONNX session diagnostics for non-product testing only;
@@ -162,7 +162,7 @@ operator or setup/teardown helpers according to deployment policy.
 | Model quality gate | Open | Promote a checkpoint only after official full-corpus BM25+SAE beats BM25+dense with acceptable cost |
 | Model checkout contract | Usable contract | Fill final tokenizer/output/scoring manifest fields once the model is nominated |
 | Built-in encoder runtime | Usable fixture | Replace tiny fixture semantics with promoted-model semantics |
-| Shared runtime service | Usable single-slot implementation | Size queue/worker policy after real model latency and concurrency are known |
+| Shared runtime service | Usable bounded FIFO queue | Size worker and batching policy after real model latency and concurrency are known |
 | Generation build | Usable resumable control path | Add real model batching/runtime amortization and stress the generation build job path on large corpora |
 | Mutable lifecycle | mutable lifecycle aligned | Keep BM25 and SAE on the single sparse-posting lifecycle |
 | Product query wrapper | Usable path | Keep `ii42_model_search(...)` stable while model artifacts evolve |

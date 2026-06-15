@@ -52,6 +52,7 @@ RETIRED_TEXT_PATTERNS = [
     re.compile(r'per-backend model loading'),
     re.compile(r'product skeleton'),
     re.compile(r'read-only product'),
+    re.compile(r'single-slot bounded-wait'),
 ]
 
 NATIVE_SEMANTIC_ALLOWED_FILES = {
@@ -187,6 +188,15 @@ def check_runtime_status_contract(errors: list[str]) -> None:
             'src/ii42_sae_blockmax.c: runtime status must disable backend '
             'model loading'
         )
+    if not re.search(r'queue_policy\\":\\"fifo_bounded', compact_c_source):
+        errors.append(
+            'src/ii42_sae_blockmax.c: runtime status lacks FIFO queue policy'
+        )
+    if not re.search(r'queue_timeout_policy\\":\\"none', compact_c_source):
+        errors.append(
+            'src/ii42_sae_blockmax.c: runtime status must disable queue '
+            'timeout policy'
+        )
 
 
 def check_testing_docs(errors: list[str]) -> None:
@@ -202,6 +212,7 @@ def check_testing_docs(errors: list[str]) -> None:
         'test_runtime_service_temp_pg.py',
         'test_runtime_service_privilege_smoke.py',
         'ii42_model_search(...)',
+        'bounded FIFO queue',
     ]
     for needle in required:
         if needle not in compact_text:
