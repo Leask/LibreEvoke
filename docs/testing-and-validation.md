@@ -149,6 +149,21 @@ semantic debt recording for insert/update/delete, maintenance convergence,
 contract. It is lifecycle and performance evidence, not a final retrieval
 quality claim.
 
+Focused product path benchmark:
+
+```bash
+make install II42_ENABLE_ONNXRUNTIME=1 \
+    PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config
+python3 scripts/benchmark_ii42_product_path.py
+```
+
+This benchmark starts a shared-preload temporary PostgreSQL cluster, builds
+BM25 and model-backed indexes, runs `ii42_model_search(...)` through the
+shared runtime service, records `EXPLAIN (ANALYZE, BUFFERS)` output, and checks
+concurrent product text queries. It is an engineering latency and lifecycle
+benchmark, not a final retrieval-quality matrix. Use `--skip-sae` only when
+you intentionally want the BM25-only benchmark surface on a non-ONNX build.
+
 The generation build SQL helpers expose resumable text-table generation control through
 `ii42_model_generation_build_job_start_text_table(...)`,
 `ii42_model_generation_build_job_run_text_chunk(...)`,

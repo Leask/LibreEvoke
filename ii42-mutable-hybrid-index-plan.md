@@ -108,7 +108,7 @@ The minimum regression surface for this design is:
 
 - model registry and generation publish smoke;
 - runtime-service shared-worker smoke;
-- runtime privilege boundary smoke;
+- runtime-service privilege boundary smoke;
 - medium mutable lifecycle/performance smoke;
 - SQL inventory check for retired semantic-delta debug signatures;
 - documentation link and inventory checks.

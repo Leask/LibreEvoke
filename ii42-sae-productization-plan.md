@@ -179,6 +179,7 @@ Core smoke coverage:
 - `scripts/test_runtime_service_required_smoke.py`
 - `scripts/test_runtime_service_privilege_smoke.py`
 - `scripts/test_model_lifecycle_medium_perf.py`
+- `scripts/benchmark_ii42_product_path.py`
 
 The mutable lifecycle medium smoke verifies:
 
@@ -192,6 +193,11 @@ The mutable lifecycle medium smoke verifies:
 
 This is lifecycle and performance evidence only. It is not a retrieval-quality
 claim for the final model.
+
+The product path benchmark runs BM25 indexes plus a tiny runtime-backed
+BM25+SAE index in a shared-preload temporary cluster, routes text query through
+`ii42_model_search(...)`, records query latency and explain output, and checks
+concurrent product query behavior.
 
 ## Remaining Engineering Work
 

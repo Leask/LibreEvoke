@@ -16,7 +16,7 @@ Product text execution requires the shared runtime service:
 - Model sessions are owned by the shared runtime worker, not by caller
   backends.
 - If the shared service is unavailable, SAE text query is unavailable instead
-  of falling back to per-backend model loading.
+  of loading model sessions in caller backends.
 - `ii42_runtime_service_query_atoms(...)` remains a superuser-only diagnostic
   helper because it accepts an explicit server-local checkout path.
 

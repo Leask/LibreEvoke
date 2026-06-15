@@ -11551,7 +11551,7 @@ BEGIN
         'shared_holder_encoder_queue_required', true,
         'shared_holder_encoder_queue_owner', 'shared_runtime_service',
         'runtime_service_required_for_product_query', true,
-        'query_time_encoder_fallback_policy',
+        'query_time_encoder_service_policy',
             'product_query_requires_shared_runtime_service',
         'query_time_encoder_product_path_ready',
             sql_invocation_attached

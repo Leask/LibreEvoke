@@ -198,7 +198,7 @@ def runtime_service_sql(model_path: Path) -> str:
                 <> 'shared_runtime_service'
             OR query_encoder_status->>'query_time_encoder_integration_path'
                 <> 'sql_and_c_spi_shared_runtime_service'
-            OR query_encoder_status->>'query_time_encoder_fallback_policy'
+            OR query_encoder_status->>'query_time_encoder_service_policy'
                 <> 'product_query_requires_shared_runtime_service' THEN
             RAISE EXCEPTION
                 'query encoder holder boundary mismatch: %',
@@ -403,7 +403,7 @@ def run_app_role_product_query(
             ii42_model_query_encoder_status('docs_body_idx'::regclass)
             ->>'query_time_encoder_integration_path',
             ii42_model_query_encoder_status('docs_body_idx'::regclass)
-            ->>'query_time_encoder_fallback_policy';
+            ->>'query_time_encoder_service_policy';
         RESET ROLE;
         """,
     ).splitlines()

@@ -400,7 +400,7 @@ def assert_health_sql(docs: int) -> str:
                 <> 'shared_runtime_service'
             OR encoder_status->>'query_time_encoder_integration_path'
                 <> 'sql_and_c_spi_shared_runtime_service'
-            OR encoder_status->>'query_time_encoder_fallback_policy'
+            OR encoder_status->>'query_time_encoder_service_policy'
                 <> 'product_query_requires_shared_runtime_service' THEN
             RAISE EXCEPTION 'encoder holder mismatch: %', encoder_status;
         END IF;

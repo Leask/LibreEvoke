@@ -7985,7 +7985,11 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     }
 
     initStringInfo(json);
-    appendStringInfoString(json, "{\"api_version\":\"runtime privilege\",");
+    appendStringInfoString(
+        json,
+        "{\"api_version\":\"ii42_model_v1\","
+        "\"operation\":\"runtime_service_status\","
+    );
     appendStringInfo(json, "\"shared_memory_available\":%s,",
         available ? "true" : "false");
     appendStringInfo(json, "\"worker_started\":%s,",

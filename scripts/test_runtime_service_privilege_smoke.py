@@ -13,7 +13,7 @@ from test_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Verify runtime privilege product/runtime privilege boundaries.',
+        description='Verify product/runtime service privilege boundaries.',
     )
     parser.add_argument(
         '--pg-bin',
