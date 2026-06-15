@@ -1,0 +1,555 @@
+# M1000 SAE-BM25 Atom Retrieval Smoke Report
+
+## Summary
+
+M1000 tests whether the BM25-V idea from `2603.05781v1` transfers to text-side
+SAE atoms:
+
+- Treat SAE latent atoms as posting terms.
+- Treat document atom activations as term frequency.
+- Compute corpus `df/idf` for atoms.
+- Score with BM25 before any learned fusion/scorer.
+
+The initial smoke is positive but narrow. SAE-BM25 atoms are useful as a
+first-stage admission/retrieval signal, especially when the atom space is kept
+aggressively sparse. They are not yet a better top-rank scorer than SAE dot
+product at high active counts.
+
+This supports the paper-inspired direction: fix atom posting quality, clipping,
+`df/idf`, and fanout first. Do not jump directly to learned fusion.
+
+## Paper Mapping
+
+The paper, "Visual Words Meet BM25", applies Okapi BM25 to SAE activations from
+ViT patch features. Its retrieval unit is:
+
+1. Patch feature -> top-k SAE visual words.
+2. Sum-pool patch activations into image-level visual-word term frequency.
+3. Apply post-pool top-k filtering.
+4. Compute corpus `df/idf` over visual words.
+5. Use an inverted index and BM25 as first-stage retrieval.
+6. Optionally dense-rerank the sparse candidate set.
+
+The closest text-side analogue is not learned fusion. It is a sparse retrieval
+surface where lexical BM25 terms and SAE atoms are both posting terms with
+term frequency, document frequency, IDF, and length normalization.
+
+The largest difference is representation granularity. BM25-V uses patch-level
+features, then pools them. Our smoke uses global text embeddings and their SAE
+atoms. That is weaker and less local. A fairer text analogue may need
+sentence/chunk/token-level atom pooling before document-level clipping.
+
+## Experiment Setup
+
+Worktree:
+
+- `/Volumes/Betty/Tmp/ii42-m1000/psql_bm25s_sae_m1000`
+
+Branch:
+
+- `codex/m1000-sae-bm25-atoms`
+
+Machine:
+
+- `spark-2`
+
+Checkpoint:
+
+- `/home/huoju/leask/runs/ii42-m190-m150-fusionnorm-strictscale-v1/bm25sae_stageb_best.pt`
+
+Script:
+
+- `scripts/research_sae_m1000_sae_bm25_atoms.py`
+
+Datasets:
+
+- `nfcorpus_dev_120`
+- `scifact_train`
+
+Scoring variants:
+
+- `dot`: SAE sparse dot-product baseline.
+- `bm25_binary_query`: BM25 over SAE atoms, query atom presence only.
+- `bm25_query_weighted`: BM25 over SAE atoms, multiplied by normalized query atom activation.
+
+Sweep:
+
+- `doc_active_k`: `16, 32, 64`
+- `query_active_k`: `16, 32, 80`
+- BM25: `k1=1.5`, `b=0.75`
+
+## Results
+
+### nfcorpus dev 120
+
+| Variant | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Avg touched docs | Max df ratio | Median df ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| d16 q16 dot | 0.1597 | 0.3557 | 0.1890 | 0.0582 | 264.8 | 0.408 | 0.0008 |
+| d16 q16 BM25 weighted | 0.1659 | 0.3503 | 0.1937 | 0.0624 | 264.8 | 0.408 | 0.0008 |
+| d16 q32 dot | 0.2022 | 0.3741 | 0.2009 | 0.0674 | 450.1 | 0.408 | 0.0008 |
+| d16 q32 BM25 weighted | 0.1990 | 0.3707 | 0.2014 | 0.0682 | 450.1 | 0.408 | 0.0008 |
+| d64 q80 dot | 0.2630 | 0.4888 | 0.2721 | 0.1010 | 1867.0 | 0.658 | 0.0017 |
+| d64 q80 BM25 weighted | 0.2716 | 0.4697 | 0.2705 | 0.1002 | 1867.0 | 0.658 | 0.0017 |
+
+Readout:
+
+- BM25 weighted improves Recall@100 in the high-active setting, but top-rank
+  quality is still better with dot.
+- At low active counts, BM25 weighted improves NDCG/MAP over dot, but the
+  signal is modest.
+- The max df ratio grows from `0.408` at `doc_active_k=16` to `0.658` at
+  `doc_active_k=64`, which is a warning sign: high-active atoms make many docs
+  touch the same high-DF dimensions.
+
+### scifact train
+
+| Variant | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Avg touched docs | Max df ratio | Median df ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| d16 q16 dot | 0.9302 | 0.5789 | 0.6136 | 0.5693 | 1187.4 | 0.287 | 0.0006 |
+| d16 q16 BM25 weighted | 0.9413 | 0.5907 | 0.6267 | 0.5811 | 1187.4 | 0.287 | 0.0006 |
+| d16 q32 dot | 0.9687 | 0.6547 | 0.6901 | 0.6426 | 1720.4 | 0.287 | 0.0006 |
+| d16 q32 BM25 weighted | 0.9718 | 0.6640 | 0.6969 | 0.6498 | 1720.4 | 0.287 | 0.0006 |
+| d64 q80 dot | 0.9977 | 0.9559 | 0.9539 | 0.9377 | 4084.5 | 0.470 | 0.0017 |
+| d64 q80 BM25 weighted | 0.9955 | 0.9322 | 0.9367 | 0.9154 | 4084.5 | 0.470 | 0.0017 |
+
+Readout:
+
+- In sparse/clipped regimes, BM25 weighted beats dot on every listed metric:
+  `d16 q16` and `d16 q32` both improve Recall@100, MRR@20, NDCG@10, and MAP@100.
+- In high-active regimes, dot dominates top-rank metrics. This matches the
+  BM25-V paper's warning: when too many dimensions survive, IDF is diluted and
+  high-DF atoms start to behave like noise.
+- This is the strongest signal that SAE atoms can behave like BM25 terms, but
+  only when the posting vocabulary is kept compact.
+
+## Interpretation
+
+M1000 confirms that the paper is relevant to our direction, but it also narrows
+the likely path:
+
+- SAE atoms can be scored as BM25 terms.
+- Query-weighted BM25 is better than binary query BM25 in the first smoke.
+- Low/post-pool active clipping is important.
+- High active counts increase touched docs and weaken IDF.
+- SAE-BM25 should first target candidate admission and recall coverage.
+- Top-rank scoring still needs either dot, dense rerank, or a later learned
+  utility scorer.
+
+This argues against continuing to treat fusion weights as the main problem. The
+more basic question is whether the atom vocabulary has the right `df/idf`
+distribution and whether post-pool clipping keeps the sparse retrieval surface
+healthy.
+
+## Differences From The Vision Paper
+
+The paper's strongest structural advantage is patch-level evidence. A visual
+document contains many patch SAE activations, then sum-pooling creates robust
+term frequencies. Our current text smoke has only one global embedding per
+document/query, so it cannot express multiple local evidence regions.
+
+Text-side next steps should therefore test:
+
+- Sentence/chunk-level document atom pooling.
+- Query-side global atoms versus query phrase/chunk atoms.
+- Post-pool top-k clipping after pooling, not only top-k on the original global
+  vector.
+- Corpus-level atom Zipf and IDF diagnostics before ranking training.
+
+## Next M1000 Steps
+
+1. Add a dedicated `df/idf/fanout` diagnostic report for SAE atom postings.
+   The first hard question is whether the atom distribution is actually
+   BM25-compatible across more than two datasets.
+
+2. Add post-pool clipping simulation.
+   The paper's core trick is not just SAE sparsity; it is post-pool top-k after
+   aggregation. Our global-embedding smoke only approximates that.
+
+3. Run one medium dataset with the same evaluator.
+   A good next target is `fiqa` or `scidocs`. The goal is not full BEIR15 yet,
+   but checking whether the low-active BM25 benefit survives outside scifact.
+
+4. Prototype chunk/sentence pooling on a small corpus.
+   If pooling improves `df/idf` shape and recall at low fanout, M1000 becomes a
+   stronger route than another learned-fusion pass.
+
+5. Keep M1000 separate from M307.
+   M307 is a learned posting-level scorer surface. M1000 is a representation and
+   sparse-index sanity check: can SAE atoms be made into good terms before
+   training a scorer?
+
+## Current Decision
+
+Continue M1000, but do not scale directly to full training yet.
+
+The next useful experiment is not a learned fusion model. It is:
+
+- atom `df/idf` diagnostics,
+- low-active/post-pool clipping,
+- one medium dataset smoke,
+- then a chunk/sentence pooling smoke.
+
+If those pass, the paper-inspired route becomes a clean input to M307-style
+posting-level training. If they fail, learned fusion is probably compensating
+for an unhealthy atom vocabulary.
+
+## M1000.1 Follow-Up
+
+After the first smoke, the evaluator was extended with:
+
+- lower `doc_active_k=8`, to better simulate the paper's aggressive post-pool
+  clipping regime;
+- high-DF atom filtering with `df_max_ratio` sweep: `0`, `0.1`, `0.25`, `0.5`;
+- richer `df/idf/fanout` diagnostics, including IDF quantiles, df entropy, and
+  a Zipf slope proxy;
+- one medium dataset smoke: `fiqa_dev_120`.
+
+Remote run:
+
+- `spark-2`
+- `/home/huoju/leask/runs/ii42-m1000-sae-bm25-v2`
+
+Local result copy:
+
+- `/Volumes/Betty/Tmp/ii42-m1000/results-v2`
+
+### Selected Follow-Up Matrix
+
+| Dataset | Variant | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Avg touched docs | Max df ratio |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| nfcorpus | d8 q32 dot | 0.1662 | 0.3517 | 0.1799 | 0.0536 | 279.7 | 0.265 |
+| nfcorpus | d8 q32 BM25 weighted | 0.1768 | 0.3368 | 0.1775 | 0.0556 | 279.7 | 0.265 |
+| nfcorpus | d8 q80 dot | 0.1875 | 0.3774 | 0.1875 | 0.0599 | 512.7 | 0.265 |
+| nfcorpus | d8 q80 BM25 weighted | 0.2002 | 0.3966 | 0.1960 | 0.0655 | 512.7 | 0.265 |
+| nfcorpus | d64 q80 dot | 0.2630 | 0.4888 | 0.2721 | 0.1010 | 1867.0 | 0.658 |
+| nfcorpus | d64 q80 BM25 weighted | 0.2716 | 0.4697 | 0.2705 | 0.1002 | 1867.0 | 0.658 |
+| nfcorpus | d64 q80 dfmax0.1 dot | 0.2640 | 0.4782 | 0.2795 | 0.1057 | 1463.5 | 0.658 |
+| scifact | d8 q32 dot | 0.9075 | 0.5112 | 0.5518 | 0.4978 | 1198.5 | 0.209 |
+| scifact | d8 q32 BM25 weighted | 0.9199 | 0.5373 | 0.5746 | 0.5236 | 1198.5 | 0.209 |
+| scifact | d8 q80 dot | 0.9434 | 0.5537 | 0.5959 | 0.5399 | 1812.6 | 0.209 |
+| scifact | d8 q80 BM25 weighted | 0.9522 | 0.5727 | 0.6143 | 0.5588 | 1812.6 | 0.209 |
+| scifact | d64 q80 dot | 0.9977 | 0.9559 | 0.9539 | 0.9377 | 4084.5 | 0.470 |
+| scifact | d64 q80 BM25 weighted | 0.9955 | 0.9322 | 0.9367 | 0.9154 | 4084.5 | 0.470 |
+| fiqa | d8 q32 dot | 0.5549 | 0.2914 | 0.2306 | 0.1807 | 10012.8 | 0.088 |
+| fiqa | d8 q32 BM25 weighted | 0.5695 | 0.3116 | 0.2373 | 0.1911 | 10012.8 | 0.088 |
+| fiqa | d8 q80 dot | 0.5844 | 0.3039 | 0.2543 | 0.2039 | 15600.8 | 0.088 |
+| fiqa | d8 q80 BM25 weighted | 0.6009 | 0.3186 | 0.2539 | 0.2030 | 15600.8 | 0.088 |
+| fiqa | d64 q80 dot | 0.7519 | 0.4845 | 0.4146 | 0.3554 | 40253.8 | 0.285 |
+| fiqa | d64 q80 BM25 weighted | 0.7425 | 0.4700 | 0.3947 | 0.3405 | 40253.8 | 0.285 |
+
+### Follow-Up Readout
+
+The M1000.1 run strengthens the initial conclusion:
+
+- Low-active atom clipping is the most important control.
+  `doc_active_k=8` made BM25 weighted consistently useful on scifact and fiqa.
+  This is the closest current text analogue to the paper's post-pool top-k
+  filtering.
+
+- SAE-BM25 is a real admission/recall signal.
+  On fiqa, `d8 q32 BM25 weighted` improves Recall@100 from `0.5549` to
+  `0.5695` and MRR@20 from `0.2914` to `0.3116`. On scifact, it improves all
+  listed metrics.
+
+- SAE-BM25 is not yet the best high-active top-rank scorer.
+  At `d64 q80`, dot wins top-rank metrics on scifact and fiqa. This means BM25
+  atoms should not replace dot/scorer directly in high-fanout regimes.
+
+- High-DF filtering is useful as a diagnostic, not a fixed global policy.
+  `dfmax0.1` improves nfcorpus `d64 q80 dot` NDCG/MAP while reducing touched
+  docs, but it hurts or does not help scifact/fiqa. The right policy is likely
+  adaptive to atom distribution and active count, not a hard global cutoff.
+
+- The medium dataset result matters.
+  fiqa confirms the low-active BM25 atom benefit is not scifact-only.
+
+## Updated Decision
+
+M1000 should continue as a representation/index route, not merely as a scoring
+optimization.
+
+The new likely product shape is:
+
+1. Build a compact SAE atom term space with controlled document fanout.
+2. Use BM25/IDF over SAE atoms as first-stage candidate admission.
+3. Keep dot or a later learned utility scorer for high-active/top-rank scoring.
+4. Feed the clean atom posting evidence into M307-style learned posting scoring
+   only after the sparse vocabulary is healthy.
+
+The next experiment should be chunk/sentence pooling. The strongest remaining
+difference from BM25-V is that the paper has patch-level features. Our global
+embedding atom vectors probably lose local evidence. If segment pooling improves
+low-active recall without exploding fanout, M1000 becomes a serious new mainline
+candidate.
+
+## M1000.2 Segment Pooling Smoke
+
+M1000.2 tested the closest cheap text analogue of BM25-V patch pooling:
+
+1. Split each document into word segments.
+2. Embed each segment with `perplexity-ai/pplx-embed-v1-0.6b`.
+3. Encode each segment embedding into SAE atoms.
+4. Sum-pool segment atom activations per document.
+5. Apply document-level post-pool top-k clipping.
+6. Score query global SAE atoms against pooled document atom postings.
+
+Dataset:
+
+- `nfcorpus_dev_120`
+
+Segment setup:
+
+- `segment_words=96`
+- `segment_stride=96`
+- `max_segments_per_doc=8`
+- `segment_active_k=16`
+- generated segments: `10,530`
+
+Output:
+
+- `/home/huoju/leask/runs/ii42-m1000-segment-pool-v1`
+- local copy: `/Volumes/Betty/Tmp/ii42-m1000/segment-pool-v1`
+
+### Segment Pooling Result
+
+| Surface | Variant | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Avg touched docs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Global best recall | d64 q80 BM25 weighted dfmax0.25 | 0.2730 | 0.4703 | 0.2703 | 0.1003 | 1739.1 |
+| Global best top-rank | d64 q80 dot dfmax0.1 | 0.2640 | 0.4782 | 0.2795 | 0.1057 | 1463.5 |
+| Segment post32 | BM25 weighted | 0.2106 | 0.3354 | 0.1871 | 0.0647 | 1325.8 |
+| Segment post64 | BM25 weighted | 0.2162 | 0.3460 | 0.1889 | 0.0652 | 1431.3 |
+| Segment post96 | BM25 weighted | 0.2162 | 0.3460 | 0.1894 | 0.0652 | 1431.5 |
+
+Within the segment-pooled surface, BM25-over-atoms clearly beats segment dot:
+
+| Segment Surface | Best dot | Best BM25 atom | Readout |
+| --- | ---: | ---: | --- |
+| post32 q80 | Recall 0.1905 / MRR 0.3306 / NDCG 0.1717 / MAP 0.0552 | Recall 0.2127 / MRR 0.3388 / NDCG 0.1871 / MAP 0.0647 | BM25 scoring helps the pooled atom surface. |
+| post64 q80 | Recall 0.1904 / MRR 0.3234 / NDCG 0.1696 / MAP 0.0549 | Recall 0.2162 / MRR 0.3460 / NDCG 0.1908 / MAP 0.0661 | Larger post-pool k helps slightly. |
+
+### Segment Pooling Interpretation
+
+This is a useful partial negative result:
+
+- Segment pooling did not beat global-vector M1000.1 on nfcorpus.
+- Segment pooling did validate the paper's internal scoring claim: once we have
+  a pooled atom surface, BM25/IDF is much better than raw dot on that same
+  surface.
+- Increasing post-pool k from `32` to `64/96` improves a little, then saturates.
+- The failure is probably not "BM25 over atoms is wrong"; it is that current
+  segment embeddings and query-global atoms are not aligned enough.
+
+The likely mismatch is query/document granularity. BM25-V compares image query
+patch visual words to image document patch visual words. M1000.2 compared one
+global query atom vector to pooled document segment atoms. That may miss local
+query evidence and over-emphasize document-side local fragments.
+
+### Updated M1000.2 Decision
+
+Do not promote segment pooling as-is.
+
+However, keep the direction alive because it exposed the right next problem:
+
+- BM25/IDF is useful on pooled atom postings.
+- But query-side representation must also become local or evidence-aware.
+
+The next high-value test is therefore not bigger segment pooling. It is one of:
+
+1. Query expansion into phrase/subquery segment atoms, then pooled-query versus
+   pooled-document BM25.
+2. Segment pooling only for document admission, followed by global dot or M307
+   posting scorer for top-rank.
+3. Joint lexical+SAE posting surface where lexical BM25 anchors exact query
+   terms and SAE segment atoms only contribute semantic expansion.
+
+The current M1000 conclusion is now more precise:
+
+- SAE atoms are viable posting terms.
+- BM25/IDF is a real scoring primitive for atom postings.
+- The image-paper route does not transfer by simply segmenting documents.
+- Text needs query-side locality or lexical anchoring before segment pooling can
+  become a mainline replacement.
+
+## M1000.3 Query-Side Pooling And Expansion
+
+M1000.3 tested the missing query-side analogue of BM25-V patch matching.
+
+Dataset:
+
+- `nfcorpus_dev_120`
+
+Artifacts:
+
+- Remote: `/home/huoju/leask/runs/ii42-m1000-query-pool-v1`
+- Local: `/Volumes/Betty/Tmp/ii42-m1000/query-pool-v1`
+
+Setup:
+
+- Document surface reused M1000.2 pooled document segments.
+- Query phrase cache used PPLX embeddings with `query_segment_words=4`,
+  `query_segment_stride=2`, `max_query_segments=8`.
+- Query-side segment atoms used `query_segment_active_k=16`.
+- Mixed query expansion used `global q80 + weight * segment q64`, with
+  weights `0.25`, `0.5`, and `1.0`.
+
+### Query Replacement Result
+
+Replacing global query atoms with phrase-pooled query atoms did not work.
+
+| Query surface | Best variant | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Avg touched docs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Global query baseline | post64 global q80 BM25 weighted | 0.2162 | 0.3460 | 0.1889 | 0.0652 | 1431.3 |
+| Segment query best recall | post32 segment q64 BM25 weighted | 0.1729 | 0.3009 | 0.1637 | 0.0531 | 527.3 |
+| Segment query best MAP | post64 segment q64 BM25 weighted | 0.1702 | 0.3091 | 0.1673 | 0.0548 | 582.6 |
+
+Interpretation: short phrase pooling loses too much global query intent. It is
+not a replacement for global query atoms.
+
+### Mixed Query Expansion Result
+
+Using phrase atoms as an expansion signal produced a small top-rank gain, but
+not a material admission breakthrough.
+
+| Surface | Variant | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Avg touched docs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Global best recall | post64 global q80 BM25 weighted | 0.2162 | 0.3460 | 0.1889 | 0.0652 | 1431.3 |
+| Global best NDCG | post64 global q80 BM25 binary | 0.2154 | 0.3418 | 0.1908 | 0.0658 | 1431.3 |
+| Mixed best recall | post64 mixed g80+s64 q96 BM25 binary | 0.2163 | 0.3460 | 0.1926 | 0.0663 | 1441.5 |
+| Mixed best NDCG | post64 mixed g80+s64 q128 BM25 binary | 0.2159 | 0.3460 | 0.1931 | 0.0663 | 1442.3 |
+| Mixed lower-cost MAP | post64 mixed g80+s64 q128 dfmax0.1 BM25 binary | 0.2090 | 0.3466 | 0.1886 | 0.0664 | 1143.1 |
+
+Readout:
+
+- Phrase expansion improved NDCG@10 from `0.1908` to `0.1931` and MAP@100
+  from `0.0658` to `0.0663`.
+- Recall@100 was effectively flat: `0.2154-0.2163`.
+- Query-weighted BM25 got worse under mixed expansion; binary query BM25 was
+  the safer scorer.
+- The improvement is too small to justify training or scaling by itself.
+
+### M1000.3 Decision
+
+Do not promote query phrase pooling as a mainline retrieval path.
+
+Keep two useful findings:
+
+- Query phrase atoms are weak as a replacement but can slightly improve
+  top-rank when used as a small expansion.
+- Binary BM25 over atom terms is more robust than query-weighted BM25 when
+  mixing global and phrase atoms.
+
+The next useful M1000 test should shift from query/document phrase pooling to a
+true unified posting surface:
+
+1. Lexical BM25 terms anchor exact query intent.
+2. SAE atom terms provide semantic expansion.
+3. Both are represented as posting terms with df/idf/fanout diagnostics.
+4. SAE contribution should be tested first as admission expansion, not final
+   ranking replacement.
+
+If this does not beat the global atom baseline on at least `nfcorpus` plus one
+medium corpus, M1000 should be parked as an indexing primitive rather than a new
+main route.
+
+## M1000.4 Unified Lexical+SAE Posting Surface
+
+M1000.4 tested the more direct version of the paper-inspired route:
+
+1. Lexical tokens are BM25 posting terms.
+2. SAE atoms are BM25 posting terms.
+3. Both surfaces are combined before any learned scorer.
+
+This is closer to the final II-42 product hypothesis than query/document
+pooling: lexical terms anchor exact intent, while SAE atoms add semantic
+expansion.
+
+Script:
+
+- `scripts/research_sae_m1000_unified_posting_surface.py`
+
+Artifacts:
+
+- Remote: `/home/huoju/leask/runs/ii42-m1000-unified-posting-v1`
+- Local: `/Volumes/Betty/Tmp/ii42-m1000/unified-posting-v1`
+
+Important scope limit:
+
+- These runs use M190 row-build validation surfaces, not official full BEIR
+  corpora. They are valid for same-surface direction finding, but they are not
+  official full-corpus results.
+
+### nfcorpus Validation Surface
+
+Surface:
+
+- Documents: `3,066`
+- Queries: `120`
+
+| Surface | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Avg touched docs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Lexical BM25 | 0.1415 | 0.4934 | 0.2634 | 0.0784 | 429.1 |
+| SAE BM25 weighted, d64/q80 | 0.2822 | 0.4718 | 0.2698 | 0.1021 | 1598.9 |
+| Best unified Recall | 0.2911 | 0.5105 | 0.3012 | 0.1148 | 1441.8 |
+| Best unified NDCG | 0.2815 | 0.5557 | 0.3197 | 0.1173 | 1441.8 |
+| Best unified MAP | 0.2895 | 0.5470 | 0.3168 | 0.1181 | 1625.5 |
+
+Readout:
+
+- Unified lexical+SAE is clearly better than either individual surface.
+- Recall@100 improves over SAE-only from `0.2822` to `0.2911`.
+- Top-rank improves much more strongly: NDCG@10 reaches `0.3197`, versus
+  lexical `0.2634` and SAE-only `0.2698`.
+- The best cost point used high-DF SAE filtering, which reduced touched docs
+  while improving metrics.
+
+### fiqa Validation Surface
+
+Surface:
+
+- Documents: `8,057`
+- Queries: `120`
+
+| Surface | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Avg touched docs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Lexical BM25 | 0.5206 | 0.2874 | 0.2219 | 0.1831 | 7475.1 |
+| SAE BM25 weighted, d64/q80 | 0.8376 | 0.4544 | 0.3879 | 0.3317 | 6113.5 |
+| Best SAE-only Recall | 0.8397 | 0.4530 | 0.3883 | 0.3315 | 5833.4 |
+| Best unified MRR | 0.8242 | 0.5059 | 0.4161 | 0.3555 | 7862.1 |
+| Best unified NDCG/MAP | 0.8232 | 0.5056 | 0.4176 | 0.3587 | 7848.6 |
+
+Readout:
+
+- Unified lexical+SAE improves top-rank quality substantially.
+- It does not beat SAE-only Recall@100 on fiqa; the best SAE-only row remains
+  `0.8397`, while best unified top-rank rows are around `0.823-0.824`.
+- The gain is ranking quality: MRR@20 improves from `0.4544` to `0.5059`,
+  NDCG@10 from `0.3879` to `0.4176`, and MAP@100 from `0.3317` to `0.3587`.
+- This means lexical terms are acting as a useful top-rank calibration signal,
+  not merely another recall-expansion source.
+
+### M1000.4 Decision
+
+M1000.4 is the strongest M1000 result so far.
+
+Compared with M1000.2 and M1000.3, unified lexical+SAE postings produce a much
+larger and more interpretable gain:
+
+- Document segment pooling alone was negative.
+- Query phrase pooling alone was negative.
+- Mixed phrase expansion was only a tiny top-rank improvement.
+- Unified lexical+SAE postings improved ranking strongly on two validation
+  surfaces, and improved recall on `nfcorpus`.
+
+The route should continue, but the next step must be stricter:
+
+1. Run an official full-corpus canary for at least `nfcorpus` and `fiqa`.
+2. Replace the simple tokenizer with the real II-42/BM25 tokenization path or
+   explicitly document tokenizer differences.
+3. Compare against the current BM25, SAE-only, and BM25+SAE product baselines
+   on the same corpus.
+4. If the full-corpus trend holds, move from score-sum smoke to a real
+   unified posting layout with `lex:*` and `sae:*` namespaces.
+
+Do not jump directly to learned scorer training from this result. The important
+new evidence is lower-level: lexical tokens and SAE atoms do complement each
+other when treated as posting evidence on the same sparse surface.
