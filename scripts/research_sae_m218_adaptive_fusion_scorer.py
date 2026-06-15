@@ -108,6 +108,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--loss-group-harm', type=float, default=0.20)
     parser.add_argument('--hard-negatives', type=int, default=32)
     parser.add_argument('--tail-preserve-k', type=int, default=50)
+    parser.add_argument('--tail-sae-positive-weight', type=float, default=1.0)
+    parser.add_argument('--tail-scorer-positive-weight', type=float, default=1.0)
+    parser.add_argument('--tail-bm25-only-positive-weight', type=float, default=1.0)
+    parser.add_argument('--tail-high-bm25-negative-weight', type=float, default=1.0)
     parser.add_argument('--text-hash-dim', type=int, default=256)
     parser.add_argument('--group-min-queries', type=int, default=20)
     parser.add_argument('--group-report-limit', type=int, default=10)
@@ -400,22 +404,86 @@ def tail_mask(
     return mask & ((base_ranks <= 0.0) | (base_ranks > float(preserve_k)))
 
 
+def tail_source_weights(
+    docs: torch.Tensor,
+    labels: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    bm25_present = docs[:, :, 4] > 0.0
+    sae_present = docs[:, :, 9] > 0.0
+    scorer_present = docs[:, :, 19] > 0.0
+    positive = labels > 0.0
+    sae_positive = positive & sae_present & ~bm25_present
+    scorer_positive = positive & scorer_present & ~bm25_present
+    bm25_only_positive = positive & bm25_present & ~sae_present
+    high_bm25_negative = ~positive & bm25_present & ~sae_present
+    return (
+        sae_positive,
+        scorer_positive,
+        bm25_only_positive,
+        high_bm25_negative,
+    )
+
+
+def weighted_tail_labels(
+    labels: torch.Tensor,
+    docs: torch.Tensor,
+    *,
+    bm25_only_positive_weight: float,
+    sae_positive_weight: float,
+    scorer_positive_weight: float,
+) -> torch.Tensor:
+    (
+        sae_positive,
+        scorer_positive,
+        bm25_only_positive,
+        _high_bm25_negative,
+    ) = tail_source_weights(docs, labels)
+    weights = torch.ones_like(labels)
+    weights = torch.where(
+        sae_positive,
+        weights * float(sae_positive_weight),
+        weights,
+    )
+    weights = torch.where(
+        scorer_positive,
+        weights * float(scorer_positive_weight),
+        weights,
+    )
+    weights = torch.where(
+        bm25_only_positive,
+        weights * float(bm25_only_positive_weight),
+        weights,
+    )
+    return labels * weights
+
+
 def tail_listwise_loss(
     scores: torch.Tensor,
+    docs: torch.Tensor,
     labels: torch.Tensor,
     mask: torch.Tensor,
     base_ranks: torch.Tensor,
     *,
     preserve_k: int,
+    tail_bm25_only_positive_weight: float,
+    tail_sae_positive_weight: float,
+    tail_scorer_positive_weight: float,
     temperature: float,
 ) -> torch.Tensor:
     tail = tail_mask(mask, base_ranks, preserve_k=preserve_k)
-    positive = (labels > 0.0) & tail
+    weighted_labels = weighted_tail_labels(
+        labels,
+        docs,
+        bm25_only_positive_weight=tail_bm25_only_positive_weight,
+        sae_positive_weight=tail_sae_positive_weight,
+        scorer_positive_weight=tail_scorer_positive_weight,
+    )
+    positive = (weighted_labels > 0.0) & tail
     valid = positive.any(dim=-1)
     if not bool(valid.any()):
         return scores.sum() * 0.0
     masked = scores.masked_fill(~tail, -1.0e9)
-    target = labels[valid] * tail[valid].to(dtype=torch.float32)
+    target = weighted_labels[valid] * tail[valid].to(dtype=torch.float32)
     target = target / target.sum(dim=-1, keepdim=True).clamp_min(1.0)
     log_probs = torch.log_softmax(masked[valid] / temperature, dim=-1)
     return -(target * log_probs).sum(dim=-1).mean()
@@ -423,15 +491,33 @@ def tail_listwise_loss(
 
 def tail_pairwise_loss(
     scores: torch.Tensor,
+    docs: torch.Tensor,
     labels: torch.Tensor,
     mask: torch.Tensor,
     base_ranks: torch.Tensor,
     *,
     hard_negatives: int,
     preserve_k: int,
+    tail_bm25_only_positive_weight: float,
+    tail_high_bm25_negative_weight: float,
+    tail_sae_positive_weight: float,
+    tail_scorer_positive_weight: float,
 ) -> torch.Tensor:
     tail = tail_mask(mask, base_ranks, preserve_k=preserve_k)
-    positive = (labels > 0.0) & tail
+    weighted_labels = weighted_tail_labels(
+        labels,
+        docs,
+        bm25_only_positive_weight=tail_bm25_only_positive_weight,
+        sae_positive_weight=tail_sae_positive_weight,
+        scorer_positive_weight=tail_scorer_positive_weight,
+    )
+    (
+        _sae_positive,
+        _scorer_positive,
+        _bm25_only_positive,
+        high_bm25_negative,
+    ) = tail_source_weights(docs, labels)
+    positive = (weighted_labels > 0.0) & tail
     negative = tail & ~positive
     valid = positive.any(dim=-1) & negative.any(dim=-1)
     if not bool(valid.any()):
@@ -439,8 +525,21 @@ def tail_pairwise_loss(
     valid_scores = scores[valid]
     valid_positive = positive[valid]
     valid_negative = negative[valid]
-    positive_scores = valid_scores.masked_fill(~valid_positive, -1.0e9)
-    negative_scores = valid_scores.masked_fill(~valid_negative, -1.0e9)
+    positive_weight = weighted_labels[valid].clamp_min(1.0e-6)
+    positive_scores = (
+        valid_scores
+        + positive_weight.log()
+    ).masked_fill(~valid_positive, -1.0e9)
+    negative_weight = torch.ones_like(valid_scores)
+    negative_weight = torch.where(
+        high_bm25_negative[valid],
+        negative_weight * float(tail_high_bm25_negative_weight),
+        negative_weight,
+    )
+    negative_scores = (
+        valid_scores
+        + negative_weight.clamp_min(1.0e-6).log()
+    ).masked_fill(~valid_negative, -1.0e9)
     positive_anchor = torch.logsumexp(positive_scores, dim=-1)
     k = min(max(1, hard_negatives), valid_scores.size(-1))
     hard_negative = negative_scores.topk(k=k, dim=-1).values
@@ -664,19 +763,34 @@ def train_fold(
         )
         loss_tail_listwise = tail_listwise_loss(
             scores,
+            docs,
             labels,
             mask,
             base_ranks,
             preserve_k=args.tail_preserve_k,
+            tail_bm25_only_positive_weight=(
+                args.tail_bm25_only_positive_weight
+            ),
+            tail_sae_positive_weight=args.tail_sae_positive_weight,
+            tail_scorer_positive_weight=args.tail_scorer_positive_weight,
             temperature=args.temperature,
         )
         loss_tail_pairwise = tail_pairwise_loss(
             scores,
+            docs,
             labels,
             mask,
             base_ranks,
             hard_negatives=args.hard_negatives,
             preserve_k=args.tail_preserve_k,
+            tail_bm25_only_positive_weight=(
+                args.tail_bm25_only_positive_weight
+            ),
+            tail_high_bm25_negative_weight=(
+                args.tail_high_bm25_negative_weight
+            ),
+            tail_sae_positive_weight=args.tail_sae_positive_weight,
+            tail_scorer_positive_weight=args.tail_scorer_positive_weight,
         )
         loss_base = source_distill_loss(
             scores,

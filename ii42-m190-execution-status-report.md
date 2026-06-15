@@ -1351,3 +1351,54 @@ next useful expansion should not be a wider candidate surface. It should train
 feature-group-aware tail admission more directly, especially distinguishing
 `BM25-only relevant hits`, `SAE-only relevant hits`, and `high-BM25 false
 positives` inside the preserved-tail boundary.
+
+### M220: Source-Aware Tail Loss Check
+
+M220 tested whether the M219 tail-admission loss should explicitly weight
+tail positives by source type. The runner now has neutral-by-default knobs for:
+
+```text
+tail_sae_positive_weight
+tail_scorer_positive_weight
+tail_bm25_only_positive_weight
+tail_high_bm25_negative_weight
+```
+
+The aggressive first canary upweighted SAE/scorer-only positives and
+high-BM25 negatives. It produced a positive macro recall delta, but regressed
+`webis-touche2020`, so it failed the no-harm gate:
+
+| Variant | R@100 delta | MRR@20 delta | NDCG@10 delta | MAP@100 delta | Min R delta |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 5ds aggressive source-aware | +0.0003 | +0.0000 | +0.0000 | +0.0000 | -0.0023 |
+
+A softer version only mildly upweighted SAE/scorer-only positives and removed
+the high-BM25 negative penalty. That fixed the `webis` recall regression on
+the five-dataset canary:
+
+| Variant | R@100 delta | MRR@20 delta | NDCG@10 delta | MAP@100 delta | Min R delta |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 5ds soft source-aware | +0.0008 | +0.0000 | +0.0000 | +0.0000 | +0.0000 |
+
+However, the 10-dataset LODO check did not beat the simpler M219 top-80 tail
+objective:
+
+| Variant | R@100 delta | MRR@20 delta | NDCG@10 delta | MAP@100 delta | Min R delta | Min MAP delta |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| M219 top-80 tail loss | +0.0008 | +0.0000 | +0.0000 | +0.0000 | +0.0000 | +0.0000 |
+| M220 soft source-aware | +0.0006 | +0.0000 | +0.0000 | +0.0000 | +0.0000 | -0.0000 |
+
+Interpretation:
+
+1. Source-aware tail weighting has a real signal on some datasets, especially
+   `fiqa`, `nfcorpus`, `scidocs`, and `trec-covid`.
+2. The same weighting can remove useful `webis-touche2020` tail documents or
+   lower MAP, so the source buckets are not stable enough as direct loss
+   multipliers.
+3. M219 remains the best current adaptive-admission result because it is
+   simpler, slightly stronger on 10-dataset recall, and has cleaner no-harm
+   behavior.
+
+Decision: park source-aware loss weighting. If this signal is reused, it should
+be a runtime diagnostic or a small calibration feature, not a direct
+positive/negative loss multiplier.
