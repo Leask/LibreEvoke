@@ -17,7 +17,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run the optional runtime ONNX Runtime smoke test.',
+        description='Run the optional direct-debug ONNX Runtime ABI smoke.',
     )
     parser.add_argument('--psql', default='psql')
     parser.add_argument('--admin-db', default='postgres')
@@ -269,7 +269,7 @@ def smoke_sql(
 
         BEGIN
             PERFORM *
-            FROM ii42_model_query_text(
+            FROM ii42_model_search(
                 'docs_body_idx'::regclass,
                 'product text query requires service',
                 3
@@ -280,7 +280,7 @@ def smoke_sql(
                 'SAE runtime service'
                 IN SQLERRM
             ) = 0 THEN
-                RAISE EXCEPTION 'unexpected model_query_text error: %',
+                RAISE EXCEPTION 'unexpected model_search error: %',
                     SQLERRM;
             END IF;
         END;
@@ -391,7 +391,7 @@ def main() -> None:
         )
         if not build_info.startswith('enabled:'):
             print(
-                'runtime ONNX Runtime smoke skipped: '
+                'direct-debug ONNX Runtime ABI smoke skipped: '
                 f'build_info={build_info}',
             )
             return

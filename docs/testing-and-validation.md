@@ -113,7 +113,7 @@ length mismatch for an invalid one without building a payload. The same suite
 checks `ii42_model_generation_build_plan(...)` before publishing, including
 scoring artifact readiness.
 
-Optional runtime ONNX Runtime smoke:
+Optional direct-debug ONNX Runtime ABI smoke:
 
 ```bash
 brew install onnxruntime
@@ -124,16 +124,34 @@ python3 scripts/test_onnxruntime_smoke.py \
     --psql /opt/homebrew/opt/postgresql@18/bin/psql
 ```
 
-This script generates a tiny constant-output ONNX text-to-atoms fixture, runs
-`ii42_model_query_text(...)`, and verifies that PostgreSQL receives ONNX atom
-outputs from the shared runtime worker and routes them into the existing
-evidence-atom scorer. It also checks that runtime tensor names come from
-`manifest.runtime_io`, that query text is converted through the limited
-`ii42_token_hash_v1` tokenizer artifact, and that ONNX output dtype/length
-decoding follows `manifest.runtime_output`. Separate direct-debug assertions
-call `ii42_onnxruntime_query_atoms(...)` and verify that the superuser debug
-backend cache records an initial miss/load and a subsequent cache hit. Default
-builds without `II42_ENABLE_ONNXRUNTIME=1` skip this optional smoke.
+This script generates a tiny constant-output ONNX text-to-atoms fixture, calls
+`ii42_onnxruntime_query_atoms(...)` as a superuser diagnostic, and verifies the
+manifest runtime ABI, tokenizer, output decoder, and direct-debug session cache
+behavior. It also verifies that product text query reports the shared runtime
+service as required when `shared_preload_libraries = 'ii42'` is not active.
+This smoke does not validate the shared runtime worker path; use the
+runtime-service smokes below for that. Default builds without
+`II42_ENABLE_ONNXRUNTIME=1` skip this optional smoke.
+
+Focused runtime-service smokes:
+
+```bash
+python3 scripts/test_runtime_service_required_smoke.py \
+    --pg-bin /opt/homebrew/opt/postgresql@18/bin
+python3 scripts/test_runtime_service_temp_pg.py \
+    --pg-bin /opt/homebrew/opt/postgresql@18/bin
+python3 scripts/test_runtime_service_privilege_smoke.py \
+    --pg-bin /opt/homebrew/opt/postgresql@18/bin
+```
+
+These scripts cover the shared-runtime product boundary. The required smoke
+checks that ONNX-backed text query is unavailable without shared preload
+instead of loading a model in the caller backend. The temp-cluster smoke starts
+ii42 through `shared_preload_libraries`, validates shared runtime execution,
+and checks that product query does not populate the direct-debug backend cache.
+The privilege smoke confirms ordinary SQL roles can use granted
+`ii42_model_search(...)` indexes but cannot send arbitrary server-local model
+paths to the runtime service.
 
 Focused mutable lifecycle medium lifecycle/performance smoke:
 

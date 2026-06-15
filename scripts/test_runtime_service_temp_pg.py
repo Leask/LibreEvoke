@@ -207,13 +207,13 @@ def runtime_service_sql(model_path: Path) -> str:
 
         SELECT array_agg(doc_ord ORDER BY rank)
         INTO actual
-        FROM ii42_model_query_text(
+        FROM ii42_model_search(
             'docs_body_idx'::regclass,
             'semantic sparse atoms',
             3
         );
         IF actual IS DISTINCT FROM expected THEN
-            RAISE EXCEPTION 'runtime text query mismatch: %', actual;
+            RAISE EXCEPTION 'runtime product query mismatch: %', actual;
         END IF;
 
         SELECT ii42_onnxruntime_cache_state() INTO cache_state;
@@ -309,7 +309,7 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
                 cur.execute(
                     """
                     SELECT count(*)
-                    FROM ii42_model_query_text(
+                    FROM ii42_model_search(
                         'docs_body_idx'::regclass,
                         %s,
                         3
@@ -392,7 +392,7 @@ def run_app_role_product_query(
         """
         SET ROLE ii42_app_user;
         SELECT count(*)
-        FROM ii42_model_query_text(
+        FROM ii42_model_search(
             'docs_body_idx'::regclass,
             'ordinary app role shared runtime query',
             3

@@ -181,6 +181,10 @@ Core smoke coverage:
 - `scripts/test_model_lifecycle_medium_perf.py`
 - `scripts/benchmark_ii42_product_path.py`
 
+Optional support/runtime ABI coverage:
+
+- `scripts/test_onnxruntime_smoke.py`
+
 The mutable lifecycle medium smoke verifies:
 
 - contract/status expose one shared sparse-posting lifecycle;
@@ -198,6 +202,12 @@ The product path benchmark runs BM25 indexes plus a tiny runtime-backed
 BM25+SAE index in a shared-preload temporary cluster, routes text query through
 `ii42_model_search(...)`, records query latency and explain output, and checks
 concurrent product query behavior.
+
+The optional ONNX smoke is deliberately not the shared-worker proof. It checks
+manifest/runtime ABI decoding and the superuser direct-debug ONNX helper, then
+asserts that product text query is unavailable without shared preload. The
+shared-worker proof belongs to `test_runtime_service_temp_pg.py`, and ordinary
+role/product entrypoint proof belongs to `test_runtime_service_privilege_smoke.py`.
 
 ## Remaining Engineering Work
 
