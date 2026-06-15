@@ -117,6 +117,7 @@ def load_qrels(path: Path, *, dataset: str) -> dict[str, set[str]]:
 def load_queries(
     path: Path,
     *,
+    dataset: str,
     qrels: dict[str, set[str]],
     expected_dim: int,
 ) -> tuple[list[str], torch.Tensor]:
@@ -124,7 +125,7 @@ def load_queries(
     embeddings: list[torch.Tensor] = []
     wanted = set(qrels)
     for row in read_jsonl(path):
-        query_id = str(row.get('id'))
+        query_id = canonical_query_id(dataset, str(row.get('id')))
         if query_id not in wanted:
             continue
         query_ids.append(query_id)
@@ -553,6 +554,7 @@ def main() -> int:
     qrels = load_qrels(args.qrels_path, dataset=args.dataset)
     query_ids, query_embeddings = load_queries(
         args.dataset_root / 'queries.jsonl',
+        dataset=args.dataset,
         qrels=qrels,
         expected_dim=args.expected_dim,
     )

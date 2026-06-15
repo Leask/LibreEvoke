@@ -186,7 +186,7 @@ Decision:
 
 ## M1000.4 Unified Lexical+SAE Posting Surface
 
-Status: active smoke.
+Status: completed smoke.
 
 Rationale:
 
@@ -239,3 +239,79 @@ Decision rule:
   unified index design.
 - If the gains vanish on full corpus, keep M1000 as a diagnostic/indexing idea
   rather than a product route.
+
+## M1000.5 Official Full-Corpus Canary
+
+Status: completed.
+
+M1000.5 promoted the M1000.4 unified posting surface from validation row
+surfaces to official full-corpus BEIR canaries.
+
+Artifacts:
+
+- Remote: `/home/huoju/leask/runs/ii42-m1000-official-unified-v1`
+- Local: `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1`
+
+Completed datasets:
+
+- `nfcorpus`: `3,633` docs, `323` official test queries.
+- `scifact`: `5,183` docs, `300` official test queries.
+- `fiqa`: `57,638` docs, `648` official test queries.
+
+Result:
+
+- Official `nfcorpus`: unified postings beat lexical BM25 and SAE-only on both
+  recall and top-rank metrics.
+- Official `scifact`: unified postings beat already strong SAE-only rows across
+  all listed metrics.
+- Official `fiqa`: unified postings beat SAE-only across all listed metrics,
+  with Recall@100 `0.7583` and NDCG@10 `0.4448`.
+
+Decision:
+
+- M1000 is no longer only a diagnostic idea. Unified lexical+SAE posting terms
+  are a credible alternate retrieval route.
+- The remaining blocker is not whether the evidence surfaces complement each
+  other. They do.
+- The blocker is cost: the best fiqa unified row touches about `54.4k` docs per
+  query, which is too high for a deployable first-stage profile.
+
+## M1000.6 Cost-Controlled Unified Admission
+
+Status: next.
+
+Goal:
+
+- Preserve the M1000.5 official quality gains.
+- Reduce touched docs/postings enough for a credible first-stage retrieval
+  design.
+- Keep M1000 below learned scoring until the sparse admission profile is sane.
+
+Candidate controls:
+
+1. Per-source capped admission.
+   Keep top lexical docs and top SAE docs separately, then score only the union.
+
+2. Impact-ordered SAE traversal.
+   Iterate SAE postings by high query impact and stop once enough candidate
+   evidence has accumulated.
+
+3. Adaptive high-DF suppression.
+   Use atom `df/idf` and query atom entropy to suppress very broad SAE atoms
+   only when they are likely to add noise.
+
+4. Two-phase sparse admission.
+   First build a compact candidate set from lexical BM25 plus low-fanout SAE
+   atoms, then apply the full unified score inside that set.
+
+Promotion signal:
+
+- Match or approach M1000.5 quality on `nfcorpus`, `scifact`, and `fiqa`.
+- Reduce fiqa average touched docs materially below the current `54.4k`.
+- Avoid dataset-specific profiles. The policy must depend on query/corpus
+  statistics, not dataset names.
+
+Non-goal:
+
+- Do not train an M307-style scorer until M1000.6 proves that a unified posting
+  candidate set can be both high quality and bounded.

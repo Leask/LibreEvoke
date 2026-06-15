@@ -553,3 +553,80 @@ The route should continue, but the next step must be stricter:
 Do not jump directly to learned scorer training from this result. The important
 new evidence is lower-level: lexical tokens and SAE atoms do complement each
 other when treated as posting evidence on the same sparse surface.
+
+## M1000.5 Official Full-Corpus Canary
+
+M1000.5 reran the unified lexical+SAE posting surface on official full-corpus
+BEIR splits, rather than the smaller M190 validation row surfaces.
+
+Artifacts:
+
+- Remote: `/home/huoju/leask/runs/ii42-m1000-official-unified-v1`
+- Local: `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1`
+
+Datasets:
+
+- `nfcorpus`: `3,633` documents, `323` official test queries.
+- `scifact`: `5,183` documents, `300` official test queries.
+- `fiqa`: `57,638` documents, `648` official test queries.
+
+The fiqa official materialization initially exposed an important qrels/query-id
+surface issue: the official test qrels needed canonical `beir15:*:q:*` query
+ids, while the reused query embedding file did not contain those rows. The
+runner now materializes missing official query embeddings from the prepared
+official query texts and validates full qrels/query coverage before evaluation.
+
+### Official Canary Matrix
+
+| Dataset | Surface | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Avg touched docs |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| nfcorpus | Lexical BM25 | 0.2263 | 0.5061 | 0.2931 | 0.1274 | 1,296.3 |
+| nfcorpus | SAE BM25 weighted d64/q80 | 0.3029 | 0.5090 | 0.3089 | 0.1401 | 2,133.2 |
+| nfcorpus | Best unified Recall | 0.3207 | 0.5403 | 0.3425 | 0.1567 | 2,427.0 |
+| nfcorpus | Best unified NDCG | 0.3147 | 0.5616 | 0.3508 | 0.1638 | 2,336.8 |
+| scifact | Lexical BM25 | 0.8692 | 0.6140 | 0.6471 | 0.6077 | 4,762.6 |
+| scifact | SAE BM25 weighted d64/q80 | 0.9577 | 0.7265 | 0.7554 | 0.7123 | 4,092.4 |
+| scifact | Best unified Recall | 0.9760 | 0.7580 | 0.7882 | 0.7472 | 5,072.7 |
+| scifact | Best unified MAP | 0.9727 | 0.7610 | 0.7883 | 0.7487 | 5,072.7 |
+| fiqa | Lexical BM25 | 0.4972 | 0.2881 | 0.2267 | 0.1817 | 49,291.6 |
+| fiqa | SAE BM25 weighted d64/q80 | 0.7386 | 0.4992 | 0.4186 | 0.3620 | 39,919.7 |
+| fiqa | Best unified | 0.7583 | 0.5249 | 0.4448 | 0.3839 | 54,387.9 |
+
+### Official Canary Readout
+
+The official canary confirms that M1000.4 was not only a validation-surface
+artifact:
+
+- `nfcorpus`: unified postings improve both admission and top-rank quality over
+  lexical BM25 and SAE-only.
+- `scifact`: unified postings improve strongly over already strong SAE-only
+  results across all listed metrics.
+- `fiqa`: unified postings improve over SAE-only across all listed metrics,
+  including Recall@100 from `0.7386` to `0.7583` and NDCG@10 from `0.4186` to
+  `0.4448`.
+
+This is the first M1000 result that looks like a real alternate route rather
+than a diagnostic-only experiment.
+
+The cost side is the blocker. On fiqa, the best unified row touches about
+`54.4k` documents per query, while SAE-only touches about `39.9k`. The unified
+surface is better, but it is not yet a deployable first-stage profile.
+
+### Updated M1000 Decision
+
+Continue M1000 as a serious route.
+
+The next target should not be learned scorer training yet. The priority is a
+cost-controlled unified admission design:
+
+1. Keep the unified `lex:*` and `sae:*` posting abstraction.
+2. Preserve the official canary quality gains.
+3. Reduce touched documents/postings with top-k admission, capped per-source
+   contribution, or impact-ordered traversal.
+4. Only after the cost profile is credible, feed the unified posting evidence
+   into a learned M307-style scorer.
+
+The core lesson from the paper now transfers cleanly to text: SAE atoms are more
+useful when they are treated as posting terms with corpus statistics, and
+lexical BM25 should be part of the same sparse evidence surface rather than a
+late mechanical fusion after two independent retrieval systems.

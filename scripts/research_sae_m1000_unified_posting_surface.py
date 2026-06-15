@@ -18,6 +18,7 @@ from research_sae_m1000_sae_bm25_atoms import (
     average,
     bm25_idf,
     bm25_impact,
+    canonical_query_id,
     df_diagnostics,
     encode_queries,
     load_qrels,
@@ -125,9 +126,13 @@ def load_doc_rows(path: Path) -> list[dict[str, Any]]:
 def load_query_texts(
     path: Path,
     *,
+    dataset: str,
     query_ids: Sequence[str],
 ) -> list[str]:
-    by_id = {str(row.get('id')): str(row.get('text', '')) for row in read_jsonl(path)}
+    by_id = {
+        canonical_query_id(dataset, str(row.get('id'))): str(row.get('text', ''))
+        for row in read_jsonl(path)
+    }
     missing = [query_id for query_id in query_ids if query_id not in by_id]
     if missing:
         raise ValueError(f'missing query text: {missing[:10]}')
@@ -458,11 +463,13 @@ def main() -> int:
     qrels = load_qrels(args.qrels_path, dataset=args.dataset)
     query_ids, query_embeddings = load_queries(
         args.dataset_root / 'queries.jsonl',
+        dataset=args.dataset,
         qrels=qrels,
         expected_dim=args.expected_dim,
     )
     query_texts = load_query_texts(
         args.dataset_root / 'queries.jsonl',
+        dataset=args.dataset,
         query_ids=query_ids,
     )
     doc_rows = load_doc_rows(args.dataset_root / 'documents.jsonl')

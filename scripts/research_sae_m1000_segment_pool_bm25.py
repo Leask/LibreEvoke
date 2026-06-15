@@ -872,6 +872,7 @@ def main() -> int:
     qrels = load_qrels(args.qrels_path, dataset=args.dataset)
     query_ids, query_embeddings = load_queries(
         args.dataset_root / 'queries.jsonl',
+        dataset=args.dataset,
         qrels=qrels,
         expected_dim=args.expected_dim,
     )
