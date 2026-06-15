@@ -180,6 +180,7 @@ Core smoke coverage:
 - `scripts/test_runtime_service_privilege_smoke.py`
 - `scripts/test_model_lifecycle_medium_perf.py`
 - `scripts/benchmark_ii42_product_path.py`
+- `scripts/test_product_convergence_inventory.py`
 
 Optional support/runtime ABI coverage:
 

@@ -182,6 +182,18 @@ concurrent product text queries. It is an engineering latency and lifecycle
 benchmark, not a final retrieval-quality matrix. Use `--skip-sae` only when
 you intentionally want the BM25-only benchmark surface on a non-ONNX build.
 
+Focused product convergence inventory:
+
+```bash
+python3 scripts/test_product_convergence_inventory.py
+```
+
+This static guard checks that active product docs, SQL, C code, and smoke tests
+use the converged product shape: `ii42_model_search(...)` for string-first
+product queries, shared-runtime status keys, no caller-backend model loading,
+and no retired milestone/API wording outside explicit archive references or
+negative regression checks.
+
 The generation build SQL helpers expose resumable text-table generation control through
 `ii42_model_generation_build_job_start_text_table(...)`,
 `ii42_model_generation_build_job_run_text_chunk(...)`,

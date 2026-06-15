@@ -111,5 +111,5 @@ The minimum regression surface for this design is:
 - runtime-service privilege boundary smoke;
 - medium mutable lifecycle/performance smoke;
 - product path benchmark through `ii42_model_search(...)`;
-- SQL inventory check for retired semantic-delta debug signatures;
-- documentation link and inventory checks.
+- `scripts/test_product_convergence_inventory.py`;
+- documentation link checks.

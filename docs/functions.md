@@ -197,11 +197,10 @@ diagnostics.
 | `ii42_evidence_atom_dump_docs` | `(generation bytea)` | `SETOF record` | Dump document-level payload entries. | support |
 | `ii42_evidence_atom_dump_docs_with_ids` | `(generation bytea)` | `SETOF record` | Dump document entries and ids from a payload when ids are present. | support |
 
-### Legacy Research Payload Diagnostics
+### Research Payload Diagnostics
 
-These functions remain SQL-visible because existing research and parity tests
-still exercise the older read-only payload prototypes. They are not the product
-query path; production-facing model-backed search should use the
+These functions remain SQL-visible for research and parity tests. They are not
+the product query path; production-facing model-backed search should use the
 `ii42_model_*` and `ii42_evidence_atom_*` surfaces above.
 
 | Function | Parameters | Returns | Purpose | Scope |
