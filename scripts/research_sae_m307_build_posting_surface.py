@@ -35,6 +35,24 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--query-shard-index', type=int, default=0)
     parser.add_argument('--query-shard-count', type=int, default=1)
     parser.add_argument('--candidate-k', type=int, default=300)
+    parser.add_argument(
+        '--bm25-candidate-k',
+        type=int,
+        default=0,
+        help=(
+            'Optional BM25-only candidate quota. These candidates are unioned '
+            'with the fused posting heap before no-forced gate evaluation.'
+        ),
+    )
+    parser.add_argument(
+        '--sae-candidate-k',
+        type=int,
+        default=0,
+        help=(
+            'Optional SAE-only candidate quota. These candidates are unioned '
+            'with the fused posting heap before no-forced gate evaluation.'
+        ),
+    )
     parser.add_argument('--force-positive-limit', type=int, default=0)
     parser.add_argument(
         '--no-force-positives',
@@ -483,7 +501,7 @@ def stream_posting_candidates(
     bm25_avgdl: float,
     bm25_doc_count: int,
 ) -> tuple[
-    list[list[tuple[float, str]]],
+    dict[str, list[list[tuple[float, str]]]],
     list[dict[str, float]],
     Counter[int],
 ]:
@@ -494,6 +512,12 @@ def stream_posting_candidates(
     scoring = SparseDotConfig(normalize=True, score_scale=20.0)
     doc_sae = retriever.doc_sae or retriever.query_sae
     heaps: list[list[tuple[float, str]]] = [[] for _query_id in query_ids]
+    bm25_heaps: list[list[tuple[float, str]]] = [
+        [] for _query_id in query_ids
+    ]
+    sae_heaps: list[list[tuple[float, str]]] = [
+        [] for _query_id in query_ids
+    ]
     stats: list[dict[str, float]] = [
         defaultdict(float) for _query_id in query_ids
     ]
@@ -573,6 +597,26 @@ def stream_posting_candidates(
                     doc_id=doc_id,
                     top_k=args.candidate_k,
                 )
+                if (
+                    args.bm25_candidate_k > 0
+                    and bm25_score > 0.0
+                ):
+                    update_heap(
+                        bm25_heaps[query_index],
+                        score=bm25_score,
+                        doc_id=doc_id,
+                        top_k=args.bm25_candidate_k,
+                    )
+                if (
+                    args.sae_candidate_k > 0
+                    and sae_score > 0.0
+                ):
+                    update_heap(
+                        sae_heaps[query_index],
+                        score=sae_score,
+                        doc_id=doc_id,
+                        top_k=args.sae_candidate_k,
+                    )
                 stats[query_index]['accumulator_entries'] += 1.0
         doc_ids = []
         doc_embeddings = []
@@ -601,7 +645,11 @@ def stream_posting_candidates(
     flush()
     for row in stats:
         row['documents_seen'] = float(docs_seen)
-    return heaps, [dict(row) for row in stats], sae_df
+    return {
+        'fused': heaps,
+        'bm25': bm25_heaps,
+        'sae': sae_heaps,
+    }, [dict(row) for row in stats], sae_df
 
 
 def load_selected_documents(
@@ -687,6 +735,10 @@ def selected_candidates(
     return ranked, forced
 
 
+def ranked_doc_ids(heap: Sequence[tuple[float, str]]) -> list[str]:
+    return [doc_id for _score, doc_id in sorted(heap, reverse=True)]
+
+
 def detail_bm25_tokens(
     *,
     query_terms: Sequence[str],
@@ -768,7 +820,7 @@ def build_output_rows(
     query_terms: dict[str, list[str]],
     query_sae: dict[str, list[tuple[int, float]]],
     qrels: dict[str, dict[str, float]],
-    heaps: Sequence[Sequence[tuple[float, str]]],
+    heaps: dict[str, Sequence[Sequence[tuple[float, str]]]],
     traversal_stats: Sequence[dict[str, float]],
     bm25_df: dict[str, int],
     bm25_avgdl: float,
@@ -781,7 +833,11 @@ def build_output_rows(
     candidates_by_query: dict[str, list[str]] = {}
     top_posting_by_query: dict[str, set[str]] = {}
     score_by_query_doc: dict[str, dict[str, float]] = {}
-    for query_id, heap in zip(query_ids, heaps):
+    fused_heaps = heaps['fused']
+    bm25_heaps = heaps.get('bm25') or [[] for _query_id in query_ids]
+    sae_heaps = heaps.get('sae') or [[] for _query_id in query_ids]
+    for query_index, query_id in enumerate(query_ids):
+        heap = fused_heaps[query_index]
         relevant = set(qrels.get(query_id, {}))
         candidates, forced = selected_candidates(
             heap=heap,
@@ -789,10 +845,25 @@ def build_output_rows(
             force_positive_limit=args.force_positive_limit,
             no_force_positives=args.no_force_positives,
         )
+        candidate_seen = set(candidates)
+        for source_heap in (
+            bm25_heaps[query_index],
+            sae_heaps[query_index],
+        ):
+            for doc_id in ranked_doc_ids(source_heap):
+                if doc_id in candidate_seen:
+                    continue
+                candidates.append(doc_id)
+                candidate_seen.add(doc_id)
         candidates_by_query[query_id] = candidates
         forced_by_query[query_id] = forced
+        top_source_docs = (
+            set(ranked_doc_ids(heap))
+            | set(ranked_doc_ids(bm25_heaps[query_index]))
+            | set(ranked_doc_ids(sae_heaps[query_index]))
+        )
         top_posting_by_query[query_id] = {
-            doc_id for _score, doc_id in sorted(heap, reverse=True)
+            doc_id for doc_id in top_source_docs
         }
         score_by_query_doc[query_id] = {
             doc_id: float(score)

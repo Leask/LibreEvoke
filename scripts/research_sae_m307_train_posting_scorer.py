@@ -495,10 +495,14 @@ def init_clearml(args: argparse.Namespace) -> Any:
     os.environ.setdefault('CLEARML_WEB_HOST', args.clearml_web_host)
     os.environ.setdefault('CLEARML_API_HOST', args.clearml_api_host)
     os.environ.setdefault('CLEARML_FILES_HOST', args.clearml_files_host)
-    return Task.init(
-        project_name=args.clearml_project,
-        task_name=args.clearml_task_name,
-    )
+    try:
+        return Task.init(
+            project_name=args.clearml_project,
+            task_name=args.clearml_task_name,
+        )
+    except Exception as exc:  # pragma: no cover - deployment dependent
+        log(f'ClearML init failed; continuing without tracking: {exc}')
+        return None
 
 
 def train(

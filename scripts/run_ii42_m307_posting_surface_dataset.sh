@@ -14,6 +14,8 @@ Environment:
   QUERY_SHARD_COUNT   Defaults to 1.
   MAX_QUERIES         Defaults to 0.
   CANDIDATE_K         Defaults to 300.
+  BM25_CANDIDATE_K    Defaults to 0.
+  SAE_CANDIDATE_K     Defaults to 0.
   NO_FORCE_POSITIVES  Set to 1 for strict gates without qrel injection.
   DOC_BATCH_SIZE      Defaults to 4096.
   ENCODE_BATCH_SIZE   Defaults to 4096.
@@ -47,6 +49,8 @@ QUERY_SHARD_INDEX="${QUERY_SHARD_INDEX:-0}"
 QUERY_SHARD_COUNT="${QUERY_SHARD_COUNT:-1}"
 MAX_QUERIES="${MAX_QUERIES:-0}"
 CANDIDATE_K="${CANDIDATE_K:-300}"
+BM25_CANDIDATE_K="${BM25_CANDIDATE_K:-0}"
+SAE_CANDIDATE_K="${SAE_CANDIDATE_K:-0}"
 NO_FORCE_POSITIVES="${NO_FORCE_POSITIVES:-0}"
 DOC_BATCH_SIZE="${DOC_BATCH_SIZE:-4096}"
 ENCODE_BATCH_SIZE="${ENCODE_BATCH_SIZE:-4096}"
@@ -82,6 +86,8 @@ docker run --rm --gpus all --ipc=host \
     -e QUERY_SHARD_COUNT="${QUERY_SHARD_COUNT}" \
     -e MAX_QUERIES="${MAX_QUERIES}" \
     -e CANDIDATE_K="${CANDIDATE_K}" \
+    -e BM25_CANDIDATE_K="${BM25_CANDIDATE_K}" \
+    -e SAE_CANDIDATE_K="${SAE_CANDIDATE_K}" \
     -e NO_FORCE_POSITIVES="${NO_FORCE_POSITIVES}" \
     -e DOC_BATCH_SIZE="${DOC_BATCH_SIZE}" \
     -e ENCODE_BATCH_SIZE="${ENCODE_BATCH_SIZE}" \
@@ -113,6 +119,8 @@ PYTHONPATH=scripts:/diffsae-codex/src python3 \
     --query-shard-count "${QUERY_SHARD_COUNT}" \
     --max-queries "${MAX_QUERIES}" \
     --candidate-k "${CANDIDATE_K}" \
+    --bm25-candidate-k "${BM25_CANDIDATE_K}" \
+    --sae-candidate-k "${SAE_CANDIDATE_K}" \
     --doc-batch-size "${DOC_BATCH_SIZE}" \
     --encode-batch-size "${ENCODE_BATCH_SIZE}" \
     --doc-active-k "${DOC_ACTIVE_K}" \
