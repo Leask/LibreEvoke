@@ -1402,3 +1402,59 @@ Interpretation:
 Decision: park source-aware loss weighting. If this signal is reused, it should
 be a runtime diagnostic or a small calibration feature, not a direct
 positive/negative loss multiplier.
+
+### M221: Bounded Score Calibrator Check
+
+M221 tested the hypothesis that BM25 and SAE do have enough combined signal,
+but their scores need a learned calibration layer instead of a fixed fusion
+weight. Unlike M218's free scorer, M221 constrains the model to a bounded
+residual over the existing BM25+SAE score:
+
+```text
+calibrated_score = base_bm25_sae_score + alpha * tanh(residual)
+```
+
+The model also preserves the base head of the ranking, so it cannot freely
+replace top-rank ordering. This is a score-calibration test, not a new
+representation model.
+
+Five-dataset canary:
+
+| Variant | R@100 delta | MRR@20 delta | NDCG@10 delta | MAP@100 delta | Min R delta | Failure |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| alpha 0.10, preserve top-80 | +0.0007 | +0.0000 | +0.0000 | -0.0002 | -0.0112 | `webis` collapse |
+| alpha 0.05, preserve top-95 | +0.0001 | +0.0000 | +0.0000 | -0.0001 | -0.0060 | `webis` still negative |
+
+Per-dataset signal from the first canary was very uneven:
+
+| Dataset | R@100 delta | MAP@100 delta |
+| --- | ---: | ---: |
+| `arguana` | +0.0014 | +0.0000 |
+| `fiqa` | +0.0038 | +0.0001 |
+| `nfcorpus` | +0.0069 | +0.0002 |
+| `nq` | +0.0023 | +0.0000 |
+| `webis-touche2020` | -0.0112 | -0.0013 |
+
+Interpretation:
+
+1. The user's hypothesis is partially validated: a learned calibrator can find
+   large tail-admission gains that fixed BM25/SAE weights miss.
+2. The same calibrator still cannot be trusted as a final top-100 scorer. Even
+   bounded residuals and top-95 preservation allow bad tail swaps on `webis`.
+3. The issue is not only model capacity; it is missing no-harm awareness for
+   query/surface types where the base BM25+SAE ranking is already safer than
+   the learned correction.
+
+Decision: do not promote M221 as a final scoring calibrator. Keep it as
+evidence that calibration/admission signal exists. The next useful route is a
+two-stage policy:
+
+```text
+calibrator proposes tail candidates
+feature-group safety gate decides whether those candidates are admissible
+base BM25+SAE remains the final head owner
+```
+
+This is closer to rerank-candidate expansion than to self-contained final
+ranking. If final SQL-only ranking remains required, the calibrator needs a
+feature-group no-harm gate before it can be reconsidered.
