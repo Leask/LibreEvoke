@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+# M210 coverage/ranking-first canary.
+#
+# This run keeps the M210 row surface and M190A checkpoint fixed. It tests a
+# simpler target: qrel positives must clear the topK admission boundary and
+# rank above BM25/dense/SAE source-head hard negatives. Dense imitation remains
+# only a small auxiliary term.
+
+RUNS_ROOT="${RUNS_ROOT:-/home/huoju/leask/runs}"
+
+export RUN_NAME="${RUN_NAME:-ii42-m210-coverage-ranking-v1}"
+export SESSION="${SESSION:-ii42_m210_coverage_ranking_v1}"
+export CONTAINER="${CONTAINER:-$SESSION}"
+export LOG="${LOG:-/home/huoju/leask/logs/$SESSION.log}"
+export CLEARML_PROJECT="${CLEARML_PROJECT:-ii42_sae/M210}"
+export CLEARML_TASK_NAME="${CLEARML_TASK_NAME:-$RUN_NAME}"
+
+export MATERIALIZED_ROOT="${MATERIALIZED_ROOT:-$RUNS_ROOT/ii42-m190-replay-actual-beir15-pplx1024}"
+export STAGE_A_CKPT="${STAGE_A_CKPT:-$RUNS_ROOT/ii42-m190-m150a1-replay-stagea-v1/bm25sae_stagea_best.pt}"
+
+export REUSE_EXISTING_ROWS="${REUSE_EXISTING_ROWS:-1}"
+export TRAIN_ROWS="${TRAIN_ROWS:-$RUNS_ROOT/ii42-m210-m190a-fullsurface-stageb-canary-v1-candidate-rows}"
+export EVAL_ROWS="${EVAL_ROWS:-$RUNS_ROOT/ii42-m210-m190a-fullsurface-stageb-canary-v1-eval-candidate-rows}"
+export OUTPUT_DIR="${OUTPUT_DIR:-$RUNS_ROOT/$RUN_NAME}"
+export FULL_EVAL_DIR="${FULL_EVAL_DIR:-$RUNS_ROOT/$RUN_NAME-full-corpus-eval}"
+export RUN_CONTINUITY_EVAL="${RUN_CONTINUITY_EVAL:-0}"
+
+export BASE_TRAIN_ROOTS="${BASE_TRAIN_ROOTS:-none}"
+export BASE_EVAL_ROOTS="${BASE_EVAL_ROOTS:-none}"
+export STREAM_ROW_BUILDER="${STREAM_ROW_BUILDER:-scripts/research_sae_build_streaming_bm25_dense_sae_qrels_rows.py}"
+
+export CANDIDATE_K="${CANDIDATE_K:-192}"
+export DENSE_TOP_K="${DENSE_TOP_K:-500}"
+export BM25_TOP_K="${BM25_TOP_K:-500}"
+export SAE_TOP_K="${SAE_TOP_K:-500}"
+export SOURCE_TOP_K="${SOURCE_TOP_K:-500}"
+export DOC_BATCH_SIZE="${DOC_BATCH_SIZE:-4096}"
+export QUERY_BATCH_SIZE="${QUERY_BATCH_SIZE:-96}"
+export FEATURE_K="${FEATURE_K:-96}"
+export RETRIEVAL_K="${RETRIEVAL_K:-100}"
+export MAX_DF_RATIO="${MAX_DF_RATIO:-0.12}"
+export BM25_MAX_DF_RATIO="${BM25_MAX_DF_RATIO:-0.30}"
+export SAE_DOC_ACTIVE_K="${SAE_DOC_ACTIVE_K:-64}"
+export SAE_QUERY_ACTIVE_K="${SAE_QUERY_ACTIVE_K:-80}"
+
+export STEPS="${STEPS:-1500}"
+export BATCH_SIZE="${BATCH_SIZE:-8}"
+export LR="${LR:-2.0e-5}"
+export ST_AFTER="${ST_AFTER:-1000}"
+export FUSION_BM25_MODE="${FUSION_BM25_MODE:-residual}"
+export INITIAL_SAE_SCALE="${INITIAL_SAE_SCALE:-1.0}"
+export INITIAL_BM25_SCALE="${INITIAL_BM25_SCALE:-0.30}"
+export TARGET_SAE_SCALE="${TARGET_SAE_SCALE:-1.0}"
+export TARGET_BM25_SCALE="${TARGET_BM25_SCALE:-0.30}"
+
+export LOSS_RECALL="${LOSS_RECALL:-1.10}"
+export LOSS_SINGLE_CE="${LOSS_SINGLE_CE:-0.08}"
+export LOSS_MULTI_CE="${LOSS_MULTI_CE:-0.55}"
+export LOSS_TEACHER_KL="${LOSS_TEACHER_KL:-0.08}"
+export LOSS_COMPLEMENT="${LOSS_COMPLEMENT:-0.45}"
+export LOSS_FINAL_HARD_PAIRWISE="${LOSS_FINAL_HARD_PAIRWISE:-0.55}"
+export LOSS_SAE_HARD_PAIRWISE="${LOSS_SAE_HARD_PAIRWISE:-0.30}"
+export LOSS_ROW_WEIGHTED_ADMISSION="${LOSS_ROW_WEIGHTED_ADMISSION:-0.80}"
+export LOSS_BM25_FALSE_POSITIVE="${LOSS_BM25_FALSE_POSITIVE:-0.25}"
+export LOSS_SAE_LOST_PRESERVATION="${LOSS_SAE_LOST_PRESERVATION:-0.80}"
+export LOSS_RECONSTRUCTION="${LOSS_RECONSTRUCTION:-0.02}"
+export LOSS_K_BUDGET="${LOSS_K_BUDGET:-0.0}"
+export LOSS_SCALE_REGULARIZATION="${LOSS_SCALE_REGULARIZATION:-0.03}"
+export HARD_PAIRWISE_TOP_NEGATIVES="${HARD_PAIRWISE_TOP_NEGATIVES:-48}"
+
+export LOSS_COVERAGE_BOUNDARY="${LOSS_COVERAGE_BOUNDARY:-1.20}"
+export COVERAGE_BOUNDARY_K="${COVERAGE_BOUNDARY_K:-20}"
+export COVERAGE_BOUNDARY_MARGIN="${COVERAGE_BOUNDARY_MARGIN:-0.04}"
+export LOSS_SOURCE_RANKING_PAIRWISE="${LOSS_SOURCE_RANKING_PAIRWISE:-0.90}"
+export RANKING_NEGATIVE_SOURCE="${RANKING_NEGATIVE_SOURCE:-source_union}"
+export RANKING_NEGATIVE_TOP_K="${RANKING_NEGATIVE_TOP_K:-100}"
+export RANKING_NEGATIVE_MARGIN="${RANKING_NEGATIVE_MARGIN:-0.04}"
+
+export LOSS_HEAD_SCORE_DISTILL="${LOSS_HEAD_SCORE_DISTILL:-0.0}"
+export LOSS_BACKGROUND_FALSE_POSITIVE_MARGIN="${LOSS_BACKGROUND_FALSE_POSITIVE_MARGIN:-0.0}"
+
+export SELECTION_HIT_K="${SELECTION_HIT_K:-20}"
+export SELECTION_HIT_WEIGHT="${SELECTION_HIT_WEIGHT:-1.7}"
+export SELECTION_MRR_WEIGHT="${SELECTION_MRR_WEIGHT:-1.0}"
+export SELECTION_SCALE_DRIFT_WEIGHT="${SELECTION_SCALE_DRIFT_WEIGHT:-0.03}"
+
+exec "$(dirname "$0")/run_m160_stageb_streaming_large_spark.sh"

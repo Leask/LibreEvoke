@@ -3,6 +3,7 @@
 set -euo pipefail
 
 SPARK_HOST=${SPARK_HOST:-spark-1}
+SPARK_SSH_OPTS=${SPARK_SSH_OPTS:-}
 REMOTE_ROOT=${REMOTE_ROOT:-/home/huoju/leask}
 REPO_DIR=${REPO_DIR:-/home/huoju/Work/II-42-dev-official-eval}
 DIFFSAE_DIR=${DIFFSAE_DIR:-$REMOTE_ROOT/diffsae-codex}
@@ -38,7 +39,14 @@ EMBED_QUERY_BATCH_SIZE=${EMBED_QUERY_BATCH_SIZE:-64}
 PPLX_MAX_SEQ_LENGTH=${PPLX_MAX_SEQ_LENGTH:-0}
 PPLX_MAX_TEXT_CHARS=${PPLX_MAX_TEXT_CHARS:-0}
 
-ssh "$SPARK_HOST" \
+SPARK_SSH_ARGS=()
+if [ -n "$SPARK_SSH_OPTS" ]; then
+    # Allows temporary routing through another Tailscale node when direct
+    # Spark access is flaky, without changing the canonical remote host.
+    read -r -a SPARK_SSH_ARGS <<<"$SPARK_SSH_OPTS"
+fi
+
+ssh "${SPARK_SSH_ARGS[@]}" "$SPARK_HOST" \
     REMOTE_ROOT="$REMOTE_ROOT" \
     REPO_DIR="$REPO_DIR" \
     DIFFSAE_DIR="$DIFFSAE_DIR" \
@@ -94,6 +102,7 @@ for DATASET in "${DATASET_LIST[@]}"; do
     fi
 
     mkdir -p "$WORK_ROOT"
+    rm -f "$WORK_ROOT/bm25_rankings_cache.jsonl"
     python3 "$REPO_DIR/scripts/research_sae_prepare_official_beir_dataset.py" \
         --beir-root "$DATA_ROOT/beir_official" \
         --dataset "$DATASET" \
@@ -129,6 +138,49 @@ for DATASET in "${DATASET_LIST[@]}"; do
                 break
             fi
         done
+    fi
+
+    if [ -f "$WORK_ROOT/bm25_rankings_cache.jsonl" ] \
+        && [ -f "$WORK_ROOT/queries.jsonl" ]
+    then
+        WORK_ROOT="$WORK_ROOT" python3 - <<'PY'
+import json
+import os
+from pathlib import Path
+
+work_root = Path(os.environ['WORK_ROOT'])
+queries_path = work_root / 'queries.jsonl'
+rankings_path = work_root / 'bm25_rankings_cache.jsonl'
+
+query_ids: set[str] = set()
+with queries_path.open(encoding='utf-8') as handle:
+    for line in handle:
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        query_ids.add(str(row.get('_id') or row.get('id')))
+
+ranked_ids: set[str] = set()
+with rankings_path.open(encoding='utf-8') as handle:
+    for line in handle:
+        if not line.strip():
+            continue
+        row = json.loads(line)
+        ranked_ids.add(str(row.get('query_id')))
+
+missing = sorted(query_ids - ranked_ids)
+if missing:
+    print(
+        'discard incomplete BM25 rankings cache: '
+        f'missing={len(missing)} first={missing[0]}'
+    )
+    rankings_path.unlink()
+else:
+    print(
+        'BM25 rankings cache coverage ok: '
+        f'queries={len(query_ids)}'
+    )
+PY
     fi
 
     SAFE_DATASET=${DATASET//[^A-Za-z0-9_]/_}

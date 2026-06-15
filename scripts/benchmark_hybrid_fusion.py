@@ -411,7 +411,7 @@ def main() -> None:
         with conn.cursor() as cur:
             drop_database_if_exists(cur, BENCHMARK_DB)
             cur.execute(
-                sql.SQL('CREATE DATABASE {}').format(
+                sql.SQL('CREATE DATABASE {} TEMPLATE template0').format(
                     sql.Identifier(BENCHMARK_DB)
                 )
             )

@@ -36,6 +36,11 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help='Start an isolated PostgreSQL server without shared preload.',
     )
+    parser.add_argument(
+        '--shared-preload',
+        action='store_true',
+        help='Load ii42 in shared_preload_libraries for holder-path checks.',
+    )
     return parser.parse_args()
 
 
@@ -53,12 +58,13 @@ def pg_bin(name: str) -> str:
 
 
 class TempPostgres:
-    def __init__(self, base: Path) -> None:
+    def __init__(self, base: Path, shared_preload: bool = False) -> None:
         self.base = base
         self.data_dir = base / 'pgdata'
         self.log_path = base / 'postgres.log'
         self.port = find_free_port()
         self.started = False
+        self.shared_preload = shared_preload
 
     @property
     def dsn(self) -> str:
@@ -86,7 +92,11 @@ class TempPostgres:
             'a',
             encoding='utf-8',
         ) as handle:
-            handle.write('\nshared_preload_libraries = \'\'\n')
+            if self.shared_preload:
+                handle.write("\nshared_preload_libraries = 'ii42'\n")
+                handle.write("ii42.shared_generation_cache_size = '32MB'\n")
+            else:
+                handle.write('\nshared_preload_libraries = \'\'\n')
             handle.write(f'port = {self.port}\n')
             handle.write('listen_addresses = \'127.0.0.1\'\n')
         subprocess.run(
@@ -143,7 +153,11 @@ def read_string(handle: BinaryIO) -> str:
 
 def read_payload_expectations(
     payload_path: Path,
-) -> tuple[list[tuple[int, str]], dict[str, list[str]]]:
+) -> tuple[
+    list[tuple[int, str]],
+    dict[str, list[str]],
+    dict[str, tuple[list[int], list[float], list[int]]],
+]:
     with payload_path.open('rb') as handle:
         magic = handle.read(len(MAGIC))
         if magic != MAGIC:
@@ -194,22 +208,28 @@ def read_payload_expectations(
             _posting_ord = read_u64(handle)
 
         expected_by_query: dict[str, list[str]] = {}
+        query_vectors: dict[str, tuple[list[int], list[float], list[int]]] = {}
         for _ in range(query_count):
             query_id = read_string(handle)
             dim_count = read_u32(handle)
             expected_count = read_u32(handle)
+            dims: list[int] = []
+            weights: list[float] = []
             for _ in range(dim_count):
-                _global_dim_id = read_u32(handle)
-                _query_weight = read_f32(handle)
+                dims.append(read_u32(handle))
+                weights.append(read_f32(handle))
             expected = []
+            expected_ords: list[int] = []
             for _ in range(expected_count):
                 doc_ord = read_u32(handle)
                 _score = read_f32(handle)
+                expected_ords.append(doc_ord)
                 expected.append(docs_by_ord[doc_ord])
             expected_by_query[query_id] = expected
+            query_vectors[query_id] = (dims, weights, expected_ords)
 
     docs = sorted(docs_by_ord.items())
-    return docs, expected_by_query
+    return docs, expected_by_query, query_vectors
 
 
 def register_function(conn: psycopg.Connection, schema: str, library: Path) -> None:
@@ -246,6 +266,74 @@ def register_function(conn: psycopg.Connection, schema: str, library: Path) -> N
             """
         ).format(sql.Identifier(schema), sql.Literal(str(library)))
     )
+    conn.execute(
+        sql.SQL(
+            """
+            CREATE FUNCTION {}.ii42_sae_block_max_query_generation_by_id(
+                generation_table regclass,
+                generation_id text,
+                query_dims int4[],
+                query_weights real[],
+                k int4 DEFAULT 100,
+                doc_tids tid[] DEFAULT NULL
+            )
+            RETURNS TABLE(
+                rank int4,
+                ctid tid,
+                doc_ord int4,
+                score float8,
+                opened_blocks int4,
+                opened_docs int4,
+                scored_docs int4,
+                block_entry_visits int8,
+                block_entry_binary_steps int8,
+                posting_slice_hits int8,
+                decoded_postings int8,
+                memory_bytes int8
+            )
+            AS {}, 'ii42_sae_block_max_query_generation_by_id'
+            LANGUAGE C STABLE PARALLEL SAFE
+            """
+        ).format(sql.Identifier(schema), sql.Literal(str(library)))
+    )
+    conn.execute(
+        sql.SQL(
+            """
+            CREATE FUNCTION {}.ii42_sae_generation_publish_shared(
+                generation_table regclass,
+                generation_id text,
+                payload_kind text
+            )
+            RETURNS boolean
+            AS {}, 'ii42_sae_generation_publish_shared'
+            LANGUAGE C VOLATILE PARALLEL UNSAFE
+            """
+        ).format(sql.Identifier(schema), sql.Literal(str(library)))
+    )
+    conn.execute(
+        sql.SQL(
+            """
+            CREATE FUNCTION {}.ii42_sae_generation_shared_resident(
+                generation_table regclass,
+                generation_id text,
+                payload_kind text
+            )
+            RETURNS boolean
+            AS {}, 'ii42_sae_generation_shared_resident'
+            LANGUAGE C STABLE PARALLEL SAFE
+            """
+        ).format(sql.Identifier(schema), sql.Literal(str(library)))
+    )
+    conn.execute(
+        sql.SQL(
+            """
+            CREATE FUNCTION {}.ii42_sae_shared_resident_available()
+            RETURNS boolean
+            AS {}, 'ii42_sae_shared_resident_available'
+            LANGUAGE C STABLE PARALLEL SAFE
+            """
+        ).format(sql.Identifier(schema), sql.Literal(str(library)))
+    )
 
 
 def fetch_rankings(
@@ -268,6 +356,44 @@ def fetch_rankings(
     for query_id, document_id in rows:
         rankings[query_id].append(document_id)
     return dict(rankings)
+
+
+def fetch_generation_rankings(
+    conn: psycopg.Connection,
+    schema: str,
+    generation_table: str,
+    generation_id: str,
+    docs: list[tuple[int, str]],
+    query_vectors: dict[str, tuple[list[int], list[float], list[int]]],
+) -> dict[str, list[str]]:
+    docs_by_ord = dict(docs)
+    rankings: dict[str, list[str]] = {}
+    for query_id, (dims, weights, expected_ords) in query_vectors.items():
+        rows = conn.execute(
+            sql.SQL(
+                """
+                SELECT doc_ord, score
+                FROM {}.ii42_sae_block_max_query_generation_by_id(
+                    %s::regclass,
+                    %s,
+                    %s::int4[],
+                    %s::real[],
+                    %s::int4,
+                    NULL
+                )
+                ORDER BY rank
+                """
+            ).format(sql.Identifier(schema)),
+            (generation_table, generation_id, dims, weights, len(expected_ords)),
+        ).fetchall()
+        if not rows:
+            raise AssertionError(f'expected generation rows for {query_id}')
+        if any(row[1] <= 0 for row in rows):
+            raise AssertionError(
+                f'expected positive generation scores for {query_id}: {rows}'
+            )
+        rankings[query_id] = [docs_by_ord[int(row[0])] for row in rows]
+    return rankings
 
 
 def assert_tid_mapping(
@@ -327,9 +453,14 @@ def run_smoke(
         output_dir,
     ) = make_records(base)
     payload_path = output_dir / 'payload.bin'
+    generation_path = output_dir / 'generation.bin'
     summary_path = output_dir / 'payload_summary.json'
+    generation_summary_path = output_dir / 'generation_summary.json'
     output_dir.mkdir(parents=True, exist_ok=True)
     exporter = repo_root / 'scripts' / 'research_sae_block_max_export_payload.py'
+    generation_exporter = (
+        repo_root / 'scripts' / 'research_sae_block_max_export_generation.py'
+    )
     subprocess.run(
         [
             sys.executable,
@@ -359,16 +490,125 @@ def run_smoke(
         ],
         check=True,
     )
+    subprocess.run(
+        [
+            sys.executable,
+            str(generation_exporter),
+            '--run-id',
+            'pg-readonly-smoke',
+            '--documents',
+            str(documents_path),
+            '--queries',
+            str(queries_path),
+            '--doc-latents',
+            str(doc_latents_path),
+            '--query-latents',
+            str(query_latents_path),
+            '--generation',
+            str(generation_path),
+            '--summary',
+            str(generation_summary_path),
+            '--score-mode',
+            'normalized_idf_dot',
+            '--top-k',
+            '3',
+            '--layout',
+            'sae_tree',
+            '--block-size',
+            '2',
+        ],
+        check=True,
+    )
 
     library = args.library or repo_root / 'ii42.dylib'
     if not library.exists():
         raise SystemExit(f'extension library does not exist: {library}')
     payload_bytes = payload_path.read_bytes()
-    docs, expected_by_query = read_payload_expectations(payload_path)
+    generation_bytes = generation_path.read_bytes()
+    docs, expected_by_query, query_vectors = read_payload_expectations(
+        payload_path,
+    )
 
     with psycopg.connect(dsn, autocommit=True) as conn:
-        register_function(conn, args.schema, library.resolve())
-        actual_by_query = fetch_rankings(conn, args.schema, payload_bytes)
+        if args.shared_preload:
+            conn.execute('CREATE EXTENSION IF NOT EXISTS ii42')
+            conn.execute(sql.SQL('DROP SCHEMA IF EXISTS {} CASCADE').format(
+                sql.Identifier(args.schema),
+            ))
+            conn.execute(
+                sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(args.schema))
+            )
+            function_schema = 'public'
+        else:
+            register_function(conn, args.schema, library.resolve())
+            function_schema = args.schema
+        generation_table = f'{args.schema}.sae_generations'
+        conn.execute(
+            sql.SQL(
+                """
+                CREATE TABLE {}.sae_generations(
+                    generation_id text PRIMARY KEY,
+                    generation bytea NOT NULL
+                )
+                """
+            ).format(sql.Identifier(args.schema))
+        )
+        conn.execute(
+            sql.SQL(
+                """
+                INSERT INTO {}.sae_generations(generation_id, generation)
+                VALUES ('smoke', %s)
+                """
+            ).format(sql.Identifier(args.schema)),
+            (generation_bytes,),
+        )
+        conn.execute(
+            sql.SQL(
+                """
+                INSERT INTO {}.sae_generations(generation_id, generation)
+                VALUES ('autoload', %s)
+                """
+            ).format(sql.Identifier(args.schema)),
+            (generation_bytes,),
+        )
+        conn.execute(
+            sql.SQL(
+                """
+                INSERT INTO {}.sae_generations(generation_id, generation)
+                VALUES ('corrupt', %s)
+                """
+            ).format(sql.Identifier(args.schema)),
+            (b'not-a-valid-generation',),
+        )
+        published = conn.execute(
+            sql.SQL(
+                """
+                SELECT {}.ii42_sae_generation_publish_shared(
+                    %s::regclass,
+                    'smoke',
+                    'block_max'
+                )
+                """
+            ).format(sql.Identifier(function_schema)),
+            (generation_table,),
+        ).fetchone()[0]
+        if published:
+            resident = conn.execute(
+                sql.SQL(
+                    """
+                    SELECT {}.ii42_sae_generation_shared_resident(
+                        %s::regclass,
+                        'smoke',
+                        'block_max'
+                    )
+                    """
+                ).format(sql.Identifier(function_schema)),
+                (generation_table,),
+            ).fetchone()[0]
+            if not resident:
+                raise AssertionError('published block_max generation is absent')
+
+        actual_by_query = fetch_rankings(conn, function_schema, payload_bytes)
         if actual_by_query != expected_by_query:
             raise AssertionError(
                 f'PostgreSQL rankings diverged:\n'
@@ -377,14 +617,105 @@ def run_smoke(
 
         filtered = fetch_rankings(
             conn,
-            args.schema,
+            function_schema,
             payload_bytes,
             query_filter='query-beta',
         )
         if filtered != {'query-beta': expected_by_query['query-beta']}:
             raise AssertionError(f'query_filter failed: {filtered}')
 
-        assert_tid_mapping(conn, args.schema, payload_bytes, docs)
+        assert_tid_mapping(conn, function_schema, payload_bytes, docs)
+        generation_rankings = fetch_generation_rankings(
+            conn,
+            function_schema,
+            generation_table,
+            'smoke',
+            docs,
+            query_vectors,
+        )
+        if generation_rankings != expected_by_query:
+            raise AssertionError(
+                f'by-id generation rankings diverged:\n'
+                f'expected={expected_by_query}\nactual={generation_rankings}'
+            )
+        if conn.execute(
+            sql.SQL(
+                """
+                SELECT {}.ii42_sae_generation_shared_resident(
+                    %s::regclass,
+                    'autoload',
+                    'block_max'
+                )
+                """
+            ).format(sql.Identifier(function_schema)),
+            (generation_table,),
+        ).fetchone()[0]:
+            raise AssertionError('autoload generation was resident before load')
+        autoload_rankings = fetch_generation_rankings(
+            conn,
+            function_schema,
+            generation_table,
+            'autoload',
+            docs,
+            query_vectors,
+        )
+        if autoload_rankings != expected_by_query:
+            raise AssertionError(
+                f'autoload generation rankings diverged:\n'
+                f'expected={expected_by_query}\nactual={autoload_rankings}'
+            )
+        holder_available = conn.execute(
+            sql.SQL('SELECT {}.ii42_sae_shared_resident_available()').format(
+                sql.Identifier(function_schema),
+            )
+        ).fetchone()[0]
+        if args.shared_preload and not holder_available:
+            raise AssertionError('shared-preload smoke did not initialize holder')
+        if holder_available:
+            corrupt_published = conn.execute(
+                sql.SQL(
+                    """
+                    SELECT {}.ii42_sae_generation_publish_shared(
+                        %s::regclass,
+                        'corrupt',
+                        'block_max'
+                    )
+                    """
+                ).format(sql.Identifier(function_schema)),
+                (generation_table,),
+            ).fetchone()[0]
+            if corrupt_published:
+                raise AssertionError('corrupt block_max generation published')
+            corrupt_resident = conn.execute(
+                sql.SQL(
+                    """
+                    SELECT {}.ii42_sae_generation_shared_resident(
+                        %s::regclass,
+                        'corrupt',
+                        'block_max'
+                    )
+                    """
+                ).format(sql.Identifier(function_schema)),
+                (generation_table,),
+            ).fetchone()[0]
+            if corrupt_resident:
+                raise AssertionError('corrupt block_max generation is resident')
+            autoload_resident = conn.execute(
+                sql.SQL(
+                    """
+                    SELECT {}.ii42_sae_generation_shared_resident(
+                        %s::regclass,
+                        'autoload',
+                        'block_max'
+                    )
+                    """
+                ).format(sql.Identifier(function_schema)),
+                (generation_table,),
+            ).fetchone()[0]
+            if not autoload_resident:
+                raise AssertionError(
+                    'block_max fallback load did not publish shared resident'
+                )
 
     print('block-max PostgreSQL read-only payload smoke passed')
 
@@ -395,7 +726,10 @@ def main() -> int:
     if args.keep_output:
         base = Path(tempfile.mkdtemp(prefix='sae_block_max_pg_'))
         print(f'keeping smoke output in {base}')
-        temp_pg = TempPostgres(base) if args.temp_postgres else None
+        temp_pg = (
+            TempPostgres(base, args.shared_preload)
+            if args.temp_postgres else None
+        )
         try:
             if temp_pg is not None:
                 temp_pg.start()
@@ -406,7 +740,10 @@ def main() -> int:
         return 0
     with tempfile.TemporaryDirectory(prefix='sae_block_max_pg_') as tmp:
         base = Path(tmp)
-        temp_pg = TempPostgres(base) if args.temp_postgres else None
+        temp_pg = (
+            TempPostgres(base, args.shared_preload)
+            if args.temp_postgres else None
+        )
         try:
             if temp_pg is not None:
                 temp_pg.start()

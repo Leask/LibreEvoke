@@ -73,6 +73,93 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--loss-row-weighted-admission', type=float, default=0.0)
     parser.add_argument('--loss-bm25-false-positive', type=float, default=0.0)
     parser.add_argument('--loss-sae-lost-preservation', type=float, default=0.0)
+    parser.add_argument('--loss-coverage-boundary', type=float, default=0.0)
+    parser.add_argument('--coverage-boundary-k', type=int, default=20)
+    parser.add_argument('--coverage-boundary-margin', type=float, default=0.03)
+    parser.add_argument(
+        '--admission-row-categories',
+        default='',
+        help='Comma-separated row_category allowlist for admission CE loss.',
+    )
+    parser.add_argument(
+        '--coverage-row-categories',
+        default='',
+        help='Comma-separated row_category allowlist for coverage loss.',
+    )
+    parser.add_argument(
+        '--soft-topk-row-categories',
+        default='',
+        help='Comma-separated row_category allowlist for soft topK loss.',
+    )
+    parser.add_argument(
+        '--source-ranking-row-categories',
+        default='',
+        help='Comma-separated row_category allowlist for source ranking loss.',
+    )
+    parser.add_argument(
+        '--head-score-row-categories',
+        default='',
+        help='Comma-separated row_category allowlist for head distillation.',
+    )
+    parser.add_argument(
+        '--background-row-categories',
+        default='',
+        help='Comma-separated row_category allowlist for background demotion.',
+    )
+    parser.add_argument(
+        '--sae-lost-row-categories',
+        default='',
+        help='Comma-separated row_category allowlist for SAE-lost preservation.',
+    )
+    parser.add_argument('--loss-source-ranking-pairwise', type=float, default=0.0)
+    parser.add_argument('--loss-soft-topk-utility', type=float, default=0.0)
+    parser.add_argument('--soft-topk-utility-k', type=int, default=20)
+    parser.add_argument('--soft-topk-rank-temperature', type=float, default=0.08)
+    parser.add_argument('--soft-topk-cutoff-temperature', type=float, default=2.0)
+    parser.add_argument('--soft-topk-ndcg-weight', type=float, default=0.7)
+    parser.add_argument('--soft-topk-recall-weight', type=float, default=0.3)
+    parser.add_argument(
+        '--ranking-negative-source',
+        choices=['bm25', 'dense', 'sae', 'bm25_sae', 'source_union', 'all'],
+        default='source_union',
+        help=(
+            'Non-qrel hard-negative source for direct final-ranking loss. '
+            'source_union uses BM25, dense, SAE, and BM25+SAE source heads.'
+        ),
+    )
+    parser.add_argument('--ranking-negative-top-k', type=int, default=100)
+    parser.add_argument('--ranking-negative-margin', type=float, default=0.03)
+    parser.add_argument('--loss-head-score-distill', type=float, default=0.0)
+    parser.add_argument(
+        '--head-score-source',
+        choices=['dense', 'bm25_sae', 'sae'],
+        default='dense',
+        help=(
+            'Teacher surface used by the head-preserving score distillation '
+            'loss. dense means the BM25+dense/dense teacher scores stored in '
+            'candidate rows; bm25_sae and sae preserve the current sparse '
+            'source head.'
+        ),
+    )
+    parser.add_argument('--head-score-top-k', type=int, default=20)
+    parser.add_argument('--head-score-temperature', type=float, default=1.0)
+    parser.add_argument(
+        '--loss-background-false-positive-margin',
+        type=float,
+        default=0.0,
+    )
+    parser.add_argument(
+        '--background-negative-source',
+        choices=['bm25', 'sae', 'bm25_sae', 'bm25_or_sae'],
+        default='bm25_or_sae',
+        help=(
+            'Which full-corpus source marks non-qrel background negatives for '
+            'the margin loss. Dense-head documents are protected so this does '
+            'not fight the semantic teacher.'
+        ),
+    )
+    parser.add_argument('--background-false-positive-top-k', type=int, default=100)
+    parser.add_argument('--background-false-positive-margin', type=float, default=0.05)
     parser.add_argument('--loss-reconstruction', type=float, default=0.02)
     parser.add_argument('--loss-k-budget', type=float, default=0.001)
     parser.add_argument('--loss-scale-regularization', type=float, default=0.0)
@@ -136,6 +223,15 @@ def parse_args() -> argparse.Namespace:
         help=(
             'Freeze the document SAE parameters. Requires a separate doc SAE '
             'module, so --separate-query-doc-sae is enabled implicitly.'
+        ),
+    )
+    parser.add_argument(
+        '--freeze-retriever',
+        action='store_true',
+        help=(
+            'Freeze all SAE parameters and train only the BM25/SAE fusion '
+            'scales. This isolates pure calibration from representation '
+            'updates.'
         ),
     )
     add_aim_args(parser)
@@ -221,6 +317,252 @@ def masked_hard_negative_pairwise_loss(
     ).mean()
 
 
+def weighted_masked_pairwise_margin_loss(
+    scores: torch.Tensor,
+    relevant: torch.Tensor,
+    negative_mask: torch.Tensor,
+    row_weight: torch.Tensor,
+    *,
+    top_negatives: int,
+    margin: float,
+) -> torch.Tensor:
+    relevant = relevant.to(dtype=torch.bool, device=scores.device)
+    negative_mask = negative_mask.to(dtype=torch.bool, device=scores.device)
+    negative_mask = negative_mask & ~relevant
+    valid = relevant.any(dim=-1) & negative_mask.any(dim=-1)
+    if not bool(valid.any()):
+        return scores.sum() * 0.0
+
+    valid_scores = scores[valid]
+    valid_relevant = relevant[valid]
+    valid_negative_mask = negative_mask[valid]
+    valid_weight = row_weight[valid].to(device=scores.device, dtype=scores.dtype)
+    positive_scores = valid_scores.masked_fill(~valid_relevant, -1.0e9)
+    negative_scores = valid_scores.masked_fill(~valid_negative_mask, -1.0e9)
+    positive_anchor = torch.logsumexp(positive_scores, dim=-1)
+    k = min(max(1, int(top_negatives)), valid_scores.size(-1))
+    hard_negative_scores = negative_scores.topk(k=k, dim=-1).values
+    row_loss = F.softplus(
+        hard_negative_scores - positive_anchor.unsqueeze(-1) + float(margin),
+    ).mean(dim=-1)
+    weight = valid_weight.clamp_min(0.0).detach()
+    if float(weight.sum()) <= 0.0:
+        return row_loss.mean()
+    return (row_loss * weight).sum() / weight.sum().clamp_min(1.0)
+
+
+def weighted_coverage_boundary_loss(
+    scores: torch.Tensor,
+    relevant: torch.Tensor,
+    row_weight: torch.Tensor,
+    *,
+    top_k: int,
+    margin: float,
+) -> torch.Tensor:
+    """Push at least one qrel positive above the topK non-qrel boundary.
+
+    This is the most direct candidate-surface proxy for final admission:
+    if the best positive cannot clear the topK false-positive boundary, no
+    downstream fusion calibration can recover it.
+    """
+    relevant = relevant.to(dtype=torch.bool, device=scores.device)
+    valid = relevant.any(dim=-1) & (~relevant).any(dim=-1)
+    if not bool(valid.any()):
+        return scores.sum() * 0.0
+
+    valid_scores = scores[valid]
+    valid_relevant = relevant[valid]
+    valid_weight = row_weight[valid].to(device=scores.device, dtype=scores.dtype)
+    positive_scores = valid_scores.masked_fill(~valid_relevant, -1.0e9)
+    negative_scores = valid_scores.masked_fill(valid_relevant, -1.0e9)
+    positive_anchor = positive_scores.max(dim=-1).values
+    k = min(max(1, int(top_k)), valid_scores.size(-1))
+    boundary = negative_scores.topk(k=k, dim=-1).values[:, -1]
+    row_loss = F.softplus(boundary - positive_anchor + float(margin))
+    weight = valid_weight.clamp_min(0.0).detach()
+    if float(weight.sum()) <= 0.0:
+        return row_loss.mean()
+    return (row_loss * weight).sum() / weight.sum().clamp_min(1.0)
+
+
+def soft_topk_utility_loss(
+    scores: torch.Tensor,
+    labels: torch.Tensor,
+    row_weight: torch.Tensor,
+    *,
+    top_k: int,
+    rank_temperature: float,
+    cutoff_temperature: float,
+    ndcg_weight: float,
+    recall_weight: float,
+) -> torch.Tensor:
+    """Differentiable proxy for final topK admission and rank utility.
+
+    Boundary losses only ask a positive to beat one hard cutoff. This loss uses
+    soft ranks so a model is rewarded for both admitting qrel positives and
+    moving them toward the top of the result list.
+    """
+    labels = labels.to(device=scores.device, dtype=scores.dtype).clamp_min(0.0)
+    valid = labels.sum(dim=-1) > 0.0
+    if not bool(valid.any()):
+        return scores.sum() * 0.0
+
+    valid_scores = scores[valid]
+    valid_labels = labels[valid]
+    valid_weight = row_weight[valid].to(device=scores.device, dtype=scores.dtype)
+    rank_temp = max(1.0e-6, float(rank_temperature))
+    cutoff_temp = max(1.0e-6, float(cutoff_temperature))
+    diff = (valid_scores.unsqueeze(1) - valid_scores.unsqueeze(2)) / rank_temp
+    soft_rank = 1.0 + torch.sigmoid(diff).sum(dim=-1) - 0.5
+    cutoff = torch.sigmoid((float(top_k) + 0.5 - soft_rank) / cutoff_temp)
+    discount = 1.0 / torch.log2(soft_rank + 1.0)
+    dcg = (valid_labels * cutoff * discount).sum(dim=-1)
+    recall = (valid_labels * cutoff).sum(dim=-1) / valid_labels.sum(
+        dim=-1,
+    ).clamp_min(1.0e-6)
+
+    sorted_labels = torch.sort(valid_labels, dim=-1, descending=True).values
+    positions = torch.arange(
+        1,
+        valid_labels.size(-1) + 1,
+        device=scores.device,
+        dtype=scores.dtype,
+    )
+    ideal_discount = 1.0 / torch.log2(positions + 1.0)
+    ideal_mask = (positions <= int(top_k)).to(dtype=scores.dtype)
+    ideal_dcg = (sorted_labels * ideal_discount * ideal_mask).sum(dim=-1)
+    ndcg = dcg / ideal_dcg.clamp_min(1.0e-6)
+
+    total_weight = max(1.0e-6, float(ndcg_weight) + float(recall_weight))
+    utility = (
+        float(ndcg_weight) * ndcg
+        + float(recall_weight) * recall
+    ) / total_weight
+    row_loss = 1.0 - utility
+    weight = valid_weight.clamp_min(0.0).detach()
+    if float(weight.sum()) <= 0.0:
+        return row_loss.mean()
+    return (row_loss * weight).sum() / weight.sum().clamp_min(1.0)
+
+
+def head_score_distillation_loss(
+    scores: torch.Tensor,
+    teacher_scores: torch.Tensor,
+    teacher_ranks: torch.Tensor,
+    *,
+    top_k: int,
+    temperature: float,
+    row_weight: torch.Tensor | None = None,
+) -> torch.Tensor:
+    head_mask = (teacher_ranks > 0) & (teacher_ranks <= int(top_k))
+    valid = head_mask.any(dim=-1)
+    if not bool(valid.any()):
+        return scores.sum() * 0.0
+
+    temp = max(1.0e-6, float(temperature))
+    masked_scores = scores[valid].masked_fill(~head_mask[valid], -1.0e9)
+    masked_teacher = teacher_scores[valid].masked_fill(
+        ~head_mask[valid],
+        -1.0e9,
+    )
+    log_probs = torch.log_softmax(masked_scores / temp, dim=-1)
+    target_probs = torch.softmax(masked_teacher / temp, dim=-1)
+    log_target = torch.log(target_probs.clamp_min(1.0e-12))
+    row_loss = (target_probs * (log_target - log_probs)).sum(dim=-1)
+    if row_weight is None:
+        return row_loss.mean()
+    weight = row_weight[valid].to(device=scores.device, dtype=scores.dtype)
+    weight = weight.clamp_min(0.0).detach()
+    if float(weight.sum()) <= 0.0:
+        return scores.sum() * 0.0
+    return (row_loss * weight).sum() / weight.sum().clamp_min(1.0)
+
+
+def source_scores_and_ranks(
+    *,
+    source: str,
+    dense_scores: torch.Tensor,
+    bm25_sae_scores: torch.Tensor,
+    sae_scores: torch.Tensor,
+    dense_ranks: torch.Tensor,
+    bm25_sae_ranks: torch.Tensor,
+    sae_ranks: torch.Tensor,
+) -> tuple[torch.Tensor, torch.Tensor]:
+    if source == 'dense':
+        return dense_scores, dense_ranks
+    if source == 'bm25_sae':
+        return bm25_sae_scores, bm25_sae_ranks
+    if source == 'sae':
+        return sae_scores, sae_ranks
+    raise ValueError(f'unsupported head score source: {source}')
+
+
+def background_false_positive_mask(
+    *,
+    source: str,
+    labels: torch.Tensor,
+    bm25_ranks: torch.Tensor,
+    dense_ranks: torch.Tensor,
+    sae_ranks: torch.Tensor,
+    bm25_sae_ranks: torch.Tensor,
+    top_k: int,
+) -> torch.Tensor:
+    def in_head(ranks: torch.Tensor) -> torch.Tensor:
+        return (ranks > 0) & (ranks <= int(top_k))
+
+    if source == 'bm25':
+        candidate = in_head(bm25_ranks)
+    elif source == 'sae':
+        candidate = in_head(sae_ranks)
+    elif source == 'bm25_sae':
+        candidate = in_head(bm25_sae_ranks)
+    elif source == 'bm25_or_sae':
+        candidate = in_head(bm25_ranks) | in_head(sae_ranks) | in_head(bm25_sae_ranks)
+    else:
+        raise ValueError(f'unsupported background source: {source}')
+
+    # Dense-head items may be unjudged but semantically valuable. Protecting
+    # them keeps this loss focused on BM25/SAE background heat rather than
+    # fighting the dense teacher.
+    dense_head = in_head(dense_ranks)
+    return candidate & ~dense_head & (labels <= 0.0)
+
+
+def source_ranking_negative_mask(
+    *,
+    source: str,
+    labels: torch.Tensor,
+    bm25_ranks: torch.Tensor,
+    dense_ranks: torch.Tensor,
+    sae_ranks: torch.Tensor,
+    bm25_sae_ranks: torch.Tensor,
+    top_k: int,
+) -> torch.Tensor:
+    def in_head(ranks: torch.Tensor) -> torch.Tensor:
+        return (ranks > 0) & (ranks <= int(top_k))
+
+    if source == 'bm25':
+        candidate = in_head(bm25_ranks)
+    elif source == 'dense':
+        candidate = in_head(dense_ranks)
+    elif source == 'sae':
+        candidate = in_head(sae_ranks)
+    elif source == 'bm25_sae':
+        candidate = in_head(bm25_sae_ranks)
+    elif source == 'source_union':
+        candidate = (
+            in_head(bm25_ranks)
+            | in_head(dense_ranks)
+            | in_head(sae_ranks)
+            | in_head(bm25_sae_ranks)
+        )
+    elif source == 'all':
+        candidate = torch.ones_like(labels, dtype=torch.bool)
+    else:
+        raise ValueError(f'unsupported ranking negative source: {source}')
+    return candidate & (labels <= 0.0)
+
+
 def safe_positive_weighted_multi_ce(
     scores: torch.Tensor,
     relevant: torch.Tensor,
@@ -236,6 +578,35 @@ def safe_positive_weighted_multi_ce(
         row_weight,
         temperature=temperature,
     )
+
+
+def parse_category_allowlist(value: str) -> set[str] | None:
+    items = {item.strip() for item in str(value or '').split(',') if item.strip()}
+    return items or None
+
+
+def category_id_allowlist(
+    categories: set[str] | None,
+    mapping: dict[str, int],
+) -> torch.Tensor | None:
+    if categories is None:
+        return None
+    ids = sorted(mapping[name] for name in categories if name in mapping)
+    return torch.tensor(ids, dtype=torch.long)
+
+
+def category_masked_weight(
+    row_weight: torch.Tensor,
+    category_ids: torch.Tensor,
+    allowed_ids: torch.Tensor | None,
+) -> torch.Tensor:
+    if allowed_ids is None:
+        return row_weight
+    if allowed_ids.numel() == 0:
+        return row_weight * 0.0
+    allowed = allowed_ids.to(device=category_ids.device)
+    mask = (category_ids.unsqueeze(-1) == allowed.unsqueeze(0)).any(dim=-1)
+    return row_weight * mask.to(dtype=row_weight.dtype)
 
 
 def final_bm25_sae_scores(
@@ -563,21 +934,54 @@ def main() -> int:
         seed=args.seed + 1,
     )
     retriever = build_retriever(args=args, device=device)
+    if args.freeze_retriever:
+        retriever.requires_grad_(False)
     sae_scale = torch.nn.Parameter(scale_init(args.initial_sae_scale).to(device))
     bm25_scale = torch.nn.Parameter(scale_init(args.initial_bm25_scale).to(device))
     trainable_retriever_params = [
         param for param in retriever.parameters() if param.requires_grad
     ]
-    optimizer = torch.optim.AdamW(
-        [
-            {'params': trainable_retriever_params},
-            {'params': [sae_scale, bm25_scale], 'weight_decay': 0.0},
-        ],
-        lr=args.lr,
-        weight_decay=1.0e-4,
-    )
+    param_groups: list[dict[str, Any]] = []
+    if trainable_retriever_params:
+        param_groups.append({'params': trainable_retriever_params})
+    param_groups.append({'params': [sae_scale, bm25_scale], 'weight_decay': 0.0})
+    optimizer = torch.optim.AdamW(param_groups, lr=args.lr, weight_decay=1.0e-4)
 
     train_rows = torch.arange(train.kept_rows, dtype=torch.long)
+    category_names = sorted(set(train.row_categories))
+    category_to_id = {name: index for index, name in enumerate(category_names)}
+    train_category_ids = torch.tensor(
+        [category_to_id[name] for name in train.row_categories],
+        dtype=torch.long,
+    )
+    admission_category_ids = category_id_allowlist(
+        parse_category_allowlist(args.admission_row_categories),
+        category_to_id,
+    )
+    coverage_category_ids = category_id_allowlist(
+        parse_category_allowlist(args.coverage_row_categories),
+        category_to_id,
+    )
+    soft_topk_category_ids = category_id_allowlist(
+        parse_category_allowlist(args.soft_topk_row_categories),
+        category_to_id,
+    )
+    source_ranking_category_ids = category_id_allowlist(
+        parse_category_allowlist(args.source_ranking_row_categories),
+        category_to_id,
+    )
+    head_score_category_ids = category_id_allowlist(
+        parse_category_allowlist(args.head_score_row_categories),
+        category_to_id,
+    )
+    background_category_ids = category_id_allowlist(
+        parse_category_allowlist(args.background_row_categories),
+        category_to_id,
+    )
+    sae_lost_category_ids = category_id_allowlist(
+        parse_category_allowlist(args.sae_lost_row_categories),
+        category_to_id,
+    )
     best_metric = -1.0
     best_event: dict[str, Any] | None = None
     best_path = args.output_dir / 'bm25sae_stageb_best.pt'
@@ -610,10 +1014,53 @@ def main() -> int:
                 positive = train.positive_index[positions].to(device)
                 dense_scores = train.dense_scores[positions].to(device)
                 bm25_scores = train.bm25_scores[positions].to(device)
+                bm25_sae_source_scores = train.bm25_sae_scores[positions].to(device)
+                sae_source_scores = train.sae_source_scores[positions].to(device)
                 row_weight = train.row_weights[positions].to(device)
                 bm25_ranks = train.bm25_ranks[positions].to(device)
+                dense_ranks = train.dense_ranks[positions].to(device)
                 sae_ranks = train.sae_ranks[positions].to(device)
                 bm25_sae_ranks = train.bm25_sae_ranks[positions].to(device)
+                category_ids = train_category_ids[positions].to(device)
+                admission_weight = category_masked_weight(
+                    row_weight,
+                    category_ids,
+                    admission_category_ids,
+                )
+                coverage_weight = category_masked_weight(
+                    row_weight,
+                    category_ids,
+                    coverage_category_ids,
+                )
+                soft_topk_weight = category_masked_weight(
+                    row_weight,
+                    category_ids,
+                    soft_topk_category_ids,
+                )
+                source_ranking_weight = category_masked_weight(
+                    row_weight,
+                    category_ids,
+                    source_ranking_category_ids,
+                )
+                head_score_weight = (
+                    None
+                    if head_score_category_ids is None
+                    else category_masked_weight(
+                        row_weight,
+                        category_ids,
+                        head_score_category_ids,
+                    )
+                )
+                background_weight = category_masked_weight(
+                    row_weight,
+                    category_ids,
+                    background_category_ids,
+                )
+                sae_lost_weight = category_masked_weight(
+                    row_weight,
+                    category_ids,
+                    sae_lost_category_ids,
+                )
                 out = retriever(
                     query_emb=query,
                     doc_embs=docs,
@@ -657,7 +1104,7 @@ def main() -> int:
                 loss_row_weighted_admission = positive_weighted_multi_ce(
                     final_scores,
                     labels,
-                    row_weight,
+                    admission_weight,
                     temperature=args.ce_temperature,
                 )
                 loss_teacher = score_kl_distillation_loss(
@@ -672,6 +1119,76 @@ def main() -> int:
                     bm25_false_positive_mask,
                     top_negatives=args.hard_pairwise_top_negatives,
                 )
+                head_teacher_scores, head_teacher_ranks = source_scores_and_ranks(
+                    source=args.head_score_source,
+                    dense_scores=dense_scores,
+                    bm25_sae_scores=bm25_sae_source_scores,
+                    sae_scores=sae_source_scores,
+                    dense_ranks=dense_ranks,
+                    bm25_sae_ranks=bm25_sae_ranks,
+                    sae_ranks=sae_ranks,
+                )
+                loss_head_score = head_score_distillation_loss(
+                    final_scores,
+                    head_teacher_scores,
+                    head_teacher_ranks,
+                    top_k=args.head_score_top_k,
+                    temperature=args.head_score_temperature,
+                    row_weight=head_score_weight,
+                )
+                background_mask = background_false_positive_mask(
+                    source=args.background_negative_source,
+                    labels=labels,
+                    bm25_ranks=bm25_ranks,
+                    dense_ranks=dense_ranks,
+                    sae_ranks=sae_ranks,
+                    bm25_sae_ranks=bm25_sae_ranks,
+                    top_k=args.background_false_positive_top_k,
+                )
+                loss_background_false_positive = (
+                    weighted_masked_pairwise_margin_loss(
+                        final_scores,
+                        labels,
+                        background_mask,
+                        background_weight,
+                        top_negatives=args.hard_pairwise_top_negatives,
+                        margin=args.background_false_positive_margin,
+                    )
+                )
+                loss_coverage_boundary = weighted_coverage_boundary_loss(
+                    final_scores,
+                    labels,
+                    coverage_weight,
+                    top_k=args.coverage_boundary_k,
+                    margin=args.coverage_boundary_margin,
+                )
+                loss_soft_topk_utility = soft_topk_utility_loss(
+                    final_scores,
+                    labels,
+                    soft_topk_weight,
+                    top_k=args.soft_topk_utility_k,
+                    rank_temperature=args.soft_topk_rank_temperature,
+                    cutoff_temperature=args.soft_topk_cutoff_temperature,
+                    ndcg_weight=args.soft_topk_ndcg_weight,
+                    recall_weight=args.soft_topk_recall_weight,
+                )
+                ranking_negative_mask = source_ranking_negative_mask(
+                    source=args.ranking_negative_source,
+                    labels=labels,
+                    bm25_ranks=bm25_ranks,
+                    dense_ranks=dense_ranks,
+                    sae_ranks=sae_ranks,
+                    bm25_sae_ranks=bm25_sae_ranks,
+                    top_k=args.ranking_negative_top_k,
+                )
+                loss_source_ranking = weighted_masked_pairwise_margin_loss(
+                    final_scores,
+                    labels,
+                    ranking_negative_mask,
+                    source_ranking_weight,
+                    top_negatives=args.hard_pairwise_top_negatives,
+                    margin=args.ranking_negative_margin,
+                )
                 sae_lost_rows = (
                     ((sae_ranks > 0) & (bm25_sae_ranks <= 0) & (labels > 0.0))
                     .any(dim=-1)
@@ -679,7 +1196,7 @@ def main() -> int:
                 loss_sae_lost = safe_positive_weighted_multi_ce(
                     final_scores[sae_lost_rows],
                     labels[sae_lost_rows],
-                    row_weight[sae_lost_rows],
+                    sae_lost_weight[sae_lost_rows],
                     temperature=args.ce_temperature,
                 )
                 loss_final_hard = hard_negative_pairwise_loss(
@@ -717,6 +1234,12 @@ def main() -> int:
                     + args.loss_teacher_kl * loss_teacher
                     + args.loss_complement * loss_complement
                     + args.loss_bm25_false_positive * loss_bm25_false_positive
+                    + args.loss_coverage_boundary * loss_coverage_boundary
+                    + args.loss_soft_topk_utility * loss_soft_topk_utility
+                    + args.loss_source_ranking_pairwise * loss_source_ranking
+                    + args.loss_head_score_distill * loss_head_score
+                    + args.loss_background_false_positive_margin
+                    * loss_background_false_positive
                     + args.loss_sae_lost_preservation * loss_sae_lost
                     + args.loss_final_hard_pairwise * loss_final_hard
                     + args.loss_sae_hard_pairwise * loss_sae_hard
@@ -726,7 +1249,8 @@ def main() -> int:
                 )
                 optimizer.zero_grad(set_to_none=True)
                 loss.backward()
-                torch.nn.utils.clip_grad_norm_(retriever.parameters(), 1.0)
+                if trainable_retriever_params:
+                    torch.nn.utils.clip_grad_norm_(trainable_retriever_params, 1.0)
                 optimizer.step()
 
                 should_eval = (
@@ -779,6 +1303,15 @@ def main() -> int:
                     'loss_bm25_false_positive': float(
                         loss_bm25_false_positive.detach().cpu(),
                     ),
+                    'loss_coverage_boundary': float(
+                        loss_coverage_boundary.detach().cpu(),
+                    ),
+                    'loss_background_false_positive_margin': float(
+                        loss_background_false_positive.detach().cpu(),
+                    ),
+                    'loss_head_score_distill': float(
+                        loss_head_score.detach().cpu(),
+                    ),
                     'loss_row_weighted_admission': float(
                         loss_row_weighted_admission.detach().cpu(),
                     ),
@@ -790,6 +1323,12 @@ def main() -> int:
                         loss_sae_hard.detach().cpu(),
                     ),
                     'loss_single_ce': float(loss_single.detach().cpu()),
+                    'loss_source_ranking_pairwise': float(
+                        loss_source_ranking.detach().cpu(),
+                    ),
+                    'loss_soft_topk_utility': float(
+                        loss_soft_topk_utility.detach().cpu(),
+                    ),
                     'loss_teacher_kl': float(loss_teacher.detach().cpu()),
                     'mode': mode,
                     'scale_bm25': float(F.softplus(bm25_scale).detach().cpu()),

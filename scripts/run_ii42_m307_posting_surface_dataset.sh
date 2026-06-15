@@ -1,0 +1,132 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+Usage:
+  run_ii42_m307_posting_surface_dataset.sh DATASET DATASET_ROOT OUTPUT_ROOT
+
+Environment:
+  QRELS_PATH          Defaults to DATASET_ROOT/quality_qrels.json.
+  CHECKPOINT          Required unless the default M190 checkpoint exists.
+  QUERY_SHARD_INDEX   Defaults to 0.
+  QUERY_SHARD_COUNT   Defaults to 1.
+  MAX_QUERIES         Defaults to 0.
+  CANDIDATE_K         Defaults to 300.
+  DOC_BATCH_SIZE      Defaults to 4096.
+  ENCODE_BATCH_SIZE   Defaults to 4096.
+  DOC_ACTIVE_K        Defaults to 64.
+  QUERY_ACTIVE_K      Defaults to 80.
+  DEVICE              Defaults to cuda.
+  DOCKER_IMAGE        Defaults to nvcr.io/nvidia/pytorch:26.03-py3.
+
+The script is intended to run on a training node where /home/huoju/leask
+contains psql_bm25s_sae, diffsae-codex, data, and runs.
+USAGE
+}
+
+if [[ "${1:-}" == '-h' || "${1:-}" == '--help' ]]; then
+    usage
+    exit 0
+fi
+
+if [[ "$#" -ne 3 ]]; then
+    usage >&2
+    exit 2
+fi
+
+DATASET="$1"
+DATASET_ROOT="$2"
+OUTPUT_ROOT="$3"
+
+CHECKPOINT="${CHECKPOINT:-/home/huoju/leask/runs/ii42-m190-m150-fusionnorm-strictscale-v1/bm25sae_stageb_best.pt}"
+QRELS_PATH="${QRELS_PATH:-${DATASET_ROOT}/quality_qrels.json}"
+QUERY_SHARD_INDEX="${QUERY_SHARD_INDEX:-0}"
+QUERY_SHARD_COUNT="${QUERY_SHARD_COUNT:-1}"
+MAX_QUERIES="${MAX_QUERIES:-0}"
+CANDIDATE_K="${CANDIDATE_K:-300}"
+DOC_BATCH_SIZE="${DOC_BATCH_SIZE:-4096}"
+ENCODE_BATCH_SIZE="${ENCODE_BATCH_SIZE:-4096}"
+DOC_ACTIVE_K="${DOC_ACTIVE_K:-64}"
+QUERY_ACTIVE_K="${QUERY_ACTIVE_K:-80}"
+DEVICE="${DEVICE:-cuda}"
+DOCKER_IMAGE="${DOCKER_IMAGE:-nvcr.io/nvidia/pytorch:26.03-py3}"
+WORK_ROOT="${WORK_ROOT:-/home/huoju/leask}"
+REPO_ROOT="${REPO_ROOT:-${WORK_ROOT}/psql_bm25s_sae}"
+DIFFSAE_ROOT="${DIFFSAE_ROOT:-${WORK_ROOT}/diffsae-codex}"
+
+mkdir -p "${OUTPUT_ROOT}"
+
+LOG_PATH="${OUTPUT_ROOT}/build.log"
+
+echo "[m307_runner] dataset=${DATASET}" | tee "${LOG_PATH}"
+echo "[m307_runner] dataset_root=${DATASET_ROOT}" | tee -a "${LOG_PATH}"
+echo "[m307_runner] qrels_path=${QRELS_PATH}" | tee -a "${LOG_PATH}"
+echo "[m307_runner] checkpoint=${CHECKPOINT}" | tee -a "${LOG_PATH}"
+echo "[m307_runner] shard=${QUERY_SHARD_INDEX}/${QUERY_SHARD_COUNT}" \
+    | tee -a "${LOG_PATH}"
+
+docker run --rm --gpus all --ipc=host \
+    --user "$(id -u):$(id -g)" \
+    -e DATASET="${DATASET}" \
+    -e DATASET_ROOT="${DATASET_ROOT}" \
+    -e QRELS_PATH="${QRELS_PATH}" \
+    -e CHECKPOINT="${CHECKPOINT}" \
+    -e OUTPUT_ROOT="${OUTPUT_ROOT}" \
+    -e QUERY_SHARD_INDEX="${QUERY_SHARD_INDEX}" \
+    -e QUERY_SHARD_COUNT="${QUERY_SHARD_COUNT}" \
+    -e MAX_QUERIES="${MAX_QUERIES}" \
+    -e CANDIDATE_K="${CANDIDATE_K}" \
+    -e DOC_BATCH_SIZE="${DOC_BATCH_SIZE}" \
+    -e ENCODE_BATCH_SIZE="${ENCODE_BATCH_SIZE}" \
+    -e DOC_ACTIVE_K="${DOC_ACTIVE_K}" \
+    -e QUERY_ACTIVE_K="${QUERY_ACTIVE_K}" \
+    -e DEVICE="${DEVICE}" \
+    -v "${WORK_ROOT}:${WORK_ROOT}" \
+    -v "${DIFFSAE_ROOT}:/diffsae-codex" \
+    -w "${REPO_ROOT}" \
+    "${DOCKER_IMAGE}" \
+    bash -lc '
+set -euo pipefail
+test -f "${DATASET_ROOT}/documents.jsonl"
+test -f "${DATASET_ROOT}/queries.jsonl"
+test -f "${QRELS_PATH}"
+test -f "${CHECKPOINT}"
+PYTHONPATH=scripts:/diffsae-codex/src python3 \
+    scripts/research_sae_m307_build_posting_surface.py \
+    --dataset "${DATASET}" \
+    --dataset-root "${DATASET_ROOT}" \
+    --qrels-path "${QRELS_PATH}" \
+    --checkpoint "${CHECKPOINT}" \
+    --output-root "${OUTPUT_ROOT}" \
+    --query-shard-index "${QUERY_SHARD_INDEX}" \
+    --query-shard-count "${QUERY_SHARD_COUNT}" \
+    --max-queries "${MAX_QUERIES}" \
+    --candidate-k "${CANDIDATE_K}" \
+    --doc-batch-size "${DOC_BATCH_SIZE}" \
+    --encode-batch-size "${ENCODE_BATCH_SIZE}" \
+    --doc-active-k "${DOC_ACTIVE_K}" \
+    --query-active-k "${QUERY_ACTIVE_K}" \
+    --device "${DEVICE}"
+' 2>&1 | tee -a "${LOG_PATH}"
+
+python3 - <<'PY' "${OUTPUT_ROOT}/posting_surface_summary.json" \
+    | tee -a "${LOG_PATH}"
+import json
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+payload = json.loads(path.read_text(encoding='utf-8'))
+if payload.get('query_count', 0) <= 0:
+    raise SystemExit('summary has no queries')
+if payload.get('positive_count', 0) <= 0:
+    raise SystemExit('summary has no positive labels')
+if payload.get('output_rows', 0) != payload.get('query_count', -1):
+    raise SystemExit('output row count does not match query count')
+print('[m307_runner] summary_ok '
+      f"queries={payload['query_count']} "
+      f"positive_coverage={payload['positive_coverage']:.6f} "
+      f"selected_docs={payload['selected_doc_count']}")
+PY

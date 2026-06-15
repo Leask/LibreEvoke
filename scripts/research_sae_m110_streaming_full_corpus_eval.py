@@ -55,6 +55,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--device', default='cuda')
     parser.add_argument('--bm25-k1', type=float, default=1.2)
     parser.add_argument('--bm25-b', type=float, default=0.75)
+    parser.add_argument('--bm25-max-df-ratio', type=float, default=1.0)
     parser.add_argument('--rrf-k', type=float, default=60.0)
     parser.add_argument('--score-fusion-sae-weight', type=float, default=1.0)
     parser.add_argument('--score-fusion-bm25-weight', type=float, default=1.0)
@@ -71,6 +72,17 @@ def parse_args() -> argparse.Namespace:
 
 def log_progress(message: str) -> None:
     print(f'[m110_stream_eval] {message}', flush=True)
+
+
+def resolve_torch_device(requested: str) -> torch.device:
+    if requested == 'cuda':
+        return torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    if requested == 'mps':
+        mps = getattr(torch.backends, 'mps', None)
+        if mps is not None and mps.is_available():
+            return torch.device('mps')
+        return torch.device('cpu')
+    return torch.device(requested)
 
 
 def iter_jsonl(path: Path) -> Sequence[dict[str, Any]]:
@@ -406,7 +418,7 @@ def build_fusion_rankings(
 def main() -> int:
     args = parse_args()
     started = time.perf_counter()
-    device = torch.device(args.device if torch.cuda.is_available() else 'cpu')
+    device = resolve_torch_device(args.device)
     documents_path = args.corpus_root / 'documents.jsonl'
     # Use embedded document rows for BM25 too. `documents.input.jsonl` can
     # preserve raw BEIR ids, while official qrels use the normalized prefixed
@@ -457,7 +469,7 @@ def main() -> int:
             device=device,
             bm25_k1=args.bm25_k1,
             bm25_b=args.bm25_b,
-            bm25_max_df_ratio=1.0,
+            bm25_max_df_ratio=args.bm25_max_df_ratio,
         )
 
     bm25_sae_fusion_mode = args.bm25_sae_fusion_mode

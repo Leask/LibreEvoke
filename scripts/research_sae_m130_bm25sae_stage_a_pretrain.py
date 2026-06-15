@@ -41,6 +41,7 @@ class InputSpec:
     path: Path
     source: str
     repeats: int
+    unique_rows: int | None = None
 
 
 def parse_args() -> argparse.Namespace:
@@ -82,9 +83,29 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--expected-records', type=int, default=1198395)
     parser.add_argument('--max-records-per-epoch', type=int, default=0)
     parser.add_argument('--max-steps', type=int, default=0)
+    parser.add_argument(
+        '--schedule-total-steps',
+        type=int,
+        default=0,
+        help=(
+            'Override the tau / straight-through schedule length without '
+            'changing the hard stop. This is useful for short smoke runs '
+            'that should keep the full-run annealing shape.'
+        ),
+    )
     parser.add_argument('--batch-size', type=int, default=384)
     parser.add_argument('--shuffle-buffer', type=int, default=8192)
     parser.add_argument('--query-repeat', type=int, default=1)
+    parser.add_argument(
+        '--stream-mode',
+        choices=('legacy_doc_query', 'combined_row_weighted'),
+        default='legacy_doc_query',
+        help=(
+            'legacy_doc_query preserves the original 1:query_repeat outer '
+            'document/query stream. combined_row_weighted samples all input '
+            'specs by remaining rows so manifest proportions are respected.'
+        ),
+    )
     parser.add_argument('--lr', type=float, default=2.0e-4)
     parser.add_argument('--weight-reconstruction', type=float, default=1.0)
     parser.add_argument('--weight-cosine', type=float, default=0.25)
@@ -128,6 +149,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--weight-coverage-recall', type=float, default=0.0)
     parser.add_argument('--weight-coverage-complement-ce', type=float, default=0.0)
     parser.add_argument('--weight-coverage-dense-kl', type=float, default=0.0)
+    parser.add_argument(
+        '--weight-coverage-pairwise-rank',
+        type=float,
+        default=0.0,
+        help=(
+            'Optional Stage-A rank-aware coverage auxiliary. It promotes '
+            'qrel positives over high-BM25 / low-dense negatives, so the '
+            'representation learns BM25-complement admission without turning '
+            'Stage A into full fusion scoring.'
+        ),
+    )
+    parser.add_argument('--coverage-rank-margin', type=float, default=0.15)
     parser.add_argument('--seed', type=int, default=1300)
     parser.add_argument('--device', default='auto')
     parser.add_argument(
@@ -192,10 +225,16 @@ def parse_input_spec_line(
         repeats = int(parts[2])
     if repeats < 1:
         raise ValueError(f'input repeat must be positive: {line}')
+    unique_rows = None
+    if len(parts) >= 4 and parts[3]:
+        unique_rows = int(parts[3])
+        if unique_rows < 1:
+            raise ValueError(f'input row count must be positive: {line}')
     return InputSpec(
         path=Path(parts[0]).expanduser(),
         source=source,
         repeats=repeats,
+        unique_rows=unique_rows,
     )
 
 
@@ -270,6 +309,7 @@ def weighted_interleaved_embedding_rows_specs(
 ) -> Iterable[tuple[str, str, list[float]]]:
     active: list[dict[str, Any]] = []
     for spec in specs:
+        rows_per_repeat = max(1, int(spec.unique_rows or 1))
         active.append(
             {
                 'iterator': iter(
@@ -279,36 +319,50 @@ def weighted_interleaved_embedding_rows_specs(
                         max_rows=0,
                     ),
                 ),
+                'remaining_in_repeat': rows_per_repeat,
                 'remaining_repeats': spec.repeats,
+                'rows_per_repeat': rows_per_repeat,
                 'spec': spec,
             },
         )
     seen = 0
     while active:
         total = sum(
-            float(item['remaining_repeats'])
+            float(item['remaining_in_repeat'])
+            + float(max(0, int(item['remaining_repeats']) - 1))
+            * float(item['rows_per_repeat'])
             for item in active
         )
         choice = rng.random() * total
         upto = 0.0
         index = 0
         for index, item in enumerate(active):
-            upto += float(item['remaining_repeats'])
+            upto += (
+                float(item['remaining_in_repeat'])
+                + float(max(0, int(item['remaining_repeats']) - 1))
+                * float(item['rows_per_repeat'])
+            )
             if choice <= upto:
                 break
         item = active[index]
         try:
             yield next(item['iterator'])  # type: ignore[arg-type]
             seen += 1
+            item['remaining_in_repeat'] = max(
+                0,
+                int(item['remaining_in_repeat']) - 1,
+            )
             if max_rows > 0 and seen >= max_rows:
                 return
         except StopIteration:
+            item['remaining_in_repeat'] = 0
             remaining = int(item['remaining_repeats']) - 1
             if remaining <= 0:
                 active.pop(index)
                 continue
             spec = item['spec']
             item['remaining_repeats'] = remaining
+            item['remaining_in_repeat'] = int(item['rows_per_repeat'])
             item['iterator'] = iter(
                 read_embedding_rows(
                     spec.path,
@@ -418,13 +472,29 @@ def iter_batches(
         ids: list[str] = []
         source_names: list[str] = []
         vectors: list[list[float]] = []
-        stream = interleaved_stream(
-            documents=document_specs,
-            queries=query_specs,
-            query_repeat=args.query_repeat,
-            max_rows=args.max_records_per_epoch,
-            rng=rng,
-        )
+        if args.stream_mode == 'combined_row_weighted':
+            repeated_queries = [
+                InputSpec(
+                    path=spec.path,
+                    source=spec.source,
+                    repeats=spec.repeats * max(1, args.query_repeat),
+                    unique_rows=spec.unique_rows,
+                )
+                for spec in query_specs
+            ]
+            stream = read_embedding_rows_specs(
+                [*document_specs, *repeated_queries],
+                max_rows=args.max_records_per_epoch,
+                rng=rng,
+            )
+        else:
+            stream = interleaved_stream(
+                documents=document_specs,
+                queries=query_specs,
+                query_repeat=args.query_repeat,
+                max_rows=args.max_records_per_epoch,
+                rng=rng,
+            )
         for record_id, source, embedding in stream:
             ids.append(record_id)
             source_names.append(source)
@@ -494,6 +564,43 @@ def positive_weighted_multi_ce(
     )
     weight = row_weight.to(device=scores.device, dtype=scores.dtype).detach()
     return (row_loss * weight).sum() / weight.sum().clamp_min(1.0)
+
+
+def bm25_complement_pairwise_rank_loss(
+    scores: torch.Tensor,
+    labels: torch.Tensor,
+    bm25_scores: torch.Tensor,
+    dense_scores: torch.Tensor,
+    *,
+    margin: float,
+) -> torch.Tensor:
+    positive_mask = labels > 0.0
+    negative_mask = ~positive_mask
+    if not bool(positive_mask.any()) or not bool(negative_mask.any()):
+        return scores.new_zeros(())
+
+    bm25_norm = row_minmax(bm25_scores)
+    dense_norm = row_minmax(dense_scores)
+
+    # Stage A should learn semantic coverage that BM25 does not already cover.
+    # The negative side focuses on lexical false positives, not dense-near
+    # misses, to avoid destroying the dense-neighborhood geometry.
+    positive_weight = labels.clamp_min(0.0) * (1.0 - bm25_norm).clamp(0.0, 1.0)
+    positive_weight = positive_weight + 0.25 * labels.clamp_min(0.0)
+    negative_weight = (
+        negative_mask.to(scores.dtype)
+        * bm25_norm.clamp(0.0, 1.0)
+        * (1.0 - dense_norm).clamp(0.0, 1.0)
+    )
+
+    pair_weight = positive_weight.unsqueeze(-1) * negative_weight.unsqueeze(-2)
+    if not bool((pair_weight > 0.0).any()):
+        return scores.new_zeros(())
+
+    positive_scores = scores.unsqueeze(-1)
+    negative_scores = scores.unsqueeze(-2)
+    pair_loss = F.softplus(float(margin) - positive_scores + negative_scores)
+    return (pair_loss * pair_weight).sum() / pair_weight.sum().clamp_min(1.0)
 
 
 def neighbor_overlap(
@@ -701,15 +808,24 @@ def coverage_training_loss(
         dense_scores,
         temperature=args.coverage_distill_temperature,
     )
+    pairwise_rank = bm25_complement_pairwise_rank_loss(
+        out.scores,
+        labels,
+        bm25_scores,
+        dense_scores,
+        margin=args.coverage_rank_margin,
+    )
     loss = (
         args.weight_coverage_recall * recall
         + args.weight_coverage_complement_ce * complement
         + args.weight_coverage_dense_kl * dense_kl
+        + args.weight_coverage_pairwise_rank * pairwise_rank
     )
     metrics = {
         'loss_coverage': float(loss.detach().cpu()),
         'loss_coverage_complement_ce': float(complement.detach().cpu()),
         'loss_coverage_dense_kl': float(dense_kl.detach().cpu()),
+        'loss_coverage_pairwise_rank': float(pairwise_rank.detach().cpu()),
         'loss_coverage_recall': float(recall.detach().cpu()),
         'mean_coverage_complement_weight': float(
             complement_weight.detach().mean().cpu(),
@@ -763,7 +879,12 @@ def main() -> int:
     estimated_steps = math.ceil(
         (args.expected_records * max(1, args.epochs)) / max(1, args.batch_size),
     )
-    total_steps = args.max_steps if args.max_steps > 0 else estimated_steps
+    if args.schedule_total_steps > 0:
+        total_steps = args.schedule_total_steps
+    elif args.max_steps > 0:
+        total_steps = args.max_steps
+    else:
+        total_steps = estimated_steps
     st_after = int(total_steps * float(args.straight_through_after_frac))
     candidate_eval = load_candidate_eval(args)
     coverage_train = load_coverage_train(args)
@@ -773,6 +894,7 @@ def main() -> int:
             args.weight_coverage_recall > 0.0
             or args.weight_coverage_complement_ce > 0.0
             or args.weight_coverage_dense_kl > 0.0
+            or args.weight_coverage_pairwise_rank > 0.0
         )
     )
     tracking_run = make_aim_run(

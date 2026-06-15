@@ -138,6 +138,17 @@ def log_progress(message: str) -> None:
     print(f'[m110_eval] {message}', flush=True)
 
 
+def resolve_torch_device(requested: str) -> torch.device:
+    if requested == 'cuda':
+        return torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    if requested == 'mps':
+        mps = getattr(torch.backends, 'mps', None)
+        if mps is not None and mps.is_available():
+            return torch.device('mps')
+        return torch.device('cpu')
+    return torch.device(requested)
+
+
 def parse_fixed_policy(value: str) -> tuple[str, str, float, int]:
     parts = value.split(':')
     if len(parts) != 4:
@@ -860,7 +871,7 @@ def sparse_df_counter(vectors: Sequence[Any]) -> Counter[int]:
 def main() -> int:
     args = parse_args()
     started = time.perf_counter()
-    device = torch.device(args.device if torch.cuda.is_available() else 'cpu')
+    device = resolve_torch_device(args.device)
     fixed_policies = [
         parse_fixed_policy(value)
         for value in args.bm25_sae_fixed_policy

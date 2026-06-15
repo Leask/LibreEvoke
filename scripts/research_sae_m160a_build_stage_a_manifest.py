@@ -65,10 +65,15 @@ def parse_args() -> argparse.Namespace:
         default=Path('/home/huoju/leask/runs/m160a-broad-neutral-manifest'),
     )
     parser.add_argument('--beir-repeat', type=int, default=1)
+    parser.add_argument('--beir-query-repeat', type=int, default=None)
     parser.add_argument('--wikipedia-repeat', type=int, default=16)
     parser.add_argument('--arxiv-repeat', type=int, default=16)
     parser.add_argument('--pubmed-repeat', type=int, default=16)
     parser.add_argument('--external-beir-repeat', type=int, default=4)
+    parser.add_argument('--wikipedia-query-repeat', type=int, default=None)
+    parser.add_argument('--arxiv-query-repeat', type=int, default=None)
+    parser.add_argument('--pubmed-query-repeat', type=int, default=None)
+    parser.add_argument('--external-beir-query-repeat', type=int, default=None)
     parser.add_argument('--query-repeat', type=int, default=2)
     parser.add_argument('--min-neutral-docs', type=int, default=190_000)
     parser.add_argument('--min-neutral-queries', type=int, default=45_000)
@@ -259,7 +264,24 @@ def beir_specs(args: argparse.Namespace) -> tuple[list[dict[str, Any]], int, int
     return specs, doc_total, query_total
 
 
-def repeat_for_source(args: argparse.Namespace, source: str) -> int:
+def repeat_for_source(
+    args: argparse.Namespace,
+    source: str,
+    *,
+    kind: str,
+) -> int:
+    if kind == 'queries':
+        if source == 'wikipedia' and args.wikipedia_query_repeat is not None:
+            return args.wikipedia_query_repeat
+        if source == 'arxiv' and args.arxiv_query_repeat is not None:
+            return args.arxiv_query_repeat
+        if source == 'pubmed' and args.pubmed_query_repeat is not None:
+            return args.pubmed_query_repeat
+        if (
+            source == 'beir15_non_heldout_corpus'
+            and args.external_beir_query_repeat is not None
+        ):
+            return args.external_beir_query_repeat
     if source == 'wikipedia':
         return args.wikipedia_repeat
     if source == 'arxiv':
@@ -326,7 +348,7 @@ def write_manifest(args: argparse.Namespace) -> dict[str, Any]:
             path = row['documents_path']
             label = f'beir:{row["dataset"]}'
             repeat = args.beir_repeat
-            docs_handle.write(f'{path}\t{label}\t{repeat}\n')
+            docs_handle.write(f'{path}\t{label}\t{repeat}\t{row["documents"]}\n')
             rows = int(row['documents']) * repeat
             doc_records += rows
             doc_specs.append(
@@ -339,12 +361,12 @@ def write_manifest(args: argparse.Namespace) -> dict[str, Any]:
                 },
             )
         for source, count in sorted(doc_summary['counts'].items()):
-            repeat = repeat_for_source(args, source)
+            repeat = repeat_for_source(args, source, kind='documents')
             if repeat < 1:
                 continue
             path = args.external_split_root / f'documents.{source}.jsonl'
             label = f'neutral:{source}'
-            docs_handle.write(f'{path}\t{label}\t{repeat}\n')
+            docs_handle.write(f'{path}\t{label}\t{repeat}\t{count}\n')
             rows = int(count) * repeat
             doc_records += rows
             doc_specs.append(
@@ -380,8 +402,12 @@ def write_manifest(args: argparse.Namespace) -> dict[str, Any]:
                 path = str(filtered_path)
                 queries = int(filter_report['kept_queries'])
             label = f'beir_query:{row["dataset"]}'
-            repeat = args.beir_repeat
-            queries_handle.write(f'{path}\t{label}\t{repeat}\n')
+            repeat = (
+                args.beir_repeat
+                if args.beir_query_repeat is None
+                else args.beir_query_repeat
+            )
+            queries_handle.write(f'{path}\t{label}\t{repeat}\t{queries}\n')
             rows = queries * repeat
             query_records += rows
             spec = {
@@ -395,12 +421,12 @@ def write_manifest(args: argparse.Namespace) -> dict[str, Any]:
                 spec['test_query_filter'] = filter_report
             query_specs.append(spec)
         for source, count in sorted(query_summary['counts'].items()):
-            repeat = repeat_for_source(args, source)
+            repeat = repeat_for_source(args, source, kind='queries')
             if repeat < 1:
                 continue
             path = args.external_split_root / f'queries.{source}.jsonl'
             label = f'neutral_query:{source}'
-            queries_handle.write(f'{path}\t{label}\t{repeat}\n')
+            queries_handle.write(f'{path}\t{label}\t{repeat}\t{count}\n')
             rows = int(count) * repeat
             query_records += rows
             query_specs.append(

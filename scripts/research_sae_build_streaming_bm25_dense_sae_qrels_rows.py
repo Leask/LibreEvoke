@@ -48,8 +48,28 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--materialized-root', type=Path, required=True)
     parser.add_argument('--dataset', required=True)
     parser.add_argument('--output-root', type=Path, required=True)
+    parser.add_argument(
+        '--bm25-use-embedded-documents',
+        action='store_true',
+        help=(
+            'Score BM25 from documents.jsonl instead of documents.input.jsonl. '
+            'Strict Stage-B rows need every candidate to have an embedding; '
+            'using the larger input-only BM25 surface can introduce documents '
+            'that cannot be trained and must later be dropped.'
+        ),
+    )
     parser.add_argument('--qrel-split', action='append', required=True)
     parser.add_argument('--sae-checkpoint', type=Path, required=True)
+    parser.add_argument(
+        '--selected-query-ids',
+        type=Path,
+        default=None,
+        help=(
+            'Optional newline-delimited query ids to score. This is used by '
+            'the sharded Stage-B builder so every shard owns an explicit query '
+            'set and the collector can verify exact coverage before merging.'
+        ),
+    )
     parser.add_argument('--max-queries', type=int, default=0)
     parser.add_argument('--candidate-k', type=int, default=192)
     parser.add_argument('--dense-top-k', type=int, default=500)
@@ -141,6 +161,72 @@ def select_qrels_for_surface(
         raise ValueError(f'unsupported query selection mode: {mode}')
     selected = selected[:limit]
     return {query_id: qrels[query_id] for query_id in sorted(selected)}
+
+
+def read_selected_query_ids(path: Path) -> list[str]:
+    output: list[str] = []
+    seen: set[str] = set()
+    with path.open(encoding='utf-8') as handle:
+        for line in handle:
+            query_id = line.strip()
+            if not query_id:
+                continue
+            if query_id in seen:
+                raise ValueError(f'duplicate selected query id: {query_id}')
+            seen.add(query_id)
+            output.append(query_id)
+    if not output:
+        raise ValueError(f'selected query file is empty: {path}')
+    return output
+
+
+def validate_qrel_docs_are_materialized(
+    *,
+    documents_path: Path,
+    qrels: dict[str, dict[str, float]],
+    report_path: Path,
+) -> None:
+    required_docs = {
+        str(doc_id)
+        for values in qrels.values()
+        for doc_id in values
+    }
+    if not required_docs:
+        raise ValueError('qrels contain no positive documents')
+    found_docs: set[str] = set()
+    for row in read_jsonl(documents_path):
+        row_id = str(row.get('id'))
+        if row_id in required_docs:
+            found_docs.add(row_id)
+            if len(found_docs) >= len(required_docs):
+                break
+    missing_docs = required_docs - found_docs
+    if not missing_docs:
+        return
+    missing_by_query: dict[str, list[str]] = {}
+    for query_id, values in qrels.items():
+        missing = sorted(str(doc_id) for doc_id in values if doc_id in missing_docs)
+        if missing:
+            missing_by_query[query_id] = missing
+    report_path.parent.mkdir(parents=True, exist_ok=True)
+    write_json(
+        report_path,
+        {
+            'documents_path': str(documents_path),
+            'missing_doc_count': len(missing_docs),
+            'missing_doc_sample': sorted(missing_docs)[:50],
+            'missing_query_count': len(missing_by_query),
+            'missing_query_sample': dict(
+                list(sorted(missing_by_query.items()))[:20],
+            ),
+            'required_doc_count': len(required_docs),
+        },
+    )
+    sample = ', '.join(sorted(missing_docs)[:5])
+    raise ValueError(
+        'qrels reference documents missing from materialized corpus: '
+        f'{sample}; report={report_path}',
+    )
 
 
 def keep_hard_rows(
@@ -603,7 +689,9 @@ def main() -> int:
 
     dataset_root = args.materialized_root / args.dataset
     documents_path = dataset_root / 'documents.jsonl'
-    bm25_documents_path = dataset_root / 'documents.input.jsonl'
+    bm25_documents_path = documents_path
+    if not args.bm25_use_embedded_documents:
+        bm25_documents_path = dataset_root / 'documents.input.jsonl'
     if not bm25_documents_path.exists():
         bm25_documents_path = documents_path
     queries_path = dataset_root / 'queries.jsonl'
@@ -617,13 +705,29 @@ def main() -> int:
         dataset=args.dataset,
         splits=args.qrel_split,
     )
-    qrels = select_qrels_for_surface(
-        all_qrels,
-        max_queries=args.max_queries,
-        query_pool_size=args.query_pool_size,
-        mode=args.query_selection_mode,
-        rng=rng,
-    )
+    selected_query_ids: list[str] | None = None
+    if args.selected_query_ids is not None:
+        selected_query_ids = read_selected_query_ids(args.selected_query_ids)
+        missing = [query_id for query_id in selected_query_ids
+                   if query_id not in all_qrels]
+        if missing:
+            sample = ', '.join(missing[:5])
+            raise ValueError(
+                'selected query ids are missing from qrels: '
+                f'{sample}',
+            )
+        qrels = {
+            query_id: all_qrels[query_id]
+            for query_id in selected_query_ids
+        }
+    else:
+        qrels = select_qrels_for_surface(
+            all_qrels,
+            max_queries=args.max_queries,
+            query_pool_size=args.query_pool_size,
+            mode=args.query_selection_mode,
+            rng=rng,
+        )
     query_ids, query_texts, query_embeddings = load_selected_queries(
         queries_path,
         set(qrels),
@@ -634,6 +738,12 @@ def main() -> int:
         expected_dim=args.expected_dim,
     )
     qrels = {query_id: qrels[query_id] for query_id in query_ids}
+    args.output_root.mkdir(parents=True, exist_ok=True)
+    validate_qrel_docs_are_materialized(
+        documents_path=documents_path,
+        qrels=qrels,
+        report_path=args.output_root / 'missing_qrel_docs.json',
+    )
     print(
         '[m160_sae_rows] selected '
         f'dataset={args.dataset} queries={len(query_ids)} '
@@ -666,7 +776,6 @@ def main() -> int:
         device=device,
     )
 
-    args.output_root.mkdir(parents=True, exist_ok=True)
     wanted_docs: set[str] = set()
     categories: Counter[str] = Counter()
     rows: list[dict[str, Any]] = []
@@ -746,28 +855,32 @@ def main() -> int:
     dropped_missing_categories: Counter[str] = Counter()
     dropped_missing_docs = 0
     if missing_docs:
-        rows, dropped_missing_categories = drop_rows_with_missing_docs(
-            rows,
-            missing_docs=missing_docs,
+        missing_by_query: dict[str, list[str]] = {}
+        for row in rows:
+            missing = [
+                str(doc_id)
+                for doc_id in row['candidate_doc_ids']
+                if str(doc_id) in missing_docs
+            ]
+            if missing:
+                missing_by_query[str(row['query_id'])] = sorted(missing)
+        write_json(
+            args.output_root / 'missing_candidate_docs.json',
+            {
+                'documents_path': str(documents_path),
+                'missing_doc_count': len(missing_docs),
+                'missing_doc_sample': sorted(missing_docs)[:50],
+                'missing_query_count': len(missing_by_query),
+                'missing_query_sample': dict(
+                    list(sorted(missing_by_query.items()))[:20],
+                ),
+            },
         )
-        dropped_missing_docs = len(missing_docs)
-        categories = Counter(str(row['row_category']) for row in rows)
-        wanted_docs = {
-            str(doc_id)
-            for row in rows
-            for doc_id in row['candidate_doc_ids']
-        }
-        written_docs, second_missing_docs = write_filtered_jsonl_lenient(
-            input_path=documents_path,
-            output_path=args.output_root / 'documents.jsonl',
-            wanted_ids=wanted_docs,
+        sample = ', '.join(sorted(missing_docs)[:5])
+        raise ValueError(
+            'candidate rows reference missing materialized docs: '
+            f'{sample}; report={args.output_root / "missing_candidate_docs.json"}',
         )
-        if second_missing_docs:
-            sample = ', '.join(sorted(second_missing_docs)[:5])
-            raise ValueError(
-                'candidate rows still reference missing materialized docs: '
-                f'{sample}',
-            )
     kept_query_ids = {str(row['query_id']) for row in rows}
     qrels = {
         query_id: relevant
@@ -817,6 +930,10 @@ def main() -> int:
         'row_category_counts': dict(sorted(categories.items())),
         'rows': len(rows),
         'sae_checkpoint': str(args.sae_checkpoint),
+        'selected_query_ids': str(args.selected_query_ids)
+        if args.selected_query_ids is not None else None,
+        'selected_query_ids_count': len(selected_query_ids)
+        if selected_query_ids is not None else 0,
         'source_family': args.source_family,
         'source_top_k': args.source_top_k,
         'split': args.split,
