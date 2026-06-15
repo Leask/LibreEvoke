@@ -9,7 +9,7 @@ Current scope:
 
 - model registry and checkout validation;
 - model-backed resident generation query;
-- query atoms are supplied directly for production parity checks;
+- direct atom queries are available for deployment and parity validation;
 - string-query path validates runtime metadata and routes deterministic mock
   fixtures or ONNX-backed runtime output through the same generation path;
 - eventual mutable overlay/debt maintenance shares the normal ii42 sparse
@@ -200,7 +200,7 @@ SELECT ii42_model_generation_build_from_text_table(
 
 This path calls `ii42_model_encode_text(...)` for each source row, so it works
 with the same manifest-selected runtime as query-time text search. It is a
-row-by-row engineering path; large corpora should use the A190d chunk/batch job
+row-by-row engineering path; large corpora should use the generation buildd chunk/batch job
 helpers documented in the operations guide for resumable control and operator
 visible progress.
 
@@ -249,7 +249,7 @@ text execution still requires the shared runtime service; otherwise SAE text
 query is reported unavailable instead of loading the model in the caller
 backend.
 
-## 6. Query With Atoms
+## 6. Validate With Atoms
 
 ```sql
 SELECT *
@@ -260,6 +260,10 @@ FROM ii42_model_query_atoms(
     20
 );
 ```
+
+This is a support path for generation/scoring validation when query atoms are
+already available. It bypasses the text encoder and is not the recommended
+product query route.
 
 The wrapper validates:
 

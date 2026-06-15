@@ -297,10 +297,10 @@ typedef struct ii42_am_options
     bool text_fold_diacritics;
     bool field_aware;
     int text_stopwords;
-    int a150_model;
-    int a150_model_path;
-    int a150_generation_table;
-    int a150_generation_id;
+    int model;
+    int model_path;
+    int generation_table;
+    int generation_id;
     int atom_space;
     int scoring_profile;
     int semantic_overlay_table;
@@ -1394,44 +1394,24 @@ static const relopt_parse_elt ii42_relopt_elems[] = {
         offsetof(ii42_am_options, text_stopwords)
     },
     {
-        "a150_model",
-        RELOPT_TYPE_STRING,
-        offsetof(ii42_am_options, a150_model)
-    },
-    {
         "model",
         RELOPT_TYPE_STRING,
-        offsetof(ii42_am_options, a150_model)
-    },
-    {
-        "a150_model_path",
-        RELOPT_TYPE_STRING,
-        offsetof(ii42_am_options, a150_model_path)
+        offsetof(ii42_am_options, model)
     },
     {
         "model_path",
         RELOPT_TYPE_STRING,
-        offsetof(ii42_am_options, a150_model_path)
-    },
-    {
-        "a150_generation_table",
-        RELOPT_TYPE_STRING,
-        offsetof(ii42_am_options, a150_generation_table)
+        offsetof(ii42_am_options, model_path)
     },
     {
         "generation_table",
         RELOPT_TYPE_STRING,
-        offsetof(ii42_am_options, a150_generation_table)
-    },
-    {
-        "a150_generation_id",
-        RELOPT_TYPE_STRING,
-        offsetof(ii42_am_options, a150_generation_id)
+        offsetof(ii42_am_options, generation_table)
     },
     {
         "generation_id",
         RELOPT_TYPE_STRING,
-        offsetof(ii42_am_options, a150_generation_id)
+        offsetof(ii42_am_options, generation_id)
     },
     {
         "atom_space",
@@ -4774,7 +4754,7 @@ ii42_model_semantic_debt_resolve_c(PG_FUNCTION_ARGS)
         "    SELECT count(*)::int4 AS rows_affected FROM updated"
         ") "
         "SELECT jsonb_build_object("
-        "    'api_version', 'A211',"
+        "    'api_version', 'ii42_model_v1',"
         "    'operation', 'semantic_debt_resolve',"
         "    'resolver', 'c_semantic_debt_resolve',"
         "    'index_name', $2::regclass::text,"
@@ -8462,24 +8442,8 @@ ii42_init_reloptions(void)
     );
     add_string_reloption(
         ii42_relopt_kind,
-        "a150_model",
-        "A150 registered model id attached to this index",
-        NULL,
-        NULL,
-        AccessExclusiveLock
-    );
-    add_string_reloption(
-        ii42_relopt_kind,
         "model",
         "Registered ii42 model id attached to this index",
-        NULL,
-        NULL,
-        AccessExclusiveLock
-    );
-    add_string_reloption(
-        ii42_relopt_kind,
-        "a150_model_path",
-        "A150 server-local model checkout path attached to this index",
         NULL,
         NULL,
         AccessExclusiveLock
@@ -8494,24 +8458,8 @@ ii42_init_reloptions(void)
     );
     add_string_reloption(
         ii42_relopt_kind,
-        "a150_generation_table",
-        "A150 resident generation table used by this index",
-        NULL,
-        NULL,
-        AccessExclusiveLock
-    );
-    add_string_reloption(
-        ii42_relopt_kind,
         "generation_table",
         "Resident ii42 generation table used by this index",
-        NULL,
-        NULL,
-        AccessExclusiveLock
-    );
-    add_string_reloption(
-        ii42_relopt_kind,
-        "a150_generation_id",
-        "A150 resident generation id used by this index",
         NULL,
         NULL,
         AccessExclusiveLock
@@ -8543,7 +8491,7 @@ ii42_init_reloptions(void)
     add_string_reloption(
         ii42_relopt_kind,
         "semantic_overlay_table",
-        "A211 mutable semantic delta/tombstone overlay table",
+        "mutable lifecycle mutable semantic delta/tombstone overlay table",
         NULL,
         NULL,
         AccessExclusiveLock
@@ -8551,7 +8499,7 @@ ii42_init_reloptions(void)
     add_string_reloption(
         ii42_relopt_kind,
         "semantic_debt_table",
-        "A211 mutable semantic debt ledger table",
+        "mutable lifecycle mutable semantic debt ledger table",
         NULL,
         NULL,
         AccessExclusiveLock

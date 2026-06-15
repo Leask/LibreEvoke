@@ -1,6 +1,6 @@
-# A180 Scoring Profile Reference
+# Scoring Profile Reference
 
-A180 defines the first deployable scoring-profile artifact for model-backed
+The scoring profile defines the deployable scoring artifact for model-backed
 II-42 BM25+SAE indexes.
 
 The scoring profile is intentionally separate from the trained encoder. The
@@ -17,7 +17,7 @@ bm25sae_v1
 Current execution status:
 
 - `bm25sae_v1` is a validated product contract boundary.
-- A180b reads deployable weights, normalization, admission, query-scale, and
+- II-42 reads deployable weights, normalization, admission, query-scale, and
   fanout policy from the model checkout's `scoring_profile` artifact.
 - Query-time dense retrieval is not a scoring input.
 - The final promoted model still controls the exact learned constants; changing
@@ -106,7 +106,7 @@ Inspect an index and its attached model checkout:
 SELECT ii42_model_scoring_status('docs_body_ii42_idx'::regclass);
 ```
 
-Read only the deployable A180b scoring configuration:
+Read only the deployable scoring configuration:
 
 ```sql
 SELECT ii42_model_scoring_config('docs_body_ii42_idx'::regclass);
@@ -117,7 +117,7 @@ SELECT ii42_model_scoring_config('docs_body_ii42_idx'::regclass);
 - the index `scoring_profile` option;
 - the manifest `index_compatibility.scoring` value;
 - the parsed scoring artifact;
-- the extracted A180b `scoring_config`;
+- the extracted scoring profile `scoring_config`;
 - `is_supported`;
 - `is_manifest_compatible`;
 - `is_artifact_compatible`;

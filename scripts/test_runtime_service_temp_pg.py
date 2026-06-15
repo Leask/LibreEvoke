@@ -12,12 +12,12 @@ from pathlib import Path
 
 import psycopg
 
-from test_a172_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
+from test_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run the final-shape A172 shared runtime-service smoke.',
+        description='Run the final-shape runtime shared runtime-service smoke.',
     )
     parser.add_argument(
         '--pg-bin',
@@ -76,23 +76,23 @@ def runtime_service_sql(model_path: Path) -> str:
     escaped_path = str(model_path).replace("'", "''")
     return f'''
     CREATE EXTENSION ii42;
-    CREATE SCHEMA a172_service;
+    CREATE SCHEMA model_service;
 
-    SELECT ii42_model_create_table('a172_service', 'models');
-    SELECT ii42_sae_generation_create_table('a172_service', 'generations');
+    SELECT ii42_model_create_table('model_service', 'models');
+    SELECT ii42_sae_generation_create_table('model_service', 'generations');
     SELECT ii42_model_mutable_overlay_create_table(
-        'a172_service',
+        'model_service',
         'mutable_overlay'
     );
     SELECT ii42_model_semantic_debt_create_table(
-        'a172_service',
+        'model_service',
         'semantic_debt'
     );
     SELECT ii42_model_register(
-        'a172_service.models'::regclass,
-        'ii42_a172_tiny_onnx',
+        'model_service.models'::regclass,
+        'ii42_tiny_onnx',
         '{escaped_path}',
-        '{{"purpose": "a172-runtime-service-smoke"}}'::jsonb
+        '{{"purpose": "model-runtime-service-smoke"}}'::jsonb
     );
 
     CREATE TABLE docs (
@@ -108,15 +108,15 @@ def runtime_service_sql(model_path: Path) -> str:
     ON docs
     USING ii42 (body)
     WITH (
-        model = 'ii42_a172_tiny_onnx',
+        model = 'ii42_tiny_onnx',
         model_path = '{escaped_path}',
-        generation_table = 'a172_service.generations',
+        generation_table = 'model_service.generations',
         generation_id = 'tiny_generation',
-        atom_space = 'a172_tiny_atoms',
+        atom_space = 'ii42_tiny_atoms',
         scoring_profile = 'bm25sae_v1',
         consistency = eventual,
-        semantic_overlay_table = 'a172_service.mutable_overlay',
-        semantic_debt_table = 'a172_service.semantic_debt',
+        semantic_overlay_table = 'model_service.mutable_overlay',
+        semantic_debt_table = 'model_service.semantic_debt',
         semantic_maintenance_max_rows = 8,
         auto_rebuild_semantic_pending_docs = 1
     );
@@ -139,15 +139,15 @@ def runtime_service_sql(model_path: Path) -> str:
             ARRAY[1, 2, 0, 0, 1, 2]::int4[],
             ARRAY[0.90, 0.40, 0.35, 1.00, 0.20, 0.95]::real[]
         ),
-        '{{"purpose": "a172-runtime-service-smoke"}}'::jsonb
+        '{{"purpose": "model-runtime-service-smoke"}}'::jsonb
     );
 
     CREATE ROLE ii42_app_user;
-    GRANT USAGE ON SCHEMA public, a172_service TO ii42_app_user;
+    GRANT USAGE ON SCHEMA public, model_service TO ii42_app_user;
     GRANT SELECT ON TABLE docs TO ii42_app_user;
-    GRANT SELECT ON TABLE a172_service.models TO ii42_app_user;
-    GRANT SELECT ON TABLE a172_service.generations TO ii42_app_user;
-    GRANT SELECT ON TABLE a172_service.mutable_overlay TO ii42_app_user;
+    GRANT SELECT ON TABLE model_service.models TO ii42_app_user;
+    GRANT SELECT ON TABLE model_service.generations TO ii42_app_user;
+    GRANT SELECT ON TABLE model_service.mutable_overlay TO ii42_app_user;
 
     DO $$
     DECLARE
@@ -224,14 +224,14 @@ def runtime_service_sql(model_path: Path) -> str:
         END IF;
 
         PERFORM ii42_model_semantic_debt_record(
-            'a172_service.semantic_debt'::regclass,
+            'model_service.semantic_debt'::regclass,
             'docs_body_idx'::regclass,
             'runtime-worker-doc',
             'encode',
             NULL::tid,
             'runtime worker shared sparse posting path',
             NULL,
-            '{{"source": "a172-final-shared-maintenance"}}'::jsonb
+            '{{"source": "model_runtime-final-shared-maintenance"}}'::jsonb
         );
         SELECT ii42_model_semantic_debt_maintain(
             'docs_body_idx'::regclass,
@@ -248,7 +248,7 @@ def runtime_service_sql(model_path: Path) -> str:
         END IF;
 
         SELECT ii42_model_semantic_debt_status(
-            'a172_service.semantic_debt'::regclass,
+            'model_service.semantic_debt'::regclass,
             'docs_body_idx'::regclass
         )
         INTO debt_status;
@@ -259,7 +259,7 @@ def runtime_service_sql(model_path: Path) -> str:
         END IF;
 
         SELECT ii42_model_mutable_overlay_status(
-            'a172_service.mutable_overlay'::regclass,
+            'model_service.mutable_overlay'::regclass,
             'docs_body_idx'::regclass
         )
         INTO overlay_status;
@@ -425,7 +425,7 @@ def main() -> None:
     pg_ctl = pg_bin / 'pg_ctl'
     psql_bin = pg_bin / 'psql'
 
-    with tempfile.TemporaryDirectory(prefix='ii42_a172_service_') as tmp:
+    with tempfile.TemporaryDirectory(prefix='ii42_model_service_') as tmp:
         root = Path(tmp)
         data_dir = root / 'data'
         socket_dir = root / 'socket'
@@ -475,7 +475,7 @@ def main() -> None:
                     capture_output=True,
                 )
 
-    print('A172 runtime service temp PostgreSQL smoke passed')
+    print('Runtime service temp PostgreSQL smoke passed')
 
 
 if __name__ == '__main__':

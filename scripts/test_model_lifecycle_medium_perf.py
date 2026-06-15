@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from test_a172_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
+from test_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
 
 
 def parse_args() -> argparse.Namespace:
@@ -110,9 +110,9 @@ def setup_sql(model_path: Path, docs: int) -> str:
     );
     SELECT ii42_model_register(
         'medium.models'::regclass,
-        'ii42_a211_medium_onnx',
+        'ii42_model_medium_onnx',
         '{escaped_path}',
-        '{{"purpose": "a211-medium-lifecycle"}}'::jsonb
+        '{{"purpose": "model-medium-lifecycle"}}'::jsonb
     );
 
     CREATE TABLE docs (
@@ -143,11 +143,11 @@ def setup_sql(model_path: Path, docs: int) -> str:
     ON docs
     USING ii42 (body)
     WITH (
-        model = 'ii42_a211_medium_onnx',
+        model = 'ii42_model_medium_onnx',
         model_path = '{escaped_path}',
         generation_table = 'medium.generations',
         generation_id = 'medium_generation',
-        atom_space = 'a172_tiny_atoms',
+        atom_space = 'ii42_tiny_atoms',
         scoring_profile = 'bm25sae_v1',
         consistency = eventual,
         semantic_overlay_table = 'medium.mutable_overlay',
@@ -228,7 +228,7 @@ def publish_generation_sql(docs: int) -> str:
         64,
         NULL::name,
         jsonb_build_object(
-            'purpose', 'a211-medium-lifecycle',
+            'purpose', 'model-medium-lifecycle',
             'docs', {docs}
         )
     );
@@ -284,7 +284,7 @@ def mutation_sql(docs: int) -> str:
             'document 1 updated semantic replacement'
         ]::text[],
         NULL::int4[],
-        '{{"source": "a211-medium-lifecycle"}}'::jsonb
+        '{{"source": "model-medium-lifecycle"}}'::jsonb
     );
 
     SELECT ii42_model_semantic_debt_record_index_batch(
@@ -294,7 +294,7 @@ def mutation_sql(docs: int) -> str:
         NULL::tid[],
         NULL::text[],
         ARRAY[1]::int4[],
-        '{{"source": "a211-medium-lifecycle"}}'::jsonb
+        '{{"source": "model-medium-lifecycle"}}'::jsonb
     );
     '''
 
@@ -314,7 +314,7 @@ def assert_no_backend_local_semantic_delta_sql() -> str:
             ARRAY[1.0, 0.5, 0.25]::real[],
             NULL::tid,
             ARRAY[1, 1, 1]::int2[],
-            '{"source": "a211-semantic-delta-offload-probe"}'::jsonb
+            '{"source": "model-semantic-delta-offload-probe"}'::jsonb
         );
 
         SELECT ii42_model_mutable_semantic_delta_status(
@@ -349,7 +349,7 @@ def assert_no_backend_local_semantic_delta_sql() -> str:
 
         DELETE FROM medium.mutable_overlay
         WHERE index_oid = 'docs_body_idx'::regclass::oid
-          AND generation_id = 'a211_medium'
+          AND generation_id = 'model_medium'
           AND doc_key = 'semantic-delta-offload-probe';
     END;
     $$;
@@ -443,13 +443,13 @@ def main() -> None:
     psql_bin = pg_bin / 'psql'
     metrics: dict[str, Any] = {'docs': args.docs}
 
-    with tempfile.TemporaryDirectory(prefix='ii42_a211_medium_') as tmp:
+    with tempfile.TemporaryDirectory(prefix='ii42_model_medium_') as tmp:
         root = Path(tmp)
         data_dir = root / 'data'
         socket_dir = root / 'socket'
         log_path = root / 'postgres.log'
         socket_dir.mkdir()
-        model_path = create_tiny_fixture(root, 'ii42_a211_medium_onnx')
+        model_path = create_tiny_fixture(root, 'ii42_model_medium_onnx')
 
         run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
         with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as f:

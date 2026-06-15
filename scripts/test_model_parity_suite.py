@@ -45,11 +45,11 @@ class PayloadFixture:
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run A160 model-backed query parity checks.',
+        description='Run model-backed query parity checks.',
     )
     parser.add_argument('--psql', default='psql')
     parser.add_argument('--admin-db', default='postgres')
-    parser.add_argument('--db', default='ii42_a160_parity_smoke')
+    parser.add_argument('--db', default='ii42_model_parity_smoke')
     parser.add_argument('--docs', type=int, default=64)
     parser.add_argument('--atoms', type=int, default=16)
     parser.add_argument('--queries', type=int, default=8)
@@ -352,7 +352,7 @@ def expected_ranking(
 
 
 def write_model_checkout(root: Path, fixture: PayloadFixture) -> Path:
-    model_path = root / 'a160_parity_model'
+    model_path = root / 'model_parity_model'
     model_path.mkdir()
     calibration_dir = model_path / 'calibration'
     calibration_dir.mkdir()
@@ -367,15 +367,15 @@ def write_model_checkout(root: Path, fixture: PayloadFixture) -> Path:
     }
     manifest = {
         'schema_version': 1,
-        'model_id': 'a160_parity_model',
-        'api_version': 'A150',
+        'model_id': 'model_parity_model',
+        'api_version': 'ii42_model_v1',
         'encoder_type': 'text_to_sae_atoms',
         'runtime': 'mock',
         'latent_dims': len(fixture.atom_names),
         'query_active': max(len(query.atoms) for query in fixture.queries),
         'doc_active': 0,
         'index_compatibility': {
-            'atom_space': 'a160_parity',
+            'atom_space': 'model_parity',
             'scoring': 'bm25sae_v1',
         },
         'runtime_test_queries': runtime_queries,
@@ -407,9 +407,9 @@ def setup_sql(model_path: Path, fixture: PayloadFixture, args: argparse.Namespac
     SELECT ii42_sae_generation_create_table('parity', 'generations');
     SELECT ii42_model_register(
         'parity.models'::regclass,
-        'a160_parity_model',
+        'model_parity_model',
         '{escaped_path}',
-        '{{"purpose": "a160-parity"}}'::jsonb
+        '{{"purpose": "model-parity"}}'::jsonb
     );
 
     CREATE TABLE docs (
@@ -494,11 +494,11 @@ def setup_sql(model_path: Path, fixture: PayloadFixture, args: argparse.Namespac
     ON docs
     USING ii42 (body)
     WITH (
-        model = 'a160_parity_model',
+        model = 'model_parity_model',
         model_path = '{escaped_path}',
         generation_table = 'parity.generations',
         generation_id = 'parity_generation',
-        atom_space = 'a160_parity',
+        atom_space = 'model_parity',
         scoring_profile = 'bm25sae_v1'
     );
 
@@ -532,7 +532,7 @@ def setup_sql(model_path: Path, fixture: PayloadFixture, args: argparse.Namespac
         'atom_impacts'::name,
         {args.docs},
         'atom_sources'::name,
-        '{{"purpose": "a160-parity"}}'::jsonb
+        '{{"purpose": "model-parity"}}'::jsonb
     );
 
     DO $$
@@ -621,7 +621,7 @@ def run_suite(args: argparse.Namespace) -> None:
     fixture = build_fixture(args)
     reset_db(args)
     try:
-        with tempfile.TemporaryDirectory(prefix='ii42_a160_parity_') as tmp:
+        with tempfile.TemporaryDirectory(prefix='ii42_model_parity_') as tmp:
             model_path = write_model_checkout(Path(tmp), fixture)
             run_psql(args, args.db, setup_sql(model_path, fixture, args))
             for query in fixture.queries:
@@ -648,7 +648,7 @@ def run_suite(args: argparse.Namespace) -> None:
 def main() -> None:
     args = parse_args()
     run_suite(args)
-    print('A160 model-backed parity suite passed')
+    print('Model-backed parity suite passed')
 
 
 if __name__ == '__main__':

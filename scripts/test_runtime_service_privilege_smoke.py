@@ -8,12 +8,12 @@ import sys
 import tempfile
 from pathlib import Path
 
-from test_a172_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
+from test_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Verify A173 product/runtime privilege boundaries.',
+        description='Verify runtime privilege product/runtime privilege boundaries.',
     )
     parser.add_argument(
         '--pg-bin',
@@ -67,16 +67,16 @@ def privilege_sql(model_path: Path) -> str:
     escaped_path = str(model_path).replace("'", "''")
     return f'''
     CREATE EXTENSION ii42;
-    CREATE ROLE ii42_a173_app LOGIN;
-    CREATE SCHEMA a173;
+    CREATE ROLE ii42_model_app LOGIN;
+    CREATE SCHEMA model_privilege;
 
-    SELECT ii42_model_create_table('a173', 'models');
-    SELECT ii42_sae_generation_create_table('a173', 'generations');
+    SELECT ii42_model_create_table('model_privilege', 'models');
+    SELECT ii42_sae_generation_create_table('model_privilege', 'generations');
     SELECT ii42_model_register(
-        'a173.models'::regclass,
-        'ii42_a172_tiny_onnx',
+        'model_privilege.models'::regclass,
+        'ii42_tiny_onnx',
         '{escaped_path}',
-        '{{"purpose": "a173-runtime-privilege-smoke"}}'::jsonb
+        '{{"purpose": "model-runtime-privilege-smoke"}}'::jsonb
     );
 
     CREATE TABLE docs (
@@ -92,11 +92,11 @@ def privilege_sql(model_path: Path) -> str:
     ON docs
     USING ii42 (body)
     WITH (
-        model = 'ii42_a172_tiny_onnx',
+        model = 'ii42_tiny_onnx',
         model_path = '{escaped_path}',
-        generation_table = 'a173.generations',
+        generation_table = 'model_privilege.generations',
         generation_id = 'tiny_generation',
-        atom_space = 'a172_tiny_atoms',
+        atom_space = 'ii42_tiny_atoms',
         scoring_profile = 'bm25sae_v1'
     );
 
@@ -118,13 +118,13 @@ def privilege_sql(model_path: Path) -> str:
             ARRAY[1, 2, 0, 0, 1, 2]::int4[],
             ARRAY[0.90, 0.40, 0.35, 1.00, 0.20, 0.95]::real[]
         ),
-        '{{"purpose": "a173-runtime-privilege-smoke"}}'::jsonb
+        '{{"purpose": "model-runtime-privilege-smoke"}}'::jsonb
     );
 
-    GRANT USAGE ON SCHEMA a173 TO ii42_a173_app;
-    GRANT SELECT ON a173.generations TO ii42_a173_app;
-    GRANT SELECT ON docs TO ii42_a173_app;
-    CREATE SCHEMA app_owned AUTHORIZATION ii42_a173_app;
+    GRANT USAGE ON SCHEMA model_privilege TO ii42_model_app;
+    GRANT SELECT ON model_privilege.generations TO ii42_model_app;
+    GRANT SELECT ON docs TO ii42_model_app;
+    CREATE SCHEMA app_owned AUTHORIZATION ii42_model_app;
 
     DO $$
     DECLARE
@@ -140,7 +140,7 @@ def privilege_sql(model_path: Path) -> str:
     END;
     $$;
 
-    SET ROLE ii42_a173_app;
+    SET ROLE ii42_model_app;
 
     DO $$
     BEGIN
@@ -187,11 +187,11 @@ def privilege_sql(model_path: Path) -> str:
     ON app_owned.docs
     USING ii42 (body)
     WITH (
-        model = 'ii42_a172_tiny_onnx',
+        model = 'ii42_tiny_onnx',
         model_path = '{escaped_path}',
-        generation_table = 'a173.generations',
+        generation_table = 'model_privilege.generations',
         generation_id = 'tiny_generation',
-        atom_space = 'a172_tiny_atoms',
+        atom_space = 'ii42_tiny_atoms',
         scoring_profile = 'bm25sae_v1'
     );
 
@@ -228,7 +228,7 @@ def main() -> None:
     pg_ctl = pg_bin / 'pg_ctl'
     psql_bin = pg_bin / 'psql'
 
-    with tempfile.TemporaryDirectory(prefix='ii42_a173_priv_') as tmp:
+    with tempfile.TemporaryDirectory(prefix='ii42_model_priv_') as tmp:
         root = Path(tmp)
         data_dir = root / 'data'
         socket_dir = root / 'socket'
@@ -273,7 +273,7 @@ def main() -> None:
                     capture_output=True,
                 )
 
-    print('A173 runtime service privilege smoke passed')
+    print('Runtime service privilege smoke passed')
 
 
 if __name__ == '__main__':

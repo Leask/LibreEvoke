@@ -11,11 +11,11 @@ from pathlib import Path
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Create a minimal A171 ONNX runtime checkout fixture.',
+        description='Create a minimal runtime fixture ONNX runtime checkout fixture.',
     )
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--model-id', default='ii42_a171_runtime_fixture')
-    parser.add_argument('--atom-space', default='ii42_a171_fixture_atoms')
+    parser.add_argument('--model-id', default='ii42_runtime_fixture')
+    parser.add_argument('--atom-space', default='ii42_fixture_atoms')
     parser.add_argument('--scoring-profile', default='bm25sae_v1')
     parser.add_argument('--onnx-file', type=Path)
     parser.add_argument('--tiny-onnx', action='store_true')
@@ -119,13 +119,13 @@ def write_tiny_onnx(
                 value=weight_tensor,
             ),
         ],
-        name='ii42_a172_tiny_text_to_atoms',
+        name='ii42_tiny_text_to_atoms',
         inputs=[input_ids],
         outputs=[atom_ids, atom_weights],
     )
     model = helper.make_model(
         graph,
-        producer_name='ii42-a172-fixture',
+        producer_name='ii42-model_runtime-fixture',
         opset_imports=[helper.make_opsetid('', 13)],
     )
     onnx.checker.check_model(model)
@@ -179,7 +179,7 @@ def main() -> None:
         )
     else:
         onnx_path.write_bytes(
-            b'ii42 A171 placeholder; replace with a real ONNX model\n',
+            b'ii42 runtime fixture placeholder; replace with a real ONNX model\n',
         )
 
     write_json(
@@ -249,7 +249,7 @@ def main() -> None:
 
     manifest = {
         'schema_version': 1,
-        'api_version': 'A170',
+        'api_version': 'ii42_model_v1',
         'model_id': args.model_id,
         'encoder_type': 'text_to_sae_atoms',
         'runtime': 'onnxruntime',

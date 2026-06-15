@@ -86,7 +86,7 @@ extension schema, including the `0.2.0` to current-version upgrade path.
 Focused model-backed index smoke:
 
 ```bash
-python3 scripts/test_a150_model_registry_smoke.py \
+python3 scripts/test_model_registry_smoke.py \
     --psql /opt/homebrew/opt/postgresql@18/bin/psql
 ```
 
@@ -100,7 +100,7 @@ build/probe diagnostics, and top-level deployment readiness status.
 Focused model-backed parity suite:
 
 ```bash
-python3 scripts/test_a160_model_parity_suite.py \
+python3 scripts/test_model_parity_suite.py \
     --psql /opt/homebrew/opt/postgresql@18/bin/psql
 ```
 
@@ -113,14 +113,14 @@ length mismatch for an invalid one without building a payload. The same suite
 checks `ii42_model_generation_build_plan(...)` before publishing, including
 scoring artifact readiness.
 
-Optional A172 ONNX Runtime smoke:
+Optional runtime ONNX Runtime smoke:
 
 ```bash
 brew install onnxruntime
 python3 -m pip install --user onnx
 make install II42_ENABLE_ONNXRUNTIME=1 \
     PG_CONFIG=/opt/homebrew/opt/postgresql@18/bin/pg_config
-python3 scripts/test_a172_onnxruntime_smoke.py \
+python3 scripts/test_onnxruntime_smoke.py \
     --psql /opt/homebrew/opt/postgresql@18/bin/psql
 ```
 
@@ -135,10 +135,10 @@ call `ii42_onnxruntime_query_atoms(...)` and verify that the superuser debug
 backend cache records an initial miss/load and a subsequent cache hit. Default
 builds without `II42_ENABLE_ONNXRUNTIME=1` skip this optional smoke.
 
-Focused A211 medium lifecycle/performance smoke:
+Focused mutable lifecycle medium lifecycle/performance smoke:
 
 ```bash
-python3 scripts/test_a211_medium_lifecycle_perf.py \
+python3 scripts/test_model_lifecycle_medium_perf.py \
     --docs 50000
 ```
 
@@ -149,7 +149,7 @@ semantic debt recording for insert/update/delete, maintenance convergence,
 contract. It is lifecycle and performance evidence, not a final retrieval
 quality claim.
 
-The A190d SQL helpers expose resumable text-table generation control through
+The generation build SQL helpers expose resumable text-table generation control through
 `ii42_model_generation_build_job_start_text_table(...)`,
 `ii42_model_generation_build_job_run_text_chunk(...)`,
 `ii42_model_generation_build_job_run_text_batch(...)`, and

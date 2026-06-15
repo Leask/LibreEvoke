@@ -21,7 +21,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--psql', default='psql')
     parser.add_argument('--admin-db', default='postgres')
-    parser.add_argument('--db', default='ii42_a150_smoke')
+    parser.add_argument('--db', default='ii42_model_smoke')
     parser.add_argument('--keep-db', action='store_true')
     return parser.parse_args()
 
@@ -115,7 +115,7 @@ def write_scoring_profile(path: Path) -> str:
 
 
 def write_model_checkout(root: Path) -> Path:
-    model_path = root / 'pplx_sae_m150_a150_smoke'
+    model_path = root / 'pplx_sae_m150_model_smoke'
     (model_path / 'encoder').mkdir(parents=True)
     (model_path / 'sae').mkdir()
     calibration_dir = model_path / 'calibration'
@@ -124,8 +124,8 @@ def write_model_checkout(root: Path) -> Path:
     scoring_sha = write_scoring_profile(scoring_path)
     manifest = {
         'schema_version': 1,
-        'model_id': 'pplx_sae_m150_a150_smoke',
-        'api_version': 'A150',
+        'model_id': 'pplx_sae_m150_model_smoke',
+        'api_version': 'ii42_model_v1',
         'encoder_type': 'text_to_sae_atoms',
         'runtime': 'mock',
         'runtime_parameters': {
@@ -136,7 +136,7 @@ def write_model_checkout(root: Path) -> Path:
         'query_active': 16,
         'doc_active': 32,
         'index_compatibility': {
-            'atom_space': 'a150_smoke',
+            'atom_space': 'model_smoke',
             'scoring': 'bm25sae_v1',
         },
         'runtime_test_queries': {
@@ -189,22 +189,22 @@ def smoke_sql(model_path: Path) -> str:
     generation_expr = evidence_generation_expr()
     return f'''
     CREATE EXTENSION ii42;
-    CREATE SCHEMA a150;
+    CREATE SCHEMA model_smoke;
 
-    SELECT ii42_model_create_table('a150', 'models');
+    SELECT ii42_model_create_table('model_smoke', 'models');
     SELECT ii42_model_register(
-        'a150.models'::regclass,
-        'pplx_sae_m150_a150_smoke',
+        'model_smoke.models'::regclass,
+        'pplx_sae_m150_model_smoke',
         '{escaped_path}',
         '{{"purpose": "smoke"}}'::jsonb
     );
-    SELECT ii42_sae_generation_create_table('a150', 'generations');
+    SELECT ii42_sae_generation_create_table('model_smoke', 'generations');
     SELECT ii42_model_mutable_overlay_create_table(
-        'a150',
+        'model_smoke',
         'mutable_overlay'
     );
     SELECT ii42_model_semantic_debt_create_table(
-        'a150',
+        'model_smoke',
         'semantic_debt'
     );
 
@@ -216,18 +216,18 @@ def smoke_sql(model_path: Path) -> str:
         ('alpha beta'),
         ('semantic sparse atoms');
 
-    CREATE INDEX docs_a150_idx
+    CREATE INDEX docs_model_idx
     ON docs
     USING ii42 (body)
     WITH (
-        model = 'pplx_sae_m150_a150_smoke',
+        model = 'pplx_sae_m150_model_smoke',
         model_path = '{escaped_path}',
-        generation_table = 'a150.generations',
+        generation_table = 'model_smoke.generations',
         generation_id = 'smoke_generation',
-        atom_space = 'a150_smoke',
+        atom_space = 'model_smoke',
         scoring_profile = 'bm25sae_v1',
-        semantic_overlay_table = 'a150.mutable_overlay',
-        semantic_debt_table = 'a150.semantic_debt',
+        semantic_overlay_table = 'model_smoke.mutable_overlay',
+        semantic_debt_table = 'model_smoke.semantic_debt',
         semantic_maintenance_max_rows = 2,
         auto_rebuild_semantic_pending_docs = 2,
         auto_rebuild_semantic_delta_bytes = 128,
@@ -235,9 +235,9 @@ def smoke_sql(model_path: Path) -> str:
     );
 
     SELECT ii42_model_generation_upsert(
-        'docs_a150_idx'::regclass,
+        'docs_model_idx'::regclass,
         {generation_expr},
-        '{{"purpose": "a150-final-product-smoke"}}'::jsonb
+        '{{"purpose": "model-final-product-smoke"}}'::jsonb
     );
 
     DO $$
@@ -251,15 +251,15 @@ def smoke_sql(model_path: Path) -> str:
         result_keys text[];
         retired_api text;
     BEGIN
-        SELECT ii42_index_model_options('docs_a150_idx'::regclass)
+        SELECT ii42_index_model_options('docs_model_idx'::regclass)
         INTO opts;
-        IF opts->>'model' <> 'pplx_sae_m150_a150_smoke'
-            OR opts->>'atom_space' <> 'a150_smoke'
+        IF opts->>'model' <> 'pplx_sae_m150_model_smoke'
+            OR opts->>'atom_space' <> 'model_smoke'
             OR opts->>'scoring_profile' <> 'bm25sae_v1'
             OR opts->>'consistency' <> 'eventual'
-            OR opts->>'semantic_overlay_table' <> 'a150.mutable_overlay'
-            OR opts->>'semantic_debt_table' <> 'a150.semantic_debt' THEN
-            RAISE EXCEPTION 'A150 options mismatch: %', opts;
+            OR opts->>'semantic_overlay_table' <> 'model_smoke.mutable_overlay'
+            OR opts->>'semantic_debt_table' <> 'model_smoke.semantic_debt' THEN
+            RAISE EXCEPTION 'II-42 model options mismatch: %', opts;
         END IF;
 
         SELECT ii42_model_mutable_maintenance_contract()
@@ -290,7 +290,7 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         SELECT ii42_model_mutable_maintenance_status(
-            'docs_a150_idx'::regclass
+            'docs_model_idx'::regclass
         )
         INTO status;
         IF status->>'implementation_stage'
@@ -305,7 +305,7 @@ def smoke_sql(model_path: Path) -> str:
         SELECT array_agg(g.doc_id ORDER BY q.rank)
         INTO result_keys
         FROM ii42_model_query_atoms(
-            'docs_a150_idx'::regclass,
+            'docs_model_idx'::regclass,
             ARRAY[0, 1, 2]::int4[],
             ARRAY[2.0, 1.0, 0.5]::real[],
             3
@@ -313,7 +313,7 @@ def smoke_sql(model_path: Path) -> str:
         JOIN ii42_evidence_atom_dump_docs_with_ids(
             (
                 SELECT generation
-                FROM a150.generations
+                FROM model_smoke.generations
                 WHERE generation_id = 'smoke_generation'
             )
         ) AS g ON g.doc_ord = q.doc_ord;
@@ -323,8 +323,8 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         PERFORM ii42_model_mutable_delta_upsert(
-            'a150.mutable_overlay'::regclass,
-            'docs_a150_idx'::regclass,
+            'model_smoke.mutable_overlay'::regclass,
+            'docs_model_idx'::regclass,
             'delta-doc',
             ARRAY[0, 1, 2]::int4[],
             ARRAY[3.0, 3.0, 3.0]::real[],
@@ -333,16 +333,16 @@ def smoke_sql(model_path: Path) -> str:
             '{{"purpose": "final-overlay-smoke"}}'::jsonb
         );
         PERFORM ii42_model_mutable_tombstone(
-            'a150.mutable_overlay'::regclass,
-            'docs_a150_idx'::regclass,
+            'model_smoke.mutable_overlay'::regclass,
+            'docs_model_idx'::regclass,
             NULL,
             1,
             NULL::tid,
             '{{"purpose": "final-tombstone-smoke"}}'::jsonb
         );
         SELECT ii42_model_mutable_overlay_status(
-            'a150.mutable_overlay'::regclass,
-            'docs_a150_idx'::regclass
+            'model_smoke.mutable_overlay'::regclass,
+            'docs_model_idx'::regclass
         )
         INTO overlay_status;
         IF (overlay_status->>'delta_rows')::int <> 1
@@ -352,8 +352,8 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         PERFORM ii42_model_semantic_debt_record(
-            'a150.semantic_debt'::regclass,
-            'docs_a150_idx'::regclass,
+            'model_smoke.semantic_debt'::regclass,
+            'docs_model_idx'::regclass,
             'worker-doc',
             'encode',
             NULL::tid,
@@ -362,7 +362,7 @@ def smoke_sql(model_path: Path) -> str:
             '{{"source": "final-debt-smoke"}}'::jsonb
         );
         SELECT ii42_model_semantic_debt_maintain(
-            'docs_a150_idx'::regclass,
+            'docs_model_idx'::regclass,
             10
         )
         INTO maintain_status;
@@ -375,8 +375,8 @@ def smoke_sql(model_path: Path) -> str:
         END IF;
 
         SELECT ii42_model_semantic_debt_status(
-            'a150.semantic_debt'::regclass,
-            'docs_a150_idx'::regclass
+            'model_smoke.semantic_debt'::regclass,
+            'docs_model_idx'::regclass
         )
         INTO debt_status;
         IF (debt_status->>'pending_total_tuples')::int <> 0
@@ -424,7 +424,7 @@ def main() -> None:
     args = parse_args()
     reset_db(args)
     try:
-        with tempfile.TemporaryDirectory(prefix='ii42_a150_') as tmp:
+        with tempfile.TemporaryDirectory(prefix='ii42_model_') as tmp:
             model_path = write_model_checkout(Path(tmp))
             run_psql(args, args.db, smoke_sql(model_path))
     finally:

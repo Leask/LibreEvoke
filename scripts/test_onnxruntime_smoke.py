@@ -17,11 +17,11 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Run the optional A172 ONNX Runtime smoke test.',
+        description='Run the optional runtime ONNX Runtime smoke test.',
     )
     parser.add_argument('--psql', default='psql')
     parser.add_argument('--admin-db', default='postgres')
-    parser.add_argument('--db', default='ii42_a172_onnx_smoke')
+    parser.add_argument('--db', default='ii42_onnx_smoke')
     parser.add_argument('--keep-db', action='store_true')
     return parser.parse_args()
 
@@ -96,19 +96,19 @@ def drop_db(args: argparse.Namespace) -> None:
 
 def create_tiny_fixture(
     root: Path,
-    model_id: str = 'ii42_a172_tiny_onnx',
+    model_id: str = 'ii42_tiny_onnx',
 ) -> Path:
     output = root / model_id
     subprocess.run(
         [
             sys.executable,
-            str(REPO_ROOT / 'scripts/create_a171_runtime_fixture.py'),
+            str(REPO_ROOT / 'scripts/create_runtime_fixture.py'),
             '--output',
             str(output),
             '--model-id',
             model_id,
             '--atom-space',
-            'a172_tiny_atoms',
+            'ii42_tiny_atoms',
             '--tiny-onnx',
             '--runtime-input-name',
             'tokens',
@@ -140,15 +140,15 @@ def smoke_sql(
     escaped_third_path = str(third_model_path).replace("'", "''")
     return f'''
     CREATE EXTENSION ii42;
-    CREATE SCHEMA a172;
+    CREATE SCHEMA model_runtime;
 
-    SELECT ii42_model_create_table('a172', 'models');
-    SELECT ii42_sae_generation_create_table('a172', 'generations');
+    SELECT ii42_model_create_table('model_runtime', 'models');
+    SELECT ii42_sae_generation_create_table('model_runtime', 'generations');
     SELECT ii42_model_register(
-        'a172.models'::regclass,
-        'ii42_a172_tiny_onnx',
+        'model_runtime.models'::regclass,
+        'ii42_tiny_onnx',
         '{escaped_path}',
-        '{{"purpose": "a172-onnx-smoke"}}'::jsonb
+        '{{"purpose": "model_runtime-onnx-smoke"}}'::jsonb
     );
 
     CREATE TABLE docs (
@@ -164,11 +164,11 @@ def smoke_sql(
     ON docs
     USING ii42 (body)
     WITH (
-        model = 'ii42_a172_tiny_onnx',
+        model = 'ii42_tiny_onnx',
         model_path = '{escaped_path}',
-        generation_table = 'a172.generations',
+        generation_table = 'model_runtime.generations',
         generation_id = 'tiny_generation',
-        atom_space = 'a172_tiny_atoms',
+        atom_space = 'ii42_tiny_atoms',
         scoring_profile = 'bm25sae_v1'
     );
 
@@ -190,7 +190,7 @@ def smoke_sql(
             ARRAY[1, 2, 0, 0, 1, 2]::int4[],
             ARRAY[0.90, 0.40, 0.35, 1.00, 0.20, 0.95]::real[]
         ),
-        '{{"purpose": "a172-onnx-smoke"}}'::jsonb
+        '{{"purpose": "model_runtime-onnx-smoke"}}'::jsonb
     );
 
     DO $$
@@ -207,7 +207,7 @@ def smoke_sql(
         INTO build_info;
 
         IF build_info NOT LIKE 'enabled:%' THEN
-            RAISE EXCEPTION 'A172 smoke requires runtime-enabled build: %',
+            RAISE EXCEPTION 'runtime smoke requires runtime-enabled build: %',
                 build_info;
         END IF;
 
@@ -391,21 +391,21 @@ def main() -> None:
         )
         if not build_info.startswith('enabled:'):
             print(
-                'A172 ONNX Runtime smoke skipped: '
+                'runtime ONNX Runtime smoke skipped: '
                 f'build_info={build_info}',
             )
             return
 
-        with tempfile.TemporaryDirectory(prefix='ii42_a172_') as tmp:
+        with tempfile.TemporaryDirectory(prefix='ii42_') as tmp:
             root = Path(tmp)
-            model_path = create_tiny_fixture(root, 'ii42_a172_tiny_onnx')
+            model_path = create_tiny_fixture(root, 'ii42_tiny_onnx')
             second_model_path = create_tiny_fixture(
                 root,
-                'ii42_a172_tiny_onnx_b',
+                'ii42_tiny_onnx_b',
             )
             third_model_path = create_tiny_fixture(
                 root,
-                'ii42_a172_tiny_onnx_c',
+                'ii42_tiny_onnx_c',
             )
             reset_db(args)
             run_psql(

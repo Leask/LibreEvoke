@@ -1,7 +1,7 @@
 # Model-Backed Operations Guide
 
 This guide covers the current operations path for II-42 BM25+SAE model-backed
-indexes, including generation publish/query and the A211 eventual mutable
+indexes, including generation publish/query and the mutable lifecycle eventual mutable
 lifecycle.
 
 Current scope:
@@ -22,7 +22,7 @@ Eventual model-backed DML records authoritative SQL semantic debt. Maintenance
 then consumes that debt through the normal ii42 sparse-posting lifecycle and
 routes model execution through the shared runtime service.
 
-A211 mutable maintenance helpers are available. They expose the shared
+mutable lifecycle mutable maintenance helpers are available. They expose the shared
 BM25+SAE lifecycle contract, include relation-owned delta/tombstone overlay
 tables, provide semantic debt processing through the existing maintenance
 due-helper and background worker path, and keep the shared-holder encoder queue
@@ -143,7 +143,7 @@ Use:
 
 ## Check Mutable Maintenance Status
 
-Inspect the A211 mutable hybrid maintenance contract:
+Inspect the mutable lifecycle mutable hybrid maintenance contract:
 
 ```sql
 SELECT ii42_model_mutable_maintenance_contract();
@@ -157,7 +157,7 @@ SELECT ii42_model_mutable_maintenance_status(
 );
 ```
 
-Current A211 status is intentionally conservative:
+Current mutable lifecycle status is intentionally conservative:
 
 - it confirms that BM25+SAE uses one whole-index consistency policy;
 - it confirms that lexical and semantic debt use the same ii42 maintenance
@@ -189,7 +189,7 @@ SELECT ii42_model_semantic_debt_record(
 );
 ```
 
-Foreground DML-facing code should prefer the configured A211 bridge so it does
+Foreground DML-facing code should prefer the configured mutable lifecycle bridge so it does
 not hard-code the debt table:
 
 ```sql
@@ -425,8 +425,10 @@ must be treated as unavailable. Ordinary SQL backends do not load model
 sessions; they call the shared runtime worker.
 The direct `ii42_runtime_service_query_atoms(model_path, text)` helper remains
 superuser-only because it accepts an arbitrary server-local checkout path.
-Granted ordinary roles should use `ii42_model_search(...)` or
-`ii42_model_query_text(...)` against a superuser-owned model-backed index.
+Granted ordinary roles should use `ii42_model_search(...)` against a
+superuser-owned model-backed index. Use lower-level
+`ii42_model_query_text(...)` only for diagnostics or integration tests that
+need the immutable-generation boundary directly.
 
 ```sql
 SELECT ii42_model_generation_build_from_text_table(
@@ -439,7 +441,7 @@ SELECT ii42_model_generation_build_from_text_table(
 );
 ```
 
-For an operator-visible runtime-backed build, use the A190 text-table job
+For an operator-visible runtime-backed build, use the generation text-table job
 runner. It creates a job row, records `planned` and `running`, runs the same
 runtime-backed text-table builder, publishes the generation, and records the
 final `published` state:
@@ -459,8 +461,8 @@ SELECT ii42_model_generation_build_job_run_text_table(
 This worker is deliberately model-agnostic: it calls the manifest-selected
 runtime through `ii42_model_encode_text(...)`. The current implementation is a
 row-by-row engineering path suitable for fixtures and controlled builds. The
-A190 one-call job runner exposes lifecycle state but is not chunk-resumable.
-Use the A190d helpers below for resumable chunk and batch control. Production
+one-call generation build job runner exposes lifecycle state but is not chunk-resumable.
+Use the generation build helpers below for resumable chunk and batch control. Production
 hardening still needs real model batching/runtime amortization, large-corpus
 stress coverage, safe rollback/retention validation, and final tokenizer/model
 artifact semantics.
@@ -490,12 +492,12 @@ SELECT ii42_model_generation_build_job_run_text_chunk(
 );
 ```
 
-The A190d chunked runner creates a persistent staging atom table in the same
+The generation build chunked runner creates a persistent staging atom table in the same
 schema as the job table, resumes by the last encoded document id, uses a
 job-level advisory lock to skip duplicate workers, and publishes on the final
 chunk when `publish_when_complete` is true.
 
-For the hardened A190d control path, use the batch runner. It records runtime
+For the hardened generation build control path, use the batch runner. It records runtime
 batch sizing, failure policy, cleanup policy, and concurrency behavior in job
 metadata:
 

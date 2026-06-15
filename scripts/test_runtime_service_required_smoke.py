@@ -8,7 +8,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from test_a172_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
+from test_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
 
 
 def parse_args() -> argparse.Namespace:
@@ -70,18 +70,18 @@ def runtime_required_sql(model_path: Path) -> str:
     escaped_path = str(model_path).replace("'", "''")
     return f'''
     CREATE EXTENSION ii42;
-    CREATE SCHEMA a173_required;
+    CREATE SCHEMA model_required;
 
-    SELECT ii42_model_create_table('a173_required', 'models');
+    SELECT ii42_model_create_table('model_required', 'models');
     SELECT ii42_sae_generation_create_table(
-        'a173_required',
+        'model_required',
         'generations'
     );
     SELECT ii42_model_register(
-        'a173_required.models'::regclass,
-        'ii42_a172_tiny_onnx',
+        'model_required.models'::regclass,
+        'ii42_tiny_onnx',
         '{escaped_path}',
-        '{{"purpose": "a173-runtime-required-smoke"}}'::jsonb
+        '{{"purpose": "model-runtime-required-smoke"}}'::jsonb
     );
 
     CREATE TABLE docs (
@@ -97,11 +97,11 @@ def runtime_required_sql(model_path: Path) -> str:
     ON docs
     USING ii42 (body)
     WITH (
-        model = 'ii42_a172_tiny_onnx',
+        model = 'ii42_tiny_onnx',
         model_path = '{escaped_path}',
-        generation_table = 'a173_required.generations',
+        generation_table = 'model_required.generations',
         generation_id = 'tiny_generation',
-        atom_space = 'a172_tiny_atoms',
+        atom_space = 'ii42_tiny_atoms',
         scoring_profile = 'bm25sae_v1'
     );
 
@@ -123,7 +123,7 @@ def runtime_required_sql(model_path: Path) -> str:
             ARRAY[1, 2, 0, 0, 1, 2]::int4[],
             ARRAY[0.90, 0.40, 0.35, 1.00, 0.20, 0.95]::real[]
         ),
-        '{{"purpose": "a173-runtime-required-smoke"}}'::jsonb
+        '{{"purpose": "model-runtime-required-smoke"}}'::jsonb
     );
 
     DO $$
@@ -201,7 +201,7 @@ def main() -> None:
     pg_ctl = pg_bin / 'pg_ctl'
     psql_bin = pg_bin / 'psql'
 
-    with tempfile.TemporaryDirectory(prefix='ii42_a173_required_') as tmp:
+    with tempfile.TemporaryDirectory(prefix='ii42_model_required_') as tmp:
         root = Path(tmp)
         data_dir = root / 'data'
         socket_dir = root / 'socket'
@@ -247,7 +247,7 @@ def main() -> None:
                     capture_output=True,
                 )
 
-    print('A173 runtime service required smoke passed')
+    print('Runtime service required smoke passed')
 
 
 if __name__ == '__main__':

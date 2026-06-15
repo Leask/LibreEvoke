@@ -62,11 +62,11 @@
 #define SBMX_CANDIDATE_WITH_ID_RESULT_COLS 16
 #define UBMX_RESULT_COLS 18
 #define SBMX_GENERATION_LIST_COLS 4
-#define A150_MODEL_LIST_COLS 6
+#define II42_MODEL_LIST_COLS 6
 #define SAE_GENERATION_CACHE_STATE_COLS 14
 #define SAE_PLAN_REF_NONE UINT32_MAX
-#define A150_MAX_MANIFEST_BYTES (16 * 1024 * 1024)
-#define A150_MAX_ARTIFACT_TEXT_BYTES (64 * 1024 * 1024)
+#define II42_MODEL_MAX_MANIFEST_BYTES (16 * 1024 * 1024)
+#define II42_MODEL_MAX_ARTIFACT_TEXT_BYTES (64 * 1024 * 1024)
 
 extern int ii42_onnxruntime_session_cache_size;
 int ii42_onnxruntime_session_cache_size = 1;
@@ -4434,7 +4434,7 @@ sae_relation_name(Oid relation_oid)
 }
 
 static void
-a150_require_superuser(void)
+ii42_model_require_superuser(void)
 {
     if (!superuser())
     {
@@ -4442,7 +4442,7 @@ a150_require_superuser(void)
             ERROR,
             (
                 errcode(ERRCODE_INSUFFICIENT_PRIVILEGE),
-                errmsg("A150 model checkout access requires superuser"),
+                errmsg("ii42 model checkout access requires superuser"),
                 errhint(
                     "The model path is a server-local filesystem path. "
                     "Register models as a superuser, then expose SQL search "
@@ -4453,47 +4453,47 @@ a150_require_superuser(void)
 }
 
 static void
-a150_validate_model_path(const char *model_path)
+ii42_model_validate_path(const char *model_path)
 {
     if (model_path == NULL || model_path[0] == '\0')
     {
-        ereport(ERROR, (errmsg("A150 model path must not be empty")));
+        ereport(ERROR, (errmsg("ii42 model path must not be empty")));
     }
     if (model_path[0] != '/')
     {
-        ereport(ERROR, (errmsg("A150 model path must be absolute")));
+        ereport(ERROR, (errmsg("ii42 model path must be absolute")));
     }
     if (strchr(model_path, '\n') != NULL ||
         strchr(model_path, '\r') != NULL)
     {
-        ereport(ERROR, (errmsg("A150 model path must not contain newlines")));
+        ereport(ERROR, (errmsg("ii42 model path must not contain newlines")));
     }
 }
 
 static char *
-a150_manifest_path(const char *model_path)
+ii42_model_manifest_path(const char *model_path)
 {
     int written;
     char path[MAXPGPATH];
 
-    a150_validate_model_path(model_path);
+    ii42_model_validate_path(model_path);
     written = snprintf(path, sizeof(path), "%s/manifest.json", model_path);
     if (written <= 0 || (size_t) written >= sizeof(path))
     {
-        ereport(ERROR, (errmsg("A150 manifest path is too long")));
+        ereport(ERROR, (errmsg("ii42 model manifest path is too long")));
     }
     return pstrdup(path);
 }
 
-static char *a150_artifact_path(
+static char *ii42_model_artifact_path(
     const char *model_path,
     const char *artifact_key,
     const char *relpath);
 
 static char *
-a150_read_manifest_text(const char *model_path, Size *len_out)
+ii42_model_read_manifest_text(const char *model_path, Size *len_out)
 {
-    char *path = a150_manifest_path(model_path);
+    char *path = ii42_model_manifest_path(model_path);
     struct stat st;
     int fd;
     char *buffer;
@@ -4506,19 +4506,19 @@ a150_read_manifest_text(const char *model_path, Size *len_out)
             ERROR,
             (
                 errcode_for_file_access(),
-                errmsg("could not stat A150 manifest \"%s\": %m", path)
+                errmsg("could not stat ii42 model manifest \"%s\": %m", path)
             )
         );
     }
     if (!S_ISREG(st.st_mode))
     {
-        ereport(ERROR, (errmsg("A150 manifest must be a regular file")));
+        ereport(ERROR, (errmsg("ii42 model manifest must be a regular file")));
     }
-    if (st.st_size <= 0 || st.st_size > A150_MAX_ARTIFACT_TEXT_BYTES)
+    if (st.st_size <= 0 || st.st_size > II42_MODEL_MAX_ARTIFACT_TEXT_BYTES)
     {
         ereport(
             ERROR,
-            (errmsg("A150 manifest size must be between 1 byte and 16 MiB"))
+            (errmsg("ii42 model manifest size must be between 1 byte and 16 MiB"))
         );
     }
 
@@ -4529,7 +4529,7 @@ a150_read_manifest_text(const char *model_path, Size *len_out)
             ERROR,
             (
                 errcode_for_file_access(),
-                errmsg("could not open A150 manifest \"%s\": %m", path)
+                errmsg("could not open ii42 model manifest \"%s\": %m", path)
             )
         );
     }
@@ -4550,14 +4550,14 @@ a150_read_manifest_text(const char *model_path, Size *len_out)
                 ERROR,
                 (
                     errcode_for_file_access(),
-                    errmsg("could not read A150 manifest \"%s\": %m", path)
+                    errmsg("could not read ii42 model manifest \"%s\": %m", path)
                 )
             );
         }
         if (nread == 0)
         {
             close(fd);
-            ereport(ERROR, (errmsg("short read from A150 manifest")));
+            ereport(ERROR, (errmsg("short read from ii42 model manifest")));
         }
         pos += (Size) nread;
     }
@@ -4571,13 +4571,13 @@ a150_read_manifest_text(const char *model_path, Size *len_out)
 }
 
 static char *
-a150_read_artifact_text(
+ii42_model_read_artifact_text(
     const char *model_path,
     const char *artifact_key,
     const char *relpath,
     Size *len_out)
 {
-    char *path = a150_artifact_path(model_path, artifact_key, relpath);
+    char *path = ii42_model_artifact_path(model_path, artifact_key, relpath);
     struct stat st;
     int fd;
     char *buffer;
@@ -4590,7 +4590,7 @@ a150_read_artifact_text(
             ERROR,
             (
                 errcode_for_file_access(),
-                errmsg("could not stat A170 model artifact \"%s\": %m", path)
+                errmsg("could not stat II-42 runtime model artifact \"%s\": %m", path)
             )
         );
     }
@@ -4599,18 +4599,18 @@ a150_read_artifact_text(
         ereport(
             ERROR,
             (
-                errmsg("invalid A170 model artifact"),
+                errmsg("invalid II-42 runtime model artifact"),
                 errdetail("artifact \"%s\" must be a regular file.",
                           artifact_key)
             )
         );
     }
-    if (st.st_size <= 0 || st.st_size > A150_MAX_MANIFEST_BYTES)
+    if (st.st_size <= 0 || st.st_size > II42_MODEL_MAX_MANIFEST_BYTES)
     {
         ereport(
             ERROR,
             (
-                errmsg("invalid A170 model artifact"),
+                errmsg("invalid II-42 runtime model artifact"),
                 errdetail(
                     "artifact \"%s\" size must be between 1 byte and 64 MiB.",
                     artifact_key)
@@ -4625,7 +4625,7 @@ a150_read_artifact_text(
             ERROR,
             (
                 errcode_for_file_access(),
-                errmsg("could not open A170 model artifact \"%s\": %m", path)
+                errmsg("could not open II-42 runtime model artifact \"%s\": %m", path)
             )
         );
     }
@@ -4646,7 +4646,7 @@ a150_read_artifact_text(
                 ERROR,
                 (
                     errcode_for_file_access(),
-                    errmsg("could not read A170 model artifact \"%s\": %m",
+                    errmsg("could not read II-42 runtime model artifact \"%s\": %m",
                            path)
                 )
             );
@@ -4657,7 +4657,7 @@ a150_read_artifact_text(
             ereport(
                 ERROR,
                 (
-                    errmsg("short read from A170 model artifact \"%s\"", path)
+                    errmsg("short read from II-42 runtime model artifact \"%s\"", path)
                 )
             );
         }
@@ -4673,13 +4673,13 @@ a150_read_artifact_text(
 }
 
 static Datum
-a150_manifest_jsonb_from_text(const char *manifest_text)
+ii42_model_manifest_jsonb_from_text(const char *manifest_text)
 {
     return DirectFunctionCall1(jsonb_in, CStringGetDatum(manifest_text));
 }
 
 static char *
-a150_manifest_fingerprint(const char *manifest_text, Size manifest_len)
+ii42_model_manifest_fingerprint(const char *manifest_text, Size manifest_len)
 {
     uint64 hash = UINT64CONST(1469598103934665603);
 
@@ -4695,7 +4695,7 @@ a150_manifest_fingerprint(const char *manifest_text, Size manifest_len)
 }
 
 static bool
-a150_is_hex_sha256(const char *value)
+ii42_model_is_hex_sha256(const char *value)
 {
     if (value == NULL || strlen(value) != PG_SHA256_DIGEST_STRING_LENGTH - 1)
     {
@@ -4712,7 +4712,7 @@ a150_is_hex_sha256(const char *value)
 }
 
 static void
-a150_validate_artifact_relpath(const char *artifact_key, const char *relpath)
+ii42_model_validate_artifact_relpath(const char *artifact_key, const char *relpath)
 {
     const char *segment = relpath;
 
@@ -4721,7 +4721,7 @@ a150_validate_artifact_relpath(const char *artifact_key, const char *relpath)
         ereport(
             ERROR,
             (
-                errmsg("invalid A170 model artifact"),
+                errmsg("invalid II-42 runtime model artifact"),
                 errdetail("artifact \"%s\" path must not be empty.",
                           artifact_key)
             )
@@ -4732,7 +4732,7 @@ a150_validate_artifact_relpath(const char *artifact_key, const char *relpath)
         ereport(
             ERROR,
             (
-                errmsg("invalid A170 model artifact"),
+                errmsg("invalid II-42 runtime model artifact"),
                 errdetail("artifact \"%s\" path must be relative.",
                           artifact_key)
             )
@@ -4743,7 +4743,7 @@ a150_validate_artifact_relpath(const char *artifact_key, const char *relpath)
         ereport(
             ERROR,
             (
-                errmsg("invalid A170 model artifact"),
+                errmsg("invalid II-42 runtime model artifact"),
                 errdetail("artifact \"%s\" path must not contain newlines.",
                           artifact_key)
             )
@@ -4764,7 +4764,7 @@ a150_validate_artifact_relpath(const char *artifact_key, const char *relpath)
             ereport(
                 ERROR,
                 (
-                    errmsg("invalid A170 model artifact"),
+                    errmsg("invalid II-42 runtime model artifact"),
                     errdetail(
                         "artifact \"%s\" path must stay inside the checkout.",
                         artifact_key)
@@ -4780,7 +4780,7 @@ a150_validate_artifact_relpath(const char *artifact_key, const char *relpath)
 }
 
 static char *
-a150_artifact_path(
+ii42_model_artifact_path(
     const char *model_path,
     const char *artifact_key,
     const char *relpath)
@@ -4788,14 +4788,14 @@ a150_artifact_path(
     int written;
     char path[MAXPGPATH];
 
-    a150_validate_artifact_relpath(artifact_key, relpath);
+    ii42_model_validate_artifact_relpath(artifact_key, relpath);
     written = snprintf(path, sizeof(path), "%s/%s", model_path, relpath);
     if (written <= 0 || (size_t) written >= sizeof(path))
     {
         ereport(
             ERROR,
             (
-                errmsg("invalid A170 model artifact"),
+                errmsg("invalid II-42 runtime model artifact"),
                 errdetail("artifact \"%s\" path is too long.", artifact_key)
             )
         );
@@ -4804,7 +4804,7 @@ a150_artifact_path(
 }
 
 static char *
-a150_sha256_file(const char *path)
+ii42_model_sha256_file(const char *path)
 {
     pg_cryptohash_ctx *ctx;
     uint8 digest[PG_SHA256_DIGEST_LENGTH];
@@ -4820,7 +4820,7 @@ a150_sha256_file(const char *path)
             ERROR,
             (
                 errcode_for_file_access(),
-                errmsg("could not open A170 model artifact \"%s\": %m", path)
+                errmsg("could not open II-42 runtime model artifact \"%s\": %m", path)
             )
         );
     }
@@ -4852,7 +4852,7 @@ a150_sha256_file(const char *path)
                 ERROR,
                 (
                     errcode_for_file_access(),
-                    errmsg("could not read A170 model artifact \"%s\": %m",
+                    errmsg("could not read II-42 runtime model artifact \"%s\": %m",
                            path)
                 )
             );
@@ -4904,7 +4904,7 @@ a150_sha256_file(const char *path)
 }
 
 static void
-a150_validate_artifact_file(
+ii42_model_validate_artifact_file(
     const char *model_path,
     const char *artifact_key,
     const char *relpath,
@@ -4914,26 +4914,26 @@ a150_validate_artifact_file(
     struct stat st;
     char *actual_sha256;
 
-    if (!a150_is_hex_sha256(expected_sha256))
+    if (!ii42_model_is_hex_sha256(expected_sha256))
     {
         ereport(
             ERROR,
             (
-                errmsg("invalid A170 model artifact"),
+                errmsg("invalid II-42 runtime model artifact"),
                 errdetail("artifact \"%s\" sha256 must be 64 hex chars.",
                           artifact_key)
             )
         );
     }
 
-    path = a150_artifact_path(model_path, artifact_key, relpath);
+    path = ii42_model_artifact_path(model_path, artifact_key, relpath);
     if (stat(path, &st) != 0)
     {
         ereport(
             ERROR,
             (
                 errcode_for_file_access(),
-                errmsg("could not stat A170 model artifact \"%s\": %m", path)
+                errmsg("could not stat II-42 runtime model artifact \"%s\": %m", path)
             )
         );
     }
@@ -4942,20 +4942,20 @@ a150_validate_artifact_file(
         ereport(
             ERROR,
             (
-                errmsg("invalid A170 model artifact"),
+                errmsg("invalid II-42 runtime model artifact"),
                 errdetail("artifact \"%s\" must be a regular file.",
                           artifact_key)
             )
         );
     }
 
-    actual_sha256 = a150_sha256_file(path);
+    actual_sha256 = ii42_model_sha256_file(path);
     if (pg_strcasecmp(actual_sha256, expected_sha256) != 0)
     {
         ereport(
             ERROR,
             (
-                errmsg("invalid A170 model artifact"),
+                errmsg("invalid II-42 runtime model artifact"),
                 errdetail(
                     "artifact \"%s\" sha256 mismatch: expected %s got %s.",
                     artifact_key,
@@ -4967,7 +4967,7 @@ a150_validate_artifact_file(
 }
 
 static void
-a150_validate_manifest_artifacts(Datum manifest, const char *model_path)
+ii42_model_validate_manifest_artifacts(Datum manifest, const char *model_path)
 {
     Oid argtypes[1] = {JSONBOID};
     Datum values[1] = {manifest};
@@ -4999,7 +4999,7 @@ a150_validate_manifest_artifacts(Datum manifest, const char *model_path)
     if (spi_result < 0)
     {
         SPI_finish();
-        ereport(ERROR, (errmsg("could not validate A170 model artifacts")));
+        ereport(ERROR, (errmsg("could not validate II-42 runtime model artifacts")));
     }
 
     for (uint64 row = 0; row < SPI_processed; row++)
@@ -5020,7 +5020,7 @@ a150_validate_manifest_artifacts(Datum manifest, const char *model_path)
         if (isnull)
         {
             SPI_finish();
-            ereport(ERROR, (errmsg("A170 artifact key must not be null")));
+            ereport(ERROR, (errmsg("II-42 runtime artifact key must not be null")));
         }
         artifact_key = TextDatumGetCString(key_datum);
 
@@ -5035,7 +5035,7 @@ a150_validate_manifest_artifacts(Datum manifest, const char *model_path)
             ereport(
                 ERROR,
                 (
-                    errmsg("invalid A170 model artifact"),
+                    errmsg("invalid II-42 runtime model artifact"),
                     errdetail("artifact \"%s\" path is required.",
                               artifact_key)
                 )
@@ -5054,14 +5054,14 @@ a150_validate_manifest_artifacts(Datum manifest, const char *model_path)
             ereport(
                 ERROR,
                 (
-                    errmsg("invalid A170 model artifact"),
+                    errmsg("invalid II-42 runtime model artifact"),
                     errdetail("artifact \"%s\" sha256 is required.",
                               artifact_key)
                 )
             );
         }
         expected_sha256 = TextDatumGetCString(sha_datum);
-        a150_validate_artifact_file(
+        ii42_model_validate_artifact_file(
             model_path,
             artifact_key,
             relpath,
@@ -5071,7 +5071,7 @@ a150_validate_manifest_artifacts(Datum manifest, const char *model_path)
 }
 
 static char *
-a150_manifest_artifact_relpath(Datum manifest, const char *artifact_key)
+ii42_model_manifest_artifact_relpath(Datum manifest, const char *artifact_key)
 {
     Oid argtypes[2] = {JSONBOID, TEXTOID};
     Datum values[2] = {
@@ -5103,7 +5103,7 @@ a150_manifest_artifact_relpath(Datum manifest, const char *artifact_key)
     if (spi_result < 0 || SPI_processed != 1)
     {
         SPI_finish();
-        ereport(ERROR, (errmsg("could not inspect A170 model artifact")));
+        ereport(ERROR, (errmsg("could not inspect II-42 runtime model artifact")));
     }
     path_datum = SPI_getbinval(
         SPI_tuptable->vals[0],
@@ -5116,7 +5116,7 @@ a150_manifest_artifact_relpath(Datum manifest, const char *artifact_key)
         ereport(
             ERROR,
             (
-                errmsg("invalid A170 model artifact"),
+                errmsg("invalid II-42 runtime model artifact"),
                 errdetail("artifact \"%s\" is not declared.", artifact_key)
             )
         );
@@ -5143,7 +5143,7 @@ typedef struct Ii42OnnxTokenizedInput
 } Ii42OnnxTokenizedInput;
 
 static char *
-a150_manifest_text_path(
+ii42_model_manifest_text_path(
     Datum manifest,
     const char *path0,
     const char *path1,
@@ -5180,7 +5180,7 @@ a150_manifest_text_path(
     if (spi_result < 0 || SPI_processed != 1)
     {
         SPI_finish();
-        ereport(ERROR, (errmsg("could not inspect A170 model manifest")));
+        ereport(ERROR, (errmsg("could not inspect II-42 runtime model manifest")));
     }
 
     value_datum = SPI_getbinval(
@@ -5198,7 +5198,7 @@ a150_manifest_text_path(
         ereport(
             ERROR,
             (
-                errmsg("invalid A170 model manifest"),
+                errmsg("invalid II-42 runtime model manifest"),
                 errdetail("manifest path \"%s.%s\" is required.", path0, path1)
             )
         );
@@ -5215,7 +5215,7 @@ a150_manifest_text_path(
         ereport(
             ERROR,
             (
-                errmsg("invalid A170 model manifest"),
+                errmsg("invalid II-42 runtime model manifest"),
                 errdetail(
                     "manifest path \"%s.%s\" must not be empty.",
                     path0,
@@ -5230,7 +5230,7 @@ a150_manifest_text_path(
 }
 
 static char *
-a150_jsonb_text_key(Datum jsonb_value, const char *key, const char *fallback)
+ii42_model_jsonb_text_key(Datum jsonb_value, const char *key, const char *fallback)
 {
     Oid argtypes[2] = {JSONBOID, TEXTOID};
     Datum values[2] = {
@@ -5261,7 +5261,7 @@ a150_jsonb_text_key(Datum jsonb_value, const char *key, const char *fallback)
     if (spi_result < 0 || SPI_processed != 1)
     {
         SPI_finish();
-        ereport(ERROR, (errmsg("could not inspect A170 JSON artifact")));
+        ereport(ERROR, (errmsg("could not inspect II-42 runtime JSON artifact")));
     }
 
     value_datum = SPI_getbinval(
@@ -5292,17 +5292,17 @@ a150_jsonb_text_key(Datum jsonb_value, const char *key, const char *fallback)
 }
 
 static char *
-a150_jsonb_text_path(
+ii42_model_jsonb_text_path(
     Datum jsonb_value,
     const char *path0,
     const char *path1,
     const char *fallback)
 {
-    return a150_manifest_text_path(jsonb_value, path0, path1, fallback);
+    return ii42_model_manifest_text_path(jsonb_value, path0, path1, fallback);
 }
 
 static int32
-a150_parse_int32_setting(
+ii42_model_parse_int32_setting(
     const char *value,
     const char *setting,
     int32 fallback,
@@ -5324,7 +5324,7 @@ a150_parse_int32_setting(
         ereport(
             ERROR,
             (
-                errmsg("invalid A170 runtime setting"),
+                errmsg("invalid II-42 runtime setting"),
                 errdetail(
                     "%s must be an integer between %d and %d.",
                     setting,
@@ -5337,16 +5337,16 @@ a150_parse_int32_setting(
 }
 
 static int32
-a150_jsonb_int_key(
+ii42_model_jsonb_int_key(
     Datum jsonb_value,
     const char *key,
     int32 fallback,
     int32 min_value,
     int32 max_value)
 {
-    char *value = a150_jsonb_text_key(jsonb_value, key, NULL);
+    char *value = ii42_model_jsonb_text_key(jsonb_value, key, NULL);
 
-    return a150_parse_int32_setting(
+    return ii42_model_parse_int32_setting(
         value,
         key,
         fallback,
@@ -5355,7 +5355,7 @@ a150_jsonb_int_key(
 }
 
 static int32
-a150_jsonb_int_path(
+ii42_model_jsonb_int_path(
     Datum jsonb_value,
     const char *path0,
     const char *path1,
@@ -5363,11 +5363,11 @@ a150_jsonb_int_path(
     int32 min_value,
     int32 max_value)
 {
-    char *value = a150_jsonb_text_path(jsonb_value, path0, path1, NULL);
+    char *value = ii42_model_jsonb_text_path(jsonb_value, path0, path1, NULL);
     char setting[128];
 
     snprintf(setting, sizeof(setting), "%s.%s", path0, path1);
-    return a150_parse_int32_setting(
+    return ii42_model_parse_int32_setting(
         value,
         setting,
         fallback,
@@ -5376,19 +5376,19 @@ a150_jsonb_int_path(
 }
 
 static Datum
-a150_model_artifact_jsonb(
+ii42_model_artifact_jsonb(
     Datum manifest,
     const char *model_path,
     const char *artifact_key)
 {
-    char *relpath = a150_manifest_artifact_relpath(manifest, artifact_key);
-    char *artifact_text = a150_read_artifact_text(
+    char *relpath = ii42_model_manifest_artifact_relpath(manifest, artifact_key);
+    char *artifact_text = ii42_model_read_artifact_text(
         model_path,
         artifact_key,
         relpath,
         NULL);
 
-    return a150_manifest_jsonb_from_text(artifact_text);
+    return ii42_model_manifest_jsonb_from_text(artifact_text);
 }
 
 static uint64
@@ -5420,31 +5420,31 @@ ii42_tokenize_query_text(Datum manifest, const char *model_path, char *query)
     char *cursor;
     int32 emitted = 0;
 
-    tokenizer_json = a150_model_artifact_jsonb(
+    tokenizer_json = ii42_model_artifact_jsonb(
         manifest,
         model_path,
         "tokenizer");
-    result.tokenizer_type = a150_jsonb_text_key(
+    result.tokenizer_type = ii42_model_jsonb_text_key(
         tokenizer_json,
         "type",
         "ii42_token_hash_v1");
-    result.normalization = a150_jsonb_text_key(
+    result.normalization = ii42_model_jsonb_text_key(
         tokenizer_json,
         "normalization",
         "utf8-lowercase-whitespace");
-    result.max_length = a150_jsonb_int_key(
+    result.max_length = ii42_model_jsonb_int_key(
         tokenizer_json,
         "max_length",
         1,
         1,
         4096);
-    result.pad_token_id = a150_jsonb_int_key(
+    result.pad_token_id = ii42_model_jsonb_int_key(
         tokenizer_json,
         "pad_token_id",
         0,
         0,
         PG_INT32_MAX);
-    result.hash_modulo = a150_jsonb_int_key(
+    result.hash_modulo = ii42_model_jsonb_int_key(
         tokenizer_json,
         "hash_modulo",
         65536,
@@ -5457,7 +5457,7 @@ ii42_tokenize_query_text(Datum manifest, const char *model_path, char *query)
         ereport(
             ERROR,
             (
-                errmsg("unsupported A170 tokenizer"),
+                errmsg("unsupported II-42 runtime tokenizer"),
                 errdetail(
                     "tokenizer type \"%s\" is not supported by this build.",
                     result.tokenizer_type)
@@ -5520,7 +5520,7 @@ ii42_tokenize_query_text(Datum manifest, const char *model_path, char *query)
 #endif
 
 static void
-a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
+ii42_model_validate_manifest(Datum manifest, text *model_id, const char *model_path)
 {
     Oid argtypes[2] = {JSONBOID, TEXTOID};
     Datum values[2] = {manifest, (Datum) 0};
@@ -5547,7 +5547,7 @@ a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
         "WHERE jsonb_typeof(value) <> 'object' "
         "OR NULLIF(value->>'path', '') IS NULL "
         "OR NULLIF(value->>'sha256', '') IS NULL))) "
-        "AND ($1->>'api_version' <> 'A170' "
+        "AND ($1->>'runtime' <> 'onnxruntime' "
         "OR (NULLIF($1->>'runtime_abi', '') IS NOT NULL "
         "AND NULLIF($1->>'model_format', '') IS NOT NULL "
         "AND $1->>'runtime' = 'onnxruntime' "
@@ -5593,7 +5593,7 @@ a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
     if (spi_result < 0 || SPI_processed != 1)
     {
         SPI_finish();
-        ereport(ERROR, (errmsg("could not validate A150 model manifest")));
+        ereport(ERROR, (errmsg("could not validate ii42 model manifest")));
     }
     valid_datum = SPI_getbinval(
         SPI_tuptable->vals[0],
@@ -5608,12 +5608,12 @@ a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
         ereport(
             ERROR,
             (
-                errmsg("invalid A150 model manifest"),
+                errmsg("invalid ii42 model manifest"),
                 errdetail(
                     "manifest.json must contain schema_version, model_id, "
                     "api_version, encoder_type, runtime, latent_dims, and "
-                    "index_compatibility.atom_space/scoring. A170 manifests "
-                    "must use runtime=onnxruntime, "
+                    "index_compatibility.atom_space/scoring. ONNX-backed "
+                    "manifests must use runtime=onnxruntime, "
                     "runtime_abi=ii42_onnx_text_atoms_v1, "
                     "model_format=onnx, provide runtime_io.input_ids/"
                     "atom_ids/atom_weights, runtime_output int64/float32 "
@@ -5623,7 +5623,7 @@ a150_validate_manifest(Datum manifest, text *model_id, const char *model_path)
             )
         );
     }
-    a150_validate_manifest_artifacts(manifest, model_path);
+    ii42_model_validate_manifest_artifacts(manifest, model_path);
 }
 
 static const char *
@@ -7650,22 +7650,22 @@ ii42_onnxruntime_query_atoms_json(
         ereport(ERROR, (errmsg("query text must not be empty")));
     }
 
-    manifest_text = a150_read_manifest_text(model_path, NULL);
-    manifest = a150_manifest_jsonb_from_text(manifest_text);
-    a150_validate_manifest(manifest, NULL, model_path);
-    encoder_relpath = a150_manifest_artifact_relpath(manifest, "encoder");
-    encoder_path = a150_artifact_path(model_path, "encoder", encoder_relpath);
-    input_name = a150_manifest_text_path(
+    manifest_text = ii42_model_read_manifest_text(model_path, NULL);
+    manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
+    ii42_model_validate_manifest(manifest, NULL, model_path);
+    encoder_relpath = ii42_model_manifest_artifact_relpath(manifest, "encoder");
+    encoder_path = ii42_model_artifact_path(model_path, "encoder", encoder_relpath);
+    input_name = ii42_model_manifest_text_path(
         manifest,
         "runtime_io",
         "input_ids",
         "input_ids");
-    atom_ids_name = a150_manifest_text_path(
+    atom_ids_name = ii42_model_manifest_text_path(
         manifest,
         "runtime_io",
         "atom_ids",
         "atom_ids");
-    atom_weights_name = a150_manifest_text_path(
+    atom_weights_name = ii42_model_manifest_text_path(
         manifest,
         "runtime_io",
         "atom_weights",
@@ -7673,7 +7673,7 @@ ii42_onnxruntime_query_atoms_json(
     input_names[0] = input_name;
     output_names[0] = atom_ids_name;
     output_names[1] = atom_weights_name;
-    max_output_atoms = a150_jsonb_int_path(
+    max_output_atoms = ii42_model_jsonb_int_path(
         manifest,
         "runtime_output",
         "max_atoms",
@@ -7890,7 +7890,7 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
     ereport(
         ERROR,
         (
-            errmsg("A172 ONNX Runtime execution is not enabled"),
+            errmsg("runtime ONNX Runtime execution is not enabled"),
             errdetail(
                 "Rebuild ii42 with II42_ENABLE_ONNXRUNTIME=1 to execute "
                 "ONNX text-to-atoms fixtures.")
@@ -7907,7 +7907,7 @@ ii42_onnxruntime_query_atoms(PG_FUNCTION_ARGS)
         ereport(ERROR, (errmsg("model path and query text are required")));
     }
 
-    a150_require_superuser();
+    ii42_model_require_superuser();
     model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
     query_text = text_to_cstring(PG_GETARG_TEXT_PP(1));
     json = ii42_onnxruntime_query_atoms_json(model_path, query_text);
@@ -7985,7 +7985,7 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     }
 
     initStringInfo(json);
-    appendStringInfoString(json, "{\"api_version\":\"A173\",");
+    appendStringInfoString(json, "{\"api_version\":\"runtime privilege\",");
     appendStringInfo(json, "\"shared_memory_available\":%s,",
         available ? "true" : "false");
     appendStringInfo(json, "\"worker_started\":%s,",
@@ -8129,7 +8129,7 @@ ii42_runtime_service_query_atoms(PG_FUNCTION_ARGS)
         ereport(ERROR, (errmsg("model path and query text are required")));
     }
 
-    a150_require_superuser();
+    ii42_model_require_superuser();
     model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
     query_text = text_to_cstring(PG_GETARG_TEXT_PP(1));
     query_len = strlen(query_text);
@@ -8577,9 +8577,9 @@ ii42_onnxruntime_cache_state(PG_FUNCTION_ARGS)
 #endif
 }
 
-PG_FUNCTION_INFO_V1(ii42_a150_model_manifest);
+PG_FUNCTION_INFO_V1(ii42_model_manifest);
 Datum
-ii42_a150_model_manifest(PG_FUNCTION_ARGS)
+ii42_model_manifest(PG_FUNCTION_ARGS)
 {
     char *model_path;
     char *manifest_text;
@@ -8587,14 +8587,14 @@ ii42_a150_model_manifest(PG_FUNCTION_ARGS)
 
     if (PG_ARGISNULL(0))
     {
-        ereport(ERROR, (errmsg("A150 model path is required")));
+        ereport(ERROR, (errmsg("ii42 model path is required")));
     }
 
-    a150_require_superuser();
+    ii42_model_require_superuser();
     model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
-    manifest_text = a150_read_manifest_text(model_path, NULL);
-    manifest = a150_manifest_jsonb_from_text(manifest_text);
-    a150_validate_manifest(manifest, NULL, model_path);
+    manifest_text = ii42_model_read_manifest_text(model_path, NULL);
+    manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
+    ii42_model_validate_manifest(manifest, NULL, model_path);
     PG_RETURN_DATUM(manifest);
 }
 
@@ -8615,7 +8615,7 @@ ii42_model_artifact_json(PG_FUNCTION_ARGS)
         ereport(ERROR, (errmsg("model path and artifact key are required")));
     }
 
-    a150_require_superuser();
+    ii42_model_require_superuser();
     model_path = text_to_cstring(PG_GETARG_TEXT_PP(0));
     artifact_key = text_to_cstring(PG_GETARG_TEXT_PP(1));
     if (artifact_key[0] == '\0')
@@ -8623,22 +8623,22 @@ ii42_model_artifact_json(PG_FUNCTION_ARGS)
         ereport(ERROR, (errmsg("artifact key must not be empty")));
     }
 
-    manifest_text = a150_read_manifest_text(model_path, NULL);
-    manifest = a150_manifest_jsonb_from_text(manifest_text);
-    a150_validate_manifest(manifest, NULL, model_path);
-    artifact_relpath = a150_manifest_artifact_relpath(manifest, artifact_key);
-    artifact_text = a150_read_artifact_text(
+    manifest_text = ii42_model_read_manifest_text(model_path, NULL);
+    manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
+    ii42_model_validate_manifest(manifest, NULL, model_path);
+    artifact_relpath = ii42_model_manifest_artifact_relpath(manifest, artifact_key);
+    artifact_text = ii42_model_read_artifact_text(
         model_path,
         artifact_key,
         artifact_relpath,
         NULL);
-    artifact_json = a150_manifest_jsonb_from_text(artifact_text);
+    artifact_json = ii42_model_manifest_jsonb_from_text(artifact_text);
     PG_RETURN_DATUM(artifact_json);
 }
 
-PG_FUNCTION_INFO_V1(ii42_a150_model_create_table);
+PG_FUNCTION_INFO_V1(ii42_model_create_table);
 Datum
-ii42_a150_model_create_table(PG_FUNCTION_ARGS)
+ii42_model_create_table(PG_FUNCTION_ARGS)
 {
     char *schema_name;
     char *table_name;
@@ -8681,15 +8681,15 @@ ii42_a150_model_create_table(PG_FUNCTION_ARGS)
     if (spi_result < 0)
     {
         SPI_finish();
-        ereport(ERROR, (errmsg("could not create A150 model table")));
+        ereport(ERROR, (errmsg("could not create ii42 model table")));
     }
     SPI_finish();
     PG_RETURN_VOID();
 }
 
-PG_FUNCTION_INFO_V1(ii42_a150_model_register);
+PG_FUNCTION_INFO_V1(ii42_model_register);
 Datum
-ii42_a150_model_register(PG_FUNCTION_ARGS)
+ii42_model_register(PG_FUNCTION_ARGS)
 {
     Oid model_relation;
     text *model_id;
@@ -8717,13 +8717,13 @@ ii42_a150_model_register(PG_FUNCTION_ARGS)
         );
     }
 
-    a150_require_superuser();
+    ii42_model_require_superuser();
     model_relation = PG_GETARG_OID(0);
     model_id = PG_GETARG_TEXT_PP(1);
     model_path = text_to_cstring(PG_GETARG_TEXT_PP(2));
     if (VARSIZE_ANY_EXHDR(model_id) == 0)
     {
-        ereport(ERROR, (errmsg("A150 model id must not be empty")));
+        ereport(ERROR, (errmsg("ii42 model id must not be empty")));
     }
     if (!PG_ARGISNULL(3))
     {
@@ -8731,10 +8731,10 @@ ii42_a150_model_register(PG_FUNCTION_ARGS)
         nulls[3] = ' ';
     }
 
-    manifest_text = a150_read_manifest_text(model_path, &manifest_len);
-    manifest = a150_manifest_jsonb_from_text(manifest_text);
-    a150_validate_manifest(manifest, model_id, model_path);
-    fingerprint = a150_manifest_fingerprint(manifest_text, manifest_len);
+    manifest_text = ii42_model_read_manifest_text(model_path, &manifest_len);
+    manifest = ii42_model_manifest_jsonb_from_text(manifest_text);
+    ii42_model_validate_manifest(manifest, model_id, model_path);
+    fingerprint = ii42_model_manifest_fingerprint(manifest_text, manifest_len);
 
     relation_name = sae_relation_name(model_relation);
     query = psprintf(
@@ -8770,15 +8770,15 @@ ii42_a150_model_register(PG_FUNCTION_ARGS)
     if (spi_result < 0)
     {
         SPI_finish();
-        ereport(ERROR, (errmsg("could not register A150 model")));
+        ereport(ERROR, (errmsg("could not register ii42 model")));
     }
     SPI_finish();
     PG_RETURN_VOID();
 }
 
-PG_FUNCTION_INFO_V1(ii42_a150_model_list);
+PG_FUNCTION_INFO_V1(ii42_model_list);
 Datum
-ii42_a150_model_list(PG_FUNCTION_ARGS)
+ii42_model_list(PG_FUNCTION_ARGS)
 {
     Oid model_relation;
     char *relation_name;
@@ -8791,7 +8791,7 @@ ii42_a150_model_list(PG_FUNCTION_ARGS)
 
     if (PG_ARGISNULL(0))
     {
-        ereport(ERROR, (errmsg("A150 model table is required")));
+        ereport(ERROR, (errmsg("ii42 model table is required")));
     }
     if (rsinfo == NULL || !IsA(rsinfo, ReturnSetInfo))
     {
@@ -8832,16 +8832,16 @@ ii42_a150_model_list(PG_FUNCTION_ARGS)
     if (spi_result < 0)
     {
         SPI_finish();
-        ereport(ERROR, (errmsg("could not list A150 models")));
+        ereport(ERROR, (errmsg("could not list ii42 models")));
     }
 
     for (uint64 i = 0; i < SPI_processed; i++)
     {
-        Datum values[A150_MODEL_LIST_COLS];
-        bool nulls[A150_MODEL_LIST_COLS] = {false};
+        Datum values[II42_MODEL_LIST_COLS];
+        bool nulls[II42_MODEL_LIST_COLS] = {false};
         bool isnull = false;
 
-        for (int col = 0; col < A150_MODEL_LIST_COLS; col++)
+        for (int col = 0; col < II42_MODEL_LIST_COLS; col++)
         {
             values[col] = SPI_getbinval(
                 SPI_tuptable->vals[i],

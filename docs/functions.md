@@ -102,15 +102,16 @@ string query -> shared runtime service -> sparse atoms -> BM25+SAE postings
 
 Dense retrieval is not part of this SQL query path. Runtime-enabled text query
 requires `shared_preload_libraries = 'ii42'`; otherwise precomputed atom
-generations and direct atom queries can still be used.
+generations and direct atom queries can still be used for support and
+diagnostics.
 
 ### Product Query
 
 | Function | Parameters | Returns | Purpose | Scope |
 |---|---|---|---|---|
 | `ii42_model_search` | `(index_name regclass, query_text text, k int4 = 20, doc_tids tid[] = NULL)` | `SETOF record` | Product-facing string-first BM25+SAE query. Uses mutable base+delta+tombstone path when configured. | public |
-| `ii42_model_query_text` | `(index_name regclass, query_text text, k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Lower-level text query wrapper used by product search and diagnostics. | public |
-| `ii42_model_query_atoms` | `(index_name regclass, query_atoms int4[], query_weights real[], k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Query a model-backed generation with caller-supplied atoms. | public |
+| `ii42_model_query_text` | `(index_name regclass, query_text text, k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Lower-level text query wrapper used by product search, tests, and diagnostics. | support |
+| `ii42_model_query_atoms` | `(index_name regclass, query_atoms int4[], query_weights real[], k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Direct atom-query helper for debug, parity, and offline atom checks. | support |
 | `ii42_model_mutable_query_text` | `(index_name regclass, query_text text, k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Text query over base generation plus semantic delta, overlay, and tombstones without caller-backend semantic rebuilds. | ops |
 | `ii42_model_mutable_query_atoms` | `(index_name regclass, query_atoms int4[], query_weights real[], k int4 = 100, doc_tids tid[] = NULL)` | `SETOF record` | Atom query over the mutable model-backed path without caller-backend semantic rebuilds. | ops |
 
@@ -124,10 +125,6 @@ generations and direct atom queries can still be used.
 | `ii42_model_register` | `(model_table regclass, model_id text, model_path text, metadata jsonb = '{}')` | `void` | Register or replace a server-local model checkout by manifest metadata. | ops |
 | `ii42_model_list` | `(model_table regclass)` | `SETOF record` | List registered model checkouts. | ops |
 | `ii42_model_manifest` | `(model_path text)` | `jsonb` | Read and validate a server-local model checkout manifest. | ops |
-| `ii42_a150_model_create_table` | `(schema_name text, table_name text)` | `void` | A150 compatibility wrapper for registry creation. | support |
-| `ii42_a150_model_register` | `(model_table regclass, model_id text, model_path text, metadata jsonb = '{}')` | `void` | A150 compatibility wrapper for registration. | support |
-| `ii42_a150_model_list` | `(model_table regclass)` | `SETOF record` | A150 compatibility wrapper for list. | support |
-| `ii42_a150_model_manifest` | `(model_path text)` | `jsonb` | A150 compatibility wrapper for manifest read. | support |
 | `ii42_model_artifact_json` | `(model_path text, artifact_key text)` | `jsonb` | Read and validate a JSON artifact declared by the manifest. | ops |
 | `ii42_runtime_contract` | `()` | `jsonb` | Describe supported runtime ABI and output shape. | ops |
 | `ii42_scoring_profile_contract` | `(scoring_profile text = 'bm25sae_v1')` | `jsonb` | Describe the supported BM25+SAE scoring profile contract. | ops |
@@ -143,7 +140,6 @@ generations and direct atom queries can still be used.
 | `ii42_model_try_encode_text_c` | `(index_name regclass, input_text text)` | `jsonb` | Non-throwing C/SPI encode wrapper. | support |
 | `ii42_model_query_encoder_status` | `(index_name regclass)` | `jsonb` | Inspect query-time encoder integration and shared-runtime ownership. | ops |
 | `ii42_index_model_options` | `(index_name regclass)` | `jsonb` | Read model-backed index reloptions including model, generation, atom space, scoring, and mutable table bindings. | ops |
-| `ii42_a150_index_options` | `(index_name regclass)` | `jsonb` | Inspect raw A150/model-backed reloption parsing for compatibility diagnostics. | support |
 | `ii42_onnxruntime_build_info` | `()` | `text` | Inspect compile-time ONNX Runtime support. | support |
 | `ii42_onnxruntime_probe` | `()` | `text` | Probe ONNX Runtime C API availability. | support |
 | `ii42_onnxruntime_query_atoms` | `(model_path text, query_text text)` | `jsonb` | Superuser direct-debug ONNX execution helper; product query uses the shared runtime service instead. | support |

@@ -28,7 +28,8 @@ passes the official full-corpus quality and cost gates.
 Current default interpretation:
 
 - model quality is still owned by the M130/M150/M160/M190+ training line;
-- A150-A211 is the current API-facing engineering layer;
+- the model-backed mutable lifecycle is the current API-facing engineering
+  layer;
 - model checkout metadata, generation storage, mutable overlay/debt handling,
   shared runtime-service encoding, and product text search wrappers exist;
 - SAE maintenance now shares the ordinary ii42 sparse-posting lifecycle with
@@ -52,7 +53,7 @@ model checkout + ii42 index reloptions
 Implemented and verified:
 
 - model registry and manifest validation;
-- product-facing index reloptions with A150 compatibility aliases;
+- product-facing index reloptions with model-backed reloptions;
 - model/generation compatibility checks;
 - generation publish/delete from bytea, server-local file, and precomputed atom
   tables;
@@ -71,7 +72,7 @@ Implemented and verified:
 - foreground DML semantic debt recording for model-backed eventual indexes;
 - VACUUM-assisted delete debt recording;
 - shared-preload/manual-preload integration for eligible reusable deltas;
-- A211 medium lifecycle/performance smoke covering build, query, insert/update
+- mutable lifecycle medium lifecycle/performance smoke covering build, query, insert/update
   semantic debt, delete semantic debt, maintenance, reindex, and drop-index.
 
 Current product invariants:
@@ -162,10 +163,10 @@ operator or setup/teardown helpers according to deployment policy.
 | Model checkout contract | Usable contract | Fill final tokenizer/output/scoring manifest fields once the model is nominated |
 | Built-in encoder runtime | Usable fixture | Replace tiny fixture semantics with promoted-model semantics |
 | Shared runtime service | Usable single-slot implementation | Size queue/worker policy after real model latency and concurrency are known |
-| Generation build | Usable resumable control path | Add real model batching/runtime amortization and stress the A190d job path on large corpora |
-| Mutable lifecycle | A211 aligned | Keep BM25 and SAE on the single sparse-posting lifecycle |
+| Generation build | Usable resumable control path | Add real model batching/runtime amortization and stress the generation build job path on large corpora |
+| Mutable lifecycle | mutable lifecycle aligned | Keep BM25 and SAE on the single sparse-posting lifecycle |
 | Product query wrapper | Usable path | Keep `ii42_model_search(...)` stable while model artifacts evolve |
-| Maintenance policy | A211 aligned | Stress-test crash/restart/VACUUM/concurrency on larger corpora |
+| Maintenance policy | mutable lifecycle aligned | Stress-test crash/restart/VACUUM/concurrency on larger corpora |
 | Benchmark gate | Partial | Run official full-corpus quality/cost matrix after model nomination |
 | Packaging | Open | Package CPU runtime by default and optional accelerator runtimes separately |
 
@@ -173,13 +174,13 @@ operator or setup/teardown helpers according to deployment policy.
 
 Core smoke coverage:
 
-- `scripts/test_a150_model_registry_smoke.py`
-- `scripts/test_a172_runtime_service_temp_pg.py`
-- `scripts/test_a173_runtime_service_required_smoke.py`
-- `scripts/test_a173_runtime_service_privilege_smoke.py`
-- `scripts/test_a211_medium_lifecycle_perf.py`
+- `scripts/test_model_registry_smoke.py`
+- `scripts/test_runtime_service_temp_pg.py`
+- `scripts/test_runtime_service_required_smoke.py`
+- `scripts/test_runtime_service_privilege_smoke.py`
+- `scripts/test_model_lifecycle_medium_perf.py`
 
-The A211 medium smoke verifies:
+The mutable lifecycle medium smoke verifies:
 
 - contract/status expose one shared sparse-posting lifecycle;
 - product query encoding uses the shared runtime service;
@@ -207,7 +208,7 @@ claim for the final model.
    - memory accounting and failure counters.
 3. Production generation build:
    - model-runtime batching;
-   - large-corpus stress coverage for the A190d resumable job path;
+   - large-corpus stress coverage for the generation build resumable job path;
    - safe publish/rollback around previous generations under failure;
    - retention policy validation for staging atom tables and build artifacts.
 4. Lifecycle stress testing:
