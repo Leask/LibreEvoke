@@ -7,18 +7,19 @@
 #include "utils/timestamp.h"
 
 #define II42_RUNTIME_SERVICE_MAGIC UINT32_C(0x52543249)
-#define II42_RUNTIME_SERVICE_VERSION 3
+#define II42_RUNTIME_SERVICE_VERSION 4
 #define II42_RUNTIME_SERVICE_TEXT_MAX_BYTES (64 * 1024)
 #define II42_RUNTIME_SERVICE_RESULT_MAX_BYTES (4 * 1024 * 1024)
 #define II42_RUNTIME_SERVICE_ERROR_MAX_BYTES 2048
 #define II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES 32
-#define II42_RUNTIME_SERVICE_RESPONSE_TIMEOUT_MS 30000.0
 #define II42_RUNTIME_SERVICE_QUEUE_CAPACITY 64
 
 typedef struct ii42_runtime_service_request
 {
     bool occupied;
+    bool canceled;
     uint64 request_id;
+    pid_t caller_pid;
     double enqueued_ms;
     Size query_len;
     char model_path[MAXPGPATH];
@@ -37,12 +38,18 @@ typedef struct ii42_runtime_service_control
     bool response_ready;
     bool response_error;
     pid_t worker_pid;
+    pid_t processing_owner_pid;
+    pid_t response_owner_pid;
     uint64 request_id;
+    uint64 processing_request_id;
     uint64 completed_request_id;
     uint64 requests;
     uint64 successes;
     uint64 failures;
     uint64 busy_rejections;
+    uint64 canceled_requests;
+    uint64 orphan_responses;
+    uint64 worker_recoveries;
     uint64 queue_waits;
     uint64 queue_total_wait_ms;
     uint64 queue_max_wait_ms;

@@ -143,6 +143,13 @@ def privilege_sql(model_path: Path) -> str:
                 'runtime queue policy contract changed: %',
                 service_status;
         END IF;
+        IF NOT (service_status ? 'canceled_requests')
+            OR NOT (service_status ? 'orphan_responses')
+            OR NOT (service_status ? 'worker_recoveries') THEN
+            RAISE EXCEPTION
+                'runtime recovery counters missing: %',
+                service_status;
+        END IF;
     END;
     $$;
 

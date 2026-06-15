@@ -26,6 +26,7 @@
 #include "storage/itemptr.h"
 #include "storage/lwlock.h"
 #include "storage/proc.h"
+#include "storage/procarray.h"
 #include "storage/shmem.h"
 #include "utils/array.h"
 #include "utils/builtins.h"
@@ -7989,6 +7990,135 @@ ii42_runtime_service_available(void)
 }
 
 static void
+ii42_runtime_service_clear_response_locked(void)
+{
+    ii42_runtime_service->response_ready = false;
+    ii42_runtime_service->response_error = false;
+    ii42_runtime_service->response_owner_pid = 0;
+    ii42_runtime_service->completed_request_id = 0;
+    ii42_runtime_service->result_len = 0;
+    ii42_runtime_service->result_json[0] = '\0';
+    ii42_runtime_service->error[0] = '\0';
+}
+
+static void
+ii42_runtime_service_cancel_request(uint64 request_id)
+{
+    bool canceled = false;
+
+    if (request_id == 0 || !ii42_runtime_service_available())
+    {
+        return;
+    }
+
+    SpinLockAcquire(&ii42_runtime_service->mutex);
+    for (uint32 i = 0; i < II42_RUNTIME_SERVICE_QUEUE_CAPACITY; i++)
+    {
+        ii42_runtime_service_request *request =
+            &ii42_runtime_service->queue[i];
+
+        if (request->occupied && request->request_id == request_id)
+        {
+            request->canceled = true;
+            canceled = true;
+            break;
+        }
+    }
+    if (
+        ii42_runtime_service->request_processing &&
+        ii42_runtime_service->processing_request_id == request_id
+    )
+    {
+        /*
+         * The worker may already be inside ONNX Runtime.  Do not try to stop it
+         * from the caller backend; just make the eventual response ownerless so
+         * the worker can discard it and continue with the FIFO.
+         */
+        ii42_runtime_service->processing_owner_pid = 0;
+        canceled = true;
+    }
+    if (
+        ii42_runtime_service->response_ready &&
+        ii42_runtime_service->completed_request_id == request_id
+    )
+    {
+        ii42_runtime_service_clear_response_locked();
+        canceled = true;
+    }
+    if (canceled)
+    {
+        ii42_runtime_service->canceled_requests++;
+    }
+    SpinLockRelease(&ii42_runtime_service->mutex);
+}
+
+static void
+ii42_runtime_service_drop_orphan_response(void)
+{
+    bool response_ready;
+    pid_t owner_pid;
+    uint64 completed_request_id;
+    bool owner_alive;
+
+    if (!ii42_runtime_service_available())
+    {
+        return;
+    }
+
+    SpinLockAcquire(&ii42_runtime_service->mutex);
+    response_ready = ii42_runtime_service->response_ready;
+    owner_pid = ii42_runtime_service->response_owner_pid;
+    completed_request_id = ii42_runtime_service->completed_request_id;
+    SpinLockRelease(&ii42_runtime_service->mutex);
+
+    if (!response_ready)
+    {
+        return;
+    }
+    owner_alive = owner_pid > 0 && IsBackendPid((int) owner_pid);
+    if (owner_alive)
+    {
+        return;
+    }
+
+    SpinLockAcquire(&ii42_runtime_service->mutex);
+    if (
+        ii42_runtime_service->response_ready &&
+        ii42_runtime_service->response_owner_pid == owner_pid &&
+        ii42_runtime_service->completed_request_id == completed_request_id
+    )
+    {
+        ii42_runtime_service_clear_response_locked();
+        ii42_runtime_service->orphan_responses++;
+    }
+    SpinLockRelease(&ii42_runtime_service->mutex);
+}
+
+static void
+ii42_runtime_service_drop_canceled_queue_heads_locked(void)
+{
+    while (
+        ii42_runtime_service->queue_count > 0 &&
+        ii42_runtime_service->queue[
+            ii42_runtime_service->queue_head].canceled
+    )
+    {
+        uint32 slot = ii42_runtime_service->queue_head;
+
+        memset(
+            &ii42_runtime_service->queue[slot],
+            0,
+            sizeof(ii42_runtime_service->queue[slot])
+        );
+        ii42_runtime_service->queue_head =
+            (slot + 1) % II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
+        ii42_runtime_service->queue_count--;
+    }
+    ii42_runtime_service->request_pending =
+        ii42_runtime_service->queue_count > 0;
+}
+
+static void
 ii42_runtime_service_copy_status(StringInfoData *json)
 {
     bool available;
@@ -8004,6 +8134,9 @@ ii42_runtime_service_copy_status(StringInfoData *json)
     uint64 successes = 0;
     uint64 failures = 0;
     uint64 busy_rejections = 0;
+    uint64 canceled_requests = 0;
+    uint64 orphan_responses = 0;
+    uint64 worker_recoveries = 0;
     uint64 queue_waits = 0;
     uint64 queue_total_wait_ms = 0;
     uint64 queue_max_wait_ms = 0;
@@ -8034,6 +8167,9 @@ ii42_runtime_service_copy_status(StringInfoData *json)
         successes = ii42_runtime_service->successes;
         failures = ii42_runtime_service->failures;
         busy_rejections = ii42_runtime_service->busy_rejections;
+        canceled_requests = ii42_runtime_service->canceled_requests;
+        orphan_responses = ii42_runtime_service->orphan_responses;
+        worker_recoveries = ii42_runtime_service->worker_recoveries;
         queue_waits = ii42_runtime_service->queue_waits;
         queue_total_wait_ms = ii42_runtime_service->queue_total_wait_ms;
         queue_max_wait_ms = ii42_runtime_service->queue_max_wait_ms;
@@ -8082,6 +8218,12 @@ ii42_runtime_service_copy_status(StringInfoData *json)
         (unsigned long long) failures);
     appendStringInfo(json, "\"busy_rejections\":%llu,",
         (unsigned long long) busy_rejections);
+    appendStringInfo(json, "\"canceled_requests\":%llu,",
+        (unsigned long long) canceled_requests);
+    appendStringInfo(json, "\"orphan_responses\":%llu,",
+        (unsigned long long) orphan_responses);
+    appendStringInfo(json, "\"worker_recoveries\":%llu,",
+        (unsigned long long) worker_recoveries);
     appendStringInfo(json, "\"queue_waits\":%llu,",
         (unsigned long long) queue_waits);
     appendStringInfo(json, "\"queue_total_wait_ms\":%llu,",
@@ -8141,14 +8283,22 @@ ii42_runtime_service_status(PG_FUNCTION_ARGS)
 static void
 ii42_runtime_service_store_response(
     uint64 request_id,
+    pid_t owner_pid,
     const char *result_json,
     const char *error_message
 )
 {
     SpinLockAcquire(&ii42_runtime_service->mutex);
+    if (ii42_runtime_service->processing_request_id == request_id)
+    {
+        owner_pid = ii42_runtime_service->processing_owner_pid;
+    }
     ii42_runtime_service->request_processing = false;
+    ii42_runtime_service->processing_request_id = 0;
+    ii42_runtime_service->processing_owner_pid = 0;
     ii42_runtime_service->response_ready = true;
     ii42_runtime_service->response_error = error_message != NULL;
+    ii42_runtime_service->response_owner_pid = owner_pid;
     ii42_runtime_service->completed_request_id = request_id;
     ii42_runtime_service->last_response_at = GetCurrentTimestamp();
     if (error_message == NULL)
@@ -8191,8 +8341,7 @@ ii42_runtime_service_query_atoms(PG_FUNCTION_ARGS)
     char *model_path;
     char *query_text;
     Size query_len;
-    uint64 request_id;
-    double started_ms;
+    uint64 request_id = 0;
     char *result_json = NULL;
     char *error_message = NULL;
 
@@ -8230,109 +8379,150 @@ ii42_runtime_service_query_atoms(PG_FUNCTION_ARGS)
         );
     }
 
-    for (;;)
+    PG_TRY();
     {
-        bool queue_full;
-        uint32 slot;
-
-        CHECK_FOR_INTERRUPTS();
-        SpinLockAcquire(&ii42_runtime_service->mutex);
-        if (!ii42_runtime_service->worker_ready)
+        for (;;)
         {
-            SpinLockRelease(&ii42_runtime_service->mutex);
-            ereport(ERROR, (errmsg("ii42 SAE runtime worker is not ready")));
-        }
+            bool queue_full;
+            uint32 slot;
 
-        queue_full = ii42_runtime_service->queue_count >=
-            II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
-        if (!queue_full)
-        {
-            ii42_runtime_service->request_id++;
-            request_id = ii42_runtime_service->request_id;
-            ii42_runtime_service->requests++;
-            ii42_runtime_service->last_request_at = GetCurrentTimestamp();
-            slot = ii42_runtime_service->queue_tail;
-            ii42_runtime_service->queue[slot].occupied = true;
-            ii42_runtime_service->queue[slot].request_id = request_id;
-            ii42_runtime_service->queue[slot].enqueued_ms =
-                ii42_monotonic_ms();
-            strlcpy(
-                ii42_runtime_service->queue[slot].model_path,
-                model_path,
-                sizeof(ii42_runtime_service->queue[slot].model_path)
-            );
-            memcpy(
-                ii42_runtime_service->queue[slot].query_text,
-                query_text,
-                query_len
-            );
-            ii42_runtime_service->queue[slot].query_text[query_len] = '\0';
-            ii42_runtime_service->queue[slot].query_len = query_len;
-            ii42_runtime_service->queue_tail =
-                (slot + 1) % II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
-            ii42_runtime_service->queue_count++;
-            ii42_runtime_service->request_pending =
-                ii42_runtime_service->queue_count > 0;
-            if (
-                ii42_runtime_service->queue_count >
-                ii42_runtime_service->queue_max_depth
-            )
+            CHECK_FOR_INTERRUPTS();
+            SpinLockAcquire(&ii42_runtime_service->mutex);
+            if (!ii42_runtime_service->worker_ready)
             {
-                ii42_runtime_service->queue_max_depth =
-                    ii42_runtime_service->queue_count;
+                SpinLockRelease(&ii42_runtime_service->mutex);
+                ereport(ERROR, (errmsg("ii42 SAE runtime worker is not ready")));
             }
-            SpinLockRelease(&ii42_runtime_service->mutex);
-            break;
-        }
-        SpinLockRelease(&ii42_runtime_service->mutex);
-        pg_usleep(1000L);
-    }
 
-    started_ms = ii42_monotonic_ms();
-    for (;;)
-    {
-        bool ready;
-        bool is_error;
-        Size result_len;
-
-        CHECK_FOR_INTERRUPTS();
-        SpinLockAcquire(&ii42_runtime_service->mutex);
-        ready = ii42_runtime_service->response_ready &&
-            ii42_runtime_service->completed_request_id == request_id;
-        if (ready)
-        {
-            is_error = ii42_runtime_service->response_error;
-            if (is_error)
+            queue_full = ii42_runtime_service->queue_count >=
+                II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
+            if (!queue_full)
             {
-                error_message = pstrdup(ii42_runtime_service->error);
-            }
-            else
-            {
-                result_len = ii42_runtime_service->result_len;
-                result_json = palloc(result_len + 1);
-                memcpy(
-                    result_json,
-                    ii42_runtime_service->result_json,
-                    result_len
+                ii42_runtime_service->request_id++;
+                request_id = ii42_runtime_service->request_id;
+                ii42_runtime_service->requests++;
+                ii42_runtime_service->last_request_at = GetCurrentTimestamp();
+                slot = ii42_runtime_service->queue_tail;
+                ii42_runtime_service->queue[slot].occupied = true;
+                ii42_runtime_service->queue[slot].canceled = false;
+                ii42_runtime_service->queue[slot].request_id = request_id;
+                ii42_runtime_service->queue[slot].caller_pid = MyProcPid;
+                ii42_runtime_service->queue[slot].enqueued_ms =
+                    ii42_monotonic_ms();
+                strlcpy(
+                    ii42_runtime_service->queue[slot].model_path,
+                    model_path,
+                    sizeof(ii42_runtime_service->queue[slot].model_path)
                 );
-                result_json[result_len] = '\0';
+                memcpy(
+                    ii42_runtime_service->queue[slot].query_text,
+                    query_text,
+                    query_len
+                );
+                ii42_runtime_service->queue[slot].query_text[query_len] = '\0';
+                ii42_runtime_service->queue[slot].query_len = query_len;
+                ii42_runtime_service->queue_tail =
+                    (slot + 1) % II42_RUNTIME_SERVICE_QUEUE_CAPACITY;
+                ii42_runtime_service->queue_count++;
+                ii42_runtime_service->request_pending =
+                    ii42_runtime_service->queue_count > 0;
+                if (
+                    ii42_runtime_service->queue_count >
+                    ii42_runtime_service->queue_max_depth
+                )
+                {
+                    ii42_runtime_service->queue_max_depth =
+                        ii42_runtime_service->queue_count;
+                }
+                SpinLockRelease(&ii42_runtime_service->mutex);
+                break;
             }
-            ii42_runtime_service->response_ready = false;
-            ii42_runtime_service->response_error = false;
             SpinLockRelease(&ii42_runtime_service->mutex);
-            break;
+            pg_usleep(1000L);
         }
-        SpinLockRelease(&ii42_runtime_service->mutex);
 
-        if (
-            ii42_monotonic_ms() - started_ms >
-            II42_RUNTIME_SERVICE_RESPONSE_TIMEOUT_MS
-        )
+        for (;;)
         {
-            ereport(ERROR, (errmsg("ii42 SAE runtime service timed out")));
+            bool ready;
+            bool is_error;
+            Size result_len = 0;
+            char local_error[II42_RUNTIME_SERVICE_ERROR_MAX_BYTES];
+
+            CHECK_FOR_INTERRUPTS();
+            local_error[0] = '\0';
+            SpinLockAcquire(&ii42_runtime_service->mutex);
+            ready = ii42_runtime_service->response_ready &&
+                ii42_runtime_service->completed_request_id == request_id;
+            if (ready)
+            {
+                is_error = ii42_runtime_service->response_error;
+                if (is_error)
+                {
+                    strlcpy(
+                        local_error,
+                        ii42_runtime_service->error,
+                        sizeof(local_error)
+                    );
+                }
+                else
+                {
+                    result_len = ii42_runtime_service->result_len;
+                }
+            }
+            SpinLockRelease(&ii42_runtime_service->mutex);
+            if (ready)
+            {
+                if (is_error)
+                {
+                    error_message = pstrdup(local_error);
+                }
+                else
+                {
+                    result_json = palloc(result_len + 1);
+                }
+                SpinLockAcquire(&ii42_runtime_service->mutex);
+                if (
+                    ii42_runtime_service->response_ready &&
+                    ii42_runtime_service->completed_request_id == request_id
+                )
+                {
+                    if (!is_error)
+                    {
+                        memcpy(
+                            result_json,
+                            ii42_runtime_service->result_json,
+                            result_len
+                        );
+                        result_json[result_len] = '\0';
+                    }
+                    ii42_runtime_service_clear_response_locked();
+                    request_id = 0;
+                    SpinLockRelease(&ii42_runtime_service->mutex);
+                    break;
+                }
+                SpinLockRelease(&ii42_runtime_service->mutex);
+                if (result_json != NULL)
+                {
+                    pfree(result_json);
+                    result_json = NULL;
+                }
+                if (error_message != NULL)
+                {
+                    pfree(error_message);
+                    error_message = NULL;
+                }
+                continue;
+            }
+
+            pg_usleep(1000L);
         }
-        pg_usleep(1000L);
     }
+    PG_CATCH();
+    {
+        ii42_runtime_service_cancel_request(request_id);
+        PG_RE_THROW();
+    }
+    PG_END_TRY();
 
     if (error_message != NULL)
     {
@@ -8364,6 +8554,30 @@ ii42_runtime_worker_main(Datum main_arg)
     if (ii42_runtime_service_available())
     {
         SpinLockAcquire(&ii42_runtime_service->mutex);
+        if (
+            ii42_runtime_service->request_processing &&
+            ii42_runtime_service->processing_request_id != 0
+        )
+        {
+            ii42_runtime_service->request_processing = false;
+            ii42_runtime_service->response_ready = true;
+            ii42_runtime_service->response_error = true;
+            ii42_runtime_service->response_owner_pid =
+                ii42_runtime_service->processing_owner_pid;
+            ii42_runtime_service->completed_request_id =
+                ii42_runtime_service->processing_request_id;
+            ii42_runtime_service->processing_request_id = 0;
+            ii42_runtime_service->processing_owner_pid = 0;
+            ii42_runtime_service->result_len = 0;
+            ii42_runtime_service->result_json[0] = '\0';
+            strlcpy(
+                ii42_runtime_service->error,
+                "ii42 SAE runtime worker restarted while processing request",
+                sizeof(ii42_runtime_service->error)
+            );
+            ii42_runtime_service->failures++;
+            ii42_runtime_service->worker_recoveries++;
+        }
         ii42_runtime_service->worker_started = true;
         ii42_runtime_service->worker_ready = true;
         ii42_runtime_service->worker_pid = MyProcPid;
@@ -8385,8 +8599,9 @@ ii42_runtime_worker_main(Datum main_arg)
     {
         bool has_request = false;
         uint64 request_id = 0;
+        pid_t owner_pid = 0;
         char model_path[MAXPGPATH];
-        char *query_text = NULL;
+        char query_text[II42_RUNTIME_SERVICE_TEXT_MAX_BYTES];
         char *result_json = NULL;
         char error_message[II42_RUNTIME_SERVICE_ERROR_MAX_BYTES];
         bool started_xact = false;
@@ -8398,9 +8613,11 @@ ii42_runtime_worker_main(Datum main_arg)
             pg_usleep(10000L);
             continue;
         }
+        ii42_runtime_service_drop_orphan_response();
 
         error_message[0] = '\0';
         SpinLockAcquire(&ii42_runtime_service->mutex);
+        ii42_runtime_service_drop_canceled_queue_heads_locked();
         if (
             ii42_runtime_service->queue_count > 0 &&
             !ii42_runtime_service->request_processing &&
@@ -8413,11 +8630,14 @@ ii42_runtime_worker_main(Datum main_arg)
 
             has_request = true;
             request_id = ii42_runtime_service->queue[slot].request_id;
+            owner_pid = ii42_runtime_service->queue[slot].caller_pid;
+            ii42_runtime_service->processing_request_id = request_id;
+            ii42_runtime_service->processing_owner_pid =
+                owner_pid;
             strlcpy(
                 model_path,
                 ii42_runtime_service->queue[slot].model_path,
                 sizeof(model_path));
-            query_text = palloc(query_len + 1);
             memcpy(
                 query_text,
                 ii42_runtime_service->queue[slot].query_text,
@@ -8536,13 +8756,10 @@ ii42_runtime_worker_main(Datum main_arg)
 
         ii42_runtime_service_store_response(
             request_id,
+            owner_pid,
             result_json,
             error_message[0] == '\0' ? NULL : error_message
         );
-        if (query_text != NULL)
-        {
-            pfree(query_text);
-        }
         if (result_json != NULL)
         {
             pfree(result_json);

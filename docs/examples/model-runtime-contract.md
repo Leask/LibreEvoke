@@ -18,6 +18,10 @@ Product text execution requires the shared runtime service:
 - Encode requests enter a bounded shared-memory FIFO queue. When the queue is
   full, caller backends wait for the next free FIFO slot instead of failing on a
   queue timeout.
+- If a caller is canceled after enqueue, the request is marked canceled or its
+  eventual response is discarded by the runtime worker. A restarted worker turns
+  any in-flight request left by the previous worker into an error response, so
+  one abandoned request does not stop the FIFO.
 - If the shared service is unavailable, SAE text query is unavailable instead
   of loading model sessions in caller backends.
 - `ii42_runtime_service_query_atoms(...)` remains a superuser-only diagnostic

@@ -155,6 +155,9 @@ paths to the runtime service.
 The runtime service exposes a bounded FIFO queue: full queues wait for the next
 slot rather than failing on a queue timeout, while worker response failures
 remain observable through runtime status counters and SQL errors.
+Runtime status also reports cancellation, orphan-response, and worker-recovery
+counters so high-pressure deployments can distinguish ordinary FIFO waiting
+from abandoned callers or worker restart recovery.
 
 Focused mutable lifecycle medium lifecycle/performance smoke:
 

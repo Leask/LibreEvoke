@@ -180,6 +180,13 @@ def runtime_service_sql(model_path: Path) -> str:
                 'runtime FIFO queue policy mismatch: %',
                 service_status;
         END IF;
+        IF NOT (service_status ? 'canceled_requests')
+            OR NOT (service_status ? 'orphan_responses')
+            OR NOT (service_status ? 'worker_recoveries') THEN
+            RAISE EXCEPTION
+                'runtime recovery counters missing: %',
+                service_status;
+        END IF;
 
         SELECT ii42_model_runtime_status('docs_body_idx'::regclass)
         INTO runtime_status;
@@ -349,6 +356,9 @@ def run_concurrent_runtime_queries(socket_dir: Path, port: int) -> None:
         raise AssertionError(f'queue timeout policy changed: {status}')
     if int(status.get('queue_capacity', 0)) <= 0:
         raise AssertionError(f'FIFO queue capacity missing: {status}')
+    for key in ('canceled_requests', 'orphan_responses', 'worker_recoveries'):
+        if key not in status:
+            raise AssertionError(f'runtime recovery counter missing: {status}')
     if int(status.get('requests', 0)) < 8:
         raise AssertionError(f'concurrent queries did not hit service: {status}')
     if int(status.get('successes', 0)) < 8:

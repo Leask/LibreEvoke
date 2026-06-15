@@ -197,6 +197,20 @@ def check_runtime_status_contract(errors: list[str]) -> None:
             'src/ii42_sae_blockmax.c: runtime status must disable queue '
             'timeout policy'
         )
+    for counter in (
+        'canceled_requests',
+        'orphan_responses',
+        'worker_recoveries',
+    ):
+        if counter not in compact_c_source:
+            errors.append(
+                f'src/ii42_sae_blockmax.c: runtime status lacks {counter}'
+            )
+    if 'runtime service timed out' in compact_c_source:
+        errors.append(
+            'src/ii42_sae_blockmax.c: runtime service still has request '
+            'timeout wording'
+        )
 
 
 def check_testing_docs(errors: list[str]) -> None:
