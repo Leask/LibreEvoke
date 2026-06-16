@@ -868,3 +868,81 @@ is M1000.8 segment/sentence pooling:
 This is closer to the paper than global embedding SAE atoms. It tests whether
 text needs patch-like local evidence before SAE atoms become a dense-equivalent
 first-stage representation.
+
+### M1000.8 Segment/Patch-Level Pooling Canary
+
+Artifacts:
+
+- Remote doc-segment canary:
+  `/home/huoju/leask/runs/ii42-m1000-segment-pool-fiqa-v1/fiqa_segment_pool_m4_v1.json`
+- Remote query-segment partial canary:
+  `/home/huoju/leask/runs/ii42-m1000-segment-pool-fiqa-v2/fiqa_segment_pool_m4_query_v1.partial.log`
+- Local doc-segment canary:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/fiqa_segment_pool_m4_v1.json`
+- Local query-segment partial canary:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/fiqa_segment_pool_m4_query_v1.partial.log`
+
+Setup:
+
+- Dataset: `fiqa`
+- Document segmentation: `96` words, stride `96`, max `4` segments per doc
+- Cached document segments: `100,503`
+- Segment embedding: `perplexity-ai/pplx-embed-v1-0.6b`
+- SAE checkpoint: `bm25sae_stageb_best.pt`
+- Segment active atoms: `16`
+- Post-pool document active atoms: `64`, `96`
+- Query variants:
+  - global query atoms
+  - query segment atoms: `8` words, stride `4`, max `8`
+  - mixed global + query-segment atoms with weights `0.25`, `0.5`, `1.0`
+
+Best completed rows:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Avg touched docs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| doc segments, global query, weighted atom-BM25 | 0.6325 | 0.3211 | 0.2628 | 0.2118 | 29,652.7 |
+| query segments only, weighted atom-BM25 | 0.5147 | 0.2345 | 0.1856 | 0.1504 | 16,550.9 |
+| mixed global + query segments, weight 0.25 | 0.6375 | 0.3235 | 0.2630 | 0.2143 | 28,863.2 |
+| mixed global + query segments, weight 0.5 | 0.6251 | 0.3091 | 0.2523 | 0.2069 | 28,863.2 |
+| mixed global + query segments, weight 1.0 | 0.6066 | 0.2896 | 0.2385 | 0.1951 | 28,862.0 |
+
+Comparison anchors:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| dense | 0.8289 | 0.6017 | 0.5168 | 0.4576 |
+| global M1000 full | 0.7583 | 0.5249 | 0.4448 | 0.3839 |
+| global active best d96 q128 | 0.7622 | 0.5380 | 0.4581 | 0.3944 |
+| segment-pool best mixed | 0.6375 | 0.3235 | 0.2630 | 0.2143 |
+
+Readout:
+
+- Simple document segment pooling is much worse than global SAE atoms on `fiqa`.
+- Query segment pooling is worse than global query atoms.
+- A small mixed query-segment weight recovers only about `+0.005` Recall@100
+  over the doc-segment/global-query row, but remains far below global M1000.
+- `post_pool_active_k=64` and `96` produced identical completed doc-segment
+  scores, so this canary is not limited by that post-pool budget.
+
+Decision:
+
+Do not promote naive patch-level pooling. The image paper's patch-level result
+does not transfer by simply splitting text and passing each segment through the
+same global PPLX-to-SAE encoder. The likely mismatch is architectural: image
+patch features are native local tokens, while PPLX embeddings are already
+global semantic summaries. Segment pooling therefore produces a different atom
+space with poorer query/document alignment.
+
+The useful conclusion is narrower:
+
+1. The paper still supports the atom-as-posting / df-idf / BM25-over-atoms
+   physical model.
+2. Text needs segment-aware atoms or a native token/phrase encoder before
+   patch-style pooling can work.
+3. The immediate next productive direction is not another segment pooling grid.
+   It is either:
+   - train a segment-aware SAE/text encoder where segment atoms are first-class
+     training targets; or
+   - continue the posting-level learned scorer direction, where lexical BM25
+     postings and SAE postings are trained together against final
+     admission/ranking.
