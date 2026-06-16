@@ -1101,3 +1101,113 @@ It should be one of:
    that are aligned with query spans.
 3. Use segment-max only as an auxiliary feature inside a learned scorer, not as
    a standalone retrieval model.
+
+### M1002 Follow-Up: Block Bounds And Posting Utility
+
+M1002 completed the first item from the M1001 review: implement an exact
+upper-bound traversal simulator over the unified lexical + SAE posting space.
+It also tested a minimal learned posting-utility canary.
+
+Artifacts:
+
+- Simulator: `scripts/research_sae_m1002_block_wand_simulator.py`
+- Utility learner: `scripts/research_sae_m1002_posting_utility_canary.py`
+- Baseline artifact:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/fiqa_blockwand_v5.json`
+- Utility artifact:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/fiqa_blockwand_utility_v3.json`
+- Heldout utility artifact:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/fiqa_posting_utility_v2.json`
+
+Setup:
+
+- Dataset: `fiqa`
+- Checkpoint: `ii42-m190-m150-fusionnorm-strictscale-v1`
+- `doc_active_k=64`
+- `query_active_k=80`
+- `sae_scale=2.0`
+- Top-k: `100`
+- Utility buckets: `lex|sae` x `rare|mid|high`
+- Utility split: deterministic query hash split, `328` train queries and `320`
+  eval queries
+
+#### Block Traversal Results
+
+Quality is unchanged because both traversal routes are exact top-k simulators.
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| raw full scoring | 0.7279 | 0.4922 | 0.4111 | 0.3512 |
+| raw impact-ordered exact | 0.7279 | 0.4922 | 0.4111 | 0.3512 |
+| utility full scoring | 0.7320 | 0.5008 | 0.4221 | 0.3602 |
+| utility impact-ordered exact | 0.7320 | 0.5008 | 0.4221 | 0.3602 |
+
+Traversal cost:
+
+| Row | Exact top-k | Entry/full ratio | Entry visits | Unique docs | Exact score terms | Block64 decoded/full |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| raw impact-ordered | 648/648 | 0.455 | 116,018.1 | 42,945.0 | 3,920,873.1 | 0.999 |
+| utility impact-ordered | 648/648 | 0.407 | 103,742.6 | 40,368.1 | 3,687,512.5 | 0.999 |
+
+Readout:
+
+- Doc-id contiguous block-max is exact but not useful on this surface. Even
+  with `block64`, it still decodes about `99.9%` of the full postings.
+- Impact-ordered exact frontier traversal is the useful route. It preserves
+  exact top-k and reduces sorted entry visits to about `45.5%` of full postings.
+- The utility multipliers improve both quality and traversal cost. Entry visits
+  drop from about `116k` to `104k` per query, and unique candidate docs drop
+  from about `42.9k` to `40.4k`.
+- The remaining cost is exact random-access scoring. The simulator currently
+  recomputes full query scores for every newly seen doc, producing millions of
+  score-term probes per query. A native engine needs a compact doc payload,
+  cached term impacts, accumulator reuse, or a stricter MaxScore-style design.
+
+#### Posting Utility Canary
+
+The learned multipliers were:
+
+| Bucket | Multiplier |
+| --- | ---: |
+| `lex:high` | 0.9812 |
+| `lex:mid` | 1.1092 |
+| `lex:rare` | 1.1778 |
+| `sae:high` | 1.1331 |
+| `sae:mid` | 1.3248 |
+| `sae:rare` | 1.5342 |
+
+The shape is plausible: rare and mid-frequency SAE atoms receive the largest
+boost, rare lexical terms receive a smaller boost, and high-frequency lexical
+terms are slightly downweighted.
+
+Heldout split:
+
+| Split | Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| train | before | 0.7402 | 0.5142 | 0.4283 | 0.3621 |
+| train | after | 0.7455 | 0.5191 | 0.4411 | 0.3701 |
+| eval | before | 0.7154 | 0.4696 | 0.3935 | 0.3401 |
+| eval | after | 0.7181 | 0.4820 | 0.4027 | 0.3502 |
+
+This is not just a train-set artifact. The eval split improves on all tracked
+metrics, though the learner is still only a coarse source/df-bucket canary.
+
+#### M1002 Decision
+
+Promote the impact-ordered WAND/MaxScore simulator as the next execution
+harness for this route.
+
+Do not promote doc-id contiguous block-max. It is exact, but it does not reduce
+work on the current FIQA posting surface.
+
+Promote posting utility training as promising, not complete. The next step
+should be M1003:
+
+1. Replace the coarse six-bucket multiplier with a richer posting-level utility
+   model using source, df/idf, impact, query weight, fanout, and BM25/SAE source
+   interaction features.
+2. Keep exact impact-ordered traversal as the validation surface so quality and
+   traversal cost move together.
+3. Add `nfcorpus` and `scifact` before claiming robustness.
+4. Prototype a native-friendly scorer layout that avoids full per-doc
+   random-access rescoring for every frontier document.
