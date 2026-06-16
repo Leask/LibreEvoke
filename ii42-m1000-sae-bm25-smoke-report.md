@@ -946,3 +946,158 @@ The useful conclusion is narrower:
    - continue the posting-level learned scorer direction, where lexical BM25
      postings and SAE postings are trained together against final
      admission/ranking.
+
+### M1001 Follow-Up: Bounded Traversal And Segment-Max Canaries
+
+This follow-up tested two concrete routes after M1000.8:
+
+1. **Route A: bounded unified posting traversal.** This converts the M1000.6
+   bounded-admission idea into a more index-like canary: for each query token
+   and SAE atom, read only the top-impact postings, then cap the combined
+   candidate pool.
+2. **Route B: query-aware segment max/top-k scoring.** This keeps segment
+   evidence at segment level instead of naive document sum-pooling, then scores
+   documents by the max or top-k segment evidence.
+
+Artifacts:
+
+- Route A script:
+  `scripts/research_sae_m1001_impact_traversal.py`
+- Route B script:
+  `scripts/research_sae_m1001_segment_max_bm25.py`
+- Route A remote result:
+  `/home/huoju/leask/runs/ii42-m1001-impact-traversal-fiqa-v2/fiqa_impact_traversal_v2.json`
+- Route B remote result:
+  `/home/huoju/leask/runs/ii42-m1001-segment-max-fiqa-v1/fiqa_segment_max_v1.json`
+- Route A local result:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/fiqa_impact_traversal_v2.json`
+- Route B local result:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/fiqa_segment_max_v1.json`
+
+#### Route A: Impact-Ordered Bounded Traversal
+
+Setup:
+
+- Dataset: `fiqa`
+- Checkpoint: `bm25sae_stageb_best.pt`
+- `doc_active_k=64`, `query_active_k=80`
+- `sae_scale=2.0`
+- `per_token_limit`: `50`, `100`
+- `per_atom_limit`: `25`, `50`
+- `source_budget`: `200`, `500`
+
+Top rows:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Avg touched docs | Lex read | SAE read |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| tok100 atom50 budget500 | 0.4747 | 0.2550 | 0.2001 | 0.1641 | 932.4 | 1,036.1 | 3,884.9 |
+| tok100 atom50 budget200 | 0.4694 | 0.2541 | 0.2003 | 0.1639 | 374.3 | 1,036.1 | 3,884.9 |
+| tok50 atom50 budget200 | 0.4633 | 0.2392 | 0.1901 | 0.1540 | 376.1 | 525.3 | 3,884.9 |
+| tok50 atom50 budget500 | 0.4603 | 0.2401 | 0.1915 | 0.1554 | 885.8 | 525.3 | 3,884.9 |
+
+Comparison anchors:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Avg touched docs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| M1000.6 bounded cap200 | 0.7593 | 0.5097 | 0.4263 | 0.3673 | 361.5 |
+| M1000 full | 0.7583 | 0.5249 | 0.4448 | 0.3839 | 54,387.9 |
+| dense | 0.8289 | 0.6017 | 0.5168 | 0.4576 | n/a |
+
+Readout:
+
+- Route A is a clear negative result in this form.
+- It touches a similar number of documents to M1000.6 `cap200`, but recall
+  collapses from `0.7593` to `0.4694`.
+- The problem is not the final source budget; it is the early per-token and
+  per-atom posting cutoff. Relevant documents are never admitted because the
+  traversal reads high-impact local postings without a safe upper-bound
+  expansion policy.
+- This means a real impact/WAND-style engine cannot be a simple per-term top-N
+  truncation. It needs block upper bounds and adaptive continuation until the
+  top-k threshold is safe.
+
+Decision:
+
+Do not promote this bounded traversal canary. Keep the M1000.6 source-budget
+admission result as the current bounded evidence, and only revisit traversal
+after implementing true block max / WAND-style upper-bound pruning.
+
+#### Route B: Query-Aware Segment Max Scoring
+
+Setup:
+
+- Dataset: `fiqa`
+- Cached document segments: `100,503`
+- Segment window: `96` words, stride `96`, max `4` segments per doc
+- `segment_active_k=16`
+- `query_active_k`: `80`, `128`
+- Segment aggregation: top `1`, `2`, `4` segment scores per document
+- Scorers: `dot`, `bm25_binary`, `bm25_weighted`
+
+Top rows:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Docs touched | Segments touched | Postings read |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| q128 bm25_weighted topseg1 | 0.6492 | 0.3413 | 0.2822 | 0.2338 | 29,652.7 | 43,913.5 | 81,512.1 |
+| q80 bm25_weighted topseg1 | 0.6395 | 0.3381 | 0.2785 | 0.2325 | 27,837.7 | 40,930.0 | 73,687.5 |
+| q80 dot topseg1 | 0.6304 | 0.3401 | 0.2772 | 0.2300 | 27,837.7 | 40,930.0 | 73,687.5 |
+| q128 dot topseg1 | 0.6301 | 0.3404 | 0.2793 | 0.2305 | 29,652.7 | 43,913.5 | 81,512.1 |
+
+Comparison anchors:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| dense | 0.8289 | 0.6017 | 0.5168 | 0.4576 |
+| global M1000 full | 0.7583 | 0.5249 | 0.4448 | 0.3839 |
+| global active best d96 q128 | 0.7622 | 0.5380 | 0.4581 | 0.3944 |
+| M1000.8 segment-pool best mixed | 0.6375 | 0.3235 | 0.2630 | 0.2143 |
+| M1001 segment-max best | 0.6492 | 0.3413 | 0.2822 | 0.2338 |
+
+Readout:
+
+- Segment-max is better than naive segment sum-pooling, but still far below
+  global M1000.
+- `topseg1` is consistently best. `topseg2` and `topseg4` degrade recall and
+  ranking, which means multiple weak segment matches inject noise rather than
+  recover evidence.
+- Increasing query active atoms from `80` to `128` helps only slightly
+  (`0.6395` to `0.6492` recall in the best weighted row), so the main bottleneck
+  is not query atom budget.
+- The best route still touches about `29.7k` docs and `43.9k` segments per
+  query, so it is not a cheap first-stage replacement.
+
+Decision:
+
+Do not promote segment-max as a new retrieval route. It is useful evidence that
+segment-level max pooling is the only sane segment aggregation shape, but it
+does not close the dense gap and does not beat global-document SAE atoms.
+
+The productive next use of segment evidence is narrower:
+
+1. Use segment-max as a diagnostic or rerank feature for sparse candidates.
+2. If segment evidence is revisited, train a native segment-aware encoder/SAE
+   rather than reusing global PPLX embeddings on arbitrary text windows.
+3. Keep M1000's strongest route as unified lexical + global SAE atom postings,
+   then focus on true block-bound traversal or learned posting utility.
+
+#### M1001 Overall Review
+
+Both routes are completed and neither replaces the current best M1000 path.
+
+- **Route A failed hard** because early per-posting truncation destroyed
+  admission. The lesson is structural: bounded traversal must be WAND/block-max
+  style, not fixed top-N per query term.
+- **Route B improved the segment route** but remained materially weaker than
+  global SAE atoms. The lesson is representational: patch-style text retrieval
+  needs a segment-native representation, not post-hoc splitting of a global
+  embedding model.
+
+The next useful M1000-family step is therefore not another small route grid.
+It should be one of:
+
+1. Implement a real block-max/upper-bound traversal simulator over the unified
+   lexical + SAE posting space.
+2. Build a segment-native training target where local text spans produce atoms
+   that are aligned with query spans.
+3. Use segment-max only as an auxiliary feature inside a learned scorer, not as
+   a standalone retrieval model.
