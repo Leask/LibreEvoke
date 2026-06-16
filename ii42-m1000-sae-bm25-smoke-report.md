@@ -1630,3 +1630,95 @@ Next M1007 work should move below Python dictionary simulation:
    native lower bound.
 3. Only after that decide whether this route should become a C/native payload
    prototype.
+
+### M1007 Follow-Up: Term-Major Finalization Lower Bound
+
+M1007 tests the next layout step directly:
+
+1. Keep the M1006 accumulator + residual exactness path.
+2. Replace doc-local missing-term probing with term-major intersection over the
+   finalized doc set.
+3. Report both the Python execution result and the native-layout lower-bound
+   cost model.
+
+The scoring contract is unchanged: term-major finalization must exactly match
+full scoring top-k. The only question is whether a native term-major or
+compressed bitset layout can avoid the negative probes that dominated M1006.
+
+Artifacts:
+
+- Script: `scripts/research_sae_m1007_term_major_finalization.py`
+- Outputs:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1007`
+- Remote run directory:
+  `/home/huoju/leask/runs/ii42-m1007-term-major-v1`
+- Input cache:
+  `/home/huoju/leask/runs/ii42-m1006-compact-payload-v1/cache`
+
+Setup is identical to M1006:
+
+- Checkpoint: `ii42-m190-m150-fusionnorm-strictscale-v1`
+- `doc_active_k=64`
+- `query_active_k=80`
+- `sae_scale=2.0`
+- Utility policy: M1003 conservative `multiplier_strength=0.5`
+
+#### Exactness And Quality
+
+| Dataset | Query Scope | Exact Top-k | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | 323/323 | 0.3153 | 0.5623 | 0.3500 | 0.1635 |
+| `scifact` | 300 | 300/300 | 0.9632 | 0.7154 | 0.7494 | 0.7064 |
+| `fiqa` | 10 | 10/10 | 0.7012 | 0.5750 | 0.4950 | 0.3915 |
+
+`fiqa q50` was intentionally stopped because the Python term-lookup prototype
+was again measuring interpreter loops. `fiqa q10` is enough to validate the
+high-fanout cost shape before moving native.
+
+#### Layout Cost
+
+| Dataset | Query Scope | Entry/full ratio | Native intersection/legacy | Positive/legacy | Positive/native |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | 0.468 | 0.074 | 0.022 | 0.299 |
+| `scifact` | 300 | 0.371 | 0.083 | 0.039 | 0.471 |
+| `fiqa` | 10 | 0.443 | 0.076 | 0.031 | 0.408 |
+
+Compare this with M1006:
+
+- M1006 doc-local payload still probed `90%+` of legacy missing query-term
+  work.
+- M1007 term-major intersection reduces the native finalization lower-bound to
+  roughly `7%` to `8%` of legacy term probes across all tested surfaces.
+- Positive intersections are only `2%` to `4%` of legacy probes. This confirms
+  that the sparse signal is highly selective, but the physical layout must be
+  able to skip negative doc-term checks.
+
+#### M1007 Decision
+
+This is the first M1000 runtime result that looks like a real physical-engine
+direction rather than a Python-level optimization.
+
+Promote:
+
+1. Move the runtime design from doc-local hash payloads to term-major or
+   compressed bitset-style finalization.
+2. Keep accumulator + residual exact admission; it provides exact top-k and
+   cuts traversal work before finalization.
+3. Use native intersection operations, not Python `doc x term` probing, as the
+   main cost model for final exact scoring.
+
+Do not promote:
+
+1. Do not use the current Python M1007 runtime as latency evidence. It still
+   builds lookup dictionaries and is single-core interpreter-bound.
+2. Do not treat `fiqa q10` as quality evidence. It only validates high-fanout
+   cost shape.
+
+Next M1008 should be a compact native-shape prototype:
+
+1. Build sorted doc-id postings or bitset blocks for the M1007 finalization
+   phase.
+2. Implement exact intersection scoring in C/C++ or a vectorized NumPy/Numba
+   proxy before touching PostgreSQL.
+3. Re-run `fiqa q50/q120` and compare exactness, intersection ops, and wall
+   time against M1006/M1007 Python paths.
