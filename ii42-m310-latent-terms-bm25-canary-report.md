@@ -385,6 +385,110 @@ MRR/NDCG/MAP over raw SAE on the same strict no-force-positive surface. The
 cache-hit run still scans the cache and validates qrel-positive docs, but it
 skips full document tokenization and document SAE encoding.
 
+### TREC-COVID Clean Official Full Gate
+
+M310B next tested a full official `trec-covid` root:
+
+```text
+/home/huoju/leask/runs/ii42-m310b-official-roots-v1/trec-covid
+/home/huoju/leask/runs/ii42-m310b-cached-scaleup-v1/trec_covid_all_official_clean
+```
+
+The root reuses PPLX document embeddings from `m150-beir-full-pplx` and embeds
+the `50` official test queries with `perplexity-ai/pplx-embed-v1-0.6B`.
+The PPLX document root contains `171,331` of the `171,332` official documents;
+the single missing document id is not referenced by positive qrels. Qrel
+materialization produced `50` queries, `24,673` positive qrels,
+`17,537` positive docs, `missing_query_qrels=0`, and `missing_doc_qrels=0`.
+
+Summary: `50` queries, `171,331` docs, SAE DF cache `14,580` atoms, positive
+coverage `0.379281`, selected docs `23,275`.
+
+Cache artifacts:
+
+```text
+bm25 posting cache: 60 MiB, 171,331 docs, 243 query-vocab terms
+sae posting cache: 313 MiB, 171,331 docs, 14,580 atoms
+sae df cache: 244 KiB
+```
+
+Runtime and parity:
+
+```text
+cache_miss_done seconds=120
+cache_hit_done seconds=63
+cache_miss sha256=8f5139d7905c5b54a97c872affed84ea07c472058f9347d5a8ad889955ed2d27
+cache_hit  sha256=8f5139d7905c5b54a97c872affed84ea07c472058f9347d5a8ad889955ed2d27
+posting_surface exact_match=1
+```
+
+| Scorer | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `bm25` | 0.097195 | 0.790556 | 0.643956 | 0.063762 |
+| `sae` | 0.138784 | 0.936667 | 0.811228 | 0.105223 |
+| `posting_score` | 0.129625 | 0.928333 | 0.787077 | 0.097530 |
+| `latent_binary_bm25` | 0.141246 | 0.903333 | 0.800344 | 0.107152 |
+| `bm25_plus_latent_binary_bm25_additive_w0p35` | 0.155797 | 0.950000 | 0.850010 | 0.123519 |
+| `bm25_plus_latent_binary_bm25_additive_w0p5` | 0.157056 | 0.928333 | 0.845008 | 0.125457 |
+
+This is the strongest clean medical-corpus signal so far. Raw SAE already
+beats BM25 strongly, but adding latent-term BM25 and lexical BM25 improves
+Recall@100, MRR@20, NDCG@10, and MAP@100 over raw SAE on the strict
+no-force-positive surface.
+
+### WEBIS-Touche2020 Clean Official Full Gate
+
+M310B also tested a larger lexical/argument-retrieval corpus:
+
+```text
+/home/huoju/leask/runs/ii42-m310b-official-roots-v1/webis-touche2020
+/home/huoju/leask/runs/ii42-m310b-cached-scaleup-v1/webis_touche2020_all_official_clean
+```
+
+The root reuses complete PPLX document embeddings from `m150-beir-full-pplx`
+and embeds the `49` official test queries with
+`perplexity-ai/pplx-embed-v1-0.6B`. Qrel materialization produced `49`
+queries, `932` positive qrels, `920` positive docs, `missing_query_qrels=0`,
+and `missing_doc_qrels=0`.
+
+Summary: `49` queries, `382,545` docs, SAE DF cache `14,688` atoms, positive
+coverage `0.775751`, selected docs `25,917`.
+
+Cache artifacts:
+
+```text
+bm25 posting cache: 112 MiB, 382,545 docs, 201 query-vocab terms
+sae posting cache: 713 MiB, 382,545 docs, 14,688 atoms
+sae df cache: 254 KiB
+```
+
+Runtime and parity:
+
+```text
+cache_miss_done seconds=226
+cache_hit_done seconds=95
+cache_miss sha256=17bb03f09860ff2820f194c4d81a9bd444cc6afb5abc83f08dab955789b312f2
+cache_hit  sha256=17bb03f09860ff2820f194c4d81a9bd444cc6afb5abc83f08dab955789b312f2
+posting_surface exact_match=1
+```
+
+| Scorer | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `bm25` | 0.562194 | 0.614108 | 0.385767 | 0.236443 |
+| `sae` | 0.430421 | 0.437215 | 0.233729 | 0.131176 |
+| `posting_score` | 0.592074 | 0.642283 | 0.376570 | 0.243902 |
+| `latent_binary_bm25` | 0.448363 | 0.430151 | 0.232487 | 0.135690 |
+| `bm25_plus_latent_binary_bm25_additive_w0p35` | 0.533269 | 0.478611 | 0.284664 | 0.178050 |
+| `bm25_plus_latent_binary_bm25_additive_w0p5` | 0.555218 | 0.529365 | 0.310492 | 0.192514 |
+
+This is an important lexical-dominant counterexample. BM25 is already much
+stronger than raw SAE, and a fixed BM25+latent score does not beat BM25.
+However, the full posting surface still contains useful signal:
+`posting_score` improves Recall@100, MRR@20, and MAP@100 over BM25 while
+slightly lowering NDCG@10. That means M310B should not become a one-size fixed
+fusion rule; the next design must distinguish semantic-helpful corpora from
+lexical-dominant corpora before productizing any scoring policy.
+
 M310B also rebuilt clean official roots for `nfcorpus`, `scifact`, and `fiqa`.
 The older `ii42-m1000-official-unified-v1/all-test` roots mixed prefixed qrels
 with some plain-id query embeddings, so the M307 namespace guard correctly
@@ -457,6 +561,30 @@ hardest corpus, but BM25+latent improves over raw SAE on Recall@100 and
 top-rank metrics. `scifact` and `fiqa` both show the desired pattern clearly:
 raw SAE is strong, latent-term scoring keeps the semantic signal, and adding
 BM25 back improves top-rank quality.
+
+### Cross-Corpus Fixed-Policy Summary
+
+The current clean/cached M310B surfaces give the following fixed-policy read.
+For each dataset, the table chooses the better of fixed `w0.35` and `w0.5` by
+NDCG@10, then compares that row with raw SAE and BM25.
+
+| Dataset | Best fixed | vs SAE Recall@100 | vs SAE MRR@20 | vs BM25 Recall@100 | vs BM25 MRR@20 | Pattern |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `nfcorpus` | `w0.5` | +0.015208 | +0.014459 | +0.063269 | +0.022364 | fixed helps both |
+| `scifact` | `w0.35` | +0.019000 | +0.019564 | +0.090778 | +0.130997 | fixed helps both |
+| `fiqa` | `w0.35` | +0.019469 | +0.009986 | +0.253662 | +0.226281 | fixed helps both |
+| `scidocs` | `w0.5` | +0.009650 | +0.013515 | +0.109533 | +0.083082 | fixed helps both |
+| `trec-covid` | `w0.35` | +0.017013 | +0.013333 | +0.058602 | +0.159444 | fixed helps both |
+| `webis-touche2020` | `w0.5` | +0.124796 | +0.092150 | -0.006977 | -0.084742 | semantic-helpful, BM25 strong |
+| `nq-q200` | `w0.35` | +0.030000 | +0.019925 | +0.242500 | +0.278897 | fixed helps both |
+
+This summary changes the next design target. A single fixed M310B policy is
+not obviously wrong: it helps both baselines on most checked surfaces. But
+`webis-touche2020` shows that lexical-dominant corpora can already have a very
+strong BM25 ordering, and fixed semantic admission can still pull the final
+score below BM25. The next useful exploration is therefore not another broad
+loss sweep; it is a runtime-safe adaptive policy that can decide when to apply
+latent admission, when to downweight it, and when to leave BM25 dominant.
 
 ## M310B Support Tooling
 
@@ -618,10 +746,11 @@ no-force-positive.
 
 Do not promote to product or scorer training yet, but the next step is no
 longer broad loss sweeping. M310B now has clean full official gates for
-`nfcorpus`, `scifact`, `fiqa`, and `scidocs`, plus an official NQ `q200`
-cache-parity gate and earlier `quora` evidence. The next gate should be larger
-BEIR coverage with persistent BM25/SAE posting caches where available. The SAE
-DF prepass is correct but expensive, so larger runs should use both
+`nfcorpus`, `scifact`, `fiqa`, `scidocs`, `trec-covid`, and
+`webis-touche2020`, plus an official NQ `q200` cache-parity gate and earlier
+`quora` evidence. The next gate should be larger BEIR coverage with persistent
+BM25/SAE posting caches where available. The SAE DF prepass is correct but
+expensive, so larger runs should use both
 `--bm25-posting-cache`, `--sae-posting-cache`, and `--sae-df-cache` and should
 not rebuild lexical or latent statistics inside every evaluator invocation.
 
@@ -653,7 +782,8 @@ Acceptance for the next scale-up:
   positives.
 - It must improve MRR/NDCG/MAP over current raw SAE scoring on the same
   no-forced surface.
-- `nfcorpus`, `scifact`, `fiqa`, official `scidocs`, `quora`, and official
-  `nq` are now covered. The remaining evidence gap is larger BEIR coverage
-  and scale mechanics: more cached official roots, and eventually sharded
-  cache artifacts, before any scorer training resumes.
+- `nfcorpus`, `scifact`, `fiqa`, official `scidocs`, `trec-covid`,
+  `webis-touche2020`, `quora`, and official `nq` are now covered. The
+  remaining evidence gap is larger BEIR coverage and scale mechanics: more
+  cached official roots, and eventually sharded cache artifacts, before any
+  scorer training resumes.
