@@ -1211,3 +1211,126 @@ should be M1003:
 3. Add `nfcorpus` and `scifact` before claiming robustness.
 4. Prototype a native-friendly scorer layout that avoids full per-doc
    random-access rescoring for every frontier document.
+
+### M1003 Follow-Up: Rich Posting Utility
+
+M1003 implemented the next step from the M1002 decision. The utility key was
+expanded from:
+
+```text
+source x df_bucket
+```
+
+to:
+
+```text
+source x df_bucket x posting_impact_bucket
+```
+
+where `source` is `lex` or `sae`, `df_bucket` is `rare|mid|high`, and
+`posting_impact_bucket` is `low|mid|high` from source-local impact quantiles.
+
+Artifacts:
+
+- Script: `scripts/research_sae_m1003_rich_posting_utility.py`
+- Full-strength outputs:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1003`
+- Conservative outputs:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1003-strength05`
+
+Setup:
+
+- Datasets: `nfcorpus`, `scifact`, `fiqa`
+- Checkpoint: `ii42-m190-m150-fusionnorm-strictscale-v1`
+- `doc_active_k=64`
+- `query_active_k=80`
+- `sae_scale=2.0`
+- Candidate rows for learning: `500`
+- Train/eval split: deterministic query hash split
+- Full-strength run: `multiplier_strength=1.0`
+- Conservative run: `multiplier_strength=0.5`
+
+#### Full-Strength Utility
+
+| Dataset | Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `nfcorpus` | before | 0.3141 | 0.5592 | 0.3496 | 0.1631 |
+| `nfcorpus` | after | 0.3159 | 0.5577 | 0.3483 | 0.1626 |
+| `scifact` | before | 0.9632 | 0.7129 | 0.7464 | 0.7055 |
+| `scifact` | after | 0.9632 | 0.7207 | 0.7540 | 0.7120 |
+| `fiqa` | before | 0.7279 | 0.4922 | 0.4111 | 0.3512 |
+| `fiqa` | after | 0.7345 | 0.5037 | 0.4234 | 0.3622 |
+
+Readout:
+
+- `fiqa` improves more than M1002: `Recall@100 +0.0066`,
+  `NDCG@10 +0.0123`, and `MAP@100 +0.0109`.
+- `scifact` keeps recall fixed and improves top-rank quality.
+- `nfcorpus` gets a tiny recall gain but small MRR/NDCG/MAP regression. This is
+  the first sign that the richer utility is useful but too aggressive as a
+  fixed policy.
+
+Impact-ordered exact diagnostics:
+
+| Dataset | Row | Diagnostic queries | Entry visits | Unique docs | Exact score terms | Exact top-k |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | after | 323 | 3,143.2 | 1,628.2 | 136,872.7 | 1.000 |
+| `scifact` | after | 300 | 9,560.3 | 3,841.6 | 356,225.0 | 1.000 |
+| `fiqa` | after | 120 | 115,526.5 | 42,309.1 | 3,876,065.5 | 1.000 |
+
+`fiqa` traversal was capped at `120` diagnostic queries because the Python
+simulator spends most of its time doing random-access exact rescoring for
+frontier documents. This is a simulator/native-layout blocker, not a quality
+blocker.
+
+#### Conservative Utility
+
+`multiplier_strength=0.5` applies the same learned utility in log space, but
+pulls multipliers closer to `1.0`.
+
+| Dataset | Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `nfcorpus` | before | 0.3141 | 0.5592 | 0.3496 | 0.1631 |
+| `nfcorpus` | after | 0.3149 | 0.5623 | 0.3500 | 0.1635 |
+| `scifact` | before | 0.9632 | 0.7129 | 0.7464 | 0.7055 |
+| `scifact` | after | 0.9632 | 0.7154 | 0.7494 | 0.7064 |
+| `fiqa` | before | 0.7279 | 0.4922 | 0.4111 | 0.3512 |
+| `fiqa` | after | 0.7297 | 0.4980 | 0.4188 | 0.3570 |
+
+Readout:
+
+- The conservative policy is the safer default: all three datasets move
+  non-negatively on the tracked metrics.
+- The tradeoff is clear: conservative utility fixes the `nfcorpus` regression
+  but gives up part of the `fiqa` and `scifact` upside.
+- This suggests the route should not be a hard-coded global multiplier table.
+  It needs either a runtime-safe query/corpus feature gate or a native
+  posting-level utility model with regularization.
+
+#### M1003 Decision
+
+M1003 is a positive result.
+
+Compared with M1002, the richer feature surface produces larger upside on
+`fiqa` and still improves `scifact`. The conservative strength setting also
+shows that utility regularization can remove the small `nfcorpus` top-rank
+regression.
+
+Promote the following:
+
+1. Keep `source x df_bucket x impact_bucket` as the next utility feature base.
+2. Keep `multiplier_strength` or an equivalent regularizer; full-strength is
+   useful for upper-bound analysis, but `0.5` is the safer cross-dataset policy.
+3. Continue using impact-ordered exact traversal as the correctness harness.
+
+Do not promote the current Python simulator as an efficiency estimate for native
+runtime. It proves exactness and exposes sorted-entry savings, but its
+random-access rescoring path is too slow and too pessimistic.
+
+Next M1004 work should focus on native-friendly scoring:
+
+1. Replace per-frontier-doc full rescoring with accumulator reuse or compact
+   doc-term payloads.
+2. Add a lightweight runtime-safe utility gate so `fiqa`-like queries can use
+   stronger SAE utility while `nfcorpus`-like queries stay conservative.
+3. Validate on at least one larger dataset after the scoring path is optimized.
