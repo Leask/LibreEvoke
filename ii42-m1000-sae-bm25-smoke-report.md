@@ -1816,3 +1816,95 @@ Next M1009 should move both phases into a native-shaped traversal:
 2. Keep M1008 sorted-posting intersection for exact finalization.
 3. Re-test `fiqa q50/q120`; success means exact top-k plus acceptable wall-time
    without `skip-full` becoming the main proof surface.
+
+### M1009 Follow-Up: Batched Array-Backed Accumulator
+
+M1009 moves the accumulator itself toward a native-shaped execution model:
+
+1. Keep the same impact-ordered traversal and frontier stopping rule.
+2. Replace one-entry-at-a-time heap traversal with batched per-term slices.
+3. Store accumulator scores in a dense NumPy array instead of a Python score
+   dictionary.
+4. Keep M1008 sorted-posting intersection for exact finalization.
+
+This is still exact on fully verified slices. Batching may over-read some
+entries before the next frontier check, but over-reading is safe: it only adds
+evidence before exact residual finalization and never drops candidates.
+
+Artifacts:
+
+- Script: `scripts/research_sae_m1009_batched_accumulator.py`
+- Outputs:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1009`
+- Remote run directory:
+  `/home/huoju/leask/runs/ii42-m1009-batched-accumulator-v1`
+
+Setup:
+
+- Checkpoint: `ii42-m190-m150-fusionnorm-strictscale-v1`
+- `doc_active_k=64`
+- `query_active_k=80`
+- `sae_scale=2.0`
+- Utility policy: M1003 conservative `multiplier_strength=0.5`
+- `batch_entries=64`
+
+#### Exactness And Quality
+
+| Dataset | Query Scope | Verify Mode | Exact Top-k | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | full exact | 323/323 | 0.3153 | 0.5623 | 0.3500 | 0.1635 |
+| `scifact` | 300 | full exact | 300/300 | 0.9632 | 0.7154 | 0.7494 | 0.7064 |
+| `fiqa` | 20 | full exact | 20/20 | 0.6639 | 0.4993 | 0.4054 | 0.3225 |
+| `fiqa` | 50 | skip full | n/a | 0.7084 | 0.5116 | 0.4378 | 0.3721 |
+| `fiqa` | 120 | skip full | n/a | 0.7474 | 0.5730 | 0.4923 | 0.4213 |
+
+Compared with M1008, the important change is operational: `fiqa q50` and
+`fiqa q120` now complete as practical skip-full canaries. M1008 `fiqa q50`
+remained dominated by Python heap traversal and had to be stopped.
+
+#### Layout Cost
+
+| Dataset | Query Scope | Entries/batch | Entry visits/query | Finalized docs/query | Intersection/legacy |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | 30.8 | 3,404.1 | 1,041.1 | 0.073 |
+| `scifact` | 300 | 49.5 | 9,711.9 | 3,032.7 | 0.083 |
+| `fiqa` | 20 | 62.9 | 108,401.4 | 34,707.0 | 0.070 |
+| `fiqa` | 50 | 62.4 | 105,701.5 | 35,286.3 | 0.072 |
+| `fiqa` | 120 | 62.6 | 113,320.2 | 36,475.8 | 0.068 |
+
+Readout:
+
+- Exactness holds on every full-verified surface, including `fiqa q20`.
+- The sorted-posting finalization shape remains stable: intersection work is
+  still about `7%` to `8%` of legacy term probes.
+- Batching converts high-fanout `fiqa` from an impractical Python-heap canary
+  into a practical execution surface.
+- Entry visits remain high on `fiqa` at about `100k+` per query. M1009 improves
+  interpreter overhead, but it does not yet reduce traversal work enough by
+  itself.
+
+#### M1009 Decision
+
+M1009 is the first end-to-end runtime-shape result that should be promoted.
+
+Promote:
+
+1. Keep batched/array-backed accumulator traversal as the next engine shape.
+2. Keep M1008 sorted-posting intersection finalization.
+3. Use `fiqa q120` as the high-fanout canary for future runtime work; it is now
+   practical enough to catch regressions.
+
+Do not promote:
+
+1. Do not stop at batched traversal. It reduces Python overhead but still reads
+   too many entries on `fiqa`.
+2. Do not use skip-full canaries as exactness proof. Exactness is proven on
+   `nfcorpus`, `scifact`, and `fiqa q20`; larger skip-full runs are cost and
+   wall-time signals.
+
+Next M1010 should reduce traversal work, not just traversal overhead:
+
+1. Add block-level upper bounds on top of the M1009 array-backed traversal.
+2. Skip low-impact blocks before they enter the accumulator.
+3. Compare exactness, entry visits, and wall-time against M1009 on
+   `nfcorpus`, `scifact`, `fiqa q20`, and `fiqa q120`.
