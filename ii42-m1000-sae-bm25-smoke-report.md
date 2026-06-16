@@ -723,3 +723,148 @@ The current best default candidate cap is not fixed yet:
 The next experiment should therefore test adaptive caps based on query length,
 lexical score concentration, SAE atom entropy, and predicted SAE fanout. It
 must not use dataset-specific profiles.
+
+## M1000.7 Dense Distance And Active Clipping Diagnosis
+
+M1000.7 answers the immediate question: how far is the M1000 unified
+SAE-BM25 route from dense on the same official corpus/query/qrel surface?
+
+Dense baseline artifact:
+
+- Remote:
+  `/home/huoju/leask/runs/ii42-m1000-official-unified-v1/dense_baseline_m1000_official.json`
+- Local:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/dense_baseline_m1000_official.json`
+
+The dense baseline was recomputed from the same M1000 official roots. As a
+sanity check, recomputed lexical BM25 exactly matched the M1000 official JSON
+metrics, so the query/qrel/doc-id surface is aligned.
+
+### Dense Distance
+
+| Dataset | Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| nfcorpus | dense | 0.3270 | 0.5786 | 0.3581 | 0.1680 |
+| nfcorpus | BM25+dense score fusion | 0.3299 | 0.5749 | 0.3556 | 0.1657 |
+| nfcorpus | M1000 full | 0.3207 | 0.5403 | 0.3425 | 0.1567 |
+| nfcorpus | M1000 cap500 | 0.3216 | 0.5397 | 0.3415 | 0.1564 |
+| scifact | dense | 0.9633 | 0.7223 | 0.7479 | 0.7136 |
+| scifact | BM25+dense score fusion | 0.9627 | 0.6952 | 0.7298 | 0.6882 |
+| scifact | M1000 full | 0.9760 | 0.7580 | 0.7882 | 0.7472 |
+| scifact | M1000 cap500 | 0.9767 | 0.7523 | 0.7836 | 0.7412 |
+| fiqa | dense | 0.8289 | 0.6017 | 0.5168 | 0.4576 |
+| fiqa | BM25+dense score fusion | 0.7981 | 0.5141 | 0.4397 | 0.3729 |
+| fiqa | M1000 full | 0.7583 | 0.5249 | 0.4448 | 0.3839 |
+| fiqa | M1000 cap500 | 0.7455 | 0.5179 | 0.4339 | 0.3736 |
+
+Readout:
+
+- `scifact` is already beyond dense on every listed metric.
+- `nfcorpus` is close on Recall@100 but still behind on MRR/NDCG/MAP.
+- `fiqa` is the real remaining blocker. The full M1000 row is behind dense by
+  about `0.0706` Recall@100, `0.0769` MRR@20, `0.0720` NDCG@10, and `0.0737`
+  MAP@100.
+
+This means the route is not generally weak. It is dataset/query-shape sensitive.
+The next work should focus on why `fiqa` misses dense-retrieved relevant docs.
+
+### fiqa Gap Decomposition
+
+Artifact:
+
+- Remote:
+  `/home/huoju/leask/runs/ii42-m1000-official-unified-v1/fiqa_dense_gap_diagnostic_m1000.json`
+- Local:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/fiqa_dense_gap_diagnostic_m1000.json`
+
+| Source | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| BM25 | 0.4972 | 0.2881 | 0.2267 | 0.1817 |
+| dense | 0.8289 | 0.6017 | 0.5168 | 0.4576 |
+| SAE-BM25 | 0.7387 | 0.4998 | 0.4188 | 0.3622 |
+| M1000 unified full | 0.7583 | 0.5249 | 0.4447 | 0.3838 |
+| M1000 unified cap500 | 0.7463 | 0.5170 | 0.4338 | 0.3735 |
+
+Coverage view:
+
+| Pool | Mean qrel recall | Query any-hit rate |
+| --- | ---: | ---: |
+| BM25 top100 | 0.4972 | 0.6991 |
+| dense top100 | 0.8289 | 0.9306 |
+| SAE top100 | 0.7387 | 0.8719 |
+| M1000 unified top100 | 0.7583 | 0.8935 |
+| BM25 top100 union SAE top100 | 0.7826 | 0.9090 |
+| dense top100 union SAE top100 | 0.8413 | 0.9367 |
+| BM25 union SAE union dense | 0.8557 | 0.9460 |
+
+Miss accounting over `1706` qrel instances:
+
+- `171` qrel instances are dense hits but M1000 unified misses.
+- Of those, `111` are not in the BM25-or-SAE top100 pool at all.
+- `60` are in the BM25-or-SAE pool but lose during unified ranking.
+- M1000 also finds `31` qrel instances that dense misses.
+
+Interpretation:
+
+The fiqa gap is mostly an admission/representation gap, not just a final
+fusion-score bug. The BM25-or-SAE top100 union reaches only `0.7826` recall,
+which is below dense top100 at `0.8289`. A scorer can recover the `60` pool
+misses, but not the `111` relevant docs that never enter the sparse pool.
+
+### Active Clipping Sweep
+
+Artifact:
+
+- Remote:
+  `/home/huoju/leask/runs/ii42-m1000-active-sweep-v1/fiqa_active_sweep_m1000.json`
+- Local:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/fiqa_active_sweep_m1000.json`
+
+Focused sweep:
+
+- `doc_active_k`: `64, 96, 128`
+- `query_active_k`: `80, 128`
+- `sae_df_max_ratio`: `0`
+- `sae_scale`: `2.0`
+- `admission_cap`: `500`
+
+Top rows:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Avg touched docs |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| d64 q80 weighted full | 0.7583 | 0.5249 | 0.4447 | 0.3838 | 54,385.4 |
+| d64 q128 weighted full | 0.7634 | 0.5286 | 0.4483 | 0.3866 | 54,766.2 |
+| d96 q80 weighted full | 0.7619 | 0.5363 | 0.4553 | 0.3932 | 55,166.2 |
+| d96 q128 weighted full | 0.7622 | 0.5380 | 0.4581 | 0.3944 | 55,545.0 |
+| d128 q128 weighted full | 0.7622 | 0.5380 | 0.4581 | 0.3944 | 55,545.0 |
+| d96 q128 weighted cap500 | 0.7492 | 0.5309 | 0.4453 | 0.3813 | 890.1 |
+
+Readout:
+
+- Increasing `query_active_k` from `80` to `128` helps, but only modestly.
+- Increasing `doc_active_k` from `64` to `96` helps top-rank metrics.
+- Increasing `doc_active_k` from `96` to `128` gives no additional benefit.
+  This checkpoint effectively saturates around `doc_active_k=96`.
+- Active clipping is not the main fiqa blocker. The best full row improves
+  over M1000.5 by only about `+0.0039` Recall@100 and `+0.0135` NDCG@10, still
+  far from dense.
+
+### Updated M1000.7 Decision
+
+The current delta is small on `nfcorpus` and favorable on `scifact`, but not on
+`fiqa`. `fiqa` proves that global-document SAE atoms still miss dense semantic
+evidence that does not enter the BM25-or-SAE top100 pool.
+
+Do not spend more time on larger active budgets. The next credible experiment
+is M1000.8 segment/sentence pooling:
+
+1. Split document text into sentence/word windows.
+2. Embed each segment with the same PPLX model.
+3. Encode segment embeddings through the SAE.
+4. Sum-pool segment atoms to document-level atom term frequency.
+5. Apply post-pool active clipping.
+6. Score with SAE-BM25 and unified lexical+SAE BM25.
+
+This is closer to the paper than global embedding SAE atoms. It tests whether
+text needs patch-like local evidence before SAE atoms become a dense-equivalent
+first-stage representation.
