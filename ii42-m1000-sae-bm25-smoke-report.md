@@ -1722,3 +1722,97 @@ Next M1008 should be a compact native-shape prototype:
    proxy before touching PostgreSQL.
 3. Re-run `fiqa q50/q120` and compare exactness, intersection ops, and wall
    time against M1006/M1007 Python paths.
+
+### M1008 Follow-Up: NumPy Sorted-Posting Intersection
+
+M1008 turns the M1007 native lower-bound model into an executable
+native-shaped proxy:
+
+1. Reuse the same accumulator + residual exact admission path.
+2. Convert lexical and SAE postings into sorted `doc_id` NumPy arrays plus
+   aligned impact arrays.
+3. Finalize scores by vectorized `searchsorted` intersection between each
+   active term's posting list and the residual finalized doc set.
+
+The goal is not to prove PostgreSQL latency yet. The goal is narrower: confirm
+that term-major intersection is executable, exact on verified slices, and
+still preserves the `7%-8%` finalization cost shape from M1007.
+
+Artifacts:
+
+- Script: `scripts/research_sae_m1008_numpy_intersection.py`
+- Outputs:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1008`
+- Remote run directory:
+  `/home/huoju/leask/runs/ii42-m1008-numpy-intersection-v1`
+
+Setup remains identical to M1006/M1007:
+
+- Checkpoint: `ii42-m190-m150-fusionnorm-strictscale-v1`
+- `doc_active_k=64`
+- `query_active_k=80`
+- `sae_scale=2.0`
+- Utility policy: M1003 conservative `multiplier_strength=0.5`
+
+#### Exactness And Quality
+
+| Dataset | Query Scope | Verify Mode | Exact Top-k | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | full exact | 323/323 | 0.3153 | 0.5623 | 0.3500 | 0.1635 |
+| `scifact` | 300 | full exact | 300/300 | 0.9632 | 0.7154 | 0.7494 | 0.7064 |
+| `fiqa` | 10 | full exact | 10/10 | 0.7012 | 0.5750 | 0.4950 | 0.3915 |
+| `fiqa` | 20 | skip full | n/a | 0.6639 | 0.4993 | 0.4054 | 0.3225 |
+| `fiqa` | 50 | skip full | n/a | 0.7084 | 0.5116 | 0.4378 | 0.3721 |
+
+`skip full` means the M1008 path is evaluated directly, but full exact scoring
+is not recomputed in the same run. This is only used after exactness is already
+validated on `nfcorpus`, `scifact`, and `fiqa q10`, because the Python full
+scorer dominates high-fanout `fiqa` wall-time.
+
+#### Layout Cost
+
+| Dataset | Query Scope | NumPy intersection/legacy | Positive/legacy | Positive/intersection |
+| --- | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | 0.074 | 0.022 | 0.299 |
+| `scifact` | 300 | 0.083 | 0.039 | 0.471 |
+| `fiqa` | 10 | 0.076 | 0.031 | 0.408 |
+| `fiqa` | 20 | 0.074 | 0.029 | 0.394 |
+| `fiqa` | 50 | 0.073 | 0.030 | 0.415 |
+
+Readout:
+
+- M1008 reproduces the M1007 cost shape in an executable vectorized path:
+  finalization work stays near `7%` to `8%` of legacy term probes.
+- Exactness holds on all full-verified surfaces: `nfcorpus`, `scifact`, and
+  `fiqa q10`.
+- `fiqa q50` no longer needs full exact rescoring to compute the M1008 ranking
+  and cost, but the Python accumulator heap traversal remains single-core and
+  still dominates wall-time on high-fanout canaries.
+
+#### M1008 Decision
+
+M1008 confirms the term-major direction, but it also shows that finalization
+alone is not enough.
+
+Promote:
+
+1. Keep sorted-posting / vectorized-intersection finalization as the preferred
+   physical layout.
+2. Treat `7%-8%` finalization work as a credible native target.
+3. Keep exact parity tests on small/medium surfaces before any larger
+   skip-full run.
+
+Do not promote:
+
+1. Do not treat the current Python accumulator + NumPy finalizer as production
+   latency evidence.
+2. Do not continue optimizing only the finalizer. The next high-fanout
+   bottleneck is accumulator traversal and threshold maintenance.
+
+Next M1009 should move both phases into a native-shaped traversal:
+
+1. Replace the Python heap accumulator with an array-backed impact traversal or
+   WAND/MaxScore-style block iterator.
+2. Keep M1008 sorted-posting intersection for exact finalization.
+3. Re-test `fiqa q50/q120`; success means exact top-k plus acceptable wall-time
+   without `skip-full` becoming the main proof surface.
