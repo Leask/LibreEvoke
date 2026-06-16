@@ -2075,3 +2075,144 @@ Next directions:
    mass, and test whether a safe two-level bound can avoid opening all blocks.
 3. Explore lossy candidate admission only as a clearly separated recall/cost
    tradeoff; keep M1008/M1009 as the exact finalization baseline.
+
+### M1012-M1014 Follow-Up: Tightening Block Bounds
+
+M1011 showed that naive per-term block max scores are exact but too loose.
+M1012-M1014 test whether the problem is block pruning itself or only the bound
+definition.
+
+#### M1012: Block Top-r Head/Tail Bound
+
+M1012 tests a two-level exact bound:
+
+1. Open a doc block.
+2. Decode only the top-r postings per active term inside the block.
+3. Use the next posting impact as a per-term tail max.
+4. Finalize only docs whose head score plus tail frontier can still reach the
+   current threshold.
+
+Artifacts:
+
+- Script: `scripts/research_sae_m1012_block_head_tail.py`
+- Outputs:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1012`
+- Remote run directory:
+  `/home/huoju/leask/runs/ii42-m1012-block-head-tail-v1`
+
+`fiqa q20`, block512:
+
+| Head per term | Exact Top-k | Skip Block Ratio | Finalized Docs/query | Work/full |
+| ---: | ---: | ---: | ---: | ---: |
+| 1 | 20/20 | 0.000 | 55,421.5 | 1.034 |
+| 2 | 20/20 | 0.000 | 55,421.5 | 1.065 |
+| 4 | 20/20 | 0.000 | 55,421.5 | 1.117 |
+| 8 | 20/20 | 0.000 | 55,345.9 | 1.199 |
+
+M1012 readout:
+
+- Exactness holds, but the tail frontier remains too high.
+- The route falls back to finalizing almost every touched document.
+- Larger head sizes only add work before the exact finalizer.
+- Do not promote top-r head/tail as currently defined.
+
+#### M1013: Oracle Exact Block-Max Diagnostic
+
+M1013 is not a runtime proposal. It computes the true max score for each block
+from full scores, then simulates ideal block pruning. This measures the upper
+limit of block-level pruning if metadata were perfect.
+
+Artifacts:
+
+- Script: `scripts/research_sae_m1013_oracle_block_max.py`
+- Outputs:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1013`
+- Remote run directory:
+  `/home/huoju/leask/runs/ii42-m1013-oracle-block-max-v1`
+
+`fiqa q120`:
+
+| Block Size | Exact Top-k | Skip Block Ratio | Oracle decoded/full | M1011 loose/exact |
+| ---: | ---: | ---: | ---: | ---: |
+| 512 | 120/120 | 0.414 | 0.589 | 4.62 |
+| 64 | 120/120 | 0.895 | 0.110 | 2.72 |
+
+M1013 readout:
+
+- Block-level pruning has real potential. With perfect block max, block64 could
+  decode only about `11%` of full postings on `fiqa q120`.
+- M1011 fails because the upper bound is loose, not because block pruning is
+  inherently useless.
+- The gap between naive block max and oracle block max is large enough to
+  justify a tighter metadata route.
+
+#### M1014: Membership-Aware Safe Block Bound
+
+M1014 tests a safe bound between M1011 and the oracle:
+
+1. For each active term/block, apply that term's block max only to the docs
+   that actually contain the term.
+2. Take the max doc-level upper score inside the block.
+3. Traverse blocks by this membership-aware upper bound.
+4. Finalize opened blocks exactly using the full score surface for diagnostic
+   validation.
+
+This simulates a native bitmap/bitset metadata design: the Python canary loops
+over doc memberships, but a real engine would evaluate block membership with
+bitset word operations.
+
+Artifacts:
+
+- Script: `scripts/research_sae_m1014_membership_block_bound.py`
+- Outputs:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1014`
+- Remote run directory:
+  `/home/huoju/leask/runs/ii42-m1014-membership-block-bound-v1`
+
+`fiqa q120`:
+
+| Block Size | Exact Top-k | Skip Block Ratio | Decoded/full | Membership upper/exact | Bitset word ops/query |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 512 | 120/120 | 0.036 | 0.979 | 1.37 | 70,790.5 |
+| 256 | 120/120 | 0.183 | 0.862 | 1.33 | 63,021.1 |
+| 128 | 120/120 | 0.458 | 0.601 | 1.29 | 53,630.3 |
+| 64 | 120/120 | 0.725 | 0.320 | 1.23 | 43,131.8 |
+
+M1014 readout:
+
+- Exactness holds on the high-fanout `fiqa q120` surface.
+- Membership-aware upper bounds are much tighter than M1011's naive block max:
+  about `1.2x` to `1.4x` over exact block max instead of `2.7x` to `4.6x`.
+- Block64 is the first block-pruning result that materially improves traversal:
+  decoded/full drops to `0.320`.
+- This does not yet beat the oracle bound (`0.110` at block64), but it is close
+  enough to justify a native bitset/block-metadata design.
+- The Python canary's `membership_doc_visits/full` is still `1.0` because it
+  materializes membership by iterating postings. The relevant native proxy is
+  the bitset word-op count, not Python loop work.
+
+#### M1012-M1014 Decision
+
+Promote M1014 as the next engineering direction, not as a finished runtime.
+
+Do not promote:
+
+1. M1012 top-r head/tail finalization.
+2. M1011 naive per-term block max.
+3. Any lossy admission route yet.
+
+Promote:
+
+1. Doc blocks should be small, with block64 currently the best signal.
+2. Store per-term block membership as bitsets or equivalent compressed bitmap
+   metadata.
+3. Compute membership-aware block upper bounds before exact finalization.
+4. Keep M1008/M1009 exact scoring for opened candidate blocks.
+
+Next concrete work:
+
+1. Build an executable bitset simulator that uses word-level operations instead
+   of Python per-doc membership loops.
+2. Track both word ops and decoded postings against M1009 on `fiqa q120`.
+3. If the bitset simulator preserves M1014's decoded savings with acceptable
+   metadata cost, move the design into a native payload layout draft.
