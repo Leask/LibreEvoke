@@ -2216,3 +2216,76 @@ Next concrete work:
 2. Track both word ops and decoded postings against M1009 on `fiqa q120`.
 3. If the bitset simulator preserves M1014's decoded savings with acceptable
    metadata cost, move the design into a native payload layout draft.
+
+### M1015 Follow-Up: Word-Level Bitset Membership Bound
+
+M1015 implements the M1014 direction as an executable bitset simulator.
+
+The canary keeps the same safe upper-bound semantics as M1014, but changes the
+membership representation:
+
+1. Use block64 so each doc block is one 64-bit word.
+2. Store each active term/block membership as a 64-bit mask.
+3. Add each term's weighted block max only to the lanes enabled by the mask.
+4. Traverse blocks by the resulting membership-aware max lane score.
+5. Finalize opened blocks exactly against the full score surface for diagnostic
+   validation.
+
+The Python implementation uses NumPy lane updates for clarity, but the cost
+model now exposes native-relevant `bitset_word_ops`.
+
+Artifacts:
+
+- Script: `scripts/research_sae_m1015_bitset_membership_bound.py`
+- Outputs:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1015`
+- Remote run directory:
+  `/home/huoju/leask/runs/ii42-m1015-bitset-membership-bound-v1`
+
+#### Exactness And Quality
+
+| Dataset | Query Scope | Block Size | Exact Top-k | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | 64 | 323/323 | 0.3153 | 0.5623 | 0.3500 | 0.1635 |
+| `scifact` | 300 | 64 | 300/300 | 0.9632 | 0.7154 | 0.7494 | 0.7064 |
+| `fiqa` | 120 | 64 | 120/120 | 0.7474 | 0.5730 | 0.4923 | 0.4213 |
+
+#### Runtime Proxy
+
+| Dataset | Query Scope | Skip Block Ratio | Decoded/full | Bitset word/full | Bitset word ops/query | Upper/exact |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | 0.210 | 0.847 | 0.195 | 1,438.9 | 1.10 |
+| `scifact` | 300 | 0.120 | 0.895 | 0.152 | 4,147.8 | 1.17 |
+| `fiqa` | 120 | 0.725 | 0.320 | 0.176 | 43,131.8 | 1.23 |
+
+M1015 readout:
+
+- Exactness holds across all verified surfaces.
+- On high-fanout `fiqa q120`, block64 bitset membership preserves M1014's
+  decoded savings: `decoded/full=0.320`.
+- The metadata-side proxy is now plausible for native execution:
+  `bitset_word/full=0.176` on `fiqa q120`.
+- Small corpora still show less decoded-posting reduction because the top-k
+  threshold cannot prune many blocks, but exactness and word-op accounting are
+  stable.
+
+#### M1015 Decision
+
+Promote M1015 as the best current M1000 runtime-engine direction.
+
+This is the first path that satisfies all of these:
+
+1. Keeps exact top-k.
+2. Improves traversal work materially on a high-fanout canary.
+3. Has a plausible native metadata shape.
+4. Preserves M1008/M1009 exact finalization as the correctness floor.
+
+Next concrete work:
+
+1. Draft the native payload layout:
+   term -> block id -> membership word, block max, compressed postings.
+2. Implement a lower-level C or C-like simulator for block64 bitset scoring.
+3. Compare wall time against M1009 on `fiqa q120`, not just decoded/word-op
+   proxies.
+4. If the C simulator is stable, port the layout into the read-only PostgreSQL
+   payload path.
