@@ -1908,3 +1908,79 @@ Next M1010 should reduce traversal work, not just traversal overhead:
 2. Skip low-impact blocks before they enter the accumulator.
 3. Compare exactness, entry visits, and wall-time against M1009 on
    `nfcorpus`, `scifact`, `fiqa q20`, and `fiqa q120`.
+
+### M1010 Follow-Up: Impact-Order Block Upper-Bound Skipping
+
+M1010 tests a conservative exact block-skip layer on top of M1009:
+
+1. Keep impact-ordered traversal.
+2. Process postings in `block_entries=64` blocks.
+3. Before accumulating a block, compute a per-doc upper bound:
+   current score + the block's exact current-term impact + remaining unseen
+   term heads.
+4. Skip the block only if every doc in the block is still below the current
+   top-k threshold.
+
+This is an exactness-preserving test. It is intentionally conservative: if the
+bound is not strong enough, it should process the block rather than risk
+dropping a candidate.
+
+Artifacts:
+
+- Script: `scripts/research_sae_m1010_block_skip.py`
+- Outputs:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1010`
+- Remote run directory:
+  `/home/huoju/leask/runs/ii42-m1010-block-skip-v1`
+
+#### Exactness And Quality
+
+| Dataset | Query Scope | Verify Mode | Exact Top-k | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | full exact | 323/323 | 0.3153 | 0.5623 | 0.3500 | 0.1635 |
+| `scifact` | 300 | full exact | 300/300 | 0.9632 | 0.7154 | 0.7494 | 0.7064 |
+| `fiqa` | 120 | skip full | n/a | 0.7474 | 0.5730 | 0.4923 | 0.4213 |
+
+#### Traversal Cost
+
+| Dataset | Query Scope | Check Every | Entry visits/query | Considered entries/query | Skip entry ratio | Intersection/legacy |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | 256 | 3,403.6 | 3,404.7 | 0.0009 | 0.073 |
+| `scifact` | 300 | 256 | 9,712.1 | 9,712.1 | 0.0000 | 0.083 |
+| `fiqa` | 120 | 256 | 113,320.2 | 113,320.2 | 0.0000 | 0.068 |
+| `fiqa` | 120 | 64 | 113,217.0 | 113,217.0 | 0.0000 | 0.067 |
+
+Readout:
+
+- Exactness holds on the full-verified surfaces.
+- The block upper bound is too loose in the current impact-order traversal.
+  It almost never skips blocks.
+- Lowering `check_every` from `256` to `64` does not make the route useful; it
+  increases threshold-maintenance overhead while still producing no meaningful
+  skipping.
+
+#### M1010 Decision
+
+Do not promote this exact block-skip shape.
+
+What this result rules out:
+
+1. Simple impact-order block upper bounds are not enough to reduce entry visits.
+2. More frequent threshold checks do not fix the issue.
+3. Continuing to tune `block_entries` around this formulation is unlikely to be
+   productive.
+
+What remains valuable:
+
+1. M1009 batched accumulator remains the best current runtime shape.
+2. M1008 sorted-posting finalization remains the right exact finalizer.
+3. The next pruning attempt needs a real MaxScore/WAND-style layout, not a
+   bolt-on bound over impact-order traversal.
+
+Next M1011 should change the traversal geometry:
+
+1. Build doc-id-ordered blocks with per-term block max scores.
+2. Evaluate a WAND/MaxScore-style pivot over doc blocks or block IDs.
+3. Keep exact finalization with M1008/M1009 machinery.
+4. Promote only if entry visits drop materially on `fiqa q120` while exactness
+   remains verified on smaller full-exact slices.
