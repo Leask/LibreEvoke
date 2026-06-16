@@ -16,6 +16,14 @@ Environment:
   CANDIDATE_K         Defaults to 300.
   BM25_CANDIDATE_K    Defaults to 0.
   SAE_CANDIDATE_K     Defaults to 0.
+  LATENT_CANDIDATE_K  Defaults to 0.
+  LATENT_FUSED_CANDIDATE_K
+                       Defaults to 0.
+  LATENT_WEIGHT       Defaults to 1.0.
+  LATENT_QUERY_K3     Defaults to 8.0.
+  BM25_POSTING_CACHE  Optional query-vocabulary BM25 posting cache path.
+  SAE_DF_CACHE        Optional M310 SAE atom DF cache path.
+  SAE_POSTING_CACHE   Optional M310 clipped document SAE posting cache path.
   NO_FORCE_POSITIVES  Set to 1 for strict gates without qrel injection.
   DOC_BATCH_SIZE      Defaults to 4096.
   ENCODE_BATCH_SIZE   Defaults to 4096.
@@ -51,6 +59,13 @@ MAX_QUERIES="${MAX_QUERIES:-0}"
 CANDIDATE_K="${CANDIDATE_K:-300}"
 BM25_CANDIDATE_K="${BM25_CANDIDATE_K:-0}"
 SAE_CANDIDATE_K="${SAE_CANDIDATE_K:-0}"
+LATENT_CANDIDATE_K="${LATENT_CANDIDATE_K:-0}"
+LATENT_FUSED_CANDIDATE_K="${LATENT_FUSED_CANDIDATE_K:-0}"
+LATENT_WEIGHT="${LATENT_WEIGHT:-1.0}"
+LATENT_QUERY_K3="${LATENT_QUERY_K3:-8.0}"
+BM25_POSTING_CACHE="${BM25_POSTING_CACHE:-}"
+SAE_DF_CACHE="${SAE_DF_CACHE:-}"
+SAE_POSTING_CACHE="${SAE_POSTING_CACHE:-}"
 NO_FORCE_POSITIVES="${NO_FORCE_POSITIVES:-0}"
 DOC_BATCH_SIZE="${DOC_BATCH_SIZE:-4096}"
 ENCODE_BATCH_SIZE="${ENCODE_BATCH_SIZE:-4096}"
@@ -72,6 +87,16 @@ echo "[m307_runner] qrels_path=${QRELS_PATH}" | tee -a "${LOG_PATH}"
 echo "[m307_runner] checkpoint=${CHECKPOINT}" | tee -a "${LOG_PATH}"
 echo "[m307_runner] no_force_positives=${NO_FORCE_POSITIVES}" \
     | tee -a "${LOG_PATH}"
+echo "[m307_runner] latent_candidate_k=${LATENT_CANDIDATE_K}" \
+    | tee -a "${LOG_PATH}"
+echo "[m307_runner] latent_fused_candidate_k=${LATENT_FUSED_CANDIDATE_K}" \
+    | tee -a "${LOG_PATH}"
+echo "[m307_runner] latent_weight=${LATENT_WEIGHT}" | tee -a "${LOG_PATH}"
+echo "[m307_runner] bm25_posting_cache=${BM25_POSTING_CACHE}" \
+    | tee -a "${LOG_PATH}"
+echo "[m307_runner] sae_df_cache=${SAE_DF_CACHE}" | tee -a "${LOG_PATH}"
+echo "[m307_runner] sae_posting_cache=${SAE_POSTING_CACHE}" \
+    | tee -a "${LOG_PATH}"
 echo "[m307_runner] shard=${QUERY_SHARD_INDEX}/${QUERY_SHARD_COUNT}" \
     | tee -a "${LOG_PATH}"
 
@@ -88,6 +113,13 @@ docker run --rm --gpus all --ipc=host \
     -e CANDIDATE_K="${CANDIDATE_K}" \
     -e BM25_CANDIDATE_K="${BM25_CANDIDATE_K}" \
     -e SAE_CANDIDATE_K="${SAE_CANDIDATE_K}" \
+    -e LATENT_CANDIDATE_K="${LATENT_CANDIDATE_K}" \
+    -e LATENT_FUSED_CANDIDATE_K="${LATENT_FUSED_CANDIDATE_K}" \
+    -e LATENT_WEIGHT="${LATENT_WEIGHT}" \
+    -e LATENT_QUERY_K3="${LATENT_QUERY_K3}" \
+    -e BM25_POSTING_CACHE="${BM25_POSTING_CACHE}" \
+    -e SAE_DF_CACHE="${SAE_DF_CACHE}" \
+    -e SAE_POSTING_CACHE="${SAE_POSTING_CACHE}" \
     -e NO_FORCE_POSITIVES="${NO_FORCE_POSITIVES}" \
     -e DOC_BATCH_SIZE="${DOC_BATCH_SIZE}" \
     -e ENCODE_BATCH_SIZE="${ENCODE_BATCH_SIZE}" \
@@ -103,6 +135,15 @@ set -euo pipefail
 extra_args=()
 if [ "${NO_FORCE_POSITIVES}" = "1" ]; then
     extra_args+=(--no-force-positives)
+fi
+if [ -n "${SAE_DF_CACHE}" ]; then
+    extra_args+=(--sae-df-cache "${SAE_DF_CACHE}")
+fi
+if [ -n "${BM25_POSTING_CACHE}" ]; then
+    extra_args+=(--bm25-posting-cache "${BM25_POSTING_CACHE}")
+fi
+if [ -n "${SAE_POSTING_CACHE}" ]; then
+    extra_args+=(--sae-posting-cache "${SAE_POSTING_CACHE}")
 fi
 test -f "${DATASET_ROOT}/documents.jsonl"
 test -f "${DATASET_ROOT}/queries.jsonl"
@@ -121,6 +162,10 @@ PYTHONPATH=scripts:/diffsae-codex/src python3 \
     --candidate-k "${CANDIDATE_K}" \
     --bm25-candidate-k "${BM25_CANDIDATE_K}" \
     --sae-candidate-k "${SAE_CANDIDATE_K}" \
+    --latent-candidate-k "${LATENT_CANDIDATE_K}" \
+    --latent-fused-candidate-k "${LATENT_FUSED_CANDIDATE_K}" \
+    --latent-weight "${LATENT_WEIGHT}" \
+    --latent-query-k3 "${LATENT_QUERY_K3}" \
     --doc-batch-size "${DOC_BATCH_SIZE}" \
     --encode-batch-size "${ENCODE_BATCH_SIZE}" \
     --doc-active-k "${DOC_ACTIVE_K}" \
