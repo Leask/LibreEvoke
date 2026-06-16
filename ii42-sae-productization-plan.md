@@ -1,6 +1,6 @@
 # II-42 SAE Productization Plan
 
-Date: 2026-06-13
+Date: 2026-06-15
 
 ## Purpose
 
@@ -61,6 +61,9 @@ Implemented and verified:
 - non-throwing model index/runtime status helpers;
 - ONNX Runtime C API loader/version discovery;
 - CPU ONNX Runtime build wiring when the development package is available;
+- ONNX Runtime provider contract for `cpu`, `cuda`, `coreml`, and explicit
+  `auto` selection, with active-provider diagnostics in direct and shared
+  runtime paths;
 - shared runtime-service status, bounded FIFO queue diagnostics, and
   cancellation/restart recovery counters;
 - tiny ONNX fixture execution through the shared runtime worker when ii42 is
@@ -87,6 +90,28 @@ Current product invariants:
 
 Historical research documents may still describe earlier experiments. This
 product plan is the canonical shape for the product path.
+
+## Engineering Maturity Status
+
+The engineering track is in release-hardening, not architecture discovery.
+Model quality remains outside this document. The remaining work is to prove the
+same model-swappable path under larger scale, failure, packaging, and operation
+conditions.
+
+| Area | Current State | Productization Gap |
+| --- | --- | --- |
+| Product SQL entrypoint | `ii42_model_search(...)` is the string-first path | Keep stable while final model artifacts change |
+| Shared runtime service | Resilient bounded FIFO queue with cancel/orphan/restart counters | Size queue, worker pool, and memory under real model latency |
+| Backend model ownership | Caller backends do not own model sessions | Keep this invariant in every new runtime/provider path |
+| Mutable lifecycle | BM25 and SAE share one sparse-posting lifecycle | Stress concurrent DML, VACUUM, restart, fold, rebuild, and shared-preload warmup |
+| Generation build | Resumable control path exists | Add large-corpus stress, batching/amortization, publish/rollback, and artifact retention checks |
+| Runtime implementation | Tiny ONNX fixture validates ABI, provider selection, and worker path | Replace fixture semantics with promoted model checkout semantics |
+| Packaging | Build supports optional ONNX Runtime and provider diagnostics | Define default CPU package and optional CUDA/CoreML provider packages |
+| Quality gate | Not an engineering prerequisite | Must pass before dense-removal product claims |
+
+The release-hardening rule is simple: if a gap can be validated with fixtures,
+synthetic corpora, or a replaceable model checkout, it belongs to engineering
+and should be completed before model nomination.
 
 ## Lifecycle Contract
 
@@ -175,10 +200,14 @@ operator or setup/teardown helpers according to deployment policy.
 
 Core smoke coverage:
 
+- `scripts/run_product_maturity_suite.py`
 - `scripts/test_model_registry_smoke.py`
 - `scripts/test_runtime_service_temp_pg.py`
 - `scripts/test_runtime_service_required_smoke.py`
 - `scripts/test_runtime_service_privilege_smoke.py`
+- `scripts/test_runtime_service_restart_smoke.py`
+- `scripts/test_model_generation_build_job_smoke.py`
+- `scripts/test_model_generation_build_job_restart_smoke.py`
 - `scripts/test_model_lifecycle_medium_perf.py`
 - `scripts/benchmark_ii42_product_path.py`
 - `scripts/test_product_convergence_inventory.py`
@@ -211,6 +240,101 @@ asserts that product text query is unavailable without shared preload. The
 shared-worker proof belongs to `test_runtime_service_temp_pg.py`, and ordinary
 role/product entrypoint proof belongs to `test_runtime_service_privilege_smoke.py`.
 
+## Product Maturity Stress Matrix
+
+These checks are the current engineering release surface. They intentionally do
+not assert final retrieval quality.
+
+| Surface | Command | Release Meaning |
+| --- | --- | --- |
+| Product maturity suite | `python3 scripts/run_product_maturity_suite.py --pg-bin /opt/homebrew/opt/postgresql@18/bin --output /Volumes/Betty/Tmp/ii42_product_maturity_suite.json` | One command checks the model-independent engineering release surface |
+| Static convergence inventory | `python3 scripts/test_product_convergence_inventory.py` | Active product docs, SQL, C, and smokes still use the converged shape |
+| Runtime service without preload | `python3 scripts/test_runtime_service_required_smoke.py --pg-bin /opt/homebrew/opt/postgresql@18/bin` | Product text query fails cleanly instead of loading a model in caller backend |
+| Runtime service with preload | `python3 scripts/test_runtime_service_temp_pg.py --pg-bin /opt/homebrew/opt/postgresql@18/bin` | Shared worker, FIFO queue, product query, semantic maintenance, and privilege boundaries work |
+| Runtime privilege boundary | `python3 scripts/test_runtime_service_privilege_smoke.py --pg-bin /opt/homebrew/opt/postgresql@18/bin` | Ordinary roles can use granted product search but cannot submit arbitrary model paths |
+| Runtime worker restart | `python3 scripts/test_runtime_service_restart_smoke.py --pg-bin /opt/homebrew/opt/postgresql@18/bin --restart-wait-seconds 80` | Shared runtime worker can be restarted by PostgreSQL and product search still uses shared ownership |
+| Generation build job | `python3 scripts/test_model_generation_build_job_smoke.py --pg-bin /opt/homebrew/opt/postgresql@18/bin --docs 1024 --chunk-rows 257` | Chunk resume, publish, product query, and explicit staging cleanup are coherent |
+| Generation build restart | `python3 scripts/test_model_generation_build_job_restart_smoke.py --pg-bin /opt/homebrew/opt/postgresql@18/bin --docs 2048 --chunk-rows 257` | Partial progress and staging data survive PostgreSQL restart and resume to publish |
+| Mutable lifecycle medium smoke | `python3 scripts/test_model_lifecycle_medium_perf.py --docs 50000` | Build/query/DML/debt/maintenance/reindex/drop lifecycle is coherent |
+| Product path benchmark | `python3 scripts/benchmark_ii42_product_path.py --pg-bin /opt/homebrew/opt/postgresql@18/bin --bm25-docs 250000 --sae-docs 10000 --repeats 12 --concurrency 8` | Engineering latency, EXPLAIN, and concurrent product query behavior are measurable |
+
+Minimum maturity target before release candidate:
+
+- all runtime-service smokes pass on a runtime-enabled build;
+- generation build job smoke passes with chunk resume and explicit cleanup;
+- medium lifecycle smoke passes at `50k` synthetic documents;
+- product path benchmark passes at baseline settings and at one high-concurrency
+  stress point;
+- no product convergence inventory regression;
+- no caller-backend model session ownership in product query paths;
+- all final artifact-contract failures are explicit SQL errors or readiness
+  JSON, not backend crashes.
+
+Latest local maturity run, 2026-06-15:
+
+| Check | Result |
+| --- | --- |
+| Static convergence inventory | Pass |
+| Product scripts `py_compile` | Pass |
+| Runtime service required smoke | Pass |
+| Runtime service privilege smoke | Pass |
+| Runtime service temp PostgreSQL smoke | Pass |
+| Runtime service restart smoke | Pass, worker PID changed and product search recovered |
+| Generation build job smoke | Pass at `1024` source docs with `257`-row chunks |
+| Generation build restart smoke | Pass at `2048` source docs with `257`-row chunks |
+| Generation build medium stress | Pass at `20k` source docs with `1000`-row chunks |
+| Mutable lifecycle medium smoke | Pass at `50k` synthetic documents |
+| Product benchmark stress | Pass at `75k` BM25 docs, `12k` SAE docs, `96` concurrent product queries |
+| Product maturity suite | Pass, default nine steps with benchmark, `29.9 s` |
+| Product maturity restart suite | Pass, eight steps with restart smoke and no benchmark, `75.7 s` |
+
+Stress output:
+
+- maturity suite JSON:
+  `/Volumes/Betty/Tmp/ii42_product_maturity_suite_20260615_v2.json`;
+- suite benchmark JSON:
+  `/Volumes/Betty/Tmp/ii42_product_maturity_suite_20260615_v2.benchmark.json`;
+- restart suite JSON:
+  `/Volumes/Betty/Tmp/ii42_product_maturity_suite_20260615_restart.json`;
+- benchmark JSON:
+  `/Volumes/Betty/Tmp/ii42_product_maturity_20260615_c96.json`;
+- ONNX Runtime build: `enabled:api=26`;
+- local provider matrix, 2026-06-16:
+  `CPUExecutionProvider` and `CoreMLExecutionProvider` available; `cpu`,
+  `coreml`, and explicit `auto -> coreml` passed direct-debug and shared-worker
+  product-query checks for 5 iterations each; `cuda` skipped on local Mac
+  because `CUDAExecutionProvider` is unavailable;
+- `asa` CUDA provider matrix, 2026-06-16:
+  - Proxmox VMID `106` on `pve-rio` was changed from `x86-64-v2-AES` to
+    `x86-64-v3`, exposing `avx`, `avx2`, and `fma` to the guest;
+  - NVIDIA PyTorch container smoke passed on RTX 3090 after the CPU flag fix;
+  - Debian's `libonnxruntime-dev` package provides only
+    `CPUExecutionProvider`, `DnnlExecutionProvider`, and
+    `XnnpackExecutionProvider`;
+  - official `onnxruntime-linux-x64-gpu-1.21.0` plus local Python wheel cuDNN
+    runtime exposed `CUDAExecutionProvider`;
+  - `scripts/test_onnxruntime_provider_matrix.py --providers cuda auto cpu
+    --iterations 3 --strict` passed direct-debug and shared-worker checks on
+    ASA, with explicit `cuda -> cuda` and `auto -> cuda`.
+  - a follow-up `--iterations 20 --strict` stability smoke also passed on ASA:
+    `cuda`, `auto -> cuda`, and `cpu` completed 60 shared-worker requests with
+    `0` failures and queue max depth `1`;
+- build/link-order fix, 2026-06-16: ONNX Runtime `-L...` paths are now placed
+  in `PG_LDFLAGS` before PostgreSQL's default library search path, preventing
+  accelerator builds from accidentally linking against a distribution
+  CPU-only `libonnxruntime` under `/usr/lib`;
+- runtime requests after concurrency: `101`;
+- runtime successes after concurrency: `101`;
+- runtime failures: `0`;
+- FIFO queue max depth: `6` to `15` across stress runs;
+- FIFO queue waits: `94` to `96` across stress runs;
+- FIFO max wait: `8 ms` to `23 ms` across stress runs;
+- busy rejections: `0`;
+- canceled requests: `0`;
+- orphan responses: `0`;
+- worker recoveries: `0`;
+- product query backend model loading: disabled.
+
 ## Remaining Engineering Work
 
 1. Final model artifact contract:
@@ -221,14 +345,18 @@ role/product entrypoint proof belongs to `test_runtime_service_privilege_smoke.p
 2. Runtime service hardening after model nomination:
    - queue depth;
    - worker pool sizing;
-   - timeout policy;
-   - CPU/CUDA/CoreML provider fallback;
+   - cancellation and response-failure policy;
+   - release-grade CUDA package validation that avoids manual
+     `LD_LIBRARY_PATH` assembly and ships the required provider runtime
+     dependencies cleanly;
    - memory accounting and failure counters.
 3. Production generation build:
-   - model-runtime batching;
-   - large-corpus stress coverage for the generation build resumable job path;
+   - real model-runtime batching and amortization;
+   - larger real-corpus stress beyond the current `20k` synthetic build job
+     run;
    - safe publish/rollback around previous generations under failure;
-   - retention policy validation for staging atom tables and build artifacts.
+   - retention policy validation for old published generations and build
+     artifacts.
 4. Lifecycle stress testing:
    - crash/restart during debt processing;
    - concurrent writes and VACUUM;

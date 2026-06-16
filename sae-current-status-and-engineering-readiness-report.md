@@ -1,8 +1,108 @@
 # SAE Current Status And Engineering Readiness Report
 
-Date: 2026-06-05
+Date: 2026-06-16
 
 ## Executive Decision
+
+The current project state should be read as two separate tracks:
+
+1. Product engineering is active and may continue without waiting for the final
+   model checkpoint.
+2. Model quality and dense-removal claims remain gated by the training line and
+   official full-corpus quality/cost evidence.
+
+The engineering route has converged on this product shape:
+
+```text
+string query -> shared text-to-atoms runtime -> unified BM25+SAE sparse index
+```
+
+Current engineering status:
+
+- `ii42_model_search(...)` is the product-facing string query entrypoint.
+- Model sessions belong to the shared runtime holder, not caller backends.
+- Runtime encode requests use a bounded FIFO queue with cancellation,
+  orphan-response, and worker-restart recovery counters.
+- ONNX Runtime provider selection is explicit: fixture/model manifests can
+  request `cpu`, `cuda`, `coreml`, or `auto`, and runtime diagnostics report
+  both requested and active providers.
+- BM25 token postings and SAE atom postings share one sparse-posting lifecycle.
+- Mutable model-backed indexes use semantic debt, semantic deltas, tombstones,
+  and ordinary ii42 maintenance surfaces rather than a separate SAE scheduler.
+- The remaining engineering work is release hardening: final artifact contract,
+  runtime/provider packaging, large-corpus generation stress, lifecycle
+  crash/concurrency/VACUUM stress, and operational runbooks.
+
+Latest engineering maturity evidence, 2026-06-15:
+
+- `scripts/run_product_maturity_suite.py` passed all nine release-hardening
+  steps in `29.9 s`;
+- suite output:
+  `/Volumes/Betty/Tmp/ii42_product_maturity_suite_20260615_v2.json`;
+- benchmark output:
+  `/Volumes/Betty/Tmp/ii42_product_maturity_suite_20260615_v2.benchmark.json`;
+- restart suite output:
+  `/Volumes/Betty/Tmp/ii42_product_maturity_suite_20260615_restart.json`;
+- stress profile: `75k` BM25 docs, `12k` SAE docs, `96` concurrent product
+  text queries;
+- runtime requests/successes: `101` / `101`;
+- runtime failures, busy rejections, canceled requests, orphan responses, and
+  worker recoveries: all `0`;
+- FIFO max depth was `6` and max wait was `8 ms` in the v2 suite benchmark.
+- `scripts/test_runtime_service_restart_smoke.py` passed with runtime worker
+  PID changing after termination; product search recovered after PostgreSQL
+  restarted the shared worker and caller-backend model loading remained
+  disabled.
+- `scripts/test_model_generation_build_job_restart_smoke.py` passed at `2048`
+  source docs with `257`-row chunks; partial build progress and the staging
+  atom table survived PostgreSQL restart, then resumed to publish and product
+  search succeeded.
+- `scripts/test_model_generation_build_job_smoke.py` also passed a medium
+  generation build stress run at `20k` source docs with `1000`-row chunks.
+
+Provider/runtime evidence, 2026-06-16:
+
+- `scripts/test_runtime_service_temp_pg.py` passed after rebuilding the local
+  extension with ONNX Runtime support.
+- `scripts/test_onnxruntime_provider_matrix.py --providers cpu coreml cuda auto
+  --iterations 5` passed on local Mac for `cpu`, `coreml`, and explicit
+  `auto -> coreml`.
+- Local ONNX Runtime available providers were `CPUExecutionProvider` and
+  `CoreMLExecutionProvider`; `cuda` was skipped locally because
+  `CUDAExecutionProvider` is unavailable.
+- `asa` is reachable at `leask@100.101.231.72`; its Proxmox VM CPU type was
+  updated to `x86-64-v3`, exposing `avx`, `avx2`, and `fma`. NVIDIA PyTorch
+  CUDA smoke passed on the RTX 3090 after that fix.
+- `asa` CUDA ONNX Runtime provider matrix passed with official
+  `onnxruntime-linux-x64-gpu-1.21.0` and local cuDNN runtime libraries:
+  `scripts/test_onnxruntime_provider_matrix.py --providers cuda auto cpu
+  --iterations 3 --strict` passed direct-debug and shared-worker checks.
+- A follow-up ASA CUDA stability smoke with `--iterations 20 --strict` also
+  passed: `cuda`, `auto -> cuda`, and `cpu` completed 60 shared-worker
+  requests with `0` failures and queue max depth `1`.
+- Debian's system `libonnxruntime-dev` remains CPU-only. Release packaging
+  still needs a clean CUDA provider package so production deployments do not
+  rely on hand-assembled `LD_LIBRARY_PATH` values.
+
+Product freeze is still not approved. The blocker is no longer the engineering
+shape; it is final model nomination plus release-grade stress and quality/cost
+evidence.
+
+## Current Engineering Entrypoints
+
+| File | Role |
+| --- | --- |
+| `ii42-sae-productization-plan.md` | Canonical product engineering plan and maturity matrix |
+| `ii42-mutable-hybrid-index-plan.md` | Shared BM25+SAE mutable lifecycle contract |
+| `docs/examples/model-runtime-contract.md` | Runtime ownership and model checkout contract |
+| `docs/examples/model-backed-index-quickstart.md` | Product path setup and query quickstart |
+| `docs/examples/model-backed-operations-guide.md` | Operator-facing mutable lifecycle and runtime guide |
+| `docs/testing-and-validation.md` | Current smoke, benchmark, and maturity test surface |
+
+The older training milestone list below is preserved as model-line context. It
+should not be interpreted as the product engineering roadmap.
+
+## Model-Line Context
 
 The project has two active SAE/BM25+SAE tracks:
 

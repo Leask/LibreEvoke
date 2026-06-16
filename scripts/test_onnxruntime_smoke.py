@@ -97,6 +97,9 @@ def drop_db(args: argparse.Namespace) -> None:
 def create_tiny_fixture(
     root: Path,
     model_id: str = 'ii42_tiny_onnx',
+    runtime_provider: str = 'cpu',
+    cuda_device_id: int = 0,
+    coreml_flags: int = 0,
 ) -> Path:
     output = root / model_id
     subprocess.run(
@@ -122,6 +125,12 @@ def create_tiny_fixture(
             '1024',
             '--runtime-output-max-atoms',
             '8',
+            '--runtime-provider',
+            runtime_provider,
+            '--runtime-cuda-device-id',
+            str(cuda_device_id),
+            '--runtime-coreml-flags',
+            str(coreml_flags),
             '--overwrite',
         ],
         check=True,
@@ -256,6 +265,12 @@ def smoke_sql(
                 direct_runtime_result;
         END IF;
 
+        IF direct_runtime_result#>>'{{provider,requested}}' <> 'cpu'
+            OR direct_runtime_result#>>'{{provider,active}}' <> 'cpu' THEN
+            RAISE EXCEPTION 'ONNX CPU provider mismatch: %',
+                direct_runtime_result;
+        END IF;
+
         IF direct_runtime_result#>>'{{tokenizer,type}}' <>
                 'ii42_token_hash_v1'
             OR (direct_runtime_result#>>'{{tokenizer,max_length}}')::int <> 4
@@ -296,6 +311,12 @@ def smoke_sql(
 
         IF (cache_status->>'misses')::int < 1 THEN
             RAISE EXCEPTION 'ONNX cache should record a miss: %',
+                cache_status;
+        END IF;
+
+        IF cache_status#>>'{{provider,requested}}' <> 'cpu'
+            OR cache_status#>>'{{provider,active}}' <> 'cpu' THEN
+            RAISE EXCEPTION 'ONNX cache provider mismatch: %',
                 cache_status;
         END IF;
 

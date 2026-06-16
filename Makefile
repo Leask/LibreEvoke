@@ -107,11 +107,18 @@ endif
 ifeq ($(II42_ENABLE_ONNXRUNTIME),1)
 ONNXRUNTIME_CPPFLAGS := $(shell pkg-config --cflags libonnxruntime 2>/dev/null)
 ONNXRUNTIME_LIBS := $(shell pkg-config --libs libonnxruntime 2>/dev/null)
+ONNXRUNTIME_LIB_DIRS := $(filter -L%,$(ONNXRUNTIME_LIBS))
+ONNXRUNTIME_LINK_LIBS := $(filter-out -L%,$(ONNXRUNTIME_LIBS))
 ifeq ($(strip $(ONNXRUNTIME_CPPFLAGS)),)
 $(error II42_ENABLE_ONNXRUNTIME=1 requires pkg-config libonnxruntime)
 endif
 PG_CPPFLAGS += -DII42_ENABLE_ONNXRUNTIME=1 $(ONNXRUNTIME_CPPFLAGS)
-SHLIB_LINK += $(ONNXRUNTIME_LIBS)
+# Put ONNX Runtime library directories before PostgreSQL's default linker
+# search path. Some distributions ship a CPU-only libonnxruntime under
+# /usr/lib; accelerator builds must not accidentally bind that library when a
+# CUDA/CoreML package is supplied through pkg-config.
+PG_LDFLAGS += $(ONNXRUNTIME_LIB_DIRS)
+SHLIB_LINK += $(ONNXRUNTIME_LINK_LIBS)
 endif
 
 include $(PGXS)

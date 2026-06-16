@@ -42,6 +42,9 @@ pplx_sae_m150_v1/
     "max_atoms": 4096
   },
   "runtime_parameters": {
+    "provider": "cpu",
+    "cuda_device_id": 0,
+    "coreml_flags": 0,
     "max_batch_size": 1
   },
   "latent_dims": 16384,
@@ -81,6 +84,10 @@ Required fields:
 
 ONNX-backed product search additionally requires `runtime_abi`,
 `model_format`, `runtime_io`, `runtime_output`, and the declared artifact files.
+`runtime_parameters.provider` defaults to `cpu` in generated fixtures. Valid
+values are `cpu`, `cuda`, `coreml`, and explicit `auto`. `auto` chooses the
+best available provider in `cuda -> coreml -> cpu` order, while explicit
+`cuda` or `coreml` fails if that execution provider is unavailable.
 
 ## Registry
 

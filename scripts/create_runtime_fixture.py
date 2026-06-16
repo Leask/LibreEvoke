@@ -25,6 +25,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--runtime-max-length', default=1, type=int)
     parser.add_argument('--runtime-hash-modulo', default=65536, type=int)
     parser.add_argument('--runtime-output-max-atoms', default=4096, type=int)
+    parser.add_argument(
+        '--runtime-provider',
+        default='cpu',
+        choices=['auto', 'cpu', 'cuda', 'coreml'],
+        help='ONNX Runtime execution provider requested by the fixture.',
+    )
+    parser.add_argument('--runtime-cuda-device-id', default=0, type=int)
+    parser.add_argument('--runtime-coreml-flags', default=0, type=int)
     parser.add_argument('--overwrite', action='store_true')
     return parser.parse_args()
 
@@ -149,6 +157,10 @@ def main() -> None:
         raise ValueError('--runtime-hash-modulo must be at least 2')
     if args.runtime_output_max_atoms <= 0:
         raise ValueError('--runtime-output-max-atoms must be positive')
+    if args.runtime_cuda_device_id < 0:
+        raise ValueError('--runtime-cuda-device-id must be non-negative')
+    if args.runtime_coreml_flags < 0:
+        raise ValueError('--runtime-coreml-flags must be non-negative')
     prepare_output(args.output, args.overwrite)
 
     encoder_dir = args.output / 'encoder'
@@ -255,6 +267,11 @@ def main() -> None:
         'runtime': 'onnxruntime',
         'runtime_abi': 'ii42_onnx_text_atoms_v1',
         'model_format': 'onnx',
+        'runtime_parameters': {
+            'provider': args.runtime_provider,
+            'cuda_device_id': args.runtime_cuda_device_id,
+            'coreml_flags': args.runtime_coreml_flags,
+        },
         'runtime_io': {
             'input_ids': args.runtime_input_name,
             'atom_ids': args.runtime_atom_ids_name,

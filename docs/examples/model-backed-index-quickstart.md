@@ -248,6 +248,11 @@ Runtime is compiled in when `pkg-config libonnxruntime` is available. Product
 text execution still requires the shared runtime service; otherwise SAE text
 query is reported unavailable instead of loading the model in the caller
 backend.
+Provider-aware builds also expose the requested and active ONNX Runtime
+provider in `ii42_runtime_service_status()` and direct-debug
+`ii42_onnxruntime_query_atoms(...)` diagnostics. Keep production manifests on
+`provider = "cpu"` unless the target host has validated `cuda` or `coreml`
+with `scripts/test_onnxruntime_provider_matrix.py`.
 
 ## 6. Validate With Atoms
 

@@ -230,6 +230,13 @@ def runtime_service_sql(model_path: Path) -> str:
             RAISE EXCEPTION 'runtime product query mismatch: %', actual;
         END IF;
 
+        SELECT ii42_runtime_service_status() INTO service_status;
+        IF service_status->>'provider' <> 'cpu'
+            OR service_status->>'active_provider' <> 'cpu' THEN
+            RAISE EXCEPTION 'runtime service provider mismatch: %',
+                service_status;
+        END IF;
+
         SELECT ii42_onnxruntime_cache_state() INTO cache_state;
         IF (cache_state->>'has_session')::boolean IS DISTINCT FROM false THEN
             RAISE EXCEPTION

@@ -133,6 +133,39 @@ This smoke does not validate the shared runtime worker path; use the
 runtime-service smokes below for that. Default builds without
 `II42_ENABLE_ONNXRUNTIME=1` skip this optional smoke.
 
+ONNX Runtime provider matrix and shared-service stability smoke:
+
+```bash
+python3 scripts/test_onnxruntime_provider_matrix.py \
+    --pg-bin /opt/homebrew/opt/postgresql@18/bin \
+    --providers cpu coreml cuda auto \
+    --iterations 5
+```
+
+This script starts a temporary PostgreSQL cluster with
+`shared_preload_libraries = 'ii42'`, generates provider-specific tiny ONNX
+model checkouts, and runs both `ii42_onnxruntime_query_atoms(...)` and product
+`ii42_model_search(...)` through the shared runtime worker. It asserts the
+requested and active ONNX Runtime provider for each run. Unavailable providers
+are skipped by default; pass `--strict` when validating a deployment where a
+provider must exist, for example CUDA on a GPU host.
+
+On a CUDA host, run the same matrix with the deployment ONNX Runtime GPU
+libraries first in `LD_LIBRARY_PATH` and use `--strict`:
+
+```bash
+LD_LIBRARY_PATH=/path/to/onnxruntime-gpu/lib:/path/to/cudnn/lib:$LD_LIBRARY_PATH \
+python3 scripts/test_onnxruntime_provider_matrix.py \
+    --pg-bin /usr/lib/postgresql/17/bin \
+    --providers cuda auto cpu \
+    --iterations 3 \
+    --strict
+```
+
+This catches two deployment-specific errors that CPU/CoreML hosts cannot see:
+linking against a distribution CPU-only `libonnxruntime` before the accelerator
+package, and missing CUDA provider dependencies such as cuDNN.
+
 Focused runtime-service smokes:
 
 ```bash
@@ -159,6 +192,47 @@ Runtime status also reports cancellation, orphan-response, and worker-recovery
 counters so high-pressure deployments can distinguish ordinary FIFO waiting
 from abandoned callers or worker restart recovery.
 
+Focused runtime-service restart smoke:
+
+```bash
+python3 scripts/test_runtime_service_restart_smoke.py \
+    --pg-bin /opt/homebrew/opt/postgresql@18/bin \
+    --restart-wait-seconds 80
+```
+
+This script starts a shared-preload temporary PostgreSQL cluster, creates a
+model-backed product index, terminates the shared runtime worker, waits for
+PostgreSQL to restart the worker, and verifies that `ii42_model_search(...)`
+still works after restart without enabling caller-backend model loading. It is
+intentionally not part of the fast default maturity suite because PostgreSQL's
+background-worker restart interval is slow by design.
+
+Product maturity suite:
+
+```bash
+python3 scripts/run_product_maturity_suite.py \
+    --pg-bin /opt/homebrew/opt/postgresql@18/bin \
+    --output /Volumes/Betty/Tmp/ii42_product_maturity_suite.json
+```
+
+This is the engineering release-hardening entrypoint. It runs the static
+convergence inventory, product script compilation, runtime-service smokes,
+generation build-job smoke, mutable lifecycle medium smoke, and the product
+path benchmark. Use the individual focused scripts below to isolate a failure,
+but use this suite when validating whether the model-independent product
+engineering path is still coherent.
+
+For slower release-hardening checks that wait for PostgreSQL background-worker
+restart, add:
+
+```bash
+python3 scripts/run_product_maturity_suite.py \
+    --pg-bin /opt/homebrew/opt/postgresql@18/bin \
+    --output /Volumes/Betty/Tmp/ii42_product_maturity_suite_restart.json \
+    --include-restart-smoke \
+    --skip-benchmark
+```
+
 Focused mutable lifecycle medium lifecycle/performance smoke:
 
 ```bash
@@ -172,6 +246,38 @@ semantic debt recording for insert/update/delete, maintenance convergence,
 `REINDEX INDEX`, `DROP INDEX`, and the no caller-backend semantic generation
 contract. It is lifecycle and performance evidence, not a final retrieval
 quality claim.
+
+Focused generation build-job lifecycle smoke:
+
+```bash
+python3 scripts/test_model_generation_build_job_smoke.py \
+    --pg-bin /opt/homebrew/opt/postgresql@18/bin \
+    --docs 1024 \
+    --chunk-rows 257
+```
+
+This script starts a shared-preload temporary PostgreSQL cluster, creates a
+model-backed index, starts a chunk-resumable text-table generation build job,
+runs chunk/batch workers until publish, validates product search against the
+published generation, verifies unfinished jobs cannot be cleaned up without
+`force`, and drops the staging table through explicit cleanup. It is the
+focused release-hardening check for generation build job progress, resume,
+publish, and retention behavior.
+
+Focused generation build-job restart/resume smoke:
+
+```bash
+python3 scripts/test_model_generation_build_job_restart_smoke.py \
+    --pg-bin /opt/homebrew/opt/postgresql@18/bin \
+    --docs 2048 \
+    --chunk-rows 257
+```
+
+This script starts a generation build job, runs one partial chunk, stops and
+restarts PostgreSQL, verifies that partial progress and the staging atom table
+survive restart, resumes the job to publish, validates product search, and then
+explicitly cleans up the staging table. It is the focused check for resumable
+generation build jobs across database restarts.
 
 Focused product path benchmark:
 

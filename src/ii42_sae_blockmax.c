@@ -7294,6 +7294,8 @@ typedef struct Ii42OrtSessionCacheEntry
 {
     char *model_path;
     char *encoder_path;
+    char *requested_provider;
+    char *active_provider;
     OrtEnv *env;
     OrtSessionOptions *session_options;
     OrtSession *session;
@@ -7319,6 +7321,8 @@ typedef struct Ii42OrtSessionCache
     size_t last_atom_count;
     TimestampTz loaded_at;
     TimestampTz last_used_at;
+    char last_requested_provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
+    char last_active_provider[II42_RUNTIME_SERVICE_PROVIDER_MAX_BYTES];
 } Ii42OrtSessionCache;
 
 static Ii42OrtSessionCache ii42_ort_session_cache = {0};
@@ -7370,6 +7374,14 @@ ii42_ort_cache_release_entry(
     if (entry->encoder_path != NULL)
     {
         pfree(entry->encoder_path);
+    }
+    if (entry->requested_provider != NULL)
+    {
+        pfree(entry->requested_provider);
+    }
+    if (entry->active_provider != NULL)
+    {
+        pfree(entry->active_provider);
     }
     memset(entry, 0, sizeof(Ii42OrtSessionCacheEntry));
 }
@@ -7488,11 +7500,317 @@ ii42_append_json_string(StringInfo out, const char *value)
     appendStringInfoChar(out, '"');
 }
 
+typedef OrtStatus *(ORT_API_CALL *Ii42OrtAppendCoreMLFn)(
+    OrtSessionOptions *options,
+    uint32_t coreml_flags);
+
+static void
+ii42_ort_record_provider(const char *requested_provider, const char *active_provider)
+{
+    strlcpy(
+        ii42_ort_session_cache.last_requested_provider,
+        requested_provider,
+        sizeof(ii42_ort_session_cache.last_requested_provider));
+    strlcpy(
+        ii42_ort_session_cache.last_active_provider,
+        active_provider,
+        sizeof(ii42_ort_session_cache.last_active_provider));
+}
+
+static bool
+ii42_ort_provider_available(const OrtApi *ort, const char *ort_provider_name)
+{
+    OrtStatus *status;
+    char **providers = NULL;
+    int provider_count = 0;
+    bool available = false;
+
+    status = ort->GetAvailableProviders(&providers, &provider_count);
+    if (status != NULL)
+    {
+        const char *message = ort->GetErrorMessage(status);
+
+        ereport(
+            DEBUG1,
+            (
+                errmsg("could not inspect ONNX Runtime execution providers"),
+                errdetail(
+                    "%s",
+                    message == NULL ? "unknown ONNX Runtime error" : message)
+            )
+        );
+        ort->ReleaseStatus(status);
+        return false;
+    }
+
+    for (int i = 0; i < provider_count; i++)
+    {
+        if (strcmp(providers[i], ort_provider_name) == 0)
+        {
+            available = true;
+            break;
+        }
+    }
+    status = ort->ReleaseAvailableProviders(providers, provider_count);
+    if (status != NULL)
+    {
+        ort->ReleaseStatus(status);
+    }
+    return available;
+}
+
+static void
+ii42_ort_append_available_providers_json(const OrtApi *ort, StringInfo out)
+{
+    OrtStatus *status;
+    char **providers = NULL;
+    int provider_count = 0;
+
+    status = ort->GetAvailableProviders(&providers, &provider_count);
+    if (status != NULL)
+    {
+        const char *message = ort->GetErrorMessage(status);
+
+        appendStringInfoString(out, "[]");
+        ereport(
+            DEBUG1,
+            (
+                errmsg("could not inspect ONNX Runtime execution providers"),
+                errdetail(
+                    "%s",
+                    message == NULL ? "unknown ONNX Runtime error" : message)
+            )
+        );
+        ort->ReleaseStatus(status);
+        return;
+    }
+
+    appendStringInfoChar(out, '[');
+    for (int i = 0; i < provider_count; i++)
+    {
+        if (i > 0)
+        {
+            appendStringInfoChar(out, ',');
+        }
+        ii42_append_json_string(out, providers[i]);
+    }
+    appendStringInfoChar(out, ']');
+    status = ort->ReleaseAvailableProviders(providers, provider_count);
+    if (status != NULL)
+    {
+        ort->ReleaseStatus(status);
+    }
+}
+
+static char *
+ii42_ort_requested_provider(Datum manifest)
+{
+    char *requested;
+    char *ptr;
+
+    requested = ii42_model_jsonb_text_path(
+        manifest,
+        "runtime_parameters",
+        "provider",
+        "cpu");
+    for (ptr = requested; *ptr != '\0'; ptr++)
+    {
+        *ptr = (char) tolower((unsigned char) *ptr);
+    }
+    if (strcmp(requested, "auto") == 0)
+    {
+        return requested;
+    }
+    if (strcmp(requested, "cpu") == 0)
+    {
+        return requested;
+    }
+    if (strcmp(requested, "cuda") == 0)
+    {
+        return requested;
+    }
+    if (strcmp(requested, "coreml") == 0)
+    {
+        return requested;
+    }
+    ereport(
+        ERROR,
+        (
+            errmsg("unsupported ONNX Runtime execution provider"),
+            errdetail(
+                "runtime_parameters.provider must be one of auto, cpu, cuda, "
+                "or coreml.")
+        )
+    );
+    pg_unreachable();
+}
+
+static char *
+ii42_ort_active_provider(const OrtApi *ort, const char *requested_provider)
+{
+    if (strcmp(requested_provider, "auto") == 0)
+    {
+        if (ii42_ort_provider_available(ort, "CUDAExecutionProvider"))
+        {
+            return "cuda";
+        }
+        if (ii42_ort_provider_available(ort, "CoreMLExecutionProvider"))
+        {
+            return "coreml";
+        }
+        return "cpu";
+    }
+    if (strcmp(requested_provider, "cuda") == 0 &&
+        !ii42_ort_provider_available(ort, "CUDAExecutionProvider"))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("requested ONNX Runtime CUDA provider is unavailable"),
+                errdetail(
+                    "Install an ONNX Runtime build with CUDAExecutionProvider "
+                    "or set runtime_parameters.provider to cpu/auto.")
+            )
+        );
+    }
+    if (strcmp(requested_provider, "coreml") == 0 &&
+        !ii42_ort_provider_available(ort, "CoreMLExecutionProvider"))
+    {
+        ereport(
+            ERROR,
+            (
+                errmsg("requested ONNX Runtime CoreML provider is unavailable"),
+                errdetail(
+                    "Install an ONNX Runtime build with CoreMLExecutionProvider "
+                    "or set runtime_parameters.provider to cpu/auto.")
+            )
+        );
+    }
+    return (char *) requested_provider;
+}
+
+static void
+ii42_ort_append_cuda_provider(
+    const OrtApi *ort,
+    OrtSessionOptions *session_options,
+    Datum manifest)
+{
+    OrtCUDAProviderOptionsV2 *cuda_options = NULL;
+    char device_id[16];
+    int32 device = ii42_model_jsonb_int_path(
+        manifest,
+        "runtime_parameters",
+        "cuda_device_id",
+        0,
+        0,
+        1024);
+    const char *keys[1] = {"device_id"};
+    const char *values[1] = {device_id};
+
+    snprintf(device_id, sizeof(device_id), "%d", device);
+    ii42_ort_check(
+        ort,
+        ort->CreateCUDAProviderOptions(&cuda_options),
+        "CreateCUDAProviderOptions");
+    PG_TRY();
+    {
+        ii42_ort_check(
+            ort,
+            ort->UpdateCUDAProviderOptions(cuda_options, keys, values, 1),
+            "UpdateCUDAProviderOptions");
+        ii42_ort_check(
+            ort,
+            ort->SessionOptionsAppendExecutionProvider_CUDA_V2(
+                session_options,
+                cuda_options),
+            "SessionOptionsAppendExecutionProvider_CUDA_V2");
+    }
+    PG_FINALLY();
+    {
+        if (cuda_options != NULL)
+        {
+            ort->ReleaseCUDAProviderOptions(cuda_options);
+        }
+    }
+    PG_END_TRY();
+}
+
+static void
+ii42_ort_append_coreml_provider(
+    const OrtApi *ort,
+    OrtSessionOptions *session_options,
+    Datum manifest)
+{
+    Ii42OrtAppendCoreMLFn append_coreml;
+    int32 flags = ii42_model_jsonb_int_path(
+        manifest,
+        "runtime_parameters",
+        "coreml_flags",
+        0,
+        0,
+        PG_INT32_MAX);
+
+    append_coreml = (Ii42OrtAppendCoreMLFn) dlsym(
+        RTLD_DEFAULT,
+        "OrtSessionOptionsAppendExecutionProvider_CoreML");
+    if (append_coreml != NULL)
+    {
+        ii42_ort_check(
+            ort,
+            append_coreml(session_options, (uint32_t) flags),
+            "OrtSessionOptionsAppendExecutionProvider_CoreML");
+        return;
+    }
+
+    ii42_ort_check(
+        ort,
+        ort->SessionOptionsAppendExecutionProvider(
+            session_options,
+            "CoreML",
+            NULL,
+            NULL,
+            0),
+        "SessionOptionsAppendExecutionProvider(CoreML)");
+}
+
+static void
+ii42_ort_configure_provider(
+    const OrtApi *ort,
+    OrtSessionOptions *session_options,
+    Datum manifest,
+    const char *active_provider)
+{
+    if (strcmp(active_provider, "cpu") == 0)
+    {
+        return;
+    }
+    if (strcmp(active_provider, "cuda") == 0)
+    {
+        ii42_ort_append_cuda_provider(ort, session_options, manifest);
+        return;
+    }
+    if (strcmp(active_provider, "coreml") == 0)
+    {
+        ii42_ort_append_coreml_provider(ort, session_options, manifest);
+        return;
+    }
+    ereport(
+        ERROR,
+        (
+            errmsg("unsupported ONNX Runtime active provider"),
+            errdetail("active_provider=%s", active_provider)
+        )
+    );
+}
+
 static OrtSession *
 ii42_ort_cache_session(
     const OrtApi *ort,
+    Datum manifest,
     const char *model_path,
     const char *encoder_path,
+    const char *requested_provider,
+    const char *active_provider,
     OrtEnv **transient_env,
     OrtSessionOptions **transient_session_options,
     bool *cache_hit,
@@ -7524,6 +7842,11 @@ ii42_ort_cache_session(
             ort,
             ort->CreateSessionOptions(&session_options),
             "CreateSessionOptions");
+        ii42_ort_configure_provider(
+            ort,
+            session_options,
+            manifest,
+            active_provider);
         ii42_ort_check(
             ort,
             ort->CreateSession(env, encoder_path, session_options, &session),
@@ -7535,6 +7858,7 @@ ii42_ort_cache_session(
         ii42_ort_session_cache.loaded_at = GetCurrentTimestamp();
         ii42_ort_session_cache.last_used_at =
             ii42_ort_session_cache.loaded_at;
+        ii42_ort_record_provider(requested_provider, active_provider);
         *transient_env = env;
         *transient_session_options = session_options;
         *cache_hit = false;
@@ -7546,11 +7870,14 @@ ii42_ort_cache_session(
     {
         entry = &ii42_ort_session_cache.entries[i];
         if (strcmp(entry->model_path, model_path) == 0
-            && strcmp(entry->encoder_path, encoder_path) == 0)
+            && strcmp(entry->encoder_path, encoder_path) == 0
+            && strcmp(entry->requested_provider, requested_provider) == 0
+            && strcmp(entry->active_provider, active_provider) == 0)
         {
             ii42_ort_session_cache.hits++;
             ii42_ort_session_cache.access_seq++;
             ii42_ort_session_cache.last_used_at = GetCurrentTimestamp();
+            ii42_ort_record_provider(requested_provider, active_provider);
             entry->last_used_at = ii42_ort_session_cache.last_used_at;
             entry->access_seq = ii42_ort_session_cache.access_seq;
             *cache_hit = true;
@@ -7578,6 +7905,11 @@ ii42_ort_cache_session(
         ort,
         ort->CreateSessionOptions(&session_options),
         "CreateSessionOptions");
+    ii42_ort_configure_provider(
+        ort,
+        session_options,
+        manifest,
+        active_provider);
     ii42_ort_check(
         ort,
         ort->CreateSession(env, encoder_path, session_options, &session),
@@ -7586,6 +7918,8 @@ ii42_ort_cache_session(
     old_context = MemoryContextSwitchTo(TopMemoryContext);
     entry->model_path = pstrdup(model_path);
     entry->encoder_path = pstrdup(encoder_path);
+    entry->requested_provider = pstrdup(requested_provider);
+    entry->active_provider = pstrdup(active_provider);
     MemoryContextSwitchTo(old_context);
     entry->env = env;
     entry->session_options = session_options;
@@ -7594,6 +7928,7 @@ ii42_ort_cache_session(
     ii42_ort_session_cache.loaded_at = GetCurrentTimestamp();
     ii42_ort_session_cache.last_used_at = ii42_ort_session_cache.loaded_at;
     ii42_ort_session_cache.last_load_ms = ii42_monotonic_ms() - started_ms;
+    ii42_ort_record_provider(requested_provider, active_provider);
     ii42_ort_session_cache.access_seq++;
     entry->loaded_at = ii42_ort_session_cache.loaded_at;
     entry->last_used_at = entry->loaded_at;
@@ -7628,6 +7963,8 @@ ii42_onnxruntime_query_atoms_json(
     char *input_name;
     char *atom_ids_name;
     char *atom_weights_name;
+    char *requested_provider;
+    char *active_provider;
     const char *input_names[1];
     const char *output_names[2];
     OrtTensorTypeAndShapeInfo *atom_shape = NULL;
@@ -7686,10 +8023,16 @@ ii42_onnxruntime_query_atoms_json(
         65536);
 
     ort = ii42_ort_api();
+    requested_provider = ii42_ort_requested_provider(manifest);
+    active_provider = ii42_ort_active_provider(ort, requested_provider);
+    ii42_ort_record_provider(requested_provider, active_provider);
     session = ii42_ort_cache_session(
         ort,
+        manifest,
         model_path,
         encoder_path,
+        requested_provider,
+        active_provider,
         &transient_env,
         &transient_session_options,
         &cache_hit,
@@ -7846,6 +8189,12 @@ ii42_onnxruntime_query_atoms_json(
     ii42_append_json_string(&json, atom_ids_name);
     appendStringInfoString(&json, ",\"atom_weights\":");
     ii42_append_json_string(&json, atom_weights_name);
+    appendStringInfoString(&json, "},\"provider\":{\"requested\":");
+    ii42_append_json_string(&json, requested_provider);
+    appendStringInfoString(&json, ",\"active\":");
+    ii42_append_json_string(&json, active_provider);
+    appendStringInfoString(&json, ",\"available\":");
+    ii42_ort_append_available_providers_json(ort, &json);
     appendStringInfoString(&json, "},\"tokenizer\":{\"type\":");
     ii42_append_json_string(&json, tokenized.tokenizer_type);
     appendStringInfoString(&json, ",\"normalization\":");
@@ -8754,6 +9103,30 @@ ii42_runtime_worker_main(Datum main_arg)
         );
 #endif
 
+        if (ii42_runtime_service_available())
+        {
+            SpinLockAcquire(&ii42_runtime_service->mutex);
+#ifdef II42_ENABLE_ONNXRUNTIME
+            if (ii42_ort_session_cache.last_requested_provider[0] != '\0')
+            {
+                strlcpy(
+                    ii42_runtime_service->provider,
+                    ii42_ort_session_cache.last_requested_provider,
+                    sizeof(ii42_runtime_service->provider)
+                );
+            }
+            if (ii42_ort_session_cache.last_active_provider[0] != '\0')
+            {
+                strlcpy(
+                    ii42_runtime_service->active_provider,
+                    ii42_ort_session_cache.last_active_provider,
+                    sizeof(ii42_runtime_service->active_provider)
+                );
+            }
+#endif
+            SpinLockRelease(&ii42_runtime_service->mutex);
+        }
+
         ii42_runtime_service_store_response(
             request_id,
             owner_pid,
@@ -8792,9 +9165,11 @@ ii42_onnxruntime_cache_state(PG_FUNCTION_ARGS)
         "\"configured_max_sessions\":%d}",
         ii42_onnxruntime_session_cache_size))));
 #else
+    const OrtApi *ort;
     StringInfoData json;
     int recent_index = -1;
 
+    ort = ii42_ort_api();
     for (int i = 0; i < ii42_ort_session_cache.entry_count; i++)
     {
         if (recent_index < 0
@@ -8814,7 +9189,7 @@ ii42_onnxruntime_cache_state(PG_FUNCTION_ARGS)
         "\"evictions\":%llu,\"errors\":%llu,"
         "\"last_load_ms\":%.3f,\"last_run_ms\":%.3f,"
         "\"last_atom_count\":%zu,\"loaded_at\":%lld,"
-        "\"last_used_at\":%lld",
+        "\"last_used_at\":%lld,\"provider\":{\"requested\":",
         ii42_ort_session_cache.entry_count > 0 ? "true" : "false",
         ii42_ort_effective_cache_size(),
         ii42_ort_session_cache.entry_count,
@@ -8828,6 +9203,20 @@ ii42_onnxruntime_cache_state(PG_FUNCTION_ARGS)
         ii42_ort_session_cache.last_atom_count,
         (long long) ii42_ort_session_cache.loaded_at,
         (long long) ii42_ort_session_cache.last_used_at);
+    ii42_append_json_string(
+        &json,
+        ii42_ort_session_cache.last_requested_provider[0] == '\0'
+            ? "cpu"
+            : ii42_ort_session_cache.last_requested_provider);
+    appendStringInfoString(&json, ",\"active\":");
+    ii42_append_json_string(
+        &json,
+        ii42_ort_session_cache.last_active_provider[0] == '\0'
+            ? "cpu"
+            : ii42_ort_session_cache.last_active_provider);
+    appendStringInfoString(&json, ",\"available\":");
+    ii42_ort_append_available_providers_json(ort, &json);
+    appendStringInfoChar(&json, '}');
     appendStringInfoString(&json, ",\"model_path\":");
     if (recent_index < 0)
     {
@@ -8863,6 +9252,11 @@ ii42_onnxruntime_cache_state(PG_FUNCTION_ARGS)
         ii42_append_json_string(&json, entry->model_path);
         appendStringInfoString(&json, ",\"encoder_path\":");
         ii42_append_json_string(&json, entry->encoder_path);
+        appendStringInfoString(&json, ",\"provider\":{\"requested\":");
+        ii42_append_json_string(&json, entry->requested_provider);
+        appendStringInfoString(&json, ",\"active\":");
+        ii42_append_json_string(&json, entry->active_provider);
+        appendStringInfoChar(&json, '}');
         appendStringInfo(
             &json,
             ",\"last_load_ms\":%.3f,\"last_run_ms\":%.3f,"

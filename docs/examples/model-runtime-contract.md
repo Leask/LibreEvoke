@@ -47,6 +47,11 @@ ONNX-backed checkouts must declare the runtime ABI and output decoder:
     "atom_weight_dtype": "float32",
     "max_atoms": 4096
   },
+  "runtime_parameters": {
+    "provider": "cpu",
+    "cuda_device_id": 0,
+    "coreml_flags": 0
+  },
   "artifacts": {
     "encoder": {
       "path": "encoder/model.onnx",
@@ -68,6 +73,11 @@ The manifest validator checks that artifact paths are relative, stay inside the
 checkout, and match the declared SHA-256 checksums. Runtime-enabled builds
 currently support the engineering tokenizer `ii42_token_hash_v1`; the final
 promoted model can replace tokenizer artifacts without changing SQL API shape.
+`runtime_parameters.provider` selects the ONNX Runtime execution provider. Use
+`cpu` for deterministic default deployment, `cuda` or `coreml` to require an
+accelerator provider, and `auto` only when deployment policy explicitly allows
+`cuda -> coreml -> cpu` fallback. Runtime diagnostics report both requested and
+active provider values.
 
 ## Product SQL Shape
 
