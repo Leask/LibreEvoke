@@ -1533,3 +1533,100 @@ Next M1006 work should move from Python-bound simulation to layout design:
 3. Re-run `fiqa` only after the payload path is implemented; otherwise the
    Python simulator will continue to measure itself more than the retrieval
    design.
+
+### M1006 Follow-Up: Compact Payload Finalization
+
+M1006 implemented the layout-oriented follow-up from M1005:
+
+1. Materialize a reusable lexical + SAE posting cache.
+2. Build a doc-local compact payload containing all lexical and SAE term impacts
+   for each document.
+3. Reuse accumulator scores during finalization and only probe missing query
+   terms from the compact doc payload.
+
+This is still an exact final scorer. The payload path is not allowed to change
+the final top-k order; it only changes how exact scores are recovered for
+finalized documents.
+
+Artifacts:
+
+- Script: `scripts/research_sae_m1006_compact_payload.py`
+- Outputs:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1006`
+- Remote cache example:
+  `/home/huoju/leask/runs/ii42-m1006-compact-payload-v1/cache`
+
+Setup:
+
+- Datasets completed: `nfcorpus`, `scifact`, and `fiqa` `q50`
+- Stress attempt: `fiqa` `q120`
+- Checkpoint: `ii42-m190-m150-fusionnorm-strictscale-v1`
+- `doc_active_k=64`
+- `query_active_k=80`
+- `sae_scale=2.0`
+- Utility policy: M1003 conservative `multiplier_strength=0.5`
+
+#### Exactness And Quality
+
+The compact payload path exactly matched full scoring on all completed runs.
+
+| Dataset | Query Scope | Exact Top-k | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | 323/323 | 0.3153 | 0.5623 | 0.3500 | 0.1635 |
+| `scifact` | 300 | 300/300 | 0.9632 | 0.7154 | 0.7494 | 0.7064 |
+| `fiqa` | 50 | 50/50 | 0.7084 | 0.5116 | 0.4378 | 0.3721 |
+
+#### Cost Diagnostics
+
+| Dataset | Query Scope | Entry/full ratio | Finalized docs | Legacy terms ratio | Payload probe/legacy | Matched terms/legacy | Reused terms/active |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | 0.468 | 1,018.6 | 0.597 | 0.902 | 0.022 | 0.032 |
+| `scifact` | 300 | 0.371 | 3,015.8 | 0.769 | 0.949 | 0.039 | 0.032 |
+| `fiqa` | 50 | 0.449 | 34,901.9 | 0.842 | 0.966 | 0.030 | 0.033 |
+
+Readout:
+
+- Posting cache works and is important. `fiqa` produced a reusable compact
+  payload cache of about `158MB`; subsequent `fiqa` runs skip the expensive
+  document-atom materialization.
+- Accumulator reuse is correct, but it does not cut enough work by itself.
+  Most finalized documents have only about `3%` of active query terms already
+  reused from traversal, so the scorer still probes most missing query terms.
+- The actual matched term ratio is tiny (`2%` to `4%`), which confirms that
+  most finalization probes are negative. The remaining opportunity is not a
+  better Python loop; it is a native payload/index layout that can skip negative
+  doc-term probes.
+- `fiqa q120` with cache was still too slow in the Python simulator and was
+  stopped. This confirms that high-fanout `fiqa` is now measuring Python heap
+  traversal and payload-probe loops more than the underlying scoring idea.
+
+#### M1006 Decision
+
+M1006 is a useful layout diagnostic and cache foundation, but it is not a
+runtime breakthrough.
+
+Promote:
+
+1. Keep the reusable posting/doc-payload cache for all later M1000 runtime
+   experiments.
+2. Keep accumulator reuse in exact finalization; it is correct and strictly
+   better than rescoring from zero.
+3. Treat `matched_terms/legacy` as the key native-layout opportunity. The sparse
+   intersection is extremely selective, but the current Python payload path
+   still pays for almost all negative probes.
+
+Do not promote:
+
+1. Do not promote doc-local hash probing as the final native design. It still
+   probes `90%+` of the legacy query-term work on completed surfaces.
+2. Do not spend more time optimizing the Python heap traversal path for
+   `fiqa q120`; it is the wrong level of implementation.
+
+Next M1007 work should move below Python dictionary simulation:
+
+1. Build a term-major or bitset-style intersection simulator for finalized docs
+   that charges only positive matches or compressed intersection operations.
+2. Compare that against the current doc-local hash payload to estimate the
+   native lower bound.
+3. Only after that decide whether this route should become a C/native payload
+   prototype.
