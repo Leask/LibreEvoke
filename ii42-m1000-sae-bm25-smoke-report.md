@@ -1334,3 +1334,101 @@ Next M1004 work should focus on native-friendly scoring:
 2. Add a lightweight runtime-safe utility gate so `fiqa`-like queries can use
    stronger SAE utility while `nfcorpus`-like queries stay conservative.
 3. Validate on at least one larger dataset after the scoring path is optimized.
+
+### M1004 Follow-Up: Accumulator Frontier Scoring
+
+M1004 implemented the first native-friendly scoring check from the M1003
+decision. The simulator no longer treats every seen frontier document as a
+mandatory full random-access rescore target. Instead, it uses an accumulator
+lower bound plus a global remaining-frontier upper bound:
+
+1. Traverse impact-ordered lexical and SAE postings.
+2. Maintain an accumulated lower-bound score for seen documents.
+3. Stop admission when the remaining frontier cannot beat the current
+   lower-bound top-k threshold.
+4. Exact-score only documents whose accumulator score plus the remaining
+   frontier can still beat that threshold.
+
+This preserves exact top-k because the accumulator is only used for admission.
+Final ranking still uses exact lexical + SAE scores for the surviving candidate
+documents.
+
+Artifacts:
+
+- Script: `scripts/research_sae_m1004_accumulator_frontier.py`
+- Outputs:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1004`
+- Utility policy:
+  M1003 conservative `multiplier_strength=0.5`
+
+Setup:
+
+- Datasets: `nfcorpus`, `scifact`, and `fiqa`
+- Checkpoint: `ii42-m190-m150-fusionnorm-strictscale-v1`
+- `doc_active_k=64`
+- `query_active_k=80`
+- `sae_scale=2.0`
+- Top-k: `100`
+- `fiqa` was capped at `120` queries, matching the M1003 diagnostic scope.
+
+#### Exactness And Quality
+
+The accumulator path exactly matched full scoring on all tested queries.
+
+| Dataset | Query Scope | Exact Top-k | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | 323/323 | 0.3153 | 0.5623 | 0.3500 | 0.1635 |
+| `scifact` | 300 | 300/300 | 0.9632 | 0.7154 | 0.7494 | 0.7064 |
+| `fiqa` | 120 | 120/120 | 0.7474 | 0.5730 | 0.4923 | 0.4213 |
+
+#### Cost Diagnostics
+
+| Dataset | Entry/full ratio | Seen docs | Finalized docs | Pruned seen docs | Exact score terms | Exact terms/seen-all |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 0.468 | 1,728.0 | 1,178.9 | 549.1 | 99,513.7 | 0.691 |
+| `scifact` | 0.371 | 3,944.6 | 3,429.9 | 514.7 | 318,380.5 | 0.874 |
+| `fiqa` | 0.491 | 43,155.8 | 42,638.3 | 517.5 | 3,906,091.8 | 0.995 |
+
+Readout:
+
+- The impact-ordered accumulator is a correct execution model. It keeps exact
+  top-k parity on all tested surfaces.
+- It consistently cuts sorted posting entry visits to about `37%` to `49%` of
+  full scoring.
+- Deferred exact finalization helps on smaller/lower-fanout surfaces, especially
+  `nfcorpus`, where exact score terms drop to about `69%` of the seen-doc
+  rescore baseline.
+- The same bound is too loose for `fiqa`: it prunes only about `518` of `43k`
+  seen docs and leaves exact score terms at `99.5%` of the seen-doc baseline.
+  This means the remaining bottleneck is not sorted posting admission; it is
+  high-fanout exact finalization.
+
+#### M1004 Decision
+
+M1004 is a correctness win and a partial efficiency win, but it is not yet the
+native runtime design.
+
+Promote:
+
+1. Keep accumulator + frontier admission as the exactness harness for the unified
+   lexical + SAE posting engine.
+2. Keep the conservative M1003 utility policy as the current safe scoring shape.
+3. Use `entry_vs_full_postings` and `exact_terms_vs_seen_all_terms` as separate
+   diagnostics; they expose different bottlenecks.
+
+Do not promote:
+
+1. Do not claim that accumulator finalization solves the large/fanout case.
+   `fiqa` shows that exact finalization still dominates.
+2. Do not replace exact final scoring with accumulator scores; the accumulator
+   path is an admission bound, not the final ranker.
+
+Next M1005 work should focus on the exact-finalization bottleneck:
+
+1. Add a tighter per-document or per-block residual upper bound so many seen
+   documents can be safely excluded from exact scoring.
+2. Prototype a compact doc-term payload layout so final exact scoring touches
+   only query-matched terms instead of probing all query terms for every
+   finalized document.
+3. Keep `fiqa` as the stress case because it exposes the high-fanout failure
+   mode that `nfcorpus` and `scifact` hide.
