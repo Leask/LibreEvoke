@@ -1984,3 +1984,94 @@ Next M1011 should change the traversal geometry:
 3. Keep exact finalization with M1008/M1009 machinery.
 4. Promote only if entry visits drop materially on `fiqa q120` while exactness
    remains verified on smaller full-exact slices.
+
+### M1011 Follow-Up: Doc-Block MaxScore Traversal
+
+M1011 tests the next pruning geometry after M1010 failed:
+
+1. Build doc-id ordered blocks.
+2. Store per-term per-block max impact.
+3. For each query, sum active-term block max values into a block upper bound.
+4. Open blocks in descending upper-bound order, which is a favorable
+   MaxScore-style oracle for quickly raising the top-k threshold.
+5. Skip the remaining blocks once their upper bound falls below threshold.
+6. Score every opened block exactly, using the same sorted posting surface from
+   M1008/M1009. No approximate final score is introduced.
+
+This is stricter than a literal block-id pivot WAND canary: if this
+upper-bound-sorted MaxScore order cannot skip blocks, a block-id ordered pivot
+implementation with the same per-term block max bounds is unlikely to improve
+the pruning result. It may reduce metadata construction overhead in a native
+engine, but it will not change bound tightness.
+
+Artifacts:
+
+- Script: `scripts/research_sae_m1011_doc_block_wand.py`
+- Outputs:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1011`
+- Remote run directory:
+  `/home/huoju/leask/runs/ii42-m1011-doc-block-wand-v1`
+
+#### Exactness And Quality
+
+| Dataset | Query Scope | Verify Mode | Block Size | Exact Top-k | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | full exact | 512 | 323/323 | 0.3153 | 0.5623 | 0.3500 | 0.1635 |
+| `scifact` | 300 | full exact | 512 | 300/300 | 0.9632 | 0.7154 | 0.7494 | 0.7064 |
+| `fiqa` | 20 | full exact | 128 | 20/20 | 0.6639 | 0.4993 | 0.4054 | 0.3225 |
+| `fiqa` | 20 | full exact | 256 | 20/20 | 0.6639 | 0.4993 | 0.4054 | 0.3225 |
+| `fiqa` | 20 | full exact | 512 | 20/20 | 0.6639 | 0.4993 | 0.4054 | 0.3225 |
+| `fiqa` | 120 | skip full | 512 | n/a | 0.7474 | 0.5730 | 0.4923 | 0.4213 |
+
+#### Traversal Cost
+
+| Dataset | Query Scope | Block Size | Opened Blocks/query | Skip Block Ratio | Decoded Postings/query | Block Metadata/query | Decoded/full |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | 512 | 8.0 | 0.0004 | 7,370.5 | 413.4 | 1.000 |
+| `scifact` | 300 | 512 | 11.0 | 0.0000 | 27,222.2 | 847.1 | 1.000 |
+| `fiqa` | 20 | 128 | 450.0 | 0.0017 | 263,874.6 | 28,327.9 | 1.000 |
+| `fiqa` | 20 | 256 | 225.0 | 0.0033 | 263,874.6 | 16,399.2 | 1.000 |
+| `fiqa` | 20 | 512 | 113.0 | 0.0000 | 263,899.1 | 9,099.0 | 1.000 |
+| `fiqa` | 120 | 512 | 113.0 | 0.0000 | 244,681.6 | 8,848.8 | n/a |
+
+Readout:
+
+- Exactness holds on every full-verified surface.
+- The block max bound is far too loose for the current SAE atom fanout shape.
+- `fiqa` opens essentially every doc block. Smaller blocks reduce metadata
+  granularity but do not reduce decoded postings.
+- This is materially worse than M1009 on `fiqa`: M1009 reads about
+  `113k` impact entries/query at `q120`, while M1011 block512 decodes about
+  `245k` postings/query.
+- M1011 confirms that the blocker is not just Python heap overhead. The current
+  high-DF active atom distribution makes per-block max upper bounds too high
+  across almost every block.
+
+#### M1011 Decision
+
+Do not promote this doc-block MaxScore shape.
+
+What this result rules out:
+
+1. A simple per-term block max layer is not enough for this unified SAE+BM25
+   surface.
+2. Tuning doc block size around `128/256/512` is unlikely to produce a runtime
+   breakthrough.
+3. A native block-id pivot WAND implementation with the same upper bounds is
+   unlikely to outperform this favorable upper-bound-sorted canary.
+
+What remains valuable:
+
+1. M1009 remains the best current exact traversal shape.
+2. M1008 remains the right exact finalization shape.
+3. Future pruning must first make the upper bounds tighter, not just rearrange
+   traversal order.
+
+Next directions:
+
+1. Use term partitioning or source-aware bounds so high-DF SAE atoms do not
+   dominate every block upper bound.
+2. Add impact-quantile block metadata, for example block max plus block top-r
+   mass, and test whether a safe two-level bound can avoid opening all blocks.
+3. Explore lossy candidate admission only as a clearly separated recall/cost
+   tradeoff; keep M1008/M1009 as the exact finalization baseline.
