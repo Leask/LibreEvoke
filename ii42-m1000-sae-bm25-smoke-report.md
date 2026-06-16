@@ -1432,3 +1432,104 @@ Next M1005 work should focus on the exact-finalization bottleneck:
    finalized document.
 3. Keep `fiqa` as the stress case because it exposes the high-fanout failure
    mode that `nfcorpus` and `scifact` hide.
+
+### M1005 Follow-Up: Per-Document Residual Bounds
+
+M1005 implemented the first M1004 recommendation: replace the global
+finalization bound with a per-document residual upper bound.
+
+M1004 used:
+
+```text
+doc_upper = accum_score + global_remaining_frontier
+```
+
+That is exact but very loose. M1005 tracks a query-term bitmask for every seen
+document and uses:
+
+```text
+doc_upper = accum_score + sum(remaining_head(term) for term not seen in doc)
+```
+
+This remains exact because a document that has already appeared in a term
+posting has no further residual contribution from that term. A document that has
+not appeared can still contribute at most the current impact-ordered head for
+that term.
+
+Artifacts:
+
+- Script: `scripts/research_sae_m1005_per_doc_residual.py`
+- Outputs:
+  `/Volumes/Betty/Tmp/ii42-m1000/official-unified-v1/m1005`
+- Utility policy:
+  M1003 conservative `multiplier_strength=0.5`
+
+Setup:
+
+- Datasets completed: `nfcorpus`, `scifact`
+- Stress attempt: `fiqa` with `120` queries
+- Checkpoint: `ii42-m190-m150-fusionnorm-strictscale-v1`
+- `doc_active_k=64`
+- `query_active_k=80`
+- `sae_scale=2.0`
+
+#### Exactness And Quality
+
+The per-document residual path exactly matched full scoring on completed
+datasets.
+
+| Dataset | Query Scope | Exact Top-k | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 323 | 323/323 | 0.3153 | 0.5623 | 0.3500 | 0.1635 |
+| `scifact` | 300 | 300/300 | 0.9632 | 0.7154 | 0.7494 | 0.7064 |
+
+#### Cost Diagnostics
+
+| Dataset | Entry/full ratio | M1004 finalized docs | M1005 finalized docs | Extra pruned docs | M1004 exact terms ratio | M1005 exact terms ratio | Compact payload ratio |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `nfcorpus` | 0.468 | 1,178.9 | 1,018.6 | 160.3 | 0.691 | 0.597 | 0.052 |
+| `scifact` | 0.371 | 3,429.9 | 3,015.8 | 414.2 | 0.874 | 0.769 | 0.071 |
+
+Readout:
+
+- The per-document residual bound is correct on the completed datasets.
+- It gives a real but moderate extra reduction over M1004: exact score terms
+  drop by about `12%` to `14%` relative to global-frontier finalization.
+- The compact payload diagnostic is much stronger: only about `5%` to `7%` of
+  residual exact probes are actual matching query terms. This means a native
+  doc-term payload/intersection layout could cut exact scoring far more than the
+  bound alone.
+- `fiqa` remains the stress blocker. The Python per-doc bitmask simulator was
+  stopped after it exceeded the previous M1004 runtime by a wide margin without
+  producing the `120`-query JSON. This is not a quality failure, but it is a
+  runtime-design warning: the current Python residual-bound implementation is
+  too expensive for high-fanout queries.
+
+#### M1005 Decision
+
+M1005 is a useful diagnostic, but not a promoted runtime plan by itself.
+
+Promote:
+
+1. Keep per-document residual bounds as an exact pruning component.
+2. Keep `compact_payload_terms` as a required diagnostic. It shows the likely
+   native payoff better than exact-probe counts.
+3. Treat `fiqa` as the mandatory stress surface before promoting any
+   finalization strategy.
+
+Do not promote:
+
+1. Do not promote Python per-doc residual scanning as the execution model. It is
+   too slow on `fiqa`.
+2. Do not expect residual bounds alone to solve high-fanout finalization. The
+   completed datasets only show moderate savings.
+
+Next M1006 work should move from Python-bound simulation to layout design:
+
+1. Add an SAE/lex posting cache so repeated runtime experiments do not rebuild
+   document atoms every run.
+2. Prototype a compact doc-term payload/intersection scorer and compare it
+   against full term-probe exact scoring.
+3. Re-run `fiqa` only after the payload path is implemented; otherwise the
+   Python simulator will continue to measure itself more than the retrieval
+   design.
