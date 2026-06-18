@@ -135,6 +135,8 @@ for name in [
     'latent_binary_bm25',
     'bm25_plus_latent_binary_bm25_additive_w0p35',
     'bm25_plus_latent_binary_bm25_additive_w0p5',
+    'lin_latent1_bm250p75_sae1',
+    'lin_latent1p25_bm250p75_sae0p5',
 ]:
     row = metrics[name]
     values = ' '.join(f'{metric}={row[metric]:.6f}' for metric in metric_names)
