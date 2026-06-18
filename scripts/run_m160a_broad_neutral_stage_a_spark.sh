@@ -11,6 +11,9 @@ LOG_ROOT="${LOG_ROOT:-/home/huoju/leask/logs}"
 CLEARML_ENV="${CLEARML_ENV:-/home/huoju/leask/clearml_env.sh}"
 CONTAINER_HOME="${CONTAINER_HOME:-/home/huoju/leask/container-home}"
 IMAGE="${IMAGE:-nvcr.io/nvidia/pytorch:26.03-py3}"
+KEEP_CONTAINER="${KEEP_CONTAINER:-0}"
+DETACH_DOCKER="${DETACH_DOCKER:-0}"
+RESUME_IN_PLACE="${RESUME_IN_PLACE:-0}"
 
 M150_BEIR_ROOT="${M150_BEIR_ROOT:-$RUNS_ROOT/m150-beir-full-pplx}"
 EXTERNAL_PPLX_ROOT="${EXTERNAL_PPLX_ROOT:-$RUNS_ROOT/m130-pplx-all-data-corpus}"
@@ -28,10 +31,22 @@ QUERY_REPEAT="${QUERY_REPEAT:-2}"
 FEATURE_K="${FEATURE_K:-96}"
 N_FEATURES="${N_FEATURES:-16384}"
 TOPK_ITERS="${TOPK_ITERS:-24}"
+TOPK_IMPL="${TOPK_IMPL:-sigmoid}"
 LR="${LR:-2.0e-4}"
+WEIGHT_ACTIVATION_L1="${WEIGHT_ACTIVATION_L1:-1.0e-5}"
+WEIGHT_FANOUT="${WEIGHT_FANOUT:-0.05}"
+MAX_BATCH_DF="${MAX_BATCH_DF:-0.08}"
 TAU_START="${TAU_START:-1.0}"
 TAU_END="${TAU_END:-0.35}"
 STRAIGHT_THROUGH_AFTER_FRAC="${STRAIGHT_THROUGH_AFTER_FRAC:-0.8}"
+AMP_DTYPE="${AMP_DTYPE:-bf16}"
+MATMUL_PRECISION="${MATMUL_PRECISION:-high}"
+OPTIMIZER_FUSED="${OPTIMIZER_FUSED:-auto}"
+TORCH_COMPILE="${TORCH_COMPILE:-on}"
+TORCH_COMPILE_MODE="${TORCH_COMPILE_MODE:-reduce-overhead}"
+TORCH_COMPILE_SCOPE="${TORCH_COMPILE_SCOPE:-sae}"
+EVAL_EVERY="${EVAL_EVERY:-500}"
+SAVE_EVERY="${SAVE_EVERY:-1000}"
 MAX_STEPS="${MAX_STEPS:-0}"
 RESUME_CHECKPOINT="${RESUME_CHECKPOINT:-}"
 BEIR_REPEAT="${BEIR_REPEAT:-1}"
@@ -115,11 +130,13 @@ PY
 )"
 
 CANDIDATE_EVAL_ARGS=""
-if [ -f "$CANDIDATE_EVAL_ROOT/candidate_rows.jsonl" ]; then
+if [ -f "$CANDIDATE_EVAL_ROOT/candidate_rows.jsonl" ] \
+    && [ -f "$CANDIDATE_EVAL_ROOT/queries.jsonl" ] \
+    && [ -f "$CANDIDATE_EVAL_ROOT/documents.jsonl" ]; then
     CANDIDATE_EVAL_ARGS="$CANDIDATE_EVAL_ARGS --candidate-eval-root $CANDIDATE_EVAL_ROOT"
     CANDIDATE_EVAL_ARGS="$CANDIDATE_EVAL_ARGS --candidate-eval-k 80"
 else
-    echo "candidate eval disabled; missing $CANDIDATE_EVAL_ROOT" >&2
+    echo "candidate eval disabled; incomplete $CANDIDATE_EVAL_ROOT" >&2
 fi
 
 MAX_STEPS_ARGS=""
@@ -136,7 +153,7 @@ if [ -n "$RESUME_CHECKPOINT" ]; then
     RESUME_ARGS="--resume-checkpoint $RESUME_CHECKPOINT"
 fi
 
-if [ -d "$OUTPUT_DIR" ]; then
+if [ -d "$OUTPUT_DIR" ] && [ "$RESUME_IN_PLACE" != "1" ]; then
     backup="${OUTPUT_DIR}.backup.$(date +%Y%m%d-%H%M%S)"
     echo "existing output directory moved to $backup"
     mv "$OUTPUT_DIR" "$backup"
@@ -145,22 +162,28 @@ mkdir -p "$OUTPUT_DIR"
 
 docker rm -f "$SESSION_NAME" >/dev/null 2>&1 || true
 
-docker run --rm \
-    --name "$SESSION_NAME" \
-    --gpus all \
-    --ipc=host \
-    --ulimit memlock=-1 \
-    --ulimit stack=67108864 \
-    --user "$(id -u):$(id -g)" \
-    -e HOME=/container-home \
-    -v "$CONTAINER_HOME:/container-home" \
-    -v "$CLEARML_ENV:/clearml_env.sh:ro" \
-    -v "$REPO_ROOT:/workspace" \
-    -v "$DIFFSAE_ROOT:/diffsae-codex" \
-    -v "$RUNS_ROOT:$RUNS_ROOT" \
-    -w /workspace \
-    "$IMAGE" \
-    bash -lc "
+DOCKER_RM_ARGS=()
+if [ "$KEEP_CONTAINER" != "1" ]; then
+    DOCKER_RM_ARGS=(--rm)
+fi
+
+run_container() {
+    docker run "$@" \
+        --name "$SESSION_NAME" \
+        --gpus all \
+        --ipc=host \
+        --ulimit memlock=-1 \
+        --ulimit stack=67108864 \
+        --user "$(id -u):$(id -g)" \
+        -e HOME=/container-home \
+        -v "$CONTAINER_HOME:/container-home" \
+        -v "$CLEARML_ENV:/clearml_env.sh:ro" \
+        -v "$REPO_ROOT:/workspace" \
+        -v "$DIFFSAE_ROOT:/diffsae-codex" \
+        -v "$RUNS_ROOT:$RUNS_ROOT" \
+        -w /workspace \
+        "$IMAGE" \
+        bash -lc "
         set -euo pipefail
         source /clearml_env.sh
         export CLEARML_CONFIG_FILE=/container-home/clearml.conf
@@ -178,19 +201,70 @@ docker run --rm \
             --feature-k '$FEATURE_K' \
             --batch-size '$BATCH_SIZE' \
             --lr '$LR' \
+            --weight-activation-l1 '$WEIGHT_ACTIVATION_L1' \
+            --weight-fanout '$WEIGHT_FANOUT' \
+            --max-batch-df '$MAX_BATCH_DF' \
             --epochs '$EPOCHS' \
             --expected-records '$EXPECTED_RECORDS' \
             --query-repeat '$QUERY_REPEAT' \
             --tau-start '$TAU_START' \
             --tau-end '$TAU_END' \
             --straight-through-after-frac '$STRAIGHT_THROUGH_AFTER_FRAC' \
-            --eval-every 250 \
-            --save-every 500 \
+            --eval-every '$EVAL_EVERY' \
+            --save-every '$SAVE_EVERY' \
+            --topk-impl '$TOPK_IMPL' \
             --topk-iters '$TOPK_ITERS' \
+            --amp-dtype '$AMP_DTYPE' \
+            --matmul-precision '$MATMUL_PRECISION' \
+            --optimizer-fused '$OPTIMIZER_FUSED' \
+            --torch-compile '$TORCH_COMPILE' \
+            --torch-compile-mode '$TORCH_COMPILE_MODE' \
+            --torch-compile-scope '$TORCH_COMPILE_SCOPE' \
             --device cuda \
             --clearml-project ii42_sae/M160 \
             --clearml-task-name '$RUN_NAME' \
             $MAX_STEPS_ARGS \
             $RESUME_ARGS \
             $CANDIDATE_EVAL_ARGS
-    " 2>&1 | tee "$LOG_PATH"
+    "
+}
+
+set +e
+if [ "$DETACH_DOCKER" = "1" ]; then
+    container_id="$(run_container -d "${DOCKER_RM_ARGS[@]}" 2>&1)"
+    docker_create_status="$?"
+    if [ "$docker_create_status" != "0" ]; then
+        echo "$container_id" | tee "$LOG_PATH"
+        echo "docker create exit status: $docker_create_status" | tee -a "$LOG_PATH"
+        exit "$docker_create_status"
+    fi
+    echo "docker container id: $container_id" | tee "$LOG_PATH"
+    docker logs -f "$SESSION_NAME" 2>&1 | tee -a "$LOG_PATH" &
+    logs_pid="$!"
+    docker wait "$SESSION_NAME" > "$OUTPUT_DIR/docker_exit_status.txt"
+    docker_wait_status="$?"
+    docker_status="125"
+    if [ -s "$OUTPUT_DIR/docker_exit_status.txt" ]; then
+        docker_status="$(cat "$OUTPUT_DIR/docker_exit_status.txt")"
+    fi
+    wait "$logs_pid" >/dev/null 2>&1
+    logs_status="$?"
+    set -e
+    {
+        echo "docker wait status: $docker_wait_status"
+        echo "docker exit status: $docker_status"
+        echo "docker logs status: $logs_status"
+    } | tee -a "$LOG_PATH"
+    exit "$docker_status"
+else
+    run_container "${DOCKER_RM_ARGS[@]}" 2>&1 | tee "$LOG_PATH"
+    pipeline_status=("${PIPESTATUS[@]}")
+    set -e
+    docker_status="${pipeline_status[0]}"
+    tee_status="${pipeline_status[1]:-0}"
+    {
+        echo "docker exit status: $docker_status"
+        echo "tee exit status: $tee_status"
+    } | tee -a "$LOG_PATH"
+    exit "$docker_status"
+fi

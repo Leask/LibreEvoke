@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 from dataclasses import dataclass
 import json
 import math
@@ -100,6 +101,42 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--straight-through-after-frac', type=float, default=0.8)
     parser.add_argument('--topk-impl', default='sigmoid')
     parser.add_argument('--topk-iters', type=int, default=32)
+    parser.add_argument(
+        '--amp-dtype',
+        choices=('none', 'bf16', 'fp16'),
+        default='none',
+        help='Optional CUDA autocast dtype for faster Stage-A training.',
+    )
+    parser.add_argument(
+        '--matmul-precision',
+        choices=('highest', 'high', 'medium'),
+        default='highest',
+        help='Float32 matmul precision; high/medium enable TF32 on CUDA.',
+    )
+    parser.add_argument(
+        '--optimizer-fused',
+        choices=('off', 'auto', 'on'),
+        default='off',
+        help='Use fused AdamW on CUDA when available.',
+    )
+    parser.add_argument(
+        '--torch-compile',
+        choices=('off', 'on'),
+        default='off',
+        help='Compile the SAE training forward path with torch.compile.',
+    )
+    parser.add_argument(
+        '--torch-compile-mode',
+        choices=('default', 'reduce-overhead', 'max-autotune'),
+        default='default',
+        help='torch.compile mode when --torch-compile=on.',
+    )
+    parser.add_argument(
+        '--torch-compile-scope',
+        choices=('sae', 'stage_a_loss'),
+        default='sae',
+        help='Module scope to compile when --torch-compile=on.',
+    )
     parser.add_argument('--eval-every', type=int, default=250)
     parser.add_argument('--save-every', type=int, default=500)
     parser.add_argument('--neighbor-k', type=int, default=10)
@@ -152,6 +189,95 @@ def resolve_device(name: str) -> torch.device:
     if getattr(torch.backends, 'mps', None) and torch.backends.mps.is_available():
         return torch.device('mps')
     return torch.device('cpu')
+
+
+def resolve_amp_dtype(name: str, device: torch.device) -> torch.dtype | None:
+    if name == 'none':
+        return None
+    if device.type != 'cuda':
+        print(
+            f'AMP disabled because device is {device.type}, not cuda',
+            flush=True,
+        )
+        return None
+    if name == 'bf16':
+        return torch.bfloat16
+    if name == 'fp16':
+        return torch.float16
+    raise ValueError(f'unknown amp dtype: {name}')
+
+
+def configure_matmul_precision(value: str, device: torch.device) -> None:
+    if hasattr(torch, 'set_float32_matmul_precision'):
+        torch.set_float32_matmul_precision(value)
+    if device.type == 'cuda':
+        allow_tf32 = value in {'high', 'medium'}
+        torch.backends.cuda.matmul.allow_tf32 = allow_tf32
+        torch.backends.cudnn.allow_tf32 = allow_tf32
+
+
+def make_adamw(
+    parameters: Iterable[torch.nn.Parameter],
+    *,
+    lr: float,
+    weight_decay: float,
+    fused_policy: str,
+    device: torch.device,
+) -> torch.optim.Optimizer:
+    if fused_policy == 'off':
+        return torch.optim.AdamW(
+            parameters,
+            lr=lr,
+            weight_decay=weight_decay,
+        )
+    use_fused = device.type == 'cuda'
+    if fused_policy == 'on' and not use_fused:
+        raise ValueError('fused AdamW requires CUDA')
+    if use_fused:
+        try:
+            return torch.optim.AdamW(
+                parameters,
+                lr=lr,
+                weight_decay=weight_decay,
+                fused=True,
+            )
+        except TypeError:
+            if fused_policy == 'on':
+                raise
+        except RuntimeError:
+            if fused_policy == 'on':
+                raise
+    return torch.optim.AdamW(
+        parameters,
+        lr=lr,
+        weight_decay=weight_decay,
+    )
+
+
+def maybe_compile_module(
+    module: torch.nn.Module,
+    *,
+    compile_policy: str,
+    compile_mode: str,
+    device: torch.device,
+) -> torch.nn.Module:
+    if compile_policy == 'off':
+        return module
+    if device.type != 'cuda':
+        print(
+            f'torch.compile disabled because device is {device.type}, not cuda',
+            flush=True,
+        )
+        return module
+    if not hasattr(torch, 'compile'):
+        raise RuntimeError('torch.compile is unavailable in this PyTorch build')
+    mode_arg = None if compile_mode == 'default' else compile_mode
+    return torch.compile(
+        module,
+        mode=mode_arg,
+        fullgraph=False,
+        dynamic=False,
+    )
 
 
 def read_embedding_rows(
@@ -472,6 +598,92 @@ def masked_similarity_loss(
     return kl, mse
 
 
+class StageAForwardLoss(torch.nn.Module):
+    def __init__(
+        self,
+        *,
+        sae: torch.nn.Module,
+        topk_impl: str,
+        topk_iters: int,
+        teacher_temperature: float,
+        student_temperature: float,
+        max_batch_df: float,
+        weight_reconstruction: float,
+        weight_cosine: float,
+        weight_neighborhood_kl: float,
+        weight_neighborhood_mse: float,
+        weight_activation_l1: float,
+        weight_fanout: float,
+    ) -> None:
+        super().__init__()
+        self.sae = sae
+        self.topk_impl = topk_impl
+        self.topk_iters = int(topk_iters)
+        self.teacher_temperature = float(teacher_temperature)
+        self.student_temperature = float(student_temperature)
+        self.max_batch_df = float(max_batch_df)
+        self.weight_reconstruction = float(weight_reconstruction)
+        self.weight_cosine = float(weight_cosine)
+        self.weight_neighborhood_kl = float(weight_neighborhood_kl)
+        self.weight_neighborhood_mse = float(weight_neighborhood_mse)
+        self.weight_activation_l1 = float(weight_activation_l1)
+        self.weight_fanout = float(weight_fanout)
+
+    def forward(
+        self,
+        x: torch.Tensor,
+        *,
+        mode: str,
+        tau: torch.Tensor | float,
+    ) -> tuple[torch.Tensor, ...]:
+        recon, encoded = self.sae(
+            x,
+            mode=mode,
+            tau=tau,
+            topk_impl=self.topk_impl,
+            topk_iters=self.topk_iters,
+        )
+        z = encoded.z
+        dense_scores = x @ x.transpose(0, 1)
+        sparse_scores = (
+            F.normalize(z, dim=-1, eps=1.0e-8)
+            @ F.normalize(z, dim=-1, eps=1.0e-8).transpose(0, 1)
+        )
+        neighborhood_kl, neighborhood_mse = masked_similarity_loss(
+            dense_scores,
+            sparse_scores,
+            teacher_temperature=self.teacher_temperature,
+            student_temperature=self.student_temperature,
+        )
+        reconstruction = F.mse_loss(recon, x)
+        cosine = (1.0 - F.cosine_similarity(recon, x, dim=-1)).mean()
+        activation_l1 = z.abs().mean()
+        batch_df = encoded.mask.float().mean(dim=0)
+        fanout = F.relu(batch_df - self.max_batch_df).pow(2).mean()
+        loss = (
+            self.weight_reconstruction * reconstruction
+            + self.weight_cosine * cosine
+            + self.weight_neighborhood_kl * neighborhood_kl
+            + self.weight_neighborhood_mse * neighborhood_mse
+            + self.weight_activation_l1 * activation_l1
+            + self.weight_fanout * fanout
+        )
+        return (
+            loss,
+            reconstruction,
+            cosine,
+            neighborhood_kl,
+            neighborhood_mse,
+            activation_l1,
+            fanout,
+            batch_df,
+            encoded.k,
+            z,
+            dense_scores,
+            sparse_scores,
+        )
+
+
 def row_minmax(scores: torch.Tensor) -> torch.Tensor:
     lo = scores.amin(dim=-1, keepdim=True)
     hi = scores.amax(dim=-1, keepdim=True)
@@ -540,10 +752,14 @@ def make_checkpoint_payload(
     *,
     args: argparse.Namespace,
     retriever: DifferentiableSparseRetriever,
+    optimizer: torch.optim.Optimizer | None,
+    scaler: torch.amp.GradScaler | None,
     event: dict[str, Any],
     source_counts: dict[str, int],
     activation_counts: torch.Tensor,
     total_examples: int,
+    global_step: int,
+    best_metric: float,
 ) -> dict[str, Any]:
     active_atoms = int((activation_counts > 0).sum().item())
     top_counts = torch.topk(
@@ -576,8 +792,15 @@ def make_checkpoint_payload(
             ],
         },
         'best_event': event,
+        'best_metric': float(best_metric),
         'config': config,
+        'global_step': int(global_step),
+        'optimizer': optimizer.state_dict() if optimizer is not None else None,
+        'scaler': scaler.state_dict() if scaler is not None else None,
         'model': retriever.state_dict(),
+        'source_counts': dict(source_counts),
+        'total_examples': int(total_examples),
+        'activation_counts': activation_counts.detach().cpu(),
     }
 
 
@@ -601,9 +824,16 @@ def load_resume_checkpoint(
         raise ValueError(f'checkpoint has no model state: {checkpoint_path}')
     retriever.load_state_dict(model_state)
     return {
+        'activation_counts': checkpoint.get('activation_counts'),
         'best_event': checkpoint.get('best_event'),
+        'best_metric': checkpoint.get('best_metric'),
         'config': checkpoint.get('config'),
+        'global_step': checkpoint.get('global_step'),
+        'optimizer': checkpoint.get('optimizer'),
         'path': str(checkpoint_path),
+        'scaler': checkpoint.get('scaler'),
+        'source_counts': checkpoint.get('source_counts'),
+        'total_examples': checkpoint.get('total_examples'),
     }
 
 
@@ -728,6 +958,13 @@ def main() -> int:
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(args.seed)
     device = resolve_device(str(args.device))
+    configure_matmul_precision(str(args.matmul_precision), device)
+    amp_dtype = resolve_amp_dtype(str(args.amp_dtype), device)
+    amp_enabled = amp_dtype is not None
+    scaler = torch.amp.GradScaler(
+        device.type,
+        enabled=amp_dtype == torch.float16 and device.type == 'cuda',
+    )
     args.output_dir.mkdir(parents=True, exist_ok=True)
     events_path = args.output_dir / 'events.jsonl'
 
@@ -749,11 +986,52 @@ def main() -> int:
         retriever=retriever,
         device=device,
     )
-    optimizer = torch.optim.AdamW(
+    compile_scope = str(args.torch_compile_scope)
+    sae_for_loss: torch.nn.Module = (
+        maybe_compile_module(
+            sae,
+            compile_policy=str(args.torch_compile),
+            compile_mode=str(args.torch_compile_mode),
+            device=device,
+        )
+        if compile_scope == 'sae'
+        else sae
+    )
+    stage_a_forward = StageAForwardLoss(
+        sae=sae_for_loss,
+        topk_impl=str(args.topk_impl),
+        topk_iters=int(args.topk_iters),
+        teacher_temperature=float(args.teacher_temperature),
+        student_temperature=float(args.student_temperature),
+        max_batch_df=float(args.max_batch_df),
+        weight_reconstruction=float(args.weight_reconstruction),
+        weight_cosine=float(args.weight_cosine),
+        weight_neighborhood_kl=float(args.weight_neighborhood_kl),
+        weight_neighborhood_mse=float(args.weight_neighborhood_mse),
+        weight_activation_l1=float(args.weight_activation_l1),
+        weight_fanout=float(args.weight_fanout),
+    )
+    stage_a_forward_for_train = (
+        maybe_compile_module(
+            stage_a_forward,
+            compile_policy=str(args.torch_compile),
+            compile_mode=str(args.torch_compile_mode),
+            device=device,
+        )
+        if compile_scope == 'stage_a_loss'
+        else stage_a_forward
+    )
+    optimizer = make_adamw(
         retriever.parameters(),
         lr=args.lr,
         weight_decay=1.0e-4,
+        fused_policy=str(args.optimizer_fused),
+        device=device,
     )
+    if resume_info is not None and resume_info.get('optimizer') is not None:
+        optimizer.load_state_dict(resume_info['optimizer'])
+    if resume_info is not None and resume_info.get('scaler') is not None:
+        scaler.load_state_dict(resume_info['scaler'])
 
     estimated_steps = math.ceil(
         (args.expected_records * max(1, args.epochs)) / max(1, args.batch_size),
@@ -788,51 +1066,71 @@ def main() -> int:
     started = time.perf_counter()
     global_step = 0
     total_examples = 0
+    if resume_info is not None:
+        global_step = int(resume_info.get('global_step') or 0)
+        total_examples = int(resume_info.get('total_examples') or 0)
+        if isinstance(resume_info.get('source_counts'), dict):
+            source_counts = {
+                str(key): int(value)
+                for key, value in resume_info['source_counts'].items()
+            }
+        loaded_activation_counts = resume_info.get('activation_counts')
+        if isinstance(loaded_activation_counts, torch.Tensor):
+            activation_counts = loaded_activation_counts.detach().cpu().double()
+        if resume_info.get('best_metric') is not None:
+            best_metric = float(resume_info['best_metric'])
+        if isinstance(resume_info.get('best_event'), dict):
+            best_event = resume_info['best_event']
+    resume_global_step = global_step
     latest_path = args.output_dir / 'bm25sae_stagea_latest.pt'
     best_path = args.output_dir / 'bm25sae_stagea_best.pt'
 
     try:
-        with events_path.open('w', encoding='utf-8') as event_handle:
+        event_mode = 'a' if resume_global_step > 0 and events_path.exists() else 'w'
+        skipped_resume_batches = 0
+        with events_path.open(event_mode, encoding='utf-8') as event_handle:
             for epoch, batch in iter_batches(args=args, rng=rng):
+                if skipped_resume_batches < resume_global_step:
+                    skipped_resume_batches += 1
+                    continue
                 global_step += 1
                 progress = min(1.0, global_step / max(1, total_steps))
                 tau = args.tau_end + (args.tau_start - args.tau_end) * (1.0 - progress)
                 mode = 'soft' if global_step < st_after else 'straight_through'
                 x = F.normalize(batch.embeddings.to(device), dim=-1)
-                recon, encoded = sae(
-                    x,
-                    mode=mode,
-                    tau=tau,
-                    topk_impl=args.topk_impl,
-                    topk_iters=args.topk_iters,
+                tau_for_sae = (
+                    torch.as_tensor(tau, dtype=x.dtype, device=x.device)
+                    if args.torch_compile == 'on'
+                    else tau
                 )
-                z = encoded.z
-                dense_scores = x @ x.transpose(0, 1)
-                sparse_scores = (
-                    F.normalize(z, dim=-1, eps=1.0e-8)
-                    @ F.normalize(z, dim=-1, eps=1.0e-8).transpose(0, 1)
+                autocast_context = (
+                    torch.autocast(
+                        device_type=device.type,
+                        dtype=amp_dtype,
+                        enabled=amp_enabled,
+                    )
+                    if amp_enabled
+                    else nullcontext()
                 )
-                neighborhood_kl, neighborhood_mse = masked_similarity_loss(
-                    dense_scores,
-                    sparse_scores,
-                    teacher_temperature=args.teacher_temperature,
-                    student_temperature=args.student_temperature,
-                )
-                reconstruction = F.mse_loss(recon, x)
-                cosine = (1.0 - F.cosine_similarity(recon, x, dim=-1)).mean()
-                activation_l1 = z.abs().mean()
-                # Use the differentiable top-k mask for fanout regularization.
-                # Hard nonzero counts are logged separately for diagnostics.
-                batch_df = encoded.mask.float().mean(dim=0)
-                fanout = F.relu(batch_df - args.max_batch_df).pow(2).mean()
-                loss = (
-                    args.weight_reconstruction * reconstruction
-                    + args.weight_cosine * cosine
-                    + args.weight_neighborhood_kl * neighborhood_kl
-                    + args.weight_neighborhood_mse * neighborhood_mse
-                    + args.weight_activation_l1 * activation_l1
-                    + args.weight_fanout * fanout
-                )
+                with autocast_context:
+                    (
+                        loss,
+                        reconstruction,
+                        cosine,
+                        neighborhood_kl,
+                        neighborhood_mse,
+                        activation_l1,
+                        fanout,
+                        batch_df,
+                        encoded_k,
+                        z,
+                        dense_scores,
+                        sparse_scores,
+                    ) = stage_a_forward_for_train(
+                        x,
+                        mode=mode,
+                        tau=tau_for_sae,
+                    )
                 coverage_metrics: dict[str, float] = {}
                 coverage_start = int(total_steps * args.coverage_start_frac)
                 if (
@@ -850,9 +1148,16 @@ def main() -> int:
                     )
                     loss = loss + coverage_loss
                 optimizer.zero_grad(set_to_none=True)
-                loss.backward()
-                torch.nn.utils.clip_grad_norm_(retriever.parameters(), 1.0)
-                optimizer.step()
+                if scaler.is_enabled():
+                    scaler.scale(loss).backward()
+                    scaler.unscale_(optimizer)
+                    torch.nn.utils.clip_grad_norm_(retriever.parameters(), 1.0)
+                    scaler.step(optimizer)
+                    scaler.update()
+                else:
+                    loss.backward()
+                    torch.nn.utils.clip_grad_norm_(retriever.parameters(), 1.0)
+                    optimizer.step()
 
                 examples = int(x.shape[0])
                 total_examples += examples
@@ -900,7 +1205,7 @@ def main() -> int:
                         'loss_neighborhood_mse': float(neighborhood_mse.detach().cpu()),
                         'loss_reconstruction': float(reconstruction.detach().cpu()),
                         'mean_batch_df': float(batch_df.mean().detach().cpu()),
-                        'mean_feature_k': float(encoded.k.detach().mean().cpu()),
+                        'mean_feature_k': float(encoded_k.detach().mean().cpu()),
                         'mode': mode,
                         'neighbor_overlap': overlap,
                         'source_beir': source_beir,
@@ -949,10 +1254,14 @@ def main() -> int:
                             make_checkpoint_payload(
                                 args=args,
                                 retriever=retriever,
+                                optimizer=optimizer,
+                                scaler=scaler,
                                 event=metrics,
                                 source_counts=source_counts,
                                 activation_counts=activation_counts,
                                 total_examples=total_examples,
+                                global_step=global_step,
+                                best_metric=best_metric,
                             ),
                             best_path,
                         )
@@ -961,10 +1270,14 @@ def main() -> int:
                             make_checkpoint_payload(
                                 args=args,
                                 retriever=retriever,
+                                optimizer=optimizer,
+                                scaler=scaler,
                                 event=metrics,
                                 source_counts=source_counts,
                                 activation_counts=activation_counts,
                                 total_examples=total_examples,
+                                global_step=global_step,
+                                best_metric=best_metric,
                             ),
                             latest_path,
                         )
