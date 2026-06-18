@@ -220,6 +220,59 @@ def query_index(
         )
 
 
+def assert_plain_count_avoids_ii42_full_scan(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+    table_name: str,
+    index_name: str,
+    expected_rows: int,
+) -> None:
+    plan = psql(
+        args,
+        pgdata,
+        port,
+        f'EXPLAIN (COSTS OFF) SELECT count(*) FROM {table_name};',
+    )
+    if index_name in plan:
+        raise AssertionError(
+            'plain count(*) should not use ii42 as a full-index scan: '
+            f'index={index_name}, plan={plan}'
+        )
+
+    count = psql(args, pgdata, port, f'SELECT count(*) FROM {table_name};')
+    if count != str(expected_rows):
+        raise AssertionError(
+            f'unexpected count for {table_name}: {count} != {expected_rows}'
+        )
+
+
+def assert_ordered_retrieval_still_uses_ii42(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+    table_name: str,
+    index_name: str,
+) -> None:
+    plan = psql(
+        args,
+        pgdata,
+        port,
+        f'''
+        EXPLAIN (COSTS OFF)
+        SELECT id
+        FROM {table_name}
+        ORDER BY tokens <=> ARRAY['oversized']::text[]
+        LIMIT 5;
+        ''',
+    )
+    if index_name not in plan:
+        raise AssertionError(
+            'ordered retrieval should still use ii42 index scan: '
+            f'index={index_name}, plan={plan}'
+        )
+
+
 def require_extension(args: argparse.Namespace, pgdata: Path, port: int) -> None:
     psql(args, pgdata, port, 'CREATE EXTENSION ii42;')
 
@@ -257,6 +310,21 @@ def run_admission_miss_case(args: argparse.Namespace) -> None:
                 ON docs_oversized USING ii42 (tokens)
                 WITH (auto_preload = 12);
             ''',
+        )
+        assert_plain_count_avoids_ii42_full_scan(
+            args,
+            pgdata,
+            port,
+            'docs_oversized',
+            'docs_oversized_bm25_idx',
+            80000,
+        )
+        assert_ordered_retrieval_still_uses_ii42(
+            args,
+            pgdata,
+            port,
+            'docs_oversized',
+            'docs_oversized_bm25_idx',
         )
         index_oid = int(psql(
             args,

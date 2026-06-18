@@ -18925,6 +18925,25 @@ ii42_amcostestimate(
 {
     GenericCosts costs = {0};
 
+    /*
+     * ii42 is a retrieval AM, not a plain full-index enumeration AM.  We keep
+     * amoptionalkey=true so ORDER BY-only BM25 retrieval can be planned, but a
+     * no-qual/no-order path is not executable by ii42_am_scan_init().  PostgreSQL
+     * may otherwise pick such a path for COUNT(*) index-only scans because the
+     * query does not need returned index attributes.  Make unsupported ordinary
+     * full-index paths prohibitively expensive while leaving real retrieval
+     * paths costed normally.
+     */
+    if (path->indexclauses == NIL && path->indexorderbys == NIL)
+    {
+        *indexStartupCost = 1.0e50;
+        *indexTotalCost = 1.0e50;
+        *indexSelectivity = 1.0;
+        *indexCorrelation = 0.0;
+        *indexPages = path->indexinfo->pages;
+        return;
+    }
+
     genericcostestimate(root, path, loop_count, &costs);
     *indexStartupCost = costs.indexStartupCost;
     *indexTotalCost = costs.indexTotalCost;
