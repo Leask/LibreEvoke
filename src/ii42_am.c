@@ -1699,10 +1699,13 @@ ii42_am_cache_entry_reset(ii42_am_cache_entry *entry)
     }
     if (entry->generation.segment != NULL)
     {
-        if (entry->generation.mapping_pinned)
-        {
-            dsm_unpin_mapping(entry->generation.segment);
-        }
+        /*
+         * Pinned mappings have session lifetime, but an explicit detach is
+         * enough to release this backend's mapping.  Do not call
+         * dsm_unpin_mapping() here: backend exit hooks can run after
+         * CurrentResourceOwner has been torn down, and PostgreSQL's
+         * dsm_unpin_mapping() must attach the mapping to that resource owner.
+         */
         dsm_detach(entry->generation.segment);
     }
     if (entry->mcxt != NULL)
