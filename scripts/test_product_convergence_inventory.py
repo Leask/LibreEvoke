@@ -29,6 +29,7 @@ ACTIVE_DIRS = [
 ACTIVE_SCRIPT_GLOBS = [
     'scripts/benchmark_*.py',
     'scripts/create_runtime_fixture.py',
+    'scripts/run_product_maturity_suite.py',
     'scripts/test_*.py',
 ]
 
@@ -66,9 +67,17 @@ PRODUCT_QUERY_SMOKE_FILES = [
     'scripts/test_runtime_service_required_smoke.py',
     'scripts/test_runtime_service_temp_pg.py',
     'scripts/test_runtime_service_privilege_smoke.py',
+    'scripts/test_runtime_service_restart_smoke.py',
+    'scripts/test_model_generation_build_job_smoke.py',
+    'scripts/test_model_generation_build_job_restart_smoke.py',
     'scripts/test_model_lifecycle_medium_perf.py',
     'scripts/benchmark_ii42_product_path.py',
 ]
+
+DELEGATED_PRODUCT_QUERY_SMOKE_FILES = {
+    'scripts/test_model_generation_build_job_restart_smoke.py':
+        'assert_published_sql(',
+}
 
 
 def rel(path: Path) -> str:
@@ -156,6 +165,9 @@ def check_product_query_smokes(errors: list[str]) -> None:
                 f'{item}: product smoke should use ii42_model_search(...), '
                 'not lower-level ii42_model_query_text(...)'
             )
+        delegated_marker = DELEGATED_PRODUCT_QUERY_SMOKE_FILES.get(item)
+        if delegated_marker is not None and delegated_marker in text:
+            continue
         if 'ii42_model_search(' not in text:
             errors.append(
                 f'{item}: product smoke does not exercise ii42_model_search(...)'

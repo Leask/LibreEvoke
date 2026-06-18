@@ -129,6 +129,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--loss-pairwise', type=float, default=1.0)
     parser.add_argument('--loss-base-distill', type=float, default=0.08)
     parser.add_argument('--loss-head-fp', type=float, default=0.15)
+    parser.add_argument('--loss-preserve-topk', type=float, default=0.0)
+    parser.add_argument('--loss-source-structured', type=float, default=0.0)
+    parser.add_argument(
+        '--preserve-source',
+        choices=('base', 'bm25', 'sae', 'traversal'),
+        default='sae',
+    )
+    parser.add_argument('--preserve-top-k', type=int, default=100)
+    parser.add_argument('--preserve-margin', type=float, default=0.05)
+    parser.add_argument('--source-head-k', type=int, default=40)
+    parser.add_argument('--source-positive-margin', type=float, default=0.04)
+    parser.add_argument('--source-fp-margin', type=float, default=0.02)
     parser.add_argument('--residual-alpha', type=float, default=0.35)
     parser.add_argument(
         '--score-mode',
@@ -340,6 +352,18 @@ def pad_batch(
     return features, labels, base_scores, mask
 
 
+def pad_score_rows(
+    examples: Sequence[PostingExample],
+    source: str,
+) -> torch.Tensor:
+    max_docs = max(len(example.doc_ids) for example in examples)
+    scores = torch.zeros((len(examples), max_docs))
+    for row, example in enumerate(examples):
+        size = len(example.doc_ids)
+        scores[row, :size] = example.scores[source]
+    return scores
+
+
 def listwise_loss(
     scores: torch.Tensor,
     labels: torch.Tensor,
@@ -414,6 +438,127 @@ def head_false_positive_loss(
                 - scores[row][positives][:, None],
             ).mean(),
         )
+    if not losses:
+        return scores.sum() * 0.0
+    return torch.stack(losses).mean()
+
+
+def topk_positive_preservation_loss(
+    scores: torch.Tensor,
+    labels: torch.Tensor,
+    mask: torch.Tensor,
+    preserve_scores: torch.Tensor,
+    *,
+    top_k: int,
+    hard_negatives: int,
+    margin: float,
+) -> torch.Tensor:
+    losses: list[torch.Tensor] = []
+    for row in range(scores.shape[0]):
+        valid = mask[row]
+        if valid.sum() <= 1:
+            continue
+        valid_indices = torch.where(valid)[0]
+        keep = min(int(top_k), int(valid_indices.numel()))
+        if keep <= 0:
+            continue
+        source_top = valid_indices[
+            preserve_scores[row][valid].topk(keep).indices
+        ]
+        positives = source_top[labels[row][source_top] > 0.0]
+        negatives = torch.where(valid & (labels[row] <= 0.0))[0]
+        if positives.numel() == 0 or negatives.numel() == 0:
+            continue
+        negative_scores = scores[row][negatives]
+        neg_keep = min(int(hard_negatives), int(negative_scores.numel()))
+        hard_negative_scores = negative_scores.topk(neg_keep).values
+        positive_scores = scores[row][positives]
+        losses.append(
+            F.relu(
+                float(margin)
+                - positive_scores[:, None]
+                + hard_negative_scores[None, :],
+            ).mean(),
+        )
+    if not losses:
+        return scores.sum() * 0.0
+    return torch.stack(losses).mean()
+
+
+def source_structured_loss(
+    scores: torch.Tensor,
+    labels: torch.Tensor,
+    features: torch.Tensor,
+    mask: torch.Tensor,
+    bm25_scores: torch.Tensor,
+    sae_scores: torch.Tensor,
+    *,
+    hard_negatives: int,
+    head_k: int,
+    positive_margin: float,
+    fp_margin: float,
+) -> torch.Tensor:
+    losses: list[torch.Tensor] = []
+    has_bm25 = features[:, :, FEATURES.index('has_bm25')] > 0.5
+    has_sae = features[:, :, FEATURES.index('has_sae')] > 0.5
+    has_both = features[:, :, FEATURES.index('has_both')] > 0.5
+    for row in range(scores.shape[0]):
+        valid = mask[row]
+        positives = valid & (labels[row] > 0.0)
+        negatives = valid & (labels[row] <= 0.0)
+        if positives.sum() == 0 or negatives.sum() == 0:
+            continue
+
+        bm25_only = has_bm25[row] & ~has_sae[row]
+        sae_only = has_sae[row] & ~has_bm25[row]
+        row_has_both = has_both[row]
+
+        source_pairs = (
+            (positives & sae_only, negatives & bm25_only, bm25_scores[row]),
+            (positives & bm25_only, negatives & sae_only, sae_scores[row]),
+            (
+                positives & row_has_both,
+                negatives,
+                torch.maximum(bm25_scores[row], sae_scores[row]),
+            ),
+        )
+        for positive_mask, negative_mask, source_scores in source_pairs:
+            positive_indices = torch.where(positive_mask)[0]
+            negative_indices = torch.where(negative_mask)[0]
+            if positive_indices.numel() == 0 or negative_indices.numel() == 0:
+                continue
+            keep = min(int(hard_negatives), int(negative_indices.numel()))
+            hard_negative_indices = negative_indices[
+                source_scores[negative_indices].topk(keep).indices
+            ]
+            losses.append(
+                F.relu(
+                    float(positive_margin)
+                    - scores[row][positive_indices][:, None]
+                    + scores[row][hard_negative_indices][None, :],
+                ).mean(),
+            )
+
+        false_positive_groups = (
+            (negatives & bm25_only, bm25_scores[row]),
+            (negatives & sae_only, sae_scores[row]),
+        )
+        positive_indices = torch.where(positives)[0]
+        for false_mask, source_scores in false_positive_groups:
+            false_indices = torch.where(false_mask)[0]
+            if false_indices.numel() == 0:
+                continue
+            keep = min(int(head_k), int(false_indices.numel()))
+            head_indices = false_indices[
+                source_scores[false_indices].topk(keep).indices
+            ]
+            losses.append(
+                F.softplus(
+                    scores[row][head_indices][None, :]
+                    - scores[row][positive_indices][:, None]
+                    + float(fp_margin),
+                ).mean(),
+            )
     if not losses:
         return scores.sum() * 0.0
     return torch.stack(losses).mean()
@@ -531,9 +676,15 @@ def train(
             for _index in range(batch_size)
         ]
         features, labels, base_scores, mask = pad_batch(batch)
+        bm25_scores = pad_score_rows(batch, 'bm25')
+        preserve_scores = pad_score_rows(batch, args.preserve_source)
+        sae_scores = pad_score_rows(batch, 'sae')
         features = features.to(device)
         labels = labels.to(device)
         base_scores = base_scores.to(device)
+        bm25_scores = bm25_scores.to(device)
+        preserve_scores = preserve_scores.to(device)
+        sae_scores = sae_scores.to(device)
         mask = mask.to(device)
         scores = model(
             features=features,
@@ -566,6 +717,29 @@ def train(
                 mask,
                 base_scores,
                 top_k=50,
+            )
+            + args.loss_preserve_topk
+            * topk_positive_preservation_loss(
+                scores,
+                labels,
+                mask,
+                preserve_scores,
+                top_k=args.preserve_top_k,
+                hard_negatives=args.hard_negatives,
+                margin=args.preserve_margin,
+            )
+            + args.loss_source_structured
+            * source_structured_loss(
+                scores,
+                labels,
+                features,
+                mask,
+                bm25_scores,
+                sae_scores,
+                hard_negatives=args.hard_negatives,
+                head_k=args.source_head_k,
+                positive_margin=args.source_positive_margin,
+                fp_margin=args.source_fp_margin,
             )
         )
         optimizer.zero_grad(set_to_none=True)

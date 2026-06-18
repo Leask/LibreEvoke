@@ -67,6 +67,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--bm25-rankings-cache', type=Path, default=None)
     parser.add_argument('--write-rankings', action='store_true')
+    parser.add_argument(
+        '--skip-sae',
+        action='store_true',
+        help='Evaluate only BM25, dense, and BM25+dense controls.',
+    )
     return parser.parse_args()
 
 
@@ -439,6 +444,7 @@ def main() -> int:
     )
 
     bm25_diagnostics: dict[str, Any] | None = None
+    documents_seen = 0
     if args.bm25_rankings_cache is not None:
         log_progress(f'loading BM25 rankings {args.bm25_rankings_cache}')
         bm25_rankings, bm25_diagnostics = load_bm25_rankings_cache(
@@ -454,6 +460,7 @@ def main() -> int:
             query_batch_size=args.query_batch_size,
             device=device,
         )
+        documents_seen = int(dense_diag.get('docs_seen', 0))
         if bm25_diagnostics is None:
             bm25_diagnostics = dense_diag
     else:
@@ -471,38 +478,70 @@ def main() -> int:
             bm25_b=args.bm25_b,
             bm25_max_df_ratio=args.bm25_max_df_ratio,
         )
+        documents_seen = int((bm25_diagnostics or {}).get('docs_seen', 0))
 
-    bm25_sae_fusion_mode = args.bm25_sae_fusion_mode
-    if bm25_sae_fusion_mode == 'checkpoint':
-        bm25_sae_fusion_mode = load_checkpoint_fusion_mode(args.checkpoint)
-    fusion_calibrator = load_fusion_calibrator(args.checkpoint)
+    if args.skip_sae:
+        sae_rankings = [[] for _row in bm25_rankings]
+        sae_diagnostics: dict[str, Any] = {}
+        fusion_rankings = {
+            'bm25_dense_rrf': [
+                rrf_fusion(
+                    [bm25_ranking, dense_ranking],
+                    top_k=args.top_k,
+                    rrf_k=args.rrf_k,
+                )
+                for bm25_ranking, dense_ranking in zip(
+                    bm25_rankings,
+                    dense_rankings,
+                )
+            ],
+            'bm25_dense_score_fusion': [
+                minmax_score_fusion(
+                    dense_ranking,
+                    bm25_ranking,
+                    weight_a=args.score_fusion_dense_weight,
+                    weight_b=args.score_fusion_bm25_weight,
+                    top_k=args.top_k,
+                )
+                for bm25_ranking, dense_ranking in zip(
+                    bm25_rankings,
+                    dense_rankings,
+                )
+            ],
+        }
+    else:
+        bm25_sae_fusion_mode = args.bm25_sae_fusion_mode
+        if bm25_sae_fusion_mode == 'checkpoint':
+            bm25_sae_fusion_mode = load_checkpoint_fusion_mode(args.checkpoint)
+        fusion_calibrator = load_fusion_calibrator(args.checkpoint)
 
-    sae_rankings, sae_diagnostics = stream_sae_rankings(
-        documents_path=documents_path,
-        query_embeddings=query_embeddings,
-        checkpoint=args.checkpoint,
-        top_k=args.top_k,
-        doc_batch_size=args.sae_doc_batch_size,
-        query_batch_size=args.query_batch_size,
-        doc_active_k=args.doc_active_k,
-        query_active_k=args.query_active_k,
-        max_df_ratio=args.max_df_ratio,
-        device=device,
-    )
-    fusion_rankings = build_fusion_rankings(
-        bm25_rankings=bm25_rankings,
-        dense_rankings=dense_rankings,
-        sae_rankings=sae_rankings,
-        args=args,
-        bm25_sae_fusion_mode=bm25_sae_fusion_mode,
-        fusion_calibrator=fusion_calibrator,
-    )
+        sae_rankings, sae_diagnostics = stream_sae_rankings(
+            documents_path=documents_path,
+            query_embeddings=query_embeddings,
+            checkpoint=args.checkpoint,
+            top_k=args.top_k,
+            doc_batch_size=args.sae_doc_batch_size,
+            query_batch_size=args.query_batch_size,
+            doc_active_k=args.doc_active_k,
+            query_active_k=args.query_active_k,
+            max_df_ratio=args.max_df_ratio,
+            device=device,
+        )
+        fusion_rankings = build_fusion_rankings(
+            bm25_rankings=bm25_rankings,
+            dense_rankings=dense_rankings,
+            sae_rankings=sae_rankings,
+            args=args,
+            bm25_sae_fusion_mode=bm25_sae_fusion_mode,
+            fusion_calibrator=fusion_calibrator,
+        )
 
     metrics = {
         'bm25': evaluate_rankings(bm25_rankings, relevant),
         'dense': evaluate_rankings(dense_rankings, relevant),
-        'sae': evaluate_rankings(sae_rankings, relevant),
     }
+    if not args.skip_sae:
+        metrics['sae'] = evaluate_rankings(sae_rankings, relevant)
     for key, rankings in fusion_rankings.items():
         if rankings and rankings[0]:
             metrics[key] = evaluate_rankings(rankings, relevant)
@@ -518,7 +557,7 @@ def main() -> int:
         },
         'data': {
             'documents_with_embeddings': int(
-                sae_diagnostics.get('docs_seen', 0),
+                sae_diagnostics.get('docs_seen', documents_seen),
             ),
             'queries_with_embedding_and_relevance': len(query_ids),
             'top_k': args.top_k,
@@ -540,21 +579,30 @@ def main() -> int:
                     'bm25_dense_score_fusion': (
                         fusion_rankings['bm25_dense_score_fusion'][index]
                     ),
-                    'bm25_sae_calibrated_score_fusion': (
-                        fusion_rankings[
-                            'bm25_sae_calibrated_score_fusion'
-                        ][index]
-                    ),
-                    'bm25_sae_rrf': fusion_rankings['bm25_sae_rrf'][index],
-                    'bm25_sae_score_fusion': (
-                        fusion_rankings['bm25_sae_score_fusion'][index]
-                    ),
                     'dense': dense_rankings[index],
                     'query_id': query_id,
                     'query_text': query_texts[index],
                     'relevant': sorted(relevant[index]),
                     'sae': sae_rankings[index],
                 }
+                if not args.skip_sae:
+                    row.update(
+                        {
+                            'bm25_sae_calibrated_score_fusion': (
+                                fusion_rankings[
+                                    'bm25_sae_calibrated_score_fusion'
+                                ][index]
+                            ),
+                            'bm25_sae_rrf': (
+                                fusion_rankings['bm25_sae_rrf'][index]
+                            ),
+                            'bm25_sae_score_fusion': (
+                                fusion_rankings[
+                                    'bm25_sae_score_fusion'
+                                ][index]
+                            ),
+                        },
+                    )
                 handle.write(json.dumps(row, sort_keys=True) + '\n')
     print(json.dumps(payload, indent=2, sort_keys=True))
     return 0

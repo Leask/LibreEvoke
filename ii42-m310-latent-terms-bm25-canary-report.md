@@ -787,3 +787,82 @@ Acceptance for the next scale-up:
   remaining evidence gap is larger BEIR coverage and scale mechanics: more
   cached official roots, and eventually sharded cache artifacts, before any
   scorer training resumes.
+
+## Official Sharded Full-Corpus Scale-Up Result
+
+This section tracks the larger official gate that runs the same M310B builder
+contract through sharded query evaluation. The full 15-dataset M310 and dense
+baseline rows are now available under the same official full-corpus surface.
+
+New helper scripts:
+
+```text
+scripts/research_sae_prepare_m310b_official_root.py
+scripts/research_sae_filter_m310b_query_embeddings.py
+scripts/research_sae_m310_merge_shard_evals.py
+scripts/research_sae_m310_dense_gap_matrix.py
+scripts/run_ii42_m310b_cached_gate_sharded_dataset.sh
+```
+
+Primary output roots on `spark-1`:
+
+```text
+/home/huoju/leask/runs/ii42-m310b-official-roots-v1
+/home/huoju/leask/runs/ii42-m310b-cached-scaleup-v1
+/home/huoju/leask/runs/ii42-m310b-dense-baseline-v1
+```
+
+The sharded runner first warms dataset-level SAE posting and DF caches on
+`shard_0000`, then runs later query shards concurrently. Each shard is evaluated
+independently, its large `posting_surface.jsonl` is deleted, and the final
+metrics are merged with a query-weighted average. This avoids materializing a
+single full-corpus posting surface for large BEIR roots.
+
+Current matrix generation:
+
+```text
+ii42-m310-dense-gap-full15-current.md
+ii42-m310-dense-gap-full15-current.json
+```
+
+Current ready status:
+
+| Status | Count | Meaning |
+| --- | ---: | --- |
+| `ready` | 15 / 15 | Official root, M310B final, and dense baseline exist. |
+| `partial` | 0 / 15 | No engine-specific partial rows remain. |
+| upstream qrels/corpus gap | 1 / 15 | `arguana` has 5 positive qrel doc ids absent from the official corpus. This is fair across all engines on the same materialized corpus, so it stays in the ready mean with a warning label. |
+
+Full-15 ready mean:
+
+| Model | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `dense` | 0.7092 | 0.6670 | 0.5874 | 0.4318 |
+| `sae` | 0.6436 | 0.5979 | 0.5122 | 0.3656 |
+| `posting_score` | 0.6335 | 0.5576 | 0.4773 | 0.3374 |
+| `best_m310_fixed` | 0.6831 | 0.6276 | 0.5477 | 0.3973 |
+| `best_m310_fixed - dense` | -0.0260 | -0.0394 | -0.0397 | -0.0346 |
+
+`best_m310_fixed` chooses the better fixed
+`bm25_plus_latent_binary_bm25_additive_*` row by NDCG@10 for each dataset.
+This is an analysis view, not a train-time per-dataset tuned policy.
+
+The current `quora` strict full-corpus result is especially informative:
+
+| Model | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `bm25` | 0.9497 | 0.7429 | 0.7457 | 0.7030 |
+| `dense` | 0.9960 | 0.8818 | 0.8894 | 0.8596 |
+| `sae` | 0.9922 | 0.8592 | 0.8658 | 0.8340 |
+| `best_m310_fixed` | 0.9955 | 0.8800 | 0.8854 | 0.8543 |
+| `best_m310_fixed - dense` | -0.0005 | -0.0018 | -0.0040 | -0.0053 |
+
+This supports the current interpretation: on semantic-heavy or near-saturated
+sets, latent-term BM25 can get very close to dense. The remaining gap is mostly
+top-rank scoring and admission calibration, not gross candidate coverage. Some
+large QA/fact datasets (`nq`, `hotpotqa`, `fever`, `climate-fever`) still show a
+clear dense gap even when candidate coverage is high. On lexical-dominant sets
+such as `webis-touche2020`, a fixed semantic blend can help relative to dense
+but can still underuse BM25's strongest rank signal. The next modeling target
+should therefore be runtime-safe admission/scoring over unified posting
+features rather than another global fixed-weight sweep.

@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any
+
+import psycopg
+
+from test_onnxruntime_smoke import REPO_ROOT, create_tiny_fixture
+from test_runtime_service_temp_pg import runtime_service_sql, run
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Run the II-42 shared runtime-service restart smoke.',
+    )
+    parser.add_argument(
+        '--pg-bin',
+        default='/opt/homebrew/opt/postgresql@18/bin',
+        help='Directory containing initdb, pg_ctl, and psql.',
+    )
+    parser.add_argument(
+        '--port',
+        type=int,
+        default=55435,
+        help='Temporary PostgreSQL port.',
+    )
+    parser.add_argument(
+        '--restart-wait-seconds',
+        type=float,
+        default=75.0,
+        help='Maximum time to wait for PostgreSQL to restart the worker.',
+    )
+    return parser.parse_args()
+
+
+def fetch_status(conn: psycopg.Connection[Any]) -> dict[str, Any]:
+    with conn.cursor() as cur:
+        cur.execute('SELECT ii42_runtime_service_status()')
+        row = cur.fetchone()
+    if row is None:
+        raise AssertionError('runtime status returned no row')
+    return dict(row[0])
+
+
+def setup_runtime_cluster(
+    pg_bin: Path,
+    data_dir: Path,
+    socket_dir: Path,
+    port: int,
+    log_path: Path,
+) -> None:
+    initdb = pg_bin / 'initdb'
+    pg_ctl = pg_bin / 'pg_ctl'
+
+    run([str(initdb), '-D', str(data_dir), '-A', 'trust'])
+    with (data_dir / 'postgresql.conf').open('a', encoding='utf-8') as handle:
+        handle.write("\nshared_preload_libraries = 'ii42'\n")
+        handle.write("ii42.shared_generation_cache_size = '64MB'\n")
+        handle.write("listen_addresses = ''\n")
+        handle.write('max_worker_processes = 16\n')
+        handle.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
+
+    run([
+        str(pg_ctl),
+        '-D',
+        str(data_dir),
+        '-l',
+        str(log_path),
+        '-o',
+        f'-k {socket_dir} -p {port}',
+        'start',
+        '-w',
+    ])
+
+
+def terminate_worker(conn: psycopg.Connection[Any], worker_pid: int) -> bool:
+    with conn.cursor() as cur:
+        cur.execute('SELECT pg_terminate_backend(%s)', (worker_pid,))
+        row = cur.fetchone()
+    if row is None:
+        raise AssertionError('pg_terminate_backend returned no row')
+    return bool(row[0])
+
+
+def wait_for_restarted_worker(
+    conn: psycopg.Connection[Any],
+    old_pid: int,
+    wait_seconds: float,
+) -> dict[str, Any]:
+    deadline = time.monotonic() + wait_seconds
+    last_status: dict[str, Any] | None = None
+    while time.monotonic() < deadline:
+        time.sleep(1.0)
+        last_status = fetch_status(conn)
+        new_pid = int(last_status.get('worker_pid', 0))
+        if (
+            new_pid > 0
+            and new_pid != old_pid
+            and last_status.get('worker_ready') is True
+            and last_status.get('ready_for_text_encoding') is True
+        ):
+            return last_status
+    raise AssertionError(
+        'runtime worker did not restart before timeout: '
+        f'old_pid={old_pid}, last_status={last_status}',
+    )
+
+
+def assert_product_query_after_restart(
+    conn: psycopg.Connection[Any],
+) -> list[int]:
+    with conn.cursor() as cur:
+        cur.execute(
+            """
+            SELECT doc_ord
+            FROM ii42_model_search(
+                'docs_body_idx'::regclass,
+                'runtime restart product query',
+                3
+            )
+            ORDER BY rank
+            """,
+        )
+        rows = cur.fetchall()
+    actual = [int(row[0]) for row in rows]
+    if actual != [1, 0, 2]:
+        raise AssertionError(f'product query mismatch after restart: {actual}')
+    return actual
+
+
+def main() -> None:
+    args = parse_args()
+    pg_bin = Path(args.pg_bin)
+    pg_ctl = pg_bin / 'pg_ctl'
+
+    with tempfile.TemporaryDirectory(prefix='ii42_runtime_restart_') as tmp:
+        root = Path(tmp)
+        data_dir = root / 'data'
+        socket_dir = root / 'socket'
+        log_path = root / 'postgres.log'
+        socket_dir.mkdir()
+        model_path = create_tiny_fixture(root)
+
+        started = False
+        try:
+            setup_runtime_cluster(
+                pg_bin,
+                data_dir,
+                socket_dir,
+                args.port,
+                log_path,
+            )
+            started = True
+            dsn = (
+                f'host={socket_dir} port={args.port} dbname=postgres'
+            )
+            with psycopg.connect(dsn, autocommit=True) as conn:
+                with conn.cursor() as cur:
+                    cur.execute(runtime_service_sql(model_path))
+
+                before = fetch_status(conn)
+                old_pid = int(before.get('worker_pid', 0))
+                if old_pid <= 0:
+                    raise AssertionError(
+                        f'runtime worker pid missing before restart: {before}',
+                    )
+                if not terminate_worker(conn, old_pid):
+                    raise AssertionError(
+                        f'pg_terminate_backend({old_pid}) returned false',
+                    )
+
+                after_restart = wait_for_restarted_worker(
+                    conn,
+                    old_pid,
+                    args.restart_wait_seconds,
+                )
+                query_rows = assert_product_query_after_restart(conn)
+                after_query = fetch_status(conn)
+                if after_query.get('backend_model_loading_allowed') is not False:
+                    raise AssertionError(
+                        'caller backend model loading became allowed after '
+                        f'restart: {after_query}',
+                    )
+                if int(after_query.get('successes', 0)) <= int(
+                    before.get('successes', 0)
+                ):
+                    raise AssertionError(
+                        'post-restart product query did not reach runtime '
+                        f'service: before={before}, after={after_query}',
+                    )
+        except Exception:
+            if log_path.exists():
+                print(log_path.read_text(encoding='utf-8'), file=sys.stderr)
+            raise
+        finally:
+            if started:
+                subprocess.run(
+                    [str(pg_ctl), '-D', str(data_dir), 'stop', '-m', 'fast'],
+                    text=True,
+                    cwd=REPO_ROOT,
+                    check=False,
+                    capture_output=True,
+                )
+
+    print(json.dumps({
+        'old_worker_pid': old_pid,
+        'new_worker_pid': int(after_restart['worker_pid']),
+        'query_rows': query_rows,
+        'result': 'runtime service restart smoke passed',
+    }, indent=2, sort_keys=True))
+
+
+if __name__ == '__main__':
+    main()
