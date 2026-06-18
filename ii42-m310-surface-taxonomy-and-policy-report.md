@@ -148,26 +148,115 @@ SAE source weight: 0.5 to 1.0
 This is stronger evidence than a single-dataset tuned profile, because the
 policy survives a reverse holdout split.
 
-### Six-Surface Candidate Selfcheck
+### Seven-Surface Candidate Selfcheck
 
-After narrowing the grid to the cross-holdout policy family, the same six
-available surfaces were evaluated together.
+After narrowing the grid to the cross-holdout policy family, the available full
+surfaces were evaluated together. The first pass used six surfaces. A follow-up
+run added `webis-touche2020`.
 
 | Policy | Recall@100 | MRR@20 | NDCG@10 | MAP@100 | Objective |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| `lin_latent1_bm250p75_sae1` | 0.6151 | 0.4981 | 0.3954 | 0.3089 | 0.8281 |
-| `lin_latent1p25_bm250p75_sae1` | 0.6151 | 0.4971 | 0.3940 | 0.3081 | 0.8261 |
-| `lin_latent1p25_bm250p75_sae0p5` | 0.6147 | 0.4969 | 0.3939 | 0.3074 | 0.8255 |
-| `lin_latent1_bm250p75_sae0p5` | 0.6143 | 0.4958 | 0.3938 | 0.3058 | 0.8242 |
-| `max_semantic_bm250p75` | 0.6089 | 0.4900 | 0.3889 | 0.3010 | 0.8141 |
-| `sae` | 0.5963 | 0.4801 | 0.3755 | 0.2918 | 0.7905 |
-| `latent_binary_bm25` | 0.5932 | 0.4697 | 0.3679 | 0.2853 | 0.7763 |
-| `posting_score` | 0.5394 | 0.4231 | 0.3269 | 0.2446 | 0.6898 |
-| `bm25` | 0.4641 | 0.3592 | 0.2701 | 0.1974 | 0.5746 |
+| `lin_latent1_bm250p75_sae1` | 0.6134 | 0.4984 | 0.3936 | 0.3065 | 0.8248 |
+| `lin_latent1p25_bm250p75_sae0p5` | 0.6133 | 0.4974 | 0.3922 | 0.3051 | 0.8224 |
+| `bm25_plus_latent_binary_bm25_additive_w0p5` | 0.6098 | 0.4927 | 0.3887 | 0.3009 | 0.8148 |
+| `bm25_plus_latent_binary_bm25_additive_w0p35` | 0.6095 | 0.4916 | 0.3884 | 0.3017 | 0.8145 |
+| `sae` | 0.5931 | 0.4793 | 0.3728 | 0.2888 | 0.7853 |
+| `latent_binary_bm25` | 0.5905 | 0.4690 | 0.3653 | 0.2824 | 0.7714 |
+| `bm25` | 0.4660 | 0.3640 | 0.2723 | 0.1981 | 0.5788 |
 
-The best fixed policy improves over raw SAE by `+0.0188` Recall@100,
-`+0.0180` MRR@20, `+0.0199` NDCG@10, and `+0.0171` MAP@100 on this
-six-surface selfcheck.
+The best fixed policy improves over raw SAE by `+0.0203` Recall@100,
+`+0.0191` MRR@20, `+0.0208` NDCG@10, and `+0.0177` MAP@100 on this
+seven-surface selfcheck.
+
+### Per-Surface Delta
+
+Compared with the best old M310 policy on the same surface:
+
+| Surface | Best old policy | Best new policy | dRecall@100 | dMRR@20 | dNDCG@10 | dMAP@100 |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| `fiqa` | `bm25+latent w0.35` | `latent1 + bm25.75 + sae1` | +0.0022 | +0.0065 | +0.0069 | +0.0074 |
+| `nfcorpus` | `bm25+latent w0.50` | `latent1.25 + bm25.75 + sae.5` | +0.0049 | -0.0019 | -0.0007 | -0.0003 |
+| `nq_q200` | `bm25+latent w0.35` | `latent1.25 + bm25.75 + sae.5` | +0.0000 | +0.0013 | +0.0053 | +0.0008 |
+| `scidocs` | `bm25+latent w0.50` | `latent1 + bm25.75 + sae1` | +0.0022 | +0.0016 | +0.0021 | +0.0019 |
+| `scifact` | `bm25+latent w0.35` | `latent1 + bm25.75 + sae1` | +0.0093 | +0.0133 | +0.0099 | +0.0136 |
+| `trec-covid` | `bm25+latent w0.35` | `latent1 + bm25.75 + sae1` | +0.0025 | +0.0017 | +0.0113 | +0.0036 |
+| `webis-touche2020` | `bm25+latent w0.50` | `latent1.25 + bm25.75 + sae.5` | -0.0132 | -0.0052 | -0.0074 | -0.0060 |
+| `dbpedia shard_0000` | `bm25+latent w0.50` | `latent1.25 + bm25.75 + sae.5` | -0.0070 | +0.0040 | -0.0027 | -0.0029 |
+
+The new fixed policy family is useful but not universally dominant. Webis and
+the DBpedia shard still prefer the old BM25+latent profile.
+
+## Policy-Selection Headroom
+
+A query-level oracle over the policy set gives the upper bound for an adaptive
+selector. This uses qrels only for analysis; it is not a deployable policy.
+
+Seven full surfaces:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| Best fixed policy | 0.6134 | 0.4984 | 0.3936 | 0.3065 |
+| Query-level oracle | 0.6330 | 0.5920 | 0.4537 | 0.3533 |
+| Oracle gain | +0.0196 | +0.0936 | +0.0602 | +0.0468 |
+
+Oracle winner counts:
+
+| Policy | Query count |
+| --- | ---: |
+| `bm25` | 804 |
+| `sae` | 758 |
+| `latent_binary_bm25` | 307 |
+| `bm25+latent w0.50` | 224 |
+| `latent1 + bm25.75 + sae1` | 224 |
+| `bm25+latent w0.35` | 186 |
+| `latent1.25 + bm25.75 + sae.5` | 67 |
+
+DBpedia shard:
+
+| Row | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| Best fixed policy | 0.4738 | 0.6769 | 0.4148 | 0.2389 |
+| Query-level oracle | 0.5161 | 0.7941 | 0.4909 | 0.2870 |
+| Oracle gain | +0.0422 | +0.1171 | +0.0761 | +0.0481 |
+
+This is enough headroom to justify a learned runtime-safe selector/scorer.
+Further manual fixed-weight tuning is lower value.
+
+## Learned Selector / Scorer Canary
+
+Two low-capacity learned canaries were tested:
+
+- `scripts/research_sae_m310_policy_selector.py`
+  - query-level softmax selector over fixed policies;
+  - features are runtime-safe query/candidate source statistics;
+  - no dataset id.
+- `scripts/research_sae_m310_candidate_scorer.py`
+  - candidate-level linear logistic scorer;
+  - features are normalized BM25/SAE/latent/posting scores, ranks, and
+    interaction terms.
+
+Cross-holdout result:
+
+| Run | Best fixed objective | Learned objective | Verdict |
+| --- | ---: | ---: | --- |
+| selector `train4_val3` | 1.0456 | 0.9868 | worse than fixed |
+| selector `train3_val4` | 0.7961 | 0.7475 | worse than fixed |
+| candidate scorer `train4_val3` | 1.0456 | 0.9868 | worse than fixed |
+| candidate scorer `train3_val4` | 0.7961 | 0.7237 | worse than fixed |
+
+The simple learned routes do not capture the oracle headroom. The likely reason
+is that the decision is not just query-level source selection or a linear
+candidate score. The useful headroom probably requires listwise supervision or
+stronger cross-candidate features.
+
+Current decision:
+
+- keep `lin_latent1_bm250p75_sae1` and
+  `lin_latent1p25_bm250p75_sae0p5` in the evaluator;
+- do not promote the current learned selector/scorer;
+- do not spend more time on low-capacity query-level selection;
+- if learned scoring continues, use a listwise/ranking objective over fuller
+  official/sharded surfaces.
 
 ## Current Decision
 
@@ -209,9 +298,14 @@ The next targeted adjustment sequence should be:
 
 ## Open Items
 
-- Large surfaces are still incomplete for some of the worst dense-gap datasets:
-  `climate-fever`, `dbpedia-entity`, `hotpotqa`, `fever`, `cqadupstack`, and
-  `msmarco`.
+- Complete preserved full surfaces currently exist for `nfcorpus`, `scifact`,
+  `scidocs`, `fiqa`, `trec-covid`, and `webis-touche2020`.
+- Partial surfaces currently exist for `nq` (`q200`) and `dbpedia-entity`
+  (`shard_0000`).
+- Large preserved full surfaces are still missing for `arguana`, `cqadupstack`,
+  `quora`, `hotpotqa`, `fever`, `climate-fever`, and `msmarco`.
+- The highest-priority missing gap datasets are `climate-fever`,
+  `cqadupstack`, `hotpotqa`, `fever`, and `msmarco`.
 - Full15 promotion must wait for those surfaces or for an equivalent
   shard-level evaluator that does not require materializing every surface in one
   file.
