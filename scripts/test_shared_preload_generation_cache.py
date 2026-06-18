@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import re
+import selectors
 import shutil
 import socket
 import subprocess
 import tempfile
+import time
 from pathlib import Path
 
 
@@ -26,13 +29,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         '--cache-mb',
         type=int,
-        default=64,
+        default=8,
         help='Main shared-memory generation cache size for the temp cluster.',
     )
     parser.add_argument(
         '--keep',
         action='store_true',
         help='Keep the temporary cluster for debugging.',
+    )
+    parser.add_argument(
+        '--timeout',
+        type=int,
+        default=30,
+        help='Seconds to wait for concurrent cache-state transitions.',
     )
     return parser.parse_args()
 
@@ -154,6 +163,107 @@ def parse_size(state: str, key: str) -> int:
     return int(match.group(1))
 
 
+def state_value(state: str, key: str) -> str:
+    match = re.search(rf'{re.escape(key)}=([^,)]*)', state)
+
+    if match is None:
+        raise AssertionError(f'missing {key} in state: {state}')
+    return match.group(1)
+
+
+def json_state(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+    index_name: str,
+) -> dict[str, object]:
+    payload = psql(
+        args,
+        pgdata,
+        port,
+        "SELECT public.ii42_generation_cache_state_json("
+        f"'{index_name}'::regclass);",
+    )
+
+    return json.loads(payload)
+
+
+def read_line_with_timeout(
+    proc: subprocess.Popen[str],
+    timeout: int,
+) -> str:
+    selector = selectors.DefaultSelector()
+
+    assert proc.stdout is not None
+    selector.register(proc.stdout, selectors.EVENT_READ)
+    events = selector.select(timeout)
+    selector.close()
+    if not events:
+        raise AssertionError('timed out waiting for hold cursor output')
+    line = proc.stdout.readline()
+    if line == '':
+        stderr = proc.stderr.read() if proc.stderr is not None else ''
+        raise AssertionError(f'hold cursor exited early: {stderr}')
+    return line.strip()
+
+
+def start_pressure_hold_cursor(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> subprocess.Popen[str]:
+    proc = subprocess.Popen(
+        psql_cmd(args, pgdata, port),
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        cwd=REPO_ROOT,
+    )
+
+    assert proc.stdin is not None
+    proc.stdin.write(
+        """
+        BEGIN;
+        SET enable_seqscan = off;
+        DECLARE pressure_hold NO SCROLL CURSOR FOR
+            SELECT id
+            FROM pressure_a
+            WHERE tokens @@@ public.ii42_prepared_query(
+                'pressure_a_bm25_idx'::regclass,
+                'alpha'
+            )
+            ORDER BY tokens <=> public.ii42_order_tokens(
+                'pressure_a_bm25_idx'::regclass,
+                'alpha'
+            ) ASC
+            LIMIT 1000;
+        FETCH 1 FROM pressure_hold;
+        """
+    )
+    proc.stdin.flush()
+    first_row = read_line_with_timeout(proc, args.timeout)
+    if first_row == '':
+        raise AssertionError('hold cursor did not return a first row')
+    return proc
+
+
+def close_pressure_hold_cursor(proc: subprocess.Popen[str]) -> None:
+    assert proc.stdin is not None
+    proc.stdin.write(
+        """
+        CLOSE pressure_hold;
+        COMMIT;
+        \\q
+        """
+    )
+    proc.stdin.flush()
+    proc.wait(timeout=10)
+    if proc.returncode != 0:
+        stderr = proc.stderr.read() if proc.stderr is not None else ''
+        raise AssertionError(f'hold cursor failed on close: {stderr}')
+
+
 def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
     psql(
         args,
@@ -225,13 +335,33 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
         port,
         "SELECT public.ii42_generation_cache_state('docs_bm25_idx');",
     )
-    require_state_value(state, 'share_required', 'true')
+    require_state_value(state, 'share_required', 'false')
     require_state_value(state, 'shared_preload_available', 'true')
     require_state_value(state, 'shared_preload_entries', '1')
     require_state_value(state, 'shared_preload_ready_entries', '1')
     require_state_value(state, 'shared_preload_refcounted_entries', '0')
     if parse_size(state, 'shared_preload_used') <= 0:
         raise AssertionError(f'shared preload arena was not used: {state}')
+
+    state_json = json_state(args, pgdata, port, 'docs_bm25_idx')
+    shared_preload = state_json['shared_preload']
+    generation = state_json['generation']
+    if shared_preload['admission_state'] != 'resident':
+        raise AssertionError(
+            'resident index did not report resident admission state: '
+            f'{state_json}'
+        )
+    if shared_preload['candidate_bytes'] <= 0:
+        raise AssertionError(f'missing candidate byte state: {state_json}')
+    if shared_preload['free_bytes'] < 0:
+        raise AssertionError(f'invalid free byte state: {state_json}')
+    if shared_preload['access_clock'] <= 0:
+        raise AssertionError(f'access clock did not advance: {state_json}')
+    if generation['auto_preload_priority'] != 0:
+        raise AssertionError(
+            'default index unexpectedly reports auto_preload priority: '
+            f'{state_json}'
+        )
 
     cleared = psql(
         args,
@@ -295,6 +425,235 @@ def run_smoke(args: argparse.Namespace, pgdata: Path, port: int) -> None:
     require_state_value(final_state, 'shared_preload_refcounted_entries', '0')
 
 
+def run_pressure_smoke(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> None:
+    psql(
+        args,
+        pgdata,
+        port,
+        'SELECT public.ii42_generation_cache_clear();',
+    )
+    psql(
+        args,
+        pgdata,
+        port,
+        '''
+        CREATE TABLE pressure_a (
+            id int primary key,
+            tokens text[] not null
+        );
+        CREATE TABLE pressure_b (LIKE pressure_a INCLUDING ALL);
+        CREATE TABLE pressure_c (LIKE pressure_a INCLUDING ALL);
+        CREATE TABLE pressure_small (LIKE pressure_a INCLUDING ALL);
+
+        INSERT INTO pressure_a
+        SELECT gs, ARRAY[
+            'pressure', 'arena', 'alpha', 'token_' || gs::text,
+            'x_' || (gs % 1000)::text,
+            'y_' || (gs % 2000)::text,
+            'z_' || (gs % 3000)::text,
+            'w_' || (gs % 4000)::text
+        ]
+        FROM generate_series(1, 30000) gs;
+        INSERT INTO pressure_b
+        SELECT gs, ARRAY[
+            'pressure', 'arena', 'beta', 'token_' || gs::text,
+            'x_' || (gs % 1000)::text,
+            'y_' || (gs % 2000)::text,
+            'z_' || (gs % 3000)::text,
+            'w_' || (gs % 4000)::text
+        ]
+        FROM generate_series(1, 30000) gs;
+        INSERT INTO pressure_c
+        SELECT gs, ARRAY[
+            'pressure', 'arena', 'gamma', 'token_' || gs::text,
+            'x_' || (gs % 1000)::text,
+            'y_' || (gs % 2000)::text,
+            'z_' || (gs % 3000)::text,
+            'w_' || (gs % 4000)::text
+        ]
+        FROM generate_series(1, 30000) gs;
+        INSERT INTO pressure_small
+        SELECT gs, ARRAY['pressure', 'arena', 'small', gs::text]
+        FROM generate_series(1, 1000) gs;
+
+        CREATE INDEX pressure_a_bm25_idx
+            ON pressure_a USING ii42 (tokens);
+        CREATE INDEX pressure_b_bm25_idx
+            ON pressure_b USING ii42 (tokens);
+        CREATE INDEX pressure_c_bm25_idx
+            ON pressure_c USING ii42 (tokens);
+        CREATE INDEX pressure_small_bm25_idx
+            ON pressure_small USING ii42 (tokens);
+        ''',
+    )
+
+    for index_name, table_name, term in (
+        ('pressure_a_bm25_idx', 'pressure_a', 'alpha'),
+        ('pressure_b_bm25_idx', 'pressure_b', 'beta'),
+        ('pressure_c_bm25_idx', 'pressure_c', 'gamma'),
+        ('pressure_small_bm25_idx', 'pressure_small', 'small'),
+    ):
+        hits = psql(
+            args,
+            pgdata,
+            port,
+            f'''
+            SELECT count(*)
+            FROM public.ii42_query(
+                '{index_name}'::regclass,
+                '{term}',
+                5,
+                NULL,
+                true,
+                NULL,
+                false,
+                false
+            ) h
+            JOIN {table_name} d ON d.ctid = h.ctid
+            WHERE h.score > 0;
+            ''',
+        )
+        if hits != '5':
+            raise AssertionError(
+                f'unexpected pressure hits for {index_name}: {hits}'
+            )
+
+    pressure_state = psql(
+        args,
+        pgdata,
+        port,
+        "SELECT public.ii42_generation_cache_state('pressure_small_bm25_idx');",
+    )
+    require_state_value(pressure_state, 'share_eligible', 'false')
+    require_state_value(pressure_state, 'share_required', 'false')
+    require_state_value(pressure_state, 'shared_preload_available', 'true')
+    if parse_size(pressure_state, 'shared_preload_used') <= 0:
+        raise AssertionError(
+            'pressure run did not exercise shared-preload arena: '
+            f'{pressure_state}'
+        )
+    if parse_size(pressure_state, 'shared_preload_access_clock') <= 0:
+        raise AssertionError(
+            'pressure run did not advance shared-preload access clock: '
+            f'{pressure_state}'
+        )
+
+    pressure_json = json_state(args, pgdata, port, 'pressure_small_bm25_idx')
+    pressure_shared = pressure_json['shared_preload']
+    if pressure_shared['admission_state'] not in (
+        'admissible',
+        'resident',
+        'blocked_no_space',
+        'blocked_no_slot',
+    ):
+        raise AssertionError(
+            'unexpected pressure admission state: '
+            f'{pressure_json}'
+        )
+    if pressure_shared['relation_entry_evictions'] <= 0:
+        raise AssertionError(
+            'pressure run did not record relation-entry evictions: '
+            f'{pressure_json}'
+        )
+
+
+def run_refcount_pressure_smoke(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+) -> None:
+    psql(
+        args,
+        pgdata,
+        port,
+        'SELECT public.ii42_generation_cache_clear();',
+    )
+    holder = start_pressure_hold_cursor(args, pgdata, port)
+
+    try:
+        deadline = time.monotonic() + args.timeout
+        held_state = ''
+        while time.monotonic() < deadline:
+            held_state = psql(
+                args,
+                pgdata,
+                port,
+                "SELECT public.ii42_generation_cache_state("
+                "'pressure_a_bm25_idx');",
+            )
+            if state_value(
+                held_state,
+                'shared_preload_refcounted_entries',
+            ) == '1':
+                break
+            time.sleep(0.25)
+        else:
+            raise AssertionError(
+                'pressure hold did not pin shared-preload resident: '
+                f'{held_state}'
+            )
+
+        for index_name, table_name, term in (
+            ('pressure_b_bm25_idx', 'pressure_b', 'beta'),
+            ('pressure_c_bm25_idx', 'pressure_c', 'gamma'),
+            ('pressure_small_bm25_idx', 'pressure_small', 'small'),
+        ):
+            hits = psql(
+                args,
+                pgdata,
+                port,
+                f'''
+                SELECT count(*)
+                FROM public.ii42_query(
+                    '{index_name}'::regclass,
+                    '{term}',
+                    5,
+                    NULL,
+                    true,
+                    NULL,
+                    false,
+                    false
+                ) h
+                JOIN {table_name} d ON d.ctid = h.ctid
+                WHERE h.score > 0;
+                ''',
+            )
+            if hits != '5':
+                raise AssertionError(
+                    f'unexpected concurrent pressure hits for '
+                    f'{index_name}: {hits}'
+                )
+
+        held_after_pressure = psql(
+            args,
+            pgdata,
+            port,
+            "SELECT public.ii42_generation_cache_state("
+            "'pressure_a_bm25_idx');",
+        )
+        require_state_value(
+            held_after_pressure,
+            'shared_preload_resident',
+            'true',
+        )
+        require_state_value(
+            held_after_pressure,
+            'shared_preload_refcounted_entries',
+            '1',
+        )
+        if parse_size(held_after_pressure, 'shared_preload_access_clock') <= 0:
+            raise AssertionError(
+                'refcount pressure did not update access clock: '
+                f'{held_after_pressure}'
+            )
+    finally:
+        close_pressure_hold_cursor(holder)
+
+
 def main() -> None:
     args = parse_args()
     workdir = Path(tempfile.mkdtemp(
@@ -307,6 +666,8 @@ def main() -> None:
     try:
         init_cluster(args, pgdata, port)
         run_smoke(args, pgdata, port)
+        run_pressure_smoke(args, pgdata, port)
+        run_refcount_pressure_smoke(args, pgdata, port)
         print('shared preload generation cache smoke passed')
     finally:
         stop_cluster(args, pgdata)

@@ -247,6 +247,13 @@ AS $$
                 (regexp_match(raw_state, 'index_bytes=([0-9]+)'))[1]::int8,
             'docs',
                 (regexp_match(raw_state, 'docs=([0-9]+)'))[1]::int8,
+            'auto_preload_priority',
+                (
+                    regexp_match(
+                        raw_state,
+                        'auto_preload_priority=([0-9]+)'
+                    )
+                )[1]::int4,
             'locator',
                 (regexp_match(raw_state, 'locator=([^,)]+)'))[1]
         ),
@@ -276,6 +283,62 @@ AS $$
                 (
                     regexp_match(raw_state, 'shared_preload_used=([0-9]+)')
                 )[1]::int8,
+            'free_bytes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_free_bytes=([0-9]+)'
+                    )
+                )[1]::int8,
+            'candidate_bytes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_candidate_bytes=([0-9]+)'
+                    )
+                )[1]::int8,
+            'candidate_fits_empty',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_candidate_fits_empty=(true|false)'
+                    )
+                )[1]::boolean,
+            'has_free_slot',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_has_free_slot=(true|false)'
+                    )
+                )[1]::boolean,
+            'has_reusable_slot',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_has_reusable_slot=(true|false)'
+                    )
+                )[1]::boolean,
+            'has_evictable_generic',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_has_evictable_generic=(true|false)'
+                    )
+                )[1]::boolean,
+            'has_evictable_relation',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_has_evictable_relation=(true|false)'
+                    )
+                )[1]::boolean,
+            'admission_state',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_admission_state=([^,]+)'
+                    )
+                )[1],
             'entries',
                 (
                     regexp_match(
@@ -422,7 +485,73 @@ AS $$
                         raw_state,
                         'shared_preload_loading=(true|false)'
                     )
-                )[1]::boolean
+                )[1]::boolean,
+            'relation_entry_evictions',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_relation_entry_evictions=([0-9]+)'
+                    )
+                )[1]::int8,
+            'relation_entry_eviction_bytes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_relation_entry_eviction_bytes=([0-9]+)'
+                    )
+                )[1]::int8,
+            'admission_misses',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_admission_misses=([0-9]+)'
+                    )
+                )[1]::int8,
+            'admission_miss_bytes',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_admission_miss_bytes=([0-9]+)'
+                    )
+                )[1]::int8,
+            'last_admission_miss',
+                jsonb_build_object(
+                    'index_oid',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_last_preload_admission_miss_index=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'bytes',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_last_preload_admission_miss_bytes=([0-9]+)'
+                            )
+                        )[1]::int8,
+                    'priority',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_last_preload_admission_miss_priority=([0-9]+)'
+                            )
+                        )[1]::int4,
+                    'age_ms',
+                        (
+                            regexp_match(
+                                raw_state,
+                                'shared_preload_last_preload_admission_miss_age_ms=(-?[0-9]+)'
+                            )
+                        )[1]::int8
+                ),
+            'access_clock',
+                (
+                    regexp_match(
+                        raw_state,
+                        'shared_preload_access_clock=([0-9]+)'
+                    )
+                )[1]::int8
         ),
         'maintenance', jsonb_build_object(
             'active_background_workers',

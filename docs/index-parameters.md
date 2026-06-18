@@ -116,7 +116,7 @@ change BM25 scoring or consistency semantics.
 
 | Parameter | Default | Meaning |
 | --- | --- | --- |
-| `auto_preload` | `0` | Best-effort automatic shared-preload priority. `0` disables background preload only. Positive values mark the index for background preload when `shared_preload_libraries` includes `ii42` and `ii42.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee. When the shared-preload arena is configured, share-capable frontend queries require a shared generation: they wait for or create a shared-preload publication and only error if shared publication is not possible, instead of privately cold-loading one copy per backend. |
+| `auto_preload` | `0` | Best-effort automatic shared-preload priority. `0` disables background preload only. Positive values mark the index for background preload when `shared_preload_libraries` includes `ii42` and `ii42.shared_generation_cache_size` is positive. Larger values are attempted first; equal values have no ordering guarantee for background warmup. Foreground pressure eviction prefers ordinary `auto_preload = 0` residents first, then lower-priority preloaded residents, and only then same-priority/higher-priority residents as a last-resort query tradeoff. When the shared-preload arena is configured, frontend queries first try shared-preload publication; DSM-eligible large generations remain share-required, while small non-DSM generations may fall back to backend-local decoding only after shared attach, wait, publish, and eligible pressure eviction cannot admit them. |
 
 Background maintenance is controlled by global GUCs, not per-index reloptions:
 
@@ -157,7 +157,10 @@ ALTER INDEX docs_bm25_idx SET (auto_preload = 1);
 ```
 
 `auto_preload` affects preload priority only. It does not change freshness,
-scoring, or the rebuild builder selection.
+scoring, or the rebuild builder selection. It also influences foreground
+cache-pressure victim selection: unreferenced residents with no
+`auto_preload` mark are cheaper to evict than marked hot residents. A resident
+with an active scan reference is never a valid eviction victim.
 
 The memory budget is a safety gate, not a guarantee that large indexes will be
 maintained automatically. The current automatic choices are:

@@ -11,9 +11,13 @@ commands, see [Connection Memory and Index Prewarming](connection-memory.md).
 The durable source of truth remains the PostgreSQL index relation. Shared
 generation cache entries are volatile acceleration structures. Small indexes
 without the optional shared-preload arena can still use a selected
-backend-local cache path. For generations that are intended to be shared, the
-extension waits for a publisher or reports a shared-cache error instead of
-silently loading many private copies across a connection pool.
+backend-local cache path. For large DSM-eligible generations that are required
+to be shared, the extension waits for a publisher or reports a shared-cache
+error instead of silently loading many private copies across a connection pool.
+Small generations still prefer shared-preload when it is configured, but arena
+pressure may fall back to backend-local decoding only after shared attach,
+preload wait, single-flight publication, and eligible pressure eviction have all
+failed.
 
 ## Why This Matters For Connection Pools
 
@@ -217,7 +221,10 @@ Verify runtime state with:
 SELECT ii42_generation_cache_state('docs_bm25_idx'::regclass);
 ```
 
-The state includes `shared_preload_resident`, `rebuild_builder`,
+The state includes `shared_preload_resident`,
+`shared_preload_admission_state`, shared-preload candidate/free bytes,
+evictability flags, relation-entry eviction counters, auto-preload admission
+miss counters, `shared_preload_access_clock`, `rebuild_builder`,
 `standard_estimated_bytes`, `compact_estimated_bytes`,
 `spill_estimated_bytes`, `rebuild_budget_bytes`, `active_background_workers`,
 `active_preload_workers`, and `active_index_maintenance_workers`.
@@ -236,11 +243,11 @@ Properties:
 - best fit for large indexes and many PostgreSQL backends;
 - requires PostgreSQL configuration and restart;
 - cache size is bounded by configured shared memory;
-- when the arena is active, immutable generations are required to use a shared
-  tier. If publication cannot succeed and no DSM tier can publish the
-  generation, the query reports an error instead of silently falling back to
-  private backend-local copies. This protects connection-pool deployments from
-  one large generation copy per backend.
+- when the arena is active, immutable generations first try the
+  shared-preload tier. DSM-eligible large generations are still share-required
+  and error if no shared tier can publish them. Small non-DSM generations may
+  fall back to a backend-local decode only when attach/wait/publish plus
+  pressure eviction cannot admit them.
 
 ## Lookup Order
 
@@ -252,20 +259,21 @@ The intended production lookup order is:
    `auto_preload` indexes wake the background preloader and wait for residency.
    Unmarked indexes wait for an active shared publisher when one exists;
    otherwise the first backend performs a single-flight publish into the
-   shared-preload arena and later backends attach the resident generation. If
-   shared publication cannot succeed, report an error instead of privately
-   cold-loading one copy per backend.
+   shared-preload arena and later backends attach the resident generation.
 3. Try the zero-configuration DSM cache for large generations when the arena is
-   unavailable or cannot accept the generation.
-4. Use backend-local decode only for small unmarked indexes or materialized
-   overlays when the shared-preload arena is not configured.
+   unavailable or cannot accept the generation. If DSM publication cannot
+   succeed for a DSM-eligible large generation, report an error instead of
+   privately cold-loading one copy per backend.
+4. Use backend-local decode for small non-DSM indexes when the shared-preload
+   arena is unavailable or cannot admit the generation, and for materialized
+   overlays that are query/transaction-sensitive.
 
 This keeps deployment flexible:
 
 - operators who can change PostgreSQL config get the lowest connection-pool
   first-query cost;
 - operators who cannot change config still get DSM-based memory sharing;
-- share-intended generations avoid silent private-copy amplification.
+- DSM-eligible large generations avoid silent private-copy amplification.
 
 ## Generation Key
 
@@ -296,11 +304,12 @@ Current diagnostics:
   generation key details, DSM share eligibility, whether sharing is currently
   required, descriptor validity, mapped DSM size, shared-preload
   configuration, shared-preload availability, resident entry counts, whether
-  the requested index is resident or loading, arena usage, reusable arena
-  blocks, obsolete entries, active shared-preload references, background worker
-  slots split into preload versus index-maintenance phases, and cheap payload
-  health fields such as `payload_health`, `payload_health_reason`, and
-  `rebuild_required`.
+  the requested index is resident or loading, arena usage, candidate admission
+  state, reusable arena blocks, foreground eviction counters, bounded
+  auto-preload admission-miss diagnostics, obsolete entries, active
+  shared-preload references, background worker slots split into preload versus
+  index-maintenance phases, and cheap payload health fields such as
+  `payload_health`, `payload_health_reason`, and `rebuild_required`.
 - In `pg_stat_activity`, preload work reports `application_name =
   'ii42 preload'` and real rebuild catch-up reports
   `application_name = 'ii42 maintenance'`. The supervisor and
@@ -330,11 +339,11 @@ backend and `ii42.workspace_idle_timeout` defaults to `60s`; see
 [Connection Memory and Index Prewarming](connection-memory.md) for sizing
 guidance.
 
-Planned production diagnostics should also report:
+Future non-blocking diagnostics that may be useful in production include:
 
 - active cache tier: `shared_preload`, `dsm`, or `backend_local`;
 - failed attach count;
-- evicted or invalidated generation count;
+- invalidated generation count;
 
 ## Benchmark Requirements
 
@@ -382,3 +391,28 @@ The smoke starts a temporary PostgreSQL cluster with `ii42` in
 builds a small BM25 index, prewarms it, runs queries from independent `psql`
 backends, and asserts that the shared-preload arena has one ready resident
 generation.
+
+Current cache-lifecycle regression bundle:
+
+```bash
+python3 scripts/test_shared_preload_lifecycle_closure.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+python3 scripts/test_shared_preload_auto_preload.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+python3 scripts/test_shared_preload_generation_rollout.py \
+    --bindir /opt/homebrew/opt/postgresql@18/bin
+python3 scripts/test_generation_cache_smoke.py \
+    --psql /opt/homebrew/opt/postgresql@18/bin/psql \
+    --dbname postgres
+```
+
+These checks cover:
+
+- deterministic oversized `auto_preload` admission-miss diagnostics;
+- bounded warning logging for marked indexes that cannot fit the arena;
+- foreground pressure eviction into shared-preload instead of ordinary
+  backend-local fallback;
+- high-priority marked residents surviving lower-priority foreground churn;
+- active shared-preload references staying pinned during pressure;
+- generation rollout while old pinned residents become obsolete and reusable;
+- required-share large generations not silently becoming backend-local copies.

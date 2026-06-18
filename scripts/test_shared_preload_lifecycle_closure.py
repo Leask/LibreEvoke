@@ -1,0 +1,478 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Run shared-preload cache lifecycle closure checks.'
+    )
+    parser.add_argument(
+        '--bindir',
+        default='/opt/homebrew/opt/postgresql@18/bin',
+        help='PostgreSQL bin directory containing initdb, pg_ctl, and psql.',
+    )
+    parser.add_argument(
+        '--timeout',
+        type=int,
+        default=45,
+        help='Seconds to wait for background preload transitions.',
+    )
+    parser.add_argument(
+        '--keep',
+        action='store_true',
+        help='Keep temporary clusters for debugging.',
+    )
+    return parser.parse_args()
+
+
+def free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(('127.0.0.1', 0))
+        return int(sock.getsockname()[1])
+
+
+def run(
+    cmd: list[str],
+    *,
+    input_sql: str | None = None,
+    check: bool = True,
+) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        cmd,
+        input=input_sql,
+        text=True,
+        cwd=REPO_ROOT,
+        check=check,
+        capture_output=True,
+    )
+
+
+def psql_cmd(args: argparse.Namespace, pgdata: Path, port: int) -> list[str]:
+    return [
+        str(Path(args.bindir) / 'psql'),
+        '-X',
+        '-Atq',
+        '-h',
+        str(pgdata),
+        '-p',
+        str(port),
+        '-d',
+        'postgres',
+        '-v',
+        'ON_ERROR_STOP=1',
+    ]
+
+
+def psql(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+    sql: str,
+) -> str:
+    result = run(psql_cmd(args, pgdata, port), input_sql=sql)
+    return result.stdout.strip()
+
+
+def init_cluster(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+    cache_mb: int,
+) -> None:
+    bindir = Path(args.bindir)
+
+    run([
+        str(bindir / 'initdb'),
+        '-D',
+        str(pgdata),
+        '-A',
+        'trust',
+        '-U',
+        os.environ.get('USER', 'postgres'),
+    ])
+    with (pgdata / 'postgresql.conf').open('a', encoding='utf-8') as conf:
+        conf.write("\nlisten_addresses = ''\n")
+        conf.write(f"unix_socket_directories = '{pgdata}'\n")
+        conf.write(f'port = {port}\n')
+        conf.write("shared_preload_libraries = 'ii42'\n")
+        conf.write(f"ii42.shared_generation_cache_size = '{cache_mb}MB'\n")
+        conf.write('ii42.maintenance_worker_limit = 1\n')
+        conf.write("ii42.preload_timer_interval_ms = '1000ms'\n")
+        conf.write("ii42.maintenance_timer_interval_ms = '1000ms'\n")
+
+    run([
+        str(bindir / 'pg_ctl'),
+        '-D',
+        str(pgdata),
+        '-l',
+        str(pgdata / 'postgres.log'),
+        '-w',
+        'start',
+    ])
+
+
+def stop_cluster(args: argparse.Namespace, pgdata: Path) -> None:
+    subprocess.run(
+        [
+            str(Path(args.bindir) / 'pg_ctl'),
+            '-D',
+            str(pgdata),
+            '-m',
+            'fast',
+            '-w',
+            'stop',
+        ],
+        text=True,
+        cwd=REPO_ROOT,
+        check=False,
+        capture_output=True,
+    )
+
+
+def read_log(pgdata: Path) -> str:
+    log_path = pgdata / 'postgres.log'
+
+    if not log_path.exists():
+        return ''
+    return log_path.read_text(encoding='utf-8', errors='replace')
+
+
+def json_state(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+    index_name: str,
+) -> dict[str, Any]:
+    payload = psql(
+        args,
+        pgdata,
+        port,
+        "SELECT public.ii42_generation_cache_state_json("
+        f"'{index_name}'::regclass);",
+    )
+    return json.loads(payload)
+
+
+def wait_for(
+    timeout: int,
+    producer: Callable[[], Any],
+    predicate: Callable[[Any], bool],
+    description: str,
+) -> Any:
+    deadline = time.monotonic() + timeout
+    last_value: Any = None
+
+    while time.monotonic() < deadline:
+        last_value = producer()
+        if predicate(last_value):
+            return last_value
+        time.sleep(0.2)
+    raise AssertionError(f'timed out waiting for {description}: {last_value}')
+
+
+def query_index(
+    args: argparse.Namespace,
+    pgdata: Path,
+    port: int,
+    index_name: str,
+    table_name: str,
+    term: str,
+) -> None:
+    hits = psql(
+        args,
+        pgdata,
+        port,
+        f'''
+        SELECT count(*)
+        FROM public.ii42_query(
+            '{index_name}'::regclass,
+            '{term}',
+            5,
+            NULL,
+            true,
+            NULL,
+            false,
+            false
+        ) h
+        JOIN {table_name} d ON d.ctid = h.ctid
+        WHERE h.score > 0;
+        ''',
+    )
+    if hits != '5':
+        raise AssertionError(
+            f'unexpected hits for {index_name}: hits={hits}'
+        )
+
+
+def require_extension(args: argparse.Namespace, pgdata: Path, port: int) -> None:
+    psql(args, pgdata, port, 'CREATE EXTENSION ii42;')
+
+
+def run_admission_miss_case(args: argparse.Namespace) -> None:
+    workdir = Path(tempfile.mkdtemp(
+        prefix='ii42_shared_lifecycle_miss_',
+        dir='/tmp',
+    ))
+    pgdata = workdir / 'pgdata'
+    port = free_port()
+
+    try:
+        init_cluster(args, pgdata, port, cache_mb=1)
+        require_extension(args, pgdata, port)
+        psql(
+            args,
+            pgdata,
+            port,
+            '''
+            CREATE TABLE docs_oversized (
+                id int primary key,
+                tokens text[] not null
+            );
+            INSERT INTO docs_oversized
+            SELECT gs, ARRAY[
+                'oversized', 'auto', 'preload', 'token_' || gs::text,
+                'x_' || (gs % 1000)::text,
+                'y_' || (gs % 2000)::text,
+                'z_' || (gs % 3000)::text,
+                'w_' || (gs % 4000)::text
+            ]
+            FROM generate_series(1, 80000) gs;
+            CREATE INDEX docs_oversized_bm25_idx
+                ON docs_oversized USING ii42 (tokens)
+                WITH (auto_preload = 12);
+            ''',
+        )
+        index_oid = int(psql(
+            args,
+            pgdata,
+            port,
+            "SELECT 'docs_oversized_bm25_idx'::regclass::oid;",
+        ))
+        initial_state = json_state(
+            args,
+            pgdata,
+            port,
+            'docs_oversized_bm25_idx',
+        )
+        shared = initial_state['shared_preload']
+        if shared['candidate_fits_empty']:
+            raise AssertionError(
+                'oversized test index unexpectedly fits a 1MB arena: '
+                f'{initial_state}'
+            )
+        if shared['admission_state'] != 'oversized':
+            raise AssertionError(
+                'oversized test index did not report oversized state: '
+                f'{initial_state}'
+            )
+
+        state = wait_for(
+            args.timeout,
+            lambda: json_state(
+                args,
+                pgdata,
+                port,
+                'docs_oversized_bm25_idx',
+            ),
+            lambda value: (
+                value['shared_preload']['admission_misses'] > 0 and
+                value['shared_preload']['last_admission_miss']['index_oid'] ==
+                index_oid
+            ),
+            'background preload admission miss',
+        )
+        last_miss = state['shared_preload']['last_admission_miss']
+        if last_miss['priority'] != 12:
+            raise AssertionError(
+                'admission miss did not preserve auto_preload priority: '
+                f'{state}'
+            )
+        if last_miss['bytes'] <= state['shared_preload']['arena_size']:
+            raise AssertionError(
+                'admission miss did not capture oversized bytes: '
+                f'{state}'
+            )
+
+        log = wait_for(
+            args.timeout,
+            lambda: read_log(pgdata),
+            lambda value: (
+                'ii42 auto_preload index could not be admitted to '
+                'the shared generation cache'
+            ) in value,
+            'bounded admission warning log line',
+        )
+        if not re.search(r'admission_misses=[1-9][0-9]*', log):
+            raise AssertionError(
+                'bounded warning did not include admission_misses count'
+            )
+        print('admission_miss_state=' + json.dumps(state, sort_keys=True))
+    finally:
+        stop_cluster(args, pgdata)
+        if not args.keep:
+            shutil.rmtree(workdir, ignore_errors=True)
+        else:
+            print(f'kept admission-miss cluster at {workdir}')
+
+
+def run_churn_case(args: argparse.Namespace) -> None:
+    workdir = Path(tempfile.mkdtemp(
+        prefix='ii42_shared_lifecycle_churn_',
+        dir='/tmp',
+    ))
+    pgdata = workdir / 'pgdata'
+    port = free_port()
+
+    try:
+        init_cluster(args, pgdata, port, cache_mb=8)
+        require_extension(args, pgdata, port)
+        psql(
+            args,
+            pgdata,
+            port,
+            '''
+            CREATE TABLE hot_marked (
+                id int primary key,
+                tokens text[] not null
+            );
+            CREATE TABLE warm_marked (LIKE hot_marked INCLUDING ALL);
+            CREATE TABLE pressure_a (LIKE hot_marked INCLUDING ALL);
+            CREATE TABLE pressure_b (LIKE hot_marked INCLUDING ALL);
+            CREATE TABLE pressure_c (LIKE hot_marked INCLUDING ALL);
+
+            INSERT INTO hot_marked
+            SELECT gs, ARRAY['hot', 'marked', 'shared', gs::text]
+            FROM generate_series(1, 1000) gs;
+            INSERT INTO warm_marked
+            SELECT gs, ARRAY['warm', 'marked', 'shared', gs::text]
+            FROM generate_series(1, 1000) gs;
+
+            INSERT INTO pressure_a
+            SELECT gs, ARRAY[
+                'pressure', 'alpha', 'token_' || gs::text,
+                'x_' || (gs % 1000)::text,
+                'y_' || (gs % 2000)::text,
+                'z_' || (gs % 3000)::text,
+                'w_' || (gs % 4000)::text
+            ]
+            FROM generate_series(1, 30000) gs;
+            INSERT INTO pressure_b
+            SELECT gs, ARRAY[
+                'pressure', 'beta', 'token_' || gs::text,
+                'x_' || (gs % 1000)::text,
+                'y_' || (gs % 2000)::text,
+                'z_' || (gs % 3000)::text,
+                'w_' || (gs % 4000)::text
+            ]
+            FROM generate_series(1, 30000) gs;
+            INSERT INTO pressure_c
+            SELECT gs, ARRAY[
+                'pressure', 'gamma', 'token_' || gs::text,
+                'x_' || (gs % 1000)::text,
+                'y_' || (gs % 2000)::text,
+                'z_' || (gs % 3000)::text,
+                'w_' || (gs % 4000)::text
+            ]
+            FROM generate_series(1, 30000) gs;
+
+            CREATE INDEX hot_marked_bm25_idx
+                ON hot_marked USING ii42 (tokens)
+                WITH (auto_preload = 20);
+            CREATE INDEX warm_marked_bm25_idx
+                ON warm_marked USING ii42 (tokens)
+                WITH (auto_preload = 4);
+            CREATE INDEX pressure_a_bm25_idx
+                ON pressure_a USING ii42 (tokens);
+            CREATE INDEX pressure_b_bm25_idx
+                ON pressure_b USING ii42 (tokens);
+            CREATE INDEX pressure_c_bm25_idx
+                ON pressure_c USING ii42 (tokens);
+            ''',
+        )
+
+        hot = wait_for(
+            args.timeout,
+            lambda: json_state(args, pgdata, port, 'hot_marked_bm25_idx'),
+            lambda value: value['shared_preload']['resident'],
+            'high-priority marked preload residency',
+        )
+        warm = wait_for(
+            args.timeout,
+            lambda: json_state(args, pgdata, port, 'warm_marked_bm25_idx'),
+            lambda value: value['shared_preload']['resident'],
+            'lower-priority marked preload residency',
+        )
+        if hot['generation']['auto_preload_priority'] != 20:
+            raise AssertionError(f'hot priority mismatch: {hot}')
+        if warm['generation']['auto_preload_priority'] != 4:
+            raise AssertionError(f'warm priority mismatch: {warm}')
+
+        for index_name, table_name, term in (
+            ('pressure_a_bm25_idx', 'pressure_a', 'alpha'),
+            ('pressure_b_bm25_idx', 'pressure_b', 'beta'),
+            ('pressure_c_bm25_idx', 'pressure_c', 'gamma'),
+        ):
+            query_index(args, pgdata, port, index_name, table_name, term)
+            pressure_state = json_state(args, pgdata, port, index_name)
+            if not pressure_state['shared_preload']['resident']:
+                raise AssertionError(
+                    'foreground pressure query fell back instead of '
+                    'publishing through shared-preload: '
+                    f'{pressure_state}'
+                )
+
+        after = json_state(args, pgdata, port, 'hot_marked_bm25_idx')
+        if not after['shared_preload']['resident']:
+            raise AssertionError(
+                'foreground pressure evicted the high-priority marked index: '
+                f'{after}'
+            )
+        if after['shared_preload']['relation_entry_evictions'] <= 0:
+            raise AssertionError(
+                'foreground churn did not exercise relation-entry eviction: '
+                f'{after}'
+            )
+        if after['shared_preload']['access_clock'] <= 0:
+            raise AssertionError(
+                'foreground churn did not advance access clock: '
+                f'{after}'
+            )
+        print('churn_state=' + json.dumps(after, sort_keys=True))
+    finally:
+        stop_cluster(args, pgdata)
+        if not args.keep:
+            shutil.rmtree(workdir, ignore_errors=True)
+        else:
+            print(f'kept churn cluster at {workdir}')
+
+
+def main() -> None:
+    args = parse_args()
+
+    run_admission_miss_case(args)
+    run_churn_case(args)
+    print('shared preload lifecycle closure passed')
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except Exception as exc:
+        print(f'ERROR: {exc}', file=sys.stderr)
+        sys.exit(1)

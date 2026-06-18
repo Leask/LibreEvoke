@@ -222,12 +222,16 @@ Shared-preload parameters:
 
 `auto_preload` is independent of `consistency`: it controls proactive immutable
 generation residency, not write/query freshness. In a shared-preload
-deployment, share-capable frontend queries require a shared generation. They
-wait for the background preloader for marked indexes, wait for an active shared
-publisher when one exists, or publish an unmarked first-use generation into a
-shared tier themselves. They only error when shared publication is not
-possible. This avoids one private copy per backend in large connection pools.
-Without shared-preload, ordinary lazy DSM/backend-local behavior still applies.
+deployment, frontend queries first try the shared-preload tier. DSM-eligible
+large generations remain required-share and error if no shared tier can publish
+them, which avoids one large private copy per backend in connection-pool
+deployments. Small non-DSM generations still prefer shared-preload, but may
+fall back to backend-local decoding only after shared attach/wait/publish plus
+eligible pressure eviction cannot admit them.
+Marked indexes wait for the background preloader when possible; unmarked
+indexes wait for an active shared publisher when one exists or publish a
+first-use generation into the shared tier themselves. Without shared-preload,
+ordinary lazy DSM/backend-local behavior still applies.
 The shared-preload resident registry is sized automatically from the configured
 arena, so there is no separate startup preload batch limit beyond arena
 admission.
@@ -435,11 +439,14 @@ The generation key includes:
 
 Backends attach to a shared generation only when the current metapage still
 matches the descriptor. Small indexes without the optional shared-preload
-arena can use the selected backend-local cache path. For generations that are
-intended to be shared, the extension waits for the active publisher, retries
-attach, publishes into shared memory, or reports a shared-cache error. It does
-not silently load many private backend-local copies for a share-required
-generation.
+arena can use the selected backend-local cache path. DSM-eligible large
+generations are share-required: the extension waits for the active publisher,
+retries attach, publishes into shared memory, or reports a shared-cache error.
+It does not silently load many private backend-local copies for a
+share-required generation. Small non-DSM generations still prefer
+shared-preload when the arena is configured, but may fall back to backend-local
+decoding only after shared attach, wait, publish, and eligible pressure
+eviction cannot admit them.
 
 `REINDEX`, `ii42_index_refresh(...)`, blocking maintenance, and staged
 eventual maintenance all publish a new observable generation key. Existing

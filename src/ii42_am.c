@@ -603,6 +603,7 @@ typedef struct ii42_am_shared_preload_entry
     bool generic_blob;
     uint8 generation_kind;
     uint8 generic_payload_kind;
+    int auto_preload_priority;
     Oid database_oid;
     Oid index_oid;
     Oid generic_relation_oid;
@@ -614,6 +615,7 @@ typedef struct ii42_am_shared_preload_entry
     Size offset;
     Size mapped_size;
     uint32 refcount;
+    uint64 last_access_counter;
 } ii42_am_shared_preload_entry;
 
 typedef struct ii42_am_shared_preload_control
@@ -629,6 +631,16 @@ typedef struct ii42_am_shared_preload_control
     uint32 active_index_maintenance_workers;
     uint64 foreground_delta_offload_wakeups;
     uint64 foreground_delta_local_builds;
+    uint64 relation_entry_evictions;
+    uint64 relation_entry_eviction_bytes;
+    uint64 preload_admission_misses;
+    uint64 preload_admission_miss_bytes;
+    Oid last_preload_admission_miss_index_oid;
+    Size last_preload_admission_miss_bytes;
+    int last_preload_admission_miss_priority;
+    TimestampTz last_preload_admission_miss_time;
+    TimestampTz last_preload_warning_time;
+    uint64 access_clock;
     Oid last_maintenance_db_oid;
     TimestampTz last_maintenance_cycle;
     TimestampTz last_maintenance_worker_launch;
@@ -2668,13 +2680,19 @@ ii42_am_generation_share_required(
 )
 {
     /*
-     * When the postmaster has a shared-preload arena, share-capable queries
-     * must not silently fall back to a private backend-local generation. A
-     * connection pool with many backends can otherwise create one large copy
-     * per backend. Missing residents should be loaded through the shared path:
-     * auto-preload indexes wait for the background preloader, and unmarked
-     * indexes use single-flight shared publication on first use.
+     * Required sharing is reserved for generations large enough to use the
+     * DSM tier. The shared-preload arena is still preferred when configured,
+     * but arena pressure must not turn a small non-DSM generation into a
+     * functional query error.
      */
+    return ii42_am_generation_dsm_share_eligible(meta);
+}
+
+static bool
+ii42_am_generation_should_try_shared_publish(
+    const ii42_am_meta_page *meta
+)
+{
     return ii42_am_shared_preload_cache_available() ||
         ii42_am_generation_dsm_share_eligible(meta);
 }
@@ -2684,7 +2702,7 @@ ii42_am_generation_local_selected(
     const ii42_am_meta_page *meta
 )
 {
-    return !ii42_am_generation_share_required(meta);
+    return !ii42_am_generation_should_try_shared_publish(meta);
 }
 
 static int
@@ -4077,6 +4095,26 @@ ii42_am_shared_preload_try_rewind_locked(void)
 }
 
 static void
+ii42_am_shared_preload_touch_entry_locked(
+    ii42_am_shared_preload_entry *entry
+)
+{
+    if (entry == NULL)
+    {
+        return;
+    }
+    if (ii42_shared_preload->access_clock == UINT64_MAX)
+    {
+        ii42_shared_preload->access_clock = 1;
+    }
+    else
+    {
+        ii42_shared_preload->access_clock++;
+    }
+    entry->last_access_counter = ii42_shared_preload->access_clock;
+}
+
+static void
 ii42_am_shared_preload_retire_entry_locked(
     ii42_am_shared_preload_entry *entry
 )
@@ -5023,6 +5061,199 @@ ii42_shared_resident_evict_any_unref_generic_locked(void)
     return retired;
 }
 
+static bool
+ii42_am_shared_preload_entry_same_base_generation(
+    const ii42_am_shared_preload_entry *entry,
+    Relation indexRelation,
+    const ii42_am_meta_page *meta
+)
+{
+    return ii42_am_shared_preload_entry_same_kind_generation(
+        entry,
+        indexRelation,
+        meta,
+        II42_AM_SHARED_GENERATION_BASE
+    );
+}
+
+static bool
+ii42_am_shared_preload_entry_relation_evictable(
+    const ii42_am_shared_preload_entry *entry,
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    bool allow_preload_entries
+)
+{
+    if (entry == NULL ||
+        !entry->in_use ||
+        entry->obsolete ||
+        !entry->ready ||
+        entry->generic_blob ||
+        entry->generation_kind != II42_AM_SHARED_GENERATION_BASE ||
+        entry->refcount != 0 ||
+        entry->database_oid != MyDatabaseId)
+    {
+        return false;
+    }
+    if (!allow_preload_entries && entry->auto_preload_priority > 0)
+    {
+        return false;
+    }
+    if (ii42_am_shared_preload_entry_same_base_generation(
+            entry,
+            indexRelation,
+            meta))
+    {
+        return false;
+    }
+    return true;
+}
+
+static bool
+ii42_am_shared_preload_has_evictable_relation_locked(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    Size mapped_size,
+    bool allow_preload_entries
+)
+{
+    Size used = MAXALIGN(ii42_shared_preload->used);
+    uint32 i;
+
+    for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
+    {
+        ii42_am_shared_preload_entry *entry;
+        Size end;
+
+        entry = &ii42_shared_preload->entries[i];
+        if (!ii42_am_shared_preload_entry_relation_evictable(
+                entry,
+                indexRelation,
+                meta,
+                allow_preload_entries))
+        {
+            continue;
+        }
+        end = MAXALIGN(entry->offset + entry->mapped_size);
+        if (entry->mapped_size >= mapped_size || end == used)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool
+ii42_am_shared_preload_evict_relation_entry_locked(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    Size mapped_size,
+    bool allow_preload_entries
+)
+{
+    Size used = MAXALIGN(ii42_shared_preload->used);
+    int best_slot = -1;
+    uint32 i;
+
+    for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
+    {
+        ii42_am_shared_preload_entry *entry;
+        ii42_am_shared_preload_entry *best;
+        bool entry_fits;
+        bool best_fits;
+        Size end;
+
+        entry = &ii42_shared_preload->entries[i];
+        if (!ii42_am_shared_preload_entry_relation_evictable(
+                entry,
+                indexRelation,
+                meta,
+                allow_preload_entries))
+        {
+            continue;
+        }
+
+        end = MAXALIGN(entry->offset + entry->mapped_size);
+        entry_fits = entry->mapped_size >= mapped_size || end == used;
+        if (!entry_fits)
+        {
+            continue;
+        }
+        if (best_slot < 0)
+        {
+            best_slot = (int) i;
+            continue;
+        }
+
+        best = &ii42_shared_preload->entries[best_slot];
+        if ((entry->auto_preload_priority > 0) !=
+            (best->auto_preload_priority > 0))
+        {
+            if (entry->auto_preload_priority == 0)
+            {
+                best_slot = (int) i;
+            }
+            continue;
+        }
+        if (entry->auto_preload_priority != best->auto_preload_priority)
+        {
+            if (entry->auto_preload_priority < best->auto_preload_priority)
+            {
+                best_slot = (int) i;
+            }
+            continue;
+        }
+
+        best_fits = best->mapped_size >= mapped_size;
+        if (entry->mapped_size >= mapped_size && !best_fits)
+        {
+            best_slot = (int) i;
+            continue;
+        }
+        if ((entry->mapped_size >= mapped_size) == best_fits &&
+            entry->mapped_size != best->mapped_size)
+        {
+            if (entry->mapped_size < best->mapped_size)
+            {
+                best_slot = (int) i;
+            }
+            continue;
+        }
+        if ((entry->mapped_size >= mapped_size) == best_fits &&
+            entry->last_access_counter != best->last_access_counter)
+        {
+            if (entry->last_access_counter < best->last_access_counter)
+            {
+                best_slot = (int) i;
+            }
+        }
+    }
+
+    if (best_slot < 0)
+    {
+        return false;
+    }
+    if (ii42_shared_preload->relation_entry_evictions < UINT64_MAX)
+    {
+        ii42_shared_preload->relation_entry_evictions++;
+    }
+    if (UINT64_MAX - ii42_shared_preload->relation_entry_eviction_bytes >=
+        ii42_shared_preload->entries[best_slot].mapped_size)
+    {
+        ii42_shared_preload->relation_entry_eviction_bytes +=
+            ii42_shared_preload->entries[best_slot].mapped_size;
+    }
+    else
+    {
+        ii42_shared_preload->relation_entry_eviction_bytes = UINT64_MAX;
+    }
+    ii42_am_shared_preload_retire_entry_locked(
+        &ii42_shared_preload->entries[best_slot]
+    );
+    ii42_am_shared_preload_try_rewind_locked();
+    return true;
+}
+
 bool
 ii42_shared_resident_available(void)
 {
@@ -5088,6 +5319,7 @@ ii42_shared_resident_attach_generation(
             continue;
         }
         entry->refcount++;
+        ii42_am_shared_preload_touch_entry_locked(entry);
         offset = entry->offset;
         mapped_size = entry->mapped_size;
         slot = (int) i;
@@ -5280,6 +5512,9 @@ retry_allocate:
     ii42_shared_preload->entries[free_slot].offset = offset;
     ii42_shared_preload->entries[free_slot].mapped_size = len;
     ii42_shared_preload->entries[free_slot].refcount = 1;
+    ii42_am_shared_preload_touch_entry_locked(
+        &ii42_shared_preload->entries[free_slot]
+    );
     slot = free_slot;
     SpinLockRelease(&ii42_shared_preload->mutex);
 
@@ -5401,6 +5636,7 @@ ii42_am_generation_attach_shared_kind(
             offset = shared_entry->offset;
             mapped_size = shared_entry->mapped_size;
             shared_entry->refcount++;
+            ii42_am_shared_preload_touch_entry_locked(shared_entry);
             slot = (int) i;
             break;
         }
@@ -5693,6 +5929,7 @@ ii42_am_attach_shared_tombstone_delta(
         offset = shared_entry->offset;
         mapped_size = shared_entry->mapped_size;
         shared_entry->refcount++;
+        ii42_am_shared_preload_touch_entry_locked(shared_entry);
         slot = (int) i;
         break;
     }
@@ -5750,16 +5987,105 @@ ii42_am_shared_preload_note_delta_local_build(void)
     SpinLockRelease(&ii42_shared_preload->mutex);
 }
 
+static void
+ii42_am_shared_preload_note_admission_miss(
+    Relation indexRelation,
+    const ii42_am_meta_page *meta,
+    int auto_preload_priority
+)
+{
+    TimestampTz now;
+    bool warn = false;
+    Size arena_size = 0;
+    Size used = 0;
+    uint64 misses = 0;
+
+    if (indexRelation == NULL ||
+        meta == NULL ||
+        auto_preload_priority <= 0 ||
+        !ii42_am_shared_preload_available())
+    {
+        return;
+    }
+
+    now = GetCurrentTimestamp();
+    SpinLockAcquire(&ii42_shared_preload->mutex);
+    arena_size = ii42_shared_preload->arena_size;
+    used = ii42_shared_preload->used;
+    if (ii42_shared_preload->preload_admission_misses < UINT64_MAX)
+    {
+        ii42_shared_preload->preload_admission_misses++;
+    }
+    if (UINT64_MAX - ii42_shared_preload->preload_admission_miss_bytes >=
+        meta->index_bytes_len)
+    {
+        ii42_shared_preload->preload_admission_miss_bytes +=
+            meta->index_bytes_len;
+    }
+    else
+    {
+        ii42_shared_preload->preload_admission_miss_bytes = UINT64_MAX;
+    }
+    ii42_shared_preload->last_preload_admission_miss_index_oid =
+        RelationGetRelid(indexRelation);
+    ii42_shared_preload->last_preload_admission_miss_bytes =
+        (Size) meta->index_bytes_len;
+    ii42_shared_preload->last_preload_admission_miss_priority =
+        auto_preload_priority;
+    ii42_shared_preload->last_preload_admission_miss_time = now;
+    misses = ii42_shared_preload->preload_admission_misses;
+    if (ii42_shared_preload->last_preload_warning_time == 0 ||
+        TimestampDifferenceExceeds(
+            ii42_shared_preload->last_preload_warning_time,
+            now,
+            60000))
+    {
+        ii42_shared_preload->last_preload_warning_time = now;
+        warn = true;
+    }
+    SpinLockRelease(&ii42_shared_preload->mutex);
+
+    if (warn)
+    {
+        ereport(
+            WARNING,
+            (
+                errmsg(
+                    "ii42 auto_preload index could not be admitted to "
+                    "the shared generation cache"
+                ),
+                errdetail(
+                    "index=\"%s\", priority=%d, payload_bytes=%llu, "
+                    "arena_size=%zu, used=%zu, admission_misses=%llu",
+                    RelationGetRelationName(indexRelation),
+                    auto_preload_priority,
+                    (unsigned long long) meta->index_bytes_len,
+                    (size_t) arena_size,
+                    (size_t) used,
+                    (unsigned long long) misses
+                ),
+                errhint(
+                    "Increase ii42.shared_generation_cache_size, lower "
+                    "auto_preload priority for colder indexes, or let "
+                    "foreground queries use pressure eviction."
+                )
+            )
+        );
+    }
+}
+
 static bool
 ii42_am_shared_preload_should_load(
     Relation indexRelation,
-    const ii42_am_meta_page *meta
+    const ii42_am_meta_page *meta,
+    bool allow_preload_eviction
 )
 {
     uint32 i;
     bool free_slot = false;
     bool reusable_slot = false;
     bool evictable_generic = false;
+    bool evictable_relation = false;
     Size used;
     Size arena_size;
     Size end;
@@ -5801,13 +6127,20 @@ ii42_am_shared_preload_should_load(
         }
     }
     evictable_generic = ii42_shared_resident_has_unref_generic_locked();
+    evictable_relation =
+        ii42_am_shared_preload_has_evictable_relation_locked(
+            indexRelation,
+            meta,
+            (Size) meta->index_bytes_len,
+            allow_preload_eviction
+        );
     SpinLockRelease(&ii42_shared_preload->mutex);
 
-    if (!free_slot && !evictable_generic)
+    if (!free_slot && !evictable_generic && !evictable_relation)
     {
         return false;
     }
-    if (reusable_slot || evictable_generic)
+    if (reusable_slot || evictable_generic || evictable_relation)
     {
         return true;
     }
@@ -5844,7 +6177,10 @@ ii42_am_shared_preload_reserve_entry(
     int free_slot = -1;
     int reusable_slot = -1;
     uint32 i;
-    bool eviction_attempted = false;
+    uint32 eviction_attempts = 0;
+    uint32 eviction_limit;
+    bool allow_preload_eviction;
+    int auto_preload_priority;
 
     if (!ii42_am_shared_preload_available())
     {
@@ -5854,6 +6190,9 @@ ii42_am_shared_preload_reserve_entry(
     {
         *existing_loading_out = false;
     }
+    eviction_limit = ii42_am_shared_preload_entry_capacity();
+    allow_preload_eviction = !ii42_am_preload_publisher_active;
+    auto_preload_priority = ii42_am_auto_preload_priority(indexRelation);
 
     SpinLockAcquire(&ii42_shared_preload->mutex);
 retry_allocate:
@@ -5920,10 +6259,18 @@ retry_allocate:
             !ii42_am_checked_add_size(offset, mapped_size, &end) ||
             end > ii42_shared_preload->arena_size)
         {
-            if (!eviction_attempted &&
-                ii42_shared_resident_evict_any_unref_generic_locked())
+            if (eviction_attempts < eviction_limit &&
+                (
+                    ii42_shared_resident_evict_any_unref_generic_locked() ||
+                    ii42_am_shared_preload_evict_relation_entry_locked(
+                        indexRelation,
+                        meta,
+                        mapped_size,
+                        allow_preload_eviction
+                    )
+                ))
             {
-                eviction_attempted = true;
+                eviction_attempts++;
                 goto retry_allocate;
             }
             SpinLockRelease(&ii42_shared_preload->mutex);
@@ -5945,6 +6292,8 @@ retry_allocate:
     ii42_shared_preload->entries[free_slot].in_use = true;
     ii42_shared_preload->entries[free_slot].ready = false;
     ii42_shared_preload->entries[free_slot].generation_kind = kind;
+    ii42_shared_preload->entries[free_slot].auto_preload_priority =
+        auto_preload_priority;
     ii42_shared_preload->entries[free_slot].database_oid = MyDatabaseId;
     ii42_shared_preload->entries[free_slot].index_oid =
         RelationGetRelid(indexRelation);
@@ -5954,6 +6303,9 @@ retry_allocate:
     ii42_shared_preload->entries[free_slot].offset = offset;
     ii42_shared_preload->entries[free_slot].mapped_size = mapped_size;
     ii42_shared_preload->entries[free_slot].refcount = 1;
+    ii42_am_shared_preload_touch_entry_locked(
+        &ii42_shared_preload->entries[free_slot]
+    );
     *offset_out = offset;
     *slot_out = free_slot;
     *reserved_new_out = true;
@@ -8139,7 +8491,8 @@ ii42_am_wait_for_shared_preload(
             }
             if (!ii42_am_shared_preload_should_load(
                     indexRelation,
-                    meta))
+                    meta,
+                    false))
             {
                 return false;
             }
@@ -29459,6 +29812,8 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     bool shared_preload_available;
     Size shared_preload_arena_size = 0;
     Size shared_preload_used = 0;
+    Size shared_preload_free_bytes = 0;
+    Size shared_preload_candidate_bytes = 0;
     int shared_preload_entries = 0;
     int shared_preload_ready_entries = 0;
     int shared_preload_obsolete_entries = 0;
@@ -29485,9 +29840,25 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     uint32 pending_maintenance_worker_launches = 0;
     uint64 foreground_delta_offload_wakeups = 0;
     uint64 foreground_delta_local_builds = 0;
+    uint64 relation_entry_evictions = 0;
+    uint64 relation_entry_eviction_bytes = 0;
+    uint64 preload_admission_misses = 0;
+    uint64 preload_admission_miss_bytes = 0;
+    Oid last_preload_admission_miss_index_oid = InvalidOid;
+    Size last_preload_admission_miss_bytes = 0;
+    int last_preload_admission_miss_priority = 0;
+    int64 last_preload_admission_miss_age_ms = -1;
+    uint64 shared_preload_access_clock = 0;
     int64 maintenance_cycle_age_ms = -1;
     bool shared_preload_resident = false;
     bool shared_preload_loading = false;
+    bool shared_preload_candidate_fits_empty = false;
+    bool shared_preload_has_free_slot = false;
+    bool shared_preload_has_reusable_slot = false;
+    bool shared_preload_has_evictable_generic = false;
+    bool shared_preload_has_evictable_relation = false;
+    int auto_preload_priority = 0;
+    const char *shared_preload_admission_state = "unavailable";
     Size mapped_size = 0;
     uint64 standard_estimated_bytes = 0;
     uint64 compact_estimated_bytes = 0;
@@ -29498,12 +29869,16 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
     bool rebuild_admitted;
     text *result;
     char *state;
+    TimestampTz state_now;
 
     ii42_init_reloptions();
+    state_now = GetCurrentTimestamp();
     indexRelation = index_open(index_oid, AccessShareLock);
     ii42_am_require_index_relation(indexRelation);
     ii42_am_read_meta(indexRelation, &meta);
     ii42_am_payload_health(indexRelation, &meta, &health);
+    auto_preload_priority = ii42_am_auto_preload_priority(indexRelation);
+    shared_preload_candidate_bytes = (Size) meta.index_bytes_len;
 
     dsm_share_eligible = ii42_am_generation_dsm_share_eligible(&meta);
     share_required = ii42_am_generation_share_required(&meta);
@@ -29558,6 +29933,13 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         SpinLockAcquire(&ii42_shared_preload->mutex);
         shared_preload_arena_size = ii42_shared_preload->arena_size;
         shared_preload_used = ii42_shared_preload->used;
+        if (shared_preload_arena_size > shared_preload_used)
+        {
+            shared_preload_free_bytes =
+                shared_preload_arena_size - shared_preload_used;
+        }
+        shared_preload_candidate_fits_empty =
+            shared_preload_candidate_bytes <= shared_preload_arena_size;
         active_background_workers =
             ii42_shared_preload->active_maintenance_workers;
         active_preload_workers =
@@ -29571,6 +29953,21 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
             ii42_shared_preload->foreground_delta_offload_wakeups;
         foreground_delta_local_builds =
             ii42_shared_preload->foreground_delta_local_builds;
+        relation_entry_evictions =
+            ii42_shared_preload->relation_entry_evictions;
+        relation_entry_eviction_bytes =
+            ii42_shared_preload->relation_entry_eviction_bytes;
+        preload_admission_misses =
+            ii42_shared_preload->preload_admission_misses;
+        preload_admission_miss_bytes =
+            ii42_shared_preload->preload_admission_miss_bytes;
+        last_preload_admission_miss_index_oid =
+            ii42_shared_preload->last_preload_admission_miss_index_oid;
+        last_preload_admission_miss_bytes =
+            ii42_shared_preload->last_preload_admission_miss_bytes;
+        last_preload_admission_miss_priority =
+            ii42_shared_preload->last_preload_admission_miss_priority;
+        shared_preload_access_clock = ii42_shared_preload->access_clock;
         if (ii42_shared_preload->last_maintenance_cycle != 0)
         {
             long secs;
@@ -29578,11 +29975,25 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
 
             TimestampDifference(
                 ii42_shared_preload->last_maintenance_cycle,
-                GetCurrentTimestamp(),
+                state_now,
                 &secs,
                 &usecs
             );
             maintenance_cycle_age_ms =
+                ((int64) secs * 1000) + (usecs / 1000);
+        }
+        if (ii42_shared_preload->last_preload_admission_miss_time != 0)
+        {
+            long secs;
+            int usecs;
+
+            TimestampDifference(
+                ii42_shared_preload->last_preload_admission_miss_time,
+                state_now,
+                &secs,
+                &usecs
+            );
+            last_preload_admission_miss_age_ms =
                 ((int64) secs * 1000) + (usecs / 1000);
         }
         for (i = 0; i < ii42_am_shared_preload_entry_capacity(); i++)
@@ -29646,8 +30057,66 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
                 shared_preload_reusable_bytes +=
                     ii42_shared_preload->entries[i].mapped_size;
             }
+            if (!ii42_shared_preload->entries[i].in_use)
+            {
+                shared_preload_has_free_slot = true;
+                if (ii42_am_shared_preload_entry_has_block(
+                        &ii42_shared_preload->entries[i]) &&
+                    ii42_shared_preload->entries[i].mapped_size >=
+                        shared_preload_candidate_bytes)
+                {
+                    shared_preload_has_reusable_slot = true;
+                }
+            }
         }
+        shared_preload_has_evictable_generic =
+            ii42_shared_resident_has_unref_generic_locked();
+        shared_preload_has_evictable_relation =
+            ii42_am_shared_preload_has_evictable_relation_locked(
+                indexRelation,
+                &meta,
+                shared_preload_candidate_bytes,
+                true
+            );
         SpinLockRelease(&ii42_shared_preload->mutex);
+    }
+    if (!shared_preload_available)
+    {
+        shared_preload_admission_state = "unavailable";
+    }
+    else if (shared_preload_resident)
+    {
+        shared_preload_admission_state = "resident";
+    }
+    else if (shared_preload_loading)
+    {
+        shared_preload_admission_state = "loading";
+    }
+    else if (shared_preload_candidate_bytes == 0)
+    {
+        shared_preload_admission_state = "zero_payload";
+    }
+    else if (!shared_preload_candidate_fits_empty)
+    {
+        shared_preload_admission_state = "oversized";
+    }
+    else if (shared_preload_has_reusable_slot ||
+             shared_preload_has_evictable_generic ||
+             shared_preload_has_evictable_relation ||
+             (
+                 shared_preload_has_free_slot &&
+                 shared_preload_candidate_bytes <= shared_preload_free_bytes
+             ))
+    {
+        shared_preload_admission_state = "admissible";
+    }
+    else if (!shared_preload_has_free_slot)
+    {
+        shared_preload_admission_state = "blocked_no_slot";
+    }
+    else
+    {
+        shared_preload_admission_state = "blocked_no_space";
     }
 
     state = psprintf(
@@ -29662,6 +30131,14 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "shared_preload_available=%s, "
         "shared_preload_arena_size=%zu, "
         "shared_preload_used=%zu, "
+        "shared_preload_free_bytes=%zu, "
+        "shared_preload_candidate_bytes=%zu, "
+        "shared_preload_candidate_fits_empty=%s, "
+        "shared_preload_has_free_slot=%s, "
+        "shared_preload_has_reusable_slot=%s, "
+        "shared_preload_has_evictable_generic=%s, "
+        "shared_preload_has_evictable_relation=%s, "
+        "shared_preload_admission_state=%s, "
         "shared_preload_entries=%d, "
         "shared_preload_ready_entries=%d, "
         "shared_preload_obsolete_entries=%d, "
@@ -29688,6 +30165,15 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "pending_maintenance_worker_launches=%u, "
         "foreground_delta_offload_wakeups=%llu, "
         "foreground_delta_local_builds=%llu, "
+        "shared_preload_relation_entry_evictions=%llu, "
+        "shared_preload_relation_entry_eviction_bytes=%llu, "
+        "shared_preload_admission_misses=%llu, "
+        "shared_preload_admission_miss_bytes=%llu, "
+        "shared_preload_last_preload_admission_miss_index=%u, "
+        "shared_preload_last_preload_admission_miss_bytes=%zu, "
+        "shared_preload_last_preload_admission_miss_priority=%d, "
+        "shared_preload_last_preload_admission_miss_age_ms=%lld, "
+        "shared_preload_access_clock=%llu, "
         "maintenance_cycle_age_ms=%lld, "
         "shared_preload_resident=%s, "
         "shared_preload_loading=%s, "
@@ -29714,6 +30200,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         "rebuild_budget_bytes=%llu, "
         "index_bytes=%llu, "
         "docs=%u, "
+        "auto_preload_priority=%d, "
         "locator=%u/%u/%u)",
         (unsigned long long) meta.cache_epoch,
         dsm_share_eligible ? "true" : "false",
@@ -29725,6 +30212,14 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         shared_preload_available ? "true" : "false",
         (size_t) shared_preload_arena_size,
         (size_t) shared_preload_used,
+        (size_t) shared_preload_free_bytes,
+        (size_t) shared_preload_candidate_bytes,
+        shared_preload_candidate_fits_empty ? "true" : "false",
+        shared_preload_has_free_slot ? "true" : "false",
+        shared_preload_has_reusable_slot ? "true" : "false",
+        shared_preload_has_evictable_generic ? "true" : "false",
+        shared_preload_has_evictable_relation ? "true" : "false",
+        shared_preload_admission_state,
         shared_preload_entries,
         shared_preload_ready_entries,
         shared_preload_obsolete_entries,
@@ -29751,6 +30246,15 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         pending_maintenance_worker_launches,
         (unsigned long long) foreground_delta_offload_wakeups,
         (unsigned long long) foreground_delta_local_builds,
+        (unsigned long long) relation_entry_evictions,
+        (unsigned long long) relation_entry_eviction_bytes,
+        (unsigned long long) preload_admission_misses,
+        (unsigned long long) preload_admission_miss_bytes,
+        (unsigned int) last_preload_admission_miss_index_oid,
+        (size_t) last_preload_admission_miss_bytes,
+        last_preload_admission_miss_priority,
+        (long long) last_preload_admission_miss_age_ms,
+        (unsigned long long) shared_preload_access_clock,
         (long long) maintenance_cycle_age_ms,
         shared_preload_resident ? "true" : "false",
         shared_preload_loading ? "true" : "false",
@@ -29781,6 +30285,7 @@ ii42_generation_cache_state(PG_FUNCTION_ARGS)
         (unsigned long long) rebuild_budget_bytes,
         (unsigned long long) meta.index_bytes_len,
         meta.num_docs,
+        auto_preload_priority,
         indexRelation->rd_locator.spcOid,
         indexRelation->rd_locator.dbOid,
         indexRelation->rd_locator.relNumber
@@ -31658,9 +32163,11 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
     ii42_am_cache_entry *entry = NULL;
     bool preloaded = false;
     bool shared_resident = false;
+    bool shared_loading = false;
     bool published_delta = false;
     bool published_semantic_delta = false;
     bool should_preload = false;
+    int auto_preload_priority = 0;
     bool old_preload_publisher_active =
         ii42_am_preload_publisher_active;
 
@@ -31680,15 +32187,39 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
         ii42_am_require_index_relation(indexRelation);
         ii42_am_read_meta(indexRelation, &meta);
         ii42_am_payload_health(indexRelation, &meta, &health);
-        if (ii42_am_auto_preload_priority(indexRelation) > 0 &&
+        auto_preload_priority =
+            ii42_am_auto_preload_priority(indexRelation);
+        if (auto_preload_priority > 0 &&
             !health.corrupt)
         {
             ii42_am_prewarm_delta_pages(indexRelation, &meta);
         }
+        ii42_am_shared_preload_index_state(
+            indexRelation,
+            &meta,
+            &shared_resident,
+            &shared_loading
+        );
         should_preload =
-            ii42_am_auto_preload_priority(indexRelation) > 0 &&
+            auto_preload_priority > 0 &&
             !health.corrupt &&
-            ii42_am_shared_preload_should_load(indexRelation, &meta);
+            ii42_am_shared_preload_should_load(
+                indexRelation,
+                &meta,
+                false
+            );
+        if (auto_preload_priority > 0 &&
+            !health.corrupt &&
+            !should_preload &&
+            !shared_resident &&
+            !shared_loading)
+        {
+            ii42_am_shared_preload_note_admission_miss(
+                indexRelation,
+                &meta,
+                auto_preload_priority
+            );
+        }
         if (should_preload)
         {
             ii42_am_preload_publisher_active = true;
@@ -31708,7 +32239,7 @@ ii42_am_try_auto_preload_index_oid(Oid index_oid)
             ii42_am_cache_release_lease(entry);
             entry = NULL;
         }
-        if (ii42_am_auto_preload_priority(indexRelation) > 0 &&
+        if (auto_preload_priority > 0 &&
             !health.corrupt)
         {
             /*
