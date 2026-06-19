@@ -100,24 +100,20 @@ def safe_name(value: str) -> str:
     return re.sub(r'[^a-z0-9]+', '_', value.lower()).strip('_')
 
 
-def vector_lists(row_count: int) -> int | None:
-    """Return VectorChord vchordrq list count from official guidance.
+def vector_lists(row_count: int) -> int:
+    """Return VectorChord vchordrq list count for product eval.
 
-    VectorChord recommends no options below 100k rows, N/500 for 100k-2M
-    rows, and 4-8*sqrt(N) for 2M-50M rows.  We use the lower bound for the
-    first local full-corpus database because it is the safest build-time
-    starting point and can be tuned later with probes.
+    The local BEIR15 database is used to compare product retrieval paths, so
+    every dataset needs a real VectorChord KNN plan.  We therefore extrapolate
+    the N/500 list rule below 100k rows instead of using a no-list small-table
+    index; exact dense teacher exports still disable ANN paths separately.
     """
-    if row_count < 100_000:
-        return None
     if row_count < 2_000_000:
         return max(1, round(row_count / 500))
     return max(1, math.ceil(4.0 * math.sqrt(row_count)))
 
 
-def vector_probes(list_count: int | None) -> int | None:
-    if list_count is None:
-        return None
+def vector_probes(list_count: int) -> int:
     return max(1, round(math.sqrt(list_count)))
 
 
@@ -554,9 +550,16 @@ def create_indexes(
     with conn.transaction():
         conn.execute(sql.SQL("""
             UPDATE {}.dataset_manifest
-            SET status = 'indexed', updated_at = now()
+            SET status = 'indexed',
+                vector_lists = %s,
+                vector_probes = %s,
+                updated_at = now()
             WHERE dataset = %s
-        """).format(qident(schema)), (dataset,))
+        """).format(qident(schema)), (
+            plan.vector_lists,
+            plan.vector_probes,
+            dataset,
+        ))
 
 
 def verify_dataset(

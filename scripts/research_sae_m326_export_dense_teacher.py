@@ -52,8 +52,8 @@ def parse_args() -> argparse.Namespace:
         default=None,
         help=(
             'Override vchordrq.probes for ann-candidate mode. By default the '
-            'dataset_manifest value is used when present; otherwise probes is '
-            'reset, which is required for small no-list VectorChord indexes.'
+            'dataset_manifest value is used. Product ANN evaluation requires '
+            'a nonzero probes value for every dataset.'
         ),
     )
     parser.add_argument(
@@ -66,8 +66,8 @@ def parse_args() -> argparse.Namespace:
         action='store_true',
         help=(
             'Force VectorChord usage even when dataset_manifest has no '
-            'vector_probes. This is for debugging only; small no-list '
-            'VectorChord indexes have shown poor exact-overlap locally.'
+            'vector_probes. This is for debugging only and must not be used '
+            'for accepted product matrices.'
         ),
     )
     return parser.parse_args()
@@ -200,16 +200,6 @@ def configure_ann_paths(
     return probes
 
 
-def should_use_ann_index(
-    *,
-    args: argparse.Namespace,
-    vector_probes: int | None,
-) -> bool:
-    if args.mode != 'ann-candidate':
-        return False
-    return vector_probes is not None or args.force_ann_without_probes
-
-
 def query_embedding_sql(schema: str) -> sql.Composed:
     return sql.SQL(
         '''
@@ -339,14 +329,14 @@ def export_dataset(
             disable_approximate_paths(cur)
         else:
             vector_probes = configure_ann_paths(cur, dataset, args=args)
-            if should_use_ann_index(args=args, vector_probes=vector_probes):
-                actual_path = 'ann_vector_index'
-            else:
-                # Small no-list VectorChord indexes are cheap to exact scan
-                # and can have poor ANN/exact overlap. Keep ann-candidate
-                # output trustworthy by falling back to exact scan for them.
-                actual_path = 'exact_small_no_probes'
-                disable_approximate_paths(cur)
+            if vector_probes is None and not args.force_ann_without_probes:
+                raise RuntimeError(
+                    f'{dataset}: ann-candidate requires vector_probes. '
+                    'Rebuild/configure the VectorChord index for this '
+                    'dataset or pass --vector-probes for an explicit '
+                    'experiment.'
+                )
+            actual_path = 'ann_vector_index'
         for index, query_id in enumerate(query_ids, start=1):
             rows = []
             if actual_path != 'ann_vector_index':

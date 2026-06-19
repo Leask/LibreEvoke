@@ -168,11 +168,9 @@ The dense exporter now has two explicit modes:
 - `exact-teacher`: disables approximate index paths and exports exact dense
   labels. This remains the only valid source for dense teacher supervision and
   dense-gap reporting.
-- `ann-candidate`: exports a fast candidate/baseline cache. It uses
-  VectorChord only when the dataset has a `dataset_manifest.vector_probes`
-  value or when `--force-ann-without-probes` is explicitly set. Small no-list
-  VectorChord indexes fall back to exact scan because local smoke testing
-  showed poor exact overlap despite the planner using the index.
+- `ann-candidate`: exports a fast product candidate/baseline cache. It must use
+  VectorChord for every dataset. Missing `dataset_manifest.vector_probes` is a
+  configuration error, not a reason to fall back to exact scan.
 
 The exporter uses raw BEIR ids externally but can look up both raw query ids
 and local `beir15:<dataset>:q:<id>` database query ids. In `ann-candidate`
@@ -180,22 +178,35 @@ mode it fetches each query embedding through `queries_pkey`, passes the
 embedding as a KNN constant, and checks that the first indexed query plan uses
 the expected `docs_<dataset>_embedding_vchord_idx` index.
 
-`exact-teacher` also records the resolved `vector_probes` value when the
-dataset has a VectorChord list index. This does not enable ANN retrieval:
-index scans are still disabled. It only avoids local VectorChord halfvec
-operator failures where a list index expects a nonzero probes setting.
+`exact-teacher` also records and sets the resolved `vector_probes` value. This
+does not enable ANN retrieval: index scans are still disabled. It only avoids
+local VectorChord halfvec operator failures where a list index expects a
+nonzero probes setting.
+
+The BEIR15 local database now assigns VectorChord `lists/probes` to every
+dataset, including small tables. The product-evaluation rule is intentionally
+stricter than the first build: dense product baselines must exercise the same
+indexed path that production would use.
+
+| Dataset | Docs | Lists | Probes |
+| --- | ---: | ---: | ---: |
+| `nfcorpus` | 3,633 | 7 | 3 |
+| `scifact` | 5,183 | 10 | 3 |
+| `arguana` | 8,674 | 17 | 4 |
+| `scidocs` | 25,657 | 51 | 7 |
+| `fiqa` | 57,638 | 115 | 11 |
 
 Evaluation rules:
 
 1. Use `exact-teacher` for any training labels, dense teacher matrices, or
    dense gap claims.
-2. Use `ann-candidate` only for speed-oriented candidate cache generation.
+2. Use `ann-candidate` for product-style dense baselines and speed-oriented
+   candidate cache generation.
 3. Before accepting an ANN cache for a new dataset family, run a sample
    `exact-teacher` export and compare ANN-vs-exact overlap at the relevant
    `top_k`, plus qrel recall delta.
 4. Treat `actual_path` in the JSON as authoritative:
-   `ann_vector_index` means VectorChord was used; `exact_small_no_probes`
-   means the run stayed exact because the dataset has no probes/list config.
+   accepted product matrices must report `ann_vector_index`.
 5. Do not mix exact and ANN rows in the same metric table without labeling
    the source path.
 
@@ -207,24 +218,22 @@ PYTHONPATH=scripts python3 scripts/research_sae_m326_export_dense_teacher.py \
   --schema ii42_beir15 \
   --datasets-root /Volumes/Betty/Tmp/ii42-m326-expansion-root-v1/all-test \
   --dataset nfcorpus \
-  --output-json /Volumes/Betty/Tmp/ii42-m326-baselines/dense_ann_safe_smoke_nfcorpus_top5.json \
+  --output-json /Volumes/Betty/Tmp/ii42-m326-baselines/dense_ann_index_smoke_nfcorpus_top5.json \
   --seed 1050 \
   --split heldout \
   --top-k 5 \
   --mode ann-candidate
 ```
 
-Result: `nfcorpus` wrote `actual_path=exact_small_no_probes`,
-`db_query_lookup_misses=0`, and exact-vs-safe-ANN `overlap@5=1.0`. A forced
-small-table VectorChord run produced `overlap@5=0.0`, so the no-probes exact
-fallback is intentional.
+Result: `nfcorpus` wrote `actual_path=ann_vector_index`, `vector_probes=3`,
+`plan_guard_checked=true`, `db_query_lookup_misses=0`, and
+`exported_query_count=97`.
 
 Additional local DB-level sample check:
 
 | Dataset | Queries | Probes | Path | Uses Vector Index | Overlap@100 | Exact qrel R@100 | ANN qrel R@100 | Exact seconds | ANN seconds |
 | --- | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
 | `trec-covid` | 10 | 19 | `ann_vector_index` | yes | 0.9210 | 0.1679 | 0.1653 | 5.108 | 1.377 |
-| `nfcorpus` | 10 | - | `exact_small_no_probes` | no | 1.0000 | 0.1721 | 0.1721 | 0.099 | 0.000 |
 
 Exporter-level smoke:
 
@@ -233,6 +242,38 @@ Exporter-level smoke:
 - `trec-covid ann-candidate`: `actual_path=ann_vector_index`,
   `vector_probes=19`, `plan_guard_checked=true`,
   `db_query_lookup_misses=0`, `exported_query_count=15`.
+- `nfcorpus ann-candidate`: `actual_path=ann_vector_index`,
+  `vector_probes=3`, `plan_guard_checked=true`,
+  `db_query_lookup_misses=0`, `exported_query_count=97`.
+- `small5 heldout top1 smoke`: `nfcorpus`, `scifact`, `arguana`,
+  `scidocs`, and `fiqa` all reported `actual_path=ann_vector_index`,
+  `plan_guard_checked=true`, and zero lookup misses.
+
+Five-dataset product dense export:
+
+`/Volumes/Betty/Tmp/ii42-m326-expansion-results/dense_vectorchord_product_seed1050_expansion5_top300.json`
+
+Metrics:
+
+`/Volumes/Betty/Tmp/ii42-m326-expansion-results/dense_vectorchord_product_seed1050_expansion5_top300_metrics.json`
+
+Aggregate `all` split comparison:
+
+| Surface | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| Exact dense teacher | 0.7703 | 0.4371 | 0.4126 | 0.3144 |
+| Product VectorChord dense | 0.6858 | 0.5055 | 0.4402 | 0.3472 |
+| M326B `tw0.15/fp0.30` | 0.8518 | 0.3641 | 0.3495 | 0.2735 |
+
+Interpretation:
+
+- Exact dense remains the correct teacher/oracle label surface.
+- Product VectorChord dense is the fair product baseline. It has lower
+  Recall@100 than exact dense on this five-dataset surface, but higher
+  top-rank metrics.
+- M326B still has much higher admission recall than product dense, but its
+  top-rank scoring remains materially weaker. The next optimization should
+  target scoring/calibration, not more raw candidate coverage.
 
 ## Expansion5 Result
 
@@ -255,6 +296,8 @@ Expansion paths:
   `/Volumes/Betty/Tmp/ii42-m326-expansion-root-v1/all-test`
 - Dense teacher:
   `/Volumes/Betty/Tmp/ii42-m326-expansion-results/dense_teacher_expansion5_same_split_metrics.json`
+- Product VectorChord dense:
+  `/Volumes/Betty/Tmp/ii42-m326-expansion-results/dense_vectorchord_product_seed1050_expansion5_top300_metrics.json`
 - Scorer outputs:
   `/Volumes/Betty/Tmp/ii42-m326-expansion-results/`
 - Candidate cache:
