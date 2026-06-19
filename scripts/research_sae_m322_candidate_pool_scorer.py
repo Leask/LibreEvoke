@@ -151,6 +151,17 @@ def parse_args() -> argparse.Namespace:
             'sweeps with the same checkpoint and active-k settings.'
         ),
     )
+    parser.add_argument(
+        '--candidate-cache-dir',
+        type=Path,
+        default=None,
+        help=(
+            'Optional directory for frozen lexical/atom candidate surfaces. '
+            'This cache sits above --surface-cache-dir and avoids rebuilding '
+            'BM25 rankings, atom postings, and candidate feature inputs '
+            'across scorer-loss sweeps.'
+        ),
+    )
     parser.add_argument('--trust-remote-code', action='store_true')
     return parser.parse_args()
 
@@ -754,6 +765,95 @@ def write_surface_cache(
     log(f'wrote surface cache dataset={dataset} path={path}')
 
 
+def input_file_stat(path: Path) -> dict[str, Any]:
+    stat = path.stat()
+    return {
+        'path': str(path),
+        'size': int(stat.st_size),
+        'mtime_ns': int(stat.st_mtime_ns),
+    }
+
+
+def candidate_cache_config(
+    *,
+    dataset: str,
+    args: argparse.Namespace,
+) -> dict[str, Any]:
+    root = args.datasets_root / dataset
+    return {
+        **surface_cache_config(dataset=dataset, args=args),
+        'candidate_k': int(args.candidate_k),
+        'bm25_k1': float(args.bm25_k1),
+        'bm25_b': float(args.bm25_b),
+        'max_atom_df_ratio': [
+            float(value)
+            for value in (args.max_atom_df_ratio or [1.0, 0.75, 0.5, 0.25])
+        ],
+        'documents': input_file_stat(root / 'documents.input.jsonl'),
+        'queries': input_file_stat(root / 'queries.input.jsonl'),
+    }
+
+
+def candidate_cache_path(
+    *,
+    dataset: str,
+    args: argparse.Namespace,
+) -> Path | None:
+    if args.candidate_cache_dir is None:
+        return None
+    checkpoint_name = args.checkpoint_path.stem.replace('/', '_')
+    ratios = '_'.join(
+        str(value).replace('.', 'p')
+        for value in (args.max_atom_df_ratio or [1.0, 0.75, 0.5, 0.25])
+    )
+    return (
+        args.candidate_cache_dir
+        / f'{dataset}_{checkpoint_name}_'
+        f'd{args.doc_post_active_k}_q{args.query_post_active_k}_'
+        f'ml{args.max_length}_ck{args.candidate_k}_'
+        f'bm25_{args.bm25_k1:g}_{args.bm25_b:g}_df_{ratios}.pt'
+    )
+
+
+def load_candidate_cache(
+    *,
+    dataset: str,
+    args: argparse.Namespace,
+) -> dict[str, Any] | None:
+    path = candidate_cache_path(dataset=dataset, args=args)
+    if path is None or not path.exists():
+        return None
+    payload = torch.load(path, map_location='cpu', weights_only=False)
+    expected = candidate_cache_config(dataset=dataset, args=args)
+    if payload.get('config') != expected:
+        log(f'ignore stale candidate cache dataset={dataset} path={path}')
+        return None
+    log(f'load candidate cache dataset={dataset} path={path}')
+    return payload['surface']
+
+
+def write_candidate_cache(
+    *,
+    dataset: str,
+    args: argparse.Namespace,
+    surface: Mapping[str, Any],
+) -> None:
+    path = candidate_cache_path(dataset=dataset, args=args)
+    if path is None:
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(path.suffix + '.tmp')
+    torch.save(
+        {
+            'config': candidate_cache_config(dataset=dataset, args=args),
+            'surface': dict(surface),
+        },
+        tmp_path,
+    )
+    tmp_path.replace(path)
+    log(f'wrote candidate cache dataset={dataset} path={path}')
+
+
 def train_scorer(
     train_examples: Sequence[QueryExample],
     heldout_examples: Sequence[QueryExample],
@@ -1105,6 +1205,10 @@ def prepare_surfaces(
         query_rows = dataset_info['query_rows']
         doc_ids = [str(row.get('id')) for row in doc_rows]
         query_ids = [str(row.get('id')) for row in query_rows]
+        candidate_cached = load_candidate_cache(dataset=name, args=args)
+        if candidate_cached is not None:
+            output[name] = candidate_cached
+            continue
         cached = load_surface_cache(dataset=name, args=args)
         if cached is None:
             log(f'pool docs dataset={name}')
@@ -1178,7 +1282,7 @@ def prepare_surfaces(
                 'atom_cost': atom_cost,
                 'atom_df': df_diagnostics(atom_index),
             }
-        output[name] = {
+        surface = {
             'doc_ids': doc_ids,
             'query_ids': query_ids,
             'lex_rankings': lex_rankings,
@@ -1186,6 +1290,8 @@ def prepare_surfaces(
             'lex_cost': lex_cost,
             **variants,
         }
+        write_candidate_cache(dataset=name, args=args, surface=surface)
+        output[name] = surface
     return output
 
 

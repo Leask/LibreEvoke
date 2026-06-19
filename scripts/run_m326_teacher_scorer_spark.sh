@@ -28,6 +28,7 @@ export TEACHER_TEMPERATURE="${TEACHER_TEMPERATURE:-0.12}"
 export TEACHER_FALSE_POSITIVE_WEIGHT="${TEACHER_FALSE_POSITIVE_WEIGHT:-0.0}"
 export TEACHER_FALSE_POSITIVE_MARGIN="${TEACHER_FALSE_POSITIVE_MARGIN:-0.03}"
 export SURFACE_CACHE_DIR="${SURFACE_CACHE_DIR:-/home/huoju/leask/runs/ii42-m322-surface-cache}"
+export CANDIDATE_CACHE_DIR="${CANDIDATE_CACHE_DIR:-/home/huoju/leask/runs/ii42-m326-candidate-cache}"
 export OUTPUT_NAME="${OUTPUT_NAME:-m326_teacher_scorer_seed${SEED}_tw${TEACHER_WEIGHT}.json}"
 
 exec "${REPO_DIR}/scripts/run_m322_candidate_pool_scorer_spark.sh"

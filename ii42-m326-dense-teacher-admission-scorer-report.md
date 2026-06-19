@@ -132,3 +132,27 @@ Expected decision:
 M326B is the current best candidate-pool scorer on the seed-1050 canary. It is
 not promoted to broad evaluation yet, but it is strong enough to justify a
 small local sweep and then an expansion canary if the sweep confirms the gain.
+
+## Candidate Cache Follow-Up
+
+The scorer runner now supports `--candidate-cache-dir`. This cache stores the
+frozen lexical and atom candidate surface after doc/query atoms have been
+pooled:
+
+- BM25 rankings and scores.
+- Pruned atom rankings and scores for each DF ratio.
+- Candidate costs and DF diagnostics.
+- Candidate cache config covering data-file stats, checkpoint stats,
+  active-k, candidate-k, BM25 parameters, and DF ratios.
+
+Smoke validation on `nfcorpus`:
+
+1. First run wrote the cache:
+   `wrote candidate cache dataset=nfcorpus`.
+2. Second run loaded the cache:
+   `load candidate cache dataset=nfcorpus`.
+3. The smoke metrics matched between both runs.
+
+This does not change model behavior. It only removes repeated candidate
+surface construction from scorer-loss sweeps. The next expansion should use
+this cache path by default.

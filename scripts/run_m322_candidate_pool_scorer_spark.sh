@@ -30,6 +30,7 @@ TEACHER_FALSE_POSITIVE_WEIGHT="${TEACHER_FALSE_POSITIVE_WEIGHT:-0.0}"
 TEACHER_FALSE_POSITIVE_MARGIN="${TEACHER_FALSE_POSITIVE_MARGIN:-0.03}"
 OUTPUT_NAME="${OUTPUT_NAME:-m322_candidate_pool_scorer_seed${SEED}.json}"
 SURFACE_CACHE_DIR="${SURFACE_CACHE_DIR:-}"
+CANDIDATE_CACHE_DIR="${CANDIDATE_CACHE_DIR:-}"
 
 mkdir -p "${RUN_DIR}"
 
@@ -46,6 +47,9 @@ done
 cache_args=()
 if [[ -n "${SURFACE_CACHE_DIR}" ]]; then
     cache_args+=(--surface-cache-dir "${SURFACE_CACHE_DIR}")
+fi
+if [[ -n "${CANDIDATE_CACHE_DIR}" ]]; then
+    cache_args+=(--candidate-cache-dir "${CANDIDATE_CACHE_DIR}")
 fi
 
 teacher_args=()
