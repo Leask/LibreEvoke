@@ -153,6 +153,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--residual-alpha', type=float, default=0.30)
     parser.add_argument('--early-stop-patience', type=int, default=0)
     parser.add_argument('--early-stop-min-delta', type=float, default=0.0)
+    parser.add_argument(
+        '--scorer-batch-size',
+        type=int,
+        default=1,
+        help=(
+            'Number of query candidate pools optimized per scorer step. '
+            'The default preserves the pre-M330 one-query step behavior.'
+        ),
+    )
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument(
         '--surface-cache-dir',
@@ -530,6 +539,20 @@ def source_balanced_negatives(
     return output[hard]
 
 
+def scorer_batch_scores(
+    examples: Sequence[QueryExample],
+    *,
+    model: CandidatePoolScorer,
+) -> list[torch.Tensor]:
+    if not examples:
+        return []
+    lengths = [int(example.features.shape[0]) for example in examples]
+    features = torch.cat([example.features for example in examples], dim=0)
+    anchors = torch.cat([example.anchor for example in examples], dim=0)
+    scores = model(features, anchors)
+    return list(scores.split(lengths))
+
+
 def query_loss(
     scores: torch.Tensor,
     labels: torch.Tensor,
@@ -675,6 +698,41 @@ def query_loss(
     )
 
 
+def query_loss_for_example(
+    scores: torch.Tensor,
+    example: QueryExample,
+    *,
+    args: argparse.Namespace,
+) -> torch.Tensor:
+    return query_loss(
+        scores,
+        example.labels,
+        example.anchor,
+        example.sources,
+        example.teacher_scores,
+        temperature=args.temperature,
+        pairwise_weight=args.pairwise_weight,
+        listwise_weight=args.listwise_weight,
+        base_distill_weight=args.base_distill_weight,
+        teacher_weight=args.teacher_weight,
+        teacher_temperature=args.teacher_temperature,
+        teacher_false_positive_weight=args.teacher_false_positive_weight,
+        teacher_false_positive_margin=args.teacher_false_positive_margin,
+        bm25_positive_rescue_weight=args.bm25_positive_rescue_weight,
+        bm25_positive_rescue_margin=args.bm25_positive_rescue_margin,
+        bm25_positive_rescue_hard_negatives=(
+            args.bm25_positive_rescue_hard_negatives
+        ),
+        boundary_weight=args.boundary_weight,
+        boundary_cutoffs=args.boundary_cutoff,
+        boundary_margin=args.boundary_margin,
+        boundary_negatives_per_cutoff=args.boundary_negatives_per_cutoff,
+        margin=args.margin,
+        hard_negatives=args.hard_negatives,
+        hard_negatives_per_source=args.hard_negatives_per_source,
+    )
+
+
 def rankings_from_examples(
     examples: Sequence[QueryExample],
     *,
@@ -684,13 +742,19 @@ def rankings_from_examples(
     model.eval()
     rankings: list[list[tuple[str, float]]] = []
     with torch.no_grad():
-        for example in examples:
-            scores = model(example.features, example.anchor)
-            order = torch.argsort(scores, descending=True)[:top_k].cpu().tolist()
-            rankings.append([
-                (example.doc_ids[index], float(scores[index].item()))
-                for index in order
-            ])
+        batch_size = 128
+        for start in range(0, len(examples), batch_size):
+            batch = examples[start:start + batch_size]
+            score_rows = scorer_batch_scores(batch, model=model)
+            for example, scores in zip(batch, score_rows):
+                order = torch.argsort(
+                    scores,
+                    descending=True,
+                )[:top_k].cpu().tolist()
+                rankings.append([
+                    (example.doc_ids[index], float(scores[index].item()))
+                    for index in order
+                ])
     return rankings
 
 
@@ -1158,51 +1222,21 @@ def train_scorer(
     best_score = float(best_metrics['ndcg_at_10'] + best_metrics['map_at_100'])
     events: list[dict[str, float | int]] = []
     stale_eval_count = 0
+    scorer_batch_size = max(1, int(args.scorer_batch_size))
     for epoch in range(1, args.epochs + 1):
         model.train()
         rows = list(train_rows)
         rng.shuffle(rows)
         losses: list[float] = []
-        for example in rows:
+        for start in range(0, len(rows), scorer_batch_size):
+            batch = rows[start:start + scorer_batch_size]
             optimizer.zero_grad(set_to_none=True)
-            scores = model(example.features, example.anchor)
-            loss = query_loss(
-                scores,
-                example.labels,
-                example.anchor,
-                example.sources,
-                example.teacher_scores,
-                temperature=args.temperature,
-                pairwise_weight=args.pairwise_weight,
-                listwise_weight=args.listwise_weight,
-                base_distill_weight=args.base_distill_weight,
-                teacher_weight=args.teacher_weight,
-                teacher_temperature=args.teacher_temperature,
-                teacher_false_positive_weight=(
-                    args.teacher_false_positive_weight
-                ),
-                teacher_false_positive_margin=(
-                    args.teacher_false_positive_margin
-                ),
-                bm25_positive_rescue_weight=(
-                    args.bm25_positive_rescue_weight
-                ),
-                bm25_positive_rescue_margin=(
-                    args.bm25_positive_rescue_margin
-                ),
-                bm25_positive_rescue_hard_negatives=(
-                    args.bm25_positive_rescue_hard_negatives
-                ),
-                boundary_weight=args.boundary_weight,
-                boundary_cutoffs=args.boundary_cutoff,
-                boundary_margin=args.boundary_margin,
-                boundary_negatives_per_cutoff=(
-                    args.boundary_negatives_per_cutoff
-                ),
-                margin=args.margin,
-                hard_negatives=args.hard_negatives,
-                hard_negatives_per_source=args.hard_negatives_per_source,
-            )
+            score_rows = scorer_batch_scores(batch, model=model)
+            loss_rows = [
+                query_loss_for_example(scores, example, args=args)
+                for example, scores in zip(batch, score_rows)
+            ]
+            loss = torch.stack(loss_rows).mean()
             loss.backward()
             torch.nn.utils.clip_grad_norm_(model.parameters(), 5.0)
             optimizer.step()
