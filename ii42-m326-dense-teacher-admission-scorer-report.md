@@ -180,6 +180,11 @@ mode it fetches each query embedding through `queries_pkey`, passes the
 embedding as a KNN constant, and checks that the first indexed query plan uses
 the expected `docs_<dataset>_embedding_vchord_idx` index.
 
+`exact-teacher` also records the resolved `vector_probes` value when the
+dataset has a VectorChord list index. This does not enable ANN retrieval:
+index scans are still disabled. It only avoids local VectorChord halfvec
+operator failures where a list index expects a nonzero probes setting.
+
 Evaluation rules:
 
 1. Use `exact-teacher` for any training labels, dense teacher matrices, or
@@ -213,6 +218,21 @@ Result: `nfcorpus` wrote `actual_path=exact_small_no_probes`,
 `db_query_lookup_misses=0`, and exact-vs-safe-ANN `overlap@5=1.0`. A forced
 small-table VectorChord run produced `overlap@5=0.0`, so the no-probes exact
 fallback is intentional.
+
+Additional local DB-level sample check:
+
+| Dataset | Queries | Probes | Path | Uses Vector Index | Overlap@100 | Exact qrel R@100 | ANN qrel R@100 | Exact seconds | ANN seconds |
+| --- | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `trec-covid` | 10 | 19 | `ann_vector_index` | yes | 0.9210 | 0.1679 | 0.1653 | 5.108 | 1.377 |
+| `nfcorpus` | 10 | - | `exact_small_no_probes` | no | 1.0000 | 0.1721 | 0.1721 | 0.099 | 0.000 |
+
+Exporter-level smoke:
+
+- `trec-covid exact-teacher`: `actual_path=exact_scan`,
+  `vector_probes=19`, `db_query_lookup_misses=0`, `exported_query_count=15`.
+- `trec-covid ann-candidate`: `actual_path=ann_vector_index`,
+  `vector_probes=19`, `plan_guard_checked=true`,
+  `db_query_lookup_misses=0`, `exported_query_count=15`.
 
 ## Expansion5 Result
 

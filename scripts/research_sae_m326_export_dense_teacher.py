@@ -165,6 +165,29 @@ def dataset_vector_probes(
     return row[0]
 
 
+def resolve_vector_probes(
+    cur: psycopg.Cursor[Any],
+    dataset: str,
+    *,
+    args: argparse.Namespace,
+) -> int | None:
+    probes = args.vector_probes
+    if probes is None:
+        probes = dataset_vector_probes(cur, args.schema, dataset)
+    return probes
+
+
+def set_vector_probes(
+    cur: psycopg.Cursor[Any],
+    probes: int | None,
+) -> None:
+    if probes is None:
+        cur.execute('reset vchordrq.probes')
+    else:
+        cur.execute('select set_config(%s, %s, false)',
+                    ('vchordrq.probes', str(probes)))
+
+
 def configure_ann_paths(
     cur: psycopg.Cursor[Any],
     dataset: str,
@@ -172,14 +195,8 @@ def configure_ann_paths(
     args: argparse.Namespace,
 ) -> int | None:
     enable_ann_paths(cur)
-    probes = args.vector_probes
-    if probes is None:
-        probes = dataset_vector_probes(cur, args.schema, dataset)
-    if probes is None:
-        cur.execute('reset vchordrq.probes')
-    else:
-        cur.execute('select set_config(%s, %s, false)',
-                    ('vchordrq.probes', str(probes)))
+    probes = resolve_vector_probes(cur, dataset, args=args)
+    set_vector_probes(cur, probes)
     return probes
 
 
@@ -314,6 +331,11 @@ def export_dataset(
     actual_path = 'exact_scan'
     with conn.cursor() as cur:
         if args.mode == 'exact-teacher':
+            vector_probes = resolve_vector_probes(cur, dataset, args=args)
+            # Some VectorChord list indexes require a nonzero probes setting
+            # for halfvec distance evaluation even when index scans are
+            # disabled. This does not make exact-teacher use ANN paths.
+            set_vector_probes(cur, vector_probes)
             disable_approximate_paths(cur)
         else:
             vector_probes = configure_ann_paths(cur, dataset, args=args)
