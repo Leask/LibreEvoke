@@ -2,12 +2,16 @@
 
 ## Status
 
-M326 is active. The first valid dense-teacher run shows a real admission
-signal, but it is not promoted yet because top-rank metrics are still too
-close to M323 and MAP/MRR are not consistently better.
+M326 is active. The first valid dense-teacher run showed a real admission
+signal, and the five-dataset expansion confirms that the signal transfers
+outside the original canary. It is still not a full promotion because the
+expanded scorer remains clearly below the exact dense teacher on MRR, NDCG,
+and MAP.
 
-The active follow-up is M326B: keep dense-teacher admission supervision, but
-add an explicit qrel-preserving constraint for dense-teacher false positives.
+The active follow-up is no longer another uniform teacher-weight sweep. The
+next useful step is feature-family or query-adaptive admission: keep the
+dense-teacher signal, but learn when semantic admission should affect recall
+and when it should not perturb top-rank qrel ordering.
 
 ## Baseline Surface
 
@@ -156,3 +160,100 @@ Smoke validation on `nfcorpus`:
 This does not change model behavior. It only removes repeated candidate
 surface construction from scorer-loss sweeps. The next expansion should use
 this cache path by default.
+
+## Expansion5 Result
+
+The expansion reran the same scorer family on five heldout datasets:
+
+- `nfcorpus`
+- `scifact`
+- `fiqa`
+- `arguana`
+- `scidocs`
+
+The raw BEIR dataset root used unprefixed query ids while the local
+PostgreSQL dense table stores query ids as `beir15:<dataset>:q:<id>`. The
+dense-teacher exporter now checks both id forms and records
+`db_query_lookup_misses`. The full export reported zero lookup misses.
+
+Expansion paths:
+
+- Dataset root:
+  `/Volumes/Betty/Tmp/ii42-m326-expansion-root-v1/all-test`
+- Dense teacher:
+  `/Volumes/Betty/Tmp/ii42-m326-expansion-results/dense_teacher_expansion5_same_split_metrics.json`
+- Scorer outputs:
+  `/Volumes/Betty/Tmp/ii42-m326-expansion-results/`
+- Candidate cache:
+  `/home/huoju/leask/runs/ii42-m326-expansion5-candidate-cache-v1`
+
+`arguana` remains a partial upstream surface because official qrels reference
+five positive document ids that are absent from the official corpus. This is
+tracked as an upstream-corpus caveat, not a scorer/data join failure.
+
+### Aggregate Heldout Matrix
+
+All rows use the same seed-1050 heldout split and `df<=0.25`.
+
+| Surface | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| Exact dense teacher | 0.7739 | 0.4280 | 0.4001 | 0.3032 |
+| M323 baseline best | 0.7251 | 0.3444 | 0.3326 | 0.2360 |
+| M323 baseline row | 0.7054 | 0.3515 | 0.3279 | 0.2337 |
+| M326B `tw0.15/fp0.30` best | 0.7449 | 0.3568 | 0.3369 | 0.2431 |
+| M326B `tw0.20/fp0.30` best | 0.7450 | 0.3549 | 0.3335 | 0.2409 |
+| M326B `tw0.15/fp0.50` best | 0.7462 | 0.3567 | 0.3363 | 0.2431 |
+| M326B `tw0.10/fp0.30` best | 0.7423 | 0.3570 | 0.3359 | 0.2435 |
+
+The balanced expansion winner remains `tw0.15/fp0.30`. `tw0.15/fp0.50`
+has the best Recall@100, and `tw0.10/fp0.30` has the best MAP@100, but both
+trade off another metric. The balanced row improves over M323 best by:
+
+| Delta | Recall@100 | MRR@20 | NDCG@10 | MAP@100 |
+| --- | ---: | ---: | ---: | ---: |
+| `tw0.15/fp0.30` - M323 best | +0.0198 | +0.0124 | +0.0043 | +0.0071 |
+| `tw0.15/fp0.30` - dense | -0.0290 | -0.0712 | -0.0632 | -0.0601 |
+
+The expansion confirms a real but incomplete transfer: dense-teacher
+admission recovers recall and some top-rank quality over M323, but a large
+MRR/NDCG/MAP gap to dense remains.
+
+### Per-Dataset Behavior
+
+`tw0.15/fp0.30` versus M323 and exact dense:
+
+| Dataset | M323 R | M326 R | Dense R | M326-M323 R | M326-Dense R | M326-M323 NDCG | M326-Dense NDCG |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `arguana` | 0.9562 | 0.9903 | 1.0000 | +0.0341 | -0.0097 | -0.0119 | -0.0794 |
+| `fiqa` | 0.6880 | 0.7144 | 0.8465 | +0.0264 | -0.1321 | +0.0534 | -0.1107 |
+| `nfcorpus` | 0.3028 | 0.2993 | 0.3186 | -0.0034 | -0.0192 | +0.0073 | -0.0175 |
+| `scidocs` | 0.4253 | 0.4251 | 0.5059 | -0.0002 | -0.0808 | +0.0006 | -0.0594 |
+| `scifact` | 0.9386 | 0.9569 | 0.9444 | +0.0183 | +0.0125 | +0.0047 | +0.0177 |
+
+Interpretation:
+
+- `fiqa` is the strongest positive transfer: both recall and top-rank quality
+  improve materially over M323.
+- `scifact` already has a high-quality surface, and M326B exceeds dense on the
+  heldout split.
+- `nfcorpus` and `scidocs` mostly show top-rank calibration improvements with
+  little or no recall movement.
+- `arguana` exposes the remaining failure mode: admission improves recall, but
+  the teacher/false-positive balance can still hurt top-rank ordering.
+
+## Updated Decision
+
+M326B is validated as a transferable scorer improvement, not just a local
+three-dataset canary. However, the dense gap is still too large for promotion
+as the final scorer route.
+
+Next work should not keep sweeping a global teacher weight. The useful
+directions are:
+
+1. Add query/candidate-family adaptive admission so `arguana`-style top-rank
+   regressions can be suppressed without losing `fiqa` recall gains.
+2. Split admission and ranking losses: use dense teacher for admission, but
+   enforce qrel/top-rank constraints more strongly after admission succeeds.
+3. Report per-source candidate impacts for the expansion datasets before any
+   larger full15 run, especially dense-hit/SAE-miss and high-BM25 false
+   positives.

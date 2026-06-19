@@ -50,6 +50,13 @@ def normalize_doc_id(dataset: str, doc_id: Any) -> str:
     return value
 
 
+def db_query_id_candidates(dataset: str, query_id: str) -> list[str]:
+    prefix = f'beir15:{dataset}:q:'
+    if query_id.startswith(prefix):
+        return [query_id, query_id[len(prefix):]]
+    return [f'{prefix}{query_id}', query_id]
+
+
 def load_split_query_ids(
     dataset: str,
     *,
@@ -129,11 +136,18 @@ def export_dataset(
     query_ids = list(split['query_ids'])
     rankings: dict[str, list[dict[str, float | int | str]]] = {}
     query = dense_query_sql(args.schema, dataset)
+    lookup_misses = 0
     with conn.cursor() as cur:
         disable_approximate_paths(cur)
         for index, query_id in enumerate(query_ids, start=1):
-            cur.execute(query, (dataset, query_id, args.top_k))
-            rows = cur.fetchall()
+            rows = []
+            for db_query_id in db_query_id_candidates(dataset, query_id):
+                cur.execute(query, (dataset, db_query_id, args.top_k))
+                rows = cur.fetchall()
+                if rows:
+                    break
+            if not rows:
+                lookup_misses += 1
             rankings[query_id] = [
                 {
                     'doc_id': normalize_doc_id(dataset, doc_id),
@@ -153,6 +167,7 @@ def export_dataset(
         'train_query_count': split['train_query_count'],
         'heldout_query_count': split['heldout_query_count'],
         'exported_query_count': len(query_ids),
+        'db_query_lookup_misses': lookup_misses,
         'rankings': rankings,
     }
 
