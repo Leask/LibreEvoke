@@ -64,6 +64,26 @@ def metric_row(row: Mapping[str, Any]) -> dict[str, float]:
     return values
 
 
+def walk_metric_rows(
+    value: Any,
+    *,
+    prefix: str,
+    rows: dict[str, dict[str, float]],
+) -> None:
+    if not isinstance(value, Mapping):
+        return
+    metrics = metric_row(value)
+    if metrics:
+        rows[prefix] = metrics
+    for key, child in value.items():
+        if not isinstance(key, str):
+            continue
+        if key in METRIC_KEYS:
+            continue
+        child_prefix = f'{prefix}.{key}' if prefix else key
+        walk_metric_rows(child, prefix=child_prefix, rows=rows)
+
+
 def collect_metric_rows(payload: Any) -> dict[str, dict[str, float]]:
     rows: dict[str, dict[str, float]] = {}
     if not isinstance(payload, Mapping):
@@ -71,11 +91,7 @@ def collect_metric_rows(payload: Any) -> dict[str, dict[str, float]]:
 
     aggregate = payload.get('aggregate_rows')
     if isinstance(aggregate, Mapping):
-        for row_name, row_value in aggregate.items():
-            if isinstance(row_value, Mapping):
-                metrics = metric_row(row_value)
-                if metrics:
-                    rows[str(row_name)] = metrics
+        walk_metric_rows(aggregate, prefix='', rows=rows)
 
     # Dense reference JSONs in this project are sometimes a flat metric row.
     direct = metric_row(payload)
@@ -88,22 +104,29 @@ def collect_metric_rows(payload: Any) -> dict[str, dict[str, float]]:
         if direct_metrics:
             rows.setdefault('metrics', direct_metrics)
 
+    variants = payload.get('variants')
+    if isinstance(variants, Mapping):
+        for variant_name, variant_value in variants.items():
+            if not isinstance(variant_name, str):
+                continue
+            if not isinstance(variant_value, Mapping):
+                continue
+            train_summary = variant_value.get('train_summary')
+            if not isinstance(train_summary, Mapping):
+                continue
+            best_metrics = train_summary.get('best_metrics')
+            if not isinstance(best_metrics, Mapping):
+                continue
+            metrics_row = metric_row(best_metrics)
+            if metrics_row:
+                rows.setdefault(f'{variant_name}.best_metrics', metrics_row)
+
     for key, value in payload.items():
-        if not isinstance(key, str) or not isinstance(value, Mapping):
+        if key in {'aggregate_rows', 'config', 'datasets', 'variants'}:
             continue
-        if key.startswith('aggregate_'):
-            aggregate_metrics = metric_row(value)
-            if aggregate_metrics:
-                rows.setdefault(key, aggregate_metrics)
+        if not isinstance(key, str):
             continue
-        for nested_key, nested_value in value.items():
-            if not isinstance(nested_key, str):
-                continue
-            if not isinstance(nested_value, Mapping):
-                continue
-            nested_metrics = metric_row(nested_value)
-            if nested_metrics:
-                rows.setdefault(f'{key}.{nested_key}', nested_metrics)
+        walk_metric_rows(value, prefix=key, rows=rows)
 
     return rows
 
@@ -114,7 +137,7 @@ def best_row(rows: Mapping[str, Mapping[str, float]]) -> dict[str, Any] | None:
     aggregate_rows = [
         name
         for name in rows
-        if name.startswith('aggregate_')
+        if name.startswith('aggregate_') and not name.startswith('aggregate_rows.')
     ]
     if aggregate_rows:
         best_name = aggregate_rows[0]
@@ -122,8 +145,31 @@ def best_row(rows: Mapping[str, Mapping[str, float]]) -> dict[str, Any] | None:
             'row': best_name,
             'metrics': dict(rows[best_name]),
         }
+    learned_rows = [
+        name
+        for name in rows
+        if (
+            name.endswith('.best_metrics')
+            or 'best_epoch' in name
+            or (
+                name.endswith('.heldout')
+                and (
+                    '_m322_scorer.' in name
+                    or '_m323_scorer.' in name
+                    or '_m324_scorer.' in name
+                    or '_m325_scorer.' in name
+                )
+            )
+        )
+    ]
+    heldout_rows = [
+        name
+        for name in rows
+        if name.endswith('.heldout') or name == 'heldout'
+    ]
+    candidates = learned_rows or heldout_rows or list(rows)
     best_name = max(
-        rows,
+        candidates,
         key=lambda name: (
             rows[name].get('ndcg_at_10', 0.0)
             + rows[name].get('map_at_100', 0.0)
