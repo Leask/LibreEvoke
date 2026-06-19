@@ -161,6 +161,59 @@ This does not change model behavior. It only removes repeated candidate
 surface construction from scorer-loss sweeps. The next expansion should use
 this cache path by default.
 
+## Dense Export Infrastructure
+
+The dense exporter now has two explicit modes:
+
+- `exact-teacher`: disables approximate index paths and exports exact dense
+  labels. This remains the only valid source for dense teacher supervision and
+  dense-gap reporting.
+- `ann-candidate`: exports a fast candidate/baseline cache. It uses
+  VectorChord only when the dataset has a `dataset_manifest.vector_probes`
+  value or when `--force-ann-without-probes` is explicitly set. Small no-list
+  VectorChord indexes fall back to exact scan because local smoke testing
+  showed poor exact overlap despite the planner using the index.
+
+The exporter uses raw BEIR ids externally but can look up both raw query ids
+and local `beir15:<dataset>:q:<id>` database query ids. In `ann-candidate`
+mode it fetches each query embedding through `queries_pkey`, passes the
+embedding as a KNN constant, and checks that the first indexed query plan uses
+the expected `docs_<dataset>_embedding_vchord_idx` index.
+
+Evaluation rules:
+
+1. Use `exact-teacher` for any training labels, dense teacher matrices, or
+   dense gap claims.
+2. Use `ann-candidate` only for speed-oriented candidate cache generation.
+3. Before accepting an ANN cache for a new dataset family, run a sample
+   `exact-teacher` export and compare ANN-vs-exact overlap at the relevant
+   `top_k`, plus qrel recall delta.
+4. Treat `actual_path` in the JSON as authoritative:
+   `ann_vector_index` means VectorChord was used; `exact_small_no_probes`
+   means the run stayed exact because the dataset has no probes/list config.
+5. Do not mix exact and ANN rows in the same metric table without labeling
+   the source path.
+
+Smoke evidence:
+
+```bash
+PYTHONPATH=scripts python3 scripts/research_sae_m326_export_dense_teacher.py \
+  --dsn 'dbname=postgres' \
+  --schema ii42_beir15 \
+  --datasets-root /Volumes/Betty/Tmp/ii42-m326-expansion-root-v1/all-test \
+  --dataset nfcorpus \
+  --output-json /Volumes/Betty/Tmp/ii42-m326-baselines/dense_ann_safe_smoke_nfcorpus_top5.json \
+  --seed 1050 \
+  --split heldout \
+  --top-k 5 \
+  --mode ann-candidate
+```
+
+Result: `nfcorpus` wrote `actual_path=exact_small_no_probes`,
+`db_query_lookup_misses=0`, and exact-vs-safe-ANN `overlap@5=1.0`. A forced
+small-table VectorChord run produced `overlap@5=0.0`, so the no-probes exact
+fallback is intentional.
+
 ## Expansion5 Result
 
 The expansion reran the same scorer family on five heldout datasets:
