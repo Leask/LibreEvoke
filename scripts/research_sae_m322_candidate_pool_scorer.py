@@ -146,10 +146,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--boundary-cutoff', type=int, action='append',
                         default=[])
     parser.add_argument('--boundary-margin', type=float, default=0.03)
+    parser.add_argument('--boundary-negatives-per-cutoff', type=int, default=0)
     parser.add_argument('--margin', type=float, default=0.05)
     parser.add_argument('--hard-negatives', type=int, default=48)
     parser.add_argument('--hard-negatives-per-source', type=int, default=0)
     parser.add_argument('--residual-alpha', type=float, default=0.30)
+    parser.add_argument('--early-stop-patience', type=int, default=0)
+    parser.add_argument('--early-stop-min-delta', type=float, default=0.0)
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument(
         '--surface-cache-dir',
@@ -548,6 +551,7 @@ def query_loss(
     boundary_weight: float,
     boundary_cutoffs: Sequence[int],
     boundary_margin: float,
+    boundary_negatives_per_cutoff: int,
     margin: float,
     hard_negatives: int,
     hard_negatives_per_source: int,
@@ -632,6 +636,16 @@ def query_loss(
             boundary_neg_indices = top_indices[negatives[top_indices]]
             if boundary_neg_indices.numel() == 0:
                 continue
+            if (
+                boundary_negatives_per_cutoff > 0
+                and boundary_neg_indices.numel() > boundary_negatives_per_cutoff
+            ):
+                # The boundary docs are already in current-score order. Keep
+                # only the closest failing docs to preserve the objective while
+                # reducing the per-query loss matrix.
+                boundary_neg_indices = boundary_neg_indices[
+                    :boundary_negatives_per_cutoff
+                ]
             boundary_neg_scores = scores[boundary_neg_indices]
             boundary_losses.append(F.softplus(
                 boundary_neg_scores[:, None]
@@ -1143,6 +1157,7 @@ def train_scorer(
     )
     best_score = float(best_metrics['ndcg_at_10'] + best_metrics['map_at_100'])
     events: list[dict[str, float | int]] = []
+    stale_eval_count = 0
     for epoch in range(1, args.epochs + 1):
         model.train()
         rows = list(train_rows)
@@ -1181,6 +1196,9 @@ def train_scorer(
                 boundary_weight=args.boundary_weight,
                 boundary_cutoffs=args.boundary_cutoff,
                 boundary_margin=args.boundary_margin,
+                boundary_negatives_per_cutoff=(
+                    args.boundary_negatives_per_cutoff
+                ),
                 margin=args.margin,
                 hard_negatives=args.hard_negatives,
                 hard_negatives_per_source=args.hard_negatives_per_source,
@@ -1221,6 +1239,18 @@ def train_scorer(
                     key: value.detach().cpu().clone()
                     for key, value in model.state_dict().items()
                 }
+                stale_eval_count = 0
+            elif score <= best_score + float(args.early_stop_min_delta):
+                stale_eval_count += 1
+            if (
+                args.early_stop_patience > 0
+                and stale_eval_count >= args.early_stop_patience
+            ):
+                log(
+                    'early_stop epoch={} stale_evals={} best_score={:.4f}'
+                    .format(epoch, stale_eval_count, best_score),
+                )
+                break
     model.load_state_dict(best_state)
     return model, {
         'best_metrics': best_metrics,
