@@ -99,10 +99,17 @@ Result:
 | M323 df<=0.50 best | 0.6605 | 0.5517 | 0.4557 | 0.3614 |
 | M326A df<=0.50 best | 0.6758 | 0.5471 | 0.4588 | 0.3660 |
 | M326B df<=0.50 epoch40 | 0.6773 | 0.5566 | 0.4588 | 0.3650 |
+| M326B tw0.15/fp0.30 df<=0.25 epoch20 | 0.6777 | 0.5571 | 0.4620 | 0.3724 |
+| M326B tw0.15/fp0.50 df<=0.25 epoch20 | 0.6764 | 0.5560 | 0.4629 | 0.3729 |
 
 M326B improves all four metrics over M323 on `df<=0.25`. The `df<=0.50`
 variant has the highest MRR, but the best balanced checkpoint is currently
-`df<=0.25` epoch 20 because it keeps the best Recall, NDCG, and MAP.
+`tw0.15/fp0.30` with `df<=0.25` epoch 20 because it improves MRR, NDCG, and
+MAP while keeping almost all of the recall gain.
+
+The `tw0.15/fp0.50` row slightly improves NDCG/MAP, but it gives up more
+Recall and MRR. That is not a clear promotion over `tw0.15/fp0.30` for a
+retrieval admission scorer.
 
 Later epochs regress for both variants. This confirms that the false-positive
 constraint is useful, but the scorer overfits quickly. Any follow-up should
@@ -110,10 +117,13 @@ keep early-stopping and avoid increasing epochs.
 
 Expected decision:
 
-- Run a very small sweep around this point only:
-  `teacher_weight` in `{0.15, 0.20}` and
-  `teacher_false_positive_weight` in `{0.30, 0.50}`.
-- Stop if the sweep does not beat M326B `df<=0.25` epoch 20.
+- Stop the local sweep here. `tw0.15/fp0.30 df<=0.25 epoch20` is the current
+  balanced canary winner.
+- Before expanding, add candidate/example caching. The current runner caches
+  atom surfaces, but repeated scorer sweeps still spend too much time
+  rebuilding lexical/atom candidate examples.
+- Next model step: expand the winning configuration to one or two additional
+  canary datasets only after the example-cache path is in place.
 - Do not expand to larger datasets until this canary surface has a stable
   winner.
 
