@@ -71,8 +71,10 @@ def query_summary_features(
     sources: torch.Tensor,
 ) -> torch.Tensor:
     source_ratios = [
-        (sources == source).float().mean()
-        for source in (0, 1, 2, 3)
+        (sources == 0).float().mean(),
+        ((sources & 1) != 0).float().mean(),
+        ((sources & 2) != 0).float().mean(),
+        ((sources & 4) != 0).float().mean(),
     ]
     selected = features[:, QUERY_SUMMARY_FEATURE_INDICES]
     return torch.cat([
@@ -201,6 +203,32 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--listwise-weight', type=float, default=0.35)
     parser.add_argument('--base-distill-weight', type=float, default=0.08)
     parser.add_argument('--teacher-rankings-json', type=Path)
+    parser.add_argument(
+        '--teacher-candidate-k',
+        type=int,
+        default=0,
+        help=(
+            'Optional dense-teacher top-k documents to add to the candidate '
+            'union. Keep this training-only unless intentionally measuring '
+            'a dense-assisted oracle surface.'
+        ),
+    )
+    parser.add_argument(
+        '--teacher-candidate-split',
+        choices=['none', 'train', 'all'],
+        default='none',
+    )
+    parser.add_argument(
+        '--unified-candidate-scale',
+        action='append',
+        type=float,
+        default=[],
+        help=(
+            'Add top-k candidates from normalized BM25 + scale * atom scores. '
+            'This keeps the candidate union aligned with the final fusion '
+            'surface instead of using only independent BM25/atom top-k lists.'
+        ),
+    )
     parser.add_argument('--teacher-weight', type=float, default=0.0)
     parser.add_argument('--teacher-temperature', type=float, default=0.12)
     parser.add_argument('--teacher-false-positive-weight', type=float,
@@ -294,6 +322,43 @@ def rank_maps(
                 ranks[int(doc_index)] = rank
         maps.append(ranks)
     return maps
+
+
+def add_top_doc_indices(
+    candidates: set[int],
+    scores: Mapping[int, float],
+    *,
+    top_k: int,
+) -> None:
+    ranked = sorted(
+        scores.items(),
+        key=lambda item: (float(item[1]), -int(item[0])),
+        reverse=True,
+    )
+    for doc_index, _score in ranked[:top_k]:
+        candidates.add(int(doc_index))
+
+
+def add_unified_candidates(
+    candidates: set[int],
+    *,
+    lex_norm: Mapping[int, float],
+    atom_norm: Mapping[int, float],
+    scales: Sequence[float],
+    top_k: int,
+) -> None:
+    if not scales:
+        return
+    doc_indexes = set(lex_norm) | set(atom_norm)
+    for scale in scales:
+        scores = {
+            doc_index: (
+                float(lex_norm.get(doc_index, 0.0))
+                + float(scale) * float(atom_norm.get(doc_index, 0.0))
+            )
+            for doc_index in doc_indexes
+        }
+        add_top_doc_indices(candidates, scores, top_k=top_k)
 
 
 def vector_map(vector: Sequence[tuple[int, float]]) -> dict[int, float]:
@@ -437,6 +502,9 @@ def build_examples(
     df: Mapping[int, int],
     candidate_k: int,
     teacher_rankings: Mapping[str, Mapping[str, float]] | None = None,
+    teacher_candidate_k: int = 0,
+    teacher_candidate_split: str = 'none',
+    unified_candidate_scales: Sequence[float] = (),
 ) -> tuple[list[QueryExample], list[QueryExample]]:
     doc_index_by_id = {doc_id: index for index, doc_id in enumerate(doc_ids)}
     lexical_ranks = rank_maps(
@@ -452,6 +520,11 @@ def build_examples(
             continue
         lex_norm = normalize_scores(lexical_scores[query_index])
         atom_norm = normalize_scores(atom_scores[query_index])
+        teacher_for_query = (
+            teacher_rankings.get(query_id, {})
+            if teacher_rankings is not None
+            else {}
+        )
         candidates: set[int] = set()
         candidates.update(
             doc_index_by_id[doc_id]
@@ -463,6 +536,33 @@ def build_examples(
             for doc_id, _score in atom_rankings_rows[query_index][:candidate_k]
             if doc_id in doc_index_by_id
         )
+        add_unified_candidates(
+            candidates,
+            lex_norm=lex_norm,
+            atom_norm=atom_norm,
+            scales=unified_candidate_scales,
+            top_k=candidate_k,
+        )
+        add_teacher_candidates = (
+            teacher_candidate_k > 0
+            and teacher_for_query
+            and (
+                teacher_candidate_split == 'all'
+                or (
+                    teacher_candidate_split == 'train'
+                    and query_id in train_ids
+                )
+            )
+        )
+        if add_teacher_candidates:
+            added = 0
+            for doc_id in teacher_for_query:
+                doc_index = doc_index_by_id.get(doc_id)
+                if doc_index is not None:
+                    candidates.add(doc_index)
+                    added += 1
+                if added >= teacher_candidate_k:
+                    break
         # Training can force positives into the candidate pool to provide a
         # ranking signal. Heldout evaluation must not do this, otherwise it
         # measures a qrel oracle instead of real BM25/atom admission.
@@ -496,11 +596,6 @@ def build_examples(
         ]
         if sum(labels) <= 0.0:
             continue
-        teacher_for_query = (
-            teacher_rankings.get(query_id, {})
-            if teacher_rankings is not None
-            else {}
-        )
         teacher_scores = [
             max(0.0, float(teacher_for_query.get(doc_ids[doc_index], 0.0)))
             for doc_index in ordered
@@ -520,16 +615,15 @@ def build_examples(
         for doc_index in ordered:
             has_lex = doc_index in lex_norm
             has_atom = doc_index in atom_norm
-            if has_lex and has_atom:
-                sources.append(3)
-            elif has_atom:
-                sources.append(2)
-            elif has_lex:
-                sources.append(1)
-            else:
-                # Forced training positives can be outside both retrieval
-                # sources. Heldout never uses this oracle-only source.
-                sources.append(0)
+            has_teacher = doc_ids[doc_index] in teacher_for_query
+            source = 0
+            if has_lex:
+                source |= 1
+            if has_atom:
+                source |= 2
+            if has_teacher:
+                source |= 4
+            sources.append(source)
         example = QueryExample(
             dataset=dataset,
             query_id=query_id,
@@ -595,10 +689,11 @@ def source_balanced_negatives(
             hard = torch.topk(neg_scores, k=hard_negatives).indices
         return neg_scores[hard]
     selected: list[torch.Tensor] = []
-    # 0 means forced training-only source, 1 BM25-only, 2 atom-only, 3 both.
-    # Balancing these groups prevents a larger candidate pool from turning the
-    # loss into whichever source happens to dominate the top negative scores.
-    for source in (0, 1, 2, 3):
+    # Source is a bitmask: 1 BM25, 2 atom, 4 teacher. 0 means forced
+    # training-only source. Balance by exact source family to avoid pushing
+    # the loss into whichever family dominates top negative scores.
+    source_values = torch.unique(neg_sources).detach().cpu().tolist()
+    for source in sorted(int(value) for value in source_values):
         group = neg_scores[neg_sources == source]
         if group.numel() == 0:
             continue
@@ -700,8 +795,10 @@ def query_loss(
             bm25_rescue_weight
             + adaptive_bm25_positive_rescue_weight
         )
-    bm25_supported_positives = positives & ((sources == 1) | (sources == 3))
-    semantic_only_negatives = negatives & (sources == 2)
+    bm25_supported_positives = positives & ((sources & 1) != 0)
+    semantic_only_negatives = negatives & (
+        ((sources & 2) != 0) & ((sources & 1) == 0)
+    )
     if (
         (
             bm25_positive_rescue_weight > 0.0
@@ -1082,7 +1179,7 @@ def query_diagnostics(
         suppressed_bm25 = [
             doc_id
             for doc_id in relevant
-            if source_by_doc.get(doc_id) in {1, 3}
+            if (source_by_doc.get(doc_id, 0) & 1) != 0
             and learned_rank.get(doc_id, top_k + 1) > 20
         ]
         if suppressed_bm25:
@@ -1129,6 +1226,9 @@ def candidate_pool_cost(examples: Sequence[QueryExample]) -> dict[str, float]:
         }
     source_counts: Counter[int] = Counter()
     source_total = 0
+    bm25_present = 0
+    atom_present = 0
+    teacher_present = 0
     teacher_hits = 0
     teacher_queries = 0
     teacher_mass = 0.0
@@ -1136,6 +1236,9 @@ def candidate_pool_cost(examples: Sequence[QueryExample]) -> dict[str, float]:
         values = example.sources.detach().cpu().tolist()
         source_counts.update(int(value) for value in values)
         source_total += len(values)
+        bm25_present += sum(1 for value in values if (int(value) & 1) != 0)
+        atom_present += sum(1 for value in values if (int(value) & 2) != 0)
+        teacher_present += sum(1 for value in values if (int(value) & 4) != 0)
         teacher_sum = float(example.teacher_scores.sum().item())
         if teacher_sum > 0.0:
             teacher_queries += 1
@@ -1155,6 +1258,10 @@ def candidate_pool_cost(examples: Sequence[QueryExample]) -> dict[str, float]:
         'bm25_only_ratio': float(source_counts.get(1, 0)) / source_total,
         'atom_only_ratio': float(source_counts.get(2, 0)) / source_total,
         'bm25_atom_ratio': float(source_counts.get(3, 0)) / source_total,
+        'teacher_only_ratio': float(source_counts.get(4, 0)) / source_total,
+        'bm25_present_ratio': float(bm25_present) / source_total,
+        'atom_present_ratio': float(atom_present) / source_total,
+        'teacher_present_ratio': float(teacher_present) / source_total,
         'teacher_query_rate': float(teacher_queries) / max(1, len(examples)),
         'avg_teacher_docs_in_pool': float(teacher_hits) / max(1, len(examples)),
         'avg_teacher_mass_in_pool': float(teacher_mass) / max(1, len(examples)),
@@ -1260,6 +1367,12 @@ def candidate_cache_config(
         'candidate_k': int(args.candidate_k),
         'bm25_k1': float(args.bm25_k1),
         'bm25_b': float(args.bm25_b),
+        'teacher_candidate_k': int(args.teacher_candidate_k),
+        'teacher_candidate_split': str(args.teacher_candidate_split),
+        'unified_candidate_scale': [
+            float(value)
+            for value in args.unified_candidate_scale
+        ],
         'max_atom_df_ratio': [
             float(value)
             for value in (args.max_atom_df_ratio or [1.0, 0.75, 0.5, 0.25])
@@ -1281,12 +1394,21 @@ def candidate_cache_path(
         str(value).replace('.', 'p')
         for value in (args.max_atom_df_ratio or [1.0, 0.75, 0.5, 0.25])
     )
+    unified = '_'.join(
+        str(value).replace('.', 'p')
+        for value in args.unified_candidate_scale
+    ) or 'none'
+    teacher = (
+        f'teacher_{args.teacher_candidate_split}_'
+        f'{int(args.teacher_candidate_k)}'
+    )
     return (
         args.candidate_cache_dir
         / f'{dataset}_{checkpoint_name}_'
         f'd{args.doc_post_active_k}_q{args.query_post_active_k}_'
         f'ml{args.max_length}_ck{args.candidate_k}_'
-        f'bm25_{args.bm25_k1:g}_{args.bm25_b:g}_df_{ratios}.pt'
+        f'bm25_{args.bm25_k1:g}_{args.bm25_b:g}_'
+        f'unified_{unified}_{teacher}_df_{ratios}.pt'
     )
 
 
@@ -1327,6 +1449,23 @@ def write_candidate_cache(
     )
     tmp_path.replace(path)
     log(f'wrote candidate cache dataset={dataset} path={path}')
+
+
+def candidate_cache_files_present(
+    *,
+    datasets: Sequence[Mapping[str, Any]],
+    args: argparse.Namespace,
+) -> bool:
+    if args.candidate_cache_dir is None:
+        return False
+    for dataset_info in datasets:
+        path = candidate_cache_path(
+            dataset=str(dataset_info['dataset']),
+            args=args,
+        )
+        if path is None or not path.exists():
+            return False
+    return True
 
 
 def train_scorer(
@@ -1594,6 +1733,9 @@ def evaluate_variant(
             df=context[variant_name]['df'],
             candidate_k=args.candidate_k,
             teacher_rankings=teacher_rankings.get(name),
+            teacher_candidate_k=args.teacher_candidate_k,
+            teacher_candidate_split=args.teacher_candidate_split,
+            unified_candidate_scales=args.unified_candidate_scale,
         )
         train_examples.extend(train_rows)
         heldout_examples.extend(heldout_rows)
@@ -1822,7 +1964,7 @@ def main() -> int:
     tokenizer = None
     hf_model = None
     sae = None
-    if args.candidate_cache_dir is None:
+    if not candidate_cache_files_present(datasets=datasets, args=args):
         tokenizer, hf_model = load_hf_model(args, device)
         sae = load_sae(args.checkpoint_path, device=device)
     teacher_rankings = load_teacher_rankings(args.teacher_rankings_json)
