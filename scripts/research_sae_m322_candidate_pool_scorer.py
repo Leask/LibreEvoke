@@ -136,6 +136,12 @@ def parse_args() -> argparse.Namespace:
                         default=0.0)
     parser.add_argument('--teacher-false-positive-margin', type=float,
                         default=0.03)
+    parser.add_argument('--bm25-positive-rescue-weight', type=float,
+                        default=0.0)
+    parser.add_argument('--bm25-positive-rescue-margin', type=float,
+                        default=0.03)
+    parser.add_argument('--bm25-positive-rescue-hard-negatives', type=int,
+                        default=24)
     parser.add_argument('--margin', type=float, default=0.05)
     parser.add_argument('--hard-negatives', type=int, default=48)
     parser.add_argument('--hard-negatives-per-source', type=int, default=0)
@@ -161,6 +167,17 @@ def parse_args() -> argparse.Namespace:
             'BM25 rankings, atom postings, and candidate feature inputs '
             'across scorer-loss sweeps.'
         ),
+    )
+    parser.add_argument(
+        '--include-query-diagnostics',
+        action='store_true',
+        help='Include heldout query-level ranking failure diagnostics.',
+    )
+    parser.add_argument(
+        '--max-query-diagnostic-examples',
+        type=int,
+        default=30,
+        help='Maximum examples retained per diagnostic category.',
     )
     parser.add_argument('--trust-remote-code', action='store_true')
     return parser.parse_args()
@@ -521,6 +538,9 @@ def query_loss(
     teacher_temperature: float,
     teacher_false_positive_weight: float,
     teacher_false_positive_margin: float,
+    bm25_positive_rescue_weight: float,
+    bm25_positive_rescue_margin: float,
+    bm25_positive_rescue_hard_negatives: int,
     margin: float,
     hard_negatives: int,
     hard_negatives_per_source: int,
@@ -558,6 +578,32 @@ def query_loss(
             - pos_scores[None, :]
             + teacher_false_positive_margin,
         ).mean()
+    bm25_positive_rescue_loss = scores.sum() * 0.0
+    bm25_supported_positives = positives & ((sources == 1) | (sources == 3))
+    semantic_only_negatives = negatives & (sources == 2)
+    if (
+        bm25_positive_rescue_weight > 0.0
+        and bm25_supported_positives.sum() > 0
+        and semantic_only_negatives.sum() > 0
+    ):
+        # M327 diagnostics showed many qrel positives that BM25 already found
+        # being pushed below atom-only non-qrels.  This rescue term is scoped
+        # to that exact failure mode: it protects BM25-supported positives
+        # without globally suppressing semantic atoms or changing admission.
+        rescue_pos_scores = scores[bm25_supported_positives]
+        rescue_neg_scores = scores[semantic_only_negatives]
+        if rescue_neg_scores.numel() > bm25_positive_rescue_hard_negatives:
+            with torch.no_grad():
+                rescue_hard = torch.topk(
+                    rescue_neg_scores,
+                    k=bm25_positive_rescue_hard_negatives,
+                ).indices
+            rescue_neg_scores = rescue_neg_scores[rescue_hard]
+        bm25_positive_rescue_loss = F.softplus(
+            rescue_neg_scores[:, None]
+            - rescue_pos_scores[None, :]
+            + bm25_positive_rescue_margin,
+        ).mean()
     neg_scores = source_balanced_negatives(
         neg_scores,
         sources[negatives],
@@ -574,6 +620,7 @@ def query_loss(
         + base_distill_weight * base_distill
         + teacher_weight * teacher_loss
         + teacher_false_positive_weight * teacher_false_positive_loss
+        + bm25_positive_rescue_weight * bm25_positive_rescue_loss
     )
 
 
@@ -644,6 +691,166 @@ def evaluate_oracle_examples(
     query_ids = [example.query_id for example in examples]
     rankings = oracle_rankings_from_examples(examples, top_k=top_k)
     return evaluate(query_ids, rankings, qrels_by_query, top_k=top_k)
+
+
+def rank_by_doc(ranking: Sequence[tuple[str, float]]) -> dict[str, int]:
+    return {
+        doc_id: rank
+        for rank, (doc_id, _score) in enumerate(ranking, start=1)
+    }
+
+
+def sorted_teacher_docs(
+    teacher_scores: Mapping[str, float] | None,
+) -> list[str]:
+    if not teacher_scores:
+        return []
+    return [
+        doc_id
+        for doc_id, _score in sorted(
+            teacher_scores.items(),
+            key=lambda item: (-float(item[1]), item[0]),
+        )
+    ]
+
+
+def add_diagnostic_example(
+    output: dict[str, Any],
+    category: str,
+    example: QueryExample,
+    *,
+    best_relevant_rank: int | None,
+    learned_top_docs: Sequence[str],
+    teacher_top_docs: Sequence[str],
+    max_examples: int,
+) -> None:
+    entry = output.setdefault(category, {'count': 0, 'examples': []})
+    entry['count'] += 1
+    if len(entry['examples']) >= max_examples:
+        return
+    entry['examples'].append({
+        'dataset': example.dataset,
+        'query_id': example.query_id,
+        'best_relevant_rank': best_relevant_rank,
+        'learned_top5': list(learned_top_docs[:5]),
+        'teacher_top5': list(teacher_top_docs[:5]),
+    })
+
+
+def query_diagnostics(
+    examples: Sequence[QueryExample],
+    *,
+    model: CandidatePoolScorer,
+    qrels_by_query: Mapping[str, set[str]],
+    teacher_rankings: Mapping[str, Mapping[str, float]] | None,
+    top_k: int,
+    max_examples: int,
+) -> dict[str, Any]:
+    rankings = rankings_from_examples(examples, model=model, top_k=top_k)
+    categories: dict[str, Any] = {}
+    summary = {
+        'queries': 0,
+        'queries_with_relevant_in_top10': 0,
+        'queries_with_relevant_in_top20': 0,
+        'queries_with_teacher_relevant_in_top10': 0,
+        'avg_best_relevant_rank': 0.0,
+    }
+    best_ranks: list[float] = []
+    for example, ranking in zip(examples, rankings):
+        summary['queries'] += 1
+        relevant = qrels_by_query.get(example.query_id, set())
+        learned_docs = [doc_id for doc_id, _score in ranking]
+        learned_rank = rank_by_doc(ranking)
+        teacher_scores = (
+            teacher_rankings.get(example.query_id, {})
+            if teacher_rankings is not None
+            else {}
+        )
+        teacher_docs = sorted_teacher_docs(teacher_scores)
+        relevant_ranks = [
+            learned_rank[doc_id]
+            for doc_id in relevant
+            if doc_id in learned_rank
+        ]
+        best_relevant_rank = min(relevant_ranks) if relevant_ranks else None
+        if best_relevant_rank is not None:
+            best_ranks.append(float(best_relevant_rank))
+        if best_relevant_rank is not None and best_relevant_rank <= 10:
+            summary['queries_with_relevant_in_top10'] += 1
+        if best_relevant_rank is not None and best_relevant_rank <= 20:
+            summary['queries_with_relevant_in_top20'] += 1
+        teacher_top10 = set(teacher_docs[:10])
+        if teacher_top10 & relevant:
+            summary['queries_with_teacher_relevant_in_top10'] += 1
+        if best_relevant_rank is None or best_relevant_rank > 20:
+            add_diagnostic_example(
+                categories,
+                'qrel_admitted_but_ranked_low',
+                example,
+                best_relevant_rank=best_relevant_rank,
+                learned_top_docs=learned_docs,
+                teacher_top_docs=teacher_docs,
+                max_examples=max_examples,
+            )
+        if teacher_top10 & relevant and (
+            best_relevant_rank is None or best_relevant_rank > 10
+        ):
+            add_diagnostic_example(
+                categories,
+                'teacher_qrel_top10_lost',
+                example,
+                best_relevant_rank=best_relevant_rank,
+                learned_top_docs=learned_docs,
+                teacher_top_docs=teacher_docs,
+                max_examples=max_examples,
+            )
+        source_by_doc = {
+            doc_id: int(source)
+            for doc_id, source in zip(
+                example.doc_ids,
+                example.sources.detach().cpu().tolist(),
+            )
+        }
+        suppressed_bm25 = [
+            doc_id
+            for doc_id in relevant
+            if source_by_doc.get(doc_id) in {1, 3}
+            and learned_rank.get(doc_id, top_k + 1) > 20
+        ]
+        if suppressed_bm25:
+            add_diagnostic_example(
+                categories,
+                'bm25_supported_relevant_suppressed',
+                example,
+                best_relevant_rank=best_relevant_rank,
+                learned_top_docs=learned_docs,
+                teacher_top_docs=teacher_docs,
+                max_examples=max_examples,
+            )
+        semantic_false_positive = [
+            doc_id
+            for doc_id in learned_docs[:10]
+            if doc_id not in relevant
+            and float(teacher_scores.get(doc_id, 0.0)) > 0.0
+        ]
+        if semantic_false_positive and (
+            best_relevant_rank is None or best_relevant_rank > 10
+        ):
+            add_diagnostic_example(
+                categories,
+                'semantic_false_positive_over_ranked',
+                example,
+                best_relevant_rank=best_relevant_rank,
+                learned_top_docs=learned_docs,
+                teacher_top_docs=teacher_docs,
+                max_examples=max_examples,
+            )
+    if best_ranks:
+        summary['avg_best_relevant_rank'] = average(best_ranks)
+    return {
+        'summary': summary,
+        'categories': categories,
+    }
 
 
 def candidate_pool_cost(examples: Sequence[QueryExample]) -> dict[str, float]:
@@ -925,6 +1132,15 @@ def train_scorer(
                 teacher_false_positive_margin=(
                     args.teacher_false_positive_margin
                 ),
+                bm25_positive_rescue_weight=(
+                    args.bm25_positive_rescue_weight
+                ),
+                bm25_positive_rescue_margin=(
+                    args.bm25_positive_rescue_margin
+                ),
+                bm25_positive_rescue_hard_negatives=(
+                    args.bm25_positive_rescue_hard_negatives
+                ),
                 margin=args.margin,
                 hard_negatives=args.hard_negatives,
                 hard_negatives_per_source=args.hard_negatives_per_source,
@@ -1175,6 +1391,16 @@ def evaluate_variant(
         }
         context['rows'][f'{variant_name}_candidate_upper_bound'] = oracle_rows
         context['rows'][f'{variant_name}_m322_scorer'] = learned_rows
+        diagnostics = None
+        if args.include_query_diagnostics:
+            diagnostics = query_diagnostics(
+                heldout_norm,
+                model=model,
+                qrels_by_query=qrels_by_query,
+                teacher_rankings=teacher_rankings.get(name),
+                top_k=args.top_k,
+                max_examples=args.max_query_diagnostic_examples,
+            )
         result_datasets[name] = {
             'rows': context['rows'],
             'queries': len(context['query_ids']),
@@ -1182,6 +1408,7 @@ def evaluate_variant(
             'heldout_queries': len(context['heldout_examples']),
             'atom_cost': context['atom_cost'],
             'atom_df': context['atom_df'],
+            'query_diagnostics': diagnostics,
         }
     return {
         'dataset_results': result_datasets,
@@ -1192,9 +1419,9 @@ def evaluate_variant(
 def prepare_surfaces(
     *,
     datasets: Sequence[Mapping[str, Any]],
-    sae: TopKTokenSAE,
-    tokenizer: Any,
-    hf_model: Any,
+    sae: TopKTokenSAE | None,
+    tokenizer: Any | None,
+    hf_model: Any | None,
     device: torch.device,
     args: argparse.Namespace,
 ) -> dict[str, Any]:
@@ -1209,6 +1436,13 @@ def prepare_surfaces(
         if candidate_cached is not None:
             output[name] = candidate_cached
             continue
+        if sae is None or tokenizer is None or hf_model is None:
+            raise RuntimeError(
+                f'{name}: candidate cache is missing or stale, but model '
+                'loading was skipped because --candidate-cache-dir was set. '
+                'Run without --candidate-cache-dir to rebuild surfaces, or '
+                'provide a valid candidate cache.'
+            )
         cached = load_surface_cache(dataset=name, args=args)
         if cached is None:
             log(f'pool docs dataset={name}')
@@ -1304,8 +1538,12 @@ def main() -> int:
         prepare_dataset(dataset, args=args)
         for dataset in args.dataset
     ]
-    tokenizer, hf_model = load_hf_model(args, device)
-    sae = load_sae(args.checkpoint_path, device=device)
+    tokenizer = None
+    hf_model = None
+    sae = None
+    if args.candidate_cache_dir is None:
+        tokenizer, hf_model = load_hf_model(args, device)
+        sae = load_sae(args.checkpoint_path, device=device)
     teacher_rankings = load_teacher_rankings(args.teacher_rankings_json)
     prepared = prepare_surfaces(
         datasets=datasets,
