@@ -142,6 +142,10 @@ def parse_args() -> argparse.Namespace:
                         default=0.03)
     parser.add_argument('--bm25-positive-rescue-hard-negatives', type=int,
                         default=24)
+    parser.add_argument('--boundary-weight', type=float, default=0.0)
+    parser.add_argument('--boundary-cutoff', type=int, action='append',
+                        default=[])
+    parser.add_argument('--boundary-margin', type=float, default=0.03)
     parser.add_argument('--margin', type=float, default=0.05)
     parser.add_argument('--hard-negatives', type=int, default=48)
     parser.add_argument('--hard-negatives-per-source', type=int, default=0)
@@ -541,6 +545,9 @@ def query_loss(
     bm25_positive_rescue_weight: float,
     bm25_positive_rescue_margin: float,
     bm25_positive_rescue_hard_negatives: int,
+    boundary_weight: float,
+    boundary_cutoffs: Sequence[int],
+    boundary_margin: float,
     margin: float,
     hard_negatives: int,
     hard_negatives_per_source: int,
@@ -604,6 +611,35 @@ def query_loss(
             - rescue_pos_scores[None, :]
             + bm25_positive_rescue_margin,
         ).mean()
+    boundary_loss = scores.sum() * 0.0
+    wanted_cutoffs = sorted({
+        int(cutoff)
+        for cutoff in boundary_cutoffs
+        if int(cutoff) > 0
+    })
+    if boundary_weight > 0.0 and wanted_cutoffs:
+        boundary_losses: list[torch.Tensor] = []
+        # Boundary training should follow the current scorer's mistake surface:
+        # use detached top-k non-qrels as negatives, then make qrel positives
+        # beat those exact documents.  This directly targets final admission
+        # rather than adding another static global hard-negative pool.
+        order = torch.argsort(scores.detach(), descending=True)
+        for cutoff in wanted_cutoffs:
+            k = min(int(cutoff), int(order.numel()))
+            if k <= 0:
+                continue
+            top_indices = order[:k]
+            boundary_neg_indices = top_indices[negatives[top_indices]]
+            if boundary_neg_indices.numel() == 0:
+                continue
+            boundary_neg_scores = scores[boundary_neg_indices]
+            boundary_losses.append(F.softplus(
+                boundary_neg_scores[:, None]
+                - pos_scores[None, :]
+                + boundary_margin,
+            ).mean())
+        if boundary_losses:
+            boundary_loss = torch.stack(boundary_losses).mean()
     neg_scores = source_balanced_negatives(
         neg_scores,
         sources[negatives],
@@ -621,6 +657,7 @@ def query_loss(
         + teacher_weight * teacher_loss
         + teacher_false_positive_weight * teacher_false_positive_loss
         + bm25_positive_rescue_weight * bm25_positive_rescue_loss
+        + boundary_weight * boundary_loss
     )
 
 
@@ -1141,6 +1178,9 @@ def train_scorer(
                 bm25_positive_rescue_hard_negatives=(
                     args.bm25_positive_rescue_hard_negatives
                 ),
+                boundary_weight=args.boundary_weight,
+                boundary_cutoffs=args.boundary_cutoff,
+                boundary_margin=args.boundary_margin,
                 margin=args.margin,
                 hard_negatives=args.hard_negatives,
                 hard_negatives_per_source=args.hard_negatives_per_source,
