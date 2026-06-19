@@ -23,6 +23,11 @@ RESIDUAL_ALPHA="${RESIDUAL_ALPHA:-0.30}"
 LEARNING_RATE="${LEARNING_RATE:-8.0e-4}"
 HARD_NEGATIVES="${HARD_NEGATIVES:-48}"
 HARD_NEGATIVES_PER_SOURCE="${HARD_NEGATIVES_PER_SOURCE:-0}"
+TEACHER_RANKINGS_JSON="${TEACHER_RANKINGS_JSON:-}"
+TEACHER_WEIGHT="${TEACHER_WEIGHT:-0.0}"
+TEACHER_TEMPERATURE="${TEACHER_TEMPERATURE:-0.12}"
+TEACHER_FALSE_POSITIVE_WEIGHT="${TEACHER_FALSE_POSITIVE_WEIGHT:-0.0}"
+TEACHER_FALSE_POSITIVE_MARGIN="${TEACHER_FALSE_POSITIVE_MARGIN:-0.03}"
 OUTPUT_NAME="${OUTPUT_NAME:-m322_candidate_pool_scorer_seed${SEED}.json}"
 SURFACE_CACHE_DIR="${SURFACE_CACHE_DIR:-}"
 
@@ -41,6 +46,11 @@ done
 cache_args=()
 if [[ -n "${SURFACE_CACHE_DIR}" ]]; then
     cache_args+=(--surface-cache-dir "${SURFACE_CACHE_DIR}")
+fi
+
+teacher_args=()
+if [[ -n "${TEACHER_RANKINGS_JSON}" ]]; then
+    teacher_args+=(--teacher-rankings-json "${TEACHER_RANKINGS_JSON}")
 fi
 
 docker run --rm --gpus all --ipc=host \
@@ -92,6 +102,11 @@ python3 scripts/research_sae_m322_candidate_pool_scorer.py \
     --hidden-dim '${HIDDEN_DIM}' \
     --residual-alpha '${RESIDUAL_ALPHA}' \
     --learning-rate '${LEARNING_RATE}' \
+    ${teacher_args[*]} \
+    --teacher-weight '${TEACHER_WEIGHT}' \
+    --teacher-temperature '${TEACHER_TEMPERATURE}' \
+    --teacher-false-positive-weight '${TEACHER_FALSE_POSITIVE_WEIGHT}' \
+    --teacher-false-positive-margin '${TEACHER_FALSE_POSITIVE_MARGIN}' \
     --hard-negatives '${HARD_NEGATIVES}' \
     --hard-negatives-per-source '${HARD_NEGATIVES_PER_SOURCE}' \
     ${cache_args[*]} \

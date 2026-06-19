@@ -56,6 +56,7 @@ class QueryExample:
     anchor: torch.Tensor
     labels: torch.Tensor
     sources: torch.Tensor
+    teacher_scores: torch.Tensor
 
 
 class CandidatePoolScorer(nn.Module):
@@ -128,6 +129,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--pairwise-weight', type=float, default=1.0)
     parser.add_argument('--listwise-weight', type=float, default=0.35)
     parser.add_argument('--base-distill-weight', type=float, default=0.08)
+    parser.add_argument('--teacher-rankings-json', type=Path)
+    parser.add_argument('--teacher-weight', type=float, default=0.0)
+    parser.add_argument('--teacher-temperature', type=float, default=0.12)
+    parser.add_argument('--teacher-false-positive-weight', type=float,
+                        default=0.0)
+    parser.add_argument('--teacher-false-positive-margin', type=float,
+                        default=0.03)
     parser.add_argument('--margin', type=float, default=0.05)
     parser.add_argument('--hard-negatives', type=int, default=48)
     parser.add_argument('--hard-negatives-per-source', type=int, default=0)
@@ -169,6 +177,43 @@ def rank_maps(
 
 def vector_map(vector: Sequence[tuple[int, float]]) -> dict[int, float]:
     return {int(atom): float(weight) for atom, weight in vector}
+
+
+def load_teacher_rankings(path: Path | None) -> dict[str, dict[str, dict[str, float]]]:
+    if path is None:
+        return {}
+    payload = torch.load(path, map_location='cpu') if path.suffix == '.pt' else None
+    if payload is None:
+        import json
+        payload = json.loads(path.read_text(encoding='utf-8'))
+    output: dict[str, dict[str, dict[str, float]]] = {}
+    datasets = payload.get('datasets', {}) if isinstance(payload, Mapping) else {}
+    if not isinstance(datasets, Mapping):
+        return output
+    for dataset, dataset_payload in datasets.items():
+        if not isinstance(dataset, str):
+            continue
+        if not isinstance(dataset_payload, Mapping):
+            continue
+        rankings = dataset_payload.get('rankings', {})
+        if not isinstance(rankings, Mapping):
+            continue
+        dataset_rows: dict[str, dict[str, float]] = {}
+        for query_id, rows in rankings.items():
+            if not isinstance(query_id, str) or not isinstance(rows, Sequence):
+                continue
+            values: dict[str, float] = {}
+            for row in rows:
+                if not isinstance(row, Mapping):
+                    continue
+                doc_id = row.get('doc_id')
+                score = row.get('score')
+                if doc_id is None or score is None:
+                    continue
+                values[str(doc_id)] = float(score)
+            dataset_rows[query_id] = values
+        output[dataset] = dataset_rows
+    return output
 
 
 def overlap_features(
@@ -270,6 +315,7 @@ def build_examples(
     heldout_ids: set[str],
     df: Mapping[int, int],
     candidate_k: int,
+    teacher_rankings: Mapping[str, Mapping[str, float]] | None = None,
 ) -> tuple[list[QueryExample], list[QueryExample]]:
     doc_index_by_id = {doc_id: index for index, doc_id in enumerate(doc_ids)}
     lexical_ranks = rank_maps(
@@ -329,6 +375,21 @@ def build_examples(
         ]
         if sum(labels) <= 0.0:
             continue
+        teacher_for_query = (
+            teacher_rankings.get(query_id, {})
+            if teacher_rankings is not None
+            else {}
+        )
+        teacher_scores = [
+            max(0.0, float(teacher_for_query.get(doc_ids[doc_index], 0.0)))
+            for doc_index in ordered
+        ]
+        if sum(teacher_scores) > 0.0:
+            min_score = min(score for score in teacher_scores if score > 0.0)
+            teacher_scores = [
+                score - min_score + 1.0e-4 if score > 0.0 else 0.0
+                for score in teacher_scores
+            ]
         anchor = [
             float(lex_norm.get(doc_index, 0.0))
             + 0.5 * float(atom_norm.get(doc_index, 0.0))
@@ -356,6 +417,7 @@ def build_examples(
             anchor=torch.tensor(anchor, dtype=torch.float32),
             labels=torch.tensor(labels, dtype=torch.float32),
             sources=torch.tensor(sources, dtype=torch.long),
+            teacher_scores=torch.tensor(teacher_scores, dtype=torch.float32),
         )
         if query_id in train_ids:
             train_examples.append(example)
@@ -393,6 +455,7 @@ def normalize_examples(
             anchor=example.anchor.to(device),
             labels=example.labels.to(device),
             sources=example.sources.to(device),
+            teacher_scores=example.teacher_scores.to(device),
         ))
     return output
 
@@ -437,11 +500,16 @@ def query_loss(
     labels: torch.Tensor,
     anchor: torch.Tensor,
     sources: torch.Tensor,
+    teacher_scores: torch.Tensor,
     *,
     temperature: float,
     pairwise_weight: float,
     listwise_weight: float,
     base_distill_weight: float,
+    teacher_weight: float,
+    teacher_temperature: float,
+    teacher_false_positive_weight: float,
+    teacher_false_positive_margin: float,
     margin: float,
     hard_negatives: int,
     hard_negatives_per_source: int,
@@ -453,8 +521,32 @@ def query_loss(
     target = labels / labels.sum().clamp_min(1.0)
     log_probs = torch.log_softmax(scores / max(temperature, 1.0e-4), dim=0)
     listwise = -(target * log_probs).sum()
+    teacher_loss = scores.sum() * 0.0
+    if teacher_weight > 0.0 and float(teacher_scores.sum().item()) > 0.0:
+        teacher_target = teacher_scores / teacher_scores.sum().clamp_min(1.0e-6)
+        teacher_log_probs = torch.log_softmax(
+            scores / max(teacher_temperature, 1.0e-4),
+            dim=0,
+        )
+        teacher_loss = -(teacher_target * teacher_log_probs).sum()
     pos_scores = scores[positives]
     neg_scores = scores[negatives]
+    teacher_false_positive_loss = scores.sum() * 0.0
+    teacher_false_positives = (teacher_scores > 0.0) & negatives
+    if (
+        teacher_false_positive_weight > 0.0
+        and teacher_false_positives.sum() > 0
+    ):
+        # Dense-teacher labels help admission, but dense-near non-qrels must
+        # not be allowed to displace known qrel positives at the top. This
+        # explicit constraint keeps the teacher path as a recall signal while
+        # preserving the human relevance objective used by M323-style gates.
+        teacher_neg_scores = scores[teacher_false_positives]
+        teacher_false_positive_loss = F.softplus(
+            teacher_neg_scores[:, None]
+            - pos_scores[None, :]
+            + teacher_false_positive_margin,
+        ).mean()
     neg_scores = source_balanced_negatives(
         neg_scores,
         sources[negatives],
@@ -469,6 +561,8 @@ def query_loss(
         listwise_weight * listwise
         + pairwise_weight * pairwise.mean()
         + base_distill_weight * base_distill
+        + teacher_weight * teacher_loss
+        + teacher_false_positive_weight * teacher_false_positive_loss
     )
 
 
@@ -549,10 +643,18 @@ def candidate_pool_cost(examples: Sequence[QueryExample]) -> dict[str, float]:
         }
     source_counts: Counter[int] = Counter()
     source_total = 0
+    teacher_hits = 0
+    teacher_queries = 0
+    teacher_mass = 0.0
     for example in examples:
         values = example.sources.detach().cpu().tolist()
         source_counts.update(int(value) for value in values)
         source_total += len(values)
+        teacher_sum = float(example.teacher_scores.sum().item())
+        if teacher_sum > 0.0:
+            teacher_queries += 1
+            teacher_hits += int((example.teacher_scores > 0.0).sum().item())
+            teacher_mass += teacher_sum
     source_total = max(1, source_total)
     return {
         'avg_candidate_docs': average([
@@ -567,6 +669,9 @@ def candidate_pool_cost(examples: Sequence[QueryExample]) -> dict[str, float]:
         'bm25_only_ratio': float(source_counts.get(1, 0)) / source_total,
         'atom_only_ratio': float(source_counts.get(2, 0)) / source_total,
         'bm25_atom_ratio': float(source_counts.get(3, 0)) / source_total,
+        'teacher_query_rate': float(teacher_queries) / max(1, len(examples)),
+        'avg_teacher_docs_in_pool': float(teacher_hits) / max(1, len(examples)),
+        'avg_teacher_mass_in_pool': float(teacher_mass) / max(1, len(examples)),
     }
 
 
@@ -707,10 +812,19 @@ def train_scorer(
                 example.labels,
                 example.anchor,
                 example.sources,
+                example.teacher_scores,
                 temperature=args.temperature,
                 pairwise_weight=args.pairwise_weight,
                 listwise_weight=args.listwise_weight,
                 base_distill_weight=args.base_distill_weight,
+                teacher_weight=args.teacher_weight,
+                teacher_temperature=args.teacher_temperature,
+                teacher_false_positive_weight=(
+                    args.teacher_false_positive_weight
+                ),
+                teacher_false_positive_margin=(
+                    args.teacher_false_positive_margin
+                ),
                 margin=args.margin,
                 hard_negatives=args.hard_negatives,
                 hard_negatives_per_source=args.hard_negatives_per_source,
@@ -846,6 +960,7 @@ def evaluate_variant(
     prepared: Mapping[str, Mapping[str, Any]],
     args: argparse.Namespace,
     device: torch.device,
+    teacher_rankings: Mapping[str, Mapping[str, Mapping[str, float]]],
 ) -> dict[str, Any]:
     train_examples: list[QueryExample] = []
     heldout_examples: list[QueryExample] = []
@@ -881,6 +996,7 @@ def evaluate_variant(
             heldout_ids=set(dataset_info['heldout_ids']),
             df=context[variant_name]['df'],
             candidate_k=args.candidate_k,
+            teacher_rankings=teacher_rankings.get(name),
         )
         train_examples.extend(train_rows)
         heldout_examples.extend(heldout_rows)
@@ -1084,6 +1200,7 @@ def main() -> int:
     ]
     tokenizer, hf_model = load_hf_model(args, device)
     sae = load_sae(args.checkpoint_path, device=device)
+    teacher_rankings = load_teacher_rankings(args.teacher_rankings_json)
     prepared = prepare_surfaces(
         datasets=datasets,
         sae=sae,
@@ -1102,6 +1219,7 @@ def main() -> int:
             prepared=prepared,
             args=args,
             device=device,
+            teacher_rankings=teacher_rankings,
         )
     payload = {
         'config': jsonable_config(args),
