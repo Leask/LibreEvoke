@@ -45,6 +45,41 @@ from research_sae_m321_atom_pruning_diagnostic import (
 
 
 METRICS = ('recall_at_100', 'mrr_at_20', 'ndcg_at_10', 'map_at_100')
+QUERY_SUMMARY_FEATURE_INDICES = (
+    0,   # BM25 normalized score.
+    1,   # Atom normalized score.
+    3,   # BM25 + atom score.
+    4,   # BM25 * atom score.
+    8,   # BM25 reciprocal rank.
+    9,   # Atom reciprocal rank.
+    10,  # BM25 rank proximity.
+    11,  # Atom rank proximity.
+    14,  # Atom overlap count.
+    15,  # Atom overlap mass.
+    16,  # IDF-weighted atom overlap mass.
+    17,  # Mean atom DF ratio.
+    18,  # Max atom DF ratio.
+    19,  # High-DF atom overlap ratio.
+    20,  # Mid-DF atom overlap ratio.
+    21,  # Rare atom overlap ratio.
+)
+QUERY_SUMMARY_FEATURE_DIM = 4 + 2 * len(QUERY_SUMMARY_FEATURE_INDICES)
+
+
+def query_summary_features(
+    features: torch.Tensor,
+    sources: torch.Tensor,
+) -> torch.Tensor:
+    source_ratios = [
+        (sources == source).float().mean()
+        for source in (0, 1, 2, 3)
+    ]
+    selected = features[:, QUERY_SUMMARY_FEATURE_INDICES]
+    return torch.cat([
+        torch.stack(source_ratios),
+        selected.mean(dim=0),
+        selected.amax(dim=0),
+    ])
 
 
 @dataclass
@@ -66,6 +101,8 @@ class CandidatePoolScorer(nn.Module):
         feature_dim: int,
         hidden_dim: int,
         residual_alpha: float,
+        adaptive_preservation: bool = False,
+        preservation_hidden_dim: int = 16,
     ) -> None:
         super().__init__()
         self.residual_alpha = float(residual_alpha)
@@ -82,10 +119,44 @@ class CandidatePoolScorer(nn.Module):
         # residuals rather than replacing a stable baseline immediately.
         nn.init.zeros_(self.net[-1].weight)
         nn.init.zeros_(self.net[-1].bias)
+        self.preservation_gate: nn.Module | None = None
+        if adaptive_preservation:
+            self.preservation_gate = nn.Sequential(
+                nn.LayerNorm(QUERY_SUMMARY_FEATURE_DIM),
+                nn.Linear(
+                    QUERY_SUMMARY_FEATURE_DIM,
+                    preservation_hidden_dim,
+                ),
+                nn.GELU(),
+                nn.Linear(preservation_hidden_dim, 1),
+            )
+            # A zero logit means sigmoid(logit)=0.5. With max_weight=0.20 and
+            # base_weight=0, this starts at the M330 fixed 0.10 canary while
+            # still allowing the model to reduce or increase preservation by
+            # query shape.
+            nn.init.zeros_(self.preservation_gate[-1].weight)
+            nn.init.zeros_(self.preservation_gate[-1].bias)
 
     def forward(self, features: torch.Tensor, anchor: torch.Tensor) -> torch.Tensor:
         delta = torch.tanh(self.net(features).squeeze(-1))
         return anchor + self.residual_alpha * delta
+
+    def adaptive_preservation_weight(
+        self,
+        features: torch.Tensor,
+        sources: torch.Tensor,
+        *,
+        base_weight: float,
+        max_weight: float,
+    ) -> torch.Tensor | None:
+        if self.preservation_gate is None or max_weight <= 0.0:
+            return None
+        summary = query_summary_features(features, sources)
+        logit = self.preservation_gate(summary).squeeze()
+        return (
+            torch.as_tensor(base_weight, device=features.device)
+            + float(max_weight) * torch.sigmoid(logit)
+        )
 
 
 def parse_args() -> argparse.Namespace:
@@ -142,6 +213,12 @@ def parse_args() -> argparse.Namespace:
                         default=0.03)
     parser.add_argument('--bm25-positive-rescue-hard-negatives', type=int,
                         default=24)
+    parser.add_argument('--adaptive-bm25-preservation-max-weight', type=float,
+                        default=0.0)
+    parser.add_argument('--adaptive-bm25-preservation-base-weight', type=float,
+                        default=0.0)
+    parser.add_argument('--adaptive-bm25-preservation-hidden-dim', type=int,
+                        default=16)
     parser.add_argument('--boundary-weight', type=float, default=0.0)
     parser.add_argument('--boundary-cutoff', type=int, action='append',
                         default=[])
@@ -569,6 +646,7 @@ def query_loss(
     teacher_false_positive_weight: float,
     teacher_false_positive_margin: float,
     bm25_positive_rescue_weight: float,
+    adaptive_bm25_positive_rescue_weight: torch.Tensor | None,
     bm25_positive_rescue_margin: float,
     bm25_positive_rescue_hard_negatives: int,
     boundary_weight: float,
@@ -613,10 +691,22 @@ def query_loss(
             + teacher_false_positive_margin,
         ).mean()
     bm25_positive_rescue_loss = scores.sum() * 0.0
+    bm25_rescue_weight = torch.as_tensor(
+        float(bm25_positive_rescue_weight),
+        device=scores.device,
+    )
+    if adaptive_bm25_positive_rescue_weight is not None:
+        bm25_rescue_weight = (
+            bm25_rescue_weight
+            + adaptive_bm25_positive_rescue_weight
+        )
     bm25_supported_positives = positives & ((sources == 1) | (sources == 3))
     semantic_only_negatives = negatives & (sources == 2)
     if (
-        bm25_positive_rescue_weight > 0.0
+        (
+            bm25_positive_rescue_weight > 0.0
+            or adaptive_bm25_positive_rescue_weight is not None
+        )
         and bm25_supported_positives.sum() > 0
         and semantic_only_negatives.sum() > 0
     ):
@@ -693,7 +783,7 @@ def query_loss(
         + base_distill_weight * base_distill
         + teacher_weight * teacher_loss
         + teacher_false_positive_weight * teacher_false_positive_loss
-        + bm25_positive_rescue_weight * bm25_positive_rescue_loss
+        + bm25_rescue_weight * bm25_positive_rescue_loss
         + boundary_weight * boundary_loss
     )
 
@@ -703,7 +793,18 @@ def query_loss_for_example(
     example: QueryExample,
     *,
     args: argparse.Namespace,
+    model: CandidatePoolScorer | None = None,
 ) -> torch.Tensor:
+    adaptive_weight = None
+    if args.adaptive_bm25_preservation_max_weight > 0.0:
+        if model is None:
+            raise ValueError('adaptive preservation requires a scorer model')
+        adaptive_weight = model.adaptive_preservation_weight(
+            example.features,
+            example.sources,
+            base_weight=args.adaptive_bm25_preservation_base_weight,
+            max_weight=args.adaptive_bm25_preservation_max_weight,
+        )
     return query_loss(
         scores,
         example.labels,
@@ -719,6 +820,7 @@ def query_loss_for_example(
         teacher_false_positive_weight=args.teacher_false_positive_weight,
         teacher_false_positive_margin=args.teacher_false_positive_margin,
         bm25_positive_rescue_weight=args.bm25_positive_rescue_weight,
+        adaptive_bm25_positive_rescue_weight=adaptive_weight,
         bm25_positive_rescue_margin=args.bm25_positive_rescue_margin,
         bm25_positive_rescue_hard_negatives=(
             args.bm25_positive_rescue_hard_negatives
@@ -731,6 +833,57 @@ def query_loss_for_example(
         hard_negatives=args.hard_negatives,
         hard_negatives_per_source=args.hard_negatives_per_source,
     )
+
+
+def adaptive_preservation_stats(
+    examples: Sequence[QueryExample],
+    *,
+    model: CandidatePoolScorer,
+    args: argparse.Namespace,
+) -> dict[str, float]:
+    if args.adaptive_bm25_preservation_max_weight <= 0.0:
+        return {}
+    model.eval()
+    values: list[float] = []
+    bm25_heavy_values: list[float] = []
+    atom_heavy_values: list[float] = []
+    with torch.no_grad():
+        for example in examples:
+            weight = model.adaptive_preservation_weight(
+                example.features,
+                example.sources,
+                base_weight=args.adaptive_bm25_preservation_base_weight,
+                max_weight=args.adaptive_bm25_preservation_max_weight,
+            )
+            if weight is None:
+                continue
+            value = float(weight.item())
+            values.append(value)
+            bm25_ratio = float(
+                ((example.sources == 1) | (example.sources == 3))
+                .float()
+                .mean()
+                .item()
+            )
+            atom_ratio = float(
+                ((example.sources == 2) | (example.sources == 3))
+                .float()
+                .mean()
+                .item()
+            )
+            if bm25_ratio >= atom_ratio:
+                bm25_heavy_values.append(value)
+            else:
+                atom_heavy_values.append(value)
+    if not values:
+        return {}
+    return {
+        'mean': average(values),
+        'min': min(values),
+        'max': max(values),
+        'bm25_heavy_mean': average(bm25_heavy_values),
+        'atom_heavy_mean': average(atom_heavy_values),
+    }
 
 
 def rankings_from_examples(
@@ -1202,6 +1355,12 @@ def train_scorer(
         feature_dim=feature_dim,
         hidden_dim=args.hidden_dim,
         residual_alpha=args.residual_alpha,
+        adaptive_preservation=(
+            args.adaptive_bm25_preservation_max_weight > 0.0
+        ),
+        preservation_hidden_dim=(
+            args.adaptive_bm25_preservation_hidden_dim
+        ),
     ).to(device)
     optimizer = torch.optim.AdamW(
         model.parameters(),
@@ -1233,7 +1392,12 @@ def train_scorer(
             optimizer.zero_grad(set_to_none=True)
             score_rows = scorer_batch_scores(batch, model=model)
             loss_rows = [
-                query_loss_for_example(scores, example, args=args)
+                query_loss_for_example(
+                    scores,
+                    example,
+                    args=args,
+                    model=model,
+                )
                 for example, scores in zip(batch, score_rows)
             ]
             loss = torch.stack(loss_rows).mean()
@@ -1286,11 +1450,24 @@ def train_scorer(
                 )
                 break
     model.load_state_dict(best_state)
+    preservation_stats = {
+        'train': adaptive_preservation_stats(
+            train_rows,
+            model=model,
+            args=args,
+        ),
+        'heldout': adaptive_preservation_stats(
+            heldout_rows,
+            model=model,
+            args=args,
+        ),
+    }
     return model, {
         'best_metrics': best_metrics,
         'events': events,
         'feature_mean': mean.tolist(),
         'feature_std': std.tolist(),
+        'adaptive_preservation_stats': preservation_stats,
     }
 
 
