@@ -42,11 +42,21 @@ DEFAULT_OUTPUT_DIR = Path(
 
 
 @dataclass
+class IndexedDocEmbeddingRows:
+    unique_embeddings: torch.Tensor
+    row_doc_indices: torch.Tensor
+
+    def __getitem__(self, index: Any) -> torch.Tensor:
+        return self.unique_embeddings[self.row_doc_indices[index]]
+
+
+@dataclass
 class CandidateBank:
     name: str
     query_embeddings: torch.Tensor
-    doc_embeddings: torch.Tensor
+    doc_embeddings: Any
     labels: torch.Tensor
+    graded_labels: torch.Tensor
     dense_scores: torch.Tensor
     bm25_scores: torch.Tensor
     positive_index: torch.Tensor
@@ -56,6 +66,12 @@ class CandidateBank:
     row_weights: torch.Tensor
     row_ids: list[str]
     query_ids: list[str]
+    teacher_pair_positive_index: torch.Tensor
+    teacher_pair_negative_index: torch.Tensor
+    teacher_pair_mask: torch.Tensor
+    old_only_positive_flags: torch.Tensor
+    bridge_heavy_flags: torch.Tensor
+    bridge_score_loss_ratios: torch.Tensor
     positive_at_zero: int
     kept_rows: int
     dropped_rows: dict[str, int]
@@ -136,6 +152,7 @@ def load_candidate_bank(
     candidate_k: int,
     max_rows: int,
     seed: int,
+    materialize_doc_embeddings: bool = True,
 ) -> CandidateBank:
     raw_rows = read_jsonl(root / 'candidate_rows.jsonl')
     rng = random.Random(seed)
@@ -151,10 +168,18 @@ def load_candidate_bank(
     }
     query_by_id = load_embedding_map(root / 'queries.jsonl', query_ids)
     doc_by_id = load_embedding_map(root / 'documents.jsonl', doc_ids)
+    doc_index_by_id: dict[str, int] = {}
+    unique_doc_embeddings: list[torch.Tensor] = []
+    if not materialize_doc_embeddings:
+        for doc_id, embedding in doc_by_id.items():
+            doc_index_by_id[doc_id] = len(unique_doc_embeddings)
+            unique_doc_embeddings.append(embedding)
 
     query_embeddings: list[torch.Tensor] = []
     doc_embeddings: list[torch.Tensor] = []
+    row_doc_indices: list[list[int]] = []
     labels: list[list[float]] = []
+    graded_labels: list[list[float]] = []
     dense_scores: list[list[float]] = []
     bm25_scores: list[list[float]] = []
     positive_indices: list[int] = []
@@ -164,6 +189,11 @@ def load_candidate_bank(
     row_weights: list[float] = []
     row_ids: list[str] = []
     kept_query_ids: list[str] = []
+    teacher_pair_positive_indices: list[list[int]] = []
+    teacher_pair_negative_indices: list[list[int]] = []
+    old_only_positive_flags: list[float] = []
+    bridge_heavy_flags: list[float] = []
+    bridge_score_loss_ratios: list[float] = []
     positive_at_zero = 0
     dropped = {
         'no_positive': 0,
@@ -176,6 +206,13 @@ def load_candidate_bank(
 
     for row in raw_rows:
         row_labels = [float(value) for value in row.get('labels', ())]
+        raw_graded_labels = row.get('graded_labels') or row.get('qrel_grades')
+        row_graded_labels = (
+            [float(value) for value in raw_graded_labels]
+            if isinstance(raw_graded_labels, list)
+            and len(raw_graded_labels) >= candidate_k
+            else row_labels
+        )
         positive = first_positive(row_labels)
         if positive is None:
             dropped['no_positive'] += 1
@@ -206,8 +243,14 @@ def load_candidate_bank(
             continue
 
         query_embeddings.append(query_embedding)
-        doc_embeddings.append(torch.stack([doc_by_id[doc_id] for doc_id in doc_ids_k]))
+        if materialize_doc_embeddings:
+            doc_embeddings.append(
+                torch.stack([doc_by_id[doc_id] for doc_id in doc_ids_k]),
+            )
+        else:
+            row_doc_indices.append([doc_index_by_id[doc_id] for doc_id in doc_ids_k])
         labels.append(row_labels[:candidate_k])
+        graded_labels.append(row_graded_labels[:candidate_k])
         dense_scores.append([float(value) for value in dense[:candidate_k]])
         bm25_scores.append([float(value) for value in bm25[:candidate_k]])
         positive_indices.append(int(positive))
@@ -219,15 +262,76 @@ def load_candidate_bank(
         row_weights.append(max(0.0, float(row.get('row_weight') or 1.0)))
         row_ids.append(str(row.get('id') or len(row_ids)))
         kept_query_ids.append(query_id)
+        pair_positive: list[int] = []
+        pair_negative: list[int] = []
+        for preference in row.get('old_teacher_pairwise_preferences') or []:
+            if not isinstance(preference, dict):
+                continue
+            try:
+                positive_index = int(preference['positive_index'])
+                negative_index = int(preference['negative_index'])
+            except (KeyError, TypeError, ValueError):
+                continue
+            if (
+                0 <= positive_index < candidate_k
+                and 0 <= negative_index < candidate_k
+                and positive_index != negative_index
+            ):
+                pair_positive.append(positive_index)
+                pair_negative.append(negative_index)
+        teacher_pair_positive_indices.append(pair_positive)
+        teacher_pair_negative_indices.append(pair_negative)
+        old_only_positive_flags.append(
+            1.0 if bool(row.get('old_only_positive_flag')) else 0.0,
+        )
+        bridge_heavy_flags.append(
+            1.0 if bool(row.get('bridge_heavy_slice')) else 0.0,
+        )
+        try:
+            bridge_score_loss_ratios.append(
+                max(0.0, float(row.get('bridge_score_loss_ratio') or 0.0)),
+            )
+        except (TypeError, ValueError):
+            bridge_score_loss_ratios.append(0.0)
 
     if not query_embeddings:
         raise ValueError(f'no usable candidate rows loaded from {root}')
+    max_pairs = max(
+        1,
+        max((len(row) for row in teacher_pair_positive_indices), default=0),
+    )
+    pair_positive_tensor: list[list[int]] = []
+    pair_negative_tensor: list[list[int]] = []
+    pair_mask_tensor: list[list[float]] = []
+    for positives, negatives in zip(
+        teacher_pair_positive_indices,
+        teacher_pair_negative_indices,
+    ):
+        valid_count = min(len(positives), max_pairs)
+        pair_positive_tensor.append(
+            positives[:valid_count] + [0] * (max_pairs - valid_count),
+        )
+        pair_negative_tensor.append(
+            negatives[:valid_count] + [0] * (max_pairs - valid_count),
+        )
+        pair_mask_tensor.append(
+            [1.0] * valid_count + [0.0] * (max_pairs - valid_count),
+        )
+
+    if materialize_doc_embeddings:
+        doc_embedding_store: Any = torch.stack(doc_embeddings)
+    else:
+        doc_embedding_store = IndexedDocEmbeddingRows(
+            unique_embeddings=torch.stack(unique_doc_embeddings),
+            row_doc_indices=torch.tensor(row_doc_indices, dtype=torch.long),
+        )
 
     return CandidateBank(
         name=name,
         query_embeddings=torch.stack(query_embeddings),
-        doc_embeddings=torch.stack(doc_embeddings),
+        doc_embeddings=doc_embedding_store,
         labels=torch.tensor(labels, dtype=torch.float32),
+        graded_labels=torch.tensor(graded_labels, dtype=torch.float32),
         dense_scores=torch.tensor(dense_scores, dtype=torch.float32),
         bm25_scores=torch.tensor(bm25_scores, dtype=torch.float32),
         positive_index=torch.tensor(positive_indices, dtype=torch.long),
@@ -237,6 +341,24 @@ def load_candidate_bank(
         row_weights=torch.tensor(row_weights, dtype=torch.float32),
         row_ids=row_ids,
         query_ids=kept_query_ids,
+        teacher_pair_positive_index=torch.tensor(
+            pair_positive_tensor,
+            dtype=torch.long,
+        ),
+        teacher_pair_negative_index=torch.tensor(
+            pair_negative_tensor,
+            dtype=torch.long,
+        ),
+        teacher_pair_mask=torch.tensor(pair_mask_tensor, dtype=torch.float32),
+        old_only_positive_flags=torch.tensor(
+            old_only_positive_flags,
+            dtype=torch.float32,
+        ),
+        bridge_heavy_flags=torch.tensor(bridge_heavy_flags, dtype=torch.float32),
+        bridge_score_loss_ratios=torch.tensor(
+            bridge_score_loss_ratios,
+            dtype=torch.float32,
+        ),
         positive_at_zero=positive_at_zero,
         kept_rows=len(row_ids),
         dropped_rows=dropped,
@@ -380,6 +502,13 @@ def summarize_bank(bank: CandidateBank) -> dict[str, Any]:
         'row_weight_max': float(bank.row_weights.max()),
         'row_weight_mean': float(bank.row_weights.mean()),
         'row_weight_min': float(bank.row_weights.min()),
+        'teacher_pair_count_mean': float(bank.teacher_pair_mask.sum(dim=1).mean()),
+        'teacher_pair_count_max': float(bank.teacher_pair_mask.sum(dim=1).max()),
+        'old_only_positive_rate': float(bank.old_only_positive_flags.mean()),
+        'bridge_heavy_rate': float(bank.bridge_heavy_flags.mean()),
+        'bridge_score_loss_ratio_mean': float(
+            bank.bridge_score_loss_ratios.mean(),
+        ),
         'row_category_counts': category_counts,
         'source_family_counts': family_counts,
         'split_counts': split_counts,

@@ -165,8 +165,46 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--weight-coverage-recall', type=float, default=0.0)
     parser.add_argument('--weight-coverage-complement-ce', type=float, default=0.0)
     parser.add_argument('--weight-coverage-dense-kl', type=float, default=0.0)
+    parser.add_argument('--weight-first-positive', type=float, default=0.0)
+    parser.add_argument('--weight-coverage-old-pairwise', type=float, default=0.0)
+    parser.add_argument('--first-positive-temperature', type=float, default=0.2)
+    parser.add_argument('--first-positive-late-rank', type=int, default=20)
+    parser.add_argument('--first-positive-late-multiplier', type=float, default=2.0)
+    parser.add_argument('--coverage-pairwise-temperature', type=float, default=1.0)
+    parser.add_argument(
+        '--coverage-pairwise-old-only-only',
+        action='store_true',
+        help=(
+            'Apply old-teacher pairwise loss only to rows flagged as '
+            'old_only_positive_flag in teacher-v2 candidate rows.'
+        ),
+    )
+    parser.add_argument('--coverage-old-only-multiplier', type=float, default=1.0)
+    parser.add_argument('--coverage-bridge-heavy-multiplier', type=float, default=1.0)
+    parser.add_argument('--coverage-bridge-loss-ratio-multiplier', type=float, default=0.0)
+    parser.add_argument('--coverage-row-weight-max', type=float, default=8.0)
     parser.add_argument('--seed', type=int, default=1300)
     parser.add_argument('--device', default='auto')
+    parser.add_argument(
+        '--checkpoint-id',
+        default='',
+        help='Optional stable experiment/checkpoint identifier for Q0 lineage.',
+    )
+    parser.add_argument(
+        '--lineage',
+        default='fresh Stage-A only',
+        help='Human-readable Q0 lineage label written to checkpoints/reports.',
+    )
+    parser.add_argument(
+        '--experiment-stage',
+        default='Q1-A',
+        help='Stage label for Q0/Q1-A/Q1-B0/Q1-B report grouping.',
+    )
+    parser.add_argument(
+        '--stage-a-objective',
+        default='retrieval-native sparse pretraining',
+        help='Short Stage-A objective description for lineage reports.',
+    )
     parser.add_argument(
         '--resume-checkpoint',
         type=Path,
@@ -708,6 +746,62 @@ def positive_weighted_multi_ce(
     return (row_loss * weight).sum() / weight.sum().clamp_min(1.0)
 
 
+def teacher_v2_row_weight(
+    bank: Any,
+    positions: torch.Tensor,
+    *,
+    args: argparse.Namespace,
+    device: torch.device,
+    dtype: torch.dtype,
+) -> torch.Tensor:
+    row_weights = bank.row_weights[positions].to(device=device, dtype=dtype)
+    old_only = bank.old_only_positive_flags[positions].to(device=device, dtype=dtype)
+    bridge_heavy = bank.bridge_heavy_flags[positions].to(device=device, dtype=dtype)
+    bridge_loss_ratio = bank.bridge_score_loss_ratios[positions].to(
+        device=device,
+        dtype=dtype,
+    )
+    multiplier = (
+        1.0
+        + max(0.0, float(args.coverage_old_only_multiplier) - 1.0) * old_only
+        + max(0.0, float(args.coverage_bridge_heavy_multiplier) - 1.0)
+        * bridge_heavy
+        + max(0.0, float(args.coverage_bridge_loss_ratio_multiplier))
+        * bridge_loss_ratio.clamp_min(0.0)
+    )
+    weight = row_weights * multiplier
+    if float(args.coverage_row_weight_max) > 0.0:
+        weight = weight.clamp_max(float(args.coverage_row_weight_max))
+    return weight
+
+
+def teacher_pairwise_preference_loss(
+    scores: torch.Tensor,
+    pair_positive_index: torch.Tensor,
+    pair_negative_index: torch.Tensor,
+    pair_mask: torch.Tensor,
+    row_weight: torch.Tensor,
+    *,
+    temperature: float,
+) -> torch.Tensor:
+    if temperature <= 0.0:
+        raise ValueError('--coverage-pairwise-temperature must be positive')
+    pair_mask = pair_mask.to(device=scores.device, dtype=scores.dtype)
+    if float(pair_mask.sum().detach().cpu()) <= 0.0:
+        return scores.new_zeros(())
+    positive_scores = scores.gather(
+        1,
+        pair_positive_index.to(device=scores.device, dtype=torch.long),
+    )
+    negative_scores = scores.gather(
+        1,
+        pair_negative_index.to(device=scores.device, dtype=torch.long),
+    )
+    pair_loss = F.softplus(-(positive_scores - negative_scores) / temperature)
+    weights = pair_mask * row_weight.to(device=scores.device, dtype=scores.dtype).unsqueeze(1)
+    return (pair_loss * weights).sum() / weights.sum().clamp_min(1.0)
+
+
 def neighbor_overlap(
     dense_scores: torch.Tensor,
     sparse_scores: torch.Tensor,
@@ -748,6 +842,79 @@ def flatten_numeric_metrics(
     return output
 
 
+def stage_a_q1_protocol(
+    *,
+    args: argparse.Namespace,
+    source_counts: dict[str, int],
+    total_examples: int,
+    global_step: int,
+) -> dict[str, Any]:
+    checkpoint_id = str(args.checkpoint_id or args.run_name)
+    has_coverage = args.coverage_train_root is not None and (
+        args.weight_coverage_recall > 0.0
+        or args.weight_coverage_complement_ce > 0.0
+        or args.weight_coverage_dense_kl > 0.0
+        or args.weight_first_positive > 0.0
+        or args.weight_coverage_old_pairwise > 0.0
+    )
+    return {
+        'candidate_k': None,
+        'checkpoint_id': checkpoint_id,
+        'directly_comparable_to_simple_c6': False,
+        'effective_stage_b_steps': 0,
+        'effective_supervised_rows': 0,
+        'experiment_stage': str(args.experiment_stage),
+        'init_checkpoint': (
+            str(args.resume_checkpoint)
+            if args.resume_checkpoint is not None
+            else None
+        ),
+        'lineage': str(args.lineage),
+        'loss_recipe': {
+            'coverage_enabled': bool(has_coverage),
+            'weight_activation_l1': float(args.weight_activation_l1),
+            'weight_cosine': float(args.weight_cosine),
+            'weight_coverage_complement_ce': float(
+                args.weight_coverage_complement_ce,
+            ),
+            'weight_coverage_dense_kl': float(args.weight_coverage_dense_kl),
+            'weight_coverage_old_pairwise': float(
+                args.weight_coverage_old_pairwise,
+            ),
+            'weight_coverage_recall': float(args.weight_coverage_recall),
+            'coverage_old_only_multiplier': float(
+                args.coverage_old_only_multiplier,
+            ),
+            'coverage_bridge_heavy_multiplier': float(
+                args.coverage_bridge_heavy_multiplier,
+            ),
+            'coverage_bridge_loss_ratio_multiplier': float(
+                args.coverage_bridge_loss_ratio_multiplier,
+            ),
+            'coverage_pairwise_old_only_only': bool(
+                args.coverage_pairwise_old_only_only,
+            ),
+            'weight_fanout': float(args.weight_fanout),
+            'weight_first_positive': float(args.weight_first_positive),
+            'weight_neighborhood_kl': float(args.weight_neighborhood_kl),
+            'weight_neighborhood_mse': float(args.weight_neighborhood_mse),
+            'weight_reconstruction': float(args.weight_reconstruction),
+        },
+        'pretrain_samples': int(total_examples),
+        'pretrain_steps': int(global_step),
+        'scorer_profile': 'stage_a_sparse_geometry',
+        'selection_metric': 'neighbor_overlap - loss - 0.1 * fanout + optional_candidate_mrr@10',
+        'source_counts': dict(sorted(source_counts.items())),
+        'stage': str(args.experiment_stage),
+        'stage_a_objective': str(args.stage_a_objective),
+        'stage_b_rows': None,
+        'stage_b_steps': 0,
+        'total_optimizer_updates': int(global_step),
+        'total_seen_positives': None,
+        'total_seen_query_doc_pairs': None,
+    }
+
+
 def make_checkpoint_payload(
     *,
     args: argparse.Namespace,
@@ -772,9 +939,13 @@ def make_checkpoint_payload(
     }
     config.update(
         {
+            'checkpoint_id': str(args.checkpoint_id or args.run_name),
             'd_model': 1024,
+            'experiment_stage': str(args.experiment_stage),
+            'lineage': str(args.lineage),
             'model_family': 'bm25sae',
             'stage': 'stage_a_full_corpus_diffsae_pretrain',
+            'stage_a_objective': str(args.stage_a_objective),
         },
     )
     return {
@@ -796,6 +967,12 @@ def make_checkpoint_payload(
         'config': config,
         'global_step': int(global_step),
         'optimizer': optimizer.state_dict() if optimizer is not None else None,
+        'q1_protocol': stage_a_q1_protocol(
+            args=args,
+            source_counts=source_counts,
+            total_examples=total_examples,
+            global_step=global_step,
+        ),
         'scaler': scaler.state_dict() if scaler is not None else None,
         'model': retriever.state_dict(),
         'source_counts': dict(source_counts),
@@ -908,6 +1085,7 @@ def coverage_training_loss(
     labels = bank.labels[positions].to(device)
     dense_scores = bank.dense_scores[positions].to(device)
     bm25_scores = bank.bm25_scores[positions].to(device)
+    positive_index = bank.positive_index[positions].to(device)
     out = retriever(
         query_emb=query,
         doc_embs=docs,
@@ -916,9 +1094,16 @@ def coverage_training_loss(
         tau_features=tau,
         tau_docs=tau,
     )
+    teacher_row_weights = teacher_v2_row_weight(
+        bank,
+        positions,
+        args=args,
+        device=device,
+        dtype=out.scores.dtype,
+    )
     bm25_norm = row_minmax(bm25_scores)
     positive_bm25 = (bm25_norm * labels).amax(dim=-1).clamp(0.0, 1.0)
-    complement_weight = 1.0 - positive_bm25
+    complement_weight = (1.0 - positive_bm25) * teacher_row_weights
     recall = topk_recall_loss(out.retrieval_mask, labels)
     complement = positive_weighted_multi_ce(
         out.scores,
@@ -931,27 +1116,82 @@ def coverage_training_loss(
         dense_scores,
         temperature=args.coverage_distill_temperature,
     )
+    late_positive = (
+        positive_index >= max(1, int(args.first_positive_late_rank))
+    ).to(dtype=out.scores.dtype)
+    first_positive_weight = teacher_row_weights * (
+        1.0
+        + max(0.0, float(args.first_positive_late_multiplier) - 1.0)
+        * late_positive
+    )
+    first_positive = positive_weighted_multi_ce(
+        out.scores,
+        labels,
+        first_positive_weight,
+        temperature=args.first_positive_temperature,
+    )
+    old_only = bank.old_only_positive_flags[positions].to(
+        device=device,
+        dtype=out.scores.dtype,
+    )
+    bridge_heavy = bank.bridge_heavy_flags[positions].to(device)
+    bridge_loss_ratio = bank.bridge_score_loss_ratios[positions].to(device)
+    pairwise_row_weights = teacher_row_weights
+    if args.coverage_pairwise_old_only_only:
+        pairwise_row_weights = pairwise_row_weights * old_only
+    old_pairwise = teacher_pairwise_preference_loss(
+        out.scores,
+        bank.teacher_pair_positive_index[positions],
+        bank.teacher_pair_negative_index[positions],
+        bank.teacher_pair_mask[positions],
+        pairwise_row_weights,
+        temperature=args.coverage_pairwise_temperature,
+    )
+    pair_count = bank.teacher_pair_mask[positions].to(device).sum(dim=1)
     loss = (
         args.weight_coverage_recall * recall
         + args.weight_coverage_complement_ce * complement
         + args.weight_coverage_dense_kl * dense_kl
+        + args.weight_first_positive * first_positive
+        + args.weight_coverage_old_pairwise * old_pairwise
     )
     metrics = {
         'loss_coverage': float(loss.detach().cpu()),
         'loss_coverage_complement_ce': float(complement.detach().cpu()),
         'loss_coverage_dense_kl': float(dense_kl.detach().cpu()),
+        'loss_first_positive': float(first_positive.detach().cpu()),
+        'loss_coverage_old_pairwise': float(old_pairwise.detach().cpu()),
         'loss_coverage_recall': float(recall.detach().cpu()),
         'mean_coverage_complement_weight': float(
             complement_weight.detach().mean().cpu(),
         ),
+        'mean_coverage_teacher_v2_row_weight': float(
+            teacher_row_weights.detach().mean().cpu(),
+        ),
+        'mean_coverage_pairwise_row_weight': float(
+            pairwise_row_weights.detach().mean().cpu(),
+        ),
+        'mean_first_positive_late': float(late_positive.detach().mean().cpu()),
+        'mean_first_positive_weight': float(
+            first_positive_weight.detach().mean().cpu(),
+        ),
+        'mean_teacher_v2_bridge_heavy': float(bridge_heavy.float().mean().detach().cpu()),
+        'mean_teacher_v2_bridge_loss_ratio': float(
+            bridge_loss_ratio.float().mean().detach().cpu(),
+        ),
+        'mean_teacher_v2_old_only': float(old_only.float().mean().detach().cpu()),
+        'mean_teacher_v2_pair_count': float(pair_count.float().mean().detach().cpu()),
     }
     return loss, metrics
 
 
 def main() -> int:
     args = parse_args()
-    if not str(args.run_name).startswith('bm25sae-'):
-        raise ValueError('M130 mainline run names must start with bm25sae-')
+    if not (
+        str(args.run_name).startswith('bm25sae-')
+        or str(args.run_name).startswith('ii42-')
+    ):
+        raise ValueError('M130 mainline run names must start with bm25sae- or ii42-')
 
     rng = random.Random(args.seed)
     torch.manual_seed(args.seed)
@@ -1046,6 +1286,8 @@ def main() -> int:
             args.weight_coverage_recall > 0.0
             or args.weight_coverage_complement_ce > 0.0
             or args.weight_coverage_dense_kl > 0.0
+            or args.weight_first_positive > 0.0
+            or args.weight_coverage_old_pairwise > 0.0
         )
     )
     tracking_run = make_aim_run(
@@ -1287,11 +1529,27 @@ def main() -> int:
                 'best_event': best_event,
                 'best_metric': best_metric,
                 'best_path': str(best_path),
+                'checkpoint_id': str(args.checkpoint_id or args.run_name),
                 'elapsed_seconds': time.perf_counter() - started,
+                'experiment_stage': str(args.experiment_stage),
                 'examples': total_examples,
                 'latest_path': str(latest_path),
+                'lineage': str(args.lineage),
+                'manifest': stage_a_q1_protocol(
+                    args=args,
+                    source_counts=source_counts,
+                    total_examples=total_examples,
+                    global_step=global_step,
+                ),
+                'q1_protocol': stage_a_q1_protocol(
+                    args=args,
+                    source_counts=source_counts,
+                    total_examples=total_examples,
+                    global_step=global_step,
+                ),
                 'run_name': args.run_name,
                 'source_counts': source_counts,
+                'stage_a_objective': str(args.stage_a_objective),
                 'steps': global_step,
             }
             write_json(args.output_dir / 'bm25sae_stagea_summary.json', summary)

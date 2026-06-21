@@ -34,6 +34,18 @@ def parse_args() -> argparse.Namespace:
         default='0.05,0.10,0.20,0.35,0.50',
         help='Comma-separated BM25 weights for BM25+latent residual fusion.',
     )
+    parser.add_argument(
+        '--source-fusion-policies',
+        default=(
+            'lin_latent1_bm250p75_sae1:1,0.75,1;'
+            'lin_latent1p25_bm250p75_sae0p5:1.25,0.75,0.5'
+        ),
+        help=(
+            'Semicolon-separated name:latent,bm25,sae fixed source-fusion '
+            'policies. These keep latent BM25, lexical BM25, and raw SAE as '
+            'separate normalized evidence channels.'
+        ),
+    )
     parser.add_argument('--strict', action='store_true')
     return parser.parse_args()
 
@@ -139,6 +151,30 @@ def additive_fusion(
     ]
 
 
+def source_fusion(
+    *,
+    latent: Sequence[float],
+    bm25: Sequence[float],
+    sae: Sequence[float],
+    latent_weight: float,
+    bm25_weight: float,
+    sae_weight: float,
+) -> list[float]:
+    latent_norm = minmax(latent)
+    bm25_norm = minmax(bm25)
+    sae_norm = minmax(sae)
+    return [
+        latent_weight * latent_value
+        + bm25_weight * bm25_value
+        + sae_weight * sae_value
+        for latent_value, bm25_value, sae_value in zip(
+            latent_norm,
+            bm25_norm,
+            sae_norm,
+        )
+    ]
+
+
 def atom_scores(
     candidates: Sequence[dict[str, Any]],
     *,
@@ -232,6 +268,7 @@ def evaluate_rows(
     b: float,
     query_k3: float,
     weights: Sequence[float],
+    source_fusion_policies: Sequence[tuple[str, float, float, float]],
     strict: bool,
 ) -> dict[str, Any]:
     relevant_rows: list[set[str]] = []
@@ -336,6 +373,23 @@ def evaluate_rows(
                         top_k=top_k,
                     ),
                 )
+        latent_binary = latent_scores['latent_binary_bm25']
+        for policy in source_fusion_policies:
+            name, latent_weight, bm25_weight, sae_weight = policy
+            rankings[name].append(
+                rank(
+                    doc_ids,
+                    source_fusion(
+                        latent=latent_binary,
+                        bm25=bm25_scores,
+                        sae=sae_scores,
+                        latent_weight=latent_weight,
+                        bm25_weight=bm25_weight,
+                        sae_weight=sae_weight,
+                    ),
+                    top_k=top_k,
+                ),
+            )
 
     if not relevant_rows:
         raise ValueError('no evaluable rows')
@@ -377,6 +431,31 @@ def parse_weights(value: str) -> list[float]:
     return weights
 
 
+def parse_source_fusion_policies(
+    value: str,
+) -> list[tuple[str, float, float, float]]:
+    policies: list[tuple[str, float, float, float]] = []
+    for item in value.split(';'):
+        item = item.strip()
+        if not item:
+            continue
+        try:
+            name, raw_weights = item.split(':', 1)
+            latent_weight, bm25_weight, sae_weight = (
+                float(raw.strip())
+                for raw in raw_weights.split(',')
+            )
+        except ValueError as exc:
+            raise ValueError(
+                'source fusion policy must be name:latent,bm25,sae',
+            ) from exc
+        name = name.strip()
+        if not name:
+            raise ValueError('source fusion policy name is empty')
+        policies.append((name, latent_weight, bm25_weight, sae_weight))
+    return policies
+
+
 def main() -> int:
     args = parse_args()
     rows: list[dict[str, Any]] = []
@@ -390,6 +469,9 @@ def main() -> int:
         b=args.b,
         query_k3=args.query_k3,
         weights=parse_weights(args.fusion_bm25_weights),
+        source_fusion_policies=parse_source_fusion_policies(
+            args.source_fusion_policies,
+        ),
         strict=args.strict,
     )
     result['config'] = {
@@ -400,6 +482,16 @@ def main() -> int:
         'b': args.b,
         'query_k3': args.query_k3,
         'fusion_bm25_weights': parse_weights(args.fusion_bm25_weights),
+        'source_fusion_policies': [
+            {
+                'name': name,
+                'latent_weight': latent_weight,
+                'bm25_weight': bm25_weight,
+                'sae_weight': sae_weight,
+            }
+            for name, latent_weight, bm25_weight, sae_weight
+            in parse_source_fusion_policies(args.source_fusion_policies)
+        ],
         'strict': bool(args.strict),
     }
     args.output_json.parent.mkdir(parents=True, exist_ok=True)

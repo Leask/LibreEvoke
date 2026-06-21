@@ -29,6 +29,10 @@ Environment:
   ENCODE_BATCH_SIZE   Defaults to 4096.
   DOC_ACTIVE_K        Defaults to 64.
   QUERY_ACTIVE_K      Defaults to 80.
+  ENCODE_DOC_FEATURE_K
+                       Optional encode-time document fixed_k override.
+  ENCODE_QUERY_FEATURE_K
+                       Optional encode-time query fixed_k override.
   DEVICE              Defaults to cuda.
   DOCKER_IMAGE        Defaults to nvcr.io/nvidia/pytorch:26.03-py3.
 
@@ -71,6 +75,8 @@ DOC_BATCH_SIZE="${DOC_BATCH_SIZE:-4096}"
 ENCODE_BATCH_SIZE="${ENCODE_BATCH_SIZE:-4096}"
 DOC_ACTIVE_K="${DOC_ACTIVE_K:-64}"
 QUERY_ACTIVE_K="${QUERY_ACTIVE_K:-80}"
+ENCODE_DOC_FEATURE_K="${ENCODE_DOC_FEATURE_K:-0}"
+ENCODE_QUERY_FEATURE_K="${ENCODE_QUERY_FEATURE_K:-0}"
 DEVICE="${DEVICE:-cuda}"
 DOCKER_IMAGE="${DOCKER_IMAGE:-nvcr.io/nvidia/pytorch:26.03-py3}"
 WORK_ROOT="${WORK_ROOT:-/home/huoju/leask}"
@@ -92,6 +98,10 @@ echo "[m307_runner] latent_candidate_k=${LATENT_CANDIDATE_K}" \
 echo "[m307_runner] latent_fused_candidate_k=${LATENT_FUSED_CANDIDATE_K}" \
     | tee -a "${LOG_PATH}"
 echo "[m307_runner] latent_weight=${LATENT_WEIGHT}" | tee -a "${LOG_PATH}"
+echo "[m307_runner] encode_doc_feature_k=${ENCODE_DOC_FEATURE_K}" \
+    | tee -a "${LOG_PATH}"
+echo "[m307_runner] encode_query_feature_k=${ENCODE_QUERY_FEATURE_K}" \
+    | tee -a "${LOG_PATH}"
 echo "[m307_runner] bm25_posting_cache=${BM25_POSTING_CACHE}" \
     | tee -a "${LOG_PATH}"
 echo "[m307_runner] sae_df_cache=${SAE_DF_CACHE}" | tee -a "${LOG_PATH}"
@@ -125,6 +135,8 @@ docker run --rm --gpus all --ipc=host \
     -e ENCODE_BATCH_SIZE="${ENCODE_BATCH_SIZE}" \
     -e DOC_ACTIVE_K="${DOC_ACTIVE_K}" \
     -e QUERY_ACTIVE_K="${QUERY_ACTIVE_K}" \
+    -e ENCODE_DOC_FEATURE_K="${ENCODE_DOC_FEATURE_K}" \
+    -e ENCODE_QUERY_FEATURE_K="${ENCODE_QUERY_FEATURE_K}" \
     -e DEVICE="${DEVICE}" \
     -v "${WORK_ROOT}:${WORK_ROOT}" \
     -v "${DIFFSAE_ROOT}:/diffsae-codex" \
@@ -170,6 +182,8 @@ PYTHONPATH=scripts:/diffsae-codex/src python3 \
     --encode-batch-size "${ENCODE_BATCH_SIZE}" \
     --doc-active-k "${DOC_ACTIVE_K}" \
     --query-active-k "${QUERY_ACTIVE_K}" \
+    --encode-doc-feature-k "${ENCODE_DOC_FEATURE_K}" \
+    --encode-query-feature-k "${ENCODE_QUERY_FEATURE_K}" \
     --device "${DEVICE}" \
     "${extra_args[@]}"
 ' 2>&1 | tee -a "${LOG_PATH}"

@@ -19,6 +19,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--model-id', required=True)
     parser.add_argument('--batch-size', type=int, default=32)
+    parser.add_argument(
+        '--encode-buffer-size',
+        type=int,
+        default=0,
+        help=(
+            'Rows to pass to one SentenceTransformer.encode call. Values larger '
+            'than --batch-size let SentenceTransformer bucket/sort a wider text '
+            'set while still using --batch-size for GPU microbatches. 0 means '
+            'use --batch-size.'
+        ),
+    )
     parser.add_argument('--device', default=None)
     parser.add_argument('--id-field', default='id')
     parser.add_argument('--text-field', default='text')
@@ -79,6 +90,10 @@ def main() -> int:
         raise ValueError('--line-start must be >= 1')
     if args.line_end and args.line_end < args.line_start:
         raise ValueError('--line-end must be 0 or >= --line-start')
+    if args.batch_size < 1:
+        raise ValueError('--batch-size must be >= 1')
+    if args.encode_buffer_size < 0:
+        raise ValueError('--encode-buffer-size must be >= 0')
 
     # Import lazily so the rest of the research tooling does not depend on
     # sentence-transformers unless this embedding path is used.
@@ -98,6 +113,7 @@ def main() -> int:
     skipped = 0
     started_at = time.monotonic()
     last_report = 0
+    encode_buffer_size = max(args.batch_size, args.encode_buffer_size or args.batch_size)
 
     with args.output.open(open_mode, encoding='utf-8') as output:
         batch: list[dict[str, Any]] = []
@@ -110,7 +126,7 @@ def main() -> int:
                 skipped += 1
                 continue
             batch.append(row)
-            if len(batch) < args.batch_size:
+            if len(batch) < encode_buffer_size:
                 continue
             written += write_batch(args=args, model=model, batch=batch, output=output)
             if written - last_report >= max(1, args.progress_every):

@@ -115,6 +115,18 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--doc-active-k', type=int, default=64)
     parser.add_argument('--query-active-k', type=int, default=80)
+    parser.add_argument(
+        '--encode-doc-feature-k',
+        type=int,
+        default=0,
+        help='Optional encode-time fixed_k override for document SAE atoms.',
+    )
+    parser.add_argument(
+        '--encode-query-feature-k',
+        type=int,
+        default=0,
+        help='Optional encode-time fixed_k override for query SAE atoms.',
+    )
     parser.add_argument('--doc-batch-size', type=int, default=4096)
     parser.add_argument('--encode-batch-size', type=int, default=4096)
     parser.add_argument('--max-token-evidence', type=int, default=32)
@@ -407,9 +419,22 @@ def sparse_to_pairs(vector: Any) -> list[tuple[int, float]]:
     ]
 
 
+def load_retriever_for_args(
+    args: argparse.Namespace,
+    *,
+    device: torch.device,
+) -> Any:
+    return load_retriever(
+        args.checkpoint,
+        device=device,
+        query_feature_k_override=args.encode_query_feature_k or None,
+        doc_feature_k_override=args.encode_doc_feature_k or None,
+    )
+
+
 def encode_query_sae(
     *,
-    checkpoint: Path,
+    args: argparse.Namespace,
     query_embeddings: dict[str, torch.Tensor],
     query_ids: Sequence[str],
     active_k: int,
@@ -419,7 +444,7 @@ def encode_query_sae(
     from diffsae import SparseDotConfig
     from diffsae.index import encode_sparse_vectors
 
-    retriever = load_retriever(checkpoint, device=device)
+    retriever = load_retriever_for_args(args, device=device)
     scoring = SparseDotConfig(normalize=True, score_scale=20.0)
     matrix = torch.stack([query_embeddings[query_id] for query_id in query_ids])
     vectors = encode_sparse_vectors(
@@ -834,6 +859,8 @@ def sae_posting_cache_metadata(args: argparse.Namespace) -> dict[str, Any]:
         'dataset': str(args.dataset),
         'dataset_root': str(args.dataset_root),
         'doc_active_k': int(args.doc_active_k),
+        'encode_doc_feature_k': int(args.encode_doc_feature_k),
+        'encode_query_feature_k': int(args.encode_query_feature_k),
         'expected_dim': int(args.expected_dim),
         'expected_features': int(args.expected_features),
         'format_version': 1,
@@ -930,7 +957,7 @@ def build_sae_posting_cache(
     if tmp_meta_path.exists():
         tmp_meta_path.unlink()
 
-    retriever = load_retriever(args.checkpoint, device=device)
+    retriever = load_retriever_for_args(args, device=device)
     scoring = SparseDotConfig(normalize=True, score_scale=20.0)
     doc_sae = retriever.doc_sae or retriever.query_sae
     sae_df: Counter[int] = Counter()
@@ -1015,7 +1042,7 @@ def collect_sae_df(
     from diffsae import SparseDotConfig
     from diffsae.index import encode_sparse_vectors
 
-    retriever = load_retriever(args.checkpoint, device=device)
+    retriever = load_retriever_for_args(args, device=device)
     scoring = SparseDotConfig(normalize=True, score_scale=20.0)
     doc_sae = retriever.doc_sae or retriever.query_sae
     sae_df: Counter[int] = Counter()
@@ -1065,6 +1092,8 @@ def sae_df_cache_metadata(args: argparse.Namespace) -> dict[str, Any]:
         'dataset': str(args.dataset),
         'dataset_root': str(args.dataset_root),
         'doc_active_k': int(args.doc_active_k),
+        'encode_doc_feature_k': int(args.encode_doc_feature_k),
+        'encode_query_feature_k': int(args.encode_query_feature_k),
         'expected_dim': int(args.expected_dim),
         'expected_features': int(args.expected_features),
         'latent_query_k3': float(args.latent_query_k3),
@@ -1236,7 +1265,7 @@ def stream_posting_candidates(
         from diffsae import SparseDotConfig
         from diffsae.index import encode_sparse_vectors as encode_sparse_fn
 
-        retriever = load_retriever(args.checkpoint, device=device)
+        retriever = load_retriever_for_args(args, device=device)
         scoring = SparseDotConfig(normalize=True, score_scale=20.0)
         doc_sae = retriever.doc_sae or retriever.query_sae
         encode_sparse_vectors = encode_sparse_fn
@@ -1535,7 +1564,7 @@ def load_selected_documents(
 
 def encode_selected_docs(
     *,
-    checkpoint: Path,
+    args: argparse.Namespace,
     rows: dict[str, dict[str, Any]],
     active_k: int,
     batch_size: int,
@@ -1545,7 +1574,7 @@ def encode_selected_docs(
     from diffsae import SparseDotConfig
     from diffsae.index import encode_sparse_vectors
 
-    retriever = load_retriever(checkpoint, device=device)
+    retriever = load_retriever_for_args(args, device=device)
     scoring = SparseDotConfig(normalize=True, score_scale=20.0)
     doc_sae = retriever.doc_sae or retriever.query_sae
     doc_ids = list(rows)
@@ -1752,7 +1781,7 @@ def build_output_rows(
         expected_dim=args.expected_dim,
     )
     selected_sae = encode_selected_docs(
-        checkpoint=args.checkpoint,
+        args=args,
         rows=selected_docs,
         active_k=args.doc_active_k,
         batch_size=args.encode_batch_size,
@@ -1913,7 +1942,7 @@ def main() -> int:
         expected_dim=args.expected_dim,
     )
     query_sae = encode_query_sae(
-        checkpoint=args.checkpoint,
+        args=args,
         query_embeddings=query_embeddings,
         query_ids=query_ids,
         active_k=args.query_active_k,

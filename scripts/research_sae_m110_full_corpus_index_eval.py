@@ -454,7 +454,13 @@ class BM25Index:
         )
 
 
-def load_retriever(checkpoint: Path, *, device: torch.device) -> Any:
+def load_retriever(
+    checkpoint: Path,
+    *,
+    device: torch.device,
+    query_feature_k_override: int | None = None,
+    doc_feature_k_override: int | None = None,
+) -> Any:
     from diffsae import AdaptiveTopKSAE, DifferentiableSparseRetriever
     from diffsae import SparseDotConfig
 
@@ -467,21 +473,32 @@ def load_retriever(checkpoint: Path, *, device: torch.device) -> Any:
         # Infer it from the SAE encoder so PPLX 1024-d checkpoints do not
         # silently fall back to the legacy Snowflake 768-d shape.
         d_model = model_state['query_sae.encoder.weight'].shape[1]
-    def make_sae() -> AdaptiveTopKSAE:
+    query_feature_k = (
+        int(query_feature_k_override)
+        if query_feature_k_override is not None
+        else int(config.get('query_feature_k') or config['feature_k'])
+    )
+    doc_feature_k = (
+        int(doc_feature_k_override)
+        if doc_feature_k_override is not None
+        else int(config.get('doc_feature_k') or config['feature_k'])
+    )
+
+    def make_sae(*, fixed_k: int) -> AdaptiveTopKSAE:
         return AdaptiveTopKSAE(
             d_model=int(d_model),
             n_features=int(config['n_features']),
-            fixed_k=int(config['feature_k']),
+            fixed_k=fixed_k,
             dynamic_k=False,
-            k_max=max(int(config['feature_k']) + 1, int(config['n_features'])),
+            k_max=max(fixed_k + 1, int(config['n_features'])),
         )
 
     has_separate_doc_sae = any(
         str(key).startswith('doc_sae.')
         for key in model_state
     )
-    sae = make_sae()
-    doc_sae = make_sae() if has_separate_doc_sae else None
+    sae = make_sae(fixed_k=query_feature_k)
+    doc_sae = make_sae(fixed_k=doc_feature_k) if has_separate_doc_sae else None
     retriever = DifferentiableSparseRetriever(
         query_sae=sae,
         doc_sae=doc_sae,

@@ -10,6 +10,10 @@ Usage:
 Environment:
   MAX_QUERIES         Defaults to 0.
   LATENT_WEIGHT       Defaults to 0.35.
+  ENCODE_DOC_FEATURE_K
+                       Optional encode-time document fixed_k override.
+  ENCODE_QUERY_FEATURE_K
+                       Optional encode-time query fixed_k override.
   CACHE_PREFIX        Defaults to DATASET.
   CHECKPOINT          Forwarded to M307 builder runner.
   WORK_ROOT           Defaults to /home/huoju.
@@ -37,6 +41,8 @@ OUTPUT_BASE="$3"
 
 MAX_QUERIES="${MAX_QUERIES:-0}"
 LATENT_WEIGHT="${LATENT_WEIGHT:-0.35}"
+ENCODE_DOC_FEATURE_K="${ENCODE_DOC_FEATURE_K:-0}"
+ENCODE_QUERY_FEATURE_K="${ENCODE_QUERY_FEATURE_K:-0}"
 CACHE_PREFIX="${CACHE_PREFIX:-${DATASET}}"
 WORK_ROOT="${WORK_ROOT:-/home/huoju}"
 REPO_ROOT="${REPO_ROOT:-${WORK_ROOT}/Work/II-42-dev}"
@@ -66,6 +72,8 @@ run_gate() {
     LATENT_CANDIDATE_K=300 \
     LATENT_FUSED_CANDIDATE_K=300 \
     LATENT_WEIGHT="${LATENT_WEIGHT}" \
+    ENCODE_DOC_FEATURE_K="${ENCODE_DOC_FEATURE_K}" \
+    ENCODE_QUERY_FEATURE_K="${ENCODE_QUERY_FEATURE_K}" \
     BM25_POSTING_CACHE="${BM25_CACHE}" \
     SAE_POSTING_CACHE="${SAE_CACHE}" \
     SAE_DF_CACHE="${SAE_DF_CACHE}" \
@@ -82,6 +90,8 @@ run_gate() {
     echo "[m310b_cached_gate] output_base=${OUTPUT_BASE}"
     echo "[m310b_cached_gate] max_queries=${MAX_QUERIES}"
     echo "[m310b_cached_gate] latent_weight=${LATENT_WEIGHT}"
+    echo "[m310b_cached_gate] encode_doc_feature_k=${ENCODE_DOC_FEATURE_K}"
+    echo "[m310b_cached_gate] encode_query_feature_k=${ENCODE_QUERY_FEATURE_K}"
     echo "[m310b_cached_gate] bm25_cache=${BM25_CACHE}"
     echo "[m310b_cached_gate] sae_cache=${SAE_CACHE}"
     echo "[m310b_cached_gate] sae_df_cache=${SAE_DF_CACHE}"
