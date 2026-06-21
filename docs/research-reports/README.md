@@ -55,6 +55,7 @@ active root-level plan.
 
 ### Direction And Early Validation
 
+- `rlt-sae-recent-literature-technical-review.zh.md`
 - `sae-latent-sparse-retrieval-literature-and-project-report.md`
 - `sae-latent-sparse-retrieval-direction-report.md`
 - `sae-scifact-first-phase-report.md`
