@@ -10,6 +10,7 @@ Usage:
 Environment:
   MAX_QUERIES         Defaults to 0.
   LATENT_WEIGHT       Defaults to 0.35.
+  ZSCORE_BM25_WEIGHTS Defaults to 0.35,0.40.
   CACHE_PREFIX        Defaults to DATASET.
   CHECKPOINT          Forwarded to M307 builder runner.
   WORK_ROOT           Defaults to /home/huoju.
@@ -37,6 +38,7 @@ OUTPUT_BASE="$3"
 
 MAX_QUERIES="${MAX_QUERIES:-0}"
 LATENT_WEIGHT="${LATENT_WEIGHT:-0.35}"
+ZSCORE_BM25_WEIGHTS="${ZSCORE_BM25_WEIGHTS:-0.35,0.40}"
 CACHE_PREFIX="${CACHE_PREFIX:-${DATASET}}"
 WORK_ROOT="${WORK_ROOT:-/home/huoju}"
 REPO_ROOT="${REPO_ROOT:-${WORK_ROOT}/Work/II-42-dev}"
@@ -82,6 +84,7 @@ run_gate() {
     echo "[m310b_cached_gate] output_base=${OUTPUT_BASE}"
     echo "[m310b_cached_gate] max_queries=${MAX_QUERIES}"
     echo "[m310b_cached_gate] latent_weight=${LATENT_WEIGHT}"
+    echo "[m310b_cached_gate] zscore_bm25_weights=${ZSCORE_BM25_WEIGHTS}"
     echo "[m310b_cached_gate] bm25_cache=${BM25_CACHE}"
     echo "[m310b_cached_gate] sae_cache=${SAE_CACHE}"
     echo "[m310b_cached_gate] sae_df_cache=${SAE_DF_CACHE}"
@@ -119,6 +122,7 @@ PY
             scripts/research_sae_m310_latent_bm25_canary.py \
             --surface-root "${OUT}" \
             --output-json "${OUT}/m310_eval.json" \
+            --zscore-bm25-weights "'"${ZSCORE_BM25_WEIGHTS}"'" \
             --strict'
 
     python3 - "${HIT_ROOT}/m310_eval.json" <<'PY'
@@ -135,6 +139,8 @@ for name in [
     'latent_binary_bm25',
     'bm25_plus_latent_binary_bm25_additive_w0p35',
     'bm25_plus_latent_binary_bm25_additive_w0p5',
+    'bm25_plus_latent_binary_bm25_zscore_w0p35',
+    'bm25_plus_latent_binary_bm25_zscore_w0p4',
 ]:
     row = metrics[name]
     values = ' '.join(f'{metric}={row[metric]:.6f}' for metric in metric_names)

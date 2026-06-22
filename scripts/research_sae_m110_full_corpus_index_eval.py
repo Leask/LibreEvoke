@@ -467,13 +467,23 @@ def load_retriever(checkpoint: Path, *, device: torch.device) -> Any:
         # Infer it from the SAE encoder so PPLX 1024-d checkpoints do not
         # silently fall back to the legacy Snowflake 768-d shape.
         d_model = model_state['query_sae.encoder.weight'].shape[1]
+    n_features = config.get('n_features')
+    if n_features is None:
+        n_features = model_state['query_sae.encoder.weight'].shape[0]
+    feature_k = config.get('feature_k')
+    if feature_k is None:
+        # Some lightweight follow-up checkpoints retain the trained SAE
+        # weights but not the original architecture config. M190/M310B
+        # checkpoints use k=96 internally, then runtime paths clip query/doc
+        # active features separately.
+        feature_k = 96
     def make_sae() -> AdaptiveTopKSAE:
         return AdaptiveTopKSAE(
             d_model=int(d_model),
-            n_features=int(config['n_features']),
-            fixed_k=int(config['feature_k']),
+            n_features=int(n_features),
+            fixed_k=int(feature_k),
             dynamic_k=False,
-            k_max=max(int(config['feature_k']) + 1, int(config['n_features'])),
+            k_max=max(int(feature_k) + 1, int(n_features)),
         )
 
     has_separate_doc_sae = any(

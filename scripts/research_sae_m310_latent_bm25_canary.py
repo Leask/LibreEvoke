@@ -34,6 +34,14 @@ def parse_args() -> argparse.Namespace:
         default='0.05,0.10,0.20,0.35,0.50',
         help='Comma-separated BM25 weights for BM25+latent residual fusion.',
     )
+    parser.add_argument(
+        '--zscore-bm25-weights',
+        default='0.25,0.30,0.35,0.40,0.45,0.50',
+        help=(
+            'Comma-separated BM25 weights for per-query z-score fusion: '
+            'latent_z + weight * bm25_z.'
+        ),
+    )
     parser.add_argument('--strict', action='store_true')
     return parser.parse_args()
 
@@ -74,6 +82,18 @@ def minmax(values: Sequence[float]) -> list[float]:
     if span <= 1.0e-12:
         return [0.0 for _value in values]
     return [(float(value) - low) / span for value in values]
+
+
+def zscore(values: Sequence[float]) -> list[float]:
+    if not values:
+        return []
+    mean = sum(float(value) for value in values) / len(values)
+    variance = (
+        sum((float(value) - mean) ** 2 for value in values)
+        / max(1, len(values))
+    )
+    std = math.sqrt(max(1.0e-12, variance))
+    return [(float(value) - mean) / std for value in values]
 
 
 def bm25_tf(
@@ -133,6 +153,20 @@ def additive_fusion(
 ) -> list[float]:
     primary_norm = minmax(primary)
     secondary_norm = minmax(secondary)
+    return [
+        first + weight * second
+        for first, second in zip(primary_norm, secondary_norm)
+    ]
+
+
+def zscore_fusion(
+    *,
+    primary: Sequence[float],
+    secondary: Sequence[float],
+    weight: float,
+) -> list[float]:
+    primary_norm = zscore(primary)
+    secondary_norm = zscore(secondary)
     return [
         first + weight * second
         for first, second in zip(primary_norm, secondary_norm)
@@ -232,6 +266,7 @@ def evaluate_rows(
     b: float,
     query_k3: float,
     weights: Sequence[float],
+    zscore_weights: Sequence[float],
     strict: bool,
 ) -> dict[str, Any]:
     relevant_rows: list[set[str]] = []
@@ -336,6 +371,19 @@ def evaluate_rows(
                         top_k=top_k,
                     ),
                 )
+            for weight in zscore_weights:
+                suffix = str(weight).replace('.', 'p')
+                rankings[f'bm25_plus_{latent_name}_zscore_w{suffix}'].append(
+                    rank(
+                        doc_ids,
+                        zscore_fusion(
+                            primary=scores,
+                            secondary=bm25_scores,
+                            weight=weight,
+                        ),
+                        top_k=top_k,
+                    ),
+                )
 
     if not relevant_rows:
         raise ValueError('no evaluable rows')
@@ -390,6 +438,7 @@ def main() -> int:
         b=args.b,
         query_k3=args.query_k3,
         weights=parse_weights(args.fusion_bm25_weights),
+        zscore_weights=parse_weights(args.zscore_bm25_weights),
         strict=args.strict,
     )
     result['config'] = {
@@ -400,6 +449,7 @@ def main() -> int:
         'b': args.b,
         'query_k3': args.query_k3,
         'fusion_bm25_weights': parse_weights(args.fusion_bm25_weights),
+        'zscore_bm25_weights': parse_weights(args.zscore_bm25_weights),
         'strict': bool(args.strict),
     }
     args.output_json.parent.mkdir(parents=True, exist_ok=True)
