@@ -1,0 +1,270 @@
+{
+  "created_at": "2026-06-23",
+  "decision": {
+    "main_candidate": "C_main",
+    "status": "promote_b5_step1500",
+    "b13_status": "do_not_start",
+    "reason": "B10/B11/B12 high-DF causal audit did not identify high-DF as a concrete quality or candidate-generation failure for B5 step1500."
+  },
+  "report_path": "docs/research-reports/q2-stageb-b5-b13-promotion-closure-report.zh.md",
+  "delivery_manifest": {
+    "json_path": "docs/research-reports/q2-stageb-delivery-manifest.json",
+    "report_path": "docs/research-reports/q2-stageb-delivery-manifest.zh.md",
+    "runtime_noharm_validation_json": "docs/research-reports/q2-stageb-runtime-noharm-validation.json",
+    "runtime_noharm_validation_report": "docs/research-reports/q2-stageb-runtime-noharm-validation-report.zh.md",
+    "runtime_noharm_validation_plan": "docs/research-reports/q2-stageb-runtime-noharm-validation-plan.zh.md"
+  },
+  "plan_completion_summary": "docs/research-reports/q2-stageb-b5-b13-plan-completion-summary.zh.md",
+  "checkpoint_aliases": {
+    "report_path": "docs/research-reports/q2-stageb-checkpoint-aliases.zh.md",
+    "json_path": "docs/research-reports/q2-stageb-checkpoint-aliases.json",
+    "default_alias": "q2_stageb_current"
+  },
+  "downstream_gate": {
+    "report_path": "docs/research-reports/q2-stageb-b5-step1500-noharm-cost-gate.zh.md",
+    "json_path": "docs/research-reports/q2-stageb-b5-step1500-noharm-cost-gate.json",
+    "status": "b5_step1500_passes_m311_macro_promotion_but_strict_noharm_cost_is_mixed",
+    "strict_trec_qrels_status": "fail_for_b5_step1500",
+    "b13_status": "do_not_start"
+  },
+  "toprank_gap_audit": {
+    "report_path": "docs/research-reports/q2-stageb-b16-m311-toprank-gap-audit.zh.md",
+    "json_path": "docs/research-reports/q2-stageb-b16-m311-toprank-gap-audit.json",
+    "remote_output_dir": "/home/huoju/leask/runs/ii42-q2-stageb-b16-m311-toprank-rankings-v1",
+    "status": "completed",
+    "decision": "use_as_targeted_pair_audit_seed_do_not_train_directly"
+  },
+  "judged_pair_audit": {
+    "report_path": "docs/research-reports/q2-stageb-b16-judged-pair-audit.zh.md",
+    "json_path": "docs/research-reports/q2-stageb-b16-judged-pair-audit.json",
+    "remote_json": "/home/huoju/leask/runs/ii42-q2-stageb-b16-m311-toprank-rankings-v1/q2_stageb_b16_judged_pair_audit.json",
+    "status": "completed",
+    "safe_judged_negative_pairs": 0,
+    "decision": "do_not_start_repair_training_from_m311_unjudged_blockers"
+  },
+  "llm_pseudo_adjudication": {
+    "report_path": "docs/research-reports/q2-stageb-b16-llm-pseudo-adjudication-v1.zh.md",
+    "json_path": "docs/research-reports/q2-stageb-b16-llm-pseudo-adjudication-v1.json",
+    "labels_jsonl": "docs/research-reports/q2-stageb-b16-llm-pseudo-adjudication-v1.jsonl",
+    "status": "completed",
+    "pairs_total": 60,
+    "weak_negative_candidates": 55,
+    "trainable_without_additional_gate": false,
+    "decision": "weak_label_seed_only_do_not_promote_to_official_qrel"
+  },
+  "llm_pseudo_smoke_dataset": {
+    "report_path": "docs/research-reports/q2-stageb-b16-llm-pseudo-smoke-dataset-v1.zh.md",
+    "manifest_path": "docs/research-reports/q2-stageb-b16-llm-pseudo-smoke-dataset-v1/manifest.json",
+    "weak_pairs_jsonl": "docs/research-reports/q2-stageb-b16-llm-pseudo-smoke-dataset-v1/weak_pairs.jsonl",
+    "excluded_pairs_jsonl": "docs/research-reports/q2-stageb-b16-llm-pseudo-smoke-dataset-v1/excluded_pairs.jsonl",
+    "status": "completed",
+    "included_pairs": 55,
+    "excluded_pairs": 5,
+    "trainable_without_additional_gate": false,
+    "decision": "dataset_ready_for_bounded_weak_label_smoke_design_only"
+  },
+  "weakpair_smoke_plan": {
+    "report_path": "docs/research-reports/q2-stageb-b16-weakpair-smoke-plan.zh.md",
+    "json_path": "docs/research-reports/q2-stageb-b16-weakpair-smoke-plan.json",
+    "status": "completed",
+    "ready_for_training": false,
+    "decision": "weak_pairs_are_not_direct_train_root"
+  },
+  "pseudo_pair_candidate_root": {
+    "report_path": "docs/research-reports/q2-stageb-b16-pseudo-pair-root-v1.zh.md",
+    "manifest_path": "docs/research-reports/q2-stageb-b16-pseudo-pair-root-v1.manifest.json",
+    "remote_root": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-root-v1",
+    "status": "completed",
+    "candidate_rows": 55,
+    "candidate_k": 2,
+    "loader_dry_run": {
+      "kept_rows": 55,
+      "pair_mask_sum": 55.0,
+      "dropped_rows": 0
+    },
+    "trainable_without_additional_gate": false,
+    "decision": "candidate_root_ready_for_loader_only_not_formal_training"
+  },
+  "pseudo_pair_plumbing_smoke": {
+    "report_path": "docs/research-reports/q2-stageb-b16-pseudo-pair-plumbing-smoke-v1.zh.md",
+    "json_path": "docs/research-reports/q2-stageb-b16-pseudo-pair-plumbing-smoke-v1.json",
+    "summary_path": "docs/research-reports/q2-stageb-b16-pseudo-pair-plumbing-smoke-v1.summary.json",
+    "remote_output_dir": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1",
+    "log_path": "/home/huoju/leask/logs/ii42_q2_stageb_b16_pseudo_pair_plumbing_smoke_v1.log",
+    "status": "completed",
+    "steps": 20,
+    "candidate_k": 2,
+    "loss_row_pairwise_preference": 1.0,
+    "step20_loss_row_pairwise_preference": 2.17109751701355,
+    "step20_hit1": 0.0181818176060915,
+    "step20_mrr20": 0.5090909004211426,
+    "promotion_status": "do_not_promote",
+    "decision": "plumbing_pass_quality_no_improvement"
+  },
+  "candidates": {
+    "C_main": {
+      "name": "B5 step1500",
+      "role": "current_main",
+      "checkpoint": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/bm25sae_stageb_step1500.pt",
+      "decision": "promote",
+      "notes": [
+        "Best M311 macro MRR@20 and MAP@100 among frozen candidates.",
+        "High-DF H4 fixed mask has zero macro delta in the causal audit.",
+        "Use as default for downstream runtime/noharm validation."
+      ]
+    },
+    "C_safe": {
+      "name": "B2 step6000",
+      "role": "lower_concentration_fallback",
+      "checkpoint": "/home/huoju/leask/runs/ii42-q2-stageb-b2-main-a1-h160-clean-ce-q64d96-m310profile-b9000-v1/bm25sae_stageb_step6000.pt",
+      "decision": "fallback",
+      "notes": [
+        "Lower top1pct postings share, DF Gini, and crossing than B5 step1500.",
+        "Raw postings and accepted docs are higher than B5 step1500 in M313 macro.",
+        "Keep for strict noharm or concentration-risk rollback."
+      ]
+    },
+    "C_official_diag": {
+      "name": "B5 step2500",
+      "role": "official_oriented_diagnostic",
+      "checkpoint": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/bm25sae_stageb_step2500.pt",
+      "decision": "diagnostic_only",
+      "notes": [
+        "Best official sparse MRR/MAP/Recall among frozen candidates.",
+        "Strong TREC and oldpos reference point.",
+        "Not default because M311 is weaker than B5 step1500 and concentration is higher."
+      ]
+    }
+  },
+  "metrics": {
+    "m311_macro_bm25_latent_bm25_score_fusion": {
+      "C_main": {
+        "mrr20": 0.165708,
+        "ndcg10": 0.180414,
+        "recall100": 0.504613,
+        "map100": 0.109107
+      },
+      "C_safe": {
+        "mrr20": 0.163219,
+        "ndcg10": 0.178031,
+        "recall100": 0.504517,
+        "map100": 0.106013
+      },
+      "C_official_diag": {
+        "mrr20": 0.163996,
+        "ndcg10": 0.178514,
+        "recall100": 0.503339,
+        "map100": 0.108185
+      }
+    },
+    "official_sparse_macro_bm25_sae_policy_sparse_bm25": {
+      "C_main": {
+        "mrr20": 0.161711,
+        "ndcg10": 0.174871,
+        "recall100": 0.506024,
+        "map100": 0.10473
+      },
+      "C_safe": {
+        "mrr20": 0.161438,
+        "ndcg10": 0.176995,
+        "recall100": 0.505987,
+        "map100": 0.104592
+      },
+      "C_official_diag": {
+        "mrr20": 0.162591,
+        "ndcg10": 0.175809,
+        "recall100": 0.506132,
+        "map100": 0.105905
+      }
+    },
+    "oldpos": {
+      "C_main": {
+        "all_hit20": 0.882056,
+        "all_mrr20": 0.683793,
+        "injected_hit20": 0.840625,
+        "injected_mrr20": 0.539863
+      },
+      "C_safe": {
+        "all_hit20": 0.854114,
+        "all_mrr20": 0.634068,
+        "injected_hit20": 0.83125,
+        "injected_mrr20": 0.501306
+      },
+      "C_official_diag": {
+        "all_hit20": 0.884073,
+        "all_mrr20": 0.690122,
+        "injected_hit20": 0.838542,
+        "injected_mrr20": 0.54229
+      }
+    },
+    "m313_geometry_macro": {
+      "C_main": {
+        "top1pct_share": 0.231856,
+        "df_gini": 0.731386,
+        "query_highdf_mass": 0.000477,
+        "latent_recall100": 0.033581,
+        "latent_recall1000": 0.185567,
+        "postings": 2341.6,
+        "accepted": 2175.7,
+        "crossing": 51.3
+      },
+      "C_safe": {
+        "top1pct_share": 0.216499,
+        "df_gini": 0.717373,
+        "query_highdf_mass": 0.00046,
+        "latent_recall100": 0.029786,
+        "latent_recall1000": 0.178696,
+        "postings": 2661.6,
+        "accepted": 2460.6,
+        "crossing": 47.3
+      },
+      "C_official_diag": {
+        "top1pct_share": 0.233336,
+        "df_gini": 0.732761,
+        "query_highdf_mass": 0.000472,
+        "latent_recall100": 0.033862,
+        "latent_recall1000": 0.187318,
+        "postings": 2308.0,
+        "accepted": 2145.5,
+        "crossing": 53.0
+      }
+    },
+    "highdf_audit_b5_step1500": {
+      "fixed_h4_bm25_m310_semantic_score_fusion": {
+        "delta_mrr20": 0.0,
+        "delta_map100": 0.0
+      },
+      "dynamic_df_gt_0_12_final_all": {
+        "delta_mrr20": 0.000303,
+        "delta_map100": 0.00029,
+        "delta_recall100": -0.001931
+      },
+      "b11_candidate_gen_nonhead_rerank_full": {
+        "delta_mrr20": 0.0,
+        "delta_map100": 0.0
+      },
+      "b11_rerank_nonhead": {
+        "delta_mrr20": -0.000006,
+        "delta_map100": 0.000002
+      }
+    }
+  },
+  "source_artifacts": {
+    "m311_b5": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-m311-checkpoint-sweep-v1",
+    "m311_b2": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-m311-checkpoint-sweep-v1",
+    "official_sparse_b5": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-official-sparse-checkpoint-sweep-v1",
+    "official_sparse_b2": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-official-sparse-checkpoint-sweep-v1",
+    "trec_b5": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-trec-qrels-gate-v1",
+    "trec_b2": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-trec-qrels-gate-v1",
+    "oldpos_b5": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-oldpos-bucket-eval-v1",
+    "oldpos_b2": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-oldpos-bucket-eval-v1",
+    "m313_b5": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-m313-geometry-audit-v1",
+    "m313_b2": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-m313-geometry-audit-v1",
+    "highdf_audit": "/home/huoju/leask/runs/ii42-q2-stageb-b10-b12-highdf-causal-audit-v1",
+    "b16_llm_pseudo_adjudication": "docs/research-reports/q2-stageb-b16-llm-pseudo-adjudication-v1.json",
+    "b16_llm_pseudo_smoke_dataset": "docs/research-reports/q2-stageb-b16-llm-pseudo-smoke-dataset-v1/manifest.json",
+    "b16_pseudo_pair_root": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-root-v1",
+    "b16_pseudo_pair_root_manifest": "docs/research-reports/q2-stageb-b16-pseudo-pair-root-v1.manifest.json",
+    "b16_pseudo_pair_plumbing_smoke": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1"
+  }
+}

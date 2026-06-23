@@ -1,0 +1,65 @@
+{
+  "report_id": "q2_stageb_b16_pseudo_pair_plumbing_smoke_v1",
+  "created_utc": "2026-06-23",
+  "status": "completed",
+  "run_kind": "bounded_pairwise_plumbing_smoke",
+  "not_a_promotion_candidate": true,
+  "remote_output_dir": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1",
+  "log_path": "/home/huoju/leask/logs/ii42_q2_stageb_b16_pseudo_pair_plumbing_smoke_v1.log",
+  "summary_json": "docs/research-reports/q2-stageb-b16-pseudo-pair-plumbing-smoke-v1.summary.json",
+  "init_checkpoint": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/bm25sae_stageb_step1500.pt",
+  "train_root": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-root-v1",
+  "eval_root": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-root-v1",
+  "configuration": {
+    "steps": 20,
+    "candidate_k": 2,
+    "batch_size": 16,
+    "eval_every": 10,
+    "save_checkpoint_steps": [
+      10,
+      20
+    ],
+    "loss_row_pairwise_preference": 1.0,
+    "row_pairwise_margin": 0.05,
+    "all_other_training_losses": 0.0,
+    "bm25_weight": 0.0,
+    "torch_compile": "off",
+    "gpu_policy": "GPU0 only"
+  },
+  "loader_preflight": {
+    "kept_rows": 55,
+    "pair_mask_sum": 55.0,
+    "dropped_rows": 0
+  },
+  "events": {
+    "step10": {
+      "loss": 2.17109751701355,
+      "loss_row_pairwise_preference": 2.17109751701355,
+      "selection_metric": 1.5090909004211426,
+      "bm25_sae_model_hit1": 0.0181818176060915,
+      "bm25_sae_model_mrr20": 0.5090909004211426
+    },
+    "step20": {
+      "loss": 2.17109751701355,
+      "loss_row_pairwise_preference": 2.17109751701355,
+      "selection_metric": 1.5090909004211426,
+      "bm25_sae_model_hit1": 0.0181818176060915,
+      "bm25_sae_model_mrr20": 0.5090909004211426
+    }
+  },
+  "saved_step_checkpoints": {
+    "10": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1/bm25sae_stageb_step10.pt",
+    "20": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1/bm25sae_stageb_step20.pt",
+    "best": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1/bm25sae_stageb_best.pt"
+  },
+  "code_adjustments": [
+    "Added a training-script compatibility wrapper so old diffsae retrievers without active-k override support can still run fixed-k profiles.",
+    "Changed the smoke runner selection metric from hit@2 to hit@20 because rank_metrics emits hit@1/5/10/20 and mrr@10/20."
+  ],
+  "decision": {
+    "plumbing_status": "pass",
+    "quality_status": "no_improvement_in_20_step_smoke",
+    "promotion_status": "do_not_promote",
+    "recommended_next_step": "Do not continue this pseudo-pair root as formal repair training without a real candidate root with non-placeholder scores or an explicitly reviewed loss-only experiment design."
+  }
+}

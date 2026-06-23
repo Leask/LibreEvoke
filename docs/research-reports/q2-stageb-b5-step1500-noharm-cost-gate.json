@@ -1,0 +1,198 @@
+{
+  "created_at": "2026-06-23",
+  "report_path": "docs/research-reports/q2-stageb-b5-step1500-noharm-cost-gate.zh.md",
+  "decision": {
+    "main_candidate": "b5_step1500",
+    "promotion_status": "promote_as_m311_main",
+    "strict_noharm_status": "mixed",
+    "strict_trec_qrels_status": "fail",
+    "b13_status": "do_not_start",
+    "summary": "B5 step1500 passes M311 macro promotion but is not a universal strict noharm/cost winner. Keep B2 step6000 as lower-concentration fallback and B5 step2500 as official/TREC/oldpos diagnostic."
+  },
+  "candidates": {
+    "b5_step1500": {
+      "role": "main_m311_candidate",
+      "checkpoint": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/bm25sae_stageb_step1500.pt"
+    },
+    "b2_step6000": {
+      "role": "lower_concentration_fallback",
+      "checkpoint": "/home/huoju/leask/runs/ii42-q2-stageb-b2-main-a1-h160-clean-ce-q64d96-m310profile-b9000-v1/bm25sae_stageb_step6000.pt"
+    },
+    "b5_step2500": {
+      "role": "official_trec_oldpos_diagnostic",
+      "checkpoint": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/bm25sae_stageb_step2500.pt"
+    }
+  },
+  "gates": {
+    "m311_macro_promotion": {
+      "status": "pass",
+      "scorer": "bm25_latent_bm25_score_fusion",
+      "metrics": {
+        "b5_step1500": {
+          "mrr20": 0.165708,
+          "ndcg10": 0.180414,
+          "recall100": 0.504613,
+          "map100": 0.109107
+        },
+        "b2_step6000": {
+          "mrr20": 0.163219,
+          "ndcg10": 0.178031,
+          "recall100": 0.504517,
+          "map100": 0.106013
+        },
+        "b5_step2500": {
+          "mrr20": 0.163996,
+          "ndcg10": 0.178514,
+          "recall100": 0.503339,
+          "map100": 0.108185
+        }
+      },
+      "delta_b5_step1500_vs_b2_step6000": {
+        "mrr20": 0.002489,
+        "ndcg10": 0.002383,
+        "recall100": 0.000096,
+        "map100": 0.003093
+      }
+    },
+    "m311_per_domain_noharm": {
+      "status": "mixed",
+      "delta_b5_step1500_vs_b2_step6000": {
+        "fiqa": {
+          "mrr20": 0.002254,
+          "ndcg10": 0.002067,
+          "recall100": -0.005221,
+          "map100": 0.001504
+        },
+        "nfcorpus": {
+          "mrr20": -0.002059,
+          "ndcg10": -0.000839,
+          "recall100": 0.002175,
+          "map100": -0.000369
+        },
+        "scifact": {
+          "mrr20": 0.007273,
+          "ndcg10": 0.005922,
+          "recall100": 0.003333,
+          "map100": 0.008145
+        }
+      }
+    },
+    "official_sparse": {
+      "status": "mixed",
+      "scorer": "macro_bm25_sae_policy_sparse_bm25",
+      "metrics": {
+        "b5_step1500": {
+          "mrr20": 0.161711,
+          "ndcg10": 0.174871,
+          "recall100": 0.506024,
+          "map100": 0.10473
+        },
+        "b2_step6000": {
+          "mrr20": 0.161438,
+          "ndcg10": 0.176995,
+          "recall100": 0.505987,
+          "map100": 0.104592
+        },
+        "b5_step2500": {
+          "mrr20": 0.162591,
+          "ndcg10": 0.175809,
+          "recall100": 0.506132,
+          "map100": 0.105905
+        }
+      },
+      "delta_b5_step1500_vs_b2_step6000": {
+        "mrr20": 0.000273,
+        "ndcg10": -0.002123,
+        "recall100": 0.000036,
+        "map100": 0.000137
+      }
+    },
+    "trec_qrels": {
+      "status": "fail_for_b5_step1500_strict_gate",
+      "bm25_weight": 0.75,
+      "note": "B5 step1500 is weaker than B2 step6000 and B5 step2500 on trec2020_g0, and weaker on g01 NDCG/MAP."
+    },
+    "oldpos": {
+      "status": "pass_vs_b2_mixed_vs_b5_step2500",
+      "metrics": {
+        "b5_step1500": {
+          "all_hit20": 0.882056,
+          "all_mrr20": 0.683793,
+          "injected_hit20": 0.840625,
+          "injected_mrr20": 0.539863
+        },
+        "b2_step6000": {
+          "all_hit20": 0.854114,
+          "all_mrr20": 0.634068,
+          "injected_hit20": 0.83125,
+          "injected_mrr20": 0.501306
+        },
+        "b5_step2500": {
+          "all_hit20": 0.884073,
+          "all_mrr20": 0.690122,
+          "injected_hit20": 0.838542,
+          "injected_mrr20": 0.54229
+        }
+      }
+    },
+    "cost_geometry": {
+      "status": "mixed",
+      "metric_note": "top1pct_live_share is top1pct_live_postings_share; accepted is accumulator_entries.",
+      "metrics": {
+        "b5_step1500": {
+          "top1pct_live_share": 0.226704,
+          "df_gini": 0.731386,
+          "query_highdf_mass": 0.000477,
+          "postings_touched": 2341.6,
+          "accepted": 2175.7,
+          "crossing": 51.3
+        },
+        "b2_step6000": {
+          "top1pct_live_share": 0.211874,
+          "df_gini": 0.717373,
+          "query_highdf_mass": 0.00046,
+          "postings_touched": 2661.6,
+          "accepted": 2460.6,
+          "crossing": 47.3
+        },
+        "b5_step2500": {
+          "top1pct_live_share": 0.228163,
+          "df_gini": 0.732761,
+          "query_highdf_mass": 0.000472,
+          "postings_touched": 2308.0,
+          "accepted": 2145.5,
+          "crossing": 53.0
+        }
+      }
+    },
+    "highdf_causal": {
+      "status": "pass_for_no_b13",
+      "b5_step1500_fixed_h4": {
+        "delta_mrr20": 0.0,
+        "delta_map100": 0.0
+      },
+      "b5_step1500_dynamic_df_gt_0_12_final_all": {
+        "delta_mrr20": 0.000303,
+        "delta_map100": 0.00029,
+        "delta_recall100": -0.001931
+      },
+      "b11_candidate_gen_nonhead_rerank_full": {
+        "delta_mrr20": 0.0,
+        "delta_map100": 0.0
+      }
+    }
+  },
+  "source_artifacts": {
+    "m311_b5": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-m311-checkpoint-sweep-v1",
+    "m311_b2": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-m311-checkpoint-sweep-v1",
+    "official_sparse_b5": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-official-sparse-checkpoint-sweep-v1",
+    "official_sparse_b2": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-official-sparse-checkpoint-sweep-v1",
+    "trec_b5": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-trec-qrels-gate-v1",
+    "trec_b2": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-trec-qrels-gate-v1",
+    "oldpos_b5": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-oldpos-bucket-eval-v1",
+    "oldpos_b2": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-oldpos-bucket-eval-v1",
+    "m313_b5": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-m313-geometry-audit-v1",
+    "m313_b2": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-m313-geometry-audit-v1",
+    "highdf_audit": "/home/huoju/leask/runs/ii42-q2-stageb-b10-b12-highdf-causal-audit-v1"
+  }
+}

@@ -75,6 +75,18 @@ def parse_args() -> argparse.Namespace:
         help='Optional post-hoc top-k clipping for query sparse atoms.',
     )
     parser.add_argument(
+        '--encode-doc-feature-k',
+        type=int,
+        default=0,
+        help='Optional encode-time fixed_k override for document SAE atoms.',
+    )
+    parser.add_argument(
+        '--encode-query-feature-k',
+        type=int,
+        default=0,
+        help='Optional encode-time fixed_k override for query SAE atoms.',
+    )
+    parser.add_argument(
         '--max-df-ratio',
         type=float,
         default=1.0,
@@ -91,6 +103,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--score-fusion-sae-weight', type=float, default=1.0)
     parser.add_argument('--score-fusion-bm25-weight', type=float, default=1.0)
     parser.add_argument('--score-fusion-dense-weight', type=float, default=1.0)
+    parser.add_argument(
+        '--sparse-dot-idf-mode',
+        choices=['none', 'query', 'symmetric'],
+        default='none',
+        help=(
+            'Optional detached IDF weighting for SAE sparse-dot evaluation. '
+            'query applies idf^gamma to query sparse values only; symmetric '
+            'applies idf^(gamma/2) to query and document values.'
+        ),
+    )
+    parser.add_argument('--sparse-dot-idf-gamma', type=float, default=0.0)
     parser.add_argument(
         '--bm25-sae-fusion-mode',
         choices=['additive', 'residual', 'excess', 'checkpoint'],
@@ -928,6 +951,43 @@ def sparse_df_counter(vectors: Sequence[Any]) -> Counter[int]:
     return counts
 
 
+def idf_weights_from_df(
+    doc_df: Counter[int],
+    *,
+    doc_count: int,
+    gamma: float,
+) -> dict[int, float]:
+    if float(gamma) < 0.0:
+        raise ValueError('--sparse-dot-idf-gamma must be non-negative')
+    weights: dict[int, float] = {}
+    total = max(1.0, float(doc_count))
+    for atom, count in doc_df.items():
+        df = float(count)
+        idf = math.log1p((total - df + 0.5) / max(df + 0.5, 1.0e-8))
+        weights[int(atom)] = max(0.0, idf) ** float(gamma)
+    return weights
+
+
+def weight_sparse_vectors(
+    vectors: Sequence[Any],
+    atom_weights: dict[int, float],
+) -> list[Any]:
+    from diffsae.index import SparseVector
+
+    weighted = []
+    for vector in vectors:
+        indices = vector.indices.cpu()
+        values = vector.values.cpu().float()
+        if indices.numel() > 0:
+            weights = torch.tensor(
+                [atom_weights.get(int(index), 0.0) for index in indices.tolist()],
+                dtype=values.dtype,
+            )
+            values = values * weights
+        weighted.append(SparseVector(indices=indices, values=values))
+    return weighted
+
+
 def main() -> int:
     args = parse_args()
     started = time.perf_counter()
@@ -970,7 +1030,12 @@ def main() -> int:
         from diffsae.index import encode_sparse_vectors
 
         log_progress(f'loading SAE checkpoint {args.checkpoint}')
-        retriever = load_retriever(args.checkpoint, device=device)
+        retriever = load_retriever(
+            args.checkpoint,
+            device=device,
+            query_feature_k_override=args.encode_query_feature_k or None,
+            doc_feature_k_override=args.encode_doc_feature_k or None,
+        )
         fusion_calibrator = load_fusion_calibrator(args.checkpoint)
         if bm25_sae_fusion_mode == 'checkpoint':
             bm25_sae_fusion_mode = load_checkpoint_fusion_mode(args.checkpoint)
@@ -993,17 +1058,39 @@ def main() -> int:
                 active_k=args.doc_active_k,
             )
         allowed_query_atoms = None
+        needs_sparse_idf = (
+            str(args.sparse_dot_idf_mode) != 'none'
+            and float(args.sparse_dot_idf_gamma) != 0.0
+        )
+        doc_df = sparse_df_counter(doc_vectors) if (
+            needs_sparse_idf or args.max_df_ratio < 1.0
+        ) else Counter()
         if args.max_df_ratio < 1.0:
             max_df = int(args.max_df_ratio * max(1, len(doc_vectors)))
             log_progress(
                 'building SAE DF allow-list '
                 f'max_df_ratio={args.max_df_ratio:g} max_df={max_df}',
             )
-            doc_df = sparse_df_counter(doc_vectors)
             allowed_query_atoms = {
                 atom for atom, count in doc_df.items()
                 if count <= max_df
             }
+        sparse_idf_weights: dict[int, float] = {}
+        if needs_sparse_idf:
+            gamma = float(args.sparse_dot_idf_gamma)
+            if str(args.sparse_dot_idf_mode) == 'symmetric':
+                gamma *= 0.5
+            sparse_idf_weights = idf_weights_from_df(
+                doc_df,
+                doc_count=len(doc_vectors),
+                gamma=gamma,
+            )
+            if str(args.sparse_dot_idf_mode) == 'symmetric':
+                log_progress(
+                    'applying symmetric sparse-dot IDF weights to documents '
+                    f'gamma={args.sparse_dot_idf_gamma:g}',
+                )
+                doc_vectors = weight_sparse_vectors(doc_vectors, sparse_idf_weights)
         log_progress('building sparse inverted index')
         sparse_index, sparse_backend_name = build_sparse_index(
             backend=args.sparse_index_backend,
@@ -1039,6 +1126,13 @@ def main() -> int:
                 active_k=0,
                 allowed=allowed_query_atoms,
             )
+        if needs_sparse_idf:
+            log_progress(
+                'applying sparse-dot IDF weights to queries '
+                f'mode={args.sparse_dot_idf_mode} '
+                f'gamma={args.sparse_dot_idf_gamma:g}',
+            )
+            query_vectors = weight_sparse_vectors(query_vectors, sparse_idf_weights)
         log_progress('searching sparse index')
         sae_rankings, sae_stats = search_sparse_index(
             sparse_index=sparse_index,
@@ -1193,6 +1287,10 @@ def main() -> int:
     }
     if sae_stats:
         diagnostics['sae'] = average_metrics(sae_stats)
+        diagnostics['sae_sparse_dot_idf'] = {
+            'gamma': float(args.sparse_dot_idf_gamma),
+            'mode': str(args.sparse_dot_idf_mode),
+        }
     payload = {
         'config': {
             key: str(value) if isinstance(value, Path) else value

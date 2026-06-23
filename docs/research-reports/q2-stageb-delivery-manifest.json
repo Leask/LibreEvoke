@@ -1,0 +1,322 @@
+{
+  "schema_version": 1,
+  "manifest_type": "ii42_q2_stageb_delivery_package_manifest",
+  "created_at": "2026-06-23",
+  "stage": "Q2-StageB",
+  "status": "frozen",
+  "not_a_product_runtime_checkout": true,
+  "default_alias": "q2_stageb_current",
+  "decision": {
+    "summary": "Freeze B5 step1500 as M311-main current checkpoint, B2 step6000 as strict lower-concentration fallback, and B5 step2500 as official/TREC/oldpos diagnostic. Do not continue B13/B14/B15/B16 training lines.",
+    "next_stage": "runtime_noharm_cost_official_sparse_validation",
+    "training_status": "stop_checkpoint_training"
+  },
+  "non_interchangeability_contract": {
+    "q2_stageb_current": "M311-main quality profile. Do not substitute for strict fallback or official/TREC diagnostic without rerunning the relevant gate.",
+    "q2_stageb_safe": "Strict lower-concentration fallback and safe/cost profile. Do not treat as the M311-main quality winner.",
+    "q2_stageb_official_diag": "Official/TREC/oldpos diagnostic reference only. Do not promote to default because M311 is weaker than B5 step1500 and concentration is higher."
+  },
+  "checkpoints": {
+    "q2_stageb_current": {
+      "candidate_id": "C_main",
+      "name": "B5 step1500",
+      "role": "m311_main_quality_profile",
+      "path": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/bm25sae_stageb_step1500.pt",
+      "local_exists": false,
+      "remote_verified": true,
+      "sha256": "9dabda2194bbe380b152f7f33d6df236e57f06c3dd4978027fbc5cd357cdda80",
+      "size_bytes": 268616621,
+      "decision": "promote_as_current",
+      "gate_status": {
+        "m311_macro_promotion": "pass",
+        "strict_noharm": "mixed",
+        "official_sparse": "mixed",
+        "trec_qrels": "fail_for_strict_trec_first_gate",
+        "oldpos": "pass_vs_b2_mixed_vs_b5_step2500",
+        "cost_geometry": "mixed",
+        "highdf_causal": "pass_for_no_b13"
+      }
+    },
+    "q2_stageb_safe": {
+      "candidate_id": "C_safe",
+      "name": "B2 step6000",
+      "role": "strict_lower_concentration_fallback",
+      "path": "/home/huoju/leask/runs/ii42-q2-stageb-b2-main-a1-h160-clean-ce-q64d96-m310profile-b9000-v1/bm25sae_stageb_step6000.pt",
+      "local_exists": false,
+      "remote_verified": true,
+      "sha256": "3ef803f1dee6ba70ba6e3b6b8c4a80031fd4b8fe57069ccdc71f1998a8e4d761",
+      "size_bytes": 268616557,
+      "decision": "retain_as_safe_fallback",
+      "gate_status": {
+        "m311_macro_promotion": "not_main",
+        "strict_noharm": "fallback_reference",
+        "official_sparse": "ndcg_reference",
+        "trec_qrels": "fallback_reference",
+        "oldpos": "weaker_than_b5_family",
+        "cost_geometry": "lower_concentration_higher_raw_traversal"
+      }
+    },
+    "q2_stageb_official_diag": {
+      "candidate_id": "C_official_diag",
+      "name": "B5 step2500",
+      "role": "official_trec_oldpos_diagnostic_only",
+      "path": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/bm25sae_stageb_step2500.pt",
+      "local_exists": false,
+      "remote_verified": true,
+      "sha256": "091ca7ad8a127b8635ad748aa74a4b3567c3127e0ddf9afdc84644364a88845e",
+      "size_bytes": 268616621,
+      "decision": "retain_as_diagnostic_only",
+      "gate_status": {
+        "m311_macro_promotion": "weaker_than_b5_step1500",
+        "official_sparse": "best_mrr_map_recall_reference",
+        "trec_qrels": "strong_reference",
+        "oldpos": "strong_reference",
+        "cost_geometry": "higher_concentration_than_b5_step1500"
+      }
+    }
+  },
+  "deploy_profiles": {
+    "quality_profile": {
+      "alias": "q2_stageb_current",
+      "checkpoint": "B5 step1500",
+      "use_when": "M311-main quality is the deployment objective and strict/cost gates accept the mixed risk."
+    },
+    "safe_cost_profile": {
+      "alias": "q2_stageb_safe",
+      "checkpoint": "B2 step6000",
+      "use_when": "Runtime/cost/concentration or strict noharm gate outweighs B5 step1500 quality gain."
+    },
+    "diagnostic_profile": {
+      "alias": "q2_stageb_official_diag",
+      "checkpoint": "B5 step2500",
+      "use_when": "Official sparse, TREC, or oldpos analysis needs a reference point; not a default deploy profile."
+    }
+  },
+  "frozen_runtime_config": {
+    "m311_main": {
+      "datasets": [
+        "scifact",
+        "nfcorpus",
+        "fiqa"
+      ],
+      "primary_scorer": "bm25_latent_bm25_score_fusion",
+      "fusion_mode": "additive",
+      "bm25_weight": 0.75,
+      "m310_latent_weight": 1.0,
+      "m310_sparse_weight": 1.0,
+      "max_df_ratio": 0.12,
+      "query_active_k": 64,
+      "doc_active_k": 96,
+      "encode_query_feature_k": 64,
+      "encode_doc_feature_k": 96,
+      "latent_bm25": {
+        "k1": 1.2,
+        "b": 0.0,
+        "idf_gamma": 1.0,
+        "tf_transform": "binary",
+        "query_transform": "raw",
+        "length_mode": "l0"
+      },
+      "lexical_bm25": {
+        "k1": 1.2,
+        "b": 0.75
+      }
+    },
+    "official_sparse": {
+      "scorer": "macro_bm25_sae_policy_sparse_bm25",
+      "datasets": [
+        "scifact",
+        "nfcorpus",
+        "fiqa"
+      ],
+      "status": "secondary_gate_mixed_for_b5_step1500"
+    },
+    "trec_qrels": {
+      "roots": [
+        "trec2020_g0",
+        "trec2020_g01"
+      ],
+      "bm25_weight": 0.75,
+      "status": "strict_fail_for_b5_step1500"
+    },
+    "oldpos": {
+      "groups": [
+        "all",
+        "category:oldpos_injected:bm25_sae_hit"
+      ],
+      "status": "b5_family_pass_vs_b2"
+    },
+    "geometry_cost": {
+      "profile": "M313 macro",
+      "query_active_k": 64,
+      "doc_active_k": 96,
+      "top_k": 1000,
+      "status": "mixed_for_b5_step1500_vs_b2_step6000"
+    }
+  },
+  "frozen_snapshot_packs": {
+    "note": "Lexical BM25 DF/IDF/doc-length state is frozen through bm25_index_cache.pkl files. Latent atom DF/IDF state is frozen through each selected training run's df_idf_snapshots step files. The training snapshot metadata records doc_length_snapshot_path as null; doc length state is therefore tracked through BM25 caches and latent length_mode config rather than a standalone latent doc-length file.",
+    "selected_latent_df_idf_snapshots": {
+      "q2_stageb_current": {
+        "step": 1500,
+        "df_snapshot_path": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/df_idf_snapshots/step001500_train_ema.pt",
+        "idf_snapshot_path": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/df_idf_snapshots/step001500_train_ema.pt",
+        "metadata_json": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/df_idf_snapshots/step001500_train_ema.json",
+        "doc_length_snapshot_path": null,
+        "remote_verified": true
+      },
+      "q2_stageb_safe": {
+        "step": 6000,
+        "df_snapshot_path": "/home/huoju/leask/runs/ii42-q2-stageb-b2-main-a1-h160-clean-ce-q64d96-m310profile-b9000-v1/df_idf_snapshots/step006000_train_ema.pt",
+        "idf_snapshot_path": "/home/huoju/leask/runs/ii42-q2-stageb-b2-main-a1-h160-clean-ce-q64d96-m310profile-b9000-v1/df_idf_snapshots/step006000_train_ema.pt",
+        "metadata_json": "/home/huoju/leask/runs/ii42-q2-stageb-b2-main-a1-h160-clean-ce-q64d96-m310profile-b9000-v1/df_idf_snapshots/step006000_train_ema.json",
+        "doc_length_snapshot_path": null,
+        "remote_verified": true
+      },
+      "q2_stageb_official_diag": {
+        "step": 2500,
+        "df_snapshot_path": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/df_idf_snapshots/step002500_train_ema.pt",
+        "idf_snapshot_path": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/df_idf_snapshots/step002500_train_ema.pt",
+        "metadata_json": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/df_idf_snapshots/step002500_train_ema.json",
+        "doc_length_snapshot_path": null,
+        "remote_verified": true
+      }
+    },
+    "m311_bm25_caches": {
+      "b5_run_root": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-m311-checkpoint-sweep-v1/_bm25_cache",
+      "b2_run_root": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-m311-checkpoint-sweep-v1/_bm25_cache",
+      "datasets": {
+        "scifact": "bm25_index_cache.pkl",
+        "nfcorpus": "bm25_index_cache.pkl",
+        "fiqa": "bm25_index_cache.pkl"
+      }
+    },
+    "official_sparse_bm25_caches": {
+      "b5_run_root": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-official-sparse-checkpoint-sweep-v1/_bm25_cache",
+      "b2_run_root": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-official-sparse-checkpoint-sweep-v1/_bm25_cache",
+      "datasets": {
+        "scifact": "bm25_index_cache.pkl",
+        "nfcorpus": "bm25_index_cache.pkl",
+        "fiqa": "bm25_index_cache.pkl"
+      }
+    },
+    "trec_bm25_caches": {
+      "b5_run_root": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-trec-qrels-gate-v1/_bm25_cache",
+      "b2_run_root": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-trec-qrels-gate-v1/_bm25_cache",
+      "roots": {
+        "trec2020_g0": "trec2020_g0.pkl",
+        "trec2020_g01": "trec2020_g01.pkl"
+      }
+    },
+    "highdf_bm25_cache": {
+      "run_root": "/home/huoju/leask/runs/ii42-q2-stageb-b10-b12-highdf-causal-audit-v1/_bm25_cache",
+      "datasets": {
+        "scifact": "bm25_index_cache.pkl",
+        "nfcorpus": "bm25_index_cache.pkl",
+        "fiqa": "bm25_index_cache.pkl"
+      }
+    },
+    "latent_df_idf_sources": {
+      "geometry_b5_step1500_json": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-m313-geometry-audit-v1/b5_step1500/m313_geometry_audit.json",
+      "geometry_b2_step6000_json": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-m313-geometry-audit-v1/b2_step6000/m313_geometry_audit.json",
+      "geometry_b5_step2500_json": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-m313-geometry-audit-v1/b5_step2500/m313_geometry_audit.json",
+      "highdf_causal_json": "/home/huoju/leask/runs/ii42-q2-stageb-b10-b12-highdf-causal-audit-v1/q2_highdf_causal_audit.json"
+    }
+  },
+  "evaluation_packs": {
+    "m311_pack": {
+      "b5_summary_json": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-m311-checkpoint-sweep-v1/b5_m311_checkpoint_sweep_summary.json",
+      "b2_summary_json": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-m311-checkpoint-sweep-v1/b4_b2_m311_checkpoint_sweep_summary.json",
+      "local_report": "docs/research-reports/q2-stageb-b5-b13-promotion-closure-report.zh.md"
+    },
+    "official_sparse_pack": {
+      "b5_summary_json": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-official-sparse-checkpoint-sweep-v1/b5_official_sparse_checkpoint_sweep_summary.json",
+      "b2_summary_json": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-official-sparse-checkpoint-sweep-v1/b4_b2_official_sparse_checkpoint_sweep_summary.json",
+      "local_report": "docs/research-reports/q2-stageb-b5-step1500-noharm-cost-gate.zh.md"
+    },
+    "trec_pack": {
+      "b5_summary_json": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-trec-qrels-gate-v1/q2_stageb_b4_trec_qrels_gate_summary.json",
+      "b2_summary_json": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-trec-qrels-gate-v1/q2_stageb_b4_trec_qrels_gate_summary.json",
+      "local_report": "docs/research-reports/q2-stageb-b5-step1500-noharm-cost-gate.zh.md"
+    },
+    "oldpos_pack": {
+      "b5_summary_json": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-oldpos-bucket-eval-v1/q2_oldpos_bucket_eval_summary.json",
+      "b2_summary_json": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-oldpos-bucket-eval-v1/q2_oldpos_bucket_eval_summary.json",
+      "local_report": "docs/research-reports/q2-stageb-b5-step1500-noharm-cost-gate.zh.md"
+    },
+    "geometry_cost_pack": {
+      "b5_summary_json": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-m313-geometry-audit-v1/m313_geometry_audit_summary.json",
+      "b2_summary_json": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-m313-geometry-audit-v1/m313_geometry_audit_summary.json",
+      "local_report": "docs/research-reports/q2-stageb-b5-step1500-noharm-cost-gate.zh.md"
+    },
+    "highdf_causal_pack": {
+      "remote_json": "/home/huoju/leask/runs/ii42-q2-stageb-b10-b12-highdf-causal-audit-v1/q2_highdf_causal_audit.json",
+      "remote_md": "/home/huoju/leask/runs/ii42-q2-stageb-b10-b12-highdf-causal-audit-v1/q2_highdf_causal_audit.md",
+      "local_report": "docs/research-reports/q2-stageb-b5-b13-promotion-closure-report.zh.md"
+    },
+    "b16_repair_pack": {
+      "toprank_gap_json": "docs/research-reports/q2-stageb-b16-m311-toprank-gap-audit.json",
+      "judged_pair_json": "docs/research-reports/q2-stageb-b16-judged-pair-audit.json",
+      "llm_pseudo_json": "docs/research-reports/q2-stageb-b16-llm-pseudo-adjudication-v1.json",
+      "pseudo_root_manifest": "docs/research-reports/q2-stageb-b16-pseudo-pair-root-v1.manifest.json",
+      "plumbing_smoke_summary": "docs/research-reports/q2-stageb-b16-pseudo-pair-plumbing-smoke-v1.summary.json",
+      "decision": "plumbing_pass_quality_no_improvement_do_not_promote"
+    }
+  },
+  "stopped_training_lines": [
+    "B13_df_aware_topk_selection_bias",
+    "B14_hard_presence_penalty",
+    "B15_highdf_dropout_robustness",
+    "B8_idf_weighted_sparsedot",
+    "B9_highdf_regularization",
+    "B16_pseudo_pair_training",
+    "oldpos_positive_only_repair",
+    "soup_grid",
+    "B5_longer_continuation",
+    "trec_overlay",
+    "mined_hard_overlay",
+    "bm25_noharm_loss",
+    "teacher_kl_dense_kl_reconstruction_complement"
+  ],
+  "next_validation_gates": {
+    "runtime_gate": [
+      "latency_proxy",
+      "postings_touched",
+      "candidate_docs_opened",
+      "index_size",
+      "query_active_atom_count",
+      "doc_active_atom_count",
+      "top1pct_postings_contribution"
+    ],
+    "noharm_gate": [
+      "already_good@10",
+      "already_good@20",
+      "already_good@100",
+      "first_positive_top20",
+      "first_positive_top100",
+      "oldpos_all",
+      "oldpos_injected",
+      "TREC_g0_g01",
+      "CN_T0_entity_confusion_broad_topic_stress"
+    ],
+    "official_sparse_gate": [
+      "per_domain_B5_vs_B2",
+      "SciFact_toprank_regression_check",
+      "nfcorpus_webis_style_counterdomain_check"
+    ],
+    "cost_frontier_gate": [
+      "quality_profile_B5_step1500",
+      "safe_cost_profile_B2_step6000",
+      "do_not_force_single_checkpoint_if_profiles_diverge"
+    ]
+  },
+  "reports": {
+    "delivery_manifest_md": "docs/research-reports/q2-stageb-delivery-manifest.zh.md",
+    "runtime_noharm_validation_json": "docs/research-reports/q2-stageb-runtime-noharm-validation.json",
+    "runtime_noharm_validation_report_md": "docs/research-reports/q2-stageb-runtime-noharm-validation-report.zh.md",
+    "runtime_noharm_validation_plan_md": "docs/research-reports/q2-stageb-runtime-noharm-validation-plan.zh.md",
+    "checkpoint_aliases_json": "docs/research-reports/q2-stageb-checkpoint-aliases.json",
+    "promotion_manifest_json": "docs/research-reports/q2-stageb-b5-b13-promotion-manifest.json",
+    "completion_summary_md": "docs/research-reports/q2-stageb-b5-b13-plan-completion-summary.zh.md"
+  }
+}

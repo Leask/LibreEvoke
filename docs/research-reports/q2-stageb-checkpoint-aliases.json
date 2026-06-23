@@ -1,0 +1,159 @@
+{
+  "schema_version": 1,
+  "manifest_type": "ii42_research_checkpoint_alias_manifest",
+  "created_at": "2026-06-23",
+  "stage": "Q2-StageB",
+  "status": "frozen",
+  "not_a_product_runtime_checkout": true,
+  "runtime_contract_note": "This manifest aliases PyTorch research checkpoints. It is not an A150/A170 model checkout and must not be passed directly to ii42_model_register.",
+  "default_alias": "q2_stageb_current",
+  "aliases": {
+    "q2_stageb_current": {
+      "candidate_id": "C_main",
+      "name": "B5 step1500",
+      "role": "m311_main_default",
+      "checkpoint": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/bm25sae_stageb_step1500.pt",
+      "decision": "promote",
+      "gate_status": {
+        "m311_macro_promotion": "pass",
+        "strict_per_domain_noharm": "mixed",
+        "official_sparse": "mixed",
+        "trec_qrels": "fail_for_strict_trec_first_gate",
+        "oldpos": "pass_vs_b2_mixed_vs_b5_step2500",
+        "cost_geometry": "mixed",
+        "highdf_causal": "pass_for_no_b13"
+      }
+    },
+    "q2_stageb_safe": {
+      "candidate_id": "C_safe",
+      "name": "B2 step6000",
+      "role": "lower_concentration_fallback",
+      "checkpoint": "/home/huoju/leask/runs/ii42-q2-stageb-b2-main-a1-h160-clean-ce-q64d96-m310profile-b9000-v1/bm25sae_stageb_step6000.pt",
+      "decision": "fallback",
+      "gate_status": {
+        "m311_macro_promotion": "not_main",
+        "strict_per_domain_noharm": "fallback_reference",
+        "official_sparse": "ndcg_reference",
+        "trec_qrels": "fallback_reference",
+        "oldpos": "weaker_than_b5_family",
+        "cost_geometry": "lower_concentration_higher_raw_traversal"
+      }
+    },
+    "q2_stageb_official_diag": {
+      "candidate_id": "C_official_diag",
+      "name": "B5 step2500",
+      "role": "official_trec_oldpos_diagnostic",
+      "checkpoint": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/bm25sae_stageb_step2500.pt",
+      "decision": "diagnostic_only",
+      "gate_status": {
+        "m311_macro_promotion": "weaker_than_b5_step1500",
+        "official_sparse": "best_mrr_map_recall_reference",
+        "trec_qrels": "strong_reference",
+        "oldpos": "strong_reference",
+        "cost_geometry": "higher_concentration_than_b5_step1500"
+      }
+    }
+  },
+  "default_eval_profile": {
+    "name": "m311_latent_bm25",
+    "datasets": [
+      "scifact",
+      "nfcorpus",
+      "fiqa"
+    ],
+    "scorer": "bm25_latent_bm25_score_fusion",
+    "bm25_weight": 0.75,
+    "query_active_k": 64,
+    "doc_active_k": 96,
+    "encode_query_feature_k": 64,
+    "encode_doc_feature_k": 96,
+    "max_df_ratio": 0.12,
+    "latent_bm25": {
+      "k1": 1.2,
+      "b": 0.0,
+      "idf_gamma": 1.0,
+      "tf_transform": "binary",
+      "query_transform": "raw",
+      "length_mode": "l0"
+    },
+    "fusion_mode": "additive"
+  },
+  "secondary_gates": {
+    "official_sparse": {
+      "scorer": "bm25_sae_policy_sparse_bm25"
+    },
+    "trec_qrels": {
+      "roots": [
+        "trec2020_g0",
+        "trec2020_g01"
+      ],
+      "bm25_weight": 0.75
+    },
+    "oldpos": {
+      "groups": [
+        "all",
+        "category:oldpos_injected:bm25_sae_hit"
+      ]
+    },
+    "cost_geometry": {
+      "profile": "M313 macro"
+    },
+    "highdf_causal": {
+      "profile": "B10/B11/B12"
+    }
+  },
+  "b13": {
+    "status": "do_not_start",
+    "reason": "B10/B11/B12 did not identify high-DF as a concrete quality or candidate-generation failure for B5 step1500."
+  },
+  "reports": {
+    "delivery_manifest_json": "docs/research-reports/q2-stageb-delivery-manifest.json",
+    "delivery_manifest_md": "docs/research-reports/q2-stageb-delivery-manifest.zh.md",
+    "runtime_noharm_validation_json": "docs/research-reports/q2-stageb-runtime-noharm-validation.json",
+    "runtime_noharm_validation_report_md": "docs/research-reports/q2-stageb-runtime-noharm-validation-report.zh.md",
+    "runtime_noharm_validation_plan_md": "docs/research-reports/q2-stageb-runtime-noharm-validation-plan.zh.md",
+    "plan_completion_summary_md": "docs/research-reports/q2-stageb-b5-b13-plan-completion-summary.zh.md",
+    "promotion_closure_md": "docs/research-reports/q2-stageb-b5-b13-promotion-closure-report.zh.md",
+    "promotion_manifest_json": "docs/research-reports/q2-stageb-b5-b13-promotion-manifest.json",
+    "noharm_cost_gate_md": "docs/research-reports/q2-stageb-b5-step1500-noharm-cost-gate.zh.md",
+    "noharm_cost_gate_json": "docs/research-reports/q2-stageb-b5-step1500-noharm-cost-gate.json",
+    "b16_toprank_gap_md": "docs/research-reports/q2-stageb-b16-m311-toprank-gap-audit.zh.md",
+    "b16_toprank_gap_json": "docs/research-reports/q2-stageb-b16-m311-toprank-gap-audit.json",
+    "b16_judged_pair_md": "docs/research-reports/q2-stageb-b16-judged-pair-audit.zh.md",
+    "b16_judged_pair_json": "docs/research-reports/q2-stageb-b16-judged-pair-audit.json",
+    "b16_llm_pseudo_adjudication_md": "docs/research-reports/q2-stageb-b16-llm-pseudo-adjudication-v1.zh.md",
+    "b16_llm_pseudo_adjudication_json": "docs/research-reports/q2-stageb-b16-llm-pseudo-adjudication-v1.json",
+    "b16_llm_pseudo_adjudication_jsonl": "docs/research-reports/q2-stageb-b16-llm-pseudo-adjudication-v1.jsonl",
+    "b16_llm_pseudo_smoke_dataset_md": "docs/research-reports/q2-stageb-b16-llm-pseudo-smoke-dataset-v1.zh.md",
+    "b16_llm_pseudo_smoke_dataset_manifest": "docs/research-reports/q2-stageb-b16-llm-pseudo-smoke-dataset-v1/manifest.json",
+    "b16_llm_pseudo_smoke_dataset_weak_pairs": "docs/research-reports/q2-stageb-b16-llm-pseudo-smoke-dataset-v1/weak_pairs.jsonl",
+    "b16_llm_pseudo_smoke_dataset_excluded_pairs": "docs/research-reports/q2-stageb-b16-llm-pseudo-smoke-dataset-v1/excluded_pairs.jsonl",
+    "b16_weakpair_smoke_plan_md": "docs/research-reports/q2-stageb-b16-weakpair-smoke-plan.zh.md",
+    "b16_weakpair_smoke_plan_json": "docs/research-reports/q2-stageb-b16-weakpair-smoke-plan.json",
+    "b16_pseudo_pair_root_md": "docs/research-reports/q2-stageb-b16-pseudo-pair-root-v1.zh.md",
+    "b16_pseudo_pair_root_manifest": "docs/research-reports/q2-stageb-b16-pseudo-pair-root-v1.manifest.json",
+    "b16_pseudo_pair_plumbing_smoke_md": "docs/research-reports/q2-stageb-b16-pseudo-pair-plumbing-smoke-v1.zh.md",
+    "b16_pseudo_pair_plumbing_smoke_json": "docs/research-reports/q2-stageb-b16-pseudo-pair-plumbing-smoke-v1.json",
+    "b16_pseudo_pair_plumbing_smoke_summary": "docs/research-reports/q2-stageb-b16-pseudo-pair-plumbing-smoke-v1.summary.json"
+  },
+  "source_artifacts": {
+    "m311_b5": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-m311-checkpoint-sweep-v1",
+    "m311_b2": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-m311-checkpoint-sweep-v1",
+    "official_sparse_b5": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-official-sparse-checkpoint-sweep-v1",
+    "official_sparse_b2": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-official-sparse-checkpoint-sweep-v1",
+    "trec_b5": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-trec-qrels-gate-v1",
+    "trec_b2": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-trec-qrels-gate-v1",
+    "oldpos_b5": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-oldpos-bucket-eval-v1",
+    "oldpos_b2": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-oldpos-bucket-eval-v1",
+    "m313_b5": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-m313-geometry-audit-v1",
+    "m313_b2": "/home/huoju/leask/runs/ii42-q2-stageb-b4-b2-m313-geometry-audit-v1",
+    "highdf_audit": "/home/huoju/leask/runs/ii42-q2-stageb-b10-b12-highdf-causal-audit-v1",
+    "b16_m311_toprank_rankings": "/home/huoju/leask/runs/ii42-q2-stageb-b16-m311-toprank-rankings-v1",
+    "b16_judged_pair_audit": "/home/huoju/leask/runs/ii42-q2-stageb-b16-m311-toprank-rankings-v1/q2_stageb_b16_judged_pair_audit.json",
+    "b16_llm_pseudo_adjudication": "docs/research-reports/q2-stageb-b16-llm-pseudo-adjudication-v1.json",
+    "b16_llm_pseudo_smoke_dataset": "docs/research-reports/q2-stageb-b16-llm-pseudo-smoke-dataset-v1/manifest.json",
+    "b16_pseudo_pair_root": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-root-v1",
+    "b16_pseudo_pair_root_manifest": "docs/research-reports/q2-stageb-b16-pseudo-pair-root-v1.manifest.json",
+    "b16_pseudo_pair_plumbing_smoke": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1"
+  }
+}

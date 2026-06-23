@@ -1,0 +1,46 @@
+{
+  "candidate_k": 2,
+  "corpus_base": "/home/huoju/leask/runs/ii42-m310b-official-roots-v1",
+  "counts": {
+    "candidate_rows": 55,
+    "datasets": 3,
+    "documents": 77,
+    "queries": 28,
+    "row_pairwise_preferences": 55,
+    "weak_pairs": 55
+  },
+  "coverage": {
+    "by_dataset": {
+      "fiqa": 20,
+      "nfcorpus": 16,
+      "scifact": 19
+    },
+    "candidate_row_coverage": "55/55",
+    "document_embedding_coverage": "77/77",
+    "query_embedding_coverage": "28/28"
+  },
+  "output_root": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-root-v1",
+  "policy": {
+    "bm25_scores_placeholder_zero": true,
+    "candidate_order": [
+      "positive_doc_id",
+      "negative_doc_id"
+    ],
+    "dense_scores_placeholder_zero": true,
+    "not_official_qrel": true,
+    "not_safe_judged_negative": true,
+    "purpose": "pairwise_plumbing_root_smoke",
+    "required_candidate_k": 2,
+    "trainable_without_additional_gate": false
+  },
+  "ready_for_load_candidate_bank": true,
+  "trainable_without_additional_gate": false,
+  "warnings": [
+    "bm25_scores are placeholder zero values",
+    "dense_scores are placeholder zero values",
+    "not official qrel",
+    "not safe judged negative",
+    "not trainable without an additional gate"
+  ],
+  "weak_pairs_jsonl": "docs/research-reports/q2-stageb-b16-llm-pseudo-smoke-dataset-v1/weak_pairs.jsonl"
+}

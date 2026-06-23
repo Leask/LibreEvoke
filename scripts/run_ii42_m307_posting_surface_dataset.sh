@@ -10,6 +10,8 @@ Usage:
 Environment:
   QRELS_PATH          Defaults to DATASET_ROOT/quality_qrels.json.
   CHECKPOINT          Required unless the default M190 checkpoint exists.
+  DOC_ID_ALIAS_MODE   Defaults to beir_prefix. Use materialized for
+                       already-namespaced MTEB task roots.
   QUERY_SHARD_INDEX   Defaults to 0.
   QUERY_SHARD_COUNT   Defaults to 1.
   MAX_QUERIES         Defaults to 0.
@@ -56,6 +58,7 @@ DATASET_ROOT="$2"
 OUTPUT_ROOT="$3"
 
 CHECKPOINT="${CHECKPOINT:-/home/huoju/leask/runs/ii42-m190-m150-fusionnorm-strictscale-v1/bm25sae_stageb_best.pt}"
+DOC_ID_ALIAS_MODE="${DOC_ID_ALIAS_MODE:-beir_prefix}"
 QRELS_PATH="${QRELS_PATH:-${DATASET_ROOT}/quality_qrels.json}"
 QUERY_SHARD_INDEX="${QUERY_SHARD_INDEX:-0}"
 QUERY_SHARD_COUNT="${QUERY_SHARD_COUNT:-1}"
@@ -91,6 +94,7 @@ echo "[m307_runner] dataset=${DATASET}" | tee "${LOG_PATH}"
 echo "[m307_runner] dataset_root=${DATASET_ROOT}" | tee -a "${LOG_PATH}"
 echo "[m307_runner] qrels_path=${QRELS_PATH}" | tee -a "${LOG_PATH}"
 echo "[m307_runner] checkpoint=${CHECKPOINT}" | tee -a "${LOG_PATH}"
+echo "[m307_runner] doc_id_alias_mode=${DOC_ID_ALIAS_MODE}" | tee -a "${LOG_PATH}"
 echo "[m307_runner] no_force_positives=${NO_FORCE_POSITIVES}" \
     | tee -a "${LOG_PATH}"
 echo "[m307_runner] latent_candidate_k=${LATENT_CANDIDATE_K}" \
@@ -116,6 +120,7 @@ docker run --rm --gpus all --ipc=host \
     -e DATASET_ROOT="${DATASET_ROOT}" \
     -e QRELS_PATH="${QRELS_PATH}" \
     -e CHECKPOINT="${CHECKPOINT}" \
+    -e DOC_ID_ALIAS_MODE="${DOC_ID_ALIAS_MODE}" \
     -e OUTPUT_ROOT="${OUTPUT_ROOT}" \
     -e QUERY_SHARD_INDEX="${QUERY_SHARD_INDEX}" \
     -e QUERY_SHARD_COUNT="${QUERY_SHARD_COUNT}" \
@@ -166,6 +171,7 @@ PYTHONPATH=scripts:/diffsae-codex/src python3 \
     --dataset "${DATASET}" \
     --dataset-root "${DATASET_ROOT}" \
     --qrels-path "${QRELS_PATH}" \
+    --doc-id-alias-mode "${DOC_ID_ALIAS_MODE}" \
     --checkpoint "${CHECKPOINT}" \
     --output-root "${OUTPUT_ROOT}" \
     --query-shard-index "${QUERY_SHARD_INDEX}" \

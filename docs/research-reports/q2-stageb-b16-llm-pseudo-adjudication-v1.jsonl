@@ -1,0 +1,60 @@
+{"pair_id":"b2_step6000:fiqa:01:01","label":"clearly_nonrelevant","confidence":0.95,"rationale":"Candidate discusses dew point and sweat evaporation, not stock sale settlement at Schwab."}
+{"pair_id":"b2_step6000:fiqa:01:02","label":"clearly_nonrelevant","confidence":0.96,"rationale":"Candidate is car rental advertising and does not address brokerage settlement periods."}
+{"pair_id":"b2_step6000:fiqa:02:01","label":"clearly_nonrelevant","confidence":0.95,"rationale":"Candidate discusses film franchises, not retirement portfolio rebalancing."}
+{"pair_id":"b2_step6000:fiqa:02:02","label":"clearly_nonrelevant","confidence":0.94,"rationale":"Candidate discusses a real estate design project, not portfolio rebalancing."}
+{"pair_id":"b2_step6000:fiqa:03:01","label":"clearly_nonrelevant","confidence":0.94,"rationale":"Candidate describes herbal products and manufacturing, not accounting for pre-bank-account business funds."}
+{"pair_id":"b2_step6000:fiqa:03:02","label":"clearly_nonrelevant","confidence":0.95,"rationale":"Candidate is contact information and does not address business accounting."}
+{"pair_id":"b2_step6000:fiqa:04:01","label":"clearly_nonrelevant","confidence":0.96,"rationale":"Candidate is about medical office real estate, not mutual fund net losses or distributions."}
+{"pair_id":"b2_step6000:fiqa:04:02","label":"clearly_nonrelevant","confidence":0.96,"rationale":"Candidate discusses glass balcony balustrades, not mutual fund shareholder distributions."}
+{"pair_id":"b2_step6000:fiqa:05:01","label":"clearly_nonrelevant","confidence":0.92,"rationale":"Candidate discusses a state budget and health insurer politics, not legal requirements for creating a will."}
+{"pair_id":"b2_step6000:fiqa:05:02","label":"clearly_nonrelevant","confidence":0.94,"rationale":"Candidate defines crippleware, not whether a lawyer is required for a will."}
+{"pair_id":"b2_step6000:nfcorpus:01:01","label":"clearly_nonrelevant","confidence":0.85,"rationale":"Candidate concerns cycad neurotoxins and ALS-PDC, with no apparent DHA content."}
+{"pair_id":"b2_step6000:nfcorpus:01:02","label":"clearly_nonrelevant","confidence":0.92,"rationale":"Candidate is about low back pain prevalence, not DHA."}
+{"pair_id":"b2_step6000:nfcorpus:02:01","label":"clearly_nonrelevant","confidence":0.86,"rationale":"Candidate discusses alcohol-mediated carcinogenesis and does not mention Dr. Dean Ornish or his work."}
+{"pair_id":"b2_step6000:nfcorpus:02:02","label":"clearly_nonrelevant","confidence":0.91,"rationale":"Candidate discusses MRSA colonization in butchers, not Dr. Dean Ornish."}
+{"pair_id":"b2_step6000:nfcorpus:03:01","label":"clearly_nonrelevant","confidence":0.96,"rationale":"Candidate concerns anorectal musical performance, not Dr. Walter Willett."}
+{"pair_id":"b2_step6000:nfcorpus:03:02","label":"possibly_relevant","confidence":0.45,"rationale":"Candidate is about obesity and energy balance, a nutrition topic possibly related to Walter Willett, but the snippet does not mention him."}
+{"pair_id":"b2_step6000:nfcorpus:04:01","label":"clearly_nonrelevant","confidence":0.91,"rationale":"Candidate discusses back pain, aortography, and cholesterol, not food dyes or ADHD."}
+{"pair_id":"b2_step6000:nfcorpus:04:02","label":"clearly_nonrelevant","confidence":0.92,"rationale":"Candidate is a fish bone neck lump case report, not food dyes or ADHD."}
+{"pair_id":"b2_step6000:nfcorpus:05:01","label":"clearly_nonrelevant","confidence":0.78,"rationale":"Candidate discusses products contributing to dry eyes, with no clear relation to ergothioneine."}
+{"pair_id":"b2_step6000:nfcorpus:05:02","label":"clearly_nonrelevant","confidence":0.78,"rationale":"Candidate studies apple polyphenol for cedar pollinosis, not ergothioneine."}
+{"pair_id":"b2_step6000:scifact:01:01","label":"clearly_nonrelevant","confidence":0.93,"rationale":"Candidate concerns pharmacist ICU rounds, not interferon-induced genes or West Nile virus neurons."}
+{"pair_id":"b2_step6000:scifact:01:02","label":"clearly_nonrelevant","confidence":0.91,"rationale":"Candidate discusses Eastern European mortality trends, not interferon responses to West Nile virus."}
+{"pair_id":"b2_step6000:scifact:02:01","label":"clearly_nonrelevant","confidence":0.78,"rationale":"Candidate concerns HIV Nef and cholesterol gene induction, not West Nile virus survival in granule neurons."}
+{"pair_id":"b2_step6000:scifact:02:02","label":"clearly_nonrelevant","confidence":0.93,"rationale":"Candidate concerns pharmacist ICU rounds, not West Nile virus or interferon gene expression."}
+{"pair_id":"b2_step6000:scifact:03:01","label":"clearly_nonrelevant","confidence":0.91,"rationale":"Candidate is about cord blood therapy for cerebral palsy, not synaptic BDNF release from dendrites."}
+{"pair_id":"b2_step6000:scifact:03:02","label":"clearly_nonrelevant","confidence":0.92,"rationale":"Candidate describes a gene visualization server, not BDNF release or synaptic activity."}
+{"pair_id":"b2_step6000:scifact:04:01","label":"clearly_nonrelevant","confidence":0.76,"rationale":"Candidate discusses immunogenic cell death detection, not TCR/CD3 microdomains or immunologic synapse activation."}
+{"pair_id":"b2_step6000:scifact:04:02","label":"clearly_nonrelevant","confidence":0.93,"rationale":"Candidate concerns pharmacists in mental health care, not T cell receptor signaling."}
+{"pair_id":"b2_step6000:scifact:05:01","label":"clearly_nonrelevant","confidence":0.86,"rationale":"Candidate discusses spatial smoothing of health maps, not sugar-sweetened beverage taxation or diabetes incidence in India."}
+{"pair_id":"b2_step6000:scifact:05:02","label":"clearly_nonrelevant","confidence":0.91,"rationale":"Candidate concerns cannabinoid receptor blockade and anxiety, not beverage taxation or diabetes."}
+{"pair_id":"b5_step2500:fiqa:01:01","label":"clearly_nonrelevant","confidence":0.95,"rationale":"Candidate discusses WhatsApp pricing, not American option touch versus expiry probabilities."}
+{"pair_id":"b5_step2500:fiqa:01:02","label":"clearly_nonrelevant","confidence":0.95,"rationale":"Candidate describes medical devices and glucometers, not option moneyness probabilities."}
+{"pair_id":"b5_step2500:fiqa:02:01","label":"clearly_nonrelevant","confidence":0.96,"rationale":"Candidate is about medical office real estate, not mutual fund net loss distributions."}
+{"pair_id":"b5_step2500:fiqa:02:02","label":"clearly_nonrelevant","confidence":0.96,"rationale":"Candidate discusses glass balcony balustrades, not mutual fund accounting or distributions."}
+{"pair_id":"b5_step2500:fiqa:03:01","label":"clearly_nonrelevant","confidence":0.94,"rationale":"Candidate advertises website maintenance, not FTB or IRS amended return error detection."}
+{"pair_id":"b5_step2500:fiqa:03:02","label":"clearly_nonrelevant","confidence":0.94,"rationale":"Candidate advertises moving services, not tax return review processes."}
+{"pair_id":"b5_step2500:fiqa:04:01","label":"clearly_nonrelevant","confidence":0.95,"rationale":"Candidate discusses the 2017 Shayrat missile strike, not Bitcoin collateral for mortgages."}
+{"pair_id":"b5_step2500:fiqa:04:02","label":"clearly_nonrelevant","confidence":0.95,"rationale":"Candidate describes counselling and psychotherapy, not Bitcoin-backed mortgage collateral."}
+{"pair_id":"b5_step2500:fiqa:05:01","label":"clearly_nonrelevant","confidence":0.95,"rationale":"Candidate is a Facebook page request about Venezuela hyperinflation, not market cap versus NAV."}
+{"pair_id":"b5_step2500:fiqa:05:02","label":"clearly_nonrelevant","confidence":0.95,"rationale":"Candidate discusses safety shoes, not market capitalization or NAV."}
+{"pair_id":"b5_step2500:nfcorpus:01:01","label":"possibly_relevant","confidence":0.5,"rationale":"Candidate addresses health behaviours and mortality, which may relate to living longer, but it does not discuss autophagy."}
+{"pair_id":"b5_step2500:nfcorpus:01:02","label":"clearly_nonrelevant","confidence":0.86,"rationale":"Candidate concerns synovial inflammation in osteoarthritis, not autophagy or lifespan."}
+{"pair_id":"b5_step2500:nfcorpus:02:01","label":"clearly_nonrelevant","confidence":0.96,"rationale":"Candidate discusses grapefruit metabolic effects, not Hiroshima."}
+{"pair_id":"b5_step2500:nfcorpus:02:02","label":"clearly_nonrelevant","confidence":0.96,"rationale":"Candidate discusses grapefruit metabolic effects, not Hiroshima."}
+{"pair_id":"b5_step2500:nfcorpus:03:01","label":"possibly_relevant","confidence":0.55,"rationale":"Candidate discusses cyclical mastalgia, which may have hormonal aspects, but the snippet does not directly address hormonal dysfunction."}
+{"pair_id":"b5_step2500:nfcorpus:03:02","label":"clearly_nonrelevant","confidence":0.86,"rationale":"Candidate concerns Anisakis allergen detection in seafood, not hormonal dysfunction."}
+{"pair_id":"b5_step2500:nfcorpus:04:01","label":"clearly_nonrelevant","confidence":0.91,"rationale":"Candidate discusses long-term outcomes of overweight adolescents, not dental X-ray safety."}
+{"pair_id":"b5_step2500:nfcorpus:04:02","label":"clearly_nonrelevant","confidence":0.96,"rationale":"Candidate concerns tannery wastewater nitrogen removal, not dental X-rays."}
+{"pair_id":"b5_step2500:nfcorpus:05:01","label":"clearly_nonrelevant","confidence":0.8,"rationale":"Candidate discusses lipoprotein particle profiles and cardiovascular risk, not junk food."}
+{"pair_id":"b5_step2500:nfcorpus:05:02","label":"possibly_relevant","confidence":0.5,"rationale":"Candidate discusses noncommunicable diseases broadly, which could overlap with junk food effects, but the snippet does not mention junk food or diet."}
+{"pair_id":"b5_step2500:scifact:01:01","label":"clearly_nonrelevant","confidence":0.96,"rationale":"Candidate concerns diabetes management in pregnancy, not H2A.Z nucleosomes or yeast gene activation."}
+{"pair_id":"b5_step2500:scifact:01:02","label":"clearly_nonrelevant","confidence":0.82,"rationale":"Candidate is a statistical genetics tutorial, not evidence about H2A.Z stabilizing yeast nucleosomes."}
+{"pair_id":"b5_step2500:scifact:02:01","label":"clearly_nonrelevant","confidence":0.86,"rationale":"Candidate concerns immune complex relay in B cells, not GAPDH transnitrosylation of histone deacetylases."}
+{"pair_id":"b5_step2500:scifact:02:02","label":"clearly_nonrelevant","confidence":0.91,"rationale":"Candidate discusses sleep neurobiology, not S-nitrosylated GAPDH or histone deacetylases."}
+{"pair_id":"b5_step2500:scifact:03:01","label":"possibly_relevant","confidence":0.45,"rationale":"Candidate involves sterol regulatory proteins and cholesterol biology, but it does not directly discuss statins lowering blood cholesterol."}
+{"pair_id":"b5_step2500:scifact:03:02","label":"clearly_nonrelevant","confidence":0.96,"rationale":"Candidate concerns rotator cuff tear diagnosis, not statins or cholesterol."}
+{"pair_id":"b5_step2500:scifact:04:01","label":"clearly_nonrelevant","confidence":0.76,"rationale":"Candidate discusses immunogenic cell death detection, not TCR/CD3 microdomains or synapse induction."}
+{"pair_id":"b5_step2500:scifact:04:02","label":"clearly_nonrelevant","confidence":0.93,"rationale":"Candidate concerns pharmacists in community mental health, not T cell activation."}
+{"pair_id":"b5_step2500:scifact:05:01","label":"clearly_nonrelevant","confidence":0.96,"rationale":"Candidate discusses intracellular transport of vitamins A and E, not teaching versus non-teaching hospital care."}
+{"pair_id":"b5_step2500:scifact:05:02","label":"clearly_nonrelevant","confidence":0.95,"rationale":"Candidate concerns parathyroid hormone, vitamin D, and calcium intake, not teaching hospital care quality."}

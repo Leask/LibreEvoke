@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from contextlib import nullcontext
+import inspect
 import json
 import random
 import time
@@ -80,6 +81,21 @@ def parse_args() -> argparse.Namespace:
         default=0,
         help='Optional document-side TopK. Zero uses --feature-k.',
     )
+    parser.add_argument(
+        '--active-k-schedule',
+        choices=['none', 'linear'],
+        default='none',
+        help=(
+            'Optional training-time query/doc active-k schedule applied inside '
+            'the SAE encoder forward path.'
+        ),
+    )
+    parser.add_argument('--schedule-query-feature-k-start', type=int, default=0)
+    parser.add_argument('--schedule-doc-feature-k-start', type=int, default=0)
+    parser.add_argument('--schedule-query-feature-k-end', type=int, default=0)
+    parser.add_argument('--schedule-doc-feature-k-end', type=int, default=0)
+    parser.add_argument('--active-k-warmup-frac', type=float, default=0.10)
+    parser.add_argument('--active-k-anneal-end-frac', type=float, default=0.70)
     parser.add_argument('--retrieval-k', type=int, default=10)
     parser.add_argument('--steps', type=int, default=5000)
     parser.add_argument('--st-after', type=int, default=3500)
@@ -111,6 +127,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--loss-reconstruction', type=float, default=0.02)
     parser.add_argument('--loss-k-budget', type=float, default=0.001)
     parser.add_argument('--loss-scale-regularization', type=float, default=0.0)
+    parser.add_argument('--loss-high-df-regularization', type=float, default=0.0)
+    parser.add_argument('--high-df-regularization-threshold', type=float, default=0.12)
     parser.add_argument('--hard-pairwise-top-negatives', type=int, default=32)
     parser.add_argument('--graded-pairwise-top-negatives', type=int, default=32)
     parser.add_argument('--graded-pairwise-positive-min-grade', type=float, default=2.0)
@@ -130,6 +148,32 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--teacher-positive-k', type=int, default=1)
     parser.add_argument('--teacher-positive-temperature', type=float, default=0.2)
     parser.add_argument('--row-pairwise-margin', type=float, default=0.0)
+    parser.add_argument('--loss-old-only-pairwise', type=float, default=0.0)
+    parser.add_argument('--old-only-pairwise-margin', type=float, default=0.05)
+    parser.add_argument('--old-only-pairwise-multiplier', type=float, default=8.0)
+    parser.add_argument(
+        '--old-only-aux-root',
+        type=Path,
+        default=None,
+        help=(
+            'Optional teacher-v2 candidate root used only for gated old-only '
+            'pairwise auxiliary batches. The main CE train root is unchanged.'
+        ),
+    )
+    parser.add_argument(
+        '--old-only-aux-candidate-k',
+        type=int,
+        default=0,
+        help='Candidate K for --old-only-aux-root. Zero uses --candidate-k.',
+    )
+    parser.add_argument(
+        '--old-only-aux-batch-size',
+        type=int,
+        default=0,
+        help='Rows sampled from old-only aux root per step. Zero disables aux.',
+    )
+    parser.add_argument('--old-only-aux-max-rows', type=int, default=0)
+    parser.add_argument('--old-only-aux-every', type=int, default=1)
     parser.add_argument(
         '--row-pairwise-rank-weight-mode',
         choices=['none', 'ndcg_gap', 'top_negative'],
@@ -202,15 +246,40 @@ def parse_args() -> argparse.Namespace:
         ),
     )
     parser.add_argument(
+        '--primary-loss-score',
+        choices=['final', 'semantic'],
+        default='final',
+        help=(
+            'Score surface used by loss_single/loss_multi and explicit '
+            'row-pairwise preferences. final preserves historical Q2 '
+            'BM25+SAE fusion behavior; semantic trains directly on the SAE '
+            'semantic scorer before BM25 fusion.'
+        ),
+    )
+    parser.add_argument(
         '--sae-score-mode',
-        choices=['sparse_dot', 'latent_bm25'],
+        choices=['sparse_dot', 'latent_bm25', 'm310_latent_plus_sparse_dot'],
         default='sparse_dot',
         help=(
             'Semantic scorer used before BM25 fusion. sparse_dot preserves '
             'the historical Stage-B behavior; latent_bm25 trains against a '
-            'BM25-style latent-term scorer.'
+            'BM25-style latent-term scorer; m310_latent_plus_sparse_dot uses '
+            'row-normalized latent BM25 plus row-normalized sparse dot.'
         ),
     )
+    parser.add_argument('--m310-latent-score-weight', type=float, default=1.0)
+    parser.add_argument('--m310-sparse-dot-weight', type=float, default=0.5)
+    parser.add_argument(
+        '--sparse-dot-idf-mode',
+        choices=['none', 'query', 'symmetric'],
+        default='none',
+        help=(
+            'Optional detached IDF weighting for the sparse_dot branch. '
+            'query applies idf^gamma to query activations only; symmetric '
+            'applies idf^(gamma/2) to query and document activations.'
+        ),
+    )
+    parser.add_argument('--sparse-dot-idf-gamma', type=float, default=0.0)
     parser.add_argument('--latent-bm25-k1', type=float, default=1.2)
     parser.add_argument('--latent-bm25-b', type=float, default=0.75)
     parser.add_argument('--latent-bm25-idf-gamma', type=float, default=1.0)
@@ -238,6 +307,18 @@ def parse_args() -> argparse.Namespace:
             'uses a detached batch-local idf estimate from candidate docs.'
         ),
     )
+    parser.add_argument(
+        '--latent-bm25-idf-source',
+        choices=['auto', 'batch_local', 'static', 'ema'],
+        default='auto',
+        help=(
+            'IDF source for latent BM25 training. auto preserves historical '
+            'behavior: static path if supplied, otherwise batch-local.'
+        ),
+    )
+    parser.add_argument('--latent-bm25-idf-ema-decay', type=float, default=0.95)
+    parser.add_argument('--latent-bm25-idf-snapshot-every', type=int, default=0)
+    parser.add_argument('--latent-bm25-high-df-threshold', type=float, default=0.12)
     parser.add_argument(
         '--amp-dtype',
         choices=['none', 'bf16', 'fp16'],
@@ -309,6 +390,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--selection-mrr-weight', type=float, default=1.0)
     parser.add_argument('--selection-scale-drift-weight', type=float, default=0.0)
     parser.add_argument(
+        '--selection-score',
+        choices=['final', 'semantic'],
+        default='final',
+        help=(
+            'Candidate-surface score family used for periodic best-checkpoint '
+            'selection. final selects on bm25_sae_model; semantic selects on '
+            'sae_model. This is a short-train smoke selector, not the '
+            'cached-gate promotion gate.'
+        ),
+    )
+    parser.add_argument(
         '--checkpoint-id',
         default='',
         help='Optional stable experiment/checkpoint identifier for Q0 lineage.',
@@ -327,6 +419,21 @@ def parse_args() -> argparse.Namespace:
         '--stage-b-rows-label',
         default='',
         help='Short label for the Stage-B row surface used in reports.',
+    )
+    parser.add_argument(
+        '--checkpoint-prefix',
+        default='bm25sae_stageb',
+        help='Filename prefix for best and step checkpoints.',
+    )
+    parser.add_argument(
+        '--summary-filename',
+        default='bm25sae_stageb_summary.json',
+        help='Summary JSON filename.',
+    )
+    parser.add_argument(
+        '--checkpoint-stage',
+        default='stage_b_bm25_aware_ranking',
+        help='Stage string written into checkpoint config.',
     )
     add_aim_args(parser)
     return parser.parse_args()
@@ -613,6 +720,34 @@ def explicit_row_pairwise_preference_loss(
     return (losses * mask).sum() / denominator
 
 
+def old_only_pairwise_preference_loss(
+    scores: torch.Tensor,
+    positive_index: torch.Tensor,
+    negative_index: torch.Tensor,
+    pair_mask: torch.Tensor,
+    old_only_flags: torch.Tensor,
+    *,
+    margin: float,
+    old_only_multiplier: float,
+) -> torch.Tensor:
+    scores = scores.float()
+    width = scores.size(-1)
+    positive_index = positive_index.to(device=scores.device, dtype=torch.long)
+    negative_index = negative_index.to(device=scores.device, dtype=torch.long)
+    pair_mask = pair_mask.to(device=scores.device, dtype=scores.dtype)
+    old_only = old_only_flags.to(device=scores.device, dtype=scores.dtype)
+    row_weight = old_only * max(0.0, float(old_only_multiplier))
+    weights = pair_mask * row_weight.unsqueeze(-1)
+    if not bool((weights > 0.0).any()):
+        return scores.sum() * 0.0
+    positive_index = positive_index.clamp(0, width - 1)
+    negative_index = negative_index.clamp(0, width - 1)
+    positive_scores = scores.gather(dim=-1, index=positive_index)
+    negative_scores = scores.gather(dim=-1, index=negative_index)
+    losses = F.softplus(negative_scores - positive_scores + float(margin))
+    return (losses * weights).sum() / weights.sum().clamp_min(1.0)
+
+
 def bm25_noharm_pairwise_loss(
     scores: torch.Tensor,
     relevant: torch.Tensor,
@@ -830,6 +965,107 @@ def batch_local_idf(doc_tf: torch.Tensor) -> torch.Tensor:
     return torch.log1p((doc_count - df + 0.5) / (df + 0.5).clamp_min(1.0e-8))
 
 
+def update_latent_idf_ema(
+    *,
+    doc_z: torch.Tensor,
+    df_ema: torch.Tensor | None,
+    doc_count_ema: torch.Tensor | None,
+    decay: float,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    if not 0.0 <= float(decay) < 1.0:
+        raise ValueError('--latent-bm25-idf-ema-decay must be in [0, 1)')
+    flat_docs = doc_z.detach().float().reshape(-1, doc_z.size(-1))
+    batch_df = (flat_docs > 0.0).float().sum(dim=0)
+    batch_doc_count = torch.tensor(
+        float(max(1, flat_docs.size(0))),
+        dtype=batch_df.dtype,
+        device=batch_df.device,
+    )
+    if df_ema is None or doc_count_ema is None:
+        next_df = batch_df
+        next_doc_count = batch_doc_count
+    else:
+        next_df = float(decay) * df_ema + (1.0 - float(decay)) * batch_df
+        next_doc_count = (
+            float(decay) * doc_count_ema
+            + (1.0 - float(decay)) * batch_doc_count
+        )
+    idf = torch.log1p(
+        (next_doc_count - next_df + 0.5)
+        / (next_df + 0.5).clamp_min(1.0e-8),
+    )
+    return next_df.detach(), next_doc_count.detach(), idf.detach()
+
+
+def training_latent_idf(
+    *,
+    args: argparse.Namespace,
+    static_idf: torch.Tensor | None,
+    ema_idf: torch.Tensor | None,
+) -> torch.Tensor | None:
+    source = str(args.latent_bm25_idf_source)
+    if source == 'auto':
+        return static_idf
+    if source == 'batch_local':
+        return None
+    if source == 'static':
+        if static_idf is None:
+            raise ValueError('--latent-bm25-idf-source static requires --latent-bm25-idf-path')
+        return static_idf
+    if source == 'ema':
+        return ema_idf
+    raise ValueError(f'unsupported latent BM25 IDF source: {source}')
+
+
+def write_latent_idf_snapshot(
+    *,
+    output_dir: Path,
+    step: int,
+    df: torch.Tensor,
+    idf: torch.Tensor,
+    doc_count: torch.Tensor,
+    high_df_threshold: float,
+) -> dict[str, Any]:
+    snapshot_dir = output_dir / 'df_idf_snapshots'
+    snapshot_dir.mkdir(parents=True, exist_ok=True)
+    df_cpu = df.detach().cpu().float()
+    idf_cpu = idf.detach().cpu().float()
+    doc_count_f = float(doc_count.detach().cpu())
+    df_ratio = df_cpu / max(1.0, doc_count_f)
+    head_values, head_indices = torch.topk(
+        df_ratio,
+        k=min(128, int(df_ratio.numel())),
+        largest=True,
+    )
+    crossing = torch.nonzero(
+        df_ratio >= float(high_df_threshold),
+        as_tuple=False,
+    ).flatten()
+    payload = {
+        'df': df_cpu,
+        'doc_count': doc_count_f,
+        'high_df_threshold': float(high_df_threshold),
+        'idf': idf_cpu,
+        'step': int(step),
+    }
+    tensor_path = snapshot_dir / f'step{int(step):06d}_train_ema.pt'
+    torch.save(payload, tensor_path)
+    meta = {
+        'atoms_crossing_df_threshold': [int(value) for value in crossing.tolist()],
+        'df_snapshot_path': str(tensor_path),
+        'doc_count': doc_count_f,
+        'doc_length_snapshot_path': None,
+        'head_atom_list': [
+            {'atom': int(atom), 'df_ratio': float(value)}
+            for atom, value in zip(head_indices.tolist(), head_values.tolist())
+        ],
+        'idf_snapshot_path': str(tensor_path),
+        'step': int(step),
+    }
+    write_json(snapshot_dir / f'step{int(step):06d}_train_ema.json', meta)
+    return meta
+
+
 def latent_bm25_scores(
     *,
     query_z: torch.Tensor,
@@ -866,16 +1102,71 @@ def latent_bm25_scores(
     return torch.sum(saturated * weighted_query.unsqueeze(1), dim=-1)
 
 
+def sparse_dot_idf_scores(
+    *,
+    query_z: torch.Tensor,
+    doc_z: torch.Tensor,
+    idf: torch.Tensor | None,
+    mode: str,
+    gamma: float,
+    fallback_scores: torch.Tensor,
+    query_active_k: int,
+) -> torch.Tensor:
+    if mode == 'none' or float(gamma) == 0.0:
+        return fallback_scores.float()
+    if float(gamma) < 0.0:
+        raise ValueError('--sparse-dot-idf-gamma must be non-negative')
+    query = query_z.float()
+    docs = doc_z.float()
+    feature_count = query.size(-1)
+    active_k = min(max(1, int(query_active_k)), int(feature_count))
+    query_abs_values, query_indices = torch.topk(
+        query.abs(),
+        k=active_k,
+        dim=-1,
+        largest=True,
+        sorted=False,
+    )
+    query_values = torch.gather(query, dim=-1, index=query_indices)
+    query_values = torch.where(query_abs_values > 0.0, query_values, query_values * 0.0)
+    doc_values = torch.gather(
+        docs,
+        dim=-1,
+        index=query_indices.unsqueeze(1).expand(-1, docs.size(1), -1),
+    )
+    active_idf = idf.detach().to(query.device).float() if idf is not None else batch_local_idf(docs)
+    active_idf = active_idf.clamp_min(0.0)
+    if mode not in {'query', 'symmetric'}:
+        raise ValueError(f'unsupported sparse_dot idf mode: {mode}')
+    idf_values = torch.gather(
+        active_idf.pow(float(gamma)).view(1, -1).expand(query.size(0), -1),
+        dim=-1,
+        index=query_indices,
+    )
+    query_weighted = query_values * idf_values
+    doc_weighted = doc_values
+    return 20.0 * torch.sum(query_weighted.unsqueeze(1) * doc_weighted, dim=-1)
+
+
 def semantic_scores(
     out: Any,
     *,
     args: argparse.Namespace,
     latent_idf: torch.Tensor | None,
 ) -> torch.Tensor:
+    sparse_scores = sparse_dot_idf_scores(
+        query_z=out.query.z,
+        doc_z=out.docs.z,
+        idf=latent_idf,
+        mode=str(getattr(args, 'sparse_dot_idf_mode', 'none')),
+        gamma=float(getattr(args, 'sparse_dot_idf_gamma', 0.0)),
+        fallback_scores=out.scores,
+        query_active_k=query_feature_k(args),
+    )
     if args.sae_score_mode == 'sparse_dot':
-        return out.scores.float()
-    if args.sae_score_mode == 'latent_bm25':
-        return latent_bm25_scores(
+        return sparse_scores
+    if args.sae_score_mode in {'latent_bm25', 'm310_latent_plus_sparse_dot'}:
+        latent_scores = latent_bm25_scores(
             query_z=out.query.z,
             doc_z=out.docs.z,
             idf=latent_idf,
@@ -886,7 +1177,27 @@ def semantic_scores(
             query_transform=str(args.latent_bm25_query_transform),
             length_mode=str(args.latent_bm25_length_mode),
         )
+        if args.sae_score_mode == 'latent_bm25':
+            return latent_scores
+        return (
+            float(args.m310_latent_score_weight) * row_minmax(latent_scores)
+            + float(args.m310_sparse_dot_weight) * row_minmax(sparse_scores)
+        )
     raise ValueError(f'unsupported SAE score mode: {args.sae_score_mode}')
+
+
+def high_df_regularization_loss(
+    doc_z: torch.Tensor,
+    *,
+    threshold: float,
+) -> torch.Tensor:
+    if not 0.0 <= float(threshold) <= 1.0:
+        raise ValueError('--high-df-regularization-threshold must be in [0, 1]')
+    flat_docs = doc_z.float().reshape(-1, doc_z.size(-1))
+    soft_presence = torch.tanh(flat_docs.clamp_min(0.0))
+    soft_df_ratio = soft_presence.mean(dim=0)
+    excess = F.relu(soft_df_ratio - float(threshold))
+    return torch.mean(excess.square())
 
 
 def query_feature_k(args: argparse.Namespace) -> int:
@@ -895,6 +1206,37 @@ def query_feature_k(args: argparse.Namespace) -> int:
 
 def doc_feature_k(args: argparse.Namespace) -> int:
     return int(args.doc_feature_k or args.feature_k)
+
+
+def scheduled_feature_k(
+    args: argparse.Namespace,
+    *,
+    step: int,
+) -> tuple[int, int]:
+    if args.active_k_schedule == 'none':
+        return query_feature_k(args), doc_feature_k(args)
+    if args.active_k_schedule != 'linear':
+        raise ValueError(f'unsupported active-k schedule: {args.active_k_schedule}')
+    start_q = int(args.schedule_query_feature_k_start or query_feature_k(args))
+    start_d = int(args.schedule_doc_feature_k_start or doc_feature_k(args))
+    end_q = int(args.schedule_query_feature_k_end or query_feature_k(args))
+    end_d = int(args.schedule_doc_feature_k_end or doc_feature_k(args))
+    warmup = float(args.active_k_warmup_frac)
+    anneal_end = float(args.active_k_anneal_end_frac)
+    if not 0.0 <= warmup <= anneal_end <= 1.0:
+        raise ValueError(
+            '--active-k-warmup-frac must be <= --active-k-anneal-end-frac '
+            'and both must be in [0, 1]',
+        )
+    progress = step / max(1, int(args.steps))
+    if progress <= warmup:
+        return start_q, start_d
+    if progress >= anneal_end or anneal_end <= warmup:
+        return end_q, end_d
+    mix = (progress - warmup) / max(1.0e-8, anneal_end - warmup)
+    q_k = round(start_q + (end_q - start_q) * mix)
+    d_k = round(start_d + (end_d - start_d) * mix)
+    return int(q_k), int(d_k)
 
 
 def teacher_query_feature_k(args: argparse.Namespace) -> int:
@@ -1020,6 +1362,48 @@ def build_teacher_retriever(
     return teacher
 
 
+def retriever_supports_active_k_override(
+    retriever: DifferentiableSparseRetriever,
+) -> bool:
+    target = getattr(retriever, '_orig_mod', retriever)
+    cached = getattr(target, '_ii42_supports_active_k_override', None)
+    if cached is not None:
+        return bool(cached)
+    params = inspect.signature(target.forward).parameters
+    supported = (
+        'query_active_k_override' in params
+        and 'doc_active_k_override' in params
+    )
+    setattr(target, '_ii42_supports_active_k_override', supported)
+    return supported
+
+
+def call_retriever(
+    retriever: DifferentiableSparseRetriever,
+    *,
+    query_emb: torch.Tensor,
+    doc_embs: torch.Tensor,
+    feature_mode: str,
+    retrieval_mode: str,
+    tau_features: torch.Tensor | float = 1.0,
+    tau_docs: torch.Tensor | float = 1.0,
+    query_active_k_override: int | None = None,
+    doc_active_k_override: int | None = None,
+) -> Any:
+    kwargs: dict[str, Any] = {
+        'query_emb': query_emb,
+        'doc_embs': doc_embs,
+        'feature_mode': feature_mode,
+        'retrieval_mode': retrieval_mode,
+        'tau_features': tau_features,
+        'tau_docs': tau_docs,
+    }
+    if retriever_supports_active_k_override(retriever):
+        kwargs['query_active_k_override'] = query_active_k_override
+        kwargs['doc_active_k_override'] = doc_active_k_override
+    return retriever(**kwargs)
+
+
 def evaluate_model(
     retriever: DifferentiableSparseRetriever,
     bank: CandidateBank,
@@ -1033,6 +1417,8 @@ def evaluate_model(
     bm25_mode: str,
     args: argparse.Namespace,
     latent_idf: torch.Tensor | None,
+    query_active_k_override: int | None = None,
+    doc_active_k_override: int | None = None,
 ) -> dict[str, dict[str, float]]:
     retriever.eval()
     sae_chunks: list[torch.Tensor] = []
@@ -1040,11 +1426,14 @@ def evaluate_model(
     with torch.no_grad():
         for start in range(0, int(rows.numel()), batch_size):
             batch_rows = rows[start: start + batch_size]
-            out = retriever(
+            out = call_retriever(
+                retriever,
                 query_emb=bank.query_embeddings[batch_rows].to(device),
                 doc_embs=bank.doc_embeddings[batch_rows].to(device),
                 feature_mode='hard',
                 retrieval_mode='hard',
+                query_active_k_override=query_active_k_override,
+                doc_active_k_override=doc_active_k_override,
             )
             bm25 = bank.bm25_scores[batch_rows].to(device)
             sae_scores = semantic_scores(
@@ -1082,6 +1471,8 @@ def evaluate_all_groups(
     bm25_mode: str,
     args: argparse.Namespace,
     latent_idf: torch.Tensor | None,
+    query_active_k_override: int | None = None,
+    doc_active_k_override: int | None = None,
 ) -> dict[str, Any]:
     output: dict[str, Any] = {}
     for group, rows in group_indices(bank).items():
@@ -1098,6 +1489,8 @@ def evaluate_all_groups(
                 bm25_mode=bm25_mode,
                 args=args,
                 latent_idf=latent_idf,
+                query_active_k_override=query_active_k_override,
+                doc_active_k_override=doc_active_k_override,
             ),
             **evaluate_baselines(bank, rows),
             'rows': int(rows.numel()),
@@ -1128,13 +1521,20 @@ def sample_positions(
 def selection_metric(
     groups: dict[str, Any],
     *,
+    score_family: str,
     hit_k: int,
     hit_weight: float,
     mrr_weight: float,
     scale_drift: float = 0.0,
     scale_drift_weight: float = 0.0,
 ) -> float:
-    metrics = groups['all']['bm25_sae_model']
+    if score_family == 'final':
+        metric_key = 'bm25_sae_model'
+    elif score_family == 'semantic':
+        metric_key = 'sae_model'
+    else:
+        raise ValueError(f'unsupported selection score family: {score_family}')
+    metrics = groups['all'][metric_key]
     hit_key = f'hit@{hit_k}'
     mrr_key = f'mrr@{hit_k}'
     if hit_key not in metrics:
@@ -1214,6 +1614,7 @@ def stage_b_loss_recipe(args: argparse.Namespace) -> dict[str, Any]:
         'loss_final_hard_pairwise': float(args.loss_final_hard_pairwise),
         'loss_k_budget': float(args.loss_k_budget),
         'loss_multi_ce': float(args.loss_multi_ce),
+        'loss_old_only_pairwise': float(args.loss_old_only_pairwise),
         'loss_recall': float(args.loss_recall),
         'loss_reconstruction': float(args.loss_reconstruction),
         'loss_row_pairwise_preference': float(args.loss_row_pairwise_preference),
@@ -1224,6 +1625,19 @@ def stage_b_loss_recipe(args: argparse.Namespace) -> dict[str, Any]:
         'loss_teacher_kl': float(args.loss_teacher_kl),
         'loss_teacher_positive_ce': float(args.loss_teacher_positive_ce),
         'loss_teacher_rank_pairwise': float(args.loss_teacher_rank_pairwise),
+        'old_only_aux_batch_size': int(args.old_only_aux_batch_size),
+        'old_only_aux_candidate_k': int(
+            args.old_only_aux_candidate_k or args.candidate_k,
+        ),
+        'old_only_aux_every': int(args.old_only_aux_every),
+        'old_only_aux_root': (
+            str(args.old_only_aux_root)
+            if args.old_only_aux_root is not None
+            else None
+        ),
+        'old_only_pairwise_margin': float(args.old_only_pairwise_margin),
+        'old_only_pairwise_multiplier': float(args.old_only_pairwise_multiplier),
+        'primary_loss_score': str(args.primary_loss_score),
         'row_pairwise_rank_weight_alpha': float(
             args.row_pairwise_rank_weight_alpha,
         ),
@@ -1246,8 +1660,34 @@ def stage_b_scorer_profile(args: argparse.Namespace) -> dict[str, Any]:
         'latent_bm25_length_mode': str(args.latent_bm25_length_mode),
         'latent_bm25_query_transform': str(args.latent_bm25_query_transform),
         'latent_bm25_tf_transform': str(args.latent_bm25_tf_transform),
+        'm310_latent_score_weight': float(args.m310_latent_score_weight),
+        'm310_sparse_dot_weight': float(args.m310_sparse_dot_weight),
         'normalize_sae': bool(args.fusion_normalize_sae),
         'sae_score_mode': str(args.sae_score_mode),
+        'sparse_dot_idf_gamma': float(args.sparse_dot_idf_gamma),
+        'sparse_dot_idf_mode': str(args.sparse_dot_idf_mode),
+    }
+
+
+def stage_b_active_k_profile(args: argparse.Namespace) -> dict[str, Any]:
+    return {
+        'active_k_anneal_end_frac': float(args.active_k_anneal_end_frac),
+        'active_k_schedule': str(args.active_k_schedule),
+        'active_k_warmup_frac': float(args.active_k_warmup_frac),
+        'doc_feature_k': int(doc_feature_k(args)),
+        'query_feature_k': int(query_feature_k(args)),
+        'schedule_doc_feature_k_end': int(
+            args.schedule_doc_feature_k_end or doc_feature_k(args),
+        ),
+        'schedule_doc_feature_k_start': int(
+            args.schedule_doc_feature_k_start or doc_feature_k(args),
+        ),
+        'schedule_query_feature_k_end': int(
+            args.schedule_query_feature_k_end or query_feature_k(args),
+        ),
+        'schedule_query_feature_k_start': int(
+            args.schedule_query_feature_k_start or query_feature_k(args),
+        ),
     }
 
 
@@ -1257,6 +1697,7 @@ def stage_b_selection_spec(args: argparse.Namespace) -> dict[str, Any]:
         'hit_weight': float(args.selection_hit_weight),
         'mrr_weight': float(args.selection_mrr_weight),
         'scale_drift_weight': float(args.selection_scale_drift_weight),
+        'score': str(args.selection_score),
     }
 
 
@@ -1305,6 +1746,7 @@ def stage_b_q1_protocol(
         'init_checkpoint_id': init_protocol.get('checkpoint_id'),
         'init_lineage': init_protocol.get('lineage'),
         'lineage': str(args.lineage),
+        'active_k_profile': stage_b_active_k_profile(args),
         'loss_recipe': stage_b_loss_recipe(args),
         'pretrain_samples': init_protocol.get('pretrain_samples'),
         'pretrain_steps': init_protocol.get('pretrain_steps'),
@@ -1350,7 +1792,7 @@ def checkpoint_payload(
             'sae_score_mode': str(args.sae_score_mode),
             'score_fusion_bm25_weight': float(F.softplus(bm25_scale).detach().cpu()),
             'score_fusion_sae_weight': float(F.softplus(sae_scale).detach().cpu()),
-            'stage': 'stage_b_bm25_aware_ranking',
+            'stage': str(args.checkpoint_stage),
             'stage_b_rows_label': str(args.stage_b_rows_label),
         },
     )
@@ -1451,10 +1893,33 @@ def main() -> int:
         torch.cuda.manual_seed_all(args.seed)
     if args.eval_batch_size < 0:
         raise ValueError('--eval-batch-size must be non-negative')
+    if args.old_only_aux_batch_size < 0:
+        raise ValueError('--old-only-aux-batch-size must be non-negative')
+    if args.old_only_aux_every <= 0:
+        raise ValueError('--old-only-aux-every must be positive')
+    if args.old_only_aux_root is not None:
+        if args.old_only_aux_batch_size <= 0:
+            raise ValueError(
+                '--old-only-aux-batch-size must be positive when '
+                '--old-only-aux-root is set',
+            )
+        if not (args.old_only_aux_root / 'candidate_rows.jsonl').is_file():
+            raise ValueError(
+                f'missing --old-only-aux-root candidate rows: '
+                f'{args.old_only_aux_root / "candidate_rows.jsonl"}',
+            )
     if query_feature_k(args) <= 0 or doc_feature_k(args) <= 0:
         raise ValueError('query/doc feature k must be positive')
     if query_feature_k(args) > args.n_features or doc_feature_k(args) > args.n_features:
         raise ValueError('query/doc feature k cannot exceed --n-features')
+    for label, value in (
+        ('schedule-query-feature-k-start', args.schedule_query_feature_k_start),
+        ('schedule-doc-feature-k-start', args.schedule_doc_feature_k_start),
+        ('schedule-query-feature-k-end', args.schedule_query_feature_k_end),
+        ('schedule-doc-feature-k-end', args.schedule_doc_feature_k_end),
+    ):
+        if int(value) < 0 or int(value) > args.n_features:
+            raise ValueError(f'--{label} must be in [0, --n-features]')
     if args.teacher_checkpoint is not None:
         if not args.teacher_checkpoint.is_file():
             raise ValueError(f'missing --teacher-checkpoint: {args.teacher_checkpoint}')
@@ -1492,6 +1957,36 @@ def main() -> int:
         seed=args.seed + 1,
         materialize_doc_embeddings=not args.indexed_doc_bank,
     )
+    old_only_aux: CandidateBank | None = None
+    old_only_aux_rows: torch.Tensor | None = None
+    if args.old_only_aux_root is not None:
+        old_only_aux = load_candidate_bank(
+            args.old_only_aux_root,
+            name='old_only_aux',
+            candidate_k=int(args.old_only_aux_candidate_k or args.candidate_k),
+            max_rows=args.old_only_aux_max_rows,
+            seed=args.seed + 2,
+            materialize_doc_embeddings=not args.indexed_doc_bank,
+        )
+        old_only_aux_rows = torch.nonzero(
+            old_only_aux.old_only_positive_flags > 0.0,
+            as_tuple=False,
+        ).flatten()
+        if int(old_only_aux_rows.numel()) <= 0:
+            raise ValueError(
+                f'old-only aux root has no old_only_positive_flag rows: '
+                f'{args.old_only_aux_root}',
+            )
+        if int(old_only_aux.query_embeddings.shape[1]) != int(
+            train.query_embeddings.shape[1],
+        ):
+            raise ValueError('old-only aux/train embedding dimensions differ')
+        if int(args.old_only_aux_batch_size) > int(old_only_aux_rows.numel()):
+            print(
+                'old-only aux batch size exceeds flagged rows; sampling with '
+                'replacement',
+                flush=True,
+            )
     init_protocol = read_init_protocol(args.init_checkpoint)
     q1_protocol = stage_b_q1_protocol(
         args=args,
@@ -1500,17 +1995,29 @@ def main() -> int:
     )
     retriever = build_retriever(args=args, device=device)
     teacher_retriever = build_teacher_retriever(args=args, device=device)
+    if (
+        args.active_k_schedule != 'none'
+        and not retriever_supports_active_k_override(retriever)
+    ):
+        raise RuntimeError(
+            '--active-k-schedule requires a diffsae retriever with active-k '
+            'override support; the current diffsae forward signature does not '
+            'accept query_active_k_override/doc_active_k_override.',
+        )
     train_retriever = maybe_compile_module(
         retriever,
         compile_policy=str(args.torch_compile),
         compile_mode=str(args.torch_compile_mode),
         device=device,
     )
-    latent_idf = load_latent_idf(
+    latent_idf_static = load_latent_idf(
         args.latent_bm25_idf_path,
         n_features=args.n_features,
         device=device,
     )
+    latent_df_ema: torch.Tensor | None = None
+    latent_doc_count_ema: torch.Tensor | None = None
+    latent_idf_ema: torch.Tensor | None = None
     sae_scale = torch.nn.Parameter(scale_init(args.initial_sae_scale).to(device))
     bm25_scale = torch.nn.Parameter(scale_init(args.initial_bm25_scale).to(device))
     retriever_params = list(retriever.parameters())
@@ -1540,7 +2047,7 @@ def main() -> int:
     eval_batch_size = args.eval_batch_size or args.batch_size
     best_metric = -1.0
     best_event: dict[str, Any] | None = None
-    best_path = args.output_dir / 'bm25sae_stageb_best.pt'
+    best_path = args.output_dir / f'{args.checkpoint_prefix}_best.pt'
     checkpoint_steps = parse_checkpoint_steps(args.save_checkpoint_steps)
     saved_step_checkpoints: dict[str, str] = {}
     events_path = args.output_dir / 'events.jsonl'
@@ -1550,6 +2057,16 @@ def main() -> int:
         hparams={
             **vars(args),
             'eval_summary': summarize_bank(eval_bank),
+            'old_only_aux_summary': (
+                summarize_bank(old_only_aux)
+                if old_only_aux is not None
+                else None
+            ),
+            'old_only_aux_flagged_rows': (
+                int(old_only_aux_rows.numel())
+                if old_only_aux_rows is not None
+                else 0
+            ),
             'q1_protocol': q1_protocol,
             'train_summary': summarize_bank(train),
         },
@@ -1564,6 +2081,7 @@ def main() -> int:
                     bank=train,
                     weighted=args.weighted_row_sampling,
                 )
+                current_query_k, current_doc_k = scheduled_feature_k(args, step=step)
                 progress = step / max(1, args.steps)
                 tau = 0.35 + (1.0 - 0.35) * (1.0 - progress)
                 mode = 'soft' if step < args.st_after else 'straight_through'
@@ -1585,19 +2103,37 @@ def main() -> int:
                     else nullcontext()
                 )
                 with autocast_context:
-                    out = train_retriever(
+                    out = call_retriever(
+                        train_retriever,
                         query_emb=query,
                         doc_embs=docs,
                         feature_mode=mode,
                         retrieval_mode=mode,
                         tau_features=tau_tensor,
                         tau_docs=tau_tensor,
+                        query_active_k_override=current_query_k,
+                        doc_active_k_override=current_doc_k,
                     )
 
+                snapshot_meta: dict[str, Any] | None = None
+                if args.latent_bm25_idf_source == 'ema':
+                    latent_df_ema, latent_doc_count_ema, latent_idf_ema = (
+                        update_latent_idf_ema(
+                            doc_z=out.docs.z,
+                            df_ema=latent_df_ema,
+                            doc_count_ema=latent_doc_count_ema,
+                            decay=args.latent_bm25_idf_ema_decay,
+                        )
+                    )
+                current_latent_idf = training_latent_idf(
+                    args=args,
+                    static_idf=latent_idf_static,
+                    ema_idf=latent_idf_ema,
+                )
                 sae_scores = semantic_scores(
                     out,
                     args=args,
-                    latent_idf=latent_idf,
+                    latent_idf=current_latent_idf,
                 ).float()
                 labels = labels.float()
                 graded_labels = graded_labels.float()
@@ -1612,6 +2148,14 @@ def main() -> int:
                     normalize_sae=args.fusion_normalize_sae,
                     bm25_mode=args.fusion_bm25_mode,
                 )
+                if args.primary_loss_score == 'final':
+                    primary_loss_scores = final_scores
+                elif args.primary_loss_score == 'semantic':
+                    primary_loss_scores = sae_scores
+                else:
+                    raise ValueError(
+                        f'unsupported primary loss score: {args.primary_loss_score}',
+                    )
                 bm25_norm = row_minmax(bm25_scores)
                 positive_bm25 = (
                     (bm25_norm * labels).amax(dim=-1).clamp(0.0, 1.0)
@@ -1636,7 +2180,7 @@ def main() -> int:
                     loss_recall = zero
                 if args.loss_single_ce != 0.0:
                     loss_single = score_cross_entropy_loss(
-                        final_scores,
+                        primary_loss_scores,
                         positive,
                         temperature=args.ce_temperature,
                     )
@@ -1644,7 +2188,7 @@ def main() -> int:
                     loss_single = zero
                 if args.loss_multi_ce != 0.0:
                     loss_multi = multi_positive_cross_entropy_loss(
-                        final_scores,
+                        primary_loss_scores,
                         labels,
                         temperature=args.ce_temperature,
                     )
@@ -1667,7 +2211,7 @@ def main() -> int:
                             teacher_sae_scores = semantic_scores(
                                 teacher_out,
                                 args=args,
-                                latent_idf=latent_idf,
+                                latent_idf=current_latent_idf,
                             ).float()
                             teacher_scores = final_bm25_sae_scores(
                                 teacher_sae_scores,
@@ -1718,7 +2262,7 @@ def main() -> int:
                     loss_teacher_positive = zero
                 if args.loss_row_pairwise_preference != 0.0:
                     loss_row_pairwise = explicit_row_pairwise_preference_loss(
-                        final_scores,
+                        primary_loss_scores,
                         train.teacher_pair_positive_index[positions],
                         train.teacher_pair_negative_index[positions],
                         train.teacher_pair_mask[positions],
@@ -1729,6 +2273,93 @@ def main() -> int:
                     )
                 else:
                     loss_row_pairwise = zero
+                old_only_flags = train.old_only_positive_flags[positions].to(device)
+                old_only_pair_mask = (
+                    train.teacher_pair_mask[positions].to(device)
+                    * old_only_flags.unsqueeze(-1)
+                )
+                old_only_row_count = old_only_flags.sum()
+                old_only_pair_count = old_only_pair_mask.sum()
+                if args.loss_old_only_pairwise != 0.0:
+                    loss_old_only_pairwise_main = old_only_pairwise_preference_loss(
+                        final_scores,
+                        train.teacher_pair_positive_index[positions],
+                        train.teacher_pair_negative_index[positions],
+                        train.teacher_pair_mask[positions],
+                        old_only_flags,
+                        margin=args.old_only_pairwise_margin,
+                        old_only_multiplier=args.old_only_pairwise_multiplier,
+                    )
+                else:
+                    loss_old_only_pairwise_main = zero
+                loss_old_only_pairwise_aux = zero
+                old_only_aux_row_count = zero
+                old_only_aux_pair_count = zero
+                if (
+                    args.loss_old_only_pairwise != 0.0
+                    and old_only_aux is not None
+                    and old_only_aux_rows is not None
+                    and step % int(args.old_only_aux_every) == 0
+                ):
+                    aux_positions = sample_positions(
+                        old_only_aux_rows,
+                        batch_size=int(args.old_only_aux_batch_size),
+                        bank=old_only_aux,
+                        weighted=False,
+                    )
+                    aux_query = old_only_aux.query_embeddings[aux_positions].to(device)
+                    aux_docs = old_only_aux.doc_embeddings[aux_positions].to(device)
+                    aux_bm25 = old_only_aux.bm25_scores[aux_positions].to(device)
+                    with autocast_context:
+                        aux_out = call_retriever(
+                            train_retriever,
+                            query_emb=aux_query,
+                            doc_embs=aux_docs,
+                            feature_mode=mode,
+                            retrieval_mode=mode,
+                            tau_features=tau_tensor,
+                            tau_docs=tau_tensor,
+                            query_active_k_override=current_query_k,
+                            doc_active_k_override=current_doc_k,
+                        )
+                    aux_sae_scores = semantic_scores(
+                        aux_out,
+                        args=args,
+                        latent_idf=current_latent_idf,
+                    ).float()
+                    aux_final_scores = final_bm25_sae_scores(
+                        aux_sae_scores,
+                        aux_bm25.float(),
+                        sae_scale=sae_scale,
+                        bm25_scale=bm25_scale,
+                        normalize_sae=args.fusion_normalize_sae,
+                        bm25_mode=args.fusion_bm25_mode,
+                    )
+                    aux_old_only_flags = old_only_aux.old_only_positive_flags[
+                        aux_positions
+                    ].to(device)
+                    aux_pair_mask = (
+                        old_only_aux.teacher_pair_mask[aux_positions].to(device)
+                        * aux_old_only_flags.unsqueeze(-1)
+                    )
+                    old_only_aux_row_count = aux_old_only_flags.sum()
+                    old_only_aux_pair_count = aux_pair_mask.sum()
+                    loss_old_only_pairwise_aux = old_only_pairwise_preference_loss(
+                        aux_final_scores,
+                        old_only_aux.teacher_pair_positive_index[aux_positions],
+                        old_only_aux.teacher_pair_negative_index[aux_positions],
+                        old_only_aux.teacher_pair_mask[aux_positions],
+                        aux_old_only_flags,
+                        margin=args.old_only_pairwise_margin,
+                        old_only_multiplier=args.old_only_pairwise_multiplier,
+                    )
+                loss_old_only_pairwise = (
+                    loss_old_only_pairwise_main + loss_old_only_pairwise_aux
+                )
+                old_only_total_row_count = old_only_row_count + old_only_aux_row_count
+                old_only_total_pair_count = (
+                    old_only_pair_count + old_only_aux_pair_count
+                )
                 if args.loss_final_hard_pairwise != 0.0:
                     loss_final_hard = hard_negative_pairwise_loss(
                         final_scores,
@@ -1822,6 +2453,13 @@ def main() -> int:
                     )
                 else:
                     loss_scale = zero
+                if args.loss_high_df_regularization != 0.0:
+                    loss_high_df = high_df_regularization_loss(
+                        out.docs.z,
+                        threshold=args.high_df_regularization_threshold,
+                    )
+                else:
+                    loss_high_df = zero
                 loss = zero
                 if args.loss_recall != 0.0:
                     loss = loss + float(args.loss_recall) * loss_recall
@@ -1848,6 +2486,12 @@ def main() -> int:
                         loss
                         + float(args.loss_row_pairwise_preference)
                         * loss_row_pairwise
+                    )
+                if args.loss_old_only_pairwise != 0.0:
+                    loss = (
+                        loss
+                        + float(args.loss_old_only_pairwise)
+                        * loss_old_only_pairwise
                     )
                 if args.loss_complement != 0.0:
                     loss = loss + float(args.loss_complement) * loss_complement
@@ -1877,6 +2521,11 @@ def main() -> int:
                     loss = loss + float(args.loss_k_budget) * loss_k
                 if args.loss_scale_regularization != 0.0:
                     loss = loss + float(args.loss_scale_regularization) * loss_scale
+                if args.loss_high_df_regularization != 0.0:
+                    loss = (
+                        loss
+                        + float(args.loss_high_df_regularization) * loss_high_df
+                    )
                 if not bool(torch.isfinite(loss.detach()).cpu()):
                     diagnostics = {
                         'step': step,
@@ -1897,8 +2546,20 @@ def main() -> int:
                         'loss_row_pairwise_preference': float(
                             loss_row_pairwise.detach().cpu(),
                         ),
+                        'loss_old_only_pairwise': float(
+                            loss_old_only_pairwise.detach().cpu(),
+                        ),
+                        'loss_old_only_pairwise_aux': float(
+                            loss_old_only_pairwise_aux.detach().cpu(),
+                        ),
+                        'loss_old_only_pairwise_main': float(
+                            loss_old_only_pairwise_main.detach().cpu(),
+                        ),
                         'loss_final_hard_pairwise': float(
                             loss_final_hard.detach().cpu(),
+                        ),
+                        'loss_high_df_regularization': float(
+                            loss_high_df.detach().cpu(),
                         ),
                         'loss_sae_hard_pairwise': float(
                             loss_sae_hard.detach().cpu(),
@@ -1957,7 +2618,9 @@ def main() -> int:
                     normalize_sae=args.fusion_normalize_sae,
                     bm25_mode=args.fusion_bm25_mode,
                     args=args,
-                    latent_idf=latent_idf,
+                    latent_idf=current_latent_idf,
+                    query_active_k_override=current_query_k,
+                    doc_active_k_override=current_doc_k,
                 )
                 train_groups = evaluate_all_groups(
                     retriever,
@@ -1969,10 +2632,13 @@ def main() -> int:
                     normalize_sae=args.fusion_normalize_sae,
                     bm25_mode=args.fusion_bm25_mode,
                     args=args,
-                    latent_idf=latent_idf,
+                    latent_idf=current_latent_idf,
+                    query_active_k_override=current_query_k,
+                    doc_active_k_override=current_doc_k,
                 )
                 metric = selection_metric(
                     eval_groups,
+                    score_family=str(args.selection_score),
                     hit_k=args.selection_hit_k,
                     hit_weight=args.selection_hit_weight,
                     mrr_weight=args.selection_mrr_weight,
@@ -1998,11 +2664,23 @@ def main() -> int:
                         loss_final_hard.detach().cpu(),
                     ),
                     'loss_k_budget': float(loss_k.detach().cpu()),
+                    'loss_high_df_regularization': float(
+                        loss_high_df.detach().cpu(),
+                    ),
                     'loss_multi_ce': float(loss_multi.detach().cpu()),
                     'loss_recall': float(loss_recall.detach().cpu()),
                     'loss_reconstruction': float(loss_reconstruction.detach().cpu()),
                     'loss_row_pairwise_preference': float(
                         loss_row_pairwise.detach().cpu(),
+                    ),
+                    'loss_old_only_pairwise': float(
+                        loss_old_only_pairwise.detach().cpu(),
+                    ),
+                    'loss_old_only_pairwise_aux': float(
+                        loss_old_only_pairwise_aux.detach().cpu(),
+                    ),
+                    'loss_old_only_pairwise_main': float(
+                        loss_old_only_pairwise_main.detach().cpu(),
                     ),
                     'loss_scale_regularization': float(loss_scale.detach().cpu()),
                     'loss_sae_bm25_noharm': float(
@@ -2024,9 +2702,32 @@ def main() -> int:
                     ),
                     'mode': mode,
                     'optimizer_fused': str(args.optimizer_fused),
+                    'active_k_schedule': str(args.active_k_schedule),
+                    'current_doc_feature_k': int(current_doc_k),
+                    'current_query_feature_k': int(current_query_k),
+                    'old_only_aux_pair_count': float(
+                        old_only_aux_pair_count.detach().cpu(),
+                    ),
+                    'old_only_aux_row_count': float(
+                        old_only_aux_row_count.detach().cpu(),
+                    ),
+                    'old_only_main_pair_count': float(
+                        old_only_pair_count.detach().cpu(),
+                    ),
+                    'old_only_main_row_count': float(
+                        old_only_row_count.detach().cpu(),
+                    ),
+                    'old_only_pair_count': float(
+                        old_only_total_pair_count.detach().cpu(),
+                    ),
+                    'old_only_row_count': float(
+                        old_only_total_row_count.detach().cpu(),
+                    ),
+                    'primary_loss_score': str(args.primary_loss_score),
                     'sae_score_mode': str(args.sae_score_mode),
                     'scale_bm25': float(F.softplus(bm25_scale).detach().cpu()),
                     'scale_sae': float(F.softplus(sae_scale).detach().cpu()),
+                    'selection_score': str(args.selection_score),
                     'selection_metric': float(metric),
                     'step': step,
                     'tau': tau,
@@ -2039,6 +2740,29 @@ def main() -> int:
                     'eval': eval_groups,
                     'train': {'all': train_groups['all']},
                 }
+                if (
+                    args.latent_bm25_idf_source == 'ema'
+                    and latent_df_ema is not None
+                    and latent_doc_count_ema is not None
+                    and latent_idf_ema is not None
+                    and (
+                        step in checkpoint_steps
+                        or step == args.steps
+                        or (
+                            int(args.latent_bm25_idf_snapshot_every) > 0
+                            and step % int(args.latent_bm25_idf_snapshot_every) == 0
+                        )
+                    )
+                ):
+                    snapshot_meta = write_latent_idf_snapshot(
+                        output_dir=args.output_dir,
+                        step=step,
+                        df=latent_df_ema,
+                        idf=latent_idf_ema,
+                        doc_count=latent_doc_count_ema,
+                        high_df_threshold=args.latent_bm25_high_df_threshold,
+                    )
+                    event['latent_idf_snapshot'] = snapshot_meta
                 event_handle.write(json.dumps(event, sort_keys=True) + '\n')
                 event_handle.flush()
                 print(json.dumps(event, sort_keys=True), flush=True)
@@ -2049,7 +2773,7 @@ def main() -> int:
                     context={'stage': 'stage_b'},
                 )
                 if step in checkpoint_steps:
-                    step_path = args.output_dir / f'bm25sae_stageb_step{step}.pt'
+                    step_path = args.output_dir / f'{args.checkpoint_prefix}_step{step}.pt'
                     torch.save(
                         checkpoint_payload(
                             args=args,
@@ -2101,7 +2825,7 @@ def main() -> int:
         'stage_b_rows_label': str(args.stage_b_rows_label),
         'torch_compile': str(args.torch_compile),
     }
-    write_json(args.output_dir / 'bm25sae_stageb_summary.json', summary)
+    write_json(args.output_dir / str(args.summary_filename), summary)
     print(json.dumps(summary, indent=2, sort_keys=True))
     return 0
 

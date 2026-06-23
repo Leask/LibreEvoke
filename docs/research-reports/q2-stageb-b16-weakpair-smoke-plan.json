@@ -1,0 +1,143 @@
+{
+  "code_findings": {
+    "loader_preferences": {
+      "finding": "load_candidate_bank reads row[\"old_teacher_pairwise_preferences\"] and keeps only valid row-local positive_index/negative_index pairs.",
+      "reference": "scripts/research_sae_m109_diffsae_aligned_train.py:284"
+    },
+    "loader_required_fields": {
+      "finding": "load_candidate_bank drops rows missing candidate_doc_ids, labels, dense_scores, bm25_scores or embeddings.",
+      "reference": "scripts/research_sae_m109_diffsae_aligned_train.py:237"
+    },
+    "loss_flag": {
+      "finding": "--loss-row-pairwise-preference only activates a loss over tensors already loaded from candidate rows.",
+      "reference": "scripts/research_sae_m130_bm25sae_stage_b_train.py:118"
+    },
+    "loss_function": {
+      "finding": "The loss consumes positive_index, negative_index and mask; it does not read doc ids or weak_pairs directly.",
+      "reference": "scripts/research_sae_m130_bm25sae_stage_b_train.py:628"
+    }
+  },
+  "cpu_only": true,
+  "input": {
+    "input_dir": "docs/research-reports/q2-stageb-b16-llm-pseudo-smoke-dataset-v1",
+    "manifest_json": "docs/research-reports/q2-stageb-b16-llm-pseudo-smoke-dataset-v1/manifest.json",
+    "weak_pairs_jsonl": "docs/research-reports/q2-stageb-b16-llm-pseudo-smoke-dataset-v1/weak_pairs.jsonl"
+  },
+  "missing_for_direct_training": [
+    "No candidate_rows.jsonl candidate root is provided by the weak-pair input.",
+    "weak_pairs.jsonl has positive_doc_id/negative_doc_id but no row-local candidate_doc_ids array.",
+    "weak_pairs.jsonl has no labels array placing positives/negatives at candidate indices.",
+    "weak_pairs.jsonl has no dense_scores or bm25_scores arrays required by load_candidate_bank.",
+    "weak_pairs.jsonl has no query/document embedding records required by load_candidate_bank.",
+    "weak_pairs.jsonl has no old_teacher_pairwise_preferences; positive/negative doc ids must first be resolved to row-local indices."
+  ],
+  "needs_corpus_embedding_or_candidate_row_lookup": true,
+  "ready_for_training": false,
+  "recommended_connection_path": {
+    "approach": "augment_existing_candidate_root",
+    "steps": [
+      "Choose the exact StageB B16 base train candidate root and candidate_k.",
+      "Scan candidate_rows.jsonl for matching query_id rows and locate positive_doc_id and negative_doc_id inside candidate_doc_ids.",
+      "For pairs where both docs are present in the same row, append old_teacher_pairwise_preferences entries using positive_index and negative_index.",
+      "For pairs where a doc is missing, do not synthesize embeddings in this smoke step; first look up corpus embeddings/candidate rows or use a conservative injection builder.",
+      "Keep the LLM pseudo label out of official qrels and mark the root as weak-label smoke only.",
+      "Run a CPU preflight/load_candidate_bank dry-run before any GPU training command."
+    ],
+    "summary": "Use the weak pairs only as repair preferences. Start from a complete candidate root that already has embeddings, candidate_doc_ids, labels, dense_scores and bm25_scores; then attach bounded old_teacher_pairwise_preferences after verifying each weak positive and weak negative doc is present in the same row or after a safe candidate-row injection pass."
+  },
+  "reusable_scripts": [
+    {
+      "path": "scripts/research_sae_q2_a2_build_oldpos_injection_root.py",
+      "reason": "Useful pattern for conservative candidate-row injection and for preserving bm25_scores/dense_scores/embedding_status, but it is designed around old qrel positives and existing roots, not raw LLM weak pairs.",
+      "reuse": "partial"
+    },
+    {
+      "path": "scripts/research_sae_q2_a2_build_oldonly_overlay_root.py",
+      "reason": "Useful pattern for overlay rows and metadata flags. It explicitly leaves pairwise preferences empty, so it is not enough for --loss-row-pairwise-preference by itself.",
+      "reuse": "partial"
+    },
+    {
+      "path": "scripts/research_sae_m330_teacher_v2_rows.py",
+      "reason": "Shows the active old_teacher_pairwise_preferences schema consumed by training: positive_index and negative_index plus optional diagnostic margins/doc ids.",
+      "reuse": "format_reference"
+    },
+    {
+      "path": "scripts/research_sae_mteb_weakshape_candidate_root.py",
+      "reason": "Shows another candidate-root builder that writes compatible candidate rows and optional old_teacher_pairwise_preferences.",
+      "reuse": "format_reference"
+    }
+  ],
+  "risk_assessment": {
+    "candidate_root_augmentation_after_lookup": "low_to_medium",
+    "direct_training_from_weak_pairs": "unsafe",
+    "reason": "The 55 records are useful as pairwise preference intent, but the training path requires complete row-local candidate roots with embeddings and score arrays. Directly treating pseudo negatives as official qrels is explicitly disallowed by the source manifest."
+  },
+  "schema_version": 1,
+  "source_manifest_policy": {
+    "not_official_qrel": true,
+    "not_safe_judged_negative": true,
+    "purpose": "weak_label_repair_smoke_input_only",
+    "selection_rule": "include only rows where pseudo label equals negative_label and confidence is greater than or equal to min_confidence",
+    "trainable_without_additional_gate": false
+  },
+  "started_training": false,
+  "task": "q2_stageb_b16_weak_label_repair_smoke_plan",
+  "training_contract": {
+    "bank_loader": "scripts/research_sae_m109_diffsae_aligned_train.py",
+    "mandatory_candidate_root_fields": [
+      "candidate_rows.jsonl",
+      "queries.jsonl with embedding for every query_id",
+      "documents.jsonl with embedding for every candidate_doc_ids entry",
+      "candidate row field: candidate_doc_ids length >= candidate_k",
+      "candidate row field: labels with at least one positive inside candidate_k",
+      "candidate row field: dense_scores length >= candidate_k",
+      "candidate row field: bm25_scores length >= candidate_k",
+      "candidate row field: old_teacher_pairwise_preferences with positive_index/negative_index pairs"
+    ],
+    "row_pairwise_preference_field": "old_teacher_pairwise_preferences",
+    "row_pairwise_preference_min_schema": {
+      "negative_index": "int, 0 <= value < candidate_k and != positive_index",
+      "positive_index": "int, 0 <= value < candidate_k"
+    },
+    "train_script": "scripts/research_sae_m130_bm25sae_stage_b_train.py"
+  },
+  "weak_pairs_stats": {
+    "all_pairs_have_positive_and_negative_doc_ids": true,
+    "candidate_root_field_presence": {
+      "bm25_scores": 0,
+      "candidate_doc_ids": 0,
+      "dense_scores": 0,
+      "doc_embeddings": 0,
+      "id": 0,
+      "labels": 0,
+      "old_teacher_pairwise_preferences": 0,
+      "query_embedding": 0,
+      "query_id": 55
+    },
+    "compare_label_counts": {
+      "b2_step6000": 29,
+      "b5_step2500": 26
+    },
+    "dataset_counts": {
+      "fiqa": 20,
+      "nfcorpus": 16,
+      "scifact": 19
+    },
+    "pseudo_label_counts": {
+      "clearly_nonrelevant": 55
+    },
+    "required_weak_pair_field_presence": {
+      "confidence": 55,
+      "negative_doc_id": 55,
+      "pair_id": 55,
+      "positive_doc_id": 55,
+      "pseudo_label": 55,
+      "query_id": 55
+    },
+    "row_count": 55,
+    "unique_negative_doc_ids": 50,
+    "unique_pair_ids": 55,
+    "unique_positive_doc_ids": 27,
+    "unique_query_ids": 28
+  }
+}

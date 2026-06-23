@@ -1,0 +1,81 @@
+{
+  "batch_jsonl": "docs/research-reports/q2-stageb-b16-llm-adjudication-batch-v1.jsonl",
+  "excluded_by_compare_label": {
+    "b2_step6000": 1,
+    "b5_step2500": 4
+  },
+  "excluded_by_dataset": {
+    "nfcorpus": 4,
+    "scifact": 1
+  },
+  "excluded_by_dataset_and_compare_label": {
+    "nfcorpus": {
+      "b2_step6000": 1,
+      "b5_step2500": 3
+    },
+    "scifact": {
+      "b5_step2500": 1
+    }
+  },
+  "excluded_pairs": 5,
+  "included_by_compare_label": {
+    "b2_step6000": 29,
+    "b5_step2500": 26
+  },
+  "included_by_dataset": {
+    "fiqa": 20,
+    "nfcorpus": 16,
+    "scifact": 19
+  },
+  "included_by_dataset_and_compare_label": {
+    "fiqa": {
+      "b2_step6000": 10,
+      "b5_step2500": 10
+    },
+    "nfcorpus": {
+      "b2_step6000": 9,
+      "b5_step2500": 7
+    },
+    "scifact": {
+      "b2_step6000": 10,
+      "b5_step2500": 9
+    }
+  },
+  "included_pairs": 55,
+  "labels_jsonl": "docs/research-reports/q2-stageb-b16-llm-pseudo-adjudication-v1.jsonl",
+  "min_confidence": 0.75,
+  "negative_label": "clearly_nonrelevant",
+  "out_dir": "docs/research-reports/q2-stageb-b16-llm-pseudo-smoke-dataset-v1",
+  "policy": {
+    "not_official_qrel": true,
+    "not_safe_judged_negative": true,
+    "purpose": "weak_label_repair_smoke_input_only",
+    "selection_rule": "include only rows where pseudo label equals negative_label and confidence is greater than or equal to min_confidence",
+    "trainable_without_additional_gate": false
+  },
+  "total_by_compare_label": {
+    "b2_step6000": 30,
+    "b5_step2500": 30
+  },
+  "total_by_dataset": {
+    "fiqa": 20,
+    "nfcorpus": 20,
+    "scifact": 20
+  },
+  "total_by_dataset_and_compare_label": {
+    "fiqa": {
+      "b2_step6000": 10,
+      "b5_step2500": 10
+    },
+    "nfcorpus": {
+      "b2_step6000": 10,
+      "b5_step2500": 10
+    },
+    "scifact": {
+      "b2_step6000": 10,
+      "b5_step2500": 10
+    }
+  },
+  "total_pairs": 60,
+  "trainable_without_additional_gate": false
+}

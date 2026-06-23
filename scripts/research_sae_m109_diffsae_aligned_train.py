@@ -123,7 +123,24 @@ def read_jsonl(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def read_jsonl_prefix(path: Path, max_rows: int) -> list[dict[str, Any]]:
+    if max_rows <= 0:
+        return read_jsonl(path)
+    rows = []
+    with path.open(encoding='utf-8') as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            rows.append(json.loads(line))
+            if len(rows) >= max_rows:
+                break
+    return rows
+
+
 def load_embedding_map(path: Path, ids: set[str]) -> dict[str, torch.Tensor]:
+    if not ids:
+        return {}
     output: dict[str, torch.Tensor] = {}
     with path.open(encoding='utf-8') as handle:
         for line in handle:
@@ -135,6 +152,8 @@ def load_embedding_map(path: Path, ids: set[str]) -> dict[str, torch.Tensor]:
             if not embedding:
                 continue
             output[row_id] = torch.tensor(embedding, dtype=torch.float32)
+            if len(output) >= len(ids):
+                break
     return output
 
 
@@ -154,11 +173,9 @@ def load_candidate_bank(
     seed: int,
     materialize_doc_embeddings: bool = True,
 ) -> CandidateBank:
-    raw_rows = read_jsonl(root / 'candidate_rows.jsonl')
+    raw_rows = read_jsonl_prefix(root / 'candidate_rows.jsonl', max_rows)
     rng = random.Random(seed)
     rng.shuffle(raw_rows)
-    if max_rows > 0:
-        raw_rows = raw_rows[:max_rows]
 
     query_ids = {str(row['query_id']) for row in raw_rows}
     doc_ids = {

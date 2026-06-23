@@ -27,6 +27,16 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--dataset', required=True)
     parser.add_argument('--dataset-root', type=Path, required=True)
     parser.add_argument('--qrels-path', type=Path, default=None)
+    parser.add_argument(
+        '--doc-id-alias-mode',
+        choices=('beir_prefix', 'materialized'),
+        default='beir_prefix',
+        help=(
+            'How qrel doc ids are normalized. beir_prefix preserves the '
+            'legacy BEIR canary behavior; materialized matches ids directly '
+            'against documents.jsonl, for already-namespaced MTEB roots.'
+        ),
+    )
     parser.add_argument('--checkpoint', type=Path, required=True)
     parser.add_argument('--output-root', type=Path, required=True)
     parser.add_argument('--expected-dim', type=int, default=1024)
@@ -1919,10 +1929,13 @@ def main() -> int:
     qrels_path = args.qrels_path or (args.dataset_root / 'quality_qrels.json')
     raw_qrels = load_qrels(qrels_path)
     query_aliases = load_id_aliases(args.dataset_root / 'queries.jsonl')
-    doc_aliases = build_beir_doc_aliases_from_qrels(
-        dataset=args.dataset,
-        qrels=raw_qrels,
-    )
+    if args.doc_id_alias_mode == 'materialized':
+        doc_aliases = load_id_aliases(args.dataset_root / 'documents.jsonl')
+    else:
+        doc_aliases = build_beir_doc_aliases_from_qrels(
+            dataset=args.dataset,
+            qrels=raw_qrels,
+        )
     qrels = normalize_qrels(
         raw_qrels,
         query_aliases=query_aliases,

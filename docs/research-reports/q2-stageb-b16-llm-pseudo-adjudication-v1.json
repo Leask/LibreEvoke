@@ -1,0 +1,51 @@
+{
+  "report_id": "q2_stageb_b16_llm_pseudo_adjudication_v1",
+  "created_utc": "2026-06-23",
+  "source_batch": "docs/research-reports/q2-stageb-b16-llm-adjudication-batch-v1.jsonl",
+  "labels_jsonl": "docs/research-reports/q2-stageb-b16-llm-pseudo-adjudication-v1.jsonl",
+  "adjudicator": {
+    "type": "subagent",
+    "model_family": "gpt-5.5",
+    "reasoning_effort": "medium",
+    "constraints": [
+      "weak pseudo-adjudication only",
+      "not official qrel",
+      "not accepted as safe judged negative without independent validation"
+    ]
+  },
+  "scope": {
+    "pairs_total": 60,
+    "compare_labels": [
+      "b2_step6000",
+      "b5_step2500"
+    ],
+    "datasets": [
+      "fiqa",
+      "nfcorpus",
+      "scifact"
+    ],
+    "sampling_rule": "For each compare label and dataset, first 5 regression examples from the B16 judged-pair audit, first 2 blocker candidates per example."
+  },
+  "label_counts": {
+    "clearly_nonrelevant": 55,
+    "possibly_relevant": 5,
+    "clearly_relevant": 0,
+    "insufficient_context": 0
+  },
+  "candidate_policy": {
+    "weak_negative_candidate_label": "clearly_nonrelevant",
+    "minimum_confidence": 0.75,
+    "weak_negative_candidates": 55,
+    "excluded_candidates": 5,
+    "excluded_labels": [
+      "possibly_relevant",
+      "clearly_relevant",
+      "insufficient_context"
+    ]
+  },
+  "decision": {
+    "status": "informational_weak_label_seed",
+    "trainable_without_additional_gate": false,
+    "recommended_next_step": "Build a weak-label repair smoke dataset and run only a bounded diagnostic/smoke experiment if the user explicitly continues; do not promote pseudo-labels to official qrels."
+  }
+}

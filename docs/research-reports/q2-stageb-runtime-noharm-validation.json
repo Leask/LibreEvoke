@@ -1,0 +1,149 @@
+{
+  "schema_version": 1,
+  "created_at": "2026-06-23",
+  "stage": "Q2-StageB",
+  "validation_id": "q2_stageb_runtime_noharm_validation_v1",
+  "decision": {
+    "status": "proxy_validation_completed_final_deployment_gate_pending",
+    "summary": "M311 noharm, M313 runtime/cost proxy, official sparse, TREC, and oldpos evidence have been assembled. B5 step1500 remains the M311-main quality profile; B2 step6000 remains the strict safe/cost profile. Do not force a single deployment default until true runtime latency/index-size and CN-T0/entity-confusion/broad-topic stress gates are run.",
+    "quality_profile": "q2_stageb_current",
+    "safe_cost_profile": "q2_stageb_safe",
+    "diagnostic_profile": "q2_stageb_official_diag",
+    "continue_training": false
+  },
+  "gate_summary": {
+    "runtime_proxy": "mixed",
+    "m311_noharm_vs_bm25": "mixed_not_global_noharm",
+    "official_sparse": "mixed",
+    "trec_qrels": "fail_for_b5_step1500_strict_gate",
+    "oldpos": "pass_vs_b2_mixed_vs_b5_step2500",
+    "stress_cn_t0_entity_broad": "not_run_missing_input_pack",
+    "cost_frontier": "keep_two_profiles"
+  },
+  "m311_noharm_policy_sweep": {
+    "scorer": "bm25_latent_bm25_score_fusion",
+    "baseline": "bm25",
+    "note": "already_good and first_positive metrics measure non-demotion relative to BM25 within the same top-k scope.",
+    "remote_output_dir": "/home/huoju/leask/runs/ii42-q2-stageb-runtime-noharm-validation-v1/m311_noharm_policy_sweep",
+    "remote_log": "/home/huoju/leask/runs/ii42-q2-stageb-runtime-noharm-validation-v1/m311_noharm_policy_sweep/policy_sweep_20260623.log",
+    "local_result_dir": "docs/research-reports/q2-stageb-runtime-noharm-validation-v1",
+    "results": {
+      "b5_step1500": {
+        "already_good@10": {"retained": 814, "denominator": 1394, "retention": 0.583931},
+        "already_good@20": {"retained": 1188, "denominator": 1815, "retention": 0.654545},
+        "already_good@100": {"retained": 2391, "denominator": 2983, "retention": 0.801542},
+        "first_positive_top20": {"pass_queries": 22, "eligible_queries": 848, "pass_rate": 0.025943},
+        "first_positive_top100": {"pass_queries": 25, "eligible_queries": 974, "pass_rate": 0.025667},
+        "best_fixed_policy_in_sweep": "bm25"
+      },
+      "b2_step6000": {
+        "already_good@10": {"retained": 824, "denominator": 1394, "retention": 0.591105},
+        "already_good@20": {"retained": 1184, "denominator": 1815, "retention": 0.652342},
+        "already_good@100": {"retained": 2398, "denominator": 2983, "retention": 0.803889},
+        "first_positive_top20": {"pass_queries": 22, "eligible_queries": 848, "pass_rate": 0.025943},
+        "first_positive_top100": {"pass_queries": 24, "eligible_queries": 974, "pass_rate": 0.024641},
+        "best_fixed_policy_in_sweep": "gate_overlap10_ge0p1_rrf_else_bm25"
+      },
+      "b5_step2500": {
+        "already_good@10": {"retained": 812, "denominator": 1394, "retention": 0.582496},
+        "already_good@20": {"retained": 1191, "denominator": 1815, "retention": 0.656198},
+        "already_good@100": {"retained": 2382, "denominator": 2983, "retention": 0.798525},
+        "first_positive_top20": {"pass_queries": 22, "eligible_queries": 848, "pass_rate": 0.025943},
+        "first_positive_top100": {"pass_queries": 25, "eligible_queries": 974, "pass_rate": 0.025667},
+        "best_fixed_policy_in_sweep": "bm25"
+      }
+    }
+  },
+  "runtime_proxy_m313": {
+    "note": "candidate_docs_opened is represented by M313 accumulator_entries proxy, not product runtime doc-open counter. elapsed_seconds is whole audit wall time, not per-query p50/p95/p99 latency.",
+    "results": {
+      "b5_step1500": {
+        "postings_touched": 2341.645656,
+        "candidate_docs_opened_proxy": 2175.657354,
+        "query_active_k": 64.0,
+        "doc_active_k": 96.0,
+        "top1pct_live_postings_share": 0.226704,
+        "top1pct_postings_share": 0.231856,
+        "doc_df_gini": 0.731386,
+        "atoms_crossing_max_df_threshold": 51.333333,
+        "latent_index_postings": 2126528.0,
+        "elapsed_seconds": 26.801263
+      },
+      "b2_step6000": {
+        "postings_touched": 2661.553833,
+        "candidate_docs_opened_proxy": 2460.553466,
+        "query_active_k": 64.0,
+        "doc_active_k": 96.0,
+        "top1pct_live_postings_share": 0.211874,
+        "top1pct_postings_share": 0.216499,
+        "doc_df_gini": 0.717373,
+        "atoms_crossing_max_df_threshold": 47.333333,
+        "latent_index_postings": 2126528.0,
+        "elapsed_seconds": 27.393174
+      },
+      "b5_step2500": {
+        "postings_touched": 2307.983879,
+        "candidate_docs_opened_proxy": 2145.508803,
+        "query_active_k": 64.0,
+        "doc_active_k": 96.0,
+        "top1pct_live_postings_share": 0.228163,
+        "top1pct_postings_share": 0.233336,
+        "doc_df_gini": 0.732761,
+        "atoms_crossing_max_df_threshold": 53.0,
+        "latent_index_postings": 2126528.0,
+        "elapsed_seconds": 27.107024
+      }
+    },
+    "missing_product_runtime_metrics": [
+      "latency_p50_p95_p99",
+      "serialized_index_size_bytes",
+      "real_candidate_docs_opened",
+      "per_query_active_atom_distribution",
+      "per_doc_active_atom_distribution"
+    ]
+  },
+  "official_sparse_gate": {
+    "status": "mixed",
+    "macro": {
+      "b5_step1500": {"mrr20": 0.161711, "ndcg10": 0.174871, "recall100": 0.506024, "map100": 0.10473},
+      "b2_step6000": {"mrr20": 0.161438, "ndcg10": 0.176995, "recall100": 0.505987, "map100": 0.104592},
+      "b5_step2500": {"mrr20": 0.162591, "ndcg10": 0.175809, "recall100": 0.506132, "map100": 0.105905}
+    },
+    "delta_b5_step1500_vs_b2_step6000": {
+      "fiqa": {"mrr20": 0.002254, "ndcg10": 0.002067, "recall100": -0.005221, "map100": 0.001504},
+      "nfcorpus": {"mrr20": -0.002059, "ndcg10": -0.000839, "recall100": 0.002175, "map100": -0.000369},
+      "scifact": {"mrr20": 0.007273, "ndcg10": 0.005922, "recall100": 0.003333, "map100": 0.008145}
+    }
+  },
+  "trec_qrels_gate": {
+    "status": "fail_for_b5_step1500_strict_gate",
+    "bm25_weight": 0.75,
+    "metrics": {
+      "b5_step1500_trec2020_g0": {"mrr20": 0.199995, "ndcg10": 0.140657, "recall100": 0.658845, "map100": 0.130712},
+      "b5_step1500_trec2020_g01": {"mrr20": 0.175868, "ndcg10": 0.118907, "recall100": 0.609595, "map100": 0.105138},
+      "b2_step6000_trec2020_g0": {"mrr20": 0.204487, "ndcg10": 0.150976, "recall100": 0.660529, "map100": 0.132074},
+      "b2_step6000_trec2020_g01": {"mrr20": 0.174971, "ndcg10": 0.123868, "recall100": 0.600411, "map100": 0.108926},
+      "b5_step2500_trec2020_g0": {"mrr20": 0.203941, "ndcg10": 0.147446, "recall100": 0.663861, "map100": 0.133733},
+      "b5_step2500_trec2020_g01": {"mrr20": 0.181449, "ndcg10": 0.127548, "recall100": 0.60458, "map100": 0.107084}
+    }
+  },
+  "oldpos_gate": {
+    "status": "pass_vs_b2_mixed_vs_b5_step2500",
+    "metrics": {
+      "b5_step1500": {"all_hit20": 0.882056, "all_mrr20": 0.683793, "injected_hit20": 0.840625, "injected_mrr20": 0.539863},
+      "b2_step6000": {"all_hit20": 0.854114, "all_mrr20": 0.634068, "injected_hit20": 0.83125, "injected_mrr20": 0.501306},
+      "b5_step2500": {"all_hit20": 0.884073, "all_mrr20": 0.690122, "injected_hit20": 0.838542, "injected_mrr20": 0.54229}
+    }
+  },
+  "stress_gate": {
+    "status": "not_run",
+    "reason": "No ready Q2 Stage-B CN-T0/entity-confusion/broad-topic stress input pack or launcher was found.",
+    "required_before_final_deployment_promotion": true
+  },
+  "artifacts": {
+    "report_md": "docs/research-reports/q2-stageb-runtime-noharm-validation-report.zh.md",
+    "noharm_sweep_local_dir": "docs/research-reports/q2-stageb-runtime-noharm-validation-v1",
+    "delivery_manifest": "docs/research-reports/q2-stageb-delivery-manifest.json",
+    "validation_plan": "docs/research-reports/q2-stageb-runtime-noharm-validation-plan.zh.md"
+  }
+}

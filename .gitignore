@@ -8,3 +8,6 @@
 /upstream_bm25s/
 /dist/
 /.local/
+__pycache__/
+*.pyc
+*.swp

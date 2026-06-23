@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# Q2 Stage-B B8 M313 geometry/cost audit.
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+B8_MODE="${B8_MODE:-query}"
+B8_GAMMA="${B8_GAMMA:-0.5}"
+B8_SUFFIX="${B8_SUFFIX:-${B8_MODE}-gamma05}"
+B8_RUN="${B8_RUN:-ii42-q2-stageb-b8-idf-${B8_SUFFIX}-a1-h160-clean-ce-q64d96-b3000-v1}"
+
+export RUN_NAME="${RUN_NAME:-ii42-q2-stageb-b8-idf-${B8_SUFFIX}-m313-geometry-audit-v1}"
+export CHECKPOINT_SPECS="${CHECKPOINT_SPECS:-b8_step500,${RUNS_ROOT:-/home/huoju/leask/runs}/${B8_RUN}/bm25sae_stageb_step500.pt b8_step1000,${RUNS_ROOT:-/home/huoju/leask/runs}/${B8_RUN}/bm25sae_stageb_step1000.pt b8_step1500,${RUNS_ROOT:-/home/huoju/leask/runs}/${B8_RUN}/bm25sae_stageb_step1500.pt b8_step2000,${RUNS_ROOT:-/home/huoju/leask/runs}/${B8_RUN}/bm25sae_stageb_step2000.pt b8_step2500,${RUNS_ROOT:-/home/huoju/leask/runs}/${B8_RUN}/bm25sae_stageb_step2500.pt b8_step3000,${RUNS_ROOT:-/home/huoju/leask/runs}/${B8_RUN}/bm25sae_stageb_step3000.pt}"
+
+exec bash "${SCRIPT_DIR}/run_q2_stageb_b5_m313_geometry_audit_gpu0.sh"

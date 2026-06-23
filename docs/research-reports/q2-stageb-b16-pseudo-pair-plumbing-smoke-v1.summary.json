@@ -1,0 +1,1022 @@
+{
+  "amp_dtype": "bf16",
+  "best_event": {
+    "active_k_schedule": "none",
+    "amp_dtype": "bf16",
+    "checkpoint_id": "ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1",
+    "current_doc_feature_k": 96,
+    "current_query_feature_k": 64,
+    "elapsed_seconds": 2.561212175001856,
+    "eval": {
+      "all": {
+        "bm25": {
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 1.0,
+          "mrr@20": 1.0
+        },
+        "bm25_sae_model": {
+          "hit@1": 0.0181818176060915,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 0.5090909004211426,
+          "mrr@20": 0.5090909004211426
+        },
+        "dense": {
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 1.0,
+          "mrr@20": 1.0
+        },
+        "row_order_leak_check": {
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 1.0,
+          "mrr@20": 1.0
+        },
+        "rows": 55,
+        "sae_model": {
+          "hit@1": 0.0181818176060915,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 0.5090909004211426,
+          "mrr@20": 0.5090909004211426
+        }
+      },
+      "category:llm_pseudo_pair_smoke": {
+        "bm25": {
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 1.0,
+          "mrr@20": 1.0
+        },
+        "bm25_sae_model": {
+          "hit@1": 0.0181818176060915,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 0.5090909004211426,
+          "mrr@20": 0.5090909004211426
+        },
+        "dense": {
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 1.0,
+          "mrr@20": 1.0
+        },
+        "row_order_leak_check": {
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 1.0,
+          "mrr@20": 1.0
+        },
+        "rows": 55,
+        "sae_model": {
+          "hit@1": 0.0181818176060915,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 0.5090909004211426,
+          "mrr@20": 0.5090909004211426
+        }
+      },
+      "family:q2_stageb_b16_llm_pseudo_pair": {
+        "bm25": {
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 1.0,
+          "mrr@20": 1.0
+        },
+        "bm25_sae_model": {
+          "hit@1": 0.0181818176060915,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 0.5090909004211426,
+          "mrr@20": 0.5090909004211426
+        },
+        "dense": {
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 1.0,
+          "mrr@20": 1.0
+        },
+        "row_order_leak_check": {
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 1.0,
+          "mrr@20": 1.0
+        },
+        "rows": 55,
+        "sae_model": {
+          "hit@1": 0.0181818176060915,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 0.5090909004211426,
+          "mrr@20": 0.5090909004211426
+        }
+      },
+      "split:q2_stageb_b16_pseudo_smoke": {
+        "bm25": {
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 1.0,
+          "mrr@20": 1.0
+        },
+        "bm25_sae_model": {
+          "hit@1": 0.0181818176060915,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 0.5090909004211426,
+          "mrr@20": 0.5090909004211426
+        },
+        "dense": {
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 1.0,
+          "mrr@20": 1.0
+        },
+        "row_order_leak_check": {
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 1.0,
+          "mrr@20": 1.0
+        },
+        "rows": 55,
+        "sae_model": {
+          "hit@1": 0.0181818176060915,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 0.5090909004211426,
+          "mrr@20": 0.5090909004211426
+        }
+      }
+    },
+    "event": "eval",
+    "experiment_stage": "Q2-StageB-B16",
+    "latent_idf_snapshot": {
+      "atoms_crossing_df_threshold": [
+        376,
+        479,
+        1216,
+        1321,
+        1351,
+        1820,
+        3182,
+        3271,
+        4817,
+        5787,
+        6355,
+        6380,
+        6801,
+        7002,
+        7131,
+        7388,
+        7989,
+        8877,
+        9350,
+        9471,
+        10100,
+        10258,
+        10410,
+        10482,
+        10829,
+        11760,
+        12545,
+        13090,
+        13637,
+        13914,
+        14089,
+        15018,
+        15143
+      ],
+      "df_snapshot_path": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1/df_idf_snapshots/step000010_train_ema.pt",
+      "doc_count": 32.0,
+      "doc_length_snapshot_path": null,
+      "head_atom_list": [
+        {
+          "atom": 7989,
+          "df_ratio": 0.3241288363933563
+        },
+        {
+          "atom": 13637,
+          "df_ratio": 0.260763943195343
+        },
+        {
+          "atom": 15018,
+          "df_ratio": 0.23724041879177094
+        },
+        {
+          "atom": 10410,
+          "df_ratio": 0.21445710957050323
+        },
+        {
+          "atom": 13090,
+          "df_ratio": 0.21290715038776398
+        },
+        {
+          "atom": 10829,
+          "df_ratio": 0.20670783519744873
+        },
+        {
+          "atom": 12545,
+          "df_ratio": 0.20065397024154663
+        },
+        {
+          "atom": 9471,
+          "df_ratio": 0.19385938346385956
+        },
+        {
+          "atom": 8877,
+          "df_ratio": 0.178853377699852
+        },
+        {
+          "atom": 7388,
+          "df_ratio": 0.17878413200378418
+        },
+        {
+          "atom": 1321,
+          "df_ratio": 0.1784171313047409
+        },
+        {
+          "atom": 6801,
+          "df_ratio": 0.17643414437770844
+        },
+        {
+          "atom": 10100,
+          "df_ratio": 0.1738136112689972
+        },
+        {
+          "atom": 9350,
+          "df_ratio": 0.17183522880077362
+        },
+        {
+          "atom": 479,
+          "df_ratio": 0.1672416776418686
+        },
+        {
+          "atom": 376,
+          "df_ratio": 0.16714882850646973
+        },
+        {
+          "atom": 14089,
+          "df_ratio": 0.16534176468849182
+        },
+        {
+          "atom": 10258,
+          "df_ratio": 0.15991656482219696
+        },
+        {
+          "atom": 11760,
+          "df_ratio": 0.15785296261310577
+        },
+        {
+          "atom": 3271,
+          "df_ratio": 0.1564428061246872
+        },
+        {
+          "atom": 1351,
+          "df_ratio": 0.15072982013225555
+        },
+        {
+          "atom": 6380,
+          "df_ratio": 0.1438322216272354
+        },
+        {
+          "atom": 3182,
+          "df_ratio": 0.14292751252651215
+        },
+        {
+          "atom": 7002,
+          "df_ratio": 0.1424538940191269
+        },
+        {
+          "atom": 5787,
+          "df_ratio": 0.135325625538826
+        },
+        {
+          "atom": 10482,
+          "df_ratio": 0.1302657425403595
+        },
+        {
+          "atom": 4817,
+          "df_ratio": 0.12981677055358887
+        },
+        {
+          "atom": 1820,
+          "df_ratio": 0.1297604739665985
+        },
+        {
+          "atom": 6355,
+          "df_ratio": 0.12588174641132355
+        },
+        {
+          "atom": 7131,
+          "df_ratio": 0.1245020255446434
+        },
+        {
+          "atom": 13914,
+          "df_ratio": 0.1234477087855339
+        },
+        {
+          "atom": 15143,
+          "df_ratio": 0.12215057760477066
+        },
+        {
+          "atom": 1216,
+          "df_ratio": 0.12173344194889069
+        },
+        {
+          "atom": 10314,
+          "df_ratio": 0.11946026980876923
+        },
+        {
+          "atom": 496,
+          "df_ratio": 0.11943072825670242
+        },
+        {
+          "atom": 4983,
+          "df_ratio": 0.1159137561917305
+        },
+        {
+          "atom": 675,
+          "df_ratio": 0.11174802482128143
+        },
+        {
+          "atom": 1397,
+          "df_ratio": 0.11151803284883499
+        },
+        {
+          "atom": 8620,
+          "df_ratio": 0.10995840281248093
+        },
+        {
+          "atom": 555,
+          "df_ratio": 0.1090836450457573
+        },
+        {
+          "atom": 6553,
+          "df_ratio": 0.10773685574531555
+        },
+        {
+          "atom": 10569,
+          "df_ratio": 0.1074824184179306
+        },
+        {
+          "atom": 15259,
+          "df_ratio": 0.10562823712825775
+        },
+        {
+          "atom": 74,
+          "df_ratio": 0.10507343709468842
+        },
+        {
+          "atom": 14712,
+          "df_ratio": 0.10460378229618073
+        },
+        {
+          "atom": 1929,
+          "df_ratio": 0.10306483507156372
+        },
+        {
+          "atom": 6897,
+          "df_ratio": 0.10292400419712067
+        },
+        {
+          "atom": 11472,
+          "df_ratio": 0.10224258899688721
+        },
+        {
+          "atom": 10010,
+          "df_ratio": 0.10176940262317657
+        },
+        {
+          "atom": 5950,
+          "df_ratio": 0.10111649334430695
+        },
+        {
+          "atom": 7185,
+          "df_ratio": 0.09975910931825638
+        },
+        {
+          "atom": 1323,
+          "df_ratio": 0.09931279718875885
+        },
+        {
+          "atom": 15441,
+          "df_ratio": 0.09808176010847092
+        },
+        {
+          "atom": 10122,
+          "df_ratio": 0.09776102751493454
+        },
+        {
+          "atom": 6029,
+          "df_ratio": 0.0955512672662735
+        },
+        {
+          "atom": 7445,
+          "df_ratio": 0.09383131563663483
+        },
+        {
+          "atom": 10380,
+          "df_ratio": 0.09383131563663483
+        },
+        {
+          "atom": 2581,
+          "df_ratio": 0.09383131563663483
+        },
+        {
+          "atom": 9143,
+          "df_ratio": 0.0937538594007492
+        },
+        {
+          "atom": 3516,
+          "df_ratio": 0.09126090258359909
+        },
+        {
+          "atom": 7975,
+          "df_ratio": 0.09125593304634094
+        },
+        {
+          "atom": 3619,
+          "df_ratio": 0.09112372994422913
+        },
+        {
+          "atom": 1886,
+          "df_ratio": 0.08912520855665207
+        },
+        {
+          "atom": 14987,
+          "df_ratio": 0.08909749984741211
+        },
+        {
+          "atom": 12177,
+          "df_ratio": 0.08887416124343872
+        },
+        {
+          "atom": 326,
+          "df_ratio": 0.08874943852424622
+        },
+        {
+          "atom": 5734,
+          "df_ratio": 0.08858862519264221
+        },
+        {
+          "atom": 16254,
+          "df_ratio": 0.08698515594005585
+        },
+        {
+          "atom": 9956,
+          "df_ratio": 0.08678467571735382
+        },
+        {
+          "atom": 13875,
+          "df_ratio": 0.08485087007284164
+        },
+        {
+          "atom": 15334,
+          "df_ratio": 0.0847010537981987
+        },
+        {
+          "atom": 4467,
+          "df_ratio": 0.08363831043243408
+        },
+        {
+          "atom": 14299,
+          "df_ratio": 0.08357523381710052
+        },
+        {
+          "atom": 4923,
+          "df_ratio": 0.08325919508934021
+        },
+        {
+          "atom": 2555,
+          "df_ratio": 0.0831584557890892
+        },
+        {
+          "atom": 10191,
+          "df_ratio": 0.08305887877941132
+        },
+        {
+          "atom": 9077,
+          "df_ratio": 0.08283139020204544
+        },
+        {
+          "atom": 8267,
+          "df_ratio": 0.0824449211359024
+        },
+        {
+          "atom": 6920,
+          "df_ratio": 0.08237338811159134
+        },
+        {
+          "atom": 7130,
+          "df_ratio": 0.08234968781471252
+        },
+        {
+          "atom": 15536,
+          "df_ratio": 0.081971675157547
+        },
+        {
+          "atom": 4503,
+          "df_ratio": 0.08182696253061295
+        },
+        {
+          "atom": 1795,
+          "df_ratio": 0.0817975103855133
+        },
+        {
+          "atom": 16328,
+          "df_ratio": 0.08079798519611359
+        },
+        {
+          "atom": 14313,
+          "df_ratio": 0.080291748046875
+        },
+        {
+          "atom": 12107,
+          "df_ratio": 0.079961396753788
+        },
+        {
+          "atom": 103,
+          "df_ratio": 0.07950720191001892
+        },
+        {
+          "atom": 10810,
+          "df_ratio": 0.0793304517865181
+        },
+        {
+          "atom": 13356,
+          "df_ratio": 0.07921291142702103
+        },
+        {
+          "atom": 11165,
+          "df_ratio": 0.07915843278169632
+        },
+        {
+          "atom": 5750,
+          "df_ratio": 0.07913613319396973
+        },
+        {
+          "atom": 3792,
+          "df_ratio": 0.07904510945081711
+        },
+        {
+          "atom": 3693,
+          "df_ratio": 0.07902956008911133
+        },
+        {
+          "atom": 4148,
+          "df_ratio": 0.07854711264371872
+        },
+        {
+          "atom": 15150,
+          "df_ratio": 0.07849353551864624
+        },
+        {
+          "atom": 13759,
+          "df_ratio": 0.07821822166442871
+        },
+        {
+          "atom": 9577,
+          "df_ratio": 0.0779360756278038
+        },
+        {
+          "atom": 1931,
+          "df_ratio": 0.0779360756278038
+        },
+        {
+          "atom": 16151,
+          "df_ratio": 0.07785569131374359
+        },
+        {
+          "atom": 11558,
+          "df_ratio": 0.07745923846960068
+        },
+        {
+          "atom": 9114,
+          "df_ratio": 0.07714187353849411
+        },
+        {
+          "atom": 7047,
+          "df_ratio": 0.07714187353849411
+        },
+        {
+          "atom": 1630,
+          "df_ratio": 0.07714187353849411
+        },
+        {
+          "atom": 12235,
+          "df_ratio": 0.07712942361831665
+        },
+        {
+          "atom": 7480,
+          "df_ratio": 0.07698095589876175
+        },
+        {
+          "atom": 13472,
+          "df_ratio": 0.07697630673646927
+        },
+        {
+          "atom": 6777,
+          "df_ratio": 0.07689959555864334
+        },
+        {
+          "atom": 6869,
+          "df_ratio": 0.07678517699241638
+        },
+        {
+          "atom": 6826,
+          "df_ratio": 0.0767148807644844
+        },
+        {
+          "atom": 8272,
+          "df_ratio": 0.07663895189762115
+        },
+        {
+          "atom": 7952,
+          "df_ratio": 0.07653925567865372
+        },
+        {
+          "atom": 7281,
+          "df_ratio": 0.07653925567865372
+        },
+        {
+          "atom": 1680,
+          "df_ratio": 0.07653925567865372
+        },
+        {
+          "atom": 3104,
+          "df_ratio": 0.07642295211553574
+        },
+        {
+          "atom": 3924,
+          "df_ratio": 0.07637476921081543
+        },
+        {
+          "atom": 1966,
+          "df_ratio": 0.07620888948440552
+        },
+        {
+          "atom": 15573,
+          "df_ratio": 0.07579408586025238
+        },
+        {
+          "atom": 16257,
+          "df_ratio": 0.07563494890928268
+        },
+        {
+          "atom": 11553,
+          "df_ratio": 0.07557084411382675
+        },
+        {
+          "atom": 14379,
+          "df_ratio": 0.07553588598966599
+        },
+        {
+          "atom": 9361,
+          "df_ratio": 0.07535882294178009
+        },
+        {
+          "atom": 14912,
+          "df_ratio": 0.07533229142427444
+        },
+        {
+          "atom": 12359,
+          "df_ratio": 0.07520268857479095
+        },
+        {
+          "atom": 5361,
+          "df_ratio": 0.07492105662822723
+        },
+        {
+          "atom": 4451,
+          "df_ratio": 0.07467528432607651
+        },
+        {
+          "atom": 13678,
+          "df_ratio": 0.07452955842018127
+        },
+        {
+          "atom": 12093,
+          "df_ratio": 0.0740724429488182
+        },
+        {
+          "atom": 3827,
+          "df_ratio": 0.07392693310976028
+        }
+      ],
+      "idf_snapshot_path": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1/df_idf_snapshots/step000010_train_ema.pt",
+      "step": 10
+    },
+    "lineage": "Q2 Stage-B B16 bounded row-pairwise plumbing smoke from B5 step1500; pseudo pair root only; BM25 disabled",
+    "loss": 2.17109751701355,
+    "loss_complement": 0.0,
+    "loss_final_bm25_noharm": 0.0,
+    "loss_final_graded_pairwise": 0.0,
+    "loss_final_hard_pairwise": 0.0,
+    "loss_high_df_regularization": 0.0,
+    "loss_k_budget": 0.0,
+    "loss_multi_ce": 0.0,
+    "loss_old_only_pairwise": 0.0,
+    "loss_old_only_pairwise_aux": 0.0,
+    "loss_old_only_pairwise_main": 0.0,
+    "loss_recall": 0.0,
+    "loss_reconstruction": 0.0,
+    "loss_row_pairwise_preference": 2.17109751701355,
+    "loss_sae_bm25_noharm": 0.0,
+    "loss_sae_graded_pairwise": 0.0,
+    "loss_sae_hard_pairwise": 0.0,
+    "loss_scale_regularization": 0.0,
+    "loss_single_ce": 0.0,
+    "loss_teacher_kl": 0.0,
+    "loss_teacher_positive_ce": 0.0,
+    "loss_teacher_rank_pairwise": 0.0,
+    "mode": "straight_through",
+    "old_only_aux_pair_count": 0.0,
+    "old_only_aux_row_count": 0.0,
+    "old_only_main_pair_count": 0.0,
+    "old_only_main_row_count": 0.0,
+    "old_only_pair_count": 0.0,
+    "old_only_row_count": 0.0,
+    "optimizer_fused": "auto",
+    "sae_score_mode": "m310_latent_plus_sparse_dot",
+    "scale_bm25": 1.0000003385357559e-06,
+    "scale_sae": 1.0,
+    "selection_metric": 1.5090909004211426,
+    "step": 10,
+    "tau": 0.675,
+    "teacher_source": "dense_scores",
+    "torch_compile": "off",
+    "train": {
+      "all": {
+        "bm25": {
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 1.0,
+          "mrr@20": 1.0
+        },
+        "bm25_sae_model": {
+          "hit@1": 0.0181818176060915,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 0.5090909004211426,
+          "mrr@20": 0.5090909004211426
+        },
+        "dense": {
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 1.0,
+          "mrr@20": 1.0
+        },
+        "row_order_leak_check": {
+          "hit@1": 1.0,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 1.0,
+          "mrr@20": 1.0
+        },
+        "rows": 55,
+        "sae_model": {
+          "hit@1": 0.0181818176060915,
+          "hit@10": 1.0,
+          "hit@20": 1.0,
+          "hit@5": 1.0,
+          "mrr@10": 0.5090909004211426,
+          "mrr@20": 0.5090909004211426
+        }
+      }
+    }
+  },
+  "best_metric": 1.5090909004211426,
+  "best_path": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1/bm25sae_stageb_best.pt",
+  "checkpoint_id": "ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1",
+  "elapsed_seconds": 4.058816909964662,
+  "experiment_stage": "Q2-StageB-B16",
+  "lineage": "Q2 Stage-B B16 bounded row-pairwise plumbing smoke from B5 step1500; pseudo pair root only; BM25 disabled",
+  "manifest": {
+    "active_k_profile": {
+      "active_k_anneal_end_frac": 0.7,
+      "active_k_schedule": "none",
+      "active_k_warmup_frac": 0.1,
+      "doc_feature_k": 96,
+      "query_feature_k": 64,
+      "schedule_doc_feature_k_end": 96,
+      "schedule_doc_feature_k_start": 96,
+      "schedule_query_feature_k_end": 64,
+      "schedule_query_feature_k_start": 64
+    },
+    "candidate_k": 2,
+    "checkpoint_id": "ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1",
+    "directly_comparable_to_simple_c6": false,
+    "effective_stage_b_steps": 20,
+    "effective_supervised_rows": 55,
+    "eval_root": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-root-v1",
+    "experiment_stage": "Q2-StageB-B16",
+    "init_checkpoint": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/bm25sae_stageb_step1500.pt",
+    "init_checkpoint_id": "ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1",
+    "init_lineage": "Q2 Stage-B B5 low-LR continuation from B2 step8000, H160 clean CE, B-m310 profile",
+    "lineage": "Q2 Stage-B B16 bounded row-pairwise plumbing smoke from B5 step1500; pseudo pair root only; BM25 disabled",
+    "loss_recipe": {
+      "loss_complement": 0.0,
+      "loss_final_bm25_noharm": 0.0,
+      "loss_final_graded_pairwise": 0.0,
+      "loss_final_hard_pairwise": 0.0,
+      "loss_k_budget": 0.0,
+      "loss_multi_ce": 0.0,
+      "loss_old_only_pairwise": 0.0,
+      "loss_recall": 0.0,
+      "loss_reconstruction": 0.0,
+      "loss_row_pairwise_preference": 1.0,
+      "loss_sae_bm25_noharm": 0.0,
+      "loss_sae_graded_pairwise": 0.0,
+      "loss_sae_hard_pairwise": 0.0,
+      "loss_single_ce": 0.0,
+      "loss_teacher_kl": 0.0,
+      "loss_teacher_positive_ce": 0.0,
+      "loss_teacher_rank_pairwise": 0.0,
+      "old_only_aux_batch_size": 0,
+      "old_only_aux_candidate_k": 2,
+      "old_only_aux_every": 1,
+      "old_only_aux_root": null,
+      "old_only_pairwise_margin": 0.05,
+      "old_only_pairwise_multiplier": 8.0,
+      "row_pairwise_rank_weight_alpha": 0.0,
+      "row_pairwise_rank_weight_mode": "none",
+      "row_pairwise_rank_weight_top_k": 10
+    },
+    "pretrain_samples": null,
+    "pretrain_steps": null,
+    "scorer_profile": {
+      "bm25_mode": "additive",
+      "freeze_fusion_scales": true,
+      "initial_bm25_scale": 0.0,
+      "initial_sae_scale": 1.0,
+      "latent_bm25_b": 0.0,
+      "latent_bm25_idf_gamma": 1.0,
+      "latent_bm25_k1": 1.2,
+      "latent_bm25_length_mode": "l0",
+      "latent_bm25_query_transform": "raw",
+      "latent_bm25_tf_transform": "binary",
+      "m310_latent_score_weight": 1.0,
+      "m310_sparse_dot_weight": 1.0,
+      "normalize_sae": false,
+      "sae_score_mode": "m310_latent_plus_sparse_dot",
+      "sparse_dot_idf_gamma": 0.0,
+      "sparse_dot_idf_mode": "none"
+    },
+    "selection_metric": {
+      "hit_k": 20,
+      "hit_weight": 1.0,
+      "mrr_weight": 1.0,
+      "scale_drift_weight": 0.0
+    },
+    "stage": "Q2-StageB-B16",
+    "stage_a_objective": null,
+    "stage_b_rows": "q2-stageb-b16:pseudo-pair-plumbing-root-smoke:candidate-k2:b-m310:bm25-off",
+    "stage_b_steps": 20,
+    "teacher_profile": {
+      "source": "dense_scores"
+    },
+    "total_optimizer_updates": 20,
+    "total_seen_positives": 320,
+    "total_seen_query_doc_pairs": 640,
+    "train_root": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-root-v1",
+    "weighted_row_sampling": false
+  },
+  "optimizer_fused": "auto",
+  "q1_protocol": {
+    "active_k_profile": {
+      "active_k_anneal_end_frac": 0.7,
+      "active_k_schedule": "none",
+      "active_k_warmup_frac": 0.1,
+      "doc_feature_k": 96,
+      "query_feature_k": 64,
+      "schedule_doc_feature_k_end": 96,
+      "schedule_doc_feature_k_start": 96,
+      "schedule_query_feature_k_end": 64,
+      "schedule_query_feature_k_start": 64
+    },
+    "candidate_k": 2,
+    "checkpoint_id": "ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1",
+    "directly_comparable_to_simple_c6": false,
+    "effective_stage_b_steps": 20,
+    "effective_supervised_rows": 55,
+    "eval_root": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-root-v1",
+    "experiment_stage": "Q2-StageB-B16",
+    "init_checkpoint": "/home/huoju/leask/runs/ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1/bm25sae_stageb_step1500.pt",
+    "init_checkpoint_id": "ii42-q2-stageb-b5-step8000-cont-lr1e6-b3000-v1",
+    "init_lineage": "Q2 Stage-B B5 low-LR continuation from B2 step8000, H160 clean CE, B-m310 profile",
+    "lineage": "Q2 Stage-B B16 bounded row-pairwise plumbing smoke from B5 step1500; pseudo pair root only; BM25 disabled",
+    "loss_recipe": {
+      "loss_complement": 0.0,
+      "loss_final_bm25_noharm": 0.0,
+      "loss_final_graded_pairwise": 0.0,
+      "loss_final_hard_pairwise": 0.0,
+      "loss_k_budget": 0.0,
+      "loss_multi_ce": 0.0,
+      "loss_old_only_pairwise": 0.0,
+      "loss_recall": 0.0,
+      "loss_reconstruction": 0.0,
+      "loss_row_pairwise_preference": 1.0,
+      "loss_sae_bm25_noharm": 0.0,
+      "loss_sae_graded_pairwise": 0.0,
+      "loss_sae_hard_pairwise": 0.0,
+      "loss_single_ce": 0.0,
+      "loss_teacher_kl": 0.0,
+      "loss_teacher_positive_ce": 0.0,
+      "loss_teacher_rank_pairwise": 0.0,
+      "old_only_aux_batch_size": 0,
+      "old_only_aux_candidate_k": 2,
+      "old_only_aux_every": 1,
+      "old_only_aux_root": null,
+      "old_only_pairwise_margin": 0.05,
+      "old_only_pairwise_multiplier": 8.0,
+      "row_pairwise_rank_weight_alpha": 0.0,
+      "row_pairwise_rank_weight_mode": "none",
+      "row_pairwise_rank_weight_top_k": 10
+    },
+    "pretrain_samples": null,
+    "pretrain_steps": null,
+    "scorer_profile": {
+      "bm25_mode": "additive",
+      "freeze_fusion_scales": true,
+      "initial_bm25_scale": 0.0,
+      "initial_sae_scale": 1.0,
+      "latent_bm25_b": 0.0,
+      "latent_bm25_idf_gamma": 1.0,
+      "latent_bm25_k1": 1.2,
+      "latent_bm25_length_mode": "l0",
+      "latent_bm25_query_transform": "raw",
+      "latent_bm25_tf_transform": "binary",
+      "m310_latent_score_weight": 1.0,
+      "m310_sparse_dot_weight": 1.0,
+      "normalize_sae": false,
+      "sae_score_mode": "m310_latent_plus_sparse_dot",
+      "sparse_dot_idf_gamma": 0.0,
+      "sparse_dot_idf_mode": "none"
+    },
+    "selection_metric": {
+      "hit_k": 20,
+      "hit_weight": 1.0,
+      "mrr_weight": 1.0,
+      "scale_drift_weight": 0.0
+    },
+    "stage": "Q2-StageB-B16",
+    "stage_a_objective": null,
+    "stage_b_rows": "q2-stageb-b16:pseudo-pair-plumbing-root-smoke:candidate-k2:b-m310:bm25-off",
+    "stage_b_steps": 20,
+    "teacher_profile": {
+      "source": "dense_scores"
+    },
+    "total_optimizer_updates": 20,
+    "total_seen_positives": 320,
+    "total_seen_query_doc_pairs": 640,
+    "train_root": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-root-v1",
+    "weighted_row_sampling": false
+  },
+  "run_name": "ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1",
+  "sae_score_mode": "m310_latent_plus_sparse_dot",
+  "saved_step_checkpoints": {
+    "10": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1/bm25sae_stageb_step10.pt",
+    "20": "/home/huoju/leask/runs/ii42-q2-stageb-b16-pseudo-pair-plumbing-smoke-v1/bm25sae_stageb_step20.pt"
+  },
+  "stage_b_rows_label": "q2-stageb-b16:pseudo-pair-plumbing-root-smoke:candidate-k2:b-m310:bm25-off",
+  "torch_compile": "off"
+}
