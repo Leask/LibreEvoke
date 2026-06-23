@@ -1,0 +1,30 @@
+Copyright (c) 2013-2016 The Caffe contributors
+All rights reserved.
+
+Various files include modifications (c) NVIDIA CORPORATION & AFFILIATES.  All rights reserved.
+
+GOVERNING TERMS: The software and materials are governed by the NVIDIA Software License Agreement
+(found at https://www.nvidia.com/en-us/agreements/enterprise-software/nvidia-software-license-agreement/)
+and the Product-Specific Terms for NVIDIA AI Products
+(found at https://www.nvidia.com/en-us/agreements/enterprise-software/product-specific-terms-for-ai-products/).
+
+[m311_latent_only] loading qrels dataset=fiqa root=/home/huoju/leask/runs/ii42-m310b-official-roots-v1/fiqa
+[m311_latent_only] loading SAE checkpoint /home/huoju/leask/runs/ii42-q3-sae-short-cont-lr1e6-q64d96-v1/b5_step2500/bm25sae_stageb_step500.pt
+[m311_latent_only] encoding document latent vectors n=57638
+[m311_latent_only] clipping document latent vectors k=96
+[m311_latent_only] building latent DF allow-list max_df_ratio=0.12 max_df=6916
+[m311_latent_only] building latent-BM25 index
+[m311_latent_only] encoding query latent vectors n=648
+[m311_latent_only] clipping query latent vectors k=96
+[m311_latent_only] searching latent-BM25 index
+[m311_latent_eval] latent queries=100/648
+[m311_latent_eval] latent queries=200/648
+[m311_latent_eval] latent queries=300/648
+[m311_latent_eval] latent queries=400/648
+[m311_latent_eval] latent queries=500/648
+[m311_latent_eval] latent queries=600/648
+{"checkpoint_label": "q3_b5_step2500_s500", "dataset": "fiqa", "elapsed_seconds": 35.056832014990505, "latent_diagnostics": {"accumulator_entries": 7319.342592592592, "elapsed_sec": 0.007863367365329688, "postings_touched": 8013.192901234568}, "metrics": {"map@100": 0.0, "mrr@10": 0.0, "mrr@20": 0.0, "ndcg@10": 0.0, "recall@10": 0.0, "recall@100": 0.0, "recall@20": 0.0}, "output_json": "/home/huoju/leask/runs/ii42-q3-aligned-m311-latent-only-matrix-v1/q96d96/q3_b5_step2500_s500/fiqa/eval/m311_full_corpus_latent_bm25_eval.json", "profile_name": "q96d96"}
+== 2026-06-23T22:40:36+00:00 done profile=q96d96 label=q3_b5_step2500_s500 dataset=fiqa ==
+wrote aggregate /home/huoju/leask/runs/ii42-q3-aligned-m311-latent-only-matrix-v1/q3_aligned_m311_latent_only_matrix.tsv rows=48 macro_rows=16
+wrote summary /home/huoju/leask/runs/ii42-q3-aligned-m311-latent-only-matrix-v1/q3_aligned_m311_latent_only_matrix_summary.json
+==== aligned M311 latent-only matrix done 2026-06-23T22:40:36+00:00 ====
