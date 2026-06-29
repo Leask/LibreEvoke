@@ -4,8 +4,10 @@
 
 ## 总结
 
-Stage2 的主线已经从“找新的单 checkpoint anchor”转为“用 M6E/M7F/M7I
-组成 multi-profile candidate pool，再寻找能稳定把新增 coverage 转化到 topK 的排序器”。
+Stage2 已经完成 multi-profile candidate pool 和 rerank 方向的主要诊断。当前
+canonical anchor 仍是 M6E step4000；M6E/M7F/M7I union 能提供更大的 candidate
+pool，但 B10c 已确认把这些 headroom 通过全局 rerank 转成 topK 会伤害
+RRF-hit/boundary controls。
 
 当前结论：
 
@@ -24,9 +26,9 @@ Stage2 的主线已经从“找新的单 checkpoint anchor”转为“用 M6E/M7
 9. B10c control-set audit 已确认：`lexical_query_coverage` 和单特征 atom/evidence
    rerank 会伤害 RRF-hit controls，尤其是 RRF rank 51-100 的 boundary queries。
 
-因此，下一步不应继续调浅层 feature policy，也不应直接启动重型 Stage-C。应做
-B10d leakage-safe query gate smoke，先判断哪些 query 允许 rerank，再考虑是否值得做
-更强 reranker。
+因此，在当前“暂时放弃 reranking，同时暂不考虑 cost/speed”的决策下，不需要立刻做
+B10d，也不应继续调浅层 feature policy 或启动重型 Stage-C。B10d 保留为未来恢复
+reranking 时的诊断项；当前下一步应回到 base retriever 本身的质量提升路径。
 
 ## 当前 Canonical 状态
 
@@ -81,6 +83,12 @@ loss:
 `docs/research-reports/sae-best-checkpoints.zh.md` 的
 `M6E Recipe Snapshot`。
 
+Qa1/M1 到 M7/Stage2 的完整 lineage 和阶段跳转记录见：
+
+```text
+docs/research-reports/qa-m1-to-m7-lineage-summary.zh.md
+```
+
 当前 no-training retrieval baseline：
 
 ```text
@@ -90,6 +98,17 @@ M6E top100 anchor
 ```
 
 质量优先阶段推荐继续使用 B800 做探索；速度/成本仍按用户要求后置。
+
+M6E step4000 的 MTEB full-corpus 复核已补充完成。结论是：M6E 仍是 QA recall
+gate best，但不是当前 MTEB hit/recall best；在 10-task MTEB matrix 上，
+`bm25_sae_score_fusion` 宏平均 `H@100=0.930030`、`R@100=0.710252`，
+相对 Simple C6 为 `dH@100=-0.006248`、`dR@100=-0.011592`。Ranking 指标只作
+背景：M6E `bm25_sae_score_fusion` 的 `NDCG@10=0.540441`，相对 Simple C6 为
+`+0.014411`。完整报告见：
+
+```text
+docs/research-reports/qa-m6e-step4000-mteb-hit-recall-eval.zh.md
+```
 
 ## 关键实验结果
 
@@ -369,7 +388,38 @@ Scope:
 
 ## 下一步计划
 
-### B10d: Leakage-Safe Query Gate Smoke
+### 当前决策：暂停 reranking / cost-speed 实验
+
+B10d 本质上仍是 reranking 的 query-level gate 实验：它判断什么时候允许从 RRF
+top100 外提拔候选。既然当前已经决定暂时放弃 reranking，那么 B10d 不再是立即执行项。
+
+同理，serving cost/speed audit 仍然后置；当前质量上限尚未突破，成本和速度不是下一步
+决策门槛。
+
+### 当前 next：质量优先的 base retriever 路线
+
+下一步应先写并审阅一个 M8A quality-only base retriever proposal，而不是直接开长训练。
+这个 proposal 只考虑 checkpoint / training data / objective 的质量提升，不引入
+serving-time rerank，也不以 cost/speed 为目标。
+
+建议输入：
+
+1. M6E canonical recipe 和 `sae-best-checkpoints.zh.md`。
+2. M7A-M7I recall 回合总结，尤其是 family-specific recall mass 交换现象。
+3. B9/B10a/B10b/B10c 的 headroom/error 诊断，用于 mining 训练数据或 objective
+   约束，而不是作为线上 rerank policy。
+
+建议 proposal 覆盖：
+
+1. 是否能把 B9/B10 中“RRF miss 但 candidate pool 有 positive”的证据转成训练样本。
+2. 如何避免 M7 系列出现的 family 间 hit@100 质量迁移。
+3. 是否需要 family-balanced / boundary-aware 的训练集重采样或 loss 约束。
+4. smoke 验收线：必须对 M6E step4000 做 hard no-harm，至少覆盖 hit@20/hit@50/hit@100
+   和 family-level loss hotspots。
+
+当前不建议直接启动 full training；先把 M8A 的数据配方、目标函数、验收标准写清楚。
+
+### Deferred: B10d Leakage-Safe Query Gate Smoke
 
 B10c 的最大结论是：需要先判断 query 是否允许 rerank。下一步应从 B10c
 candidate features 构造 query-level gate dataset，只使用 inference-time 可见特征，
@@ -405,4 +455,4 @@ candidate features 构造 query-level gate dataset，只使用 inference-time �
 - 暂不 promotion B8c/B8d/B10b/B10c policy。
 - 暂不把 oracle-gated all-query impact 当作正式 no-harm baseline。
 
-当前最合理下一步是 B10d leakage-safe query gate smoke。
+当前最合理下一步是 M8A quality-only base retriever proposal；B10d 暂缓。
