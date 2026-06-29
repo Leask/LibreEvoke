@@ -215,6 +215,36 @@ Decision:
 - promote M506d qrels-free query-adaptive fanout;
 - keep M507 ranking-aware or RL tuning behind the dynamic-fanout gate.
 
+### M506d: Qrels-Free Count-Adaptive Fanout
+
+Goal: replace the diagnostic oracle with a real query-time policy that uses no
+qrels, no dataset names, and no BM25.
+
+Status: first Broad4 gate completed.
+
+Policy:
+
+- start at prefix 256;
+- if the base-prefix touched ratio is below 0.30, use prefix 512;
+- if the base-prefix touched ratio is below 0.20, use prefix 768.
+
+Result on Broad4 sampled seed 5062:
+
+- row-int8 dense teacher: macro NDCG@10 0.46462;
+- fixed prefix 256: 0.42581, Dense O@100 0.73040, Candidate R@100 0.78740,
+  Touch 0.54270;
+- count-adaptive: 0.45246, Dense O@100 0.81150, Candidate R@100 0.87850,
+  Touch 0.59705;
+- fixed prefix 512: 0.45156, Touch 0.68362;
+- fixed prefix 768: 0.45285, Touch 0.75818.
+
+Decision:
+
+- dynamic fanout is promoted as a real route improvement;
+- the current hard threshold is not the final policy;
+- M506e should calibrate a richer qrels-free fanout gate and run Broad10
+  sampled.
+
 ### M507: Ranking-Aware Fine-Tuning or RL
 
 Goal: after teacher preservation is stable, optimize the posting/index behavior
@@ -276,10 +306,11 @@ Each step should have its own pass/fail gate.
 
 ## Immediate Next Actions
 
-1. Implement M506d qrels-free query-adaptive fanout. Target TRECCOVID-style
-   low-coverage queries first, but do not use dataset names as policy inputs.
-2. Run Broad4 and Broad10 sampled prefix/fanout sweeps after FiQA and TRECCOVID
-   both pass support-coverage gates.
+1. Implement M506e calibrated qrels-free fanout gate. Use per-query signals
+   such as base touched ratio, support entropy, score margin, and
+   structural/sketch agreement.
+2. Run Broad10 sampled after the calibrated gate matches fixed prefix 768
+   quality with substantially lower touch.
 3. Benchmark ONNX/TEI int8 runtime if model-side serving efficiency is the
    immediate blocker.
-4. Keep M507 ranking-aware or RL tuning behind the M506b support-coverage gate.
+4. Keep M507 ranking-aware or RL tuning behind the M506e dynamic-fanout gate.
