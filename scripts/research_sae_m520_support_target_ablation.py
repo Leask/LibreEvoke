@@ -54,6 +54,29 @@ def parse_args() -> argparse.Namespace:
         default=','.join(TARGET_MODES),
         help='Comma-separated support target modes.',
     )
+    parser.add_argument(
+        '--route-load-preset',
+        default='baseline',
+        help='M514 route phase preset to apply before optional overrides.',
+    )
+    parser.add_argument(
+        '--route-epochs-override',
+        type=int,
+        default=None,
+        help='Override route phase epochs after applying the M514 preset.',
+    )
+    parser.add_argument(
+        '--route-positive-k-override',
+        type=int,
+        default=None,
+        help='Override route positive-k after applying the M514 preset.',
+    )
+    parser.add_argument(
+        '--route-negative-k-override',
+        type=int,
+        default=None,
+        help='Override route negative-k after applying the M514 preset.',
+    )
     local_args, remaining = parser.parse_known_args()
 
     old_argv = sys.argv
@@ -86,6 +109,12 @@ def parse_args() -> argparse.Namespace:
     unknown = [item for item in args.support_target_modes if item not in TARGET_MODES]
     if unknown:
         raise ValueError(f'unknown support target modes: {unknown}')
+    if local_args.route_load_preset not in m514.PRESETS:
+        raise ValueError(f'unknown route load preset: {local_args.route_load_preset}')
+    args.route_load_preset = local_args.route_load_preset
+    args.route_epochs_override = local_args.route_epochs_override
+    args.route_positive_k_override = local_args.route_positive_k_override
+    args.route_negative_k_override = local_args.route_negative_k_override
     return args
 
 
@@ -254,7 +283,13 @@ def run_mode(
         args=args,
         dense_dims=dense_dims,
     )
-    scoped = m514.args_for_preset(args, m514.PRESETS['baseline'])
+    scoped = m514.args_for_preset(args, m514.PRESETS[args.route_load_preset])
+    if args.route_epochs_override is not None:
+        scoped.route_train_epochs = args.route_epochs_override
+    if args.route_positive_k_override is not None:
+        scoped.route_positive_k = args.route_positive_k_override
+    if args.route_negative_k_override is not None:
+        scoped.route_negative_k = args.route_negative_k_override
     groups = m512.collect_route_groups(targets, args=scoped)
     route_training = m514.train_load_balanced_route_phase(
         args=scoped,
@@ -301,6 +336,13 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
         f"- Modes: `{', '.join(payload['config']['support_target_modes'])}`",
         f"- Route prefixes: `{payload['config']['route_prefixes']}`",
         f"- Route doc limit: `{payload['config']['route_doc_limit']}`",
+        f"- Route load preset: `{payload['config']['route_load_preset']}`",
+        f"- Route epochs override: "
+        f"`{payload['config']['route_epochs_override']}`",
+        f"- Route positive-k override: "
+        f"`{payload['config']['route_positive_k_override']}`",
+        f"- Route negative-k override: "
+        f"`{payload['config']['route_negative_k_override']}`",
         f"- Teacher surface: `{payload['config']['teacher_surface']}`",
         '',
         '## Best Learned Route Per Target',
@@ -400,6 +442,10 @@ def main() -> int:
             'base_prefix': args.base_prefix,
             'model_name': args.model_name,
             'route_doc_limit': args.route_doc_limit,
+            'route_epochs_override': args.route_epochs_override,
+            'route_load_preset': args.route_load_preset,
+            'route_negative_k_override': args.route_negative_k_override,
+            'route_positive_k_override': args.route_positive_k_override,
             'route_prefixes': m511.m506.parse_csv(args.route_prefixes),
             'route_teacher_docs_per_query': args.route_teacher_docs_per_query,
             'shared_root': str(args.shared_root),
