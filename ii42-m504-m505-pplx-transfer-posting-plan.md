@@ -139,6 +139,27 @@ The first gate should be teacher preservation, not NDCG:
 - posting active Jaccard;
 - candidate recall under fixed fanout.
 
+Status: first gate completed.
+
+Result:
+
+- `teacher_row_int8_dense` again matches materialized dense, so M505's official
+  int8 surface remains the correct teacher;
+- a single learned scorer is not viable yet: `m506_linear_adapter` and MLP
+  variants score poorly even when they find useful candidates;
+- the useful shape is a split head: learned linear candidate/support head plus
+  structural dense-tail scorer;
+- FiQA prefix 256 reaches NDCG@10 0.48516 versus row-int8 dense 0.51134, with
+  Dense O@100 0.82656, Candidate R@100 0.90188, and Touch 0.37445;
+- broad4 sampled prefix 256 reaches macro NDCG@10 0.45643 versus row-int8 dense
+  0.49871, with Dense O@100 0.71888 and Candidate R@100 0.78130.
+
+Decision:
+
+- promote M506b support-head training;
+- keep structural dense-tail scoring fixed until candidate coverage is stable;
+- do not start RL/ranking-aware tuning yet.
+
 ### M507: Ranking-Aware Fine-Tuning or RL
 
 Goal: after teacher preservation is stable, optimize the posting/index behavior
@@ -200,8 +221,10 @@ Each step should have its own pass/fail gate.
 
 ## Immediate Next Actions
 
-1. Implement M506 PPLX-initialized posting adapter using official ST/TEI int8
-   PPLX output as the teacher surface.
-2. Benchmark ONNX/TEI int8 runtime if model-side serving efficiency is the
+1. Implement M506b candidate-support training: optimize dense TopK coverage,
+   structural false-negative recovery, and fanout/load balance under fixed
+   touched-document budgets.
+2. Run broad10 sampled prefix/fanout sweeps after M506b improves coverage.
+3. Benchmark ONNX/TEI int8 runtime if model-side serving efficiency is the
    immediate blocker.
-3. Keep M507 ranking-aware or RL tuning behind the M506 preservation gates.
+4. Keep M507 ranking-aware or RL tuning behind the M506b support-coverage gate.
