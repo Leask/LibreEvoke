@@ -245,6 +245,33 @@ Decision:
 - M506e should calibrate a richer qrels-free fanout gate and run Broad10
   sampled.
 
+### M506e: Coverage-Calibrated Fanout
+
+Goal: replace M506d hand thresholds with thresholds calibrated from train-query
+dense teacher Top100 coverage.
+
+Status: completed and not promoted.
+
+Result:
+
+- Broad4 touch-budget calibrated-count reaches NDCG@10 0.45222, Dense O@100
+  0.81880, Candidate R@100 0.89820, Touch 0.65941;
+- Broad4 hand-count reaches 0.45246, Dense O@100 0.81150, Candidate R@100
+  0.87850, Touch 0.59705;
+- Broad10 sampled calibrated-count reaches 0.49718, Dense O@100 0.75912,
+  Candidate R@100 0.84508, Touch 0.53848;
+- Broad10 sampled hand-count reaches 0.49956, Dense O@100 0.76016,
+  Candidate R@100 0.83376, Touch 0.47409;
+- fixed prefix 768 remains the quality upper point at 0.50778, Touch 0.64421.
+
+Decision:
+
+- calibrated dense-coverage fanout is a useful diagnostic but not the promoted
+  policy;
+- M506d hand-count remains the best efficiency/quality dynamic policy;
+- M506f should target dense ranking agreement or prefix-stability, not just
+  dense Top100 candidate coverage.
+
 ### M507: Ranking-Aware Fine-Tuning or RL
 
 Goal: after teacher preservation is stable, optimize the posting/index behavior
@@ -306,11 +333,11 @@ Each step should have its own pass/fail gate.
 
 ## Immediate Next Actions
 
-1. Implement M506e calibrated qrels-free fanout gate. Use per-query signals
-   such as base touched ratio, support entropy, score margin, and
-   structural/sketch agreement.
-2. Run Broad10 sampled after the calibrated gate matches fixed prefix 768
-   quality with substantially lower touch.
+1. Implement M506f qrels-free dense-rank-agreement fanout gate. Keep M506d
+   hand-count as the fallback baseline.
+2. Run Broad10 sampled after the new gate shows better NDCG/touch tradeoff than
+   hand-count.
 3. Benchmark ONNX/TEI int8 runtime if model-side serving efficiency is the
    immediate blocker.
-4. Keep M507 ranking-aware or RL tuning behind the M506e dynamic-fanout gate.
+4. Keep M507 ranking-aware or RL tuning behind a dynamic-fanout gate that beats
+   M506d hand-count.
