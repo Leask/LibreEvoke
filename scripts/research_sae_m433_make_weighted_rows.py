@@ -11,14 +11,21 @@ from typing import Any
 
 
 DATASET_HINTS = (
+    'climate-fever',
+    'trec-covid',
+    'trec-dl',
+    'cqadupstack',
+    'dbpedia-entity',
+    'stackexchange',
+    'hotpotqa',
     'fiqa',
     'nfcorpus',
     'scifact',
     'quora',
     'fever',
-    'hotpotqa',
     'msmarco',
-    'dbpedia-entity',
+    'scidocs',
+    'nq',
 )
 
 SIDECAR_FILES = (
@@ -50,6 +57,10 @@ def parse_dataset_scale(value: str) -> tuple[str, float]:
     return dataset, scale
 
 
+def parse_scale(value: str) -> tuple[str, float]:
+    return parse_dataset_scale(value)
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description=(
@@ -63,8 +74,36 @@ def parse_args() -> argparse.Namespace:
         '--dataset-scale',
         type=parse_dataset_scale,
         action='append',
-        required=True,
+        default=[],
         help='Dataset row_weight multiplier, e.g. scifact=3.0. Repeatable.',
+    )
+    parser.add_argument(
+        '--family-scale',
+        type=parse_scale,
+        action='append',
+        default=[],
+        help='Family row_weight multiplier, e.g. beir15:hotpotqa=1.2. Repeatable.',
+    )
+    parser.add_argument(
+        '--bucket-scale',
+        type=parse_scale,
+        action='append',
+        default=[],
+        help='q1_sampler_bucket row_weight multiplier. Repeatable.',
+    )
+    parser.add_argument(
+        '--category-scale',
+        type=parse_scale,
+        action='append',
+        default=[],
+        help='row_category row_weight multiplier. Repeatable.',
+    )
+    parser.add_argument(
+        '--component-scale',
+        type=parse_scale,
+        action='append',
+        default=[],
+        help='mix_component row_weight multiplier, e.g. old=1.1 or new=0.8. Repeatable.',
     )
     parser.add_argument(
         '--overwrite',
@@ -97,6 +136,37 @@ def infer_dataset(row: dict[str, Any]) -> str:
         if dataset in haystack:
             return dataset
     return 'unknown'
+
+
+def infer_family(row: dict[str, Any]) -> str:
+    for key in ('family', 'row_family'):
+        value = str(row.get(key) or '').strip().lower()
+        if value:
+            return value
+    query_id = str(row.get('query_id') or '').strip().lower()
+    if ':q:' in query_id:
+        return query_id.split(':q:', 1)[0]
+    if query_id:
+        parts = query_id.split(':')
+        if len(parts) >= 2:
+            return ':'.join(parts[:2])
+        return parts[0]
+    source_family = str(row.get('source_family') or '').strip().lower()
+    if source_family:
+        return source_family
+    return infer_dataset(row)
+
+
+def lookup_scale(scales: dict[str, float], key: str) -> float:
+    key = (key or 'unknown').lower()
+    if key in scales:
+        return scales[key]
+    parts = key.split(':')
+    for width in range(len(parts) - 1, 0, -1):
+        prefix = ':'.join(parts[:width])
+        if prefix in scales:
+            return scales[prefix]
+    return 1.0
 
 
 def row_weight(row: dict[str, Any]) -> float:
@@ -139,13 +209,26 @@ def main() -> None:
             f'output candidate_rows.jsonl exists: {output_rows}; pass --overwrite',
         )
 
-    scales = dict(args.dataset_scale)
+    dataset_scales = dict(args.dataset_scale)
+    family_scales = dict(args.family_scale)
+    bucket_scales = dict(args.bucket_scale)
+    category_scales = dict(args.category_scale)
+    component_scales = dict(args.component_scale)
     output_root.mkdir(parents=True, exist_ok=True)
 
     dataset_stats: dict[str, dict[str, float]] = defaultdict(
         lambda: {'rows': 0.0, 'weight_before': 0.0, 'weight_after': 0.0},
     )
+    family_stats: dict[str, dict[str, float]] = defaultdict(
+        lambda: {'rows': 0.0, 'weight_before': 0.0, 'weight_after': 0.0},
+    )
+    bucket_stats: dict[str, dict[str, float]] = defaultdict(
+        lambda: {'rows': 0.0, 'weight_before': 0.0, 'weight_after': 0.0},
+    )
     category_stats: dict[str, dict[str, float]] = defaultdict(
+        lambda: {'rows': 0.0, 'weight_before': 0.0, 'weight_after': 0.0},
+    )
+    component_stats: dict[str, dict[str, float]] = defaultdict(
         lambda: {'rows': 0.0, 'weight_before': 0.0, 'weight_after': 0.0},
     )
 
@@ -155,19 +238,44 @@ def main() -> None:
         for row in read_jsonl(input_rows):
             rows += 1
             dataset = infer_dataset(row)
+            family = infer_family(row)
+            bucket = str(row.get('q1_sampler_bucket') or 'unknown').lower()
+            category = str(row.get('row_category') or row.get('category') or 'unknown').lower()
+            component = str(row.get('mix_component') or 'unknown').lower()
             before = row_weight(row)
-            scale = scales.get(dataset, 1.0)
+            dataset_scale = lookup_scale(dataset_scales, dataset)
+            family_scale = lookup_scale(family_scales, family)
+            bucket_scale = lookup_scale(bucket_scales, bucket)
+            category_scale = lookup_scale(category_scales, category)
+            component_scale = lookup_scale(component_scales, component)
+            scale = (
+                dataset_scale
+                * family_scale
+                * bucket_scale
+                * category_scale
+                * component_scale
+            )
             after = before * scale
             if scale != 1.0:
                 changed_rows += 1
                 row['row_weight'] = after
                 row['m433_weight_scale'] = scale
+                row['m433_weight_scales'] = {
+                    'dataset': dataset_scale,
+                    'family': family_scale,
+                    'bucket': bucket_scale,
+                    'category': category_scale,
+                    'component': component_scale,
+                    'combined': scale,
+                }
                 row['m433_original_row_weight'] = before
             else:
                 row['row_weight'] = before
-            category = str(row.get('row_category') or row.get('category') or 'unknown')
             bump(dataset_stats, dataset, before, after)
-            bump(category_stats, f'{dataset}:{category}', before, after)
+            bump(family_stats, family, before, after)
+            bump(bucket_stats, bucket, before, after)
+            bump(category_stats, category, before, after)
+            bump(component_stats, component, before, after)
             handle.write(json.dumps(row, ensure_ascii=False, separators=(',', ':')))
             handle.write('\n')
 
@@ -181,7 +289,11 @@ def main() -> None:
         'output_root': str(output_root),
         'rows': rows,
         'changed_rows': changed_rows,
-        'dataset_scales': scales,
+        'dataset_scales': dataset_scales,
+        'family_scales': family_scales,
+        'bucket_scales': bucket_scales,
+        'category_scales': category_scales,
+        'component_scales': component_scales,
         'total_weight_before': total_before,
         'total_weight_after': total_after,
         'datasets': {
@@ -196,7 +308,10 @@ def main() -> None:
             }
             for key, value in sorted(dataset_stats.items())
         },
+        'families': dict(sorted(family_stats.items())),
+        'buckets': dict(sorted(bucket_stats.items())),
         'categories': dict(sorted(category_stats.items())),
+        'components': dict(sorted(component_stats.items())),
         'sidecars': {
             name: {
                 'path': str(output_root / name),
@@ -216,6 +331,26 @@ def main() -> None:
             json.dumps(summary, indent=2, sort_keys=True),
             encoding='utf-8',
         )
+    (output_root / 'TRAINING_DATA_DO_NOT_DELETE.md').write_text(
+        '\n'.join(
+            [
+                '# Derived QA Training Candidate Rows',
+                '',
+                'This directory is generated training data for II-42 QA sparse-dot experiments.',
+                'It preserves the input candidate rows and changes only row_weight according to',
+                'the scales recorded in m433_weighted_candidate_rows_summary.json.',
+                '',
+                'Do not delete this directory unless the corresponding experiments and reports',
+                'have been intentionally retired or are known to be reproducible from the source',
+                'root and the recorded command.',
+                '',
+                f'Input root: {input_root}',
+                f'Output root: {output_root}',
+            ],
+        )
+        + '\n',
+        encoding='utf-8',
+    )
 
 
 if __name__ == '__main__':

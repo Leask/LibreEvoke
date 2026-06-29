@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from dataclasses import dataclass
+import hashlib
 import json
 import random
 import time
@@ -138,6 +139,229 @@ def read_jsonl_prefix(path: Path, max_rows: int) -> list[dict[str, Any]]:
     return rows
 
 
+def row_identity(row: dict[str, Any]) -> str:
+    return str(row.get('id') or row.get('query_id') or json.dumps(row, sort_keys=True))
+
+
+def row_in_shard(
+    row: dict[str, Any],
+    *,
+    shard_index: int,
+    shard_count: int,
+) -> bool:
+    if shard_count <= 1:
+        return True
+    digest = hashlib.blake2b(
+        row_identity(row).encode('utf-8'),
+        digest_size=8,
+    ).digest()
+    value = int.from_bytes(digest, byteorder='big', signed=False)
+    return value % shard_count == shard_index
+
+
+def read_jsonl_filtered(
+    path: Path,
+    *,
+    shard_index: int,
+    shard_count: int,
+) -> list[dict[str, Any]]:
+    rows = []
+    with path.open(encoding='utf-8') as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            if row_in_shard(row, shard_index=shard_index, shard_count=shard_count):
+                rows.append(row)
+    return rows
+
+
+def read_jsonl_reservoir(
+    path: Path,
+    *,
+    max_rows: int,
+    seed: int,
+    shard_index: int,
+    shard_count: int,
+) -> list[dict[str, Any]]:
+    if max_rows <= 0:
+        return read_jsonl_filtered(
+            path,
+            shard_index=shard_index,
+            shard_count=shard_count,
+        )
+    rng = random.Random(seed)
+    rows: list[dict[str, Any]] = []
+    seen = 0
+    with path.open(encoding='utf-8') as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            if not row_in_shard(row, shard_index=shard_index, shard_count=shard_count):
+                continue
+            seen += 1
+            if len(rows) < max_rows:
+                rows.append(row)
+                continue
+            replace_at = rng.randrange(seen)
+            if replace_at < max_rows:
+                rows[replace_at] = row
+    return rows
+
+
+def row_stratum(row: dict[str, Any]) -> str:
+    family = str(row.get('source_family') or 'unknown')
+    category = str(row.get('row_category') or 'unknown')
+    return f'{family}\t{category}'
+
+
+def allocate_stratified_quotas(
+    counts: dict[str, int],
+    *,
+    max_rows: int,
+) -> dict[str, int]:
+    total = sum(counts.values())
+    if max_rows <= 0 or max_rows >= total:
+        return dict(counts)
+    raw = {
+        key: (count * max_rows) / total
+        for key, count in counts.items()
+    }
+    quotas = {
+        key: min(counts[key], int(value))
+        for key, value in raw.items()
+    }
+    remaining = max_rows - sum(quotas.values())
+    order = sorted(
+        counts,
+        key=lambda key: (
+            raw[key] - int(raw[key]),
+            counts[key],
+            key,
+        ),
+        reverse=True,
+    )
+    while remaining > 0:
+        changed = False
+        for key in order:
+            if quotas[key] >= counts[key]:
+                continue
+            quotas[key] += 1
+            remaining -= 1
+            changed = True
+            if remaining <= 0:
+                break
+        if not changed:
+            break
+    return quotas
+
+
+def read_jsonl_stratified_sample(
+    path: Path,
+    *,
+    max_rows: int,
+    seed: int,
+    shard_index: int,
+    shard_count: int,
+) -> list[dict[str, Any]]:
+    counts: dict[str, int] = {}
+    total = 0
+    with path.open(encoding='utf-8') as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            if not row_in_shard(row, shard_index=shard_index, shard_count=shard_count):
+                continue
+            total += 1
+            key = row_stratum(row)
+            counts[key] = counts.get(key, 0) + 1
+    if max_rows <= 0 or max_rows >= total:
+        return read_jsonl_filtered(
+            path,
+            shard_index=shard_index,
+            shard_count=shard_count,
+        )
+    quotas = allocate_stratified_quotas(counts, max_rows=max_rows)
+    rng = random.Random(seed)
+    rows_by_key: dict[str, list[dict[str, Any]]] = {
+        key: [] for key, quota in quotas.items() if quota > 0
+    }
+    seen_by_key: dict[str, int] = {}
+    with path.open(encoding='utf-8') as handle:
+        for line in handle:
+            line = line.strip()
+            if not line:
+                continue
+            row = json.loads(line)
+            if not row_in_shard(row, shard_index=shard_index, shard_count=shard_count):
+                continue
+            key = row_stratum(row)
+            quota = quotas.get(key, 0)
+            if quota <= 0:
+                continue
+            seen = seen_by_key.get(key, 0) + 1
+            seen_by_key[key] = seen
+            bucket = rows_by_key[key]
+            if len(bucket) < quota:
+                bucket.append(row)
+                continue
+            replace_at = rng.randrange(seen)
+            if replace_at < quota:
+                bucket[replace_at] = row
+    rows: list[dict[str, Any]] = []
+    for key in sorted(rows_by_key):
+        rows.extend(rows_by_key[key])
+    return rows
+
+
+def read_jsonl_sample(
+    path: Path,
+    *,
+    max_rows: int,
+    seed: int,
+    sampling: str,
+    shard_index: int = 0,
+    shard_count: int = 1,
+) -> list[dict[str, Any]]:
+    if shard_count < 1:
+        raise ValueError(f'shard_count must be >= 1, got {shard_count}')
+    if not (0 <= shard_index < shard_count):
+        raise ValueError(
+            f'shard_index must be in [0, {shard_count}), got {shard_index}',
+        )
+    if sampling == 'prefix':
+        if shard_count <= 1:
+            return read_jsonl_prefix(path, max_rows)
+        rows = read_jsonl_filtered(
+            path,
+            shard_index=shard_index,
+            shard_count=shard_count,
+        )
+        return rows if max_rows <= 0 else rows[:max_rows]
+    if sampling == 'reservoir':
+        return read_jsonl_reservoir(
+            path,
+            max_rows=max_rows,
+            seed=seed,
+            shard_index=shard_index,
+            shard_count=shard_count,
+        )
+    if sampling == 'stratified':
+        return read_jsonl_stratified_sample(
+            path,
+            max_rows=max_rows,
+            seed=seed,
+            shard_index=shard_index,
+            shard_count=shard_count,
+        )
+    raise ValueError(f'unknown JSONL row sampling mode: {sampling}')
+
+
 def load_embedding_map(path: Path, ids: set[str]) -> dict[str, torch.Tensor]:
     if not ids:
         return {}
@@ -172,8 +396,18 @@ def load_candidate_bank(
     max_rows: int,
     seed: int,
     materialize_doc_embeddings: bool = True,
+    row_sampling: str = 'prefix',
+    sample_shard_index: int = 0,
+    sample_shard_count: int = 1,
 ) -> CandidateBank:
-    raw_rows = read_jsonl_prefix(root / 'candidate_rows.jsonl', max_rows)
+    raw_rows = read_jsonl_sample(
+        root / 'candidate_rows.jsonl',
+        max_rows=max_rows,
+        seed=seed,
+        sampling=row_sampling,
+        shard_index=sample_shard_index,
+        shard_count=sample_shard_count,
+    )
     rng = random.Random(seed)
     rng.shuffle(raw_rows)
 
@@ -386,7 +620,7 @@ def rank_metrics(
     scores: torch.Tensor,
     labels: torch.Tensor,
     *,
-    ks: Sequence[int] = (1, 5, 10, 20),
+    ks: Sequence[int] = (1, 5, 10, 20, 50, 100),
 ) -> dict[str, float]:
     order = scores.float().argsort(dim=-1, descending=True)
     sorted_relevant = labels.gather(1, order)

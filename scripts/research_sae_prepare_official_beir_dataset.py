@@ -14,7 +14,7 @@ def parse_args() -> argparse.Namespace:
         description=(
             'Prepare one official BEIR dataset for the full-corpus dense/SAE '
             'evaluator. The output keeps full corpus documents but only uses '
-            'official test qrels as evaluable queries.'
+            'the requested qrels split as evaluable queries.'
         ),
     )
     parser.add_argument('--beir-root', type=Path, required=True)
@@ -32,6 +32,14 @@ def parse_args() -> argparse.Namespace:
         '--split-name',
         default='all-test',
         help='Human-readable split name written into the summary.',
+    )
+    parser.add_argument(
+        '--qrel-split',
+        default='test',
+        help=(
+            'BEIR qrels split to load, for example train, dev, or test. '
+            'Qa train roots must not use test.'
+        ),
     )
     parser.add_argument(
         '--max-eval-queries',
@@ -212,7 +220,7 @@ def main() -> int:
     dataset_root = args.beir_root / args.dataset
     corpus_path = dataset_root / 'corpus.jsonl'
     queries_path = dataset_root / 'queries.jsonl'
-    qrels_path = dataset_root / 'qrels' / 'test.tsv'
+    qrels_path = dataset_root / 'qrels' / f'{args.qrel_split}.tsv'
     if not corpus_path.exists():
         raise FileNotFoundError(corpus_path)
     if not queries_path.exists():
@@ -254,16 +262,21 @@ def main() -> int:
         'beir_root': str(args.beir_root),
         'dataset': args.dataset,
         'documents': documents,
-        'evaluable_test_queries': evaluable_queries,
+        'evaluable_queries': evaluable_queries,
+        'evaluable_test_queries': (
+            evaluable_queries if args.qrel_split == 'test' else 0
+        ),
         'excluded_query_ids': len(excluded_query_ids),
         'output_root': str(args.output_root),
         'qrels': sum(len(row) for row in qrels.values()),
+        'qrel_split': args.qrel_split,
         'qrel_doc_id_prefix': args.qrel_doc_id_prefix,
         'qrel_query_id_prefix': args.qrel_query_id_prefix,
         'qrels_queries': len(qrels),
         'requested_max_eval_queries': args.max_eval_queries,
         'query_sample_seed': args.query_sample_seed,
         'split_name': args.split_name,
+        'test_qrels_used_for_training': args.qrel_split == 'test',
         'total_queries': total_queries,
     }
     (args.output_root / 'official_prepare_summary.json').write_text(

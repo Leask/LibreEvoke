@@ -68,6 +68,15 @@ def parse_args() -> argparse.Namespace:
         help='Append only rows whose id is not already present in output.',
     )
     parser.add_argument(
+        '--resume-prefix-lines',
+        action='store_true',
+        help=(
+            'Fast resume for deterministic prefix outputs: append from input '
+            'line count(output)+1 instead of parsing existing output ids. Use '
+            'only when output rows are known to be a prefix of input rows.'
+        ),
+    )
+    parser.add_argument(
         '--progress-every',
         type=int,
         default=1000,
@@ -100,8 +109,19 @@ def main() -> int:
     from sentence_transformers import SentenceTransformer
 
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    existing_ids = read_existing_ids(args.output) if args.resume else set()
-    open_mode = 'a' if args.resume else 'w'
+    prefix_resume_lines = 0
+    if args.resume_prefix_lines:
+        prefix_resume_lines = count_lines(args.output)
+        print(
+            f'resume_prefix_lines existing_lines {prefix_resume_lines}',
+            flush=True,
+        )
+    existing_ids = (
+        set()
+        if args.resume_prefix_lines
+        else read_existing_ids(args.output) if args.resume else set()
+    )
+    open_mode = 'a' if args.resume or args.resume_prefix_lines else 'w'
     model = SentenceTransformer(
         args.model_id,
         device=args.device,
@@ -110,7 +130,7 @@ def main() -> int:
     if args.max_seq_length > 0:
         model.max_seq_length = args.max_seq_length
     written = 0
-    skipped = 0
+    skipped = prefix_resume_lines
     started_at = time.monotonic()
     last_report = 0
     encode_buffer_size = max(args.batch_size, args.encode_buffer_size or args.batch_size)
@@ -118,6 +138,8 @@ def main() -> int:
     with args.output.open(open_mode, encoding='utf-8') as output:
         batch: list[dict[str, Any]] = []
         for line_no, row in enumerate(read_jsonl(args.input), start=1):
+            if prefix_resume_lines and line_no <= prefix_resume_lines:
+                continue
             if line_no < args.line_start:
                 continue
             if args.line_end and line_no > args.line_end:
@@ -169,6 +191,13 @@ def read_existing_ids(path: Path) -> set[str]:
         if row_id is not None:
             ids.add(str(row_id))
     return ids
+
+
+def count_lines(path: Path) -> int:
+    if not path.exists():
+        return 0
+    with path.open(encoding='utf-8') as handle:
+        return sum(1 for line in handle if line.strip())
 
 
 def write_batch(

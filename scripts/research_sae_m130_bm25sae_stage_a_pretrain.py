@@ -5,9 +5,11 @@ from __future__ import annotations
 import argparse
 from contextlib import nullcontext
 from dataclasses import dataclass
+import inspect
 import json
 import math
 import random
+from types import SimpleNamespace
 import time
 from pathlib import Path
 from typing import Any, Iterable, Sequence
@@ -17,6 +19,9 @@ import torch.nn.functional as F
 
 from diffsae import AdaptiveTopKSAE, DifferentiableSparseRetriever, SparseDotConfig
 from diffsae.losses import score_kl_distillation_loss, topk_recall_loss
+from diffsae.sae import SAEEncodeOutput
+from diffsae.scoring import sparse_dot_scores
+from diffsae.topk import topk_mask
 from research_sae_aim import (
     add_aim_args,
     close_aim_run,
@@ -93,6 +98,22 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--weight-neighborhood-mse', type=float, default=0.1)
     parser.add_argument('--weight-activation-l1', type=float, default=1.0e-5)
     parser.add_argument('--weight-fanout', type=float, default=0.05)
+    parser.add_argument(
+        '--weight-auxk-dead-latent',
+        type=float,
+        default=0.0,
+        help=(
+            'AuxK-style dead-latent residual reconstruction weight. Zero '
+            'preserves historical Stage-A behavior.'
+        ),
+    )
+    parser.add_argument('--auxk-dead-latent-k', type=int, default=512)
+    parser.add_argument(
+        '--auxk-dead-min-steps',
+        type=int,
+        default=0,
+        help='Delay dead-latent AuxK until this many optimizer steps have run.',
+    )
     parser.add_argument('--max-batch-df', type=float, default=0.08)
     parser.add_argument('--teacher-temperature', type=float, default=0.05)
     parser.add_argument('--student-temperature', type=float, default=0.05)
@@ -139,6 +160,14 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--eval-every', type=int, default=250)
     parser.add_argument('--save-every', type=int, default=500)
+    parser.add_argument(
+        '--save-checkpoint-steps',
+        default='',
+        help=(
+            'Comma-separated train steps at which to save additional opt-in '
+            'checkpoints, e.g. 500,1000,1500. Empty by default.'
+        ),
+    )
     parser.add_argument('--neighbor-k', type=int, default=10)
     parser.add_argument('--candidate-eval-root', type=Path, default=None)
     parser.add_argument('--candidate-eval-k', type=int, default=80)
@@ -157,12 +186,85 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--coverage-candidate-k', type=int, default=80)
     parser.add_argument('--coverage-max-rows', type=int, default=0)
+    parser.add_argument(
+        '--coverage-row-sampling',
+        choices=('prefix', 'reservoir', 'stratified'),
+        default='prefix',
+        help=(
+            'How to select rows when --coverage-max-rows truncates a '
+            'candidate root. prefix preserves historical behavior; reservoir '
+            'and stratified read the full candidate_rows.jsonl to avoid '
+            'prefix-only coverage training.'
+        ),
+    )
+    parser.add_argument(
+        '--coverage-indexed-doc-bank',
+        action='store_true',
+        help=(
+            'Store coverage doc embeddings as a unique-doc bank plus row '
+            'indices instead of materializing [rows, candidates, dim].'
+        ),
+    )
+    parser.add_argument(
+        '--coverage-rotate-shards',
+        type=int,
+        default=1,
+        help=(
+            'Number of deterministic disjoint coverage shards to rotate '
+            'through. Each shard applies --coverage-max-rows after sharding.'
+        ),
+    )
+    parser.add_argument(
+        '--coverage-rotate-every',
+        type=int,
+        default=0,
+        help=(
+            'Optimizer-step interval for rotating coverage shards. Zero keeps '
+            'one shard loaded for the whole run.'
+        ),
+    )
     parser.add_argument('--coverage-batch-size', type=int, default=24)
+    parser.add_argument(
+        '--coverage-batch-sampling',
+        choices=('random', 'family_balanced'),
+        default='random',
+        help=(
+            'How to sample rows inside each coverage loss batch. random '
+            'preserves historical behavior; family_balanced samples source '
+            'families uniformly, then rows uniformly within each family.'
+        ),
+    )
     parser.add_argument('--coverage-every', type=int, default=4)
     parser.add_argument('--coverage-start-frac', type=float, default=0.05)
     parser.add_argument('--coverage-temperature', type=float, default=0.2)
     parser.add_argument('--coverage-distill-temperature', type=float, default=1.0)
+    parser.add_argument(
+        '--coverage-score-norm',
+        choices=('raw', 'row_minmax', 'row_zscore'),
+        default='raw',
+        help='Score normalization for coverage CE/pairwise sparse-dot losses.',
+    )
+    parser.add_argument('--coverage-query-active-k', type=int, default=0)
+    parser.add_argument('--coverage-doc-active-k', type=int, default=0)
+    parser.add_argument('--weight-multiactive-wide-ce', type=float, default=0.0)
+    parser.add_argument('--multiactive-wide-query-k', type=int, default=96)
+    parser.add_argument('--multiactive-wide-doc-k', type=int, default=192)
+    parser.add_argument('--weight-multiactive-narrow-ce', type=float, default=0.0)
+    parser.add_argument('--multiactive-narrow-query-k', type=int, default=32)
+    parser.add_argument('--multiactive-narrow-doc-k', type=int, default=48)
     parser.add_argument('--weight-coverage-recall', type=float, default=0.0)
+    parser.add_argument('--weight-coverage-admission-noharm', type=float, default=0.0)
+    parser.add_argument('--coverage-admission-k', type=int, default=100)
+    parser.add_argument('--coverage-admission-margin', type=float, default=0.0)
+    parser.add_argument(
+        '--coverage-admission-source-rank-k',
+        type=int,
+        default=100,
+        help=(
+            'Only rows whose source positive_index is below this rank are '
+            'eligible for admission no-harm. Zero means all rows.'
+        ),
+    )
     parser.add_argument('--weight-coverage-complement-ce', type=float, default=0.0)
     parser.add_argument('--weight-coverage-dense-kl', type=float, default=0.0)
     parser.add_argument('--weight-first-positive', type=float, default=0.0)
@@ -213,6 +315,25 @@ def parse_args() -> argparse.Namespace:
             'Optional Stage-A checkpoint to initialize model weights from. '
             'Use this only for explicit continuation runs; metrics and '
             'source counters remain scoped to the new run.'
+        ),
+    )
+    parser.add_argument(
+        '--override-resume-optimizer-lr',
+        action='store_true',
+        help=(
+            'After loading the optimizer state from --resume-checkpoint, '
+            'overwrite optimizer param-group learning rates with --lr. '
+            'Use for controlled continuation sweeps that should preserve '
+            'optimizer moments but test a smaller LR.'
+        ),
+    )
+    parser.add_argument(
+        '--no-resume-skip-batches',
+        action='store_true',
+        help=(
+            'When resuming in a new output directory, keep the checkpoint '
+            'global step but start reading training batches immediately '
+            'instead of replay-skipping resume_global_step batches.'
         ),
     )
     add_aim_args(parser)
@@ -652,6 +773,8 @@ class StageAForwardLoss(torch.nn.Module):
         weight_neighborhood_mse: float,
         weight_activation_l1: float,
         weight_fanout: float,
+        weight_auxk_dead_latent: float,
+        auxk_dead_latent_k: int,
     ) -> None:
         super().__init__()
         self.sae = sae
@@ -666,6 +789,49 @@ class StageAForwardLoss(torch.nn.Module):
         self.weight_neighborhood_mse = float(weight_neighborhood_mse)
         self.weight_activation_l1 = float(weight_activation_l1)
         self.weight_fanout = float(weight_fanout)
+        self.weight_auxk_dead_latent = float(weight_auxk_dead_latent)
+        self.auxk_dead_latent_k = int(auxk_dead_latent_k)
+
+    def dead_latent_aux_loss(
+        self,
+        *,
+        x: torch.Tensor,
+        recon: torch.Tensor,
+        activations: torch.Tensor,
+        dead_latent_mask: torch.Tensor | None,
+    ) -> torch.Tensor:
+        zero = activations.sum() * 0.0
+        if self.weight_auxk_dead_latent == 0.0:
+            return zero
+        if dead_latent_mask is None:
+            return zero
+        dead_latent_mask = dead_latent_mask.to(
+            device=activations.device,
+            dtype=torch.bool,
+        )
+        dead_count = int(dead_latent_mask.sum().detach().cpu())
+        if dead_count <= 0:
+            return zero
+        k = min(max(1, self.auxk_dead_latent_k), dead_count)
+        dead_activations = activations.masked_fill(
+            ~dead_latent_mask.unsqueeze(0),
+            0.0,
+        )
+        values, indices = dead_activations.topk(k=k, dim=-1)
+        aux_z = torch.zeros_like(activations)
+        aux_z.scatter_(dim=-1, index=indices, src=values)
+        decoder = getattr(self.sae, 'decoder', None)
+        if decoder is None and hasattr(self.sae, '_orig_mod'):
+            decoder = getattr(self.sae._orig_mod, 'decoder', None)
+        if decoder is None:
+            aux_recon = self.sae.reconstruct(aux_z)
+            bias = getattr(getattr(self.sae, 'decoder', None), 'bias', None)
+            if bias is not None:
+                aux_recon = aux_recon - bias
+        else:
+            aux_recon = F.linear(aux_z, decoder.weight, None)
+        residual = (x - recon).detach()
+        return F.mse_loss(aux_recon, residual)
 
     def forward(
         self,
@@ -673,6 +839,7 @@ class StageAForwardLoss(torch.nn.Module):
         *,
         mode: str,
         tau: torch.Tensor | float,
+        dead_latent_mask: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, ...]:
         recon, encoded = self.sae(
             x,
@@ -698,6 +865,12 @@ class StageAForwardLoss(torch.nn.Module):
         activation_l1 = z.abs().mean()
         batch_df = encoded.mask.float().mean(dim=0)
         fanout = F.relu(batch_df - self.max_batch_df).pow(2).mean()
+        auxk_dead = self.dead_latent_aux_loss(
+            x=x,
+            recon=recon,
+            activations=encoded.activations,
+            dead_latent_mask=dead_latent_mask,
+        )
         loss = (
             self.weight_reconstruction * reconstruction
             + self.weight_cosine * cosine
@@ -705,6 +878,7 @@ class StageAForwardLoss(torch.nn.Module):
             + self.weight_neighborhood_mse * neighborhood_mse
             + self.weight_activation_l1 * activation_l1
             + self.weight_fanout * fanout
+            + self.weight_auxk_dead_latent * auxk_dead
         )
         return (
             loss,
@@ -714,6 +888,7 @@ class StageAForwardLoss(torch.nn.Module):
             neighborhood_mse,
             activation_l1,
             fanout,
+            auxk_dead,
             batch_df,
             encoded.k,
             z,
@@ -726,6 +901,214 @@ def row_minmax(scores: torch.Tensor) -> torch.Tensor:
     lo = scores.amin(dim=-1, keepdim=True)
     hi = scores.amax(dim=-1, keepdim=True)
     return (scores - lo) / (hi - lo).clamp_min(1.0e-8)
+
+
+def row_zscore(scores: torch.Tensor) -> torch.Tensor:
+    mean = scores.mean(dim=-1, keepdim=True)
+    std = scores.std(dim=-1, keepdim=True, unbiased=False)
+    return (scores - mean) / std.clamp_min(1.0e-6)
+
+
+def normalize_row_scores(scores: torch.Tensor, mode: str) -> torch.Tensor:
+    if mode == 'raw':
+        return scores
+    if mode == 'row_minmax':
+        return row_minmax(scores)
+    if mode == 'row_zscore':
+        return row_zscore(scores)
+    raise ValueError(f'unsupported score normalization: {mode}')
+
+
+def optional_positive_int(value: int) -> int | None:
+    value = int(value)
+    return value if value > 0 else None
+
+
+def sample_coverage_positions(
+    bank: Any,
+    *,
+    batch_size: int,
+    mode: str,
+) -> torch.Tensor:
+    if mode == 'random':
+        return torch.randint(
+            0,
+            bank.kept_rows,
+            (batch_size,),
+            dtype=torch.long,
+        )
+    if mode != 'family_balanced':
+        raise ValueError(f'unsupported coverage batch sampling: {mode}')
+    cached_buckets = getattr(bank, '_ii42_family_balanced_buckets', None)
+    if cached_buckets is None:
+        buckets: dict[str, list[int]] = {}
+        for index, family in enumerate(bank.source_families):
+            buckets.setdefault(str(family or 'unknown'), []).append(index)
+        cached_buckets = [
+            torch.tensor(rows, dtype=torch.long)
+            for _family, rows in sorted(buckets.items())
+            if rows
+        ]
+        setattr(bank, '_ii42_family_balanced_buckets', cached_buckets)
+    if not cached_buckets:
+        return torch.randint(
+            0,
+            bank.kept_rows,
+            (batch_size,),
+            dtype=torch.long,
+        )
+    sampled: list[int] = []
+    family_indices = torch.randint(0, len(cached_buckets), (batch_size,))
+    for _ in range(batch_size):
+        rows = cached_buckets[int(family_indices[_].item())]
+        sampled.append(int(rows[torch.randint(0, rows.numel(), ()).item()].item()))
+    return torch.tensor(sampled, dtype=torch.long)
+
+
+def coverage_batch_family_unique_count(
+    bank: Any,
+    positions: torch.Tensor,
+) -> int:
+    return len(
+        {
+            str(bank.source_families[int(index)])
+            for index in positions.detach().cpu().tolist()
+        },
+    )
+
+
+def retriever_supports_active_k_override(
+    retriever: DifferentiableSparseRetriever,
+) -> bool:
+    target = getattr(retriever, '_orig_mod', retriever)
+    cached = getattr(target, '_ii42_supports_active_k_override', None)
+    if cached is not None:
+        return bool(cached)
+    params = inspect.signature(target.forward).parameters
+    supported = (
+        'query_active_k_override' in params
+        and 'doc_active_k_override' in params
+    )
+    setattr(target, '_ii42_supports_active_k_override', supported)
+    return supported
+
+
+def call_retriever(
+    retriever: DifferentiableSparseRetriever,
+    *,
+    query_emb: torch.Tensor,
+    doc_embs: torch.Tensor,
+    feature_mode: str,
+    retrieval_mode: str,
+    tau_features: torch.Tensor | float = 1.0,
+    tau_docs: torch.Tensor | float = 1.0,
+    query_active_k_override: int | None = None,
+    doc_active_k_override: int | None = None,
+) -> Any:
+    kwargs: dict[str, Any] = {
+        'query_emb': query_emb,
+        'doc_embs': doc_embs,
+        'feature_mode': feature_mode,
+        'retrieval_mode': retrieval_mode,
+        'tau_features': tau_features,
+        'tau_docs': tau_docs,
+    }
+    if query_active_k_override is not None or doc_active_k_override is not None:
+        if retriever_supports_active_k_override(retriever):
+            kwargs['query_active_k_override'] = query_active_k_override
+            kwargs['doc_active_k_override'] = doc_active_k_override
+            return retriever(**kwargs)
+        return call_retriever_active_k_fallback(
+            retriever,
+            query_emb=query_emb,
+            doc_embs=doc_embs,
+            feature_mode=feature_mode,
+            retrieval_mode=retrieval_mode,
+            tau_features=tau_features,
+            tau_docs=tau_docs,
+            query_active_k_override=query_active_k_override,
+            doc_active_k_override=doc_active_k_override,
+        )
+    return retriever(**kwargs)
+
+
+def encode_with_fixed_k(
+    sae: AdaptiveTopKSAE,
+    x: torch.Tensor,
+    *,
+    active_k: int | None,
+    mode: str,
+    tau: torch.Tensor | float,
+) -> SAEEncodeOutput:
+    old_fixed_k = sae.fixed_k
+    if active_k is not None:
+        sae.fixed_k = int(active_k)
+    try:
+        return sae.encode(x, mode=mode, tau=tau)
+    finally:
+        sae.fixed_k = old_fixed_k
+
+
+def call_retriever_active_k_fallback(
+    retriever: DifferentiableSparseRetriever,
+    *,
+    query_emb: torch.Tensor,
+    doc_embs: torch.Tensor,
+    feature_mode: str,
+    retrieval_mode: str,
+    tau_features: torch.Tensor | float,
+    tau_docs: torch.Tensor | float,
+    query_active_k_override: int | None,
+    doc_active_k_override: int | None,
+) -> Any:
+    if query_emb.ndim == 1:
+        query_emb = query_emb.unsqueeze(0)
+    if doc_embs.ndim == 2:
+        doc_embs = doc_embs.unsqueeze(0).expand(query_emb.size(0), -1, -1)
+    if doc_embs.ndim != 3:
+        raise ValueError('doc_embs must be [B, C, D] or [C, D]')
+    if query_emb.size(0) != doc_embs.size(0):
+        raise ValueError('query_emb and doc_embs must have the same batch size')
+
+    batch, candidates, dim = doc_embs.shape
+    query = encode_with_fixed_k(
+        retriever.query_sae,
+        query_emb,
+        active_k=query_active_k_override,
+        mode=feature_mode,
+        tau=tau_features,
+    )
+    flat_docs = doc_embs.reshape(batch * candidates, dim)
+    flat_doc_output = encode_with_fixed_k(
+        retriever.doc_sae,
+        flat_docs,
+        active_k=doc_active_k_override,
+        mode=feature_mode,
+        tau=tau_features,
+    )
+    docs = SAEEncodeOutput(
+        z=flat_doc_output.z.reshape(batch, candidates, -1),
+        activations=flat_doc_output.activations.reshape(batch, candidates, -1),
+        preactivations=flat_doc_output.preactivations.reshape(batch, candidates, -1),
+        mask=flat_doc_output.mask.reshape(batch, candidates, -1),
+        k=flat_doc_output.k.reshape(batch, candidates),
+    )
+    scores = sparse_dot_scores(query.z, docs.z, retriever.scoring)
+    retrieval_mask = topk_mask(
+        scores,
+        retriever.retrieval_k,
+        mode=retrieval_mode,
+        tau=tau_docs,
+        impl=retriever.retrieval_topk_impl,
+    )
+    weights = retriever._document_weights(scores, retrieval_mask)
+    return SimpleNamespace(
+        scores=scores,
+        retrieval_mask=retrieval_mask,
+        weights=weights,
+        query=query,
+        docs=docs,
+    )
 
 
 def positive_weighted_multi_ce(
@@ -744,6 +1127,54 @@ def positive_weighted_multi_ce(
     )
     weight = row_weight.to(device=scores.device, dtype=scores.dtype).detach()
     return (row_loss * weight).sum() / weight.sum().clamp_min(1.0)
+
+
+def coverage_admission_noharm_loss(
+    scores: torch.Tensor,
+    labels: torch.Tensor,
+    positive_index: torch.Tensor,
+    teacher_row_weights: torch.Tensor,
+    *,
+    admission_k: int,
+    margin: float,
+    source_rank_k: int,
+) -> tuple[torch.Tensor, dict[str, float]]:
+    zero = scores.sum() * 0.0
+    candidate_count = int(scores.shape[-1])
+    admission_k = min(max(1, int(admission_k)), candidate_count)
+    source_rank_k = int(source_rank_k)
+    eligible = labels.sum(dim=-1) > 0.0
+    if source_rank_k > 0:
+        eligible = eligible & (positive_index < source_rank_k)
+    eligible_count = int(eligible.detach().sum().cpu())
+    if eligible_count <= 0:
+        return zero, {
+            'mean_coverage_admission_rows': float(scores.shape[0]),
+            'mean_coverage_admission_eligible': 0.0,
+            'mean_coverage_admission_margin': 0.0,
+        }
+
+    negative_scores = scores.masked_fill(labels > 0.0, float('-inf'))
+    boundary = negative_scores.topk(k=admission_k, dim=-1).values[:, -1]
+    pos_score = scores.masked_fill(labels <= 0.0, float('-inf')).amax(dim=-1)
+    raw_margin = boundary + float(margin) - pos_score
+    per_row = F.relu(raw_margin)
+    weights = teacher_row_weights * eligible.to(dtype=teacher_row_weights.dtype)
+    loss = (per_row * weights).sum() / weights.sum().clamp_min(1.0)
+    eligible_margin = raw_margin[eligible]
+    finite_margin = eligible_margin[torch.isfinite(eligible_margin)]
+    mean_margin = (
+        float(finite_margin.detach().mean().cpu())
+        if finite_margin.numel() > 0
+        else 0.0
+    )
+    return loss, {
+        'mean_coverage_admission_rows': float(scores.shape[0]),
+        'mean_coverage_admission_eligible': float(
+            eligible.float().detach().mean().cpu(),
+        ),
+        'mean_coverage_admission_margin': mean_margin,
+    }
 
 
 def teacher_v2_row_weight(
@@ -842,6 +1273,28 @@ def flatten_numeric_metrics(
     return output
 
 
+def parse_checkpoint_steps(raw: str) -> set[int]:
+    steps: set[int] = set()
+    if not raw:
+        return steps
+    for chunk in raw.split(','):
+        value = chunk.strip()
+        if not value:
+            continue
+        try:
+            step = int(value)
+        except ValueError as exc:
+            raise ValueError(
+                f'--save-checkpoint-steps must contain integers: {raw!r}',
+            ) from exc
+        if step <= 0:
+            raise ValueError(
+                f'--save-checkpoint-steps must be positive: {raw!r}',
+            )
+        steps.add(step)
+    return steps
+
+
 def stage_a_q1_protocol(
     *,
     args: argparse.Namespace,
@@ -855,7 +1308,10 @@ def stage_a_q1_protocol(
         or args.weight_coverage_complement_ce > 0.0
         or args.weight_coverage_dense_kl > 0.0
         or args.weight_first_positive > 0.0
+        or args.weight_coverage_admission_noharm > 0.0
         or args.weight_coverage_old_pairwise > 0.0
+        or args.weight_multiactive_wide_ce > 0.0
+        or args.weight_multiactive_narrow_ce > 0.0
     )
     return {
         'candidate_k': None,
@@ -878,6 +1334,14 @@ def stage_a_q1_protocol(
                 args.weight_coverage_complement_ce,
             ),
             'weight_coverage_dense_kl': float(args.weight_coverage_dense_kl),
+            'weight_coverage_admission_noharm': float(
+                args.weight_coverage_admission_noharm,
+            ),
+            'coverage_admission_k': int(args.coverage_admission_k),
+            'coverage_admission_margin': float(args.coverage_admission_margin),
+            'coverage_admission_source_rank_k': int(
+                args.coverage_admission_source_rank_k,
+            ),
             'weight_coverage_old_pairwise': float(
                 args.weight_coverage_old_pairwise,
             ),
@@ -894,6 +1358,29 @@ def stage_a_q1_protocol(
             'coverage_pairwise_old_only_only': bool(
                 args.coverage_pairwise_old_only_only,
             ),
+            'coverage_query_active_k': optional_positive_int(
+                args.coverage_query_active_k,
+            ),
+            'coverage_doc_active_k': optional_positive_int(
+                args.coverage_doc_active_k,
+            ),
+            'coverage_indexed_doc_bank': bool(args.coverage_indexed_doc_bank),
+            'coverage_max_rows': int(args.coverage_max_rows),
+            'coverage_rotate_every': int(args.coverage_rotate_every),
+            'coverage_rotate_shards': int(args.coverage_rotate_shards),
+            'coverage_batch_sampling': str(args.coverage_batch_sampling),
+            'coverage_row_sampling': str(args.coverage_row_sampling),
+            'coverage_score_norm': str(args.coverage_score_norm),
+            'multiactive_wide': {
+                'weight': float(args.weight_multiactive_wide_ce),
+                'query_active_k': int(args.multiactive_wide_query_k),
+                'doc_active_k': int(args.multiactive_wide_doc_k),
+            },
+            'multiactive_narrow': {
+                'weight': float(args.weight_multiactive_narrow_ce),
+                'query_active_k': int(args.multiactive_narrow_query_k),
+                'doc_active_k': int(args.multiactive_narrow_doc_k),
+            },
             'weight_fanout': float(args.weight_fanout),
             'weight_first_positive': float(args.weight_first_positive),
             'weight_neighborhood_kl': float(args.weight_neighborhood_kl),
@@ -903,7 +1390,11 @@ def stage_a_q1_protocol(
         'pretrain_samples': int(total_examples),
         'pretrain_steps': int(global_step),
         'scorer_profile': 'stage_a_sparse_geometry',
-        'selection_metric': 'neighbor_overlap - loss - 0.1 * fanout + optional_candidate_mrr@10',
+        'selection_metric': (
+            'legacy best: neighbor_overlap - loss - 0.1 * fanout '
+            '+ optional_candidate_mrr@10; explicit candidate-best checkpoints '
+            'are saved separately when candidate eval is enabled'
+        ),
         'source_counts': dict(sorted(source_counts.items())),
         'stage': str(args.experiment_stage),
         'stage_a_objective': str(args.stage_a_objective),
@@ -927,6 +1418,9 @@ def make_checkpoint_payload(
     total_examples: int,
     global_step: int,
     best_metric: float,
+    best_candidate_scores: dict[str, float] | None = None,
+    best_candidate_events: dict[str, dict[str, Any]] | None = None,
+    best_candidate_paths: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     active_atoms = int((activation_counts > 0).sum().item())
     top_counts = torch.topk(
@@ -964,6 +1458,9 @@ def make_checkpoint_payload(
         },
         'best_event': event,
         'best_metric': float(best_metric),
+        'best_candidate_events': best_candidate_events or {},
+        'best_candidate_paths': best_candidate_paths or {},
+        'best_candidate_scores': best_candidate_scores or {},
         'config': config,
         'global_step': int(global_step),
         'optimizer': optimizer.state_dict() if optimizer is not None else None,
@@ -1033,17 +1530,57 @@ def load_candidate_eval(args: argparse.Namespace) -> tuple[Any, Any, Any, Any] |
     return bank, evaluate_all_groups, summarize_bank, None
 
 
-def load_coverage_train(args: argparse.Namespace) -> Any | None:
+@dataclass
+class CoverageBankLoader:
+    root: Path
+    candidate_k: int
+    max_rows: int
+    seed: int
+    row_sampling: str
+    materialize_doc_embeddings: bool
+    rotate_shards: int
+    rotate_every: int
+    active_shard: int = -1
+    active_bank: Any | None = None
+
+    def shard_for_step(self, global_step: int) -> int:
+        if self.rotate_shards <= 1 or self.rotate_every <= 0:
+            return 0
+        return ((max(1, int(global_step)) - 1) // self.rotate_every) % self.rotate_shards
+
+    def bank_for_step(self, global_step: int) -> Any:
+        shard = self.shard_for_step(global_step)
+        if self.active_bank is not None and self.active_shard == shard:
+            return self.active_bank
+        from research_sae_m109_diffsae_aligned_train import load_candidate_bank
+
+        self.active_bank = load_candidate_bank(
+            self.root,
+            name=f'coverage_train_shard{shard}',
+            candidate_k=self.candidate_k,
+            max_rows=self.max_rows,
+            seed=self.seed + shard,
+            materialize_doc_embeddings=self.materialize_doc_embeddings,
+            row_sampling=self.row_sampling,
+            sample_shard_index=shard,
+            sample_shard_count=max(1, self.rotate_shards),
+        )
+        self.active_shard = shard
+        return self.active_bank
+
+
+def load_coverage_train(args: argparse.Namespace) -> CoverageBankLoader | None:
     if args.coverage_train_root is None:
         return None
-    from research_sae_m109_diffsae_aligned_train import load_candidate_bank
-
-    return load_candidate_bank(
-        args.coverage_train_root,
-        name='coverage_train',
-        candidate_k=args.coverage_candidate_k,
-        max_rows=args.coverage_max_rows,
-        seed=args.seed + 11,
+    return CoverageBankLoader(
+        root=args.coverage_train_root,
+        candidate_k=int(args.coverage_candidate_k),
+        max_rows=int(args.coverage_max_rows),
+        seed=int(args.seed) + 11,
+        row_sampling=str(args.coverage_row_sampling),
+        materialize_doc_embeddings=not bool(args.coverage_indexed_doc_bank),
+        rotate_shards=max(1, int(args.coverage_rotate_shards)),
+        rotate_every=max(0, int(args.coverage_rotate_every)),
     )
 
 
@@ -1074,11 +1611,10 @@ def coverage_training_loss(
     mode: str,
     tau: float,
 ) -> tuple[torch.Tensor, dict[str, float]]:
-    positions = torch.randint(
-        0,
-        bank.kept_rows,
-        (args.coverage_batch_size,),
-        dtype=torch.long,
+    positions = sample_coverage_positions(
+        bank,
+        batch_size=int(args.coverage_batch_size),
+        mode=str(args.coverage_batch_sampling),
     )
     query = bank.query_embeddings[positions].to(device)
     docs = bank.doc_embeddings[positions].to(device)
@@ -1086,13 +1622,18 @@ def coverage_training_loss(
     dense_scores = bank.dense_scores[positions].to(device)
     bm25_scores = bank.bm25_scores[positions].to(device)
     positive_index = bank.positive_index[positions].to(device)
-    out = retriever(
+    query_active_k = optional_positive_int(args.coverage_query_active_k)
+    doc_active_k = optional_positive_int(args.coverage_doc_active_k)
+    out = call_retriever(
+        retriever,
         query_emb=query,
         doc_embs=docs,
         feature_mode=mode,
         retrieval_mode=mode,
         tau_features=tau,
         tau_docs=tau,
+        query_active_k_override=query_active_k,
+        doc_active_k_override=doc_active_k,
     )
     teacher_row_weights = teacher_v2_row_weight(
         bank,
@@ -1101,12 +1642,16 @@ def coverage_training_loss(
         device=device,
         dtype=out.scores.dtype,
     )
+    coverage_scores = normalize_row_scores(
+        out.scores,
+        str(args.coverage_score_norm),
+    )
     bm25_norm = row_minmax(bm25_scores)
     positive_bm25 = (bm25_norm * labels).amax(dim=-1).clamp(0.0, 1.0)
     complement_weight = (1.0 - positive_bm25) * teacher_row_weights
     recall = topk_recall_loss(out.retrieval_mask, labels)
     complement = positive_weighted_multi_ce(
-        out.scores,
+        coverage_scores,
         labels,
         complement_weight,
         temperature=args.coverage_temperature,
@@ -1125,11 +1670,59 @@ def coverage_training_loss(
         * late_positive
     )
     first_positive = positive_weighted_multi_ce(
-        out.scores,
+        coverage_scores,
         labels,
         first_positive_weight,
         temperature=args.first_positive_temperature,
     )
+    admission_noharm, admission_metrics = coverage_admission_noharm_loss(
+        coverage_scores,
+        labels,
+        positive_index,
+        teacher_row_weights,
+        admission_k=int(args.coverage_admission_k),
+        margin=float(args.coverage_admission_margin),
+        source_rank_k=int(args.coverage_admission_source_rank_k),
+    )
+    zero = out.scores.sum() * 0.0
+    wide_ce = zero
+    if float(args.weight_multiactive_wide_ce) != 0.0:
+        wide_out = call_retriever(
+            retriever,
+            query_emb=query,
+            doc_embs=docs,
+            feature_mode=mode,
+            retrieval_mode=mode,
+            tau_features=tau,
+            tau_docs=tau,
+            query_active_k_override=int(args.multiactive_wide_query_k),
+            doc_active_k_override=int(args.multiactive_wide_doc_k),
+        )
+        wide_ce = positive_weighted_multi_ce(
+            normalize_row_scores(wide_out.scores, str(args.coverage_score_norm)),
+            labels,
+            first_positive_weight,
+            temperature=args.first_positive_temperature,
+        )
+    narrow_ce = zero
+    if float(args.weight_multiactive_narrow_ce) != 0.0:
+        narrow_out = call_retriever(
+            retriever,
+            query_emb=query,
+            doc_embs=docs,
+            feature_mode=mode,
+            retrieval_mode=mode,
+            tau_features=tau,
+            tau_docs=tau,
+            query_active_k_override=int(args.multiactive_narrow_query_k),
+            doc_active_k_override=int(args.multiactive_narrow_doc_k),
+        )
+        narrow_ce = positive_weighted_multi_ce(
+            normalize_row_scores(narrow_out.scores, str(args.coverage_score_norm)),
+            labels,
+            first_positive_weight,
+            temperature=args.first_positive_temperature,
+        )
     old_only = bank.old_only_positive_flags[positions].to(
         device=device,
         dtype=out.scores.dtype,
@@ -1140,7 +1733,7 @@ def coverage_training_loss(
     if args.coverage_pairwise_old_only_only:
         pairwise_row_weights = pairwise_row_weights * old_only
     old_pairwise = teacher_pairwise_preference_loss(
-        out.scores,
+        coverage_scores,
         bank.teacher_pair_positive_index[positions],
         bank.teacher_pair_negative_index[positions],
         bank.teacher_pair_mask[positions],
@@ -1153,15 +1746,39 @@ def coverage_training_loss(
         + args.weight_coverage_complement_ce * complement
         + args.weight_coverage_dense_kl * dense_kl
         + args.weight_first_positive * first_positive
+        + args.weight_coverage_admission_noharm * admission_noharm
         + args.weight_coverage_old_pairwise * old_pairwise
+        + args.weight_multiactive_wide_ce * wide_ce
+        + args.weight_multiactive_narrow_ce * narrow_ce
     )
     metrics = {
         'loss_coverage': float(loss.detach().cpu()),
         'loss_coverage_complement_ce': float(complement.detach().cpu()),
         'loss_coverage_dense_kl': float(dense_kl.detach().cpu()),
         'loss_first_positive': float(first_positive.detach().cpu()),
+        'loss_coverage_admission_noharm': float(admission_noharm.detach().cpu()),
+        'coverage_admission_k': int(args.coverage_admission_k),
+        'coverage_admission_source_rank_k': int(
+            args.coverage_admission_source_rank_k,
+        ),
+        'coverage_admission_margin': float(args.coverage_admission_margin),
+        'loss_multiactive_wide_ce': float(wide_ce.detach().cpu()),
+        'loss_multiactive_narrow_ce': float(narrow_ce.detach().cpu()),
         'loss_coverage_old_pairwise': float(old_pairwise.detach().cpu()),
         'loss_coverage_recall': float(recall.detach().cpu()),
+        'coverage_batch_sampling': (
+            1.0 if str(args.coverage_batch_sampling) == 'family_balanced' else 0.0
+        ),
+        'coverage_sampled_family_unique_count': float(
+            coverage_batch_family_unique_count(bank, positions),
+        ),
+        'coverage_score_norm': str(args.coverage_score_norm),
+        'coverage_query_active_k': query_active_k or 0,
+        'coverage_doc_active_k': doc_active_k or 0,
+        'multiactive_wide_query_k': int(args.multiactive_wide_query_k),
+        'multiactive_wide_doc_k': int(args.multiactive_wide_doc_k),
+        'multiactive_narrow_query_k': int(args.multiactive_narrow_query_k),
+        'multiactive_narrow_doc_k': int(args.multiactive_narrow_doc_k),
         'mean_coverage_complement_weight': float(
             complement_weight.detach().mean().cpu(),
         ),
@@ -1182,6 +1799,7 @@ def coverage_training_loss(
         'mean_teacher_v2_old_only': float(old_only.float().mean().detach().cpu()),
         'mean_teacher_v2_pair_count': float(pair_count.float().mean().detach().cpu()),
     }
+    metrics.update(admission_metrics)
     return loss, metrics
 
 
@@ -1250,6 +1868,8 @@ def main() -> int:
         weight_neighborhood_mse=float(args.weight_neighborhood_mse),
         weight_activation_l1=float(args.weight_activation_l1),
         weight_fanout=float(args.weight_fanout),
+        weight_auxk_dead_latent=float(args.weight_auxk_dead_latent),
+        auxk_dead_latent_k=int(args.auxk_dead_latent_k),
     )
     stage_a_forward_for_train = (
         maybe_compile_module(
@@ -1270,6 +1890,9 @@ def main() -> int:
     )
     if resume_info is not None and resume_info.get('optimizer') is not None:
         optimizer.load_state_dict(resume_info['optimizer'])
+        if args.override_resume_optimizer_lr:
+            for param_group in optimizer.param_groups:
+                param_group['lr'] = float(args.lr)
     if resume_info is not None and resume_info.get('scaler') is not None:
         scaler.load_state_dict(resume_info['scaler'])
 
@@ -1287,7 +1910,10 @@ def main() -> int:
             or args.weight_coverage_complement_ce > 0.0
             or args.weight_coverage_dense_kl > 0.0
             or args.weight_first_positive > 0.0
+            or args.weight_coverage_admission_noharm > 0.0
             or args.weight_coverage_old_pairwise > 0.0
+            or args.weight_multiactive_wide_ce > 0.0
+            or args.weight_multiactive_narrow_ce > 0.0
         )
     )
     tracking_run = make_aim_run(
@@ -1326,13 +1952,51 @@ def main() -> int:
     resume_global_step = global_step
     latest_path = args.output_dir / 'bm25sae_stagea_latest.pt'
     best_path = args.output_dir / 'bm25sae_stagea_best.pt'
+    checkpoint_steps = parse_checkpoint_steps(args.save_checkpoint_steps)
+    saved_step_checkpoints: dict[str, str] = {}
+    candidate_best_specs = (
+        ('mrr@20', 'candidate_mrr20'),
+        ('mrr@10', 'candidate_mrr10'),
+        ('hit@10', 'candidate_hit10'),
+        ('hit@20', 'candidate_hit20'),
+        ('hit@50', 'candidate_hit50'),
+        ('hit@100', 'candidate_hit100'),
+    )
+    best_candidate_scores: dict[str, float] = {
+        metric_name: -1.0e30 for metric_name, _label in candidate_best_specs
+    }
+    best_candidate_events: dict[str, dict[str, Any]] = {}
+    best_candidate_paths: dict[str, str] = {}
+    if resume_info is not None:
+        loaded_scores = resume_info.get('best_candidate_scores')
+        if isinstance(loaded_scores, dict):
+            for metric_name in best_candidate_scores:
+                if loaded_scores.get(metric_name) is not None:
+                    best_candidate_scores[metric_name] = float(
+                        loaded_scores[metric_name],
+                    )
+        loaded_events = resume_info.get('best_candidate_events')
+        if isinstance(loaded_events, dict):
+            best_candidate_events = {
+                str(key): value
+                for key, value in loaded_events.items()
+                if isinstance(value, dict)
+            }
+        loaded_paths = resume_info.get('best_candidate_paths')
+        if isinstance(loaded_paths, dict):
+            best_candidate_paths = {
+                str(key): str(value) for key, value in loaded_paths.items()
+            }
 
     try:
         event_mode = 'a' if resume_global_step > 0 and events_path.exists() else 'w'
         skipped_resume_batches = 0
         with events_path.open(event_mode, encoding='utf-8') as event_handle:
             for epoch, batch in iter_batches(args=args, rng=rng):
-                if skipped_resume_batches < resume_global_step:
+                if (
+                    not args.no_resume_skip_batches
+                    and skipped_resume_batches < resume_global_step
+                ):
                     skipped_resume_batches += 1
                     continue
                 global_step += 1
@@ -1363,6 +2027,7 @@ def main() -> int:
                         neighborhood_mse,
                         activation_l1,
                         fanout,
+                        auxk_dead,
                         batch_df,
                         encoded_k,
                         z,
@@ -1372,6 +2037,14 @@ def main() -> int:
                         x,
                         mode=mode,
                         tau=tau_for_sae,
+                        dead_latent_mask=(
+                            (activation_counts <= 0).to(device)
+                            if (
+                                args.weight_auxk_dead_latent != 0.0
+                                and global_step > args.auxk_dead_min_steps
+                            )
+                            else None
+                        ),
                     )
                 coverage_metrics: dict[str, float] = {}
                 coverage_start = int(total_steps * args.coverage_start_frac)
@@ -1380,13 +2053,20 @@ def main() -> int:
                     and global_step >= coverage_start
                     and global_step % max(1, args.coverage_every) == 0
                 ):
+                    coverage_bank = coverage_train.bank_for_step(global_step)
                     coverage_loss, coverage_metrics = coverage_training_loss(
                         retriever,
-                        coverage_train,
+                        coverage_bank,
                         args=args,
                         device=device,
                         mode=mode,
                         tau=tau,
+                    )
+                    coverage_metrics['coverage_shard_index'] = float(
+                        coverage_train.active_shard,
+                    )
+                    coverage_metrics['coverage_bank_rows'] = float(
+                        coverage_bank.kept_rows,
                     )
                     loss = loss + coverage_loss
                 optimizer.zero_grad(set_to_none=True)
@@ -1415,6 +2095,7 @@ def main() -> int:
                 should_save = (
                     global_step == 1
                     or global_step % args.save_every == 0
+                    or global_step in checkpoint_steps
                     or global_step == total_steps
                 )
                 if should_eval or should_save:
@@ -1441,6 +2122,7 @@ def main() -> int:
                         'examples': total_examples,
                         'loss': float(loss.detach().cpu()),
                         'loss_activation_l1': float(activation_l1.detach().cpu()),
+                        'loss_auxk_dead_latent': float(auxk_dead.detach().cpu()),
                         'loss_cosine': float(cosine.detach().cpu()),
                         'loss_fanout': float(fanout.detach().cpu()),
                         'loss_neighborhood_kl': float(neighborhood_kl.detach().cpu()),
@@ -1504,9 +2186,65 @@ def main() -> int:
                                 total_examples=total_examples,
                                 global_step=global_step,
                                 best_metric=best_metric,
+                                best_candidate_scores=best_candidate_scores,
+                                best_candidate_events=best_candidate_events,
+                                best_candidate_paths=best_candidate_paths,
                             ),
                             best_path,
                         )
+                    if candidate_metrics is not None:
+                        candidate_model = candidate_metrics['all']['model']
+                        for metric_name, label in candidate_best_specs:
+                            value = float(candidate_model.get(metric_name, 0.0))
+                            if value <= best_candidate_scores[metric_name]:
+                                continue
+                            best_candidate_scores[metric_name] = value
+                            best_candidate_events[metric_name] = metrics
+                            metric_path = (
+                                args.output_dir / f'bm25sae_stagea_best_{label}.pt'
+                            )
+                            torch.save(
+                                make_checkpoint_payload(
+                                    args=args,
+                                    retriever=retriever,
+                                    optimizer=optimizer,
+                                    scaler=scaler,
+                                    event=metrics,
+                                    source_counts=source_counts,
+                                    activation_counts=activation_counts,
+                                    total_examples=total_examples,
+                                    global_step=global_step,
+                                    best_metric=value,
+                                    best_candidate_scores=best_candidate_scores,
+                                    best_candidate_events=best_candidate_events,
+                                    best_candidate_paths=best_candidate_paths,
+                                ),
+                                metric_path,
+                            )
+                            best_candidate_paths[metric_name] = str(metric_path)
+                    if global_step in checkpoint_steps:
+                        step_path = (
+                            args.output_dir / f'bm25sae_stagea_step{global_step}.pt'
+                        )
+                        torch.save(
+                            make_checkpoint_payload(
+                                args=args,
+                                retriever=retriever,
+                                optimizer=optimizer,
+                                scaler=scaler,
+                                event=metrics,
+                                source_counts=source_counts,
+                                activation_counts=activation_counts,
+                                total_examples=total_examples,
+                                global_step=global_step,
+                                best_metric=best_metric,
+                                best_candidate_scores=best_candidate_scores,
+                                best_candidate_events=best_candidate_events,
+                                best_candidate_paths=best_candidate_paths,
+                            ),
+                            step_path,
+                        )
+                        saved_step_checkpoints[str(global_step)] = str(step_path)
                     if should_save:
                         torch.save(
                             make_checkpoint_payload(
@@ -1520,6 +2258,9 @@ def main() -> int:
                                 total_examples=total_examples,
                                 global_step=global_step,
                                 best_metric=best_metric,
+                                best_candidate_scores=best_candidate_scores,
+                                best_candidate_events=best_candidate_events,
+                                best_candidate_paths=best_candidate_paths,
                             ),
                             latest_path,
                         )
@@ -1528,6 +2269,9 @@ def main() -> int:
             summary = {
                 'best_event': best_event,
                 'best_metric': best_metric,
+                'best_candidate_events': best_candidate_events,
+                'best_candidate_paths': best_candidate_paths,
+                'best_candidate_scores': best_candidate_scores,
                 'best_path': str(best_path),
                 'checkpoint_id': str(args.checkpoint_id or args.run_name),
                 'elapsed_seconds': time.perf_counter() - started,
@@ -1548,6 +2292,7 @@ def main() -> int:
                     global_step=global_step,
                 ),
                 'run_name': args.run_name,
+                'saved_step_checkpoints': saved_step_checkpoints,
                 'source_counts': source_counts,
                 'stage_a_objective': str(args.stage_a_objective),
                 'steps': global_step,
