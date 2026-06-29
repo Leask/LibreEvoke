@@ -1,0 +1,145 @@
+{
+  "config": {
+    "active_dims": 128,
+    "base_prefix": 256,
+    "eval_doc_rows": 512,
+    "eval_query_rows": 64,
+    "max_doc_rows_per_task": 256,
+    "max_query_rows_per_task": 64,
+    "model_name": "perplexity-ai/pplx-embed-v1-0.6B",
+    "query_prefix": "query: ",
+    "shared_root": "/home/huoju/leask/runs/mteb-eng-v2-retrieval-history-p0-v1/_shared/tasks",
+    "tasks": [
+      "FiQA2018"
+    ],
+    "teacher_surface": "row_int8",
+    "variant": "rotation_residual"
+  },
+  "created_at": "2026-06-29T11:52:58Z",
+  "elapsed_seconds": 191.914,
+  "summary": {
+    "doc_dense_cosine": 0.9396090507507324,
+    "doc_dense_mse": 0.0001179512037197128,
+    "doc_support_active_jaccard": 0.13784206540309468,
+    "doc_support_cosine": 0.32804447412490845,
+    "doc_support_mse": 0.012365533970296383,
+    "query_dense_cosine": 0.94390869140625,
+    "query_dense_mse": 0.00010955343896057457,
+    "query_support_active_jaccard": 0.13654288307720397,
+    "query_support_cosine": 0.27327093482017517,
+    "query_support_mse": 0.011911865323781967,
+    "subset_candidate_recall_at_100": 0.5626562500000001
+  },
+  "training": {
+    "active_bce_trace": [
+      7.52182817,
+      2.6994009
+    ],
+    "active_magnitude_trace": [
+      0.02673872,
+      0.01102878
+    ],
+    "dense_cosine_trace": [
+      0.04958326,
+      0.03460899
+    ],
+    "dense_mse_trace": [
+      9.684e-05,
+      6.76e-05
+    ],
+    "device": "cuda",
+    "epochs": 2,
+    "inactive_trace": [
+      0.10937285,
+      0.01102165
+    ],
+    "lora_alpha": 16.0,
+    "lora_dropout": 0.05,
+    "lora_layers": 2,
+    "lora_modules": [
+      "layer26.self_attn.q_proj",
+      "layer26.self_attn.k_proj",
+      "layer26.self_attn.v_proj",
+      "layer26.self_attn.o_proj",
+      "layer26.mlp.gate_proj",
+      "layer26.mlp.up_proj",
+      "layer26.mlp.down_proj",
+      "layer27.self_attn.q_proj",
+      "layer27.self_attn.k_proj",
+      "layer27.self_attn.v_proj",
+      "layer27.self_attn.o_proj",
+      "layer27.mlp.gate_proj",
+      "layer27.mlp.up_proj",
+      "layer27.mlp.down_proj"
+    ],
+    "lora_rank": 8,
+    "loss_trace": [
+      2.87777615,
+      1.2328968
+    ],
+    "rows": 384,
+    "support_cosine_trace": [
+      0.82248735,
+      0.71605128
+    ],
+    "support_loss_trace": [
+      2.82809639,
+      1.19822025
+    ],
+    "support_mse_trace": [
+      0.13611828,
+      0.02210308
+    ],
+    "total_parameters": 601661440,
+    "trainable_parameters": 5611520,
+    "variant": "pplx_lora_direct_posting"
+  },
+  "units": [
+    {
+      "diagnostics": {
+        "doc_dense_cosine": 0.9396090507507324,
+        "doc_dense_mse": 0.0001179512037197128,
+        "doc_support_active_jaccard": 0.13784206540309468,
+        "doc_support_cosine": 0.32804447412490845,
+        "doc_support_mse": 0.012365533970296383,
+        "query_dense_cosine": 0.94390869140625,
+        "query_dense_mse": 0.00010955343896057457,
+        "query_support_active_jaccard": 0.13654288307720397,
+        "query_support_cosine": 0.27327093482017517,
+        "query_support_mse": 0.011911865323781967,
+        "subset_candidate_recall_at_100": 0.5626562500000001
+      },
+      "target_training": {
+        "anchor_trace": [
+          1.1e-05,
+          0.000107
+        ],
+        "balance_trace": [
+          0.0,
+          0.0
+        ],
+        "bce_trace": [
+          1.831768,
+          1.593025
+        ],
+        "device": "cuda",
+        "docs_per_group": 1028,
+        "groups": 16,
+        "listwise_trace": [
+          6.289237,
+          6.300422
+        ],
+        "loss_trace": [
+          4.1253,
+          3.835375
+        ],
+        "score_trace": [
+          0.044896,
+          0.037352
+        ],
+        "variant": "rotation_residual"
+      },
+      "task": "FiQA2018"
+    }
+  ]
+}

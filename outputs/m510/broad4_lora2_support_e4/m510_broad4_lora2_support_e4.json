@@ -1,0 +1,280 @@
+{
+  "config": {
+    "active_dims": 128,
+    "base_prefix": 256,
+    "eval_doc_rows": 256,
+    "eval_query_rows": 32,
+    "max_doc_rows_per_task": 128,
+    "max_query_rows_per_task": 32,
+    "model_name": "perplexity-ai/pplx-embed-v1-0.6B",
+    "query_prefix": "query: ",
+    "shared_root": "/home/huoju/leask/runs/mteb-eng-v2-retrieval-history-p0-v1/_shared/tasks",
+    "tasks": [
+      "ArguAna",
+      "FiQA2018",
+      "SCIDOCS",
+      "TRECCOVID"
+    ],
+    "teacher_surface": "row_int8",
+    "variant": "rotation_residual"
+  },
+  "created_at": "2026-06-29T12:11:42Z",
+  "elapsed_seconds": 620.662,
+  "summary": {
+    "doc_dense_cosine": 0.9269438982009888,
+    "doc_dense_mse": 0.0001426877970516216,
+    "doc_support_active_jaccard": 0.1735107967845815,
+    "doc_support_cosine": 0.3558591902256012,
+    "doc_support_mse": 0.0022589348081965,
+    "query_dense_cosine": 0.9284432977437973,
+    "query_dense_mse": 0.00013975927686260547,
+    "query_support_active_jaccard": 0.19363877671468,
+    "query_support_cosine": 0.3589206635951996,
+    "query_support_mse": 0.0021395470830611885,
+    "subset_candidate_recall_at_100": 0.642578125
+  },
+  "training": {
+    "active_bce_trace": [
+      5.80405474,
+      2.09624314,
+      1.50365341,
+      1.16443658
+    ],
+    "active_magnitude_trace": [
+      0.01522372,
+      0.00462285,
+      0.00395176,
+      0.00197865
+    ],
+    "dense_cosine_trace": [
+      0.05885426,
+      0.04461603,
+      0.03489462,
+      0.02835747
+    ],
+    "dense_mse_trace": [
+      0.00011495,
+      8.714e-05,
+      6.815e-05,
+      5.539e-05
+    ],
+    "device": "cuda",
+    "epochs": 4,
+    "inactive_trace": [
+      0.07635847,
+      0.00647692,
+      0.00278733,
+      0.00117682
+    ],
+    "lora_alpha": 16.0,
+    "lora_dropout": 0.05,
+    "lora_layers": 2,
+    "lora_modules": [
+      "layer26.self_attn.q_proj",
+      "layer26.self_attn.k_proj",
+      "layer26.self_attn.v_proj",
+      "layer26.self_attn.o_proj",
+      "layer26.mlp.gate_proj",
+      "layer26.mlp.up_proj",
+      "layer26.mlp.down_proj",
+      "layer27.self_attn.q_proj",
+      "layer27.self_attn.k_proj",
+      "layer27.self_attn.v_proj",
+      "layer27.self_attn.o_proj",
+      "layer27.mlp.gate_proj",
+      "layer27.mlp.up_proj",
+      "layer27.mlp.down_proj"
+    ],
+    "lora_rank": 8,
+    "loss_trace": [
+      7.93864298,
+      3.75767779,
+      2.87989807,
+      2.26004052
+    ],
+    "rows": 768,
+    "support_cosine_trace": [
+      0.92933041,
+      0.79237491,
+      0.6597814,
+      0.52836013
+    ],
+    "support_loss_trace": [
+      3.9398365,
+      1.85648715,
+      1.42246759,
+      1.11581361
+    ],
+    "support_mse_trace": [
+      0.09172785,
+      0.01123826,
+      0.00685195,
+      0.00323307
+    ],
+    "total_parameters": 601661440,
+    "trainable_parameters": 5611520,
+    "variant": "pplx_lora_direct_posting"
+  },
+  "units": [
+    {
+      "diagnostics": {
+        "doc_dense_cosine": 0.9185879826545715,
+        "doc_dense_mse": 0.00015900793368928134,
+        "doc_support_active_jaccard": 0.18975906328444658,
+        "doc_support_cosine": 0.30367329716682434,
+        "doc_support_mse": 0.001679701847024262,
+        "query_dense_cosine": 0.9036003947257996,
+        "query_dense_mse": 0.00018828059546649456,
+        "query_support_active_jaccard": 0.18904316159479168,
+        "query_support_cosine": 0.2922680377960205,
+        "query_support_mse": 0.0018140606116503477,
+        "subset_candidate_recall_at_100": 0.5853125
+      },
+      "target_training": {
+        "anchor_trace": [
+          2e-06
+        ],
+        "balance_trace": [
+          0.0
+        ],
+        "bce_trace": [
+          1.369222
+        ],
+        "device": "cuda",
+        "docs_per_group": 1028,
+        "groups": 8,
+        "listwise_trace": [
+          7.378618
+        ],
+        "loss_trace": [
+          3.915061
+        ],
+        "score_trace": [
+          0.064899
+        ],
+        "variant": "rotation_residual"
+      },
+      "task": "ArguAna"
+    },
+    {
+      "diagnostics": {
+        "doc_dense_cosine": 0.9407691955566406,
+        "doc_dense_mse": 0.00011568525223992765,
+        "doc_support_active_jaccard": 0.17248573955413188,
+        "doc_support_cosine": 0.4093511402606964,
+        "doc_support_mse": 0.0027010422199964523,
+        "query_dense_cosine": 0.9256200790405273,
+        "query_dense_mse": 0.00014527334133163095,
+        "query_support_active_jaccard": 0.1664353976072844,
+        "query_support_cosine": 0.32749098539352417,
+        "query_support_mse": 0.002254948951303959,
+        "subset_candidate_recall_at_100": 0.6321875
+      },
+      "target_training": {
+        "anchor_trace": [
+          3e-06
+        ],
+        "balance_trace": [
+          0.0
+        ],
+        "bce_trace": [
+          1.73185
+        ],
+        "device": "cuda",
+        "docs_per_group": 1028,
+        "groups": 8,
+        "listwise_trace": [
+          6.297117
+        ],
+        "loss_trace": [
+          4.005549
+        ],
+        "score_trace": [
+          0.042437
+        ],
+        "variant": "rotation_residual"
+      },
+      "task": "FiQA2018"
+    },
+    {
+      "diagnostics": {
+        "doc_dense_cosine": 0.920072078704834,
+        "doc_dense_mse": 0.00015610935224685818,
+        "doc_support_active_jaccard": 0.16770459799423787,
+        "doc_support_cosine": 0.2810055911540985,
+        "doc_support_mse": 0.0017417999915778637,
+        "query_dense_cosine": 0.9104828834533691,
+        "query_dense_mse": 0.00017483820556662977,
+        "query_support_active_jaccard": 0.16927995555484276,
+        "query_support_cosine": 0.22555512189865112,
+        "query_support_mse": 0.002021616557613015,
+        "subset_candidate_recall_at_100": 0.543125
+      },
+      "target_training": {
+        "anchor_trace": [
+          1e-06
+        ],
+        "balance_trace": [
+          0.0
+        ],
+        "bce_trace": [
+          1.401651
+        ],
+        "device": "cuda",
+        "docs_per_group": 1028,
+        "groups": 8,
+        "listwise_trace": [
+          6.318334
+        ],
+        "loss_trace": [
+          3.645814
+        ],
+        "score_trace": [
+          0.075924
+        ],
+        "variant": "rotation_residual"
+      },
+      "task": "SCIDOCS"
+    },
+    {
+      "diagnostics": {
+        "doc_dense_cosine": 0.9283463358879089,
+        "doc_dense_mse": 0.00013994865003041923,
+        "doc_support_active_jaccard": 0.16409378630550972,
+        "doc_support_cosine": 0.4294067323207855,
+        "doc_support_mse": 0.002913195174187422,
+        "query_dense_cosine": 0.9740698337554932,
+        "query_dense_mse": 5.064496508566663e-05,
+        "query_support_active_jaccard": 0.24979659210180122,
+        "query_support_cosine": 0.5903685092926025,
+        "query_support_mse": 0.002467562211677432,
+        "subset_candidate_recall_at_100": 0.8096874999999999
+      },
+      "target_training": {
+        "anchor_trace": [
+          5e-06
+        ],
+        "balance_trace": [
+          0.0
+        ],
+        "bce_trace": [
+          2.707076
+        ],
+        "device": "cuda",
+        "docs_per_group": 1028,
+        "groups": 8,
+        "listwise_trace": [
+          6.167165
+        ],
+        "loss_trace": [
+          5.118346
+        ],
+        "score_trace": [
+          0.021894
+        ],
+        "variant": "rotation_residual"
+      },
+      "task": "TRECCOVID"
+    }
+  ]
+}

@@ -397,6 +397,34 @@ Decision:
 - move to proper LoRA/adapters as M510;
 - continue to keep BM25 and RL out of the first-stage encoder loss.
 
+### M510: PPLX LoRA Direct Posting
+
+Goal: adapt the PPLX root with lightweight LoRA while keeping the M508 direct
+posting target and no-BM25 first-stage loss.
+
+Status: completed as a support-shape gate and promoted as the current best
+raw-PPLX-root route.
+
+Result:
+
+- FiQA LoRA2/e2 reaches subset candidate recall 0.56266;
+- FiQA LoRA2 support-heavy/e4 reaches 0.62000, with doc/query support cosine
+  0.45249 / 0.41990;
+- Broad4 LoRA2 support-heavy/e4 reaches subset candidate recall 0.64258,
+  doc/query active Jaccard 0.17351 / 0.19364, and keeps dense cosine around
+  0.93;
+- Broad4 task rows show the route generalizes beyond FiQA: TRECCOVID reaches
+  subset candidate recall 0.80969, FiQA 0.63219, ArguAna 0.58531, SCIDOCS
+  0.54312.
+
+Decision:
+
+- promote LoRA/adapters over head-only and full last-layer unfreezing;
+- do not promote M510 as a final retrieval model until route/qrels evaluation
+  passes;
+- keep first-stage training no-BM25 and no-RL;
+- make M511 an actual posting-route evaluation of the LoRA support surface.
+
 ## Position on Bit Depth
 
 There are two different compression questions:
@@ -437,13 +465,12 @@ Each step should have its own pass/fail gate.
 
 ## Immediate Next Actions
 
-1. Start M510 raw PPLX-root direct posting training with proper LoRA/adapters
-   and a posting/support head.
-2. Prefer an internal lightweight LoRA wrapper or install only missing LoRA
-   runtime packages without replacing the existing torch stack.
-3. Distill first from row-int8 dense and M508 direct posting targets; do not
-   include BM25 in the first-stage encoder objective.
-4. Gate M510 first on dense cosine, support active Jaccard, support cosine, and
-   sampled candidate recall before any qrels metric.
-5. Keep RL behind the supervised LoRA gate; do not use RL to compensate for a
+1. Implement M511 route/qrels evaluation for LoRA-produced support.
+2. Project the LoRA support for a small heldout task or Broad4 subset and use
+   it as candidate coordinates with the fixed structural dense-tail scorer.
+3. Report NDCG@10, Recall@100, MRR@20, MAP@100, Dense O@100, candidate recall,
+   and Touch against the M508/M509 baselines.
+4. If M511 improves route metrics, scale LoRA training rows/tasks before
+   considering ranking/BM25-aware second-stage training.
+5. Keep RL behind the supervised route gate; do not use RL to compensate for a
    representation that has not preserved dense behavior.
