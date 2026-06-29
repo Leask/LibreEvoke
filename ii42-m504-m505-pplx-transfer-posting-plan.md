@@ -188,6 +188,33 @@ Decision:
 - keep structural scoring fixed;
 - route M506c toward query-adaptive fanout and false-negative recovery.
 
+### M506c: Adaptive Fanout Probe
+
+Goal: determine whether the Broad4 TRECCOVID failure is a semantic failure of
+the PPLX-root support head or a fixed-fanout coverage failure.
+
+Status: diagnostic gate completed.
+
+Result:
+
+- TRECCOVID fixed prefix 256 was the visible Broad4 blocker: NDCG@10 0.68205
+  versus row-int8 dense 0.78947, Dense O@100 0.34080, Candidate R@100 0.34120,
+  Touch 0.15779;
+- TRECCOVID prefix 512 reaches NDCG@10 0.77018, Dense O@100 0.54800,
+  Candidate R@100 0.56240, Touch 0.27949;
+- TRECCOVID prefix 768 reaches NDCG@10 0.78104, Dense O@100 0.66200,
+  Candidate R@100 0.69480, Touch 0.37707;
+- an oracle-mixed Broad4 estimate, replacing only the low-coverage TRECCOVID
+  row, would move macro NDCG@10 from 0.46254 to 0.48457 at prefix 512 or
+  0.48729 at prefix 768.
+
+Decision:
+
+- the route is still alive;
+- do not treat this as dataset tuning;
+- promote M506d qrels-free query-adaptive fanout;
+- keep M507 ranking-aware or RL tuning behind the dynamic-fanout gate.
+
 ### M507: Ranking-Aware Fine-Tuning or RL
 
 Goal: after teacher preservation is stable, optimize the posting/index behavior
@@ -249,10 +276,10 @@ Each step should have its own pass/fail gate.
 
 ## Immediate Next Actions
 
-1. Implement M506c query-adaptive fanout and false-negative recovery. Target
-   TRECCOVID-style low-coverage queries first.
-2. Run broad10 sampled prefix/fanout sweeps after FiQA and TRECCOVID both pass
-   support-coverage gates.
+1. Implement M506d qrels-free query-adaptive fanout. Target TRECCOVID-style
+   low-coverage queries first, but do not use dataset names as policy inputs.
+2. Run Broad4 and Broad10 sampled prefix/fanout sweeps after FiQA and TRECCOVID
+   both pass support-coverage gates.
 3. Benchmark ONNX/TEI int8 runtime if model-side serving efficiency is the
    immediate blocker.
 4. Keep M507 ranking-aware or RL tuning behind the M506b support-coverage gate.
