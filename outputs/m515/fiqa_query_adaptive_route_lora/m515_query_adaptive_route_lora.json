@@ -1,0 +1,637 @@
+{
+  "base_training": {
+    "active_bce_trace": [
+      6.7788105,
+      3.09679985,
+      2.58313489,
+      2.30879951
+    ],
+    "active_magnitude_trace": [
+      0.01615529,
+      0.00467427,
+      0.0032409,
+      0.00269092
+    ],
+    "dense_cosine_trace": [
+      0.01943006,
+      0.00896948,
+      0.0065806,
+      0.00527003
+    ],
+    "dense_mse_trace": [
+      3.795e-05,
+      1.752e-05,
+      1.285e-05,
+      1.029e-05
+    ],
+    "device": "cuda",
+    "epochs": 4,
+    "inactive_trace": [
+      0.0882807,
+      0.01503376,
+      0.00992578,
+      0.00773174
+    ],
+    "lora_alpha": 16.0,
+    "lora_dropout": 0.05,
+    "lora_layers": 2,
+    "lora_modules": [
+      "layer26.self_attn.q_proj",
+      "layer26.self_attn.k_proj",
+      "layer26.self_attn.v_proj",
+      "layer26.self_attn.o_proj",
+      "layer26.mlp.gate_proj",
+      "layer26.mlp.up_proj",
+      "layer26.mlp.down_proj",
+      "layer27.self_attn.q_proj",
+      "layer27.self_attn.k_proj",
+      "layer27.self_attn.v_proj",
+      "layer27.self_attn.o_proj",
+      "layer27.mlp.gate_proj",
+      "layer27.mlp.up_proj",
+      "layer27.mlp.down_proj"
+    ],
+    "lora_rank": 8,
+    "loss_trace": [
+      2.56029963,
+      1.25783396,
+      1.05672896,
+      0.94194841
+    ],
+    "rows": 768,
+    "support_cosine_trace": [
+      0.77592731,
+      0.59375256,
+      0.5200429,
+      0.46408644
+    ],
+    "support_loss_trace": [
+      2.54083133,
+      1.24884689,
+      1.05013549,
+      0.9366681
+    ],
+    "support_mse_trace": [
+      0.10350182,
+      0.01890705,
+      0.01240867,
+      0.00971482
+    ],
+    "total_parameters": 601661440,
+    "trainable_parameters": 5611520,
+    "variant": "pplx_lora_direct_posting"
+  },
+  "config": {
+    "active_dims": 128,
+    "adaptive_prefixes": [
+      64,
+      96,
+      128
+    ],
+    "adaptive_presets": [
+      "t045_055",
+      "t050_060",
+      "t055_065"
+    ],
+    "base_prefix": 256,
+    "model_name": "perplexity-ai/pplx-embed-v1-0.6B",
+    "route_doc_limit": 4096,
+    "route_prefixes": [
+      "64",
+      "96",
+      "128"
+    ],
+    "route_teacher_docs_per_query": 64,
+    "shared_root": "/home/huoju/leask/runs/mteb-eng-v2-retrieval-history-p0-v1/_shared/tasks",
+    "tasks": [
+      "FiQA2018"
+    ],
+    "teacher_surface": "row_int8"
+  },
+  "created_at": "2026-06-29T15:31:59Z",
+  "elapsed_seconds": 358.892,
+  "route_training": {
+    "anchor_trace": [
+      1.41511936
+    ],
+    "bce_trace": [
+      2.30639815
+    ],
+    "groups": 32,
+    "listwise_trace": [
+      0.24486446
+    ],
+    "load_balance_trace": [
+      313.32152128
+    ],
+    "load_balance_weight": 0.0,
+    "loss_trace": [
+      1.89434977
+    ],
+    "negative_k": 24,
+    "negative_overlap_trace": [
+      0.24289822
+    ],
+    "negative_overlap_weight": 0.0,
+    "negative_trace": [
+      0.7125319
+    ],
+    "positive_k": 8,
+    "positive_overlap_trace": [
+      1.64007464
+    ],
+    "positive_overlap_weight": 0.0,
+    "route_train_epochs": 1,
+    "soft_temperature": 0.05,
+    "temperature": 0.08
+  },
+  "summary": {
+    "source_details": {
+      "m515_lora_adaptive_t045_055": {
+        "prefix_histogram": {
+          "128": 11,
+          "64": 18,
+          "96": 35
+        },
+        "selected_prefix_mean": 92.5
+      },
+      "m515_lora_adaptive_t050_060": {
+        "prefix_histogram": {
+          "128": 35,
+          "64": 7,
+          "96": 22
+        },
+        "selected_prefix_mean": 110.0
+      },
+      "m515_lora_adaptive_t055_065": {
+        "prefix_histogram": {
+          "128": 46,
+          "64": 2,
+          "96": 16
+        },
+        "selected_prefix_mean": 118.0
+      }
+    },
+    "source_macro": {
+      "m515_lora_adaptive_t045_055": {
+        "candidate_recall_at_100": 0.87187,
+        "map_at_100": 0.41725,
+        "mrr_at_20": 0.57272,
+        "ndcg_at_10": 0.46642,
+        "overlap_vs_teacher_at_100": 0.84984,
+        "recall_at_100": 0.87839,
+        "tasks": 1,
+        "touched_ratio": 0.58944
+      },
+      "m515_lora_adaptive_t050_060": {
+        "candidate_recall_at_100": 0.9,
+        "map_at_100": 0.4167,
+        "mrr_at_20": 0.57272,
+        "ndcg_at_10": 0.46642,
+        "overlap_vs_teacher_at_100": 0.87391,
+        "recall_at_100": 0.87526,
+        "tasks": 1,
+        "touched_ratio": 0.62891
+      },
+      "m515_lora_adaptive_t055_065": {
+        "candidate_recall_at_100": 0.91578,
+        "map_at_100": 0.41882,
+        "mrr_at_20": 0.5718,
+        "ndcg_at_10": 0.46747,
+        "overlap_vs_teacher_at_100": 0.88781,
+        "recall_at_100": 0.8862,
+        "tasks": 1,
+        "touched_ratio": 0.64872
+      },
+      "m515_lora_fixed_p128": {
+        "candidate_recall_at_100": 0.92828,
+        "map_at_100": 0.41864,
+        "mrr_at_20": 0.5718,
+        "ndcg_at_10": 0.46747,
+        "overlap_vs_teacher_at_100": 0.89844,
+        "recall_at_100": 0.8862,
+        "tasks": 1,
+        "touched_ratio": 0.66954
+      },
+      "m515_lora_fixed_p64": {
+        "candidate_recall_at_100": 0.82234,
+        "map_at_100": 0.41271,
+        "mrr_at_20": 0.57371,
+        "ndcg_at_10": 0.46533,
+        "overlap_vs_teacher_at_100": 0.80859,
+        "recall_at_100": 0.84621,
+        "tasks": 1,
+        "touched_ratio": 0.51523
+      },
+      "m515_lora_fixed_p96": {
+        "candidate_recall_at_100": 0.89047,
+        "map_at_100": 0.41645,
+        "mrr_at_20": 0.5718,
+        "ndcg_at_10": 0.46636,
+        "overlap_vs_teacher_at_100": 0.8675,
+        "recall_at_100": 0.87786,
+        "tasks": 1,
+        "touched_ratio": 0.60552
+      },
+      "route_subset_materialized_dense": {
+        "candidate_recall_at_100": 1.0,
+        "map_at_100": 0.41765,
+        "mrr_at_20": 0.5638,
+        "ndcg_at_10": 0.47054,
+        "overlap_vs_teacher_at_100": 0.99828,
+        "recall_at_100": 0.86224,
+        "tasks": 1,
+        "touched_ratio": 1.0
+      },
+      "route_subset_teacher_row_int8_dense": {
+        "candidate_recall_at_100": 1.0,
+        "map_at_100": 0.41779,
+        "mrr_at_20": 0.5638,
+        "ndcg_at_10": 0.47062,
+        "overlap_vs_teacher_at_100": 1.0,
+        "recall_at_100": 0.86224,
+        "tasks": 1,
+        "touched_ratio": 1.0
+      }
+    }
+  },
+  "units": [
+    {
+      "diagnostics": {
+        "doc_dense_cosine": 0.9790176153182983,
+        "doc_support_active_jaccard": 0.18068488774916602,
+        "doc_support_cosine": 0.39908266067504883,
+        "query_dense_cosine": 0.9616595506668091,
+        "query_support_active_jaccard": 0.15109996994567215,
+        "query_support_cosine": 0.2738174796104431
+      },
+      "elapsed_seconds": 176.437,
+      "eval_queries": 64,
+      "route_docs": 4096,
+      "route_docs_total": 57638,
+      "sources": {
+        "m515_lora_adaptive_t045_055": {
+          "candidate_recall_at_100": 0.87187,
+          "fanout": {
+            "mean_base_touched_ratio": 0.51523,
+            "mean_touched_docs": 2414.33,
+            "mean_touched_ratio": 0.58944
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.67188,
+            "hit_rate_at_100": 0.96875,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.73438,
+            "map_at_10": 0.39775,
+            "map_at_100": 0.41725,
+            "map_at_1000": 0.418,
+            "map_at_20": 0.40438,
+            "mrr_at_10": 0.56799,
+            "mrr_at_100": 0.57773,
+            "mrr_at_1000": 0.57785,
+            "mrr_at_20": 0.57272,
+            "ndcg_at_10": 0.46642,
+            "ndcg_at_100": 0.55885,
+            "ndcg_at_1000": 0.57316,
+            "ndcg_at_20": 0.48591,
+            "precision_at_10": 0.125,
+            "precision_at_100": 0.0225,
+            "precision_at_1000": 0.0025,
+            "precision_at_20": 0.07187,
+            "recall_at_10": 0.49862,
+            "recall_at_100": 0.87839,
+            "recall_at_1000": 0.96172,
+            "recall_at_20": 0.55268
+          },
+          "overlap_vs_materialized_at_100": 0.84953,
+          "overlap_vs_teacher_at_100": 0.84984,
+          "prefix_histogram": {
+            "128": 11,
+            "64": 18,
+            "96": 35
+          },
+          "queries": 64,
+          "selected_prefix_mean": 92.5
+        },
+        "m515_lora_adaptive_t050_060": {
+          "candidate_recall_at_100": 0.9,
+          "fanout": {
+            "mean_base_touched_ratio": 0.51523,
+            "mean_touched_docs": 2576.0,
+            "mean_touched_ratio": 0.62891
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.67188,
+            "hit_rate_at_100": 0.96875,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.73438,
+            "map_at_10": 0.39775,
+            "map_at_100": 0.4167,
+            "map_at_1000": 0.41763,
+            "map_at_20": 0.40432,
+            "mrr_at_10": 0.56799,
+            "mrr_at_100": 0.57763,
+            "mrr_at_1000": 0.57778,
+            "mrr_at_20": 0.57272,
+            "ndcg_at_10": 0.46642,
+            "ndcg_at_100": 0.55755,
+            "ndcg_at_1000": 0.57378,
+            "ndcg_at_20": 0.48585,
+            "precision_at_10": 0.125,
+            "precision_at_100": 0.02234,
+            "precision_at_1000": 0.00252,
+            "precision_at_20": 0.07187,
+            "recall_at_10": 0.49862,
+            "recall_at_100": 0.87526,
+            "recall_at_1000": 0.96953,
+            "recall_at_20": 0.55268
+          },
+          "overlap_vs_materialized_at_100": 0.87391,
+          "overlap_vs_teacher_at_100": 0.87391,
+          "prefix_histogram": {
+            "128": 35,
+            "64": 7,
+            "96": 22
+          },
+          "queries": 64,
+          "selected_prefix_mean": 110.0
+        },
+        "m515_lora_adaptive_t055_065": {
+          "candidate_recall_at_100": 0.91578,
+          "fanout": {
+            "mean_base_touched_ratio": 0.51523,
+            "mean_touched_docs": 2657.16,
+            "mean_touched_ratio": 0.64872
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.67188,
+            "hit_rate_at_100": 0.96875,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.71875,
+            "map_at_10": 0.39899,
+            "map_at_100": 0.41882,
+            "map_at_1000": 0.41975,
+            "map_at_20": 0.40527,
+            "mrr_at_10": 0.56799,
+            "mrr_at_100": 0.57731,
+            "mrr_at_1000": 0.57747,
+            "mrr_at_20": 0.5718,
+            "ndcg_at_10": 0.46747,
+            "ndcg_at_100": 0.56124,
+            "ndcg_at_1000": 0.57745,
+            "ndcg_at_20": 0.48474,
+            "precision_at_10": 0.125,
+            "precision_at_100": 0.02266,
+            "precision_at_1000": 0.00255,
+            "precision_at_20": 0.07109,
+            "recall_at_10": 0.49862,
+            "recall_at_100": 0.8862,
+            "recall_at_1000": 0.98047,
+            "recall_at_20": 0.54487
+          },
+          "overlap_vs_materialized_at_100": 0.88766,
+          "overlap_vs_teacher_at_100": 0.88781,
+          "prefix_histogram": {
+            "128": 46,
+            "64": 2,
+            "96": 16
+          },
+          "queries": 64,
+          "selected_prefix_mean": 118.0
+        },
+        "m515_lora_fixed_p128": {
+          "candidate_recall_at_100": 0.92828,
+          "fanout": {
+            "mean_touched_docs": 2742.44,
+            "mean_touched_ratio": 0.66954
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.67188,
+            "hit_rate_at_100": 0.96875,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.71875,
+            "map_at_10": 0.39899,
+            "map_at_100": 0.41864,
+            "map_at_1000": 0.41954,
+            "map_at_20": 0.40475,
+            "mrr_at_10": 0.56799,
+            "mrr_at_100": 0.57723,
+            "mrr_at_1000": 0.57737,
+            "mrr_at_20": 0.5718,
+            "ndcg_at_10": 0.46747,
+            "ndcg_at_100": 0.56099,
+            "ndcg_at_1000": 0.57708,
+            "ndcg_at_20": 0.48307,
+            "precision_at_10": 0.125,
+            "precision_at_100": 0.02266,
+            "precision_at_1000": 0.00255,
+            "precision_at_20": 0.07031,
+            "recall_at_10": 0.49862,
+            "recall_at_100": 0.8862,
+            "recall_at_1000": 0.98047,
+            "recall_at_20": 0.53966
+          },
+          "overlap_vs_materialized_at_100": 0.89828,
+          "overlap_vs_teacher_at_100": 0.89844,
+          "queries": 64
+        },
+        "m515_lora_fixed_p64": {
+          "candidate_recall_at_100": 0.82234,
+          "fanout": {
+            "mean_touched_docs": 2110.39,
+            "mean_touched_ratio": 0.51523
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.6875,
+            "hit_rate_at_100": 0.96875,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.75,
+            "map_at_10": 0.39537,
+            "map_at_100": 0.41271,
+            "map_at_1000": 0.41343,
+            "map_at_20": 0.40194,
+            "mrr_at_10": 0.56955,
+            "mrr_at_100": 0.57832,
+            "mrr_at_1000": 0.57845,
+            "mrr_at_20": 0.57371,
+            "ndcg_at_10": 0.46533,
+            "ndcg_at_100": 0.54911,
+            "ndcg_at_1000": 0.56234,
+            "ndcg_at_20": 0.48478,
+            "precision_at_10": 0.125,
+            "precision_at_100": 0.02141,
+            "precision_at_1000": 0.00238,
+            "precision_at_20": 0.07109,
+            "recall_at_10": 0.49862,
+            "recall_at_100": 0.84621,
+            "recall_at_1000": 0.92173,
+            "recall_at_20": 0.55789
+          },
+          "overlap_vs_materialized_at_100": 0.80828,
+          "overlap_vs_teacher_at_100": 0.80859,
+          "queries": 64
+        },
+        "m515_lora_fixed_p96": {
+          "candidate_recall_at_100": 0.89047,
+          "fanout": {
+            "mean_touched_docs": 2480.2,
+            "mean_touched_ratio": 0.60552
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.67188,
+            "hit_rate_at_100": 0.96875,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.71875,
+            "map_at_10": 0.39753,
+            "map_at_100": 0.41645,
+            "map_at_1000": 0.4174,
+            "map_at_20": 0.4037,
+            "mrr_at_10": 0.56799,
+            "mrr_at_100": 0.57745,
+            "mrr_at_1000": 0.57761,
+            "mrr_at_20": 0.5718,
+            "ndcg_at_10": 0.46636,
+            "ndcg_at_100": 0.55786,
+            "ndcg_at_1000": 0.57417,
+            "ndcg_at_20": 0.48355,
+            "precision_at_10": 0.125,
+            "precision_at_100": 0.02234,
+            "precision_at_1000": 0.00252,
+            "precision_at_20": 0.07109,
+            "recall_at_10": 0.49862,
+            "recall_at_100": 0.87786,
+            "recall_at_1000": 0.97214,
+            "recall_at_20": 0.54487
+          },
+          "overlap_vs_materialized_at_100": 0.86734,
+          "overlap_vs_teacher_at_100": 0.8675,
+          "queries": 64
+        },
+        "route_subset_materialized_dense": {
+          "candidate_recall_at_100": 1.0,
+          "fanout": {
+            "mean_touched_docs": 4096,
+            "mean_touched_ratio": 1.0
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.71875,
+            "hit_rate_at_100": 0.9375,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.73438,
+            "map_at_10": 0.39939,
+            "map_at_100": 0.41765,
+            "map_at_1000": 0.41906,
+            "map_at_20": 0.40361,
+            "mrr_at_10": 0.5625,
+            "mrr_at_100": 0.56824,
+            "mrr_at_1000": 0.56863,
+            "mrr_at_20": 0.5638,
+            "ndcg_at_10": 0.47054,
+            "ndcg_at_100": 0.55466,
+            "ndcg_at_1000": 0.57703,
+            "ndcg_at_20": 0.48095,
+            "precision_at_10": 0.12812,
+            "precision_at_100": 0.02203,
+            "precision_at_1000": 0.00258,
+            "precision_at_20": 0.06953,
+            "recall_at_10": 0.51164,
+            "recall_at_100": 0.86224,
+            "recall_at_1000": 0.99219,
+            "recall_at_20": 0.54007
+          },
+          "overlap_vs_materialized_at_100": 1.0,
+          "overlap_vs_teacher_at_100": 0.99828,
+          "queries": 64
+        },
+        "route_subset_teacher_row_int8_dense": {
+          "candidate_recall_at_100": 1.0,
+          "fanout": {
+            "mean_touched_docs": 4096,
+            "mean_touched_ratio": 1.0
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.71875,
+            "hit_rate_at_100": 0.9375,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.73438,
+            "map_at_10": 0.39951,
+            "map_at_100": 0.41779,
+            "map_at_1000": 0.41921,
+            "map_at_20": 0.40373,
+            "mrr_at_10": 0.5625,
+            "mrr_at_100": 0.56825,
+            "mrr_at_1000": 0.56864,
+            "mrr_at_20": 0.5638,
+            "ndcg_at_10": 0.47062,
+            "ndcg_at_100": 0.55476,
+            "ndcg_at_1000": 0.57713,
+            "ndcg_at_20": 0.48103,
+            "precision_at_10": 0.12812,
+            "precision_at_100": 0.02203,
+            "precision_at_1000": 0.00258,
+            "precision_at_20": 0.06953,
+            "recall_at_10": 0.51164,
+            "recall_at_100": 0.86224,
+            "recall_at_1000": 0.99219,
+            "recall_at_20": 0.54007
+          },
+          "overlap_vs_materialized_at_100": 0.99828,
+          "overlap_vs_teacher_at_100": 1.0,
+          "queries": 64
+        }
+      },
+      "split": "heldout_query_canary",
+      "target_training": {
+        "anchor_trace": [
+          8.7e-05,
+          0.000514,
+          0.000897,
+          0.001069
+        ],
+        "balance_trace": [
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "bce_trace": [
+          1.703748,
+          1.371497,
+          1.157517,
+          0.983341
+        ],
+        "device": "cuda",
+        "docs_per_group": 1028,
+        "groups": 96,
+        "listwise_trace": [
+          6.308054,
+          6.388833,
+          6.452743,
+          6.485122
+        ],
+        "loss_trace": [
+          3.977591,
+          3.62914,
+          3.436648,
+          3.275625
+        ],
+        "score_trace": [
+          0.045194,
+          0.074092,
+          0.124208,
+          0.16673
+        ],
+        "variant": "rotation_residual"
+      },
+      "task": "FiQA2018"
+    }
+  ]
+}
