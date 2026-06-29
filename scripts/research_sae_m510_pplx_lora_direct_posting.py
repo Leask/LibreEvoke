@@ -144,13 +144,9 @@ def build_lora_model(
 
     tokenizer = AutoTokenizer.from_pretrained(
         args.model_name,
-        trust_remote_code=True,
-        local_files_only=args.local_files_only,
+        **m509.tokenizer_load_kwargs(args),
     )
-    load_kwargs = {
-        'local_files_only': args.local_files_only,
-        'trust_remote_code': True,
-    }
+    load_kwargs = m509.model_load_kwargs(args)
     try:
         base_model = AutoModel.from_pretrained(
             args.model_name,
@@ -271,6 +267,8 @@ def render_markdown(path: Any, payload: dict[str, Any]) -> None:
         '',
         f"- Tasks: `{', '.join(payload['config']['tasks'])}`",
         f"- Model: `{payload['config']['model_name']}`",
+        f"- Model revision: `{payload['config']['model_revision']}`",
+        f"- Fix Mistral regex: `{payload['config']['fix_mistral_regex']}`",
         f"- LoRA layers: `{payload['training']['lora_layers']}`",
         f"- LoRA rank: `{payload['training']['lora_rank']}`",
         f"- Trainable parameters: `{payload['training']['trainable_parameters']}`",
@@ -340,7 +338,9 @@ def main() -> int:
             'eval_query_rows': args.eval_query_rows,
             'max_doc_rows_per_task': args.max_doc_rows_per_task,
             'max_query_rows_per_task': args.max_query_rows_per_task,
+            'fix_mistral_regex': args.fix_mistral_regex,
             'model_name': args.model_name,
+            'model_revision': args.model_revision,
             'query_prefix': args.query_prefix,
             'shared_root': str(args.shared_root),
             'tasks': [task for task, _root in task_roots],

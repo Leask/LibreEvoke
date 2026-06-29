@@ -334,6 +334,8 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
         '',
         f"- Tasks: `{', '.join(payload['config']['tasks'])}`",
         f"- Modes: `{', '.join(payload['config']['support_target_modes'])}`",
+        f"- Model revision: `{payload['config']['model_revision']}`",
+        f"- Fix Mistral regex: `{payload['config']['fix_mistral_regex']}`",
         f"- Route prefixes: `{payload['config']['route_prefixes']}`",
         f"- Route doc limit: `{payload['config']['route_doc_limit']}`",
         f"- Route load preset: `{payload['config']['route_load_preset']}`",
@@ -440,7 +442,9 @@ def main() -> int:
         'config': {
             'active_dims': args.active_dims,
             'base_prefix': args.base_prefix,
+            'fix_mistral_regex': args.fix_mistral_regex,
             'model_name': args.model_name,
+            'model_revision': args.model_revision,
             'route_doc_limit': args.route_doc_limit,
             'route_epochs_override': args.route_epochs_override,
             'route_load_preset': args.route_load_preset,

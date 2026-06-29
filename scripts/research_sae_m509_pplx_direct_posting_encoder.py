@@ -136,6 +136,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--output-root', type=Path, default=DEFAULT_OUTPUT_ROOT)
     parser.add_argument('--tasks', default=DEFAULT_TASKS)
     parser.add_argument('--model-name', default=DEFAULT_MODEL_NAME)
+    parser.add_argument('--model-revision', default=None)
+    parser.add_argument('--fix-mistral-regex', action='store_true')
     parser.add_argument('--query-prefix', default='query: ')
     parser.add_argument('--local-files-only', action='store_true')
     parser.add_argument('--device', default='cuda')
@@ -524,18 +526,36 @@ def count_parameters(model: nn.Module) -> tuple[int, int]:
     return total, trainable
 
 
+def tokenizer_load_kwargs(args: argparse.Namespace) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {
+        'local_files_only': args.local_files_only,
+        'trust_remote_code': True,
+    }
+    if args.model_revision:
+        kwargs['revision'] = args.model_revision
+    if args.fix_mistral_regex:
+        kwargs['fix_mistral_regex'] = True
+    return kwargs
+
+
+def model_load_kwargs(args: argparse.Namespace) -> dict[str, Any]:
+    kwargs: dict[str, Any] = {
+        'local_files_only': args.local_files_only,
+        'trust_remote_code': True,
+    }
+    if args.model_revision:
+        kwargs['revision'] = args.model_revision
+    return kwargs
+
+
 def build_model(args: argparse.Namespace, dense_dims: int) -> tuple[Any, Any]:
     from transformers import AutoModel, AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(
         args.model_name,
-        trust_remote_code=True,
-        local_files_only=args.local_files_only,
+        **tokenizer_load_kwargs(args),
     )
-    load_kwargs = {
-        'local_files_only': args.local_files_only,
-        'trust_remote_code': True,
-    }
+    load_kwargs = model_load_kwargs(args)
     try:
         base_model = AutoModel.from_pretrained(
             args.model_name,
@@ -816,6 +836,8 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
         '',
         f"- Tasks: `{', '.join(payload['config']['tasks'])}`",
         f"- Model: `{payload['config']['model_name']}`",
+        f"- Model revision: `{payload['config']['model_revision']}`",
+        f"- Fix Mistral regex: `{payload['config']['fix_mistral_regex']}`",
         f"- Train last layers: `{payload['training']['train_last_layers']}`",
         f"- Trainable parameters: `{payload['training']['trainable_parameters']}`",
         '',
@@ -875,7 +897,9 @@ def main() -> int:
             'eval_query_rows': args.eval_query_rows,
             'max_doc_rows_per_task': args.max_doc_rows_per_task,
             'max_query_rows_per_task': args.max_query_rows_per_task,
+            'fix_mistral_regex': args.fix_mistral_regex,
             'model_name': args.model_name,
+            'model_revision': args.model_revision,
             'query_prefix': args.query_prefix,
             'shared_root': str(args.shared_root),
             'tasks': [task for task, _root in task_roots],
