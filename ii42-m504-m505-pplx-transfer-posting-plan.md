@@ -486,6 +486,34 @@ Decision:
 - scale to Broad4 only after p96 or p128 keeps candidate recall near 0.95+
   with Touch below roughly 0.80.
 
+### M513: Route Objective Balance Grid
+
+Goal: test whether simple scalar objective balancing can recover the M512
+candidate recall/fanout tradeoff.
+
+Status: completed as a FiQA route-subset gate; negative result for the simple
+grid, but it preserves the M512 baseline as current best.
+
+Result:
+
+- `baseline` p128 remains best: NDCG@10 0.46711, Recall@100 0.87266,
+  candidate recall 0.95359, Touch 0.74261;
+- `preserve16` lowers Touch to 0.69367 at p128, but candidate recall falls to
+  0.92953 and NDCG@10 drops to 0.46248;
+- `preserve16_neg48_e2` lowers Touch further to 0.66830 at p128, but candidate
+  recall falls to 0.84172 and Recall@100 drops to 0.84922;
+- p96/p64 remain below the promotion target under all tested presets.
+
+Decision:
+
+- keep M512/M513 `baseline` p128 as the current best;
+- stop the simple scalar loss sweep here: more positives, more negatives, and
+  more route epochs narrow fanout by removing useful candidates;
+- make M514 a coordinate-load/load-balancing objective rather than another
+  query-local sampled-negative sweep;
+- if load-balancing cannot recover p96 candidate recall, switch to
+  query-adaptive prefix/fanout rather than forcing p64.
+
 ## Position on Bit Depth
 
 There are two different compression questions:
@@ -526,10 +554,10 @@ Each step should have its own pass/fail gate.
 
 ## Immediate Next Actions
 
-1. Implement M513 route objective balance grid on top of M512.
-2. Sweep positive docs, negative docs, route epochs, negative penalty, and
-   anchor weight.
-3. Gate promotion on FiQA route subset first: p96 or p128 should keep candidate
-   recall near 0.95+ while Touch stays materially below 0.80.
-4. Only after that gate passes, scale to Broad4 and then full-corpus BEIR.
-5. Keep RL and BM25-aware training behind the supervised candidate/fanout gate.
+1. Implement M514 coordinate-load/load-balancing route objective.
+2. Penalize high global coordinate document frequency while separately
+   preserving dense teacher top-k recall.
+3. Gate p96 and p128 first; do not force p64 unless p96 becomes stable.
+4. If M514 improves p96/p128 candidate recall at low Touch, scale to Broad4.
+5. If M514 fails, move to query-adaptive prefix/fanout instead of continuing
+   scalar loss sweeps.
