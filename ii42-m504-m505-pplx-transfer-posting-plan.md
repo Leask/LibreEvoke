@@ -160,6 +160,34 @@ Decision:
 - keep structural dense-tail scoring fixed until candidate coverage is stable;
 - do not start RL/ranking-aware tuning yet.
 
+### M506b: Candidate-Support Head
+
+Goal: train only the support/candidate coordinates while keeping the structural
+dense-tail scorer fixed.
+
+Status: first gate completed.
+
+Result:
+
+- membership-only support training helps but is not enough: FiQA prefix 256
+  reaches NDCG@10 0.48748-0.48926 versus row-int8 dense 0.54526;
+- query-only support adaptation is worse than the structural compiler and is
+  rejected for now;
+- combined dense-score + TopK membership support loss is the current winner:
+  FiQA prefix 256 reaches NDCG@10 0.51325, Dense O@100 0.78117, Candidate R@100
+  0.83641, Touch 0.37831;
+- FiQA prefix 384 reaches NDCG@10 0.52483, Dense O@100 0.82984, Candidate R@100
+  0.91023, Touch 0.49673;
+- broad4 prefix 256 reaches macro NDCG@10 0.46254 versus row-int8 dense
+  0.50301, improving over the structural compiler at 0.42930.
+
+Decision:
+
+- promote `rotation_residual` support head;
+- keep score+membership support loss;
+- keep structural scoring fixed;
+- route M506c toward query-adaptive fanout and false-negative recovery.
+
 ### M507: Ranking-Aware Fine-Tuning or RL
 
 Goal: after teacher preservation is stable, optimize the posting/index behavior
@@ -221,10 +249,10 @@ Each step should have its own pass/fail gate.
 
 ## Immediate Next Actions
 
-1. Implement M506b candidate-support training: optimize dense TopK coverage,
-   structural false-negative recovery, and fanout/load balance under fixed
-   touched-document budgets.
-2. Run broad10 sampled prefix/fanout sweeps after M506b improves coverage.
+1. Implement M506c query-adaptive fanout and false-negative recovery. Target
+   TRECCOVID-style low-coverage queries first.
+2. Run broad10 sampled prefix/fanout sweeps after FiQA and TRECCOVID both pass
+   support-coverage gates.
 3. Benchmark ONNX/TEI int8 runtime if model-side serving efficiency is the
    immediate blocker.
 4. Keep M507 ranking-aware or RL tuning behind the M506b support-coverage gate.
