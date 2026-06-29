@@ -272,6 +272,34 @@ Decision:
 - M506f should target dense ranking agreement or prefix-stability, not just
   dense Top100 candidate coverage.
 
+### M506f: Rank-Agreement Fanout
+
+Goal: calibrate query-time fanout from train-query agreement between the route
+ranking and the dense-teacher ranking, instead of candidate coverage alone.
+
+Status: completed and not promoted.
+
+Result:
+
+- Broad4 rank-agreement count reaches NDCG@10 0.45222, Dense O@100 0.81880,
+  Candidate R@100 0.89820, Touch 0.65941;
+- Broad4 hand-count remains slightly better at 0.45246 with lower Touch
+  0.59705;
+- Broad10 sampled rank-agreement count reaches 0.49711, Dense O@100 0.75948,
+  Candidate R@100 0.84552, Touch 0.53849;
+- Broad10 sampled hand-count reaches 0.49956, Dense O@100 0.76016,
+  Candidate R@100 0.83376, Touch 0.47409;
+- fixed prefix 768 remains the quality upper point at 0.50778, Touch 0.64421.
+
+Decision:
+
+- rank-agreement is a better diagnostic than pure candidate coverage, but the
+  threshold-only gate is not strong enough;
+- M506d hand-count remains the default dynamic policy;
+- further threshold sweeps are low-value;
+- M507 should move to learned admission/ranking under explicit dense-overlap
+  and fanout constraints.
+
 ### M507: Ranking-Aware Fine-Tuning or RL
 
 Goal: after teacher preservation is stable, optimize the posting/index behavior
@@ -333,11 +361,10 @@ Each step should have its own pass/fail gate.
 
 ## Immediate Next Actions
 
-1. Implement M506f qrels-free dense-rank-agreement fanout gate. Keep M506d
-   hand-count as the fallback baseline.
-2. Run Broad10 sampled after the new gate shows better NDCG/touch tradeoff than
-   hand-count.
+1. Implement M507 learned admission/rerank gate on top of the existing M506b
+   support head and structural scorer.
+2. Keep M506d hand-count and fixed p768 as the two comparison anchors.
 3. Benchmark ONNX/TEI int8 runtime if model-side serving efficiency is the
    immediate blocker.
-4. Keep M507 ranking-aware or RL tuning behind a dynamic-fanout gate that beats
-   M506d hand-count.
+4. Keep any qrels-aware or RL tuning behind hard dense-overlap and fanout
+   constraints; do not let it replace the dense-preservation gate.
