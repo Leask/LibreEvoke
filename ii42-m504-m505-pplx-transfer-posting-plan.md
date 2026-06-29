@@ -425,6 +425,37 @@ Decision:
 - keep first-stage training no-BM25 and no-RL;
 - make M511 an actual posting-route evaluation of the LoRA support surface.
 
+### M511: PPLX LoRA Route/Qrels Gate
+
+Goal: test the M510 LoRA support output as the real posting candidate surface,
+while keeping the M506 structural scorer fixed.
+
+Status: completed as a FiQA route-subset gate; not yet promoted to full-corpus
+retrieval.
+
+Result:
+
+- wide prefixes confirm safety: `m511_lora_support_candidates_p256` matches
+  the structural route metrics on the FiQA route subset, with NDCG@10 0.46704,
+  Recall@100 0.87786, candidate recall 0.99922, and Touch 0.98870;
+- tight prefixes expose the next bottleneck: `m511_lora_support_candidates_p128`
+  reaches NDCG@10 0.46717, Recall@100 0.86693, candidate recall 0.97891, and
+  Touch 0.91362;
+- p64 reduces Touch to 0.73024, but candidate recall falls to 0.86328, which is
+  too low for promotion;
+- p32 reaches Touch 0.50278, but candidate recall collapses to 0.65047.
+
+Decision:
+
+- keep the PPLX-LoRA route alive because quality can survive the real route
+  evaluator;
+- do not scale M511 to Broad4/full corpus as a final result yet, because useful
+  quality still requires very high fanout;
+- make M512 fanout-aware support training: preserve dense teacher candidates
+  while explicitly penalizing broad coordinate sharing;
+- keep BM25/RL out of this first-stage route until the p64/p96 candidate gate
+  is credible.
+
 ## Position on Bit Depth
 
 There are two different compression questions:
@@ -465,12 +496,10 @@ Each step should have its own pass/fail gate.
 
 ## Immediate Next Actions
 
-1. Implement M511 route/qrels evaluation for LoRA-produced support.
-2. Project the LoRA support for a small heldout task or Broad4 subset and use
-   it as candidate coordinates with the fixed structural dense-tail scorer.
-3. Report NDCG@10, Recall@100, MRR@20, MAP@100, Dense O@100, candidate recall,
-   and Touch against the M508/M509 baselines.
-4. If M511 improves route metrics, scale LoRA training rows/tasks before
-   considering ranking/BM25-aware second-stage training.
-5. Keep RL behind the supervised route gate; do not use RL to compensate for a
-   representation that has not preserved dense behavior.
+1. Implement M512 fanout-aware support training on top of the M511 route gate.
+2. Add a sampled candidate-preservation loss for dense teacher top-k docs and
+   a pressure term against excessive query/doc coordinate sharing.
+3. Gate promotion on FiQA route subset first: p64 or p96 should keep candidate
+   recall near 0.95 while materially reducing Touch below p128.
+4. Only after that gate passes, scale to Broad4 and then full-corpus BEIR.
+5. Keep RL and BM25-aware training behind the supervised candidate/fanout gate.
