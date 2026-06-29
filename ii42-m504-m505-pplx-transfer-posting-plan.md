@@ -88,6 +88,25 @@ Gate:
 Do not proceed to posting training if the compressed model cannot reproduce the
 row-int8 dense surface.
 
+Status: completed for the first preservation gate.
+
+Result:
+
+- raw `AutoModel` final hidden mean is close but not sufficient: FiQA sampled
+  Top100 is about 0.96 against the materialized teacher;
+- `fp16` raw model inference produces non-finite vectors and remains rejected;
+- CPU dynamic int8 is unsupported on the current architecture;
+- `bitsandbytes` int8/int4 is unavailable on the current spark-1 environment;
+- official `SentenceTransformer` int8 output is the correct model-side surface:
+  broad10 sampled Top100 0.99596, Score Pearson 0.99963, Doc Cos 0.99941.
+
+Decision:
+
+- use official ST/TEI int8 PPLX output as the preservation target;
+- do not train against raw AutoModel hidden-state mean;
+- postpone lower-bit model compression until the official int8 surface is
+  preserved end-to-end.
+
 ### M506: PPLX-Initiated Posting Adapter
 
 Goal: add an indexable posting surface without asking a small student to
@@ -181,8 +200,8 @@ Each step should have its own pass/fail gate.
 
 ## Immediate Next Actions
 
-1. Implement M505 model-side compression probes with row-int8 output as the
-   preservation gate. Test int8 first, then int4 as the lower-bit limit.
-2. Design M506 PPLX-initialized posting adapter only after M505 shows which
-   model compression level is stable.
+1. Implement M506 PPLX-initialized posting adapter using official ST/TEI int8
+   PPLX output as the teacher surface.
+2. Benchmark ONNX/TEI int8 runtime if model-side serving efficiency is the
+   immediate blocker.
 3. Keep M507 ranking-aware or RL tuning behind the M506 preservation gates.

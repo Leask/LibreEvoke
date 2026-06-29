@@ -1,0 +1,284 @@
+{
+  "config": {
+    "batch_size": 8,
+    "device": "cuda",
+    "max_seq_length": 256,
+    "model_name": "perplexity-ai/pplx-embed-v1-0.6B",
+    "modes": [
+      "st_int8"
+    ],
+    "pools": [
+      "official"
+    ],
+    "sample_docs": 512,
+    "sample_queries": 64,
+    "shared_root": "/home/huoju/leask/runs/mteb-eng-v2-retrieval-history-p0-v1/_shared/tasks",
+    "tasks": [
+      "ArguAna",
+      "CQADupstackGamingRetrieval",
+      "CQADupstackUnixRetrieval",
+      "ClimateFEVERHardNegatives",
+      "FEVERHardNegatives",
+      "FiQA2018",
+      "HotpotQAHardNegatives",
+      "SCIDOCS",
+      "TRECCOVID",
+      "Touche2020Retrieval.v3"
+    ],
+    "top_k_values": [
+      10,
+      50,
+      100
+    ]
+  },
+  "elapsed_seconds": 467.236,
+  "summary": {
+    "elapsed_seconds": 467.236,
+    "failed_modes": 0,
+    "ok_modes": 10,
+    "tasks": 10,
+    "total_modes": 10
+  },
+  "units": [
+    {
+      "doc_count": 512,
+      "elapsed_seconds": 37.876,
+      "mode_rows": [
+        {
+          "base_mode": "st_int8",
+          "doc_cosine_vs_teacher": 1.0,
+          "elapsed_seconds": 36.612,
+          "mode": "st_int8_official",
+          "pool": "official",
+          "query_cosine_vs_teacher": 0.9999209642410278,
+          "row_int8_top100_overlap_vs_teacher_row_int8": 0.99921875,
+          "row_int8_top10_overlap_vs_teacher_row_int8": 1.0,
+          "row_int8_top50_overlap_vs_teacher_row_int8": 0.9996875000000001,
+          "score_pearson_vs_teacher": 0.9999675665622686,
+          "status": "ok",
+          "top100_overlap_vs_teacher": 0.9990625,
+          "top10_overlap_vs_teacher": 1.0,
+          "top50_overlap_vs_teacher": 0.9996875000000001
+        }
+      ],
+      "query_count": 64,
+      "task": "ArguAna"
+    },
+    {
+      "doc_count": 512,
+      "elapsed_seconds": 31.377,
+      "mode_rows": [
+        {
+          "base_mode": "st_int8",
+          "doc_cosine_vs_teacher": 0.9999980926513672,
+          "elapsed_seconds": 25.703,
+          "mode": "st_int8_official",
+          "pool": "official",
+          "query_cosine_vs_teacher": 1.0,
+          "row_int8_top100_overlap_vs_teacher_row_int8": 0.99953125,
+          "row_int8_top10_overlap_vs_teacher_row_int8": 1.0,
+          "row_int8_top50_overlap_vs_teacher_row_int8": 0.9990625,
+          "score_pearson_vs_teacher": 0.9999943256815877,
+          "status": "ok",
+          "top100_overlap_vs_teacher": 0.99953125,
+          "top10_overlap_vs_teacher": 1.0,
+          "top50_overlap_vs_teacher": 0.9990625
+        }
+      ],
+      "query_count": 64,
+      "task": "CQADupstackGamingRetrieval"
+    },
+    {
+      "doc_count": 512,
+      "elapsed_seconds": 44.881,
+      "mode_rows": [
+        {
+          "base_mode": "st_int8",
+          "doc_cosine_vs_teacher": 0.9995285272598267,
+          "elapsed_seconds": 38.97,
+          "mode": "st_int8_official",
+          "pool": "official",
+          "query_cosine_vs_teacher": 1.0,
+          "row_int8_top100_overlap_vs_teacher_row_int8": 0.99484375,
+          "row_int8_top10_overlap_vs_teacher_row_int8": 0.9921875,
+          "row_int8_top50_overlap_vs_teacher_row_int8": 0.9968750000000001,
+          "score_pearson_vs_teacher": 0.9997153781445014,
+          "status": "ok",
+          "top100_overlap_vs_teacher": 0.99484375,
+          "top10_overlap_vs_teacher": 0.9921875,
+          "top50_overlap_vs_teacher": 0.9968750000000001
+        }
+      ],
+      "query_count": 64,
+      "task": "CQADupstackUnixRetrieval"
+    },
+    {
+      "doc_count": 512,
+      "elapsed_seconds": 42.428,
+      "mode_rows": [
+        {
+          "base_mode": "st_int8",
+          "doc_cosine_vs_teacher": 0.9997951984405518,
+          "elapsed_seconds": 36.4,
+          "mode": "st_int8_official",
+          "pool": "official",
+          "query_cosine_vs_teacher": 1.0,
+          "row_int8_top100_overlap_vs_teacher_row_int8": 0.9975,
+          "row_int8_top10_overlap_vs_teacher_row_int8": 0.9984375,
+          "row_int8_top50_overlap_vs_teacher_row_int8": 0.9996875000000001,
+          "score_pearson_vs_teacher": 0.9998956738540253,
+          "status": "ok",
+          "top100_overlap_vs_teacher": 0.998125,
+          "top10_overlap_vs_teacher": 0.9984375,
+          "top50_overlap_vs_teacher": 0.999375
+        }
+      ],
+      "query_count": 64,
+      "task": "ClimateFEVERHardNegatives"
+    },
+    {
+      "doc_count": 512,
+      "elapsed_seconds": 48.725,
+      "mode_rows": [
+        {
+          "base_mode": "st_int8",
+          "doc_cosine_vs_teacher": 0.999988317489624,
+          "elapsed_seconds": 28.713,
+          "mode": "st_int8_official",
+          "pool": "official",
+          "query_cosine_vs_teacher": 0.9999999403953552,
+          "row_int8_top100_overlap_vs_teacher_row_int8": 0.999375,
+          "row_int8_top10_overlap_vs_teacher_row_int8": 0.9984375,
+          "row_int8_top50_overlap_vs_teacher_row_int8": 0.9990625,
+          "score_pearson_vs_teacher": 0.9999917907934278,
+          "status": "ok",
+          "top100_overlap_vs_teacher": 0.99953125,
+          "top10_overlap_vs_teacher": 1.0,
+          "top50_overlap_vs_teacher": 0.999375
+        }
+      ],
+      "query_count": 64,
+      "task": "FEVERHardNegatives"
+    },
+    {
+      "doc_count": 512,
+      "elapsed_seconds": 37.727,
+      "mode_rows": [
+        {
+          "base_mode": "st_int8",
+          "doc_cosine_vs_teacher": 0.9997831583023071,
+          "elapsed_seconds": 30.681,
+          "mode": "st_int8_official",
+          "pool": "official",
+          "query_cosine_vs_teacher": 1.0,
+          "row_int8_top100_overlap_vs_teacher_row_int8": 0.9975,
+          "row_int8_top10_overlap_vs_teacher_row_int8": 0.996875,
+          "row_int8_top50_overlap_vs_teacher_row_int8": 0.9971875000000001,
+          "score_pearson_vs_teacher": 0.9997311076655475,
+          "status": "ok",
+          "top100_overlap_vs_teacher": 0.9975,
+          "top10_overlap_vs_teacher": 0.996875,
+          "top50_overlap_vs_teacher": 0.9978125
+        }
+      ],
+      "query_count": 64,
+      "task": "FiQA2018"
+    },
+    {
+      "doc_count": 512,
+      "elapsed_seconds": 50.013,
+      "mode_rows": [
+        {
+          "base_mode": "st_int8",
+          "doc_cosine_vs_teacher": 1.0,
+          "elapsed_seconds": 23.017,
+          "mode": "st_int8_official",
+          "pool": "official",
+          "query_cosine_vs_teacher": 1.0,
+          "row_int8_top100_overlap_vs_teacher_row_int8": 1.0,
+          "row_int8_top10_overlap_vs_teacher_row_int8": 1.0,
+          "row_int8_top50_overlap_vs_teacher_row_int8": 1.0,
+          "score_pearson_vs_teacher": 0.9999999817916827,
+          "status": "ok",
+          "top100_overlap_vs_teacher": 1.0,
+          "top10_overlap_vs_teacher": 1.0,
+          "top50_overlap_vs_teacher": 1.0
+        }
+      ],
+      "query_count": 64,
+      "task": "HotpotQAHardNegatives"
+    },
+    {
+      "doc_count": 512,
+      "elapsed_seconds": 35.672,
+      "mode_rows": [
+        {
+          "base_mode": "st_int8",
+          "doc_cosine_vs_teacher": 0.9999310970306396,
+          "elapsed_seconds": 32.335,
+          "mode": "st_int8_official",
+          "pool": "official",
+          "query_cosine_vs_teacher": 1.0,
+          "row_int8_top100_overlap_vs_teacher_row_int8": 0.9984375000000001,
+          "row_int8_top10_overlap_vs_teacher_row_int8": 0.996875,
+          "row_int8_top50_overlap_vs_teacher_row_int8": 0.99875,
+          "score_pearson_vs_teacher": 0.9999516607513197,
+          "status": "ok",
+          "top100_overlap_vs_teacher": 0.9985937500000001,
+          "top10_overlap_vs_teacher": 0.996875,
+          "top50_overlap_vs_teacher": 0.9990625
+        }
+      ],
+      "query_count": 64,
+      "task": "SCIDOCS"
+    },
+    {
+      "doc_count": 512,
+      "elapsed_seconds": 57.811,
+      "mode_rows": [
+        {
+          "base_mode": "st_int8",
+          "doc_cosine_vs_teacher": 0.9999934434890747,
+          "elapsed_seconds": 36.407,
+          "mode": "st_int8_official",
+          "pool": "official",
+          "query_cosine_vs_teacher": 1.0,
+          "row_int8_top100_overlap_vs_teacher_row_int8": 0.9994,
+          "row_int8_top10_overlap_vs_teacher_row_int8": 1.0,
+          "row_int8_top50_overlap_vs_teacher_row_int8": 0.9995999999999999,
+          "score_pearson_vs_teacher": 0.9999964096297789,
+          "status": "ok",
+          "top100_overlap_vs_teacher": 0.9998,
+          "top10_overlap_vs_teacher": 1.0,
+          "top50_overlap_vs_teacher": 0.9995999999999999
+        }
+      ],
+      "query_count": 50,
+      "task": "TRECCOVID"
+    },
+    {
+      "doc_count": 512,
+      "elapsed_seconds": 80.718,
+      "mode_rows": [
+        {
+          "base_mode": "st_int8",
+          "doc_cosine_vs_teacher": 0.9950910806655884,
+          "elapsed_seconds": 43.371,
+          "mode": "st_int8_official",
+          "pool": "official",
+          "query_cosine_vs_teacher": 1.0,
+          "row_int8_top100_overlap_vs_teacher_row_int8": 0.9728571428571429,
+          "row_int8_top10_overlap_vs_teacher_row_int8": 0.9510204081632654,
+          "row_int8_top50_overlap_vs_teacher_row_int8": 0.9677551020408164,
+          "score_pearson_vs_teacher": 0.9970418822636681,
+          "status": "ok",
+          "top100_overlap_vs_teacher": 0.9726530612244899,
+          "top10_overlap_vs_teacher": 0.9510204081632654,
+          "top50_overlap_vs_teacher": 0.9677551020408164
+        }
+      ],
+      "query_count": 49,
+      "task": "Touche2020Retrieval.v3"
+    }
+  ]
+}
