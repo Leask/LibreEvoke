@@ -1,0 +1,126 @@
+{
+  "config": {
+    "active_dims": 128,
+    "base_prefix": 256,
+    "eval_doc_rows": 512,
+    "eval_query_rows": 64,
+    "max_doc_rows_per_task": 256,
+    "max_query_rows_per_task": 64,
+    "model_name": "perplexity-ai/pplx-embed-v1-0.6B",
+    "query_prefix": "query: ",
+    "shared_root": "/home/huoju/leask/runs/mteb-eng-v2-retrieval-history-p0-v1/_shared/tasks",
+    "tasks": [
+      "FiQA2018"
+    ],
+    "teacher_surface": "row_int8",
+    "variant": "rotation_residual"
+  },
+  "created_at": "2026-06-29T11:14:23Z",
+  "elapsed_seconds": 103.414,
+  "summary": {
+    "doc_dense_cosine": 0.948042631149292,
+    "doc_dense_mse": 0.00010147938883164898,
+    "doc_support_active_jaccard": 0.10524506505502979,
+    "doc_support_cosine": 0.33927810192108154,
+    "doc_support_mse": 0.027575796470046043,
+    "query_dense_cosine": 0.9532953500747681,
+    "query_dense_mse": 9.122014307649806e-05,
+    "query_support_active_jaccard": 0.11333554632970594,
+    "query_support_cosine": 0.2871440052986145,
+    "query_support_mse": 0.020321695134043694,
+    "subset_candidate_recall_at_100": 0.5771875
+  },
+  "training": {
+    "active_bce_trace": [
+      8.57984879,
+      3.78287095
+    ],
+    "active_magnitude_trace": [
+      0.02999068,
+      0.01374194
+    ],
+    "dense_cosine_trace": [
+      0.04811885,
+      0.02666374
+    ],
+    "dense_mse_trace": [
+      9.398e-05,
+      5.208e-05
+    ],
+    "device": "cuda",
+    "epochs": 2,
+    "inactive_trace": [
+      0.13211927,
+      0.02391835
+    ],
+    "loss_trace": [
+      3.22586996,
+      1.5435727
+    ],
+    "rows": 384,
+    "support_cosine_trace": [
+      0.82804972,
+      0.66718247
+    ],
+    "support_loss_trace": [
+      3.17765713,
+      1.51685688
+    ],
+    "support_mse_trace": [
+      0.1620781,
+      0.03758905
+    ],
+    "total_parameters": 601300992,
+    "train_last_layers": 0,
+    "trainable_parameters": 5251072,
+    "variant": "pplx_direct_posting_head"
+  },
+  "units": [
+    {
+      "diagnostics": {
+        "doc_dense_cosine": 0.948042631149292,
+        "doc_dense_mse": 0.00010147938883164898,
+        "doc_support_active_jaccard": 0.10524506505502979,
+        "doc_support_cosine": 0.33927810192108154,
+        "doc_support_mse": 0.027575796470046043,
+        "query_dense_cosine": 0.9532953500747681,
+        "query_dense_mse": 9.122014307649806e-05,
+        "query_support_active_jaccard": 0.11333554632970594,
+        "query_support_cosine": 0.2871440052986145,
+        "query_support_mse": 0.020321695134043694,
+        "subset_candidate_recall_at_100": 0.5771875
+      },
+      "target_training": {
+        "anchor_trace": [
+          1.1e-05,
+          0.000107
+        ],
+        "balance_trace": [
+          0.0,
+          0.0
+        ],
+        "bce_trace": [
+          1.831768,
+          1.593025
+        ],
+        "device": "cuda",
+        "docs_per_group": 1028,
+        "groups": 16,
+        "listwise_trace": [
+          6.289237,
+          6.300422
+        ],
+        "loss_trace": [
+          4.1253,
+          3.835375
+        ],
+        "score_trace": [
+          0.044896,
+          0.037352
+        ],
+        "variant": "rotation_residual"
+      },
+      "task": "FiQA2018"
+    }
+  ]
+}

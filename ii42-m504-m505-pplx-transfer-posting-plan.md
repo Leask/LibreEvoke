@@ -372,6 +372,31 @@ Decision:
 - keep RL and BM25-aware optimization as second-stage additions only after
   supervised dense/posting preservation passes.
 
+### M509: PPLX-Root Direct Posting Encoder Smoke
+
+Goal: verify that raw text can be routed through PPLX into the M508 direct
+posting target before investing in LoRA or RL.
+
+Status: pipeline completed, model not promoted.
+
+Result on FiQA smoke:
+
+- frozen PPLX + heads reaches doc/query dense cosine around 0.95 against the
+  row-int8 teacher;
+- the support/posting shape is still weak: active Jaccard is about 0.10-0.14
+  across smoke runs;
+- a tiny last-layer transfer smoke reaches subset candidate recall 0.64250,
+  but the larger same-shape last-layer/e2 gate falls to 0.56156;
+- therefore full last-layer unfreezing is not a clean win yet.
+
+Decision:
+
+- keep M509 as proof that the PPLX-root pipeline and direct target wiring are
+  valid;
+- do not promote head-only or one-layer transfer as a retrieval model;
+- move to proper LoRA/adapters as M510;
+- continue to keep BM25 and RL out of the first-stage encoder loss.
+
 ## Position on Bit Depth
 
 There are two different compression questions:
@@ -412,13 +437,13 @@ Each step should have its own pass/fail gate.
 
 ## Immediate Next Actions
 
-1. Start M509 raw PPLX-root direct posting training with LoRA/adapters and a
-   posting/support head.
-2. Install only missing LoRA/runtime packages (`peft` and, if needed,
-   `sentence_transformers`) without replacing the existing torch stack.
+1. Start M510 raw PPLX-root direct posting training with proper LoRA/adapters
+   and a posting/support head.
+2. Prefer an internal lightweight LoRA wrapper or install only missing LoRA
+   runtime packages without replacing the existing torch stack.
 3. Distill first from row-int8 dense and M508 direct posting targets; do not
    include BM25 in the first-stage encoder objective.
-4. Gate M509 on dense Top100 overlap, candidate recall, Touch/fanout, and
-   NDCG@10 before any ranking-aware or BM25-aware second-stage tuning.
+4. Gate M510 first on dense cosine, support active Jaccard, support cosine, and
+   sampled candidate recall before any qrels metric.
 5. Keep RL behind the supervised LoRA gate; do not use RL to compensate for a
    representation that has not preserved dense behavior.
