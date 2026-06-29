@@ -21,10 +21,12 @@ Stage2 的主线已经从“找新的单 checkpoint anchor”转为“用 M6E/M7
 8. B10b constrained feature reranker 已确认：headroom 内最强信号仍是
    `lexical_query_coverage`；轻量监督 pairwise/listwise 没有超过它，oracle-gated
    all-query 增益不能作为可部署 no-harm 证据。
+9. B10c control-set audit 已确认：`lexical_query_coverage` 和单特征 atom/evidence
+   rerank 会伤害 RRF-hit controls，尤其是 RRF rank 51-100 的 boundary queries。
 
 因此，下一步不应继续调浅层 feature policy，也不应直接启动重型 Stage-C。应做
-B10c control-set evidence / no-harm audit，把同样的 lexical/evidence rerank
-放到 RRF-hit control queries 上验证真实 loss 风险。
+B10d leakage-safe query gate smoke，先判断哪些 query 允许 rerank，再考虑是否值得做
+更强 reranker。
 
 ## 当前 Canonical 状态
 
@@ -289,6 +291,50 @@ Oracle-gated all-query upper bound：
 - Oracle-gated all-query 结果使用 B9/B10a label-derived headroom gate，不能作为
   可部署 no-harm 证据。
 
+### B10c: Control-Set Evidence / No-Harm Audit
+
+产物：
+
+```text
+/home/huoju/leask/runs/ii42-qa-m7-stage2-b10c-control-evidence-noharm-v1/b10c_control_evidence_noharm_summary.json
+/home/huoju/leask/runs/ii42-qa-m7-stage2-b10c-control-evidence-noharm-v1/b10c_control_evidence_noharm_summary.md
+/home/huoju/leask/runs/ii42-qa-m7-stage2-b10c-control-evidence-noharm-v1/b10c_control_candidate_features.tsv.gz
+/home/huoju/leask/runs/ii42-qa-m7-stage2-b10c-control-evidence-noharm-v1/b10c_policy_noharm_summary.tsv
+/home/huoju/leask/runs/ii42-qa-m7-stage2-b10c-control-evidence-noharm-v1/b10c_family_noharm_summary.tsv
+docs/research-reports/qa-m7-stage2-b10c-control-evidence-noharm.zh.md
+```
+
+Scope:
+
+| surface | cohort | queries | candidate rows | positives |
+| --- | --- | ---: | ---: | ---: |
+| `qa_heldout` | headroom | 186 | 148,800 | 198 |
+| `qa_heldout` | RRF boundary 51-100 | 112 | 89,600 | 126 |
+| `qa_heldout` | RRF-hit control | 400 | 320,000 | 1,837 |
+| `mix_dev_fullold` | headroom | 199 | 159,200 | 278 |
+| `mix_dev_fullold` | RRF boundary 51-100 | 112 | 89,600 | 171 |
+| `mix_dev_fullold` | RRF-hit control | 400 | 320,000 | 1,465 |
+
+`lexical_query_coverage` 的 headroom/control tradeoff：
+
+| surface | cohort | hit@20 | hit@50 | hit@100 | gain@100 vs RRF | loss@100 vs RRF |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| `mix_dev_fullold` | headroom | 0.331658 | 0.477387 | 0.592965 | 118 | 0 |
+| `mix_dev_fullold` | RRF-hit control | 0.825000 | 0.905000 | 0.930000 | 0 | 28 |
+| `mix_dev_fullold` | RRF boundary 51-100 | 0.491071 | 0.580357 | 0.785714 | 0 | 24 |
+| `qa_heldout` | headroom | 0.123656 | 0.225806 | 0.322581 | 60 | 0 |
+| `qa_heldout` | RRF-hit control | 0.740000 | 0.845000 | 0.895000 | 0 | 42 |
+| `qa_heldout` | RRF boundary 51-100 | 0.214286 | 0.383929 | 0.589286 | 0 | 46 |
+
+判断：
+
+- B10c 通过 control-set audit 的执行验收。
+- B10c 明确否决全局 lexical/evidence rerank：`lexical_query_coverage` 在
+  `qa_heldout` control loss@100 = 88，在 `mix_dev_fullold` control loss@100 = 52。
+- `atom_sparse_dot_max` / `m7i_sparse_dot` 对普通 RRF-hit control 更安全，但 boundary
+  hit 仍有明显 loss，且 headroom gain 小。
+- 下一步必须转向 leakage-safe query gate，而不是继续找单特征 reranker。
+
 ## Promotion 决策
 
 | item | decision | reason |
@@ -302,6 +348,7 @@ Oracle-gated all-query upper bound：
 | B9 transition audit | complete | 证明下一步需要 richer evidence features |
 | B10a atom/evidence audit | complete | 证明存在 richer evidence signal，但裸 sparse-dot / 单特征不能 promotion |
 | B10b constrained feature reranker | reject promotion | headroom 上界成立，但监督模型不超 lexical coverage；oracle gate 不可部署 |
+| B10c control-set no-harm audit | complete / reject global rerank | lexical/evidence rerank 会伤 RRF-hit controls，必须先做 query gate |
 
 ## 风险与解释
 
@@ -317,45 +364,45 @@ Oracle-gated all-query upper bound：
 6. B10b 显示 lexical coverage 是当前最强 headroom recovery signal，但只有在
    label-derived headroom gate 下才表现为 no-loss；部署前必须补 control-set
    no-harm 审计。
+7. B10c 显示 control-set loss 是真实 blocker：不能把 headroom recovery signal
+   直接变成全局 reranker。
 
 ## 下一步计划
 
-### B10c: Control-Set Evidence / No-Harm Audit
+### B10d: Leakage-Safe Query Gate Smoke
 
-B10b 的最大缺口不是 headroom 内排序，而是 gate 泄漏：当前 oracle-gated all-query
-impact 知道哪些 query 是 RRF miss 但 B800 有 positive。因此下一步应做 B10c：
-把 B10a evidence feature extraction 扩展到非 headroom control queries，验证
-lexical/evidence rerank 对已有 RRF top100 hits 的损伤。
+B10c 的最大结论是：需要先判断 query 是否允许 rerank。下一步应从 B10c
+candidate features 构造 query-level gate dataset，只使用 inference-time 可见特征，
+验证是否能区分可 recovery headroom 与必须保护的 RRF-hit/boundary queries。
 
 建议输入：
 
-1. 已有 B9/B10a headroom queries。
-2. 每个 surface 采样 200-400 个 RRF top100 hit control queries，覆盖主要 family。
-3. RRF/M6E 边界 risk queries：RRF hit 但 first positive rank 接近 50-150 的 queries。
+1. `b10c_control_candidate_features.tsv.gz`
+2. `b10c_policy_noharm_summary.tsv`
+3. B9 transition table 的 query-hash split / family fold。
 
 建议输出：
 
-1. 与 B10a 相同 schema 的 control-set feature table。
-2. `feature_lexical_query_coverage`、best B10b supervised policy、RRF 的
-   gain/loss@20/@50/@100。
-3. control-set family-level loss 热点。
-4. 若 loss 可控，再设计 leakage-safe query gate / router；若 loss 明显，B10b 只能保留为
-   oracle upper bound。
+1. query-level gate features：RRF score/rank shape、top100 vs 101-200 evidence gap、
+   lexical/evidence margin、profile agreement。
+2. train-selected gate policy 的 headroom gain 和 control loss。
+3. query-hash val/test 和 family fold 的稳定性。
+4. 若 gate 不能压低 boundary/control loss，停止 reranker 方向。
 
 验收：
 
 ```text
 必须同时报告 hit@20/hit@50/hit@100。
 必须与 always-RRF 做 gain/loss 计数。
-必须包含 RRF-hit control queries 的 loss@20/loss@50/loss@100。
-如果 control-set loss 明显，不 promotion lexical/evidence rerank。
+必须包含 headroom recovery gain 和 RRF-hit/boundary control loss。
+如果 gate 后 control loss 仍明显，不 promotion rerank，也不启动 Stage-C。
 ```
 
 ### 暂不做
 
 - 暂不做 serving cost/speed audit。
 - 暂不启动重型 Stage-C 训练。
-- 暂不 promotion B8c/B8d/B10b policy。
+- 暂不 promotion B8c/B8d/B10b/B10c policy。
 - 暂不把 oracle-gated all-query impact 当作正式 no-harm baseline。
 
-当前最合理下一步是 B10c control-set evidence / no-harm audit。
+当前最合理下一步是 B10d leakage-safe query gate smoke。

@@ -707,7 +707,59 @@ Oracle-gated all-query upper bound：
 - B10b 作为 promotion 实验不通过：监督 pairwise/listwise 没有超过
   `lexical_query_coverage`。
 - Oracle gate 使用 B9/B10a label-derived headroom 集合，不能作为可部署 no-harm 证据。
-- 下一步应做 B10c control-set evidence/no-harm audit，而不是重型 Stage-C。
+- 后续已做 B10c control-set evidence/no-harm audit，继续否决全局 rerank。
+
+## B10c 执行结果
+
+B10c control-set evidence/no-harm audit 已完成；没有训练或修改 checkpoint。
+
+运行信息：
+
+```text
+session = ii42_qa_m7_stage2_b10c_control_evidence_noharm_v1
+log = /home/huoju/leask/logs/ii42_qa_m7_stage2_b10c_control_evidence_noharm_v1.log
+output root = /home/huoju/leask/runs/ii42-qa-m7-stage2-b10c-control-evidence-noharm-v1
+started = 2026-06-29T06:20:46+00:00
+finished = 2026-06-29T06:34:31+00:00
+```
+
+独立报告：
+
+```text
+docs/research-reports/qa-m7-stage2-b10c-control-evidence-noharm.zh.md
+```
+
+Scope：
+
+| surface | cohort | queries | candidate rows | positives |
+| --- | --- | ---: | ---: | ---: |
+| `qa_heldout` | headroom | 186 | 148,800 | 198 |
+| `qa_heldout` | RRF boundary 51-100 | 112 | 89,600 | 126 |
+| `qa_heldout` | RRF-hit control | 400 | 320,000 | 1,837 |
+| `mix_dev_fullold` | headroom | 199 | 159,200 | 278 |
+| `mix_dev_fullold` | RRF boundary 51-100 | 112 | 89,600 | 171 |
+| `mix_dev_fullold` | RRF-hit control | 400 | 320,000 | 1,465 |
+
+`lexical_query_coverage` no-harm 结果：
+
+| surface | cohort | hit@100 | gain@100 vs RRF | loss@100 vs RRF |
+| --- | --- | ---: | ---: | ---: |
+| `qa_heldout` | headroom | 0.322581 | 60 | 0 |
+| `qa_heldout` | RRF-hit control | 0.895000 | 0 | 42 |
+| `qa_heldout` | RRF boundary 51-100 | 0.589286 | 0 | 46 |
+| `mix_dev_fullold` | headroom | 0.592965 | 118 | 0 |
+| `mix_dev_fullold` | RRF-hit control | 0.930000 | 0 | 28 |
+| `mix_dev_fullold` | RRF boundary 51-100 | 0.785714 | 0 | 24 |
+
+判断：
+
+- B10c 通过 control-set audit 的执行验收。
+- B10c 明确否决全局 lexical/evidence rerank：control loss 真实存在，尤其是
+  RRF rank 51-100 boundary queries。
+- `atom_sparse_dot_max` / `m7i_sparse_dot` 对普通 RRF-hit control 更安全，但 boundary
+  hit 仍有明显 loss，且 headroom gain 小。
+- 下一步应做 B10d leakage-safe query gate smoke；如果 gate 不能压低 control loss，
+  停止 reranker 方向。
 
 ## 验收标准
 
@@ -755,4 +807,5 @@ Oracle-gated all-query upper bound：
 - B9: done; mechanism / error transition audit complete, not a promotion experiment
 - B10a: done; richer atom/evidence feature audit complete
 - B10b: done; constrained feature/listwise reranker smoke complete, not promoted
-- B10c: next; control-set evidence / no-harm audit
+- B10c: done; control-set evidence / no-harm audit complete, global rerank rejected
+- B10d: next; leakage-safe query gate smoke
