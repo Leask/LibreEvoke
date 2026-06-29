@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# M7h from-zero 0-10k run:
+# M7g additive data plus stronger old-tail objective guard.
+
+export RUN_NAME="${RUN_NAME:-ii42-qa-m7h-oldtail-guard-q192d384-fromzero-b10000-v1}"
+export EXPERIMENT_STAGE="${EXPERIMENT_STAGE:-Qa-M7h-oldtail-guard-q192d384-fromzero-10000}"
+export STAGE_A_OBJECTIVE="${STAGE_A_OBJECTIVE:-sparsedot_ce_q192d384_retrieval100_oldtail_guard_fromzero}"
+export LINEAGE="${LINEAGE:-Qa-M7h_oldtail_guard_m7g_data_q192d384_fromzero_10000_steps}"
+export LOG_LABEL="${LOG_LABEL:-Qa-M7h-oldtail-guard-q192d384-fromzero-top100}"
+
+export REMOTE_ROOT="${REMOTE_ROOT:-/home/huoju/leask}"
+export RUNS_ROOT="${RUNS_ROOT:-${REMOTE_ROOT}/runs}"
+export M5D_DATA_ROOT="${M5D_DATA_ROOT:-${RUNS_ROOT}/ii42-qa-m7g-additive-recall-memory-v1/data/train_weighted}"
+export TRAIN_ROOT="${TRAIN_ROOT:-${M5D_DATA_ROOT}}"
+export COVERAGE_ROOT="${COVERAGE_ROOT:-${M5D_DATA_ROOT}}"
+
+export SESSION="${SESSION:-ii42_qa_m7h_oldtail_guard_q192d384_fromzero_gpu0_b10000_v1}"
+export CONTAINER="${CONTAINER:-${SESSION}_docker}"
+export OUTPUT_DIR="${OUTPUT_DIR:-${RUNS_ROOT}/${RUN_NAME}}"
+export LOG_PATH="${LOG_PATH:-${LOG_ROOT:-${REMOTE_ROOT}/logs}/${SESSION}.log}"
+export HOST_SCRIPT="${HOST_SCRIPT:-${LOG_ROOT:-${REMOTE_ROOT}/logs}/${SESSION}.host.sh}"
+
+export FEATURE_K="${FEATURE_K:-192}"
+export COVERAGE_QUERY_ACTIVE_K="${COVERAGE_QUERY_ACTIVE_K:-192}"
+export COVERAGE_DOC_ACTIVE_K="${COVERAGE_DOC_ACTIVE_K:-384}"
+export MULTIACTIVE_WIDE_QUERY_K="${MULTIACTIVE_WIDE_QUERY_K:-192}"
+export MULTIACTIVE_WIDE_DOC_K="${MULTIACTIVE_WIDE_DOC_K:-384}"
+
+export WEIGHT_COVERAGE_RECALL="${WEIGHT_COVERAGE_RECALL:-0.25}"
+export WEIGHT_COVERAGE_ADMISSION_NOHARM="${WEIGHT_COVERAGE_ADMISSION_NOHARM:-0.05}"
+export COVERAGE_ADMISSION_MARGIN="${COVERAGE_ADMISSION_MARGIN:-4.0}"
+export COVERAGE_ADMISSION_SOURCE_RANK_K="${COVERAGE_ADMISSION_SOURCE_RANK_K:-0}"
+export WEIGHT_COVERAGE_OLD_PAIRWISE="${WEIGHT_COVERAGE_OLD_PAIRWISE:-0.10}"
+export COVERAGE_PAIRWISE_OLD_ONLY_ONLY="${COVERAGE_PAIRWISE_OLD_ONLY_ONLY:-1}"
+export COVERAGE_OLD_ONLY_MULTIPLIER="${COVERAGE_OLD_ONLY_MULTIPLIER:-2.0}"
+export COVERAGE_BATCH_SAMPLING="${COVERAGE_BATCH_SAMPLING:-family_balanced}"
+export COVERAGE_ROW_SAMPLING="${COVERAGE_ROW_SAMPLING:-stratified}"
+export COVERAGE_INDEXED_DOC_BANK="${COVERAGE_INDEXED_DOC_BANK:-1}"
+export COVERAGE_ROTATE_SHARDS="${COVERAGE_ROTATE_SHARDS:-4}"
+export COVERAGE_ROTATE_EVERY="${COVERAGE_ROTATE_EVERY:-2500}"
+export COVERAGE_MAX_ROWS="${COVERAGE_MAX_ROWS:-32768}"
+
+exec bash "$(dirname "$0")/run_qa_m5d_dynamic_hardneg_fromzero_q128d256_b10000_gpu0_remote.sh"

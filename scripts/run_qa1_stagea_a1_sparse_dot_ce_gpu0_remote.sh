@@ -1,0 +1,445 @@
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+# Qa1-A1 Stage-A sparse-dot CE smoke on remote GPU0.
+#
+# From-zero run: sparse-dot positive multi-CE over qa_train_root_v1 candidate
+# rows, plus a small reconstruction term and AuxK dead-latent loss. It starts
+# one detached tmux session and does not kill existing sessions or containers.
+
+REMOTE_HOST="${REMOTE_HOST:-100.86.174.112}"
+REMOTE_ROOT="${REMOTE_ROOT:-/home/huoju/leask}"
+REPO_ROOT="${REPO_ROOT:-/home/huoju/Work/II-42-dev}"
+DIFFSAE_ROOT="${DIFFSAE_ROOT:-${REMOTE_ROOT}/diffsae-codex}"
+RUNS_ROOT="${RUNS_ROOT:-${REMOTE_ROOT}/runs}"
+QA_ROOT="${QA_ROOT:-${RUNS_ROOT}/ii42-qa-sparse-dot-first-v1}"
+QA_MANIFEST="${QA_MANIFEST:-${QA_ROOT}/manifests/qa0_manifest_index_v1.json}"
+TRAIN_ROOT="${TRAIN_ROOT:-${QA_ROOT}/data/qa_train_root_v1}"
+COVERAGE_ROOT="${COVERAGE_ROOT:-${TRAIN_ROOT}}"
+EVAL_ROOT="${EVAL_ROOT:-${QA_ROOT}/data/qa_dev_proxy_v1}"
+LOG_ROOT="${LOG_ROOT:-${REMOTE_ROOT}/logs}"
+IMAGE="${IMAGE:-nvcr.io/nvidia/pytorch:26.03-py3}"
+
+RUN_NAME="${RUN_NAME:-ii42-qa1-stagea-a1-sparsedot-ce-q64d96-b500-v2}"
+EXPERIMENT_STAGE="${EXPERIMENT_STAGE:-Qa1-A1}"
+STAGE_A_OBJECTIVE="${STAGE_A_OBJECTIVE:-sparse-dot CE + reconstruction + AuxK}"
+LINEAGE="${LINEAGE:-${EXPERIMENT_STAGE} from-zero sparse-dot CE plus reconstruction and AuxK}"
+LOG_LABEL="${LOG_LABEL:-${EXPERIMENT_STAGE} Stage-A sparse-dot CE}"
+SESSION="${SESSION:-${RUN_NAME//-/_}}"
+CONTAINER="${CONTAINER:-${SESSION}_docker}"
+OUTPUT_DIR="${OUTPUT_DIR:-${RUNS_ROOT}/${RUN_NAME}}"
+LOG_PATH="${LOG_PATH:-${QA_ROOT}/logs/${SESSION}.log}"
+HOST_SCRIPT="${HOST_SCRIPT:-${QA_ROOT}/logs/${SESSION}.host.sh}"
+RESUME_CHECKPOINT="${RESUME_CHECKPOINT:-}"
+OVERRIDE_RESUME_OPTIMIZER_LR="${OVERRIDE_RESUME_OPTIMIZER_LR:-0}"
+RESUME_SKIP_BATCHES="${RESUME_SKIP_BATCHES:-1}"
+
+N_FEATURES="${N_FEATURES:-16384}"
+FEATURE_K="${FEATURE_K:-96}"
+RETRIEVAL_K="${RETRIEVAL_K:-10}"
+MAX_STEPS="${MAX_STEPS:-500}"
+BATCH_SIZE="${BATCH_SIZE:-384}"
+LR="${LR:-1.0e-4}"
+EVAL_EVERY="${EVAL_EVERY:-100}"
+SAVE_EVERY="${SAVE_EVERY:-250}"
+TRAIN_SAVE_STEPS="${TRAIN_SAVE_STEPS:-}"
+QUERY_REPEAT="${QUERY_REPEAT:-2}"
+WEIGHT_RECONSTRUCTION="${WEIGHT_RECONSTRUCTION:-0.03}"
+WEIGHT_AUXK_DEAD_LATENT="${WEIGHT_AUXK_DEAD_LATENT:-0.03125}"
+AUXK_DEAD_LATENT_K="${AUXK_DEAD_LATENT_K:-512}"
+WEIGHT_COVERAGE_RECALL="${WEIGHT_COVERAGE_RECALL:-0.0}"
+WEIGHT_COVERAGE_ADMISSION_NOHARM="${WEIGHT_COVERAGE_ADMISSION_NOHARM:-0.0}"
+COVERAGE_ADMISSION_K="${COVERAGE_ADMISSION_K:-100}"
+COVERAGE_ADMISSION_MARGIN="${COVERAGE_ADMISSION_MARGIN:-0.0}"
+COVERAGE_ADMISSION_SOURCE_RANK_K="${COVERAGE_ADMISSION_SOURCE_RANK_K:-100}"
+WEIGHT_COVERAGE_COMPLEMENT_CE="${WEIGHT_COVERAGE_COMPLEMENT_CE:-0.0}"
+WEIGHT_COVERAGE_DENSE_KL="${WEIGHT_COVERAGE_DENSE_KL:-0.0}"
+WEIGHT_FIRST_POSITIVE="${WEIGHT_FIRST_POSITIVE:-1.0}"
+WEIGHT_COVERAGE_OLD_PAIRWISE="${WEIGHT_COVERAGE_OLD_PAIRWISE:-0.0}"
+COVERAGE_PAIRWISE_TEMPERATURE="${COVERAGE_PAIRWISE_TEMPERATURE:-1.0}"
+COVERAGE_PAIRWISE_OLD_ONLY_ONLY="${COVERAGE_PAIRWISE_OLD_ONLY_ONLY:-0}"
+COVERAGE_OLD_ONLY_MULTIPLIER="${COVERAGE_OLD_ONLY_MULTIPLIER:-1.0}"
+COVERAGE_BRIDGE_HEAVY_MULTIPLIER="${COVERAGE_BRIDGE_HEAVY_MULTIPLIER:-1.0}"
+COVERAGE_BRIDGE_LOSS_RATIO_MULTIPLIER="${COVERAGE_BRIDGE_LOSS_RATIO_MULTIPLIER:-0.0}"
+COVERAGE_ROW_WEIGHT_MAX="${COVERAGE_ROW_WEIGHT_MAX:-8.0}"
+FIRST_POSITIVE_LATE_RANK="${FIRST_POSITIVE_LATE_RANK:-20}"
+FIRST_POSITIVE_LATE_MULTIPLIER="${FIRST_POSITIVE_LATE_MULTIPLIER:-1.0}"
+COVERAGE_BATCH_SIZE="${COVERAGE_BATCH_SIZE:-32}"
+COVERAGE_BATCH_SAMPLING="${COVERAGE_BATCH_SAMPLING:-random}"
+COVERAGE_MAX_ROWS="${COVERAGE_MAX_ROWS:-2048}"
+COVERAGE_ROW_SAMPLING="${COVERAGE_ROW_SAMPLING:-prefix}"
+COVERAGE_INDEXED_DOC_BANK="${COVERAGE_INDEXED_DOC_BANK:-0}"
+COVERAGE_ROTATE_SHARDS="${COVERAGE_ROTATE_SHARDS:-1}"
+COVERAGE_ROTATE_EVERY="${COVERAGE_ROTATE_EVERY:-0}"
+COVERAGE_SCORE_NORM="${COVERAGE_SCORE_NORM:-row_zscore}"
+COVERAGE_QUERY_ACTIVE_K="${COVERAGE_QUERY_ACTIVE_K:-64}"
+COVERAGE_DOC_ACTIVE_K="${COVERAGE_DOC_ACTIVE_K:-96}"
+CANDIDATE_EVAL_BATCH_SIZE="${CANDIDATE_EVAL_BATCH_SIZE:-64}"
+MAX_CANDIDATE_EVAL_ROWS="${MAX_CANDIDATE_EVAL_ROWS:-512}"
+WEIGHT_MULTIACTIVE_WIDE_CE="${WEIGHT_MULTIACTIVE_WIDE_CE:-0.0}"
+MULTIACTIVE_WIDE_QUERY_K="${MULTIACTIVE_WIDE_QUERY_K:-96}"
+MULTIACTIVE_WIDE_DOC_K="${MULTIACTIVE_WIDE_DOC_K:-192}"
+WEIGHT_MULTIACTIVE_NARROW_CE="${WEIGHT_MULTIACTIVE_NARROW_CE:-0.0}"
+MULTIACTIVE_NARROW_QUERY_K="${MULTIACTIVE_NARROW_QUERY_K:-32}"
+MULTIACTIVE_NARROW_DOC_K="${MULTIACTIVE_NARROW_DOC_K:-48}"
+FIRST_POSITIVE_TEMPERATURE="${FIRST_POSITIVE_TEMPERATURE:-1.0}"
+SEED="${SEED:-42061}"
+
+ssh "${REMOTE_HOST}" \
+  REMOTE_ROOT="${REMOTE_ROOT}" \
+  REPO_ROOT="${REPO_ROOT}" \
+  DIFFSAE_ROOT="${DIFFSAE_ROOT}" \
+  RUNS_ROOT="${RUNS_ROOT}" \
+  QA_ROOT="${QA_ROOT}" \
+  QA_MANIFEST="${QA_MANIFEST}" \
+  TRAIN_ROOT="${TRAIN_ROOT}" \
+  COVERAGE_ROOT="${COVERAGE_ROOT}" \
+  EVAL_ROOT="${EVAL_ROOT}" \
+  LOG_ROOT="${LOG_ROOT}" \
+  IMAGE="${IMAGE}" \
+  RUN_NAME="${RUN_NAME}" \
+  EXPERIMENT_STAGE="${EXPERIMENT_STAGE}" \
+  STAGE_A_OBJECTIVE="${STAGE_A_OBJECTIVE}" \
+  LINEAGE="${LINEAGE}" \
+  LOG_LABEL="${LOG_LABEL}" \
+  SESSION="${SESSION}" \
+  CONTAINER="${CONTAINER}" \
+  OUTPUT_DIR="${OUTPUT_DIR}" \
+  LOG_PATH="${LOG_PATH}" \
+  HOST_SCRIPT="${HOST_SCRIPT}" \
+  RESUME_CHECKPOINT="${RESUME_CHECKPOINT}" \
+  OVERRIDE_RESUME_OPTIMIZER_LR="${OVERRIDE_RESUME_OPTIMIZER_LR}" \
+  RESUME_SKIP_BATCHES="${RESUME_SKIP_BATCHES}" \
+  N_FEATURES="${N_FEATURES}" \
+  FEATURE_K="${FEATURE_K}" \
+  RETRIEVAL_K="${RETRIEVAL_K}" \
+  MAX_STEPS="${MAX_STEPS}" \
+  BATCH_SIZE="${BATCH_SIZE}" \
+  LR="${LR}" \
+  EVAL_EVERY="${EVAL_EVERY}" \
+  SAVE_EVERY="${SAVE_EVERY}" \
+  TRAIN_SAVE_STEPS="${TRAIN_SAVE_STEPS}" \
+  QUERY_REPEAT="${QUERY_REPEAT}" \
+  WEIGHT_RECONSTRUCTION="${WEIGHT_RECONSTRUCTION}" \
+  WEIGHT_AUXK_DEAD_LATENT="${WEIGHT_AUXK_DEAD_LATENT}" \
+  AUXK_DEAD_LATENT_K="${AUXK_DEAD_LATENT_K}" \
+  WEIGHT_COVERAGE_RECALL="${WEIGHT_COVERAGE_RECALL}" \
+  WEIGHT_COVERAGE_ADMISSION_NOHARM="${WEIGHT_COVERAGE_ADMISSION_NOHARM}" \
+  COVERAGE_ADMISSION_K="${COVERAGE_ADMISSION_K}" \
+  COVERAGE_ADMISSION_MARGIN="${COVERAGE_ADMISSION_MARGIN}" \
+  COVERAGE_ADMISSION_SOURCE_RANK_K="${COVERAGE_ADMISSION_SOURCE_RANK_K}" \
+  WEIGHT_COVERAGE_COMPLEMENT_CE="${WEIGHT_COVERAGE_COMPLEMENT_CE}" \
+  WEIGHT_COVERAGE_DENSE_KL="${WEIGHT_COVERAGE_DENSE_KL}" \
+  WEIGHT_FIRST_POSITIVE="${WEIGHT_FIRST_POSITIVE}" \
+  WEIGHT_COVERAGE_OLD_PAIRWISE="${WEIGHT_COVERAGE_OLD_PAIRWISE}" \
+  COVERAGE_PAIRWISE_TEMPERATURE="${COVERAGE_PAIRWISE_TEMPERATURE}" \
+  COVERAGE_PAIRWISE_OLD_ONLY_ONLY="${COVERAGE_PAIRWISE_OLD_ONLY_ONLY}" \
+  COVERAGE_OLD_ONLY_MULTIPLIER="${COVERAGE_OLD_ONLY_MULTIPLIER}" \
+  COVERAGE_BRIDGE_HEAVY_MULTIPLIER="${COVERAGE_BRIDGE_HEAVY_MULTIPLIER}" \
+  COVERAGE_BRIDGE_LOSS_RATIO_MULTIPLIER="${COVERAGE_BRIDGE_LOSS_RATIO_MULTIPLIER}" \
+  COVERAGE_ROW_WEIGHT_MAX="${COVERAGE_ROW_WEIGHT_MAX}" \
+  FIRST_POSITIVE_LATE_RANK="${FIRST_POSITIVE_LATE_RANK}" \
+  FIRST_POSITIVE_LATE_MULTIPLIER="${FIRST_POSITIVE_LATE_MULTIPLIER}" \
+  COVERAGE_BATCH_SIZE="${COVERAGE_BATCH_SIZE}" \
+  COVERAGE_BATCH_SAMPLING="${COVERAGE_BATCH_SAMPLING}" \
+  COVERAGE_MAX_ROWS="${COVERAGE_MAX_ROWS}" \
+  COVERAGE_ROW_SAMPLING="${COVERAGE_ROW_SAMPLING}" \
+  COVERAGE_INDEXED_DOC_BANK="${COVERAGE_INDEXED_DOC_BANK}" \
+  COVERAGE_ROTATE_SHARDS="${COVERAGE_ROTATE_SHARDS}" \
+  COVERAGE_ROTATE_EVERY="${COVERAGE_ROTATE_EVERY}" \
+  COVERAGE_SCORE_NORM="${COVERAGE_SCORE_NORM}" \
+  COVERAGE_QUERY_ACTIVE_K="${COVERAGE_QUERY_ACTIVE_K}" \
+  COVERAGE_DOC_ACTIVE_K="${COVERAGE_DOC_ACTIVE_K}" \
+  CANDIDATE_EVAL_BATCH_SIZE="${CANDIDATE_EVAL_BATCH_SIZE}" \
+  MAX_CANDIDATE_EVAL_ROWS="${MAX_CANDIDATE_EVAL_ROWS}" \
+  WEIGHT_MULTIACTIVE_WIDE_CE="${WEIGHT_MULTIACTIVE_WIDE_CE}" \
+  MULTIACTIVE_WIDE_QUERY_K="${MULTIACTIVE_WIDE_QUERY_K}" \
+  MULTIACTIVE_WIDE_DOC_K="${MULTIACTIVE_WIDE_DOC_K}" \
+  WEIGHT_MULTIACTIVE_NARROW_CE="${WEIGHT_MULTIACTIVE_NARROW_CE}" \
+  MULTIACTIVE_NARROW_QUERY_K="${MULTIACTIVE_NARROW_QUERY_K}" \
+  MULTIACTIVE_NARROW_DOC_K="${MULTIACTIVE_NARROW_DOC_K}" \
+  FIRST_POSITIVE_TEMPERATURE="${FIRST_POSITIVE_TEMPERATURE}" \
+  SEED="${SEED}" \
+  bash -s <<'REMOTE'
+set -Eeuo pipefail
+
+mkdir -p "${QA_ROOT}/logs" "${LOG_ROOT}" "${RUNS_ROOT}"
+if tmux has-session -t "${SESSION}" >/dev/null 2>&1; then
+  echo "tmux session already exists: ${SESSION}" >&2
+  echo "log=${LOG_PATH}" >&2
+  exit 1
+fi
+if docker ps -a --format '{{.Names}}' | grep -qx "${CONTAINER}"; then
+  echo "docker container already exists: ${CONTAINER}" >&2
+  exit 1
+fi
+for path in \
+  "${QA_MANIFEST}" \
+  "${TRAIN_ROOT}/candidate_rows.jsonl" \
+  "${TRAIN_ROOT}/documents.jsonl" \
+  "${TRAIN_ROOT}/queries.jsonl" \
+  "${COVERAGE_ROOT}/candidate_rows.jsonl" \
+  "${EVAL_ROOT}/candidate_rows.jsonl" \
+  "${EVAL_ROOT}/documents.jsonl" \
+  "${EVAL_ROOT}/queries.jsonl" \
+  "${REPO_ROOT}/scripts/research_sae_m130_bm25sae_stage_a_pretrain.py" \
+  "${DIFFSAE_ROOT}/src/diffsae/sae.py"
+do
+  if [[ ! -s "${path}" ]]; then
+    echo "missing input: ${path}" >&2
+    exit 1
+  fi
+done
+if [[ -n "${RESUME_CHECKPOINT}" && ! -s "${RESUME_CHECKPOINT}" ]]; then
+  echo "missing resume checkpoint: ${RESUME_CHECKPOINT}" >&2
+  exit 1
+fi
+QA0_MANIFEST="${QA_MANIFEST}" python3 - <<'PY'
+import json
+import os
+import sys
+
+payload = json.load(open(os.environ['QA0_MANIFEST'], encoding='utf-8'))
+leakage = payload.get('leakage') or {}
+required_zero = (
+    'train_dev_query_overlap_count',
+    'train_heldout_query_overlap_count',
+    'train_final_test_overlap_count',
+    'diagnostic_only_count_in_train_root',
+)
+bad = {
+    key: leakage.get(key)
+    for key in required_zero
+    if int(leakage.get(key, -1)) != 0
+}
+if bad or leakage.get('pair_loss_default_enabled') not in (False, 0):
+    print(f'Qa0 leakage gate failed: {leakage}', file=sys.stderr)
+    raise SystemExit(1)
+print(f'Qa0 leakage gate passed: {leakage}', flush=True)
+PY
+if [[ -s "${OUTPUT_DIR}/bm25sae_stagea_summary.json" ]]; then
+  echo "completed output exists: ${OUTPUT_DIR}/bm25sae_stagea_summary.json" >&2
+  exit 1
+fi
+
+cat >"${HOST_SCRIPT}" <<'SCRIPT'
+#!/usr/bin/env bash
+set -Eeuo pipefail
+
+echo "==== ${LOG_LABEL} start $(date -Is) ===="
+echo "run_name=${RUN_NAME}"
+echo "experiment_stage=${EXPERIMENT_STAGE}"
+echo "stage_a_objective=${STAGE_A_OBJECTIVE}"
+echo "lineage=${LINEAGE}"
+echo "resume_checkpoint=${RESUME_CHECKPOINT}"
+echo "resume_skip_batches=${RESUME_SKIP_BATCHES}"
+echo "qa_manifest=${QA_MANIFEST}"
+echo "output_dir=${OUTPUT_DIR}"
+echo "train_root=${TRAIN_ROOT}"
+echo "coverage_root=${COVERAGE_ROOT}"
+echo "eval_root=${EVAL_ROOT}"
+echo "steps=${MAX_STEPS} batch=${BATCH_SIZE} lr=${LR}"
+echo "override_resume_optimizer_lr=${OVERRIDE_RESUME_OPTIMIZER_LR}"
+echo "save_steps=${TRAIN_SAVE_STEPS}"
+echo "n_features=${N_FEATURES} feature_k=${FEATURE_K} retrieval_k=${RETRIEVAL_K}"
+echo "loss=first_positive_sparse_dot_ce + ${WEIGHT_RECONSTRUCTION}*reconstruction + AuxK"
+echo "coverage_score_norm=${COVERAGE_SCORE_NORM}"
+echo "coverage_batch_sampling=${COVERAGE_BATCH_SAMPLING}"
+echo "coverage_row_sampling=${COVERAGE_ROW_SAMPLING}"
+echo "coverage_indexed_doc_bank=${COVERAGE_INDEXED_DOC_BANK}"
+echo "coverage_rotate_shards=${COVERAGE_ROTATE_SHARDS} every=${COVERAGE_ROTATE_EVERY}"
+echo "coverage_active=q${COVERAGE_QUERY_ACTIVE_K}/d${COVERAGE_DOC_ACTIVE_K}"
+echo "coverage_loss_weights=recall:${WEIGHT_COVERAGE_RECALL} admission_noharm:${WEIGHT_COVERAGE_ADMISSION_NOHARM} complement:${WEIGHT_COVERAGE_COMPLEMENT_CE} dense_kl:${WEIGHT_COVERAGE_DENSE_KL} first_positive:${WEIGHT_FIRST_POSITIVE} old_pairwise:${WEIGHT_COVERAGE_OLD_PAIRWISE}"
+echo "coverage_admission=k${COVERAGE_ADMISSION_K} source_rank_k=${COVERAGE_ADMISSION_SOURCE_RANK_K} margin=${COVERAGE_ADMISSION_MARGIN}"
+echo "coverage_guardrails=pairwise_old_only:${COVERAGE_PAIRWISE_OLD_ONLY_ONLY} old_only_multiplier:${COVERAGE_OLD_ONLY_MULTIPLIER} bridge_heavy_multiplier:${COVERAGE_BRIDGE_HEAVY_MULTIPLIER} bridge_loss_ratio_multiplier:${COVERAGE_BRIDGE_LOSS_RATIO_MULTIPLIER} row_weight_max:${COVERAGE_ROW_WEIGHT_MAX}"
+echo "candidate_eval_rows=${MAX_CANDIDATE_EVAL_ROWS} batch=${CANDIDATE_EVAL_BATCH_SIZE}"
+echo "multiactive_wide=${WEIGHT_MULTIACTIVE_WIDE_CE}*q${MULTIACTIVE_WIDE_QUERY_K}/d${MULTIACTIVE_WIDE_DOC_K}"
+echo "multiactive_narrow=${WEIGHT_MULTIACTIVE_NARROW_CE}*q${MULTIACTIVE_NARROW_QUERY_K}/d${MULTIACTIVE_NARROW_DOC_K}"
+echo "auxk_dead_weight=${WEIGHT_AUXK_DEAD_LATENT} auxk=${AUXK_DEAD_LATENT_K}"
+echo "gpu_policy=GPU0 only via docker --gpus device=0 and CUDA_VISIBLE_DEVICES=0"
+echo "log_path=${LOG_PATH}"
+
+RESUME_ARGS=()
+if [[ -n "${RESUME_CHECKPOINT}" ]]; then
+  RESUME_ARGS=(--resume-checkpoint "${RESUME_CHECKPOINT}")
+fi
+RESUME_LR_ARGS=()
+if [[ "${OVERRIDE_RESUME_OPTIMIZER_LR}" == "1" || "${OVERRIDE_RESUME_OPTIMIZER_LR}" == "true" ]]; then
+  RESUME_LR_ARGS=(--override-resume-optimizer-lr)
+fi
+RESUME_SKIP_ARGS=()
+if [[ "${RESUME_SKIP_BATCHES}" == "0" || "${RESUME_SKIP_BATCHES}" == "false" ]]; then
+  RESUME_SKIP_ARGS=(--no-resume-skip-batches)
+fi
+PAIRWISE_SCOPE_ARGS=()
+if [[ "${COVERAGE_PAIRWISE_OLD_ONLY_ONLY}" == "1" || "${COVERAGE_PAIRWISE_OLD_ONLY_ONLY}" == "true" ]]; then
+  PAIRWISE_SCOPE_ARGS=(--coverage-pairwise-old-only-only)
+fi
+COVERAGE_INDEX_ARGS=()
+if [[ "${COVERAGE_INDEXED_DOC_BANK}" == "1" || "${COVERAGE_INDEXED_DOC_BANK}" == "true" ]]; then
+  COVERAGE_INDEX_ARGS=(--coverage-indexed-doc-bank)
+fi
+
+docker run --rm \
+  --name "${CONTAINER}" \
+  --gpus "device=0" \
+  --shm-size 8g \
+  --ipc=host \
+  --ulimit memlock=-1 \
+  --ulimit stack=67108864 \
+  -e CUDA_VISIBLE_DEVICES=0 \
+  -e NVIDIA_VISIBLE_DEVICES=0 \
+  -e PYTHONUNBUFFERED=1 \
+  -e PYTHONPATH="${REPO_ROOT}/scripts:${DIFFSAE_ROOT}/src" \
+  -v "${REMOTE_ROOT}:${REMOTE_ROOT}" \
+  -v "${REPO_ROOT}:${REPO_ROOT}" \
+  -w "${REPO_ROOT}" \
+  "${IMAGE}" \
+  python3 scripts/research_sae_m130_bm25sae_stage_a_pretrain.py \
+    --documents "${TRAIN_ROOT}/documents.jsonl" \
+    --queries "${TRAIN_ROOT}/queries.jsonl" \
+    --output-dir "${OUTPUT_DIR}" \
+    --run-name "${RUN_NAME}" \
+    --checkpoint-id "${RUN_NAME}" \
+    "${RESUME_ARGS[@]}" \
+    "${RESUME_LR_ARGS[@]}" \
+    "${RESUME_SKIP_ARGS[@]}" \
+    --lineage "${LINEAGE}" \
+    --experiment-stage "${EXPERIMENT_STAGE}" \
+    --stage-a-objective "${STAGE_A_OBJECTIVE}" \
+    --n-features "${N_FEATURES}" \
+    --feature-k "${FEATURE_K}" \
+    --retrieval-k "${RETRIEVAL_K}" \
+    --batch-size "${BATCH_SIZE}" \
+    --epochs 50 \
+    --max-steps "${MAX_STEPS}" \
+    --query-repeat "${QUERY_REPEAT}" \
+    --lr "${LR}" \
+    --weight-reconstruction "${WEIGHT_RECONSTRUCTION}" \
+    --weight-cosine 0.0 \
+    --weight-neighborhood-kl 0.0 \
+    --weight-neighborhood-mse 0.0 \
+    --weight-activation-l1 0.0 \
+    --weight-fanout 0.0 \
+    --weight-auxk-dead-latent "${WEIGHT_AUXK_DEAD_LATENT}" \
+    --auxk-dead-latent-k "${AUXK_DEAD_LATENT_K}" \
+    --coverage-train-root "${COVERAGE_ROOT}" \
+    --coverage-candidate-k 160 \
+    --coverage-max-rows "${COVERAGE_MAX_ROWS}" \
+    --coverage-batch-sampling "${COVERAGE_BATCH_SAMPLING}" \
+    --coverage-row-sampling "${COVERAGE_ROW_SAMPLING}" \
+    "${COVERAGE_INDEX_ARGS[@]}" \
+    --coverage-rotate-shards "${COVERAGE_ROTATE_SHARDS}" \
+    --coverage-rotate-every "${COVERAGE_ROTATE_EVERY}" \
+    --coverage-batch-size "${COVERAGE_BATCH_SIZE}" \
+    --coverage-every 1 \
+    --coverage-start-frac 0.0 \
+    --coverage-score-norm "${COVERAGE_SCORE_NORM}" \
+    --coverage-query-active-k "${COVERAGE_QUERY_ACTIVE_K}" \
+    --coverage-doc-active-k "${COVERAGE_DOC_ACTIVE_K}" \
+    --weight-first-positive "${WEIGHT_FIRST_POSITIVE}" \
+    --first-positive-temperature "${FIRST_POSITIVE_TEMPERATURE}" \
+    --first-positive-late-rank "${FIRST_POSITIVE_LATE_RANK}" \
+    --first-positive-late-multiplier "${FIRST_POSITIVE_LATE_MULTIPLIER}" \
+    --weight-multiactive-wide-ce "${WEIGHT_MULTIACTIVE_WIDE_CE}" \
+    --multiactive-wide-query-k "${MULTIACTIVE_WIDE_QUERY_K}" \
+    --multiactive-wide-doc-k "${MULTIACTIVE_WIDE_DOC_K}" \
+    --weight-multiactive-narrow-ce "${WEIGHT_MULTIACTIVE_NARROW_CE}" \
+    --multiactive-narrow-query-k "${MULTIACTIVE_NARROW_QUERY_K}" \
+    --multiactive-narrow-doc-k "${MULTIACTIVE_NARROW_DOC_K}" \
+    --weight-coverage-recall "${WEIGHT_COVERAGE_RECALL}" \
+    --weight-coverage-admission-noharm "${WEIGHT_COVERAGE_ADMISSION_NOHARM}" \
+    --coverage-admission-k "${COVERAGE_ADMISSION_K}" \
+    --coverage-admission-margin "${COVERAGE_ADMISSION_MARGIN}" \
+    --coverage-admission-source-rank-k "${COVERAGE_ADMISSION_SOURCE_RANK_K}" \
+    --weight-coverage-complement-ce "${WEIGHT_COVERAGE_COMPLEMENT_CE}" \
+    --weight-coverage-dense-kl "${WEIGHT_COVERAGE_DENSE_KL}" \
+    --weight-coverage-old-pairwise "${WEIGHT_COVERAGE_OLD_PAIRWISE}" \
+    --coverage-pairwise-temperature "${COVERAGE_PAIRWISE_TEMPERATURE}" \
+    "${PAIRWISE_SCOPE_ARGS[@]}" \
+    --coverage-old-only-multiplier "${COVERAGE_OLD_ONLY_MULTIPLIER}" \
+    --coverage-bridge-heavy-multiplier "${COVERAGE_BRIDGE_HEAVY_MULTIPLIER}" \
+    --coverage-bridge-loss-ratio-multiplier "${COVERAGE_BRIDGE_LOSS_RATIO_MULTIPLIER}" \
+    --coverage-row-weight-max "${COVERAGE_ROW_WEIGHT_MAX}" \
+    --candidate-eval-root "${EVAL_ROOT}" \
+    --candidate-eval-k 160 \
+    --candidate-eval-batch-size "${CANDIDATE_EVAL_BATCH_SIZE}" \
+    --max-candidate-eval-rows "${MAX_CANDIDATE_EVAL_ROWS}" \
+    --eval-every "${EVAL_EVERY}" \
+    --save-every "${SAVE_EVERY}" \
+    --save-checkpoint-steps "${TRAIN_SAVE_STEPS}" \
+    --amp-dtype bf16 \
+    --matmul-precision high \
+    --optimizer-fused auto \
+    --torch-compile off \
+    --device cuda \
+    --seed "${SEED}"
+
+echo "==== ${LOG_LABEL} done $(date -Is) ===="
+SCRIPT
+
+chmod +x "${HOST_SCRIPT}"
+tmux new-session -d -s "${SESSION}" \
+  "env REMOTE_ROOT='${REMOTE_ROOT}' REPO_ROOT='${REPO_ROOT}' \
+DIFFSAE_ROOT='${DIFFSAE_ROOT}' RUNS_ROOT='${RUNS_ROOT}' \
+QA_ROOT='${QA_ROOT}' QA_MANIFEST='${QA_MANIFEST}' TRAIN_ROOT='${TRAIN_ROOT}' \
+COVERAGE_ROOT='${COVERAGE_ROOT}' EVAL_ROOT='${EVAL_ROOT}' \
+IMAGE='${IMAGE}' RUN_NAME='${RUN_NAME}' EXPERIMENT_STAGE='${EXPERIMENT_STAGE}' \
+STAGE_A_OBJECTIVE='${STAGE_A_OBJECTIVE}' LINEAGE='${LINEAGE}' \
+LOG_LABEL='${LOG_LABEL}' SESSION='${SESSION}' \
+CONTAINER='${CONTAINER}' OUTPUT_DIR='${OUTPUT_DIR}' LOG_PATH='${LOG_PATH}' \
+RESUME_CHECKPOINT='${RESUME_CHECKPOINT}' \
+OVERRIDE_RESUME_OPTIMIZER_LR='${OVERRIDE_RESUME_OPTIMIZER_LR}' \
+RESUME_SKIP_BATCHES='${RESUME_SKIP_BATCHES}' \
+N_FEATURES='${N_FEATURES}' FEATURE_K='${FEATURE_K}' \
+RETRIEVAL_K='${RETRIEVAL_K}' \
+MAX_STEPS='${MAX_STEPS}' BATCH_SIZE='${BATCH_SIZE}' LR='${LR}' \
+EVAL_EVERY='${EVAL_EVERY}' SAVE_EVERY='${SAVE_EVERY}' \
+TRAIN_SAVE_STEPS='${TRAIN_SAVE_STEPS}' \
+QUERY_REPEAT='${QUERY_REPEAT}' \
+WEIGHT_RECONSTRUCTION='${WEIGHT_RECONSTRUCTION}' \
+WEIGHT_AUXK_DEAD_LATENT='${WEIGHT_AUXK_DEAD_LATENT}' \
+AUXK_DEAD_LATENT_K='${AUXK_DEAD_LATENT_K}' \
+WEIGHT_COVERAGE_RECALL='${WEIGHT_COVERAGE_RECALL}' \
+WEIGHT_COVERAGE_ADMISSION_NOHARM='${WEIGHT_COVERAGE_ADMISSION_NOHARM}' \
+COVERAGE_ADMISSION_K='${COVERAGE_ADMISSION_K}' \
+COVERAGE_ADMISSION_MARGIN='${COVERAGE_ADMISSION_MARGIN}' \
+COVERAGE_ADMISSION_SOURCE_RANK_K='${COVERAGE_ADMISSION_SOURCE_RANK_K}' \
+WEIGHT_COVERAGE_COMPLEMENT_CE='${WEIGHT_COVERAGE_COMPLEMENT_CE}' \
+WEIGHT_COVERAGE_DENSE_KL='${WEIGHT_COVERAGE_DENSE_KL}' \
+WEIGHT_FIRST_POSITIVE='${WEIGHT_FIRST_POSITIVE}' \
+WEIGHT_COVERAGE_OLD_PAIRWISE='${WEIGHT_COVERAGE_OLD_PAIRWISE}' \
+COVERAGE_PAIRWISE_TEMPERATURE='${COVERAGE_PAIRWISE_TEMPERATURE}' \
+COVERAGE_PAIRWISE_OLD_ONLY_ONLY='${COVERAGE_PAIRWISE_OLD_ONLY_ONLY}' \
+COVERAGE_OLD_ONLY_MULTIPLIER='${COVERAGE_OLD_ONLY_MULTIPLIER}' \
+COVERAGE_BRIDGE_HEAVY_MULTIPLIER='${COVERAGE_BRIDGE_HEAVY_MULTIPLIER}' \
+COVERAGE_BRIDGE_LOSS_RATIO_MULTIPLIER='${COVERAGE_BRIDGE_LOSS_RATIO_MULTIPLIER}' \
+COVERAGE_ROW_WEIGHT_MAX='${COVERAGE_ROW_WEIGHT_MAX}' \
+FIRST_POSITIVE_LATE_RANK='${FIRST_POSITIVE_LATE_RANK}' \
+FIRST_POSITIVE_LATE_MULTIPLIER='${FIRST_POSITIVE_LATE_MULTIPLIER}' \
+COVERAGE_BATCH_SIZE='${COVERAGE_BATCH_SIZE}' \
+COVERAGE_BATCH_SAMPLING='${COVERAGE_BATCH_SAMPLING}' \
+COVERAGE_MAX_ROWS='${COVERAGE_MAX_ROWS}' \
+COVERAGE_ROW_SAMPLING='${COVERAGE_ROW_SAMPLING}' \
+COVERAGE_INDEXED_DOC_BANK='${COVERAGE_INDEXED_DOC_BANK}' \
+COVERAGE_ROTATE_SHARDS='${COVERAGE_ROTATE_SHARDS}' \
+COVERAGE_ROTATE_EVERY='${COVERAGE_ROTATE_EVERY}' \
+COVERAGE_SCORE_NORM='${COVERAGE_SCORE_NORM}' \
+COVERAGE_QUERY_ACTIVE_K='${COVERAGE_QUERY_ACTIVE_K}' \
+COVERAGE_DOC_ACTIVE_K='${COVERAGE_DOC_ACTIVE_K}' \
+CANDIDATE_EVAL_BATCH_SIZE='${CANDIDATE_EVAL_BATCH_SIZE}' \
+MAX_CANDIDATE_EVAL_ROWS='${MAX_CANDIDATE_EVAL_ROWS}' \
+WEIGHT_MULTIACTIVE_WIDE_CE='${WEIGHT_MULTIACTIVE_WIDE_CE}' \
+MULTIACTIVE_WIDE_QUERY_K='${MULTIACTIVE_WIDE_QUERY_K}' \
+MULTIACTIVE_WIDE_DOC_K='${MULTIACTIVE_WIDE_DOC_K}' \
+WEIGHT_MULTIACTIVE_NARROW_CE='${WEIGHT_MULTIACTIVE_NARROW_CE}' \
+MULTIACTIVE_NARROW_QUERY_K='${MULTIACTIVE_NARROW_QUERY_K}' \
+MULTIACTIVE_NARROW_DOC_K='${MULTIACTIVE_NARROW_DOC_K}' \
+FIRST_POSITIVE_TEMPERATURE='${FIRST_POSITIVE_TEMPERATURE}' SEED='${SEED}' \
+bash '${HOST_SCRIPT}' 2>&1 | tee '${LOG_PATH}'"
+
+echo "started ${SESSION}"
+echo "log=${LOG_PATH}"
+echo "host_script=${HOST_SCRIPT}"
+echo "output_dir=${OUTPUT_DIR}"
+REMOTE
