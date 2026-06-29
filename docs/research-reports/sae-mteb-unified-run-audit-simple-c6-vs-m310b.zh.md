@@ -63,11 +63,22 @@
 
 M310B 的 `posting_score` 也基本等于 BM25，说明 surface replay 能正常读到候选和 qrels。但是 M310B 的 SAE/latent-only 排序在 10 个 task 上几乎全为 0，即使做 BM25+latent fusion 也远低于 BM25。这说明异常不来自 NDCG/MAP/Recall 指标不可比，而来自 M310B 在 MTEB surface 上生成的 SAE/latent ranking 本身。
 
-因此，后续排查重点应放在 M310B 的 MTEB latent surface：
+后续 root-cause 审计进一步发现：这里的 “M310B” 需要拆开理解。old
+`ii42-m310b-cached-scaleup-v1` BEIR 强 surface 实际加载的是 M190 checkpoint；
+本报告中的 MTEB surface 加载的是 Q2 B5 step1500 checkpoint。因此，这里的异常
+不应表述为“同一 M310B checkpoint 在 BEIR 强、MTEB 近零”，而应表述为：
+
+```text
+B5 step1500 的 MTEB latent surface 真实失效；old BEIR 强 baseline 实际是 M190
+surface，二者不是同一个 checkpoint。
+```
+
+因此，后续排查重点应放在 checkpoint/profile 对齐，而不是继续怀疑指标口径：
 
 - checkpoint 与 encoder/scorer 配置是否完全匹配；
 - query/doc active-k、feature-k、阈值和归一化是否与 BEIR 成功路径一致；
 - M310B 在 BEIR 使用的 ranking 路径是否与当前 MTEB `posting_surface.jsonl` replay 路径一致；
 - MTEB materialized id、PPLX embedding、SAE encoder 输出与 posting 构建之间是否存在跨阶段错配。
 
-本次审计支持的判断是：指标可比，M310B 的 MTEB SAE/latent ranking 是真实异常。
+本次审计支持的判断是：指标可比，B5 的 MTEB SAE/latent ranking 是真实异常；
+但 old BEIR strong baseline 不能直接当作 B5 的 BEIR strong 证据。

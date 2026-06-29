@@ -32,6 +32,12 @@
 - 无法安全委派的紧急阻塞任务。
 - 需要主 agent 直接做最终判断、风险权衡或验收结论的事项。
 
+## 项目固定参考文档
+
+- SAE retrieval 当前 canonical best checkpoint 入口：
+  [docs/research-reports/sae-best-checkpoints.zh.md](docs/research-reports/sae-best-checkpoints.zh.md)
+- 后续做 BEIR/MTEB eval、训练对照或报告引用时，先查看该文档，避免把 `M310B` eval surface、`M190` checkpoint、`simple_c6` checkpoint 和 Q2/B5 测试 checkpoint 混淆。
+
 ## 执行约束
 
 - subagent 不得擅自重启训练。

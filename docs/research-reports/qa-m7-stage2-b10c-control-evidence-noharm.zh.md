@@ -20,9 +20,9 @@ feature-only rerank 是否会破坏已有 RRF top100 命中。
    损失 24/112。
 4. Raw sparse-dot / atom feature 对普通 RRF-hit controls 更安全，但对 boundary hits
    仍不安全，且 headroom gain 较小。
-5. 下一步不应训练重型 Stage-C，也不应上线 lexical rerank；应做 B10d
-   leakage-safe query gate / risk classifier，目标是区分“可尝试 recovery 的 RRF-miss
-   headroom”和“必须保护的 RRF-hit/boundary queries”。
+5. 下一步不应训练重型 Stage-C，也不应上线 lexical rerank。若未来恢复 reranking
+   方向，B10d leakage-safe query gate / risk classifier 是必要前置；但在当前
+   暂时放弃 reranking 且后置 cost/speed 的决策下，B10d 不作为立即执行项。
 
 ## 运行信息
 
@@ -169,7 +169,17 @@ B10b 发现的 lexical/evidence rerank 是否能在 RRF-hit controls 上保持 n
 
 ## 下一步计划
 
-### B10d: Leakage-Safe Query Gate Smoke
+### 当前决策
+
+当前不需要继续 B10d 或 cost/speed 实验。B10c 已经给出了 reranking 方向的关键结论：
+headroom 真实存在，但全局 rerank 不安全；既然 reranking 暂停，继续做 query gate
+的收益不足以排在下一步。
+
+当前 next 应转向质量优先的 base retriever 路线：先设计 M8A quality-only proposal，
+把 B9/B10 暴露出的 headroom/error pattern 转化为训练数据、采样权重或 objective
+约束，而不是 serving-time rerank policy。
+
+### Deferred: B10d Leakage-Safe Query Gate Smoke
 
 目标：只用 inference-time 可见的 query/candidate features，训练或模拟一个 query-level
 gate，判断什么时候允许从 RRF top100 外提拔候选。

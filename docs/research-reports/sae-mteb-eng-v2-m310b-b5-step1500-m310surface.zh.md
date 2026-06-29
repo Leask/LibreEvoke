@@ -4,7 +4,7 @@
 
 ## 结论
 
-这次评估使用 M310/M307 posting-surface 口径，而不是旧 MTEB gate 的 raw sparse-dot scorer。结果显示：M310B 的 BM25/posting 通道在 10 个 MTEB English retrieval task 上正常，但 SAE/latent 通道仍然几乎没有有效排序能力。
+这次评估使用 M310/M307 posting-surface 口径，而不是旧 MTEB gate 的 raw sparse-dot scorer。结果显示：B5 step1500 在 M310 surface 下的 BM25/posting 通道在 10 个 MTEB English retrieval task 上正常，但 SAE/latent 通道仍然几乎没有有效排序能力。
 
 宏平均 NDCG@10：
 
@@ -19,7 +19,7 @@
 | `lin_latent1_bm250p75_sae1` | 0.00326 |
 | `lin_latent1p25_bm250p75_sae0p5` | 0.00430 |
 
-因此，之前“标准 MTEB gate 对 M310B 使用了不匹配 scorer”的判断是正确的，但修正到 M310 surface scorer 后，M310B latent channel 在这批 MTEB task 上仍然失败。这说明问题不只是 evaluator scorer mismatch，也包括 M310B 的 latent/posting 学到的信号与这些 MTEB 任务分布不匹配。
+因此，之前“标准 MTEB gate 对 M310B 使用了不匹配 scorer”的判断是正确的，但修正到 M310 surface scorer 后，B5 step1500 的 latent channel 在这批 MTEB task 上仍然失败。后续 root-cause 审计显示，这不应被解读为同一个 old M310B checkpoint 的 BEIR/MTEB 迁移矛盾；old BEIR 强 baseline 实际加载的是 M190 checkpoint，本报告加载的是 Q2 B5 step1500 checkpoint。
 
 ## 运行配置
 
@@ -53,9 +53,16 @@
 
 2. `posting_score` 基本等同 BM25。M310 surface 的 posting traversal 在这些 task 上没有从 SAE/latent channel 获得正收益，宏平均 0.38833，略低于 BM25。
 
-3. SAE/latent 排序几乎失效。`sae`、`latent_binary_bm25`、latent additive/source fusion 的分数都接近 0，说明在 MTEB task 的候选集合里，M310B latent score 没有把相关文档排到 top-10。
+3. SAE/latent 排序几乎失效。`sae`、`latent_binary_bm25`、latent additive/source fusion 的分数都接近 0，说明在 MTEB task 的候选集合里，B5 step1500 的 latent score 没有把相关文档排到 top-10。
 
-4. 该结果不同于 BEIR gate 的好结果，核心原因更可能是训练/验证分布和任务形态差异，而不是单纯 scorer mismatch。M310B 的 latent channel 可能更适配原 BEIR gate 的候选构造、数据命名和任务混合；在这批 MTEB English retrieval task，尤其 HardNegatives/MTEB namespaced roots 下，它没有学到可迁移的 top-rank 信号。
+4. 后续 root-cause 审计修正了这个解释：该结果不同于 old BEIR gate 的好结果，
+   主要不是因为 MTEB 任务分布或 namespace 本身，而是因为两次比较实际不是同一
+   checkpoint。old `ii42-m310b-cached-scaleup-v1` BEIR surface 记录的真实
+   checkpoint 是 `/home/huoju/leask/runs/ii42-m190-m150-fusionnorm-strictscale-v1/bm25sae_stageb_best.pt`；
+   本报告评估的是 `/home/huoju/leask/runs/ii42-q2-stageb-checkpoints-for-m310b-v1/b5_step1500.pt`。
+   B5 step1500 自己在 BEIR 三域的 strict latent/M310B-style surface 也接近失效，
+   因此当前结果应解读为 B5 latent surface 失效，而不是同一 old M310B checkpoint
+   出现 “BEIR 强、MTEB 近零” 的矛盾。
 
 ## 实现改动
 
@@ -65,7 +72,14 @@
 
 ## 下一步
 
-更有价值的下一步不是继续调 scorer，而是用 MTEB 10 task 构建真实训练/验证数据，直接训练一个小的 MTEB-aware SAE/reranker smoke：
+更有价值的下一步先是做只读对齐 eval，再决定是否训练：
+
+- 用 old M190 checkpoint 和原 `q80/d64` profile 跑 MTEB 10 task surface，验证
+  old strong SAE channel 在 MTEB task 上的真实迁移能力。
+- 用 B5 step1500 在 BEIR 三域按 old M310B/M190 profile 做严格同面复核，明确
+  B5 的失败来自 checkpoint 本身、active-k/profile，还是 scorer family 不匹配。
+
+如果只读对齐确认需要训练，再用 MTEB 10 task 构建真实训练/验证数据，直接训练一个小的 MTEB-aware SAE/reranker smoke：
 
 - 以 BM25/Dense top-k 为候选，构造 MTEB qrels-backed hard negatives。
 - 保留 M310 q64/d96 surface，但训练目标改为 MTEB graded top-rank objective。

@@ -23,6 +23,12 @@ M6E 配方固定入口：
 docs/research-reports/sae-best-checkpoints.zh.md -> M6E Recipe Snapshot
 ```
 
+Qa1/M1 到 M7/Stage2 的 lineage 固定入口：
+
+```text
+docs/research-reports/qa-m1-to-m7-lineage-summary.zh.md
+```
+
 速记：M6E 是 1024-d embedding -> 16,384 shared SAE atoms 的 from-zero
 Stage-A retriever；训练数据为 87,219 old QA base + 17,302 leakage-safe
 source-doc base + 16,000 高权重 recall-memory replay，最终有效训练压力约
@@ -758,8 +764,11 @@ Scope：
   RRF rank 51-100 boundary queries。
 - `atom_sparse_dot_max` / `m7i_sparse_dot` 对普通 RRF-hit control 更安全，但 boundary
   hit 仍有明显 loss，且 headroom gain 小。
-- 下一步应做 B10d leakage-safe query gate smoke；如果 gate 不能压低 control loss，
-  停止 reranker 方向。
+- 如果未来恢复 reranking，应先做 B10d leakage-safe query gate smoke；如果 gate 不能
+  压低 control loss，则停止 reranker 方向。
+- 当前已暂时放弃 reranking，且 cost/speed 仍然后置；因此 B10d 不作为立即执行项。
+- 当前下一步应转为 M8A quality-only base retriever proposal：把 B9/B10 的 headroom
+  诊断转化为训练数据/目标函数设计，而不是 serving-time rerank policy。
 
 ## 验收标准
 
@@ -808,4 +817,5 @@ Scope：
 - B10a: done; richer atom/evidence feature audit complete
 - B10b: done; constrained feature/listwise reranker smoke complete, not promoted
 - B10c: done; control-set evidence / no-harm audit complete, global rerank rejected
-- B10d: next; leakage-safe query gate smoke
+- B10d: deferred; only needed if reranking direction is resumed
+- M8A: next proposal; quality-only base retriever data/objective plan, no rerank and no cost/speed
