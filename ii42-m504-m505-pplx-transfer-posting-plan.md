@@ -343,6 +343,35 @@ Decision:
 - any next step must change the model-side support/admission representation,
   not keep tuning posthoc gate features.
 
+### M508: Direct Posting-Head Target Shaping
+
+Goal: move the pressure back into the posting/support head.  Train the head
+against dense-teacher positives and high-fanout route winners, instead of
+trying to recover dense behavior with a posthoc admission gate.
+
+Status: completed and promoted.
+
+Result:
+
+- Broad4 confirms the target shape: fixed p768 reaches NDCG@10 0.49194 versus
+  row-int8 dense 0.49808; hand-count reaches 0.48927 at Touch 0.60210;
+- Broad10 sampled confirms the route is not a narrow Broad4 artifact: fixed
+  p768 reaches 0.57165 versus row-int8 dense 0.58652;
+- Broad10 hand-count reaches 0.56711 at Touch 0.47449, improving over M507
+  hand-count 0.54819 and M507 full-feature diagnostic 0.55028;
+- fixed p512 reaches 0.56614, close to hand-count but with higher Touch
+  0.55119;
+- fixed p256 remains below the quality target at 0.52541.
+
+Decision:
+
+- promote M508 stage-A as the current best direction;
+- stop linear support-only/posthoc admission loops;
+- train the next model as a PPLX-root direct posting encoder;
+- keep the first-stage objective no-BM25 and supervised dense-preserving;
+- keep RL and BM25-aware optimization as second-stage additions only after
+  supervised dense/posting preservation passes.
+
 ## Position on Bit Depth
 
 There are two different compression questions:
@@ -383,11 +412,13 @@ Each step should have its own pass/fail gate.
 
 ## Immediate Next Actions
 
-1. Stop current linear support-only admission and threshold calibration loops.
-2. If this route continues, train a stronger support/admission representation
-   that preserves full-gate winners under p256/p512, or accept p768/full-gate
-   serving cost explicitly.
-3. Benchmark ONNX/TEI int8 runtime if model-side serving efficiency is the
-   immediate blocker.
-4. Keep any qrels-aware or RL tuning behind hard dense-overlap and fanout
-   constraints; do not let it replace the dense-preservation gate.
+1. Start M509 raw PPLX-root direct posting training with LoRA/adapters and a
+   posting/support head.
+2. Install only missing LoRA/runtime packages (`peft` and, if needed,
+   `sentence_transformers`) without replacing the existing torch stack.
+3. Distill first from row-int8 dense and M508 direct posting targets; do not
+   include BM25 in the first-stage encoder objective.
+4. Gate M509 on dense Top100 overlap, candidate recall, Touch/fanout, and
+   NDCG@10 before any ranking-aware or BM25-aware second-stage tuning.
+5. Keep RL behind the supervised LoRA gate; do not use RL to compensate for a
+   representation that has not preserved dense behavior.
