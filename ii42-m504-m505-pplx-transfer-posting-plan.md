@@ -321,6 +321,28 @@ RL formulation should include hard penalties for:
 - posting load imbalance;
 - recall collapse on held-out dense teacher topK.
 
+Status: first learned-admission gate completed.
+
+Result:
+
+- Broad10 sampled full-feature learned admission/rerank reaches NDCG@10
+  0.55028, beating same-run hand-count at 0.54819 and fixed p768 at 0.54942;
+- the full-feature gate is diagnostic, not a clean runtime win, because it
+  needs p768 candidate generation and full route features over the generated
+  pool;
+- support-only learned admission reaches only 0.51230 on the same Broad10
+  matrix, with Dense O@100 0.52388;
+- support-only distillation from the full gate fails on Broad4, matching the
+  weak direct support-only gate rather than recovering full-gate behavior.
+
+Decision:
+
+- stop threshold-only and linear support-only admission work;
+- keep M506d hand-count as the default low-cost dynamic policy;
+- keep M507 full-feature gate as a diagnostic upper point;
+- any next step must change the model-side support/admission representation,
+  not keep tuning posthoc gate features.
+
 ## Position on Bit Depth
 
 There are two different compression questions:
@@ -361,9 +383,10 @@ Each step should have its own pass/fail gate.
 
 ## Immediate Next Actions
 
-1. Implement M507 learned admission/rerank gate on top of the existing M506b
-   support head and structural scorer.
-2. Keep M506d hand-count and fixed p768 as the two comparison anchors.
+1. Stop current linear support-only admission and threshold calibration loops.
+2. If this route continues, train a stronger support/admission representation
+   that preserves full-gate winners under p256/p512, or accept p768/full-gate
+   serving cost explicitly.
 3. Benchmark ONNX/TEI int8 runtime if model-side serving efficiency is the
    immediate blocker.
 4. Keep any qrels-aware or RL tuning behind hard dense-overlap and fanout
