@@ -1,0 +1,74 @@
+{
+  "config": {
+    "active_dims": 128,
+    "batch_size": 8,
+    "device": "cuda",
+    "layers": "28",
+    "max_seq_length": 256,
+    "model_name": "perplexity-ai/pplx-embed-v1-0.6B",
+    "pools": "mean",
+    "query_prefix": "",
+    "sample_docs": 256,
+    "sample_queries": 64,
+    "seed": 500,
+    "shared_root": "/home/huoju/leask/runs/ii42-m398-data/_shared/tasks",
+    "tasks": [
+      "FiQA2018"
+    ],
+    "torch_dtype": "fp16"
+  },
+  "created_at": "2026-06-28T22:34:34Z",
+  "elapsed_seconds": 17.786,
+  "summary": {
+    "source_macro": {},
+    "task_rows": [],
+    "unit_rows": []
+  },
+  "units": [
+    {
+      "best_candidate": "layer28_mean",
+      "candidate_rows": [
+        {
+          "doc_coord_cosine": NaN,
+          "doc_coord_mse": NaN,
+          "doc_cosine_vs_full": NaN,
+          "doc_cosine_vs_materialized": NaN,
+          "doc_dense_mse_vs_materialized": NaN,
+          "doc_posting_active_jaccard": 0.07963043637895595,
+          "doc_sketch_cosine": NaN,
+          "name": "layer28_mean",
+          "query_coord_cosine": NaN,
+          "query_coord_mse": NaN,
+          "query_cosine_vs_full": NaN,
+          "query_cosine_vs_materialized": NaN,
+          "query_dense_mse_vs_materialized": NaN,
+          "query_posting_active_jaccard": 0.5575875992321826,
+          "query_sketch_cosine": NaN,
+          "score_pearson_vs_full": NaN,
+          "score_pearson_vs_materialized": NaN,
+          "top100_overlap_vs_full": 0.396875,
+          "top100_overlap_vs_materialized": 0.396875,
+          "top10_overlap_vs_full": 0.04062500000000001,
+          "top10_overlap_vs_materialized": 0.04062500000000001,
+          "top50_overlap_vs_full": 0.2078125,
+          "top50_overlap_vs_materialized": 0.2078125
+        }
+      ],
+      "elapsed_seconds": 17.749,
+      "layer_count": 29,
+      "layers": [
+        28
+      ],
+      "pools": [
+        "mean"
+      ],
+      "primary_top_key": "top100_overlap_vs_materialized",
+      "sample_docs": 256,
+      "sample_queries": 64,
+      "split": "sample_probe",
+      "subset": "default",
+      "task": "FiQA2018",
+      "task_root": "/home/huoju/leask/runs/ii42-m398-data/_shared/tasks/FiQA2018"
+    }
+  ]
+}

@@ -1,0 +1,188 @@
+# II-42 M504-M505 PPLX Transfer Posting Plan
+
+## Question
+
+Can we stop training posting encoders from scratch and instead turn PPLX into a
+compressed, posting-oriented encoder through quantization, transfer, and
+possibly reinforcement/listwise optimization?
+
+Short answer: yes, this is now the most plausible route, but the sequence
+matters. The next model should not start with RL. It should start from a
+dense-equivalent compressed PPLX surface and only add ranking/posting
+optimization after supervised preservation is stable.
+
+The compression target is not fixed to int4. Int4 is an extreme-limit probe.
+The current proven mainline is row-wise int8; any lower-bit route must earn its
+place by matching the same dense-preservation gates.
+
+## Why This Is Plausible Now
+
+M500-M503 established three useful facts:
+
+1. PPLX final embeddings are the valuable surface; intermediate layers do not
+   preserve retrieval geometry.
+2. Row-wise int8 output/index compression is dense-equivalent across 10
+   materialized tasks.
+3. Row-wise int4 is not dense-equivalent by overlap, but qrels metrics remain
+   close enough to be interesting as an approximate-tier or lower-bound probe.
+
+This suggests the bottleneck is not "can dense be represented compactly"; it
+can. The bottleneck is "can the encoder emit an indexable representation that
+keeps this dense function while reducing index/runtime cost".
+
+## Recommended Staging
+
+### M504: Broad Hybrid Validation
+
+Goal: confirm that row-int8 remains equivalent after BM25 fusion.
+
+Evaluate:
+
+- `exact_dense`;
+- `row_int8`;
+- `row_int4`;
+- `bm25`;
+- `exact_dense_bm25_zblend`;
+- `row_int8_bm25_zblend`;
+- `row_int4_bm25_zblend`;
+- M396 structural route if the same task root and metric surface are directly
+  comparable.
+
+Promotion rule:
+
+- `row_int8_bm25_zblend` must match `exact_dense_bm25_zblend` within noise;
+- `row_int4_bm25_zblend` can be kept only if its recall loss is acceptable or
+  if it is used with a rerank stage.
+
+Status: completed.
+
+Result:
+
+- `row_int8_bm25_zblend` matches exact hybrid within noise: macro NDCG@10
+  0.59052 versus 0.59061, Hybrid O@100 0.99687.
+- `row_int4_bm25_zblend` is qrels-close but not overlap-faithful enough for the
+  default path: macro NDCG@10 0.59073, Hybrid O@100 0.95471.
+- row-int8 is promoted as the compressed dense component for both dense-only
+  and hybrid retrieval.
+
+### M505: Model-Side Compression Gate
+
+Goal: compress the PPLX model itself without changing the embedding contract.
+Start with the strongest safe compression, not the smallest possible model.
+
+Evaluate:
+
+- bf16 baseline;
+- weight-only int8;
+- weight-only int4;
+- activation-aware/QAT variants if plain weight quantization fails;
+- optional final-layer/head-only quantization.
+
+Gate:
+
+- dense vector cosine;
+- dense Top100 overlap;
+- M503 qrels metrics;
+- row-int8 output equivalence after quantized-model inference.
+
+Do not proceed to posting training if the compressed model cannot reproduce the
+row-int8 dense surface.
+
+### M506: PPLX-Initiated Posting Adapter
+
+Goal: add an indexable posting surface without asking a small student to
+rediscover semantics.
+
+Architecture candidates:
+
+- frozen PPLX + trainable posting projection/head;
+- PPLX + LoRA adapters + posting head;
+- quantized PPLX + small trainable adapter;
+- final hidden state -> signed active coordinates + residual sketch;
+- final dense vector -> deterministic row-int8 + structural posting compiler.
+
+Loss stack:
+
+- dense-vector preservation to exact PPLX;
+- row-int8 consistency;
+- score-matrix distillation on sampled query-doc groups;
+- TopK overlap / pairwise agreement against dense teacher;
+- active-support and sign/magnitude posting loss;
+- residual-sketch loss;
+- posting load/fanout balance;
+- quantization-aware noise during training.
+
+The first gate should be teacher preservation, not NDCG:
+
+- query/doc dense cosine;
+- score Pearson;
+- dense Top100 overlap;
+- posting active Jaccard;
+- candidate recall under fixed fanout.
+
+### M507: Ranking-Aware Fine-Tuning or RL
+
+Goal: after teacher preservation is stable, optimize the posting/index behavior
+for retrieval quality and fanout.
+
+This stage can use:
+
+- listwise distillation from dense or dense+BM25 teacher;
+- LambdaRank-style surrogate;
+- qrels-aware fine-tuning on train splits;
+- policy-gradient/RL only for discrete fanout/admission decisions.
+
+RL should be late-stage, not the base training method. If used too early, it
+will optimize noisy ranking metrics while destroying dense equivalence. A safe
+RL formulation should include hard penalties for:
+
+- dense-overlap loss;
+- fanout explosion;
+- posting load imbalance;
+- recall collapse on held-out dense teacher topK.
+
+## Position on Bit Depth
+
+There are two different compression questions:
+
+1. output/index compression;
+2. model weight/activation compression.
+
+M503 says output row-int8 is currently the dense-faithful default. Output
+row-int4 is not dense-faithful enough to be the default, even though qrels
+metrics are close. It is a candidate for approximate storage, a second-stage
+rerank pipeline, or an extreme lower-bound study.
+
+Model-side bit depth should be selected empirically:
+
+- if int8-weight PPLX preserves row-int8-equivalent embeddings, it is already a
+  useful win;
+- if int4-weight PPLX also passes, it is a stronger compression win;
+- if int4 fails but int8 passes, use int8 and spend effort on posting transfer
+  instead of forcing int4;
+- if both fail, try QAT or LoRA repair before rejecting the model-compression
+  route.
+
+## Main Risk
+
+The main risk is repeating the earlier mistake: combining semantic imitation,
+posting discretization, fanout control, and ranking optimization into one loss
+too early.
+
+The safer route is staged:
+
+1. preserve PPLX dense;
+2. compress dense;
+3. emit posting;
+4. control fanout;
+5. optimize retrieval ranking.
+
+Each step should have its own pass/fail gate.
+
+## Immediate Next Actions
+
+1. Implement M505 model-side compression probes with row-int8 output as the
+   preservation gate. Test int8 first, then int4 as the lower-bit limit.
+2. Design M506 PPLX-initialized posting adapter only after M505 shows which
+   model compression level is stable.
+3. Keep M507 ranking-aware or RL tuning behind the M506 preservation gates.
