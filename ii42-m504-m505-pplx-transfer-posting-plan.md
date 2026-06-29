@@ -456,6 +456,36 @@ Decision:
 - keep BM25/RL out of this first-stage route until the p64/p96 candidate gate
   is credible.
 
+### M512: Route-Fanout LoRA Fine-Tune
+
+Goal: reduce the excessive posting candidate fanout seen in M511 while keeping
+the first-stage training no-BM25/no-qrels.  M512 adds a dense-teacher candidate
+objective: teacher top docs are positives, sampled corpus docs are negatives,
+and the M508 direct support/dense target remains an anchor.
+
+Status: completed as a FiQA route-subset gate; promising but not yet promoted.
+
+Result:
+
+- p128 keeps NDCG@10 0.46711 and Recall@100 0.87266 while reducing Touch to
+  0.74261;
+- compared with M511 p128, M512 cuts Touch from 0.91362 to 0.74261 while
+  keeping NDCG flat and improving Recall@100;
+- p96 keeps NDCG@10 0.46711 and Recall@100 0.87005 with Touch 0.68090;
+- candidate recall is the remaining bottleneck: p128 reaches 0.95359, p96
+  reaches 0.92484, and p64 reaches 0.85656.
+
+Decision:
+
+- keep this route alive and promote M512 as the current best fanout-shaping
+  evidence;
+- do not call it final because p96/p64 candidate recall is still below the
+  promotion target;
+- make M513 an objective-balance grid over positives, negatives, route epochs,
+  negative penalty, and anchor weight;
+- scale to Broad4 only after p96 or p128 keeps candidate recall near 0.95+
+  with Touch below roughly 0.80.
+
 ## Position on Bit Depth
 
 There are two different compression questions:
@@ -496,10 +526,10 @@ Each step should have its own pass/fail gate.
 
 ## Immediate Next Actions
 
-1. Implement M512 fanout-aware support training on top of the M511 route gate.
-2. Add a sampled candidate-preservation loss for dense teacher top-k docs and
-   a pressure term against excessive query/doc coordinate sharing.
-3. Gate promotion on FiQA route subset first: p64 or p96 should keep candidate
-   recall near 0.95 while materially reducing Touch below p128.
+1. Implement M513 route objective balance grid on top of M512.
+2. Sweep positive docs, negative docs, route epochs, negative penalty, and
+   anchor weight.
+3. Gate promotion on FiQA route subset first: p96 or p128 should keep candidate
+   recall near 0.95+ while Touch stays materially below 0.80.
 4. Only after that gate passes, scale to Broad4 and then full-corpus BEIR.
 5. Keep RL and BM25-aware training behind the supervised candidate/fanout gate.
