@@ -306,6 +306,25 @@ Expected interpretation:
   valuable as a diagnostic/value-calibration signal but not yet a final usable
   dense-equivalent compiler under the stricter gate.
 
+The multi-constraint run completed and selected epoch0:
+
+| Run | Checkpoint | Gamma | Support Cos | Active Recall | Soft KL | top256/T128 | Gate |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| `broad10_available_cap10k_monotonic_power_multigate_seed5476` | epoch0 | 1.0000 | 0.986500 | 0.932273 | 0.18720 | 0.986653 | floor |
+| `broad10_available_cap10k_monotonic_power_multigate_seed5476` | step250 | 1.0855 | 0.984921 | 0.932273 | 0.13939 | 0.986653 | support fail |
+| `broad10_available_cap10k_monotonic_power_multigate_seed5476` | step500 | 1.0816 | 0.985029 | 0.932273 | 0.13937 | 0.986653 | support fail |
+| `broad10_available_cap10k_monotonic_power_multigate_seed5476` | step750 | 1.0809 | 0.985049 | 0.932273 | 0.13940 | 0.986653 | support fail |
+| `broad10_available_cap10k_monotonic_power_multigate_seed5476` | step1000 | 1.0852 | 0.984929 | 0.932273 | 0.13938 | 0.986653 | support fail |
+
+Trace flags in the JSON confirm the gate behavior: every learned checkpoint
+has `active_floor_ok=true` and `kl_improvement_ok=true`, but
+`support_floor_ok=false`, so `selection_constraints_ok=false`.
+
+Formal result: the review concern is valid.  Monotonic power gives a strong KL
+calibration signal while preserving active/top-k membership, but exact
+support-cosine preservation rejects the learned calibration.  Under the strict
+three-way gate, M546 should not promote a learned output compiler yet.
+
 ## Gate
 
 Primary teacher-fit metrics:

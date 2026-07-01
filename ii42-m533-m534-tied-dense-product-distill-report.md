@@ -812,6 +812,24 @@ without changing support geometry.  If it selects epoch0, the correct
 conclusion is that monotonic power is a useful diagnostic and calibration
 signal, but not yet a final dense-equivalent first-stage encoder.
 
+The multi-constraint run selected epoch0:
+
+| Run | Checkpoint | Support Cos | Active Recall | Soft KL | Gate |
+| --- | --- | ---: | ---: | ---: | --- |
+| M546 multigate broad10 seed5476 | epoch0 | 0.986500 | 0.932273 | 0.18720 | selected |
+| M546 multigate broad10 seed5476 | step250 | 0.984921 | 0.932273 | 0.13939 | support fail |
+| M546 multigate broad10 seed5476 | step500 | 0.985029 | 0.932273 | 0.13937 | support fail |
+| M546 multigate broad10 seed5476 | step750 | 0.985049 | 0.932273 | 0.13940 | support fail |
+| M546 multigate broad10 seed5476 | step1000 | 0.984929 | 0.932273 | 0.13938 | support fail |
+
+This confirms the boundary: active/top-k preservation is solved by monotonic
+shape, and KL can be compressed by roughly a quarter, but this compression
+does not preserve support geometry under exact support-cosine gating.  The
+next version should not be another KL-first promotion.  It needs either a
+different value-calibration objective that does not reduce support cosine, or
+a clearly justified tolerance/bi-objective frontier if exact support cosine is
+too strict for the intended posting representation.
+
 The early-stop gate is now strict: with active-floor selection enabled, any
 active-floor breach stops the run immediately instead of only preventing
 checkpoint selection.
