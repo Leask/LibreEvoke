@@ -1,0 +1,98 @@
+{
+  "config": {
+    "active_dims": 128,
+    "adapters": [],
+    "eval_doc_rows": 512,
+    "fix_mistral_regex": true,
+    "max_doc_rows_per_task": 1024,
+    "model_name": "perplexity-ai/pplx-embed-v1-0.6B",
+    "model_revision": "2c4d510dd4a732063c31a0f70193e35067b51fd8",
+    "shared_root": "/workspace/leask/runs/mteb-eng-v2-retrieval-history-p0-v1/_shared/tasks",
+    "tasks": [
+      "ArguAna",
+      "FiQA2018",
+      "SCIDOCS",
+      "TRECCOVID"
+    ],
+    "teacher_surface": "row_int8"
+  },
+  "created_at": "2026-06-29T20:53:47Z",
+  "elapsed_seconds": 241.98,
+  "results": [
+    {
+      "source": "raw_mean",
+      "summary": {
+        "active_jaccard": 0.8939762442846046,
+        "active_magnitude_cosine": 0.9975636144226883,
+        "active_recall": 0.9386634826660156,
+        "cosine": 0.9915468096733093,
+        "mse": 1.6510243540324154e-05,
+        "sign_accuracy_on_target_active": 0.9999656677246094,
+        "signed_active_recall": 0.9386634826660156
+      },
+      "units": [
+        {
+          "diagnostics": {
+            "active_jaccard": 0.908407359523342,
+            "active_magnitude_cosine": 0.9980939100496471,
+            "active_recall": 0.9475555419921875,
+            "cosine": 0.9934978485107422,
+            "mse": 1.2699596481979825e-05,
+            "sign_accuracy_on_target_active": 0.9999542236328125,
+            "signed_active_recall": 0.9475555419921875
+          },
+          "eval_docs": 512,
+          "source": "raw_mean",
+          "task": "ArguAna",
+          "train_docs": 1024
+        },
+        {
+          "diagnostics": {
+            "active_jaccard": 0.9173744341252217,
+            "active_magnitude_cosine": 0.997545373160392,
+            "active_recall": 0.951507568359375,
+            "cosine": 0.9917052984237671,
+            "mse": 1.6200734535232186e-05,
+            "sign_accuracy_on_target_active": 0.9999237060546875,
+            "signed_active_recall": 0.951507568359375
+          },
+          "eval_docs": 512,
+          "source": "raw_mean",
+          "task": "FiQA2018",
+          "train_docs": 1024
+        },
+        {
+          "diagnostics": {
+            "active_jaccard": 0.8941024383959265,
+            "active_magnitude_cosine": 0.9977921852841973,
+            "active_recall": 0.9393157958984375,
+            "cosine": 0.992495059967041,
+            "mse": 1.4658214240625966e-05,
+            "sign_accuracy_on_target_active": 0.9999847412109375,
+            "signed_active_recall": 0.9393157958984375
+          },
+          "eval_docs": 512,
+          "source": "raw_mean",
+          "task": "SCIDOCS",
+          "train_docs": 1024
+        },
+        {
+          "diagnostics": {
+            "active_jaccard": 0.8560207450939286,
+            "active_magnitude_cosine": 0.9968229891965166,
+            "active_recall": 0.9162750244140625,
+            "cosine": 0.988489031791687,
+            "mse": 2.248242890345864e-05,
+            "sign_accuracy_on_target_active": 1.0,
+            "signed_active_recall": 0.9162750244140625
+          },
+          "eval_docs": 512,
+          "source": "raw_mean",
+          "task": "TRECCOVID",
+          "train_docs": 1024
+        }
+      ]
+    }
+  ],
+  "training": []
+}

@@ -1,0 +1,220 @@
+{
+  "cache_manifest": "outputs/m531/corpus_denseout_cache/broad4_8k/m531_broad4_8k_cache_seed5310.json",
+  "created_at": "2026-06-30T00:24:29Z",
+  "elapsed_seconds": 15.865,
+  "initial_summary": {
+    "calibrated": {
+      "cosine": 0.9909672439098358,
+      "top128_recall_teacher_top128": 0.9311914206540436,
+      "top160_recall_teacher_top128": 0.9730758192133606,
+      "top192_recall_teacher_top128": 0.9843708806018117,
+      "top224_recall_teacher_top128": 0.9901041450342202,
+      "top256_recall_teacher_top128": 0.993455696897388,
+      "top384_recall_teacher_top128": 0.9982133683327323,
+      "top512_recall_teacher_top128": 0.9993052779391594
+    },
+    "raw": {
+      "cosine": 0.991237074136734,
+      "top128_recall_teacher_top128": 0.9370714322165334,
+      "top160_recall_teacher_top128": 0.9732958647225407,
+      "top192_recall_teacher_top128": 0.9845048579932248,
+      "top224_recall_teacher_top128": 0.9901761415093766,
+      "top256_recall_teacher_top128": 0.9935179192000899,
+      "top384_recall_teacher_top128": 0.9981771326658637,
+      "top512_recall_teacher_top128": 0.9993074227170826
+    }
+  },
+  "selection_metric": "top256_recall_teacher_top128",
+  "summary": {
+    "calibrated": {
+      "cosine": 0.9897734522819519,
+      "top128_recall_teacher_top128": 0.9119798454506268,
+      "top160_recall_teacher_top128": 0.9696425600170595,
+      "top192_recall_teacher_top128": 0.983828053929499,
+      "top224_recall_teacher_top128": 0.9900559825026642,
+      "top256_recall_teacher_top128": 0.9935491451089313,
+      "top384_recall_teacher_top128": 0.9982693976881098,
+      "top512_recall_teacher_top128": 0.9993264962034107
+    },
+    "raw": {
+      "cosine": 0.991237074136734,
+      "top128_recall_teacher_top128": 0.9370714322165334,
+      "top160_recall_teacher_top128": 0.9732958647225407,
+      "top192_recall_teacher_top128": 0.9845048579932248,
+      "top224_recall_teacher_top128": 0.9901761415093766,
+      "top256_recall_teacher_top128": 0.9935179192000899,
+      "top384_recall_teacher_top128": 0.9981771326658637,
+      "top512_recall_teacher_top128": 0.9993074227170826
+    }
+  },
+  "teacher_active_dims": 128,
+  "training": {
+    "device": "mps",
+    "trace": [
+      {
+        "cosine": 0.00929087,
+        "epoch": 1,
+        "inactive": 7.497e-05,
+        "loss": 0.12468725,
+        "mse": 1.797e-05,
+        "soft_support_kl": 0.11538191,
+        "support_magnitude": 9.38e-06
+      },
+      {
+        "cosine": 0.00965426,
+        "epoch": 2,
+        "inactive": 7.572e-05,
+        "loss": 0.10592844,
+        "mse": 1.868e-05,
+        "soft_support_kl": 0.09625927,
+        "support_magnitude": 9.67e-06
+      },
+      {
+        "cosine": 0.00988631,
+        "epoch": 3,
+        "inactive": 7.601e-05,
+        "loss": 0.09535953,
+        "mse": 1.913e-05,
+        "soft_support_kl": 0.08545799,
+        "support_magnitude": 9.88e-06
+      },
+      {
+        "cosine": 0.01001929,
+        "epoch": 4,
+        "inactive": 7.615e-05,
+        "loss": 0.08947287,
+        "mse": 1.939e-05,
+        "soft_support_kl": 0.07943817,
+        "support_magnitude": 1e-05
+      },
+      {
+        "cosine": 0.0101189,
+        "epoch": 5,
+        "inactive": 7.626e-05,
+        "loss": 0.08576574,
+        "mse": 1.958e-05,
+        "soft_support_kl": 0.07563132,
+        "support_magnitude": 1.007e-05
+      },
+      {
+        "cosine": 0.01017429,
+        "epoch": 6,
+        "inactive": 7.631e-05,
+        "loss": 0.08277657,
+        "mse": 1.969e-05,
+        "soft_support_kl": 0.07258669,
+        "support_magnitude": 1.012e-05
+      }
+    ]
+  },
+  "units": [
+    {
+      "eval_docs": 2048,
+      "methods": {
+        "calibrated": {
+          "cosine": 0.9889602661132812,
+          "top128_recall_teacher_top128": 0.9164581298828125,
+          "top160_recall_teacher_top128": 0.9712944030761719,
+          "top192_recall_teacher_top128": 0.9823226928710938,
+          "top224_recall_teacher_top128": 0.9873046875,
+          "top256_recall_teacher_top128": 0.9906387329101562,
+          "top384_recall_teacher_top128": 0.9966697692871094,
+          "top512_recall_teacher_top128": 0.9985008239746094
+        },
+        "raw": {
+          "cosine": 0.9906542301177979,
+          "top128_recall_teacher_top128": 0.9467964172363281,
+          "top160_recall_teacher_top128": 0.9753456115722656,
+          "top192_recall_teacher_top128": 0.9830741882324219,
+          "top224_recall_teacher_top128": 0.9875411987304688,
+          "top256_recall_teacher_top128": 0.9907302856445312,
+          "top384_recall_teacher_top128": 0.9965286254882812,
+          "top512_recall_teacher_top128": 0.9984703063964844
+        }
+      },
+      "task": "FiQA2018",
+      "train_docs": 8192
+    },
+    {
+      "eval_docs": 482,
+      "methods": {
+        "calibrated": {
+          "cosine": 0.9921610355377197,
+          "top128_recall_teacher_top128": 0.9229933869294605,
+          "top160_recall_teacher_top128": 0.9778591804979253,
+          "top192_recall_teacher_top128": 0.9885081690871369,
+          "top224_recall_teacher_top128": 0.9930951763485477,
+          "top256_recall_teacher_top128": 0.9954940352697096,
+          "top384_recall_teacher_top128": 0.9987195280082988,
+          "top512_recall_teacher_top128": 0.9995299533195021
+        },
+        "raw": {
+          "cosine": 0.993679940700531,
+          "top128_recall_teacher_top128": 0.9474358143153527,
+          "top160_recall_teacher_top128": 0.9814898858921162,
+          "top192_recall_teacher_top128": 0.9895941390041494,
+          "top224_recall_teacher_top128": 0.993160010373444,
+          "top256_recall_teacher_top128": 0.995380575726141,
+          "top384_recall_teacher_top128": 0.9986709024896265,
+          "top512_recall_teacher_top128": 0.9995299533195021
+        }
+      },
+      "task": "ArguAna",
+      "train_docs": 8192
+    },
+    {
+      "eval_docs": 2048,
+      "methods": {
+        "calibrated": {
+          "cosine": 0.9912887811660767,
+          "top128_recall_teacher_top128": 0.9174385070800781,
+          "top160_recall_teacher_top128": 0.9738426208496094,
+          "top192_recall_teacher_top128": 0.9866981506347656,
+          "top224_recall_teacher_top128": 0.9919815063476562,
+          "top256_recall_teacher_top128": 0.9948959350585938,
+          "top384_recall_teacher_top128": 0.9987754821777344,
+          "top512_recall_teacher_top128": 0.9995307922363281
+        },
+        "raw": {
+          "cosine": 0.9928256273269653,
+          "top128_recall_teacher_top128": 0.9422798156738281,
+          "top160_recall_teacher_top128": 0.9775390625,
+          "top192_recall_teacher_top128": 0.9874305725097656,
+          "top224_recall_teacher_top128": 0.9923896789550781,
+          "top256_recall_teacher_top128": 0.9950752258300781,
+          "top384_recall_teacher_top128": 0.9987564086914062,
+          "top512_recall_teacher_top128": 0.9995079040527344
+        }
+      },
+      "task": "SCIDOCS",
+      "train_docs": 8192
+    },
+    {
+      "eval_docs": 2048,
+      "methods": {
+        "calibrated": {
+          "cosine": 0.98668372631073,
+          "top128_recall_teacher_top128": 0.8910293579101562,
+          "top160_recall_teacher_top128": 0.9555740356445312,
+          "top192_recall_teacher_top128": 0.977783203125,
+          "top224_recall_teacher_top128": 0.9878425598144531,
+          "top256_recall_teacher_top128": 0.9931678771972656,
+          "top384_recall_teacher_top128": 0.9989128112792969,
+          "top512_recall_teacher_top128": 0.9997444152832031
+        },
+        "raw": {
+          "cosine": 0.9877884984016418,
+          "top128_recall_teacher_top128": 0.911773681640625,
+          "top160_recall_teacher_top128": 0.9588088989257812,
+          "top192_recall_teacher_top128": 0.9779205322265625,
+          "top224_recall_teacher_top128": 0.9876136779785156,
+          "top256_recall_teacher_top128": 0.9928855895996094,
+          "top384_recall_teacher_top128": 0.9987525939941406,
+          "top512_recall_teacher_top128": 0.9997215270996094
+        }
+      },
+      "task": "TRECCOVID",
+      "train_docs": 8192
+    }
+  ]
+}

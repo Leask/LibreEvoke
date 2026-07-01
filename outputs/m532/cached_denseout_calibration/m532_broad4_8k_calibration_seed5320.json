@@ -1,0 +1,230 @@
+{
+  "config": {
+    "active_dims": 128,
+    "cache_manifest": "/home/huoju/leask/runs/ii42-m531-corpus-denseout-cache-v1/broad4_8k/m531_broad4_8k_cache_seed5310.json",
+    "calibrators": [
+      "identity",
+      "diagonal",
+      "procrustes",
+      "ridge"
+    ],
+    "ridge_alpha": 0.01
+  },
+  "created_at": "2026-06-29T22:53:54Z",
+  "elapsed_seconds": 6.886,
+  "summary": {
+    "best_calibrator": "identity",
+    "calibrator_macro": {
+      "diagonal": {
+        "active_jaccard": 0.8896896558059418,
+        "active_magnitude_cosine": 0.9974966226396208,
+        "active_recall": 0.9361924175404909,
+        "cosine": 0.991271048784256,
+        "mse": 1.7048854033419047e-05,
+        "sign_accuracy_on_target_active": 0.9999671002146614,
+        "signed_active_recall": 0.9361924175404909
+      },
+      "identity": {
+        "active_jaccard": 0.8914668904939541,
+        "active_magnitude_cosine": 0.9974459029840527,
+        "active_recall": 0.9370714322165334,
+        "cosine": 0.991237074136734,
+        "mse": 1.7115175978688058e-05,
+        "sign_accuracy_on_target_active": 0.9999671002146614,
+        "signed_active_recall": 0.9370714322165334
+      },
+      "procrustes": {
+        "active_jaccard": 0.8770518915787029,
+        "active_magnitude_cosine": 0.9974965184627615,
+        "active_recall": 0.9296350795698364,
+        "cosine": 0.9911829084157944,
+        "mse": 1.7221013195012347e-05,
+        "sign_accuracy_on_target_active": 0.9999690075632942,
+        "signed_active_recall": 0.9296350795698364
+      },
+      "ridge": {
+        "active_jaccard": 0.8585062625547288,
+        "active_magnitude_cosine": 0.9973922035564727,
+        "active_recall": 0.9196551429780192,
+        "cosine": 0.9906226992607117,
+        "mse": 1.8315168972549145e-05,
+        "sign_accuracy_on_target_active": 0.9999730596898502,
+        "signed_active_recall": 0.9196551429780192
+      }
+    }
+  },
+  "units": [
+    {
+      "calibrators": {
+        "diagonal": {
+          "active_jaccard": 0.9083642760760222,
+          "active_magnitude_cosine": 0.9972064737230539,
+          "active_recall": 0.9457168579101562,
+          "cosine": 0.9906750917434692,
+          "mse": 1.8212844224763103e-05,
+          "sign_accuracy_on_target_active": 0.9999198913574219,
+          "signed_active_recall": 0.9457168579101562
+        },
+        "identity": {
+          "active_jaccard": 0.9104475591354498,
+          "active_magnitude_cosine": 0.9971736491133925,
+          "active_recall": 0.9467964172363281,
+          "cosine": 0.9906542301177979,
+          "mse": 1.825360959628597e-05,
+          "sign_accuracy_on_target_active": 0.9999198913574219,
+          "signed_active_recall": 0.9467964172363281
+        },
+        "procrustes": {
+          "active_jaccard": 0.8940430126586775,
+          "active_magnitude_cosine": 0.997178900783183,
+          "active_recall": 0.9382095336914062,
+          "cosine": 0.9904556274414062,
+          "mse": 1.864149271568749e-05,
+          "sign_accuracy_on_target_active": 0.9999275207519531,
+          "signed_active_recall": 0.9382095336914062
+        },
+        "ridge": {
+          "active_jaccard": 0.8695540643960311,
+          "active_magnitude_cosine": 0.9970346257614437,
+          "active_recall": 0.9250221252441406,
+          "cosine": 0.9897157549858093,
+          "mse": 2.0086628865101375e-05,
+          "sign_accuracy_on_target_active": 0.9999313354492188,
+          "signed_active_recall": 0.9250221252441406
+        }
+      },
+      "eval_docs": 2048,
+      "task": "FiQA2018",
+      "train_docs": 8192
+    },
+    {
+      "calibrators": {
+        "diagonal": {
+          "active_jaccard": 0.9065551528529544,
+          "active_magnitude_cosine": 0.9981329805870769,
+          "active_recall": 0.9468685165975104,
+          "cosine": 0.9936978220939636,
+          "mse": 1.2309022167755757e-05,
+          "sign_accuracy_on_target_active": 0.9999675829875518,
+          "signed_active_recall": 0.9468685165975104
+        },
+        "identity": {
+          "active_jaccard": 0.9077057226577099,
+          "active_magnitude_cosine": 0.9981058463763399,
+          "active_recall": 0.9474358143153527,
+          "cosine": 0.993679940700531,
+          "mse": 1.2343904927547555e-05,
+          "sign_accuracy_on_target_active": 0.9999675829875518,
+          "signed_active_recall": 0.9474358143153527
+        },
+        "procrustes": {
+          "active_jaccard": 0.8950411457933024,
+          "active_magnitude_cosine": 0.9981268959668662,
+          "active_recall": 0.9408875778008299,
+          "cosine": 0.9935888051986694,
+          "mse": 1.2521951248345431e-05,
+          "sign_accuracy_on_target_active": 0.9999675829875518,
+          "signed_active_recall": 0.9408875778008299
+        },
+        "ridge": {
+          "active_jaccard": 0.8794379433547131,
+          "active_magnitude_cosine": 0.9980590124595214,
+          "active_recall": 0.93263744813278,
+          "cosine": 0.9932053685188293,
+          "mse": 1.3270821909827646e-05,
+          "sign_accuracy_on_target_active": 0.9999837914937759,
+          "signed_active_recall": 0.93263744813278
+        }
+      },
+      "eval_docs": 482,
+      "task": "ArguAna",
+      "train_docs": 8192
+    },
+    {
+      "calibrators": {
+        "diagonal": {
+          "active_jaccard": 0.8981288297446577,
+          "active_magnitude_cosine": 0.9979688585444819,
+          "active_recall": 0.9418144226074219,
+          "cosine": 0.9928648471832275,
+          "mse": 1.3936056348029524e-05,
+          "sign_accuracy_on_target_active": 0.9999885559082031,
+          "signed_active_recall": 0.9418144226074219
+        },
+        "identity": {
+          "active_jaccard": 0.8990701375477865,
+          "active_magnitude_cosine": 0.9979002666659653,
+          "active_recall": 0.9422798156738281,
+          "cosine": 0.9928256273269653,
+          "mse": 1.4012560313858557e-05,
+          "sign_accuracy_on_target_active": 0.9999885559082031,
+          "signed_active_recall": 0.9422798156738281
+        },
+        "procrustes": {
+          "active_jaccard": 0.8864494161582311,
+          "active_magnitude_cosine": 0.9979417078138795,
+          "active_recall": 0.9357109069824219,
+          "cosine": 0.9926831126213074,
+          "mse": 1.4290984836407006e-05,
+          "sign_accuracy_on_target_active": 0.9999847412109375,
+          "signed_active_recall": 0.9357109069824219
+        },
+        "ridge": {
+          "active_jaccard": 0.8692270569499665,
+          "active_magnitude_cosine": 0.9978453853109386,
+          "active_recall": 0.9264144897460938,
+          "cosine": 0.9921847581863403,
+          "mse": 1.5264333342202008e-05,
+          "sign_accuracy_on_target_active": 0.9999847412109375,
+          "signed_active_recall": 0.9264144897460938
+        }
+      },
+      "eval_docs": 2048,
+      "task": "SCIDOCS",
+      "train_docs": 8192
+    },
+    {
+      "calibrators": {
+        "diagonal": {
+          "active_jaccard": 0.845710364550133,
+          "active_magnitude_cosine": 0.9966781777038705,
+          "active_recall": 0.910369873046875,
+          "cosine": 0.9878464341163635,
+          "mse": 2.3737493393127806e-05,
+          "sign_accuracy_on_target_active": 0.9999923706054688,
+          "signed_active_recall": 0.910369873046875
+        },
+        "identity": {
+          "active_jaccard": 0.8486441426348704,
+          "active_magnitude_cosine": 0.996603849780513,
+          "active_recall": 0.911773681640625,
+          "cosine": 0.9877884984016418,
+          "mse": 2.3850629077060148e-05,
+          "sign_accuracy_on_target_active": 0.9999923706054688,
+          "signed_active_recall": 0.911773681640625
+        },
+        "procrustes": {
+          "active_jaccard": 0.8326739917046004,
+          "active_magnitude_cosine": 0.9967385692871176,
+          "active_recall": 0.9037322998046875,
+          "cosine": 0.9880040884017944,
+          "mse": 2.342962397960946e-05,
+          "sign_accuracy_on_target_active": 0.9999961853027344,
+          "signed_active_recall": 0.9037322998046875
+        },
+        "ridge": {
+          "active_jaccard": 0.8158059855182045,
+          "active_magnitude_cosine": 0.9966297906939872,
+          "active_recall": 0.8945465087890625,
+          "cosine": 0.9873849153518677,
+          "mse": 2.4638891773065552e-05,
+          "sign_accuracy_on_target_active": 0.9999923706054688,
+          "signed_active_recall": 0.8945465087890625
+        }
+      },
+      "eval_docs": 2048,
+      "task": "TRECCOVID",
+      "train_docs": 8192
+    }
+  ]
+}

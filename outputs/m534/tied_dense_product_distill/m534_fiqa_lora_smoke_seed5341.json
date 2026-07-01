@@ -1,0 +1,133 @@
+{
+  "config": {
+    "active_dims": 128,
+    "adapter": "lora",
+    "eval_doc_rows": 512,
+    "max_doc_rows_per_task": 2048,
+    "model_name": "perplexity-ai/pplx-embed-v1-0.6B",
+    "model_revision": "2c4d510dd4a732063c31a0f70193e35067b51fd8",
+    "shared_root": "/home/huoju/leask/runs/mteb-eng-v2-retrieval-history-p0-v1/_shared/tasks",
+    "tasks": [
+      "FiQA2018"
+    ],
+    "teacher_surface": "row_int8"
+  },
+  "created_at": "2026-06-29T23:15:59Z",
+  "elapsed_seconds": 213.609,
+  "initial_summary": {
+    "active_jaccard": 0.9098890439502116,
+    "active_magnitude_cosine": 0.9970015825238079,
+    "active_recall": 0.9459991455078125,
+    "cosine": 0.9902647733688354,
+    "mse": 1.9014265490113758e-05,
+    "sign_accuracy_on_target_active": 0.99981689453125,
+    "signed_active_recall": 0.9459991455078125
+  },
+  "summary": {
+    "active_jaccard": 0.9098890439502116,
+    "active_magnitude_cosine": 0.9970015825238079,
+    "active_recall": 0.9459991455078125,
+    "cosine": 0.9902647733688354,
+    "mse": 1.9014265490113758e-05,
+    "sign_accuracy_on_target_active": 0.99981689453125,
+    "signed_active_recall": 0.9459991455078125
+  },
+  "training": {
+    "adapter": "lora",
+    "best_active_recall": 0.94599915,
+    "best_cosine": 0.99026477,
+    "best_epoch": 0,
+    "device": "cuda",
+    "epochs": 2,
+    "initial_active_recall": 0.94599915,
+    "initial_cosine": 0.99026477,
+    "lora_alpha": 16.0,
+    "lora_dropout": 0.05,
+    "lora_modules": [
+      "layer26.self_attn.q_proj",
+      "layer26.self_attn.k_proj",
+      "layer26.self_attn.v_proj",
+      "layer26.self_attn.o_proj",
+      "layer26.mlp.gate_proj",
+      "layer26.mlp.up_proj",
+      "layer26.mlp.down_proj",
+      "layer27.self_attn.q_proj",
+      "layer27.self_attn.k_proj",
+      "layer27.self_attn.v_proj",
+      "layer27.self_attn.o_proj",
+      "layer27.mlp.gate_proj",
+      "layer27.mlp.up_proj",
+      "layer27.mlp.down_proj"
+    ],
+    "lora_rank": 8,
+    "product_shape": "tied_dense_coordinates",
+    "rows": 2048,
+    "total_parameters": 597458944,
+    "trace": [
+      {
+        "epoch": 0,
+        "eval_active_jaccard": 0.90988904,
+        "eval_active_magnitude_cosine": 0.99700158,
+        "eval_active_recall": 0.94599915,
+        "eval_cosine": 0.99026477,
+        "eval_mse": 1.901e-05,
+        "eval_sign_accuracy_on_target_active": 0.99981689,
+        "eval_signed_active_recall": 0.94599915
+      },
+      {
+        "active_bce": 0.27448919,
+        "active_magnitude": 2.65e-06,
+        "cosine": 0.00867669,
+        "epoch": 1,
+        "eval_active_jaccard": 0.89158985,
+        "eval_active_magnitude_cosine": 0.99671215,
+        "eval_active_recall": 0.93652344,
+        "eval_cosine": 0.9898684,
+        "eval_mse": 1.979e-05,
+        "eval_sign_accuracy_on_target_active": 0.99980164,
+        "eval_signed_active_recall": 0.93652344,
+        "inactive": 0.00047626,
+        "loss": 0.49462786,
+        "mse": 1.599e-05,
+        "relational": 0.00015995,
+        "sign": 0.26196096
+      },
+      {
+        "active_bce": 0.27252671,
+        "active_magnitude": 2.81e-06,
+        "cosine": 0.00882658,
+        "epoch": 2,
+        "eval_active_jaccard": 0.88242184,
+        "eval_active_magnitude_cosine": 0.99655628,
+        "eval_active_recall": 0.93162537,
+        "eval_cosine": 0.98960805,
+        "eval_mse": 2.03e-05,
+        "eval_sign_accuracy_on_target_active": 0.99980164,
+        "eval_signed_active_recall": 0.93162537,
+        "inactive": 0.00047096,
+        "loss": 0.49165284,
+        "mse": 1.629e-05,
+        "relational": 0.00017312,
+        "sign": 0.2606312
+      }
+    ],
+    "train_last_layers": 2,
+    "trainable_parameters": 1409024
+  },
+  "units": [
+    {
+      "diagnostics": {
+        "active_jaccard": 0.9098890439502116,
+        "active_magnitude_cosine": 0.9970015825238079,
+        "active_recall": 0.9459991455078125,
+        "cosine": 0.9902647733688354,
+        "mse": 1.9014265490113758e-05,
+        "sign_accuracy_on_target_active": 0.99981689453125,
+        "signed_active_recall": 0.9459991455078125
+      },
+      "eval_docs": 512,
+      "task": "FiQA2018",
+      "train_docs": 2048
+    }
+  ]
+}

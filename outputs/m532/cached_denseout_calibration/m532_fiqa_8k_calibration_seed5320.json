@@ -1,0 +1,101 @@
+{
+  "config": {
+    "active_dims": 128,
+    "cache_manifest": "/home/huoju/leask/runs/ii42-m531-corpus-denseout-cache-v1/fiqa_8k/m531_fiqa_8k_cache_seed5310.json",
+    "calibrators": [
+      "identity",
+      "diagonal",
+      "procrustes",
+      "ridge"
+    ],
+    "ridge_alpha": 0.01
+  },
+  "created_at": "2026-06-29T22:32:20Z",
+  "elapsed_seconds": 2.02,
+  "summary": {
+    "best_calibrator": "identity",
+    "calibrator_macro": {
+      "diagonal": {
+        "active_jaccard": 0.9083642760760222,
+        "active_magnitude_cosine": 0.9972064737230539,
+        "active_recall": 0.9457168579101562,
+        "cosine": 0.9906750917434692,
+        "mse": 1.8212844224763103e-05,
+        "sign_accuracy_on_target_active": 0.9999198913574219,
+        "signed_active_recall": 0.9457168579101562
+      },
+      "identity": {
+        "active_jaccard": 0.9104475591354498,
+        "active_magnitude_cosine": 0.9971736491133925,
+        "active_recall": 0.9467964172363281,
+        "cosine": 0.9906542301177979,
+        "mse": 1.825360959628597e-05,
+        "sign_accuracy_on_target_active": 0.9999198913574219,
+        "signed_active_recall": 0.9467964172363281
+      },
+      "procrustes": {
+        "active_jaccard": 0.8940430126586775,
+        "active_magnitude_cosine": 0.997178900783183,
+        "active_recall": 0.9382095336914062,
+        "cosine": 0.9904556274414062,
+        "mse": 1.864149271568749e-05,
+        "sign_accuracy_on_target_active": 0.9999275207519531,
+        "signed_active_recall": 0.9382095336914062
+      },
+      "ridge": {
+        "active_jaccard": 0.8695540643960311,
+        "active_magnitude_cosine": 0.9970346257614437,
+        "active_recall": 0.9250221252441406,
+        "cosine": 0.9897157549858093,
+        "mse": 2.0086628865101375e-05,
+        "sign_accuracy_on_target_active": 0.9999313354492188,
+        "signed_active_recall": 0.9250221252441406
+      }
+    }
+  },
+  "units": [
+    {
+      "calibrators": {
+        "diagonal": {
+          "active_jaccard": 0.9083642760760222,
+          "active_magnitude_cosine": 0.9972064737230539,
+          "active_recall": 0.9457168579101562,
+          "cosine": 0.9906750917434692,
+          "mse": 1.8212844224763103e-05,
+          "sign_accuracy_on_target_active": 0.9999198913574219,
+          "signed_active_recall": 0.9457168579101562
+        },
+        "identity": {
+          "active_jaccard": 0.9104475591354498,
+          "active_magnitude_cosine": 0.9971736491133925,
+          "active_recall": 0.9467964172363281,
+          "cosine": 0.9906542301177979,
+          "mse": 1.825360959628597e-05,
+          "sign_accuracy_on_target_active": 0.9999198913574219,
+          "signed_active_recall": 0.9467964172363281
+        },
+        "procrustes": {
+          "active_jaccard": 0.8940430126586775,
+          "active_magnitude_cosine": 0.997178900783183,
+          "active_recall": 0.9382095336914062,
+          "cosine": 0.9904556274414062,
+          "mse": 1.864149271568749e-05,
+          "sign_accuracy_on_target_active": 0.9999275207519531,
+          "signed_active_recall": 0.9382095336914062
+        },
+        "ridge": {
+          "active_jaccard": 0.8695540643960311,
+          "active_magnitude_cosine": 0.9970346257614437,
+          "active_recall": 0.9250221252441406,
+          "cosine": 0.9897157549858093,
+          "mse": 2.0086628865101375e-05,
+          "sign_accuracy_on_target_active": 0.9999313354492188,
+          "signed_active_recall": 0.9250221252441406
+        }
+      },
+      "eval_docs": 2048,
+      "task": "FiQA2018",
+      "train_docs": 8192
+    }
+  ]
+}

@@ -1,0 +1,92 @@
+{
+  "config": {
+    "active_dims": 128,
+    "adapter": "head",
+    "eval_doc_rows": 256,
+    "fix_mistral_regex": true,
+    "max_doc_rows_per_task": 512,
+    "model_name": "perplexity-ai/pplx-embed-v1-0.6B",
+    "model_revision": "2c4d510dd4a732063c31a0f70193e35067b51fd8",
+    "shared_root": "/workspace/leask/runs/mteb-eng-v2-retrieval-history-p0-v1/_shared/tasks",
+    "tasks": [
+      "FiQA2018"
+    ],
+    "teacher_surface": "row_int8"
+  },
+  "created_at": "2026-06-29T20:29:12Z",
+  "elapsed_seconds": 75.735,
+  "summary": {
+    "active_jaccard": 0.7048098344570377,
+    "active_magnitude_cosine": 0.9914493542164564,
+    "active_recall": 0.824951171875,
+    "dense_cosine": 0.9872734546661377,
+    "dense_mse": 2.485667573637329e-05,
+    "sign_accuracy_on_target_active": 0.99993896484375,
+    "signed_active_recall": 0.824951171875,
+    "support_cosine": 0.9710663557052612,
+    "support_mse": 5.5810862249927595e-05
+  },
+  "target_mode": "dense_signed",
+  "training": {
+    "active_bce_trace": [
+      0.96520898
+    ],
+    "active_magnitude_trace": [
+      8.19e-06
+    ],
+    "adapter": "head",
+    "dense_cosine_trace": [
+      0.01449936
+    ],
+    "dense_mse_trace": [
+      2.832e-05
+    ],
+    "device": "cuda",
+    "epochs": 1,
+    "inactive_trace": [
+      0.00047106
+    ],
+    "lora_modules": [],
+    "loss_trace": [
+      0.50846718
+    ],
+    "posting_head": "dense_output_linear",
+    "posting_init": "identity",
+    "rows": 512,
+    "sign_trace": [
+      0.27093515
+    ],
+    "support_cosine_trace": [
+      0.02798417
+    ],
+    "support_mse_trace": [
+      5.415e-05
+    ],
+    "total_parameters": 598147072,
+    "train_last_layers": 0,
+    "trainable_parameters": 2097152
+  },
+  "units": [
+    {
+      "diagnostics": {
+        "active_jaccard": 0.7048098344570377,
+        "active_magnitude_cosine": 0.9914493542164564,
+        "active_recall": 0.824951171875,
+        "dense_cosine": 0.9872734546661377,
+        "dense_mse": 2.485667573637329e-05,
+        "sign_accuracy_on_target_active": 0.99993896484375,
+        "signed_active_recall": 0.824951171875,
+        "support_cosine": 0.9710663557052612,
+        "support_mse": 5.5810862249927595e-05
+      },
+      "eval_docs": 256,
+      "target_metadata": {
+        "mode": "dense_signed",
+        "target": "row_int8_dense_coordinates",
+        "teacher_surface": "row_int8"
+      },
+      "task": "FiQA2018",
+      "train_docs": 512
+    }
+  ]
+}

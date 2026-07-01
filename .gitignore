@@ -8,3 +8,4 @@
 /upstream_bm25s/
 /dist/
 /.local/
+/outputs/**/*.npz

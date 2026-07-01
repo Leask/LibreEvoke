@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
+import copy
 from dataclasses import dataclass
+import gc
+import heapq
+import math
+import multiprocessing as mp
 import random
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -18,6 +23,7 @@ from research_sae_m1020_token_hidden_posting_sae import (
     TopKTokenSAE,
     atom_bm25_rankings,
     average,
+    bm25_impact,
     bm25_idf,
     build_atom_index,
     build_lexical_index,
@@ -29,6 +35,7 @@ from research_sae_m1020_token_hidden_posting_sae import (
     normalize_scores,
     pool_text_atoms,
     resolve_device,
+    tokenize_text,
     text_of,
     unified_rankings,
 )
@@ -45,6 +52,7 @@ from research_sae_m321_atom_pruning_diagnostic import (
 
 
 METRICS = ('recall_at_100', 'mrr_at_20', 'ndcg_at_10', 'map_at_100')
+CANDIDATE_FEATURE_SCHEMA_VERSION = 2
 QUERY_SUMMARY_FEATURE_INDICES = (
     0,   # BM25 normalized score.
     1,   # Atom normalized score.
@@ -64,6 +72,14 @@ QUERY_SUMMARY_FEATURE_INDICES = (
     21,  # Rare atom overlap ratio.
 )
 QUERY_SUMMARY_FEATURE_DIM = 4 + 2 * len(QUERY_SUMMARY_FEATURE_INDICES)
+
+
+def qualified_query_id(dataset: str, query_id: str) -> str:
+    return f'{dataset}::{query_id}'
+
+
+def qualified_example_query_id(example: 'QueryExample') -> str:
+    return qualified_query_id(example.dataset, example.query_id)
 
 
 def query_summary_features(
@@ -94,6 +110,7 @@ class QueryExample:
     labels: torch.Tensor
     sources: torch.Tensor
     teacher_scores: torch.Tensor
+    core_mask: torch.Tensor | None = None
 
 
 class CandidatePoolScorer(nn.Module):
@@ -178,6 +195,15 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--device', default='cuda')
     parser.add_argument('--seed', type=int, default=1050)
+    parser.add_argument(
+        '--split-seed',
+        type=int,
+        help=(
+            'Optional seed used only for query train/heldout splitting and '
+            'dataset row sampling. When omitted, --seed preserves the legacy '
+            'behavior.'
+        ),
+    )
     parser.add_argument('--max-length', type=int, default=256)
     parser.add_argument('--hidden-batch-size', type=int, default=16)
     parser.add_argument('--doc-post-active-k', type=int, default=96)
@@ -193,6 +219,43 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--sae-scale', type=float, action='append', default=[])
     parser.add_argument('--max-atom-df-ratio', type=float, action='append')
     parser.add_argument('--candidate-k', type=int, default=160)
+    parser.add_argument(
+        '--feature-rank-reference-k',
+        type=int,
+        default=0,
+        help=(
+            'Optional rank-proximity denominator for candidate features. '
+            'When unset, rank-proximity uses --candidate-k and preserves '
+            'legacy behavior. Use this to test deeper candidate pools while '
+            'keeping the old top-k boundary semantics.'
+        ),
+    )
+    parser.add_argument(
+        '--feature-core-k',
+        type=int,
+        default=0,
+        help=(
+            'Optional old-core candidate boundary exposed as extra features. '
+            'This lets K1000 experiments distinguish the original K160-style '
+            'core candidates from deeper rescue candidates.'
+        ),
+    )
+    parser.add_argument(
+        '--ranking-policy',
+        choices=['score', 'core_quota'],
+        default='score',
+        help=(
+            'Final ranking policy. score preserves legacy behavior. '
+            'core_quota reserves top-k slots for old-core candidates before '
+            'filling remaining slots from the full candidate pool.'
+        ),
+    )
+    parser.add_argument(
+        '--ranking-core-quota',
+        type=int,
+        default=0,
+        help='Top-k slots reserved for core candidates when using core_quota.',
+    )
     parser.add_argument('--hidden-dim', type=int, default=48)
     parser.add_argument('--epochs', type=int, default=240)
     parser.add_argument('--eval-every', type=int, default=40)
@@ -241,6 +304,13 @@ def parse_args() -> argparse.Namespace:
                         default=0.03)
     parser.add_argument('--bm25-positive-rescue-hard-negatives', type=int,
                         default=24)
+    parser.add_argument('--explicit-admission-weight', type=float, default=0.0)
+    parser.add_argument('--explicit-admission-margin', type=float,
+                        default=0.03)
+    parser.add_argument('--explicit-admission-positive-cutoff', type=int,
+                        default=20)
+    parser.add_argument('--explicit-admission-hard-negatives-per-family',
+                        type=int, default=12)
     parser.add_argument('--adaptive-bm25-preservation-max-weight', type=float,
                         default=0.0)
     parser.add_argument('--adaptive-bm25-preservation-base-weight', type=float,
@@ -252,6 +322,76 @@ def parse_args() -> argparse.Namespace:
                         default=[])
     parser.add_argument('--boundary-margin', type=float, default=0.03)
     parser.add_argument('--boundary-negatives-per-cutoff', type=int, default=0)
+    parser.add_argument('--rank-discount-admission-weight', type=float,
+                        default=0.0)
+    parser.add_argument('--rank-discount-admission-cutoff', type=int,
+                        default=100)
+    parser.add_argument('--rank-discount-admission-margin', type=float,
+                        default=0.03)
+    parser.add_argument('--rank-discount-admission-negatives', type=int,
+                        default=32)
+    parser.add_argument('--lambda-rank-weight', type=float, default=0.0)
+    parser.add_argument('--lambda-rank-cutoff', type=int, default=100)
+    parser.add_argument('--lambda-rank-negatives', type=int, default=64)
+    parser.add_argument('--lambda-rank-margin', type=float, default=0.03)
+    parser.add_argument(
+        '--posthoc-anchor-alpha',
+        type=float,
+        action='append',
+        default=[],
+        help=(
+            'Evaluate extra post-hoc rows ranked by scorer score plus '
+            'alpha times the BM25+0.5*atom anchor. Training and early stop '
+            'still use the normal scorer row.'
+        ),
+    )
+    parser.add_argument(
+        '--posthoc-anchor-policy',
+        choices=[
+            'bm25_heavy',
+            'atom_heavy',
+            'overlap_heavy',
+            'anchor_spread',
+            'bm25_or_overlap',
+            'teacher_overlap',
+        ],
+        action='append',
+        default=[],
+        help=(
+            'Evaluate extra post-hoc rows with a query-shape adaptive anchor '
+            'alpha. The policy picks either --posthoc-anchor-policy-low-alpha '
+            'or --posthoc-anchor-policy-high-alpha for each query.'
+        ),
+    )
+    parser.add_argument('--posthoc-anchor-policy-low-alpha', type=float,
+                        default=0.03)
+    parser.add_argument('--posthoc-anchor-policy-high-alpha', type=float,
+                        default=0.18)
+    parser.add_argument(
+        '--posthoc-learned-anchor-policy',
+        choices=['ndcg_map', 'ndcg', 'map', 'mrr', 'recall'],
+        action='append',
+        default=[],
+        help=(
+            'Train a small query-level post-hoc gate on train queries to pick '
+            'between low/high anchor alpha. The scorer training objective is '
+            'unchanged; this only adds extra evaluation rows.'
+        ),
+    )
+    parser.add_argument('--posthoc-learned-anchor-low-alpha', type=float,
+                        default=0.03)
+    parser.add_argument('--posthoc-learned-anchor-high-alpha', type=float,
+                        default=0.18)
+    parser.add_argument('--posthoc-learned-anchor-min-delta', type=float,
+                        default=0.0)
+    parser.add_argument('--posthoc-learned-anchor-threshold', type=float,
+                        action='append', default=[])
+    parser.add_argument('--posthoc-learned-anchor-epochs', type=int,
+                        default=250)
+    parser.add_argument('--posthoc-learned-anchor-lr', type=float,
+                        default=0.05)
+    parser.add_argument('--posthoc-learned-anchor-l2', type=float,
+                        default=1.0e-3)
     parser.add_argument('--margin', type=float, default=0.05)
     parser.add_argument('--hard-negatives', type=int, default=48)
     parser.add_argument('--hard-negatives-per-source', type=int, default=0)
@@ -287,6 +427,42 @@ def parse_args() -> argparse.Namespace:
             'This cache sits above --surface-cache-dir and avoids rebuilding '
             'BM25 rankings, atom postings, and candidate feature inputs '
             'across scorer-loss sweeps.'
+        ),
+    )
+    parser.add_argument(
+        '--compact-candidate-score-maps',
+        action='store_true',
+        help=(
+            'When materializing a candidate cache, keep only scores needed '
+            'for BM25, atom, and configured unified top-k candidate unions. '
+            'This preserves the configured candidate surface while avoiding '
+            'all-query full touched-doc score maps on large corpora.'
+        ),
+    )
+    parser.add_argument(
+        '--cache-active-query-rows-only',
+        action='store_true',
+        help=(
+            'Materialize candidate cache rows only for sampled train queries '
+            'and heldout queries. This avoids ranking unused train queries '
+            'on large broad-corpus datasets.'
+        ),
+    )
+    parser.add_argument(
+        '--compact-score-workers',
+        type=int,
+        default=1,
+        help=(
+            'Worker processes used by compact candidate score materialization. '
+            'Values above 1 use forked workers that share read-only indexes.'
+        ),
+    )
+    parser.add_argument(
+        '--prepare-cache-only',
+        action='store_true',
+        help=(
+            'Build or validate surface/candidate caches and exit before '
+            'training. This is intended for distributed cache materialization.'
         ),
     )
     parser.add_argument(
@@ -330,12 +506,12 @@ def add_top_doc_indices(
     *,
     top_k: int,
 ) -> None:
-    ranked = sorted(
+    ranked = heapq.nlargest(
+        top_k,
         scores.items(),
         key=lambda item: (float(item[1]), -int(item[0])),
-        reverse=True,
     )
-    for doc_index, _score in ranked[:top_k]:
+    for doc_index, _score in ranked:
         candidates.add(int(doc_index))
 
 
@@ -351,18 +527,346 @@ def add_unified_candidates(
         return
     doc_indexes = set(lex_norm) | set(atom_norm)
     for scale in scales:
-        scores = {
-            doc_index: (
-                float(lex_norm.get(doc_index, 0.0))
-                + float(scale) * float(atom_norm.get(doc_index, 0.0))
+        ranked = heapq.nlargest(
+            top_k,
+            (
+                (
+                    doc_index,
+                    (
+                        float(lex_norm.get(doc_index, 0.0))
+                        + float(scale) * float(atom_norm.get(doc_index, 0.0))
+                    ),
+                )
+                for doc_index in doc_indexes
+            ),
+            key=lambda item: (float(item[1]), -int(item[0])),
+        )
+        for doc_index, _score in ranked:
+            candidates.add(int(doc_index))
+
+
+def ranking_from_score_map(
+    scores: Mapping[int, float],
+    *,
+    doc_ids: Sequence[str],
+    top_k: int,
+) -> list[tuple[str, float]]:
+    heap: list[tuple[float, str]] = []
+    for doc_index, score in scores.items():
+        item = (float(score), doc_ids[int(doc_index)])
+        if len(heap) < top_k:
+            heapq.heappush(heap, item)
+        elif item > heap[0]:
+            heapq.heapreplace(heap, item)
+    return [
+        (doc_id, score)
+        for score, doc_id in sorted(heap, reverse=True)
+    ]
+
+
+def add_ranking_doc_indices(
+    candidates: set[int],
+    ranking: Sequence[tuple[str, float]],
+    *,
+    doc_index_by_id: Mapping[str, int],
+) -> None:
+    for doc_id, _score in ranking:
+        doc_index = doc_index_by_id.get(doc_id)
+        if doc_index is not None:
+            candidates.add(int(doc_index))
+
+
+def lexical_score_map_for_query(
+    row: Mapping[str, Any],
+    index: Mapping[str, Any],
+    *,
+    k1: float,
+    b: float,
+) -> tuple[dict[int, float], int]:
+    postings = index['postings']
+    doc_lens = index['doc_lens']
+    avgdl = float(index['avgdl'])
+    df = index['df']
+    doc_count = len(index['doc_ids'])
+    scores: dict[int, float] = defaultdict(float)
+    postings_seen = 0
+    for term in sorted(set(tokenize_text(text_of(row)))):
+        idf = bm25_idf(int(df.get(term, 0)), doc_count)
+        for doc_index, tf in postings.get(term, []):
+            postings_seen += 1
+            scores[int(doc_index)] += bm25_impact(
+                tf=float(tf),
+                doc_len=float(doc_lens[int(doc_index)]),
+                avgdl=avgdl,
+                idf=idf,
+                k1=k1,
+                b=b,
             )
-            for doc_index in doc_indexes
-        }
-        add_top_doc_indices(candidates, scores, top_k=top_k)
+    return dict(scores), postings_seen
+
+
+def atom_score_map_for_query(
+    query_vector: Sequence[tuple[int, float]],
+    index: Mapping[str, Any],
+    *,
+    k1: float,
+    b: float,
+) -> tuple[dict[int, float], int]:
+    postings = index['postings']
+    doc_lens = index['doc_lens']
+    avgdl = float(index['avgdl'])
+    df = index['df']
+    doc_count = len(index['doc_ids'])
+    scores: dict[int, float] = defaultdict(float)
+    postings_seen = 0
+    max_q = max((abs(weight) for _atom, weight in query_vector), default=1.0)
+    for atom, query_weight in query_vector:
+        idf = bm25_idf(int(df.get(int(atom), 0)), doc_count)
+        q_weight = abs(float(query_weight)) / max(1.0e-8, max_q)
+        for doc_index, tf in postings.get(int(atom), []):
+            postings_seen += 1
+            scores[int(doc_index)] += q_weight * bm25_impact(
+                tf=max(0.0, float(tf)),
+                doc_len=max(0.0, float(doc_lens[int(doc_index)])),
+                avgdl=avgdl,
+                idf=idf,
+                k1=k1,
+                b=b,
+            )
+    return dict(scores), postings_seen
+
+
+_COMPACT_WORKER_STATE: dict[str, Any] = {}
+
+
+def compact_candidate_query_result(
+    query_index: int,
+    state: Mapping[str, Any],
+) -> tuple[
+    list[tuple[str, float]],
+    dict[int, float],
+    int,
+    int,
+    list[tuple[str, float]],
+    dict[int, float],
+    int,
+    int,
+    int,
+]:
+    row = state['query_rows'][query_index]
+    query_vector = state['query_vectors'][query_index]
+    doc_ids = state['doc_ids']
+    doc_index_by_id = state['doc_index_by_id']
+    top_k = int(state['top_k'])
+    k1 = float(state['k1'])
+    b = float(state['b'])
+    lex_scores, lex_postings = lexical_score_map_for_query(
+        row,
+        state['lexical_index'],
+        k1=k1,
+        b=b,
+    )
+    atom_scores, atom_postings = atom_score_map_for_query(
+        query_vector,
+        state['atom_index'],
+        k1=k1,
+        b=b,
+    )
+    lex_ranking = ranking_from_score_map(
+        lex_scores,
+        doc_ids=doc_ids,
+        top_k=top_k,
+    )
+    atom_ranking = ranking_from_score_map(
+        atom_scores,
+        doc_ids=doc_ids,
+        top_k=top_k,
+    )
+    keep: set[int] = set()
+    add_ranking_doc_indices(
+        keep,
+        lex_ranking,
+        doc_index_by_id=doc_index_by_id,
+    )
+    add_ranking_doc_indices(
+        keep,
+        atom_ranking,
+        doc_index_by_id=doc_index_by_id,
+    )
+    add_unified_candidates(
+        keep,
+        lex_norm=normalize_scores(lex_scores),
+        atom_norm=normalize_scores(atom_scores),
+        scales=state['unified_scales'],
+        top_k=top_k,
+    )
+    compact_lex_scores = {
+        doc_index: float(lex_scores[doc_index])
+        for doc_index in keep
+        if doc_index in lex_scores
+    }
+    compact_atom_scores = {
+        doc_index: float(atom_scores[doc_index])
+        for doc_index in keep
+        if doc_index in atom_scores
+    }
+    return (
+        lex_ranking,
+        compact_lex_scores,
+        len(lex_scores),
+        lex_postings,
+        atom_ranking,
+        compact_atom_scores,
+        len(atom_scores),
+        atom_postings,
+        len(keep),
+    )
+
+
+def compact_candidate_query_worker(
+    query_index: int,
+) -> tuple[
+    list[tuple[str, float]],
+    dict[int, float],
+    int,
+    int,
+    list[tuple[str, float]],
+    dict[int, float],
+    int,
+    int,
+    int,
+]:
+    return compact_candidate_query_result(
+        query_index,
+        _COMPACT_WORKER_STATE,
+    )
+
+
+def compact_candidate_rankings(
+    *,
+    query_rows: Sequence[Mapping[str, Any]],
+    query_vectors: Sequence[Sequence[tuple[int, float]]],
+    lexical_index: Mapping[str, Any],
+    atom_index: Mapping[str, Any],
+    top_k: int,
+    k1: float,
+    b: float,
+    unified_scales: Sequence[float],
+    workers: int = 1,
+) -> tuple[
+    list[list[tuple[str, float]]],
+    list[dict[int, float]],
+    dict[str, float],
+    list[list[tuple[str, float]]],
+    list[dict[int, float]],
+    dict[str, float],
+]:
+    doc_ids = [str(value) for value in lexical_index['doc_ids']]
+    doc_index_by_id = {
+        doc_id: index
+        for index, doc_id in enumerate(doc_ids)
+    }
+    state = {
+        'query_rows': query_rows,
+        'query_vectors': query_vectors,
+        'lexical_index': lexical_index,
+        'atom_index': atom_index,
+        'doc_ids': doc_ids,
+        'doc_index_by_id': doc_index_by_id,
+        'top_k': int(top_k),
+        'k1': float(k1),
+        'b': float(b),
+        'unified_scales': list(unified_scales),
+    }
+    lex_rankings: list[list[tuple[str, float]]] = []
+    atom_rankings: list[list[tuple[str, float]]] = []
+    lex_score_maps: list[dict[int, float]] = []
+    atom_score_maps: list[dict[int, float]] = []
+    lex_touched_docs: list[int] = []
+    lex_touched_postings: list[int] = []
+    atom_touched_docs: list[int] = []
+    atom_touched_postings: list[int] = []
+    compact_sizes: list[int] = []
+    total = len(query_rows)
+    worker_count = max(1, int(workers))
+    if worker_count > 1:
+        log(f'compact candidate score workers={worker_count}')
+        global _COMPACT_WORKER_STATE
+        _COMPACT_WORKER_STATE = dict(state)
+        context = mp.get_context('fork')
+        pool: Any = context.Pool(processes=worker_count)
+        result_iter = pool.imap(
+            compact_candidate_query_worker,
+            range(total),
+            chunksize=1,
+        )
+    else:
+        pool = None
+        result_iter = (
+            compact_candidate_query_result(index, state)
+            for index in range(total)
+        )
+    try:
+        for query_index, result in enumerate(result_iter, start=1):
+            (
+                lex_ranking,
+                compact_lex_scores,
+                lex_touched,
+                lex_postings,
+                atom_ranking,
+                compact_atom_scores,
+                atom_touched,
+                atom_postings,
+                compact_size,
+            ) = result
+            lex_rankings.append(lex_ranking)
+            atom_rankings.append(atom_ranking)
+            lex_score_maps.append(compact_lex_scores)
+            atom_score_maps.append(compact_atom_scores)
+            lex_touched_docs.append(lex_touched)
+            lex_touched_postings.append(lex_postings)
+            atom_touched_docs.append(atom_touched)
+            atom_touched_postings.append(atom_postings)
+            compact_sizes.append(compact_size)
+            if query_index % 100 == 0 or query_index == total:
+                log(
+                    'compact candidate scores '
+                    f'query={query_index}/{total} '
+                    f'avg_keep={average(compact_sizes):.1f}',
+                )
+    finally:
+        if pool is not None:
+            pool.close()
+            pool.join()
+            _COMPACT_WORKER_STATE = {}
+    lex_cost = {
+        'avg_touched_docs': average(lex_touched_docs),
+        'avg_postings_touched': average(lex_touched_postings),
+        'avg_compact_docs': average(compact_sizes),
+    }
+    atom_cost = {
+        'avg_touched_docs': average(atom_touched_docs),
+        'avg_postings_touched': average(atom_touched_postings),
+        'avg_compact_docs': average(compact_sizes),
+    }
+    return (
+        lex_rankings,
+        lex_score_maps,
+        lex_cost,
+        atom_rankings,
+        atom_score_maps,
+        atom_cost,
+    )
 
 
 def vector_map(vector: Sequence[tuple[int, float]]) -> dict[int, float]:
     return {int(atom): float(weight) for atom, weight in vector}
+
+
+def signed_log1p(value: float) -> float:
+    if value < 0.0:
+        return -math.log1p(abs(float(value)))
+    return math.log1p(float(value))
 
 
 def load_teacher_rankings(path: Path | None) -> dict[str, dict[str, dict[str, float]]]:
@@ -415,14 +919,35 @@ def overlap_features(
     masses: list[float] = []
     idf_masses: list[float] = []
     ratios: list[float] = []
+    dot = 0.0
+    abs_dot = 0.0
+    idf_dot = 0.0
+    idf_abs_dot = 0.0
     for atom in overlap:
-        mass = min(abs(query[atom]), abs(doc[atom]))
+        query_weight = float(query[atom])
+        doc_weight = float(doc[atom])
+        mass = min(abs(query_weight), abs(doc_weight))
         ratio = float(df.get(atom, 0)) / max(1.0, float(doc_count))
+        idf = bm25_idf(int(df.get(atom, 0)), doc_count)
         masses.append(float(mass))
-        idf_masses.append(float(mass) * bm25_idf(int(df.get(atom, 0)), doc_count))
+        idf_masses.append(float(mass) * idf)
         ratios.append(ratio)
+        dot += query_weight * doc_weight
+        abs_dot += abs(query_weight) * abs(doc_weight)
+        idf_dot += query_weight * doc_weight * idf
+        idf_abs_dot += abs(query_weight) * abs(doc_weight) * idf
     total_mass = sum(masses)
     total_idf = sum(idf_masses)
+    query_mass = sum(abs(float(value)) for value in query.values())
+    doc_mass = sum(abs(float(value)) for value in doc.values())
+    query_idf_mass = sum(
+        abs(float(value)) * bm25_idf(int(df.get(atom, 0)), doc_count)
+        for atom, value in query.items()
+    )
+    doc_idf_mass = sum(
+        abs(float(value)) * bm25_idf(int(df.get(atom, 0)), doc_count)
+        for atom, value in doc.items()
+    )
     max_ratio = max(ratios, default=0.0)
     mean_ratio = average(ratios)
     high_ratio = average([1.0 if value >= 0.25 else 0.0 for value in ratios])
@@ -437,6 +962,14 @@ def overlap_features(
         high_ratio,
         mid_ratio,
         rare_ratio,
+        signed_log1p(dot),
+        torch.log1p(torch.tensor(float(abs_dot))).item(),
+        signed_log1p(idf_dot),
+        torch.log1p(torch.tensor(float(idf_abs_dot))).item(),
+        total_mass / max(1.0e-6, query_mass),
+        total_mass / max(1.0e-6, doc_mass),
+        total_idf / max(1.0e-6, query_idf_mass),
+        total_idf / max(1.0e-6, doc_idf_mass),
     ]
 
 
@@ -452,12 +985,19 @@ def candidate_features(
     df: Mapping[int, int],
     doc_count: int,
     candidate_k: int,
+    feature_rank_reference_k: int = 0,
+    feature_core_k: int = 0,
 ) -> list[float]:
     lex_score = float(lex_norm.get(doc_index, 0.0))
     atom_score = float(atom_norm.get(doc_index, 0.0))
     lex_rank = float(lex_ranks.get(doc_index, candidate_k + 1))
     atom_rank = float(atom_ranks.get(doc_index, candidate_k + 1))
-    rank_floor = float(candidate_k + 1)
+    rank_reference_k = (
+        int(feature_rank_reference_k)
+        if feature_rank_reference_k > 0
+        else int(candidate_k)
+    )
+    rank_floor = float(rank_reference_k + 1)
     overlap = overlap_features(
         query_vector,
         doc_vector,
@@ -466,7 +1006,7 @@ def candidate_features(
     )
     query_count = float(len(query_vector))
     doc_count_atoms = float(len(doc_vector))
-    return [
+    row = [
         lex_score,
         atom_score,
         max(lex_score, atom_score),
@@ -483,6 +1023,25 @@ def candidate_features(
         torch.log1p(torch.tensor(doc_count_atoms)).item(),
         *overlap,
     ]
+    if feature_core_k > 0:
+        core_k = int(feature_core_k)
+        lex_core = 1.0 if lex_rank <= core_k else 0.0
+        atom_core = 1.0 if atom_rank <= core_k else 0.0
+        lex_rescue = 1.0 if core_k < lex_rank <= candidate_k else 0.0
+        atom_rescue = 1.0 if core_k < atom_rank <= candidate_k else 0.0
+        any_core = 1.0 if lex_core > 0.0 or atom_core > 0.0 else 0.0
+        both_core = 1.0 if lex_core > 0.0 and atom_core > 0.0 else 0.0
+        rescue_only = 1.0 if any_core == 0.0 else 0.0
+        row.extend([
+            lex_core,
+            atom_core,
+            any_core,
+            both_core,
+            lex_rescue,
+            atom_rescue,
+            rescue_only,
+        ])
+    return row
 
 
 def build_examples(
@@ -501,6 +1060,8 @@ def build_examples(
     heldout_ids: set[str],
     df: Mapping[int, int],
     candidate_k: int,
+    feature_rank_reference_k: int = 0,
+    feature_core_k: int = 0,
     teacher_rankings: Mapping[str, Mapping[str, float]] | None = None,
     teacher_candidate_k: int = 0,
     teacher_candidate_split: str = 'none',
@@ -587,6 +1148,8 @@ def build_examples(
                 df=df,
                 doc_count=len(doc_ids),
                 candidate_k=candidate_k,
+                feature_rank_reference_k=feature_rank_reference_k,
+                feature_core_k=feature_core_k,
             )
             for doc_index in ordered
         ]
@@ -611,6 +1174,23 @@ def build_examples(
             + 0.5 * float(atom_norm.get(doc_index, 0.0))
             for doc_index in ordered
         ]
+        core_values: list[float] | None = None
+        if feature_core_k > 0:
+            core_values = []
+            for doc_index in ordered:
+                lex_rank = lexical_ranks[query_index].get(
+                    doc_index,
+                    candidate_k + 1,
+                )
+                atom_rank = atom_ranks[query_index].get(
+                    doc_index,
+                    candidate_k + 1,
+                )
+                core_values.append(
+                    1.0
+                    if min(float(lex_rank), float(atom_rank)) <= feature_core_k
+                    else 0.0
+                )
         sources = []
         for doc_index in ordered:
             has_lex = doc_index in lex_norm
@@ -633,6 +1213,11 @@ def build_examples(
             labels=torch.tensor(labels, dtype=torch.float32),
             sources=torch.tensor(sources, dtype=torch.long),
             teacher_scores=torch.tensor(teacher_scores, dtype=torch.float32),
+            core_mask=(
+                torch.tensor(core_values, dtype=torch.bool)
+                if core_values is not None
+                else None
+            ),
         )
         if query_id in train_ids:
             train_examples.append(example)
@@ -671,6 +1256,11 @@ def normalize_examples(
             labels=example.labels.to(device),
             sources=example.sources.to(device),
             teacher_scores=example.teacher_scores.to(device),
+            core_mask=(
+                example.core_mask.to(device)
+                if example.core_mask is not None
+                else None
+            ),
         ))
     return output
 
@@ -744,10 +1334,22 @@ def query_loss(
     adaptive_bm25_positive_rescue_weight: torch.Tensor | None,
     bm25_positive_rescue_margin: float,
     bm25_positive_rescue_hard_negatives: int,
+    explicit_admission_weight: float,
+    explicit_admission_margin: float,
+    explicit_admission_positive_cutoff: int,
+    explicit_admission_hard_negatives_per_family: int,
     boundary_weight: float,
     boundary_cutoffs: Sequence[int],
     boundary_margin: float,
     boundary_negatives_per_cutoff: int,
+    rank_discount_admission_weight: float,
+    rank_discount_admission_cutoff: int,
+    rank_discount_admission_margin: float,
+    rank_discount_admission_negatives: int,
+    lambda_rank_weight: float,
+    lambda_rank_cutoff: int,
+    lambda_rank_negatives: int,
+    lambda_rank_margin: float,
     margin: float,
     hard_negatives: int,
     hard_negatives_per_source: int,
@@ -825,6 +1427,58 @@ def query_loss(
             - rescue_pos_scores[None, :]
             + bm25_positive_rescue_margin,
         ).mean()
+    explicit_admission_loss = scores.sum() * 0.0
+    if explicit_admission_weight > 0.0:
+        # M333 tests a stricter admission objective than generic pairwise
+        # ranking: pull currently missed qrel positives above the exact false
+        # positive families that hurt the final top-k. This keeps dense-teacher
+        # rows as evidence, but does not treat non-qrel dense neighbors as
+        # positives.
+        positive_indices = torch.nonzero(positives, as_tuple=False).flatten()
+        selected_positive_indices = positive_indices
+        if explicit_admission_positive_cutoff > 0:
+            order = torch.argsort(scores.detach(), descending=True)
+            ranks = torch.empty_like(order)
+            ranks[order] = torch.arange(
+                1,
+                int(order.numel()) + 1,
+                device=scores.device,
+            )
+            missed = positive_indices[
+                ranks[positive_indices] > explicit_admission_positive_cutoff
+            ]
+            if missed.numel() > 0:
+                selected_positive_indices = missed
+        selected_pos_scores = scores[selected_positive_indices]
+        family_masks = [
+            negatives & ((sources & 1) != 0),
+            negatives & (((sources & 2) != 0) & ((sources & 1) == 0)),
+            negatives & (teacher_scores > 0.0),
+        ]
+        family_losses: list[torch.Tensor] = []
+        for mask in family_masks:
+            family_indices = torch.nonzero(mask, as_tuple=False).flatten()
+            if family_indices.numel() == 0:
+                continue
+            family_scores = scores[family_indices]
+            if (
+                explicit_admission_hard_negatives_per_family > 0
+                and family_scores.numel()
+                > explicit_admission_hard_negatives_per_family
+            ):
+                with torch.no_grad():
+                    hard = torch.topk(
+                        family_scores.detach(),
+                        k=explicit_admission_hard_negatives_per_family,
+                    ).indices
+                family_scores = family_scores[hard]
+            family_losses.append(F.softplus(
+                family_scores[:, None]
+                - selected_pos_scores[None, :]
+                + explicit_admission_margin,
+            ).mean())
+        if family_losses:
+            explicit_admission_loss = torch.stack(family_losses).mean()
     boundary_loss = scores.sum() * 0.0
     wanted_cutoffs = sorted({
         int(cutoff)
@@ -864,6 +1518,97 @@ def query_loss(
             ).mean())
         if boundary_losses:
             boundary_loss = torch.stack(boundary_losses).mean()
+    rank_discount_admission_loss = scores.sum() * 0.0
+    if rank_discount_admission_weight > 0.0:
+        # Boundary loss treats each selected top-k false positive equally.
+        # This term weights current high-rank non-qrels by DCG discount, making
+        # mistakes near rank 1 more expensive than mistakes near rank 100.
+        order = torch.argsort(scores.detach(), descending=True)
+        cutoff = min(
+            max(1, int(rank_discount_admission_cutoff)),
+            int(order.numel()),
+        )
+        top_indices = order[:cutoff]
+        neg_mask = negatives[top_indices]
+        rank_neg_indices = top_indices[neg_mask]
+        if rank_neg_indices.numel() > 0:
+            if (
+                rank_discount_admission_negatives > 0
+                and rank_neg_indices.numel() > rank_discount_admission_negatives
+            ):
+                rank_neg_indices = rank_neg_indices[
+                    :rank_discount_admission_negatives
+                ]
+            selected_positions = torch.nonzero(
+                neg_mask,
+                as_tuple=False,
+            ).flatten()
+            selected_positions = selected_positions[:rank_neg_indices.numel()]
+            ranks = selected_positions.to(scores.dtype) + 1.0
+            discounts = 1.0 / torch.log2(ranks + 1.0)
+            discounts = discounts / discounts.mean().clamp_min(1.0e-6)
+            rank_neg_scores = scores[rank_neg_indices]
+            rank_losses = F.softplus(
+                rank_neg_scores[:, None]
+                - pos_scores[None, :]
+                + rank_discount_admission_margin,
+            )
+            rank_discount_admission_loss = (
+                rank_losses * discounts[:, None]
+            ).mean()
+    lambda_rank_loss = scores.sum() * 0.0
+    if lambda_rank_weight > 0.0:
+        # Binary LambdaRank approximation for the final top-k surface.  It
+        # weights each positive-vs-current-top-negative pair by the NDCG@k
+        # change that would result from swapping their current ranks.
+        cutoff = min(max(1, int(lambda_rank_cutoff)), int(scores.numel()))
+        order = torch.argsort(scores.detach(), descending=True)
+        ranks = torch.empty_like(order)
+        ranks[order] = torch.arange(
+            1,
+            int(order.numel()) + 1,
+            device=scores.device,
+        )
+        top_indices = order[:cutoff]
+        lambda_neg_indices = top_indices[negatives[top_indices]]
+        if (
+            lambda_rank_negatives > 0
+            and lambda_neg_indices.numel() > lambda_rank_negatives
+        ):
+            lambda_neg_indices = lambda_neg_indices[:lambda_rank_negatives]
+        pos_indices = torch.nonzero(positives, as_tuple=False).flatten()
+        if lambda_neg_indices.numel() > 0 and pos_indices.numel() > 0:
+            rank_values = ranks.to(scores.dtype)
+            in_cutoff = rank_values <= float(cutoff)
+            discounts = torch.where(
+                in_cutoff,
+                1.0 / torch.log2(rank_values + 1.0),
+                torch.zeros_like(rank_values),
+            )
+            ideal_count = min(int(pos_indices.numel()), int(cutoff))
+            ideal_positions = torch.arange(
+                1,
+                ideal_count + 1,
+                device=scores.device,
+                dtype=scores.dtype,
+            )
+            ideal_dcg = (
+                1.0 / torch.log2(ideal_positions + 1.0)
+            ).sum().clamp_min(1.0e-6)
+            pos_discounts = discounts[pos_indices]
+            neg_discounts = discounts[lambda_neg_indices]
+            lambda_weights = (
+                neg_discounts[:, None]
+                - pos_discounts[None, :]
+            ).abs() / ideal_dcg
+            lambda_pair_losses = F.softplus(
+                scores[lambda_neg_indices][:, None]
+                - scores[pos_indices][None, :]
+                + lambda_rank_margin,
+            )
+            lambda_rank_loss = (
+                lambda_pair_losses * lambda_weights
+            ).sum() / lambda_weights.sum().clamp_min(1.0e-6)
     neg_scores = source_balanced_negatives(
         neg_scores,
         sources[negatives],
@@ -881,7 +1626,10 @@ def query_loss(
         + teacher_weight * teacher_loss
         + teacher_false_positive_weight * teacher_false_positive_loss
         + bm25_rescue_weight * bm25_positive_rescue_loss
+        + explicit_admission_weight * explicit_admission_loss
         + boundary_weight * boundary_loss
+        + rank_discount_admission_weight * rank_discount_admission_loss
+        + lambda_rank_weight * lambda_rank_loss
     )
 
 
@@ -922,10 +1670,28 @@ def query_loss_for_example(
         bm25_positive_rescue_hard_negatives=(
             args.bm25_positive_rescue_hard_negatives
         ),
+        explicit_admission_weight=args.explicit_admission_weight,
+        explicit_admission_margin=args.explicit_admission_margin,
+        explicit_admission_positive_cutoff=(
+            args.explicit_admission_positive_cutoff
+        ),
+        explicit_admission_hard_negatives_per_family=(
+            args.explicit_admission_hard_negatives_per_family
+        ),
         boundary_weight=args.boundary_weight,
         boundary_cutoffs=args.boundary_cutoff,
         boundary_margin=args.boundary_margin,
         boundary_negatives_per_cutoff=args.boundary_negatives_per_cutoff,
+        rank_discount_admission_weight=args.rank_discount_admission_weight,
+        rank_discount_admission_cutoff=args.rank_discount_admission_cutoff,
+        rank_discount_admission_margin=args.rank_discount_admission_margin,
+        rank_discount_admission_negatives=(
+            args.rank_discount_admission_negatives
+        ),
+        lambda_rank_weight=args.lambda_rank_weight,
+        lambda_rank_cutoff=args.lambda_rank_cutoff,
+        lambda_rank_negatives=args.lambda_rank_negatives,
+        lambda_rank_margin=args.lambda_rank_margin,
         margin=args.margin,
         hard_negatives=args.hard_negatives,
         hard_negatives_per_source=args.hard_negatives_per_source,
@@ -988,6 +1754,12 @@ def rankings_from_examples(
     *,
     model: CandidatePoolScorer,
     top_k: int,
+    ranking_policy: str = 'score',
+    ranking_core_quota: int = 0,
+    ranking_anchor_alpha: float = 0.0,
+    ranking_anchor_policy: str = '',
+    ranking_anchor_low_alpha: float = 0.03,
+    ranking_anchor_high_alpha: float = 0.18,
 ) -> list[list[tuple[str, float]]]:
     model.eval()
     rankings: list[list[tuple[str, float]]] = []
@@ -997,15 +1769,699 @@ def rankings_from_examples(
             batch = examples[start:start + batch_size]
             score_rows = scorer_batch_scores(batch, model=model)
             for example, scores in zip(batch, score_rows):
-                order = torch.argsort(
+                order = ranked_indices_for_policy(
+                    example,
                     scores,
-                    descending=True,
-                )[:top_k].cpu().tolist()
+                    top_k=top_k,
+                    ranking_policy=ranking_policy,
+                    ranking_core_quota=ranking_core_quota,
+                    ranking_anchor_alpha=ranking_anchor_alpha,
+                    ranking_anchor_policy=ranking_anchor_policy,
+                    ranking_anchor_low_alpha=ranking_anchor_low_alpha,
+                    ranking_anchor_high_alpha=ranking_anchor_high_alpha,
+                )
                 rankings.append([
                     (example.doc_ids[index], float(scores[index].item()))
                     for index in order
                 ])
     return rankings
+
+
+def ranked_indices_for_policy(
+    example: QueryExample,
+    scores: torch.Tensor,
+    *,
+    top_k: int,
+    ranking_policy: str,
+    ranking_core_quota: int,
+    ranking_anchor_alpha: float = 0.0,
+    ranking_anchor_policy: str = '',
+    ranking_anchor_low_alpha: float = 0.03,
+    ranking_anchor_high_alpha: float = 0.18,
+) -> list[int]:
+    if ranking_anchor_policy:
+        alpha = adaptive_anchor_alpha(
+            example,
+            policy=ranking_anchor_policy,
+            low_alpha=ranking_anchor_low_alpha,
+            high_alpha=ranking_anchor_high_alpha,
+        )
+        effective_scores = scores + alpha * example.anchor.to(scores.device)
+    elif ranking_anchor_alpha != 0.0:
+        effective_scores = (
+            scores
+            + float(ranking_anchor_alpha) * example.anchor.to(scores.device)
+        )
+    else:
+        effective_scores = scores
+    score_order = torch.argsort(
+        effective_scores,
+        descending=True,
+    ).cpu().tolist()
+    if ranking_policy == 'score':
+        return score_order[:top_k]
+    if ranking_policy != 'core_quota':
+        raise ValueError(f'unknown ranking_policy={ranking_policy}')
+    if example.core_mask is None or ranking_core_quota <= 0:
+        return score_order[:top_k]
+    core_mask = example.core_mask.detach().cpu()
+    core_quota = min(int(ranking_core_quota), int(top_k))
+    selected: list[int] = []
+    selected_set: set[int] = set()
+    for index in score_order:
+        if bool(core_mask[index]):
+            selected.append(index)
+            selected_set.add(index)
+            if len(selected) >= core_quota:
+                break
+    for index in score_order:
+        if index not in selected_set:
+            selected.append(index)
+            if len(selected) >= top_k:
+                break
+    return selected[:top_k]
+
+
+def adaptive_anchor_alpha(
+    example: QueryExample,
+    *,
+    policy: str,
+    low_alpha: float,
+    high_alpha: float,
+) -> float:
+    stats = query_anchor_policy_features(example)
+    use_high = False
+    if policy == 'bm25_heavy':
+        use_high = stats['bm25_ratio'] >= stats['atom_ratio']
+    elif policy == 'atom_heavy':
+        use_high = stats['atom_ratio'] > stats['bm25_ratio']
+    elif policy == 'overlap_heavy':
+        use_high = stats['overlap_ratio'] >= 0.10
+    elif policy == 'anchor_spread':
+        use_high = stats['anchor_spread'] >= 0.10
+    elif policy == 'bm25_or_overlap':
+        use_high = (
+            stats['bm25_ratio'] >= stats['atom_ratio']
+            or stats['overlap_ratio'] >= 0.10
+        )
+    elif policy == 'teacher_overlap':
+        use_high = stats['teacher_ratio'] >= 0.05
+    else:
+        raise ValueError(f'unknown anchor policy={policy}')
+    return float(high_alpha if use_high else low_alpha)
+
+
+def query_anchor_policy_features(example: QueryExample) -> dict[str, float]:
+    sources = example.sources.detach().cpu()
+    count = max(1, int(sources.numel()))
+    bm25_mask = (sources & 1) != 0
+    atom_mask = (sources & 2) != 0
+    teacher_mask = (sources & 4) != 0
+    anchor = example.anchor.detach().cpu()
+    if anchor.numel() == 0:
+        anchor_spread = 0.0
+    else:
+        k = min(20, int(anchor.numel()))
+        top_values = torch.topk(anchor, k=k).values
+        anchor_spread = float(top_values[0].item() - top_values.mean().item())
+    return {
+        'bm25_ratio': float(bm25_mask.float().mean().item()),
+        'atom_ratio': float(atom_mask.float().mean().item()),
+        'overlap_ratio': float((bm25_mask & atom_mask).float().mean().item()),
+        'teacher_ratio': float(teacher_mask.float().mean().item()),
+        'anchor_spread': anchor_spread,
+        'candidate_count': float(count),
+    }
+
+
+def adaptive_anchor_policy_stats(
+    examples: Sequence[QueryExample],
+    *,
+    policy: str,
+    low_alpha: float,
+    high_alpha: float,
+) -> dict[str, float]:
+    if not examples:
+        return {}
+    values: list[float] = []
+    features: dict[str, list[float]] = defaultdict(list)
+    for example in examples:
+        value = adaptive_anchor_alpha(
+            example,
+            policy=policy,
+            low_alpha=low_alpha,
+            high_alpha=high_alpha,
+        )
+        values.append(value)
+        for key, feature_value in query_anchor_policy_features(example).items():
+            features[key].append(float(feature_value))
+    high_count = sum(1 for value in values if value == float(high_alpha))
+    output = {
+        'queries': float(len(examples)),
+        'high_alpha_query_rate': high_count / max(1, len(examples)),
+        'mean_alpha': average(values),
+        'low_alpha': float(low_alpha),
+        'high_alpha': float(high_alpha),
+    }
+    for key, vals in features.items():
+        output[f'mean_{key}'] = average(vals)
+    return output
+
+
+LEARNED_ANCHOR_FEATURE_NAMES = (
+    'bm25_ratio',
+    'atom_ratio',
+    'overlap_ratio',
+    'teacher_ratio',
+    'anchor_spread',
+    'log_candidate_count',
+    'anchor_mean',
+    'anchor_std',
+    'anchor_top20_mean',
+    'score_std',
+    'score_top20_spread',
+    'score_anchor_corr',
+    'score_anchor_top10_overlap',
+    'score_anchor_top20_overlap',
+    'low_high_top20_overlap',
+    'low_high_top100_overlap',
+)
+
+
+def ranking_metrics_for_order(
+    example: QueryExample,
+    order: Sequence[int],
+    *,
+    qrels_by_query: Mapping[str, set[str]],
+    top_k: int,
+) -> dict[str, float]:
+    relevant = qrels_by_query.get(qualified_example_query_id(example), set())
+    if not relevant:
+        return {metric: 0.0 for metric in METRICS}
+    hits = 0
+    average_precision_sum = 0.0
+    reciprocal_rank = 0.0
+    dcg = 0.0
+    max_rank = min(int(top_k), len(order))
+    for rank, index in enumerate(order[:max_rank], start=1):
+        doc_id = example.doc_ids[index]
+        if doc_id not in relevant:
+            continue
+        hits += 1
+        average_precision_sum += hits / rank
+        if reciprocal_rank == 0.0 and rank <= 20:
+            reciprocal_rank = 1.0 / rank
+        if rank <= 10:
+            dcg += 1.0 / math.log2(rank + 1)
+    ideal_hits = min(len(relevant), 10)
+    ideal_dcg = sum(
+        1.0 / math.log2(rank + 1)
+        for rank in range(1, ideal_hits + 1)
+    )
+    return {
+        'recall_at_100': hits / max(1, len(relevant)),
+        'mrr_at_20': reciprocal_rank,
+        'ndcg_at_10': dcg / max(1.0e-8, ideal_dcg),
+        'map_at_100': average_precision_sum / max(1, len(relevant)),
+    }
+
+
+def learned_anchor_objective_score(
+    metrics: Mapping[str, float],
+    *,
+    objective: str,
+) -> float:
+    if objective == 'ndcg_map':
+        return float(metrics['ndcg_at_10'] + metrics['map_at_100'])
+    if objective == 'ndcg':
+        return float(metrics['ndcg_at_10'])
+    if objective == 'map':
+        return float(metrics['map_at_100'])
+    if objective == 'mrr':
+        return float(metrics['mrr_at_20'])
+    if objective == 'recall':
+        return float(metrics['recall_at_100'])
+    raise ValueError(f'unknown learned anchor objective={objective}')
+
+
+def index_overlap(
+    left: Sequence[int],
+    right: Sequence[int],
+    *,
+    k: int,
+) -> float:
+    left_set = set(left[:k])
+    right_set = set(right[:k])
+    if not left_set and not right_set:
+        return 1.0
+    return len(left_set & right_set) / max(1, len(left_set | right_set))
+
+
+def topk_mean(values: torch.Tensor, *, k: int) -> float:
+    if values.numel() == 0:
+        return 0.0
+    top_values = torch.topk(values.detach().cpu(), k=min(k, values.numel())).values
+    return float(top_values.mean().item())
+
+
+def vector_std(values: torch.Tensor) -> float:
+    if values.numel() <= 1:
+        return 0.0
+    return float(values.detach().float().cpu().std(unbiased=False).item())
+
+
+def score_anchor_correlation(scores: torch.Tensor, anchor: torch.Tensor) -> float:
+    if scores.numel() <= 1 or anchor.numel() <= 1:
+        return 0.0
+    score_values = scores.detach().float().cpu()
+    anchor_values = anchor.detach().float().cpu()
+    score_centered = score_values - score_values.mean()
+    anchor_centered = anchor_values - anchor_values.mean()
+    denom = torch.linalg.vector_norm(score_centered)
+    denom *= torch.linalg.vector_norm(anchor_centered)
+    if float(denom.item()) <= 1.0e-8:
+        return 0.0
+    return float(torch.dot(score_centered, anchor_centered).item() / denom.item())
+
+
+def query_learned_anchor_features(
+    example: QueryExample,
+    scores: torch.Tensor,
+    *,
+    low_order: Sequence[int],
+    high_order: Sequence[int],
+) -> torch.Tensor:
+    stats = query_anchor_policy_features(example)
+    score_values = scores.detach().float().cpu()
+    anchor_values = example.anchor.detach().float().cpu()
+    score_order = torch.argsort(score_values, descending=True).cpu().tolist()
+    anchor_order = torch.argsort(anchor_values, descending=True).cpu().tolist()
+    score_top = torch.topk(
+        score_values,
+        k=min(20, max(1, score_values.numel())),
+    ).values
+    score_spread = 0.0
+    if score_top.numel() > 0:
+        score_spread = float(score_top[0].item() - score_top.mean().item())
+    values = [
+        float(stats['bm25_ratio']),
+        float(stats['atom_ratio']),
+        float(stats['overlap_ratio']),
+        float(stats['teacher_ratio']),
+        float(stats['anchor_spread']),
+        math.log1p(float(stats['candidate_count'])),
+        float(anchor_values.mean().item()) if anchor_values.numel() else 0.0,
+        vector_std(anchor_values),
+        topk_mean(anchor_values, k=20),
+        vector_std(score_values),
+        score_spread,
+        score_anchor_correlation(score_values, anchor_values),
+        index_overlap(score_order, anchor_order, k=10),
+        index_overlap(score_order, anchor_order, k=20),
+        index_overlap(low_order, high_order, k=20),
+        index_overlap(low_order, high_order, k=100),
+    ]
+    return torch.tensor(values, dtype=torch.float32)
+
+
+def learned_anchor_label_row(
+    example: QueryExample,
+    scores: torch.Tensor,
+    *,
+    qrels_by_query: Mapping[str, set[str]],
+    objective: str,
+    low_alpha: float,
+    high_alpha: float,
+    min_delta: float,
+    top_k: int,
+    ranking_policy: str,
+    ranking_core_quota: int,
+) -> tuple[torch.Tensor, int, float]:
+    low_order = ranked_indices_for_policy(
+        example,
+        scores,
+        top_k=top_k,
+        ranking_policy=ranking_policy,
+        ranking_core_quota=ranking_core_quota,
+        ranking_anchor_alpha=low_alpha,
+    )
+    high_order = ranked_indices_for_policy(
+        example,
+        scores,
+        top_k=top_k,
+        ranking_policy=ranking_policy,
+        ranking_core_quota=ranking_core_quota,
+        ranking_anchor_alpha=high_alpha,
+    )
+    low_metrics = ranking_metrics_for_order(
+        example,
+        low_order,
+        qrels_by_query=qrels_by_query,
+        top_k=top_k,
+    )
+    high_metrics = ranking_metrics_for_order(
+        example,
+        high_order,
+        qrels_by_query=qrels_by_query,
+        top_k=top_k,
+    )
+    delta = (
+        learned_anchor_objective_score(high_metrics, objective=objective)
+        - learned_anchor_objective_score(low_metrics, objective=objective)
+    )
+    label = 1 if delta > float(min_delta) else 0
+    features = query_learned_anchor_features(
+        example,
+        scores,
+        low_order=low_order,
+        high_order=high_order,
+    )
+    return features, label, float(delta)
+
+
+def train_learned_anchor_policy(
+    examples: Sequence[QueryExample],
+    *,
+    model: CandidatePoolScorer,
+    qrels_by_query: Mapping[str, set[str]],
+    objective: str,
+    low_alpha: float,
+    high_alpha: float,
+    min_delta: float,
+    top_k: int,
+    ranking_policy: str,
+    ranking_core_quota: int,
+    epochs: int,
+    learning_rate: float,
+    l2: float,
+) -> dict[str, Any]:
+    rows: list[torch.Tensor] = []
+    labels: list[int] = []
+    deltas: list[float] = []
+    model.eval()
+    with torch.no_grad():
+        batch_size = 128
+        for start in range(0, len(examples), batch_size):
+            batch = examples[start:start + batch_size]
+            score_rows = scorer_batch_scores(batch, model=model)
+            for example, scores in zip(batch, score_rows):
+                features, label, delta = learned_anchor_label_row(
+                    example,
+                    scores,
+                    qrels_by_query=qrels_by_query,
+                    objective=objective,
+                    low_alpha=low_alpha,
+                    high_alpha=high_alpha,
+                    min_delta=min_delta,
+                    top_k=top_k,
+                    ranking_policy=ranking_policy,
+                    ranking_core_quota=ranking_core_quota,
+                )
+                rows.append(features)
+                labels.append(label)
+                deltas.append(delta)
+    if not rows:
+        return {
+            'objective': objective,
+            'feature_names': list(LEARNED_ANCHOR_FEATURE_NAMES),
+            'constant_alpha': float(low_alpha),
+            'low_alpha': float(low_alpha),
+            'high_alpha': float(high_alpha),
+            'train_queries': 0.0,
+            'label_positive_rate': 0.0,
+        }
+    positive_rate = sum(labels) / max(1, len(labels))
+    if positive_rate == 0.0 or positive_rate == 1.0:
+        constant_alpha = high_alpha if positive_rate == 1.0 else low_alpha
+        return {
+            'objective': objective,
+            'feature_names': list(LEARNED_ANCHOR_FEATURE_NAMES),
+            'constant_alpha': float(constant_alpha),
+            'low_alpha': float(low_alpha),
+            'high_alpha': float(high_alpha),
+            'train_queries': float(len(labels)),
+            'label_positive_rate': float(positive_rate),
+            'mean_train_delta': average(deltas),
+        }
+    features = torch.stack(rows)
+    mean = features.mean(dim=0)
+    std = features.std(dim=0)
+    std = torch.where(std < 1.0e-6, torch.ones_like(std), std)
+    normalized = (features - mean) / std
+    targets = torch.tensor(labels, dtype=torch.float32).unsqueeze(1)
+    gate = nn.Linear(normalized.shape[1], 1)
+    pos = float(sum(labels))
+    neg = float(len(labels) - sum(labels))
+    pos_weight = torch.tensor([neg / max(1.0, pos)], dtype=torch.float32)
+    optimizer = torch.optim.AdamW(
+        gate.parameters(),
+        lr=float(learning_rate),
+        weight_decay=float(l2),
+    )
+    for _epoch in range(max(1, int(epochs))):
+        optimizer.zero_grad(set_to_none=True)
+        logits = gate(normalized)
+        loss = F.binary_cross_entropy_with_logits(
+            logits,
+            targets,
+            pos_weight=pos_weight,
+        )
+        loss.backward()
+        optimizer.step()
+    with torch.no_grad():
+        logits = gate(normalized)
+        probs = torch.sigmoid(logits).squeeze(1)
+        predictions = (probs >= 0.5).long()
+        label_tensor = torch.tensor(labels, dtype=torch.long)
+        accuracy = float((predictions == label_tensor).float().mean().item())
+        predicted_high_rate = float(predictions.float().mean().item())
+    weight = gate.weight.detach().cpu().squeeze(0)
+    bias = float(gate.bias.detach().cpu().item())
+    return {
+        'objective': objective,
+        'feature_names': list(LEARNED_ANCHOR_FEATURE_NAMES),
+        'weights': [float(value) for value in weight.tolist()],
+        'bias': bias,
+        'mean': [float(value) for value in mean.tolist()],
+        'std': [float(value) for value in std.tolist()],
+        'low_alpha': float(low_alpha),
+        'high_alpha': float(high_alpha),
+        'min_delta': float(min_delta),
+        'train_queries': float(len(labels)),
+        'label_positive_rate': float(positive_rate),
+        'predicted_high_rate': predicted_high_rate,
+        'train_accuracy': accuracy,
+        'mean_train_delta': average(deltas),
+        'mean_positive_delta': average([
+            delta for delta, label in zip(deltas, labels) if label == 1
+        ]),
+        'mean_negative_delta': average([
+            delta for delta, label in zip(deltas, labels) if label == 0
+        ]),
+    }
+
+
+def learned_anchor_probability(
+    example: QueryExample,
+    scores: torch.Tensor,
+    *,
+    policy: Mapping[str, Any],
+    top_k: int,
+    ranking_policy: str,
+    ranking_core_quota: int,
+) -> float | None:
+    constant_alpha = policy.get('constant_alpha')
+    if constant_alpha is not None:
+        return None
+    low_alpha = float(policy['low_alpha'])
+    high_alpha = float(policy['high_alpha'])
+    low_order = ranked_indices_for_policy(
+        example,
+        scores,
+        top_k=top_k,
+        ranking_policy=ranking_policy,
+        ranking_core_quota=ranking_core_quota,
+        ranking_anchor_alpha=low_alpha,
+    )
+    high_order = ranked_indices_for_policy(
+        example,
+        scores,
+        top_k=top_k,
+        ranking_policy=ranking_policy,
+        ranking_core_quota=ranking_core_quota,
+        ranking_anchor_alpha=high_alpha,
+    )
+    features = query_learned_anchor_features(
+        example,
+        scores,
+        low_order=low_order,
+        high_order=high_order,
+    )
+    mean = torch.tensor(policy['mean'], dtype=torch.float32)
+    std = torch.tensor(policy['std'], dtype=torch.float32)
+    weights = torch.tensor(policy['weights'], dtype=torch.float32)
+    bias = float(policy['bias'])
+    logit = float(torch.dot((features - mean) / std, weights).item() + bias)
+    return float(torch.sigmoid(torch.tensor(logit)).item())
+
+
+def learned_anchor_alpha(
+    example: QueryExample,
+    scores: torch.Tensor,
+    *,
+    policy: Mapping[str, Any],
+    threshold: float,
+    top_k: int,
+    ranking_policy: str,
+    ranking_core_quota: int,
+) -> float:
+    constant_alpha = policy.get('constant_alpha')
+    if constant_alpha is not None:
+        return float(constant_alpha)
+    low_alpha = float(policy['low_alpha'])
+    high_alpha = float(policy['high_alpha'])
+    probability = learned_anchor_probability(
+        example,
+        scores,
+        policy=policy,
+        top_k=top_k,
+        ranking_policy=ranking_policy,
+        ranking_core_quota=ranking_core_quota,
+    )
+    if probability is None:
+        return low_alpha
+    return high_alpha if probability >= float(threshold) else low_alpha
+
+
+def learned_anchor_rankings_from_examples(
+    examples: Sequence[QueryExample],
+    *,
+    model: CandidatePoolScorer,
+    policy: Mapping[str, Any],
+    threshold: float,
+    top_k: int,
+    ranking_policy: str,
+    ranking_core_quota: int,
+) -> list[list[tuple[str, float]]]:
+    model.eval()
+    rankings: list[list[tuple[str, float]]] = []
+    with torch.no_grad():
+        batch_size = 128
+        for start in range(0, len(examples), batch_size):
+            batch = examples[start:start + batch_size]
+            score_rows = scorer_batch_scores(batch, model=model)
+            for example, scores in zip(batch, score_rows):
+                alpha = learned_anchor_alpha(
+                    example,
+                    scores,
+                    policy=policy,
+                    threshold=threshold,
+                    top_k=top_k,
+                    ranking_policy=ranking_policy,
+                    ranking_core_quota=ranking_core_quota,
+                )
+                effective_scores = (
+                    scores + alpha * example.anchor.to(scores.device)
+                )
+                score_order = torch.argsort(
+                    effective_scores,
+                    descending=True,
+                ).cpu().tolist()
+                if ranking_policy == 'score':
+                    order = score_order[:top_k]
+                elif ranking_policy == 'core_quota':
+                    order = ranked_indices_for_policy(
+                        example,
+                        scores,
+                        top_k=top_k,
+                        ranking_policy=ranking_policy,
+                        ranking_core_quota=ranking_core_quota,
+                        ranking_anchor_alpha=alpha,
+                    )
+                else:
+                    raise ValueError(f'unknown ranking_policy={ranking_policy}')
+                rankings.append([
+                    (example.doc_ids[index], float(scores[index].item()))
+                    for index in order
+                ])
+    return rankings
+
+
+def evaluate_learned_anchor_examples(
+    examples: Sequence[QueryExample],
+    *,
+    model: CandidatePoolScorer,
+    policy: Mapping[str, Any],
+    threshold: float,
+    qrels_by_query: Mapping[str, set[str]],
+    top_k: int,
+    ranking_policy: str,
+    ranking_core_quota: int,
+) -> dict[str, float]:
+    query_ids = [qualified_example_query_id(example) for example in examples]
+    rankings = learned_anchor_rankings_from_examples(
+        examples,
+        model=model,
+        policy=policy,
+        threshold=threshold,
+        top_k=top_k,
+        ranking_policy=ranking_policy,
+        ranking_core_quota=ranking_core_quota,
+    )
+    return evaluate(query_ids, rankings, qrels_by_query, top_k=top_k)
+
+
+def learned_anchor_policy_stats(
+    examples: Sequence[QueryExample],
+    *,
+    model: CandidatePoolScorer,
+    policy: Mapping[str, Any],
+    threshold: float,
+    top_k: int,
+    ranking_policy: str,
+    ranking_core_quota: int,
+) -> dict[str, float]:
+    if not examples:
+        return {}
+    values: list[float] = []
+    probabilities: list[float] = []
+    model.eval()
+    with torch.no_grad():
+        batch_size = 128
+        for start in range(0, len(examples), batch_size):
+            batch = examples[start:start + batch_size]
+            score_rows = scorer_batch_scores(batch, model=model)
+            for example, scores in zip(batch, score_rows):
+                probability = learned_anchor_probability(
+                    example,
+                    scores,
+                    policy=policy,
+                    top_k=top_k,
+                    ranking_policy=ranking_policy,
+                    ranking_core_quota=ranking_core_quota,
+                )
+                if probability is not None:
+                    probabilities.append(probability)
+                values.append(learned_anchor_alpha(
+                    example,
+                    scores,
+                    policy=policy,
+                    threshold=threshold,
+                    top_k=top_k,
+                    ranking_policy=ranking_policy,
+                    ranking_core_quota=ranking_core_quota,
+                ))
+    high_alpha = float(policy['high_alpha'])
+    high_count = sum(1 for value in values if value == high_alpha)
+    return {
+        'queries': float(len(values)),
+        'high_alpha_query_rate': high_count / max(1, len(values)),
+        'mean_alpha': average(values),
+        'threshold': float(threshold),
+        'mean_high_probability': average(probabilities),
+        'low_alpha': float(policy['low_alpha']),
+        'high_alpha': high_alpha,
+    }
 
 
 def oracle_rankings_from_examples(
@@ -1041,9 +2497,25 @@ def evaluate_examples(
     model: CandidatePoolScorer,
     qrels_by_query: Mapping[str, set[str]],
     top_k: int,
+    ranking_policy: str = 'score',
+    ranking_core_quota: int = 0,
+    ranking_anchor_alpha: float = 0.0,
+    ranking_anchor_policy: str = '',
+    ranking_anchor_low_alpha: float = 0.03,
+    ranking_anchor_high_alpha: float = 0.18,
 ) -> dict[str, float]:
-    query_ids = [example.query_id for example in examples]
-    rankings = rankings_from_examples(examples, model=model, top_k=top_k)
+    query_ids = [qualified_example_query_id(example) for example in examples]
+    rankings = rankings_from_examples(
+        examples,
+        model=model,
+        top_k=top_k,
+        ranking_policy=ranking_policy,
+        ranking_core_quota=ranking_core_quota,
+        ranking_anchor_alpha=ranking_anchor_alpha,
+        ranking_anchor_policy=ranking_anchor_policy,
+        ranking_anchor_low_alpha=ranking_anchor_low_alpha,
+        ranking_anchor_high_alpha=ranking_anchor_high_alpha,
+    )
     return evaluate(query_ids, rankings, qrels_by_query, top_k=top_k)
 
 
@@ -1053,7 +2525,7 @@ def evaluate_oracle_examples(
     qrels_by_query: Mapping[str, set[str]],
     top_k: int,
 ) -> dict[str, float]:
-    query_ids = [example.query_id for example in examples]
+    query_ids = [qualified_example_query_id(example) for example in examples]
     rankings = oracle_rankings_from_examples(examples, top_k=top_k)
     return evaluate(query_ids, rankings, qrels_by_query, top_k=top_k)
 
@@ -1111,7 +2583,11 @@ def query_diagnostics(
     top_k: int,
     max_examples: int,
 ) -> dict[str, Any]:
-    rankings = rankings_from_examples(examples, model=model, top_k=top_k)
+    rankings = rankings_from_examples(
+        examples,
+        model=model,
+        top_k=top_k,
+    )
     categories: dict[str, Any] = {}
     summary = {
         'queries': 0,
@@ -1123,7 +2599,7 @@ def query_diagnostics(
     best_ranks: list[float] = []
     for example, ranking in zip(examples, rankings):
         summary['queries'] += 1
-        relevant = qrels_by_query.get(example.query_id, set())
+        relevant = qrels_by_query.get(qualified_example_query_id(example), set())
         learned_docs = [doc_id for doc_id, _score in ranking]
         learned_rank = rank_by_doc(ranking)
         teacher_scores = (
@@ -1362,7 +2838,7 @@ def candidate_cache_config(
     args: argparse.Namespace,
 ) -> dict[str, Any]:
     root = args.datasets_root / dataset
-    return {
+    config = {
         **surface_cache_config(dataset=dataset, args=args),
         'candidate_k': int(args.candidate_k),
         'bm25_k1': float(args.bm25_k1),
@@ -1377,9 +2853,18 @@ def candidate_cache_config(
             float(value)
             for value in (args.max_atom_df_ratio or [1.0, 0.75, 0.5, 0.25])
         ],
+        'candidate_feature_schema_version': CANDIDATE_FEATURE_SCHEMA_VERSION,
         'documents': input_file_stat(root / 'documents.input.jsonl'),
         'queries': input_file_stat(root / 'queries.input.jsonl'),
     }
+    if int(args.feature_rank_reference_k) > 0:
+        config['feature_rank_reference_k'] = int(args.feature_rank_reference_k)
+    if int(args.feature_core_k) > 0:
+        config['feature_core_k'] = int(args.feature_core_k)
+    if args.ranking_policy != 'score':
+        config['ranking_policy'] = str(args.ranking_policy)
+        config['ranking_core_quota'] = int(args.ranking_core_quota)
+    return config
 
 
 def candidate_cache_path(
@@ -1402,13 +2887,25 @@ def candidate_cache_path(
         f'teacher_{args.teacher_candidate_split}_'
         f'{int(args.teacher_candidate_k)}'
     )
+    rank_ref = ''
+    if int(args.feature_rank_reference_k) > 0:
+        rank_ref = f'_fr{int(args.feature_rank_reference_k)}'
+    core_ref = ''
+    if int(args.feature_core_k) > 0:
+        core_ref = f'_fc{int(args.feature_core_k)}'
+    ranking_ref = ''
+    if args.ranking_policy != 'score':
+        ranking_ref = (
+            f'_rp{args.ranking_policy}_rq{int(args.ranking_core_quota)}'
+        )
     return (
         args.candidate_cache_dir
         / f'{dataset}_{checkpoint_name}_'
         f'd{args.doc_post_active_k}_q{args.query_post_active_k}_'
         f'ml{args.max_length}_ck{args.candidate_k}_'
         f'bm25_{args.bm25_k1:g}_{args.bm25_b:g}_'
-        f'unified_{unified}_{teacher}_df_{ratios}.pt'
+        f'unified_{unified}_{teacher}{rank_ref}{core_ref}'
+        f'{ranking_ref}_df_{ratios}.pt'
     )
 
 
@@ -1468,6 +2965,23 @@ def candidate_cache_files_present(
     return True
 
 
+def surface_cache_files_present(
+    *,
+    datasets: Sequence[Mapping[str, Any]],
+    args: argparse.Namespace,
+) -> bool:
+    if args.surface_cache_dir is None:
+        return False
+    for dataset_info in datasets:
+        path = surface_cache_path(
+            dataset=str(dataset_info['dataset']),
+            args=args,
+        )
+        if path is None or not path.exists():
+            return False
+    return True
+
+
 def train_scorer(
     train_examples: Sequence[QueryExample],
     heldout_examples: Sequence[QueryExample],
@@ -1516,6 +3030,8 @@ def train_scorer(
         model=model,
         qrels_by_query=qrels_by_query,
         top_k=args.top_k,
+        ranking_policy=args.ranking_policy,
+        ranking_core_quota=args.ranking_core_quota,
     )
     best_score = float(best_metrics['ndcg_at_10'] + best_metrics['map_at_100'])
     events: list[dict[str, float | int]] = []
@@ -1550,6 +3066,8 @@ def train_scorer(
                 model=model,
                 qrels_by_query=qrels_by_query,
                 top_k=args.top_k,
+                ranking_policy=args.ranking_policy,
+                ranking_core_quota=args.ranking_core_quota,
             )
             score = float(metrics['ndcg_at_10'] + metrics['map_at_100'])
             event = {
@@ -1706,7 +3224,8 @@ def evaluate_variant(
         name = str(dataset_info['dataset'])
         context = prepared[name]
         query_ids = context['query_ids']
-        qrels_by_query.update(dataset_info['qrels'])
+        for query_id, qrels in dataset_info['qrels'].items():
+            qrels_by_query[qualified_query_id(name, str(query_id))] = set(qrels)
         rows = evaluate_baselines(
             dataset_info=dataset_info,
             query_ids=query_ids,
@@ -1732,6 +3251,8 @@ def evaluate_variant(
             heldout_ids=set(dataset_info['heldout_ids']),
             df=context[variant_name]['df'],
             candidate_k=args.candidate_k,
+            feature_rank_reference_k=args.feature_rank_reference_k,
+            feature_core_k=args.feature_core_k,
             teacher_rankings=teacher_rankings.get(name),
             teacher_candidate_k=args.teacher_candidate_k,
             teacher_candidate_split=args.teacher_candidate_split,
@@ -1754,18 +3275,43 @@ def evaluate_variant(
         args=args,
         device=device,
     )
+    train_mean = torch.tensor(train_summary['feature_mean'], dtype=torch.float32)
+    train_std = torch.tensor(train_summary['feature_std'], dtype=torch.float32)
+    global_train_norm = normalize_examples(
+        train_examples,
+        mean=train_mean,
+        std=train_std,
+        device=device,
+    )
+    learned_anchor_policies: dict[str, dict[str, Any]] = {}
+    for objective in args.posthoc_learned_anchor_policy:
+        learned_anchor_policies[objective] = train_learned_anchor_policy(
+            global_train_norm,
+            model=model,
+            qrels_by_query=qrels_by_query,
+            objective=objective,
+            low_alpha=float(args.posthoc_learned_anchor_low_alpha),
+            high_alpha=float(args.posthoc_learned_anchor_high_alpha),
+            min_delta=float(args.posthoc_learned_anchor_min_delta),
+            top_k=args.top_k,
+            ranking_policy=args.ranking_policy,
+            ranking_core_quota=args.ranking_core_quota,
+            epochs=args.posthoc_learned_anchor_epochs,
+            learning_rate=args.posthoc_learned_anchor_lr,
+            l2=args.posthoc_learned_anchor_l2,
+        )
     result_datasets: dict[str, Any] = {}
     for name, context in dataset_contexts.items():
         heldout_norm = normalize_examples(
             context['heldout_examples'],
-            mean=torch.tensor(train_summary['feature_mean'], dtype=torch.float32),
-            std=torch.tensor(train_summary['feature_std'], dtype=torch.float32),
+            mean=train_mean,
+            std=train_std,
             device=device,
         )
         train_norm = normalize_examples(
             context['train_examples'],
-            mean=torch.tensor(train_summary['feature_mean'], dtype=torch.float32),
-            std=torch.tensor(train_summary['feature_std'], dtype=torch.float32),
+            mean=train_mean,
+            std=train_std,
             device=device,
         )
         learned_all = [*train_norm, *heldout_norm]
@@ -1779,21 +3325,206 @@ def evaluate_variant(
                 model=model,
                 qrels_by_query=qrels_by_query,
                 top_k=args.top_k,
+                ranking_policy=args.ranking_policy,
+                ranking_core_quota=args.ranking_core_quota,
             ),
             'train': evaluate_examples(
                 train_norm,
                 model=model,
                 qrels_by_query=qrels_by_query,
                 top_k=args.top_k,
+                ranking_policy=args.ranking_policy,
+                ranking_core_quota=args.ranking_core_quota,
             ),
             'heldout': evaluate_examples(
                 heldout_norm,
                 model=model,
                 qrels_by_query=qrels_by_query,
                 top_k=args.top_k,
+                ranking_policy=args.ranking_policy,
+                ranking_core_quota=args.ranking_core_quota,
             ),
             'cost': candidate_pool_cost(context['heldout_examples']),
         }
+        posthoc_rows: dict[str, Any] = {}
+        for alpha in args.posthoc_anchor_alpha:
+            alpha_value = float(alpha)
+            alpha_name = f'{alpha_value:g}'.replace('.', 'p')
+            row_name = f'{variant_name}_m322_anchor_blend_{alpha_name}'
+            posthoc_rows[row_name] = {
+                'all': evaluate_examples(
+                    learned_all,
+                    model=model,
+                    qrels_by_query=qrels_by_query,
+                    top_k=args.top_k,
+                    ranking_policy=args.ranking_policy,
+                    ranking_core_quota=args.ranking_core_quota,
+                    ranking_anchor_alpha=alpha_value,
+                ),
+                'train': evaluate_examples(
+                    train_norm,
+                    model=model,
+                    qrels_by_query=qrels_by_query,
+                    top_k=args.top_k,
+                    ranking_policy=args.ranking_policy,
+                    ranking_core_quota=args.ranking_core_quota,
+                    ranking_anchor_alpha=alpha_value,
+                ),
+                'heldout': evaluate_examples(
+                    heldout_norm,
+                    model=model,
+                    qrels_by_query=qrels_by_query,
+                    top_k=args.top_k,
+                    ranking_policy=args.ranking_policy,
+                    ranking_core_quota=args.ranking_core_quota,
+                    ranking_anchor_alpha=alpha_value,
+                ),
+                'cost': candidate_pool_cost(context['heldout_examples']),
+            }
+        for policy in args.posthoc_anchor_policy:
+            low_alpha = float(args.posthoc_anchor_policy_low_alpha)
+            high_alpha = float(args.posthoc_anchor_policy_high_alpha)
+            low_name = f'{low_alpha:g}'.replace('.', 'p')
+            high_name = f'{high_alpha:g}'.replace('.', 'p')
+            row_name = (
+                f'{variant_name}_m322_anchor_policy_{policy}'
+                f'_lo{low_name}_hi{high_name}'
+            )
+            posthoc_rows[row_name] = {
+                'all': evaluate_examples(
+                    learned_all,
+                    model=model,
+                    qrels_by_query=qrels_by_query,
+                    top_k=args.top_k,
+                    ranking_policy=args.ranking_policy,
+                    ranking_core_quota=args.ranking_core_quota,
+                    ranking_anchor_policy=policy,
+                    ranking_anchor_low_alpha=low_alpha,
+                    ranking_anchor_high_alpha=high_alpha,
+                ),
+                'train': evaluate_examples(
+                    train_norm,
+                    model=model,
+                    qrels_by_query=qrels_by_query,
+                    top_k=args.top_k,
+                    ranking_policy=args.ranking_policy,
+                    ranking_core_quota=args.ranking_core_quota,
+                    ranking_anchor_policy=policy,
+                    ranking_anchor_low_alpha=low_alpha,
+                    ranking_anchor_high_alpha=high_alpha,
+                ),
+                'heldout': evaluate_examples(
+                    heldout_norm,
+                    model=model,
+                    qrels_by_query=qrels_by_query,
+                    top_k=args.top_k,
+                    ranking_policy=args.ranking_policy,
+                    ranking_core_quota=args.ranking_core_quota,
+                    ranking_anchor_policy=policy,
+                    ranking_anchor_low_alpha=low_alpha,
+                    ranking_anchor_high_alpha=high_alpha,
+                ),
+                'cost': candidate_pool_cost(context['heldout_examples']),
+                'policy': {
+                    'all': adaptive_anchor_policy_stats(
+                        learned_all,
+                        policy=policy,
+                        low_alpha=low_alpha,
+                        high_alpha=high_alpha,
+                    ),
+                    'train': adaptive_anchor_policy_stats(
+                        train_norm,
+                        policy=policy,
+                        low_alpha=low_alpha,
+                        high_alpha=high_alpha,
+                    ),
+                    'heldout': adaptive_anchor_policy_stats(
+                        heldout_norm,
+                        policy=policy,
+                        low_alpha=low_alpha,
+                        high_alpha=high_alpha,
+                    ),
+                },
+            }
+        for objective, policy in learned_anchor_policies.items():
+            low_alpha = float(policy['low_alpha'])
+            high_alpha = float(policy['high_alpha'])
+            low_name = f'{low_alpha:g}'.replace('.', 'p')
+            high_name = f'{high_alpha:g}'.replace('.', 'p')
+            thresholds = args.posthoc_learned_anchor_threshold or [0.5]
+            for threshold in thresholds:
+                threshold_value = float(threshold)
+                row_suffix = ''
+                if abs(threshold_value - 0.5) > 1.0e-9:
+                    threshold_name = f'{threshold_value:g}'.replace('.', 'p')
+                    row_suffix = f'_thr{threshold_name}'
+                row_name = (
+                    f'{variant_name}_m322_anchor_learned_{objective}'
+                    f'_lo{low_name}_hi{high_name}{row_suffix}'
+                )
+                posthoc_rows[row_name] = {
+                    'all': evaluate_learned_anchor_examples(
+                        learned_all,
+                        model=model,
+                        policy=policy,
+                        threshold=threshold_value,
+                        qrels_by_query=qrels_by_query,
+                        top_k=args.top_k,
+                        ranking_policy=args.ranking_policy,
+                        ranking_core_quota=args.ranking_core_quota,
+                    ),
+                    'train': evaluate_learned_anchor_examples(
+                        train_norm,
+                        model=model,
+                        policy=policy,
+                        threshold=threshold_value,
+                        qrels_by_query=qrels_by_query,
+                        top_k=args.top_k,
+                        ranking_policy=args.ranking_policy,
+                        ranking_core_quota=args.ranking_core_quota,
+                    ),
+                    'heldout': evaluate_learned_anchor_examples(
+                        heldout_norm,
+                        model=model,
+                        policy=policy,
+                        threshold=threshold_value,
+                        qrels_by_query=qrels_by_query,
+                        top_k=args.top_k,
+                        ranking_policy=args.ranking_policy,
+                        ranking_core_quota=args.ranking_core_quota,
+                    ),
+                    'cost': candidate_pool_cost(context['heldout_examples']),
+                    'policy': {
+                        'model': policy,
+                        'all': learned_anchor_policy_stats(
+                            learned_all,
+                            model=model,
+                            policy=policy,
+                            threshold=threshold_value,
+                            top_k=args.top_k,
+                            ranking_policy=args.ranking_policy,
+                            ranking_core_quota=args.ranking_core_quota,
+                        ),
+                        'train': learned_anchor_policy_stats(
+                            train_norm,
+                            model=model,
+                            policy=policy,
+                            threshold=threshold_value,
+                            top_k=args.top_k,
+                            ranking_policy=args.ranking_policy,
+                            ranking_core_quota=args.ranking_core_quota,
+                        ),
+                        'heldout': learned_anchor_policy_stats(
+                            heldout_norm,
+                            model=model,
+                            policy=policy,
+                            threshold=threshold_value,
+                            top_k=args.top_k,
+                            ranking_policy=args.ranking_policy,
+                            ranking_core_quota=args.ranking_core_quota,
+                        ),
+                    },
+                }
         oracle_rows = {
             'all': evaluate_oracle_examples(
                 oracle_all,
@@ -1814,6 +3545,7 @@ def evaluate_variant(
         }
         context['rows'][f'{variant_name}_candidate_upper_bound'] = oracle_rows
         context['rows'][f'{variant_name}_m322_scorer'] = learned_rows
+        context['rows'].update(posthoc_rows)
         diagnostics = None
         if args.include_query_diagnostics:
             diagnostics = query_diagnostics(
@@ -1839,6 +3571,20 @@ def evaluate_variant(
     }
 
 
+def compact_dataset_rows(
+    result: Mapping[str, Any],
+) -> dict[str, dict[str, Any]]:
+    output: dict[str, dict[str, Any]] = {}
+    for dataset, dataset_result in result['dataset_results'].items():
+        output[dataset] = {
+            'rows': dataset_result['rows'],
+            'queries': dataset_result['queries'],
+            'train_queries': dataset_result['train_queries'],
+            'heldout_queries': dataset_result['heldout_queries'],
+        }
+    return output
+
+
 def prepare_surfaces(
     *,
     datasets: Sequence[Mapping[str, Any]],
@@ -1852,21 +3598,37 @@ def prepare_surfaces(
     for dataset_info in datasets:
         name = str(dataset_info['dataset'])
         doc_rows = dataset_info['doc_rows']
-        query_rows = dataset_info['query_rows']
+        all_query_rows = dataset_info['query_rows']
+        query_rows = all_query_rows
+        query_scope = 'all'
+        if args.cache_active_query_rows_only:
+            active_query_ids = {
+                str(row.get('id'))
+                for row in dataset_info['train_query_rows']
+            } | set(dataset_info['heldout_ids'])
+            query_rows = [
+                row for row in all_query_rows
+                if str(row.get('id')) in active_query_ids
+            ]
+            query_scope = 'active_train_heldout'
+            log(
+                f'active query cache dataset={name} '
+                f'queries={len(query_rows)}/{len(all_query_rows)}',
+            )
         doc_ids = [str(row.get('id')) for row in doc_rows]
         query_ids = [str(row.get('id')) for row in query_rows]
         candidate_cached = load_candidate_cache(dataset=name, args=args)
         if candidate_cached is not None:
             output[name] = candidate_cached
             continue
-        if sae is None or tokenizer is None or hf_model is None:
-            raise RuntimeError(
-                f'{name}: candidate cache is missing or stale, but model '
-                'loading was skipped because --candidate-cache-dir was set. '
-                'Run without --candidate-cache-dir to rebuild surfaces, or '
-                'provide a valid candidate cache.'
-            )
         cached = load_surface_cache(dataset=name, args=args)
+        if sae is None or tokenizer is None or hf_model is None:
+            if cached is None:
+                raise RuntimeError(
+                    f'{name}: candidate and surface caches are missing or '
+                    'stale, but model loading was skipped. Run with a valid '
+                    'surface cache, or allow model loading to rebuild it.'
+                )
         if cached is None:
             log(f'pool docs dataset={name}')
             doc_vectors = pool_text_atoms(
@@ -1880,8 +3642,8 @@ def prepare_surfaces(
                 post_active_k=args.doc_post_active_k,
             )
             log(f'pool queries dataset={name}')
-            query_vectors = pool_text_atoms(
-                [text_of(row) for row in query_rows],
+            query_vectors_all = pool_text_atoms(
+                [text_of(row) for row in all_query_rows],
                 tokenizer=tokenizer,
                 hf_model=hf_model,
                 sae=sae,
@@ -1894,22 +3656,67 @@ def prepare_surfaces(
                 dataset=name,
                 args=args,
                 doc_vectors=doc_vectors,
-                query_vectors=query_vectors,
+                query_vectors=query_vectors_all,
             )
         else:
-            doc_vectors, query_vectors = cached
+            doc_vectors, query_vectors_all = cached
+        if (
+            args.cache_active_query_rows_only
+            and len(query_rows) != len(all_query_rows)
+        ):
+            all_query_index_by_id = {
+                str(row.get('id')): index
+                for index, row in enumerate(all_query_rows)
+            }
+            if len(query_vectors_all) == len(all_query_rows):
+                query_vectors = [
+                    query_vectors_all[all_query_index_by_id[str(row.get('id'))]]
+                    for row in query_rows
+                ]
+            elif len(query_vectors_all) == len(query_rows):
+                query_vectors = query_vectors_all
+            else:
+                raise RuntimeError(
+                    f'{name}: surface query vector count '
+                    f'{len(query_vectors_all)} does not match all '
+                    f'queries={len(all_query_rows)} or active '
+                    f'queries={len(query_rows)}',
+                )
+        else:
+            query_vectors = query_vectors_all
+        ratios = args.max_atom_df_ratio or [1.0, 0.75, 0.5, 0.25]
+        compact_scores = bool(args.compact_candidate_score_maps)
+        if compact_scores and len(ratios) != 1:
+            log(
+                f'disable compact score maps dataset={name}: '
+                'multiple atom df ratios need shared lexical score maps',
+            )
+            compact_scores = False
+        if compact_scores and int(args.teacher_candidate_k) > 0:
+            log(
+                f'disable compact score maps dataset={name}: '
+                'teacher candidates need their raw BM25/atom feature scores',
+            )
+            compact_scores = False
+        log(f'build lexical index dataset={name}')
         lexical_index = build_lexical_index(doc_rows)
-        lex_rankings, lex_scores, lex_cost = lexical_rankings(
-            query_rows,
-            lexical_index,
-            top_k=args.candidate_k,
-            k1=args.bm25_k1,
-            b=args.bm25_b,
-        )
+        lex_rankings: list[list[tuple[str, float]]] = []
+        lex_scores: list[dict[int, float]] = []
+        lex_cost: dict[str, float] = {}
+        if not compact_scores:
+            log(f'build lexical rankings dataset={name}')
+            lex_rankings, lex_scores, lex_cost = lexical_rankings(
+                query_rows,
+                lexical_index,
+                top_k=args.candidate_k,
+                k1=args.bm25_k1,
+                b=args.bm25_b,
+            )
         base_df = atom_df_counts(doc_vectors)
         variants: dict[str, Any] = {}
-        for ratio in args.max_atom_df_ratio or [1.0, 0.75, 0.5, 0.25]:
+        for ratio in ratios:
             variant_name = f'df_le_{ratio:g}'.replace('.', 'p')
+            log(f'prune atom vectors dataset={name} variant={variant_name}')
             pruned_docs = prune_vectors(
                 doc_vectors,
                 df=base_df,
@@ -1922,14 +3729,48 @@ def prepare_surfaces(
                 doc_count=len(doc_vectors),
                 max_df_ratio=ratio,
             )
+            if len(ratios) == 1:
+                del doc_vectors
+                del query_vectors
+                gc.collect()
+            log(f'build atom index dataset={name} variant={variant_name}')
             atom_index = build_atom_index(doc_ids, pruned_docs)
-            atom_rankings, atom_scores, atom_cost = atom_bm25_rankings(
-                pruned_queries,
-                atom_index,
-                top_k=args.candidate_k,
-                k1=args.bm25_k1,
-                b=args.bm25_b,
-            )
+            if compact_scores:
+                log(
+                    f'build compact rankings dataset={name} '
+                    f'variant={variant_name}',
+                )
+                (
+                    lex_rankings,
+                    lex_scores,
+                    lex_cost,
+                    atom_rankings,
+                    atom_scores,
+                    atom_cost,
+                ) = compact_candidate_rankings(
+                    query_rows=query_rows,
+                    query_vectors=pruned_queries,
+                    lexical_index=lexical_index,
+                    atom_index=atom_index,
+                    top_k=args.candidate_k,
+                    k1=args.bm25_k1,
+                    b=args.bm25_b,
+                    unified_scales=args.unified_candidate_scale,
+                    workers=args.compact_score_workers,
+                )
+            else:
+                log(
+                    f'build atom rankings dataset={name} '
+                    f'variant={variant_name}',
+                )
+                atom_rankings, atom_scores, atom_cost = atom_bm25_rankings(
+                    pruned_queries,
+                    atom_index,
+                    top_k=args.candidate_k,
+                    k1=args.bm25_k1,
+                    b=args.bm25_b,
+                )
+            atom_df = df_diagnostics(atom_index)
             variants[variant_name] = {
                 'doc_vectors': pruned_docs,
                 'query_vectors': pruned_queries,
@@ -1937,11 +3778,17 @@ def prepare_surfaces(
                 'atom_rankings': atom_rankings,
                 'atom_scores': atom_scores,
                 'atom_cost': atom_cost,
-                'atom_df': df_diagnostics(atom_index),
+                'atom_df': atom_df,
             }
+            del atom_index
+            gc.collect()
+        del lexical_index
+        gc.collect()
         surface = {
             'doc_ids': doc_ids,
             'query_ids': query_ids,
+            'query_scope': query_scope,
+            'source_query_count': len(all_query_rows),
             'lex_rankings': lex_rankings,
             'lex_scores': lex_scores,
             'lex_cost': lex_cost,
@@ -1957,14 +3804,20 @@ def main() -> int:
     random.seed(args.seed)
     torch.manual_seed(args.seed)
     device = resolve_device(args.device)
+    dataset_args = copy.copy(args)
+    if args.split_seed is not None:
+        dataset_args.seed = int(args.split_seed)
     datasets = [
-        prepare_dataset(dataset, args=args)
+        prepare_dataset(dataset, args=dataset_args)
         for dataset in args.dataset
     ]
     tokenizer = None
     hf_model = None
     sae = None
-    if not candidate_cache_files_present(datasets=datasets, args=args):
+    if (
+        not candidate_cache_files_present(datasets=datasets, args=args)
+        and not surface_cache_files_present(datasets=datasets, args=args)
+    ):
         tokenizer, hf_model = load_hf_model(args, device)
         sae = load_sae(args.checkpoint_path, device=device)
     teacher_rankings = load_teacher_rankings(args.teacher_rankings_json)
@@ -1976,6 +3829,16 @@ def main() -> int:
         device=device,
         args=args,
     )
+    if args.prepare_cache_only:
+        payload = {
+            'config': jsonable_config(args),
+            'datasets': list(args.dataset),
+            'cache_only': True,
+            'prepared': sorted(prepared.keys()),
+        }
+        write_json(args.output_json, payload)
+        log(f'wrote cache-only summary {args.output_json}')
+        return 0
     variant_results: dict[str, Any] = {}
     for ratio in args.max_atom_df_ratio or [1.0, 0.75, 0.5, 0.25]:
         variant_name = f'df_le_{ratio:g}'.replace('.', 'p')
@@ -1994,6 +3857,10 @@ def main() -> int:
         'variants': variant_results,
         'aggregate_rows': {
             variant: aggregate_rows(result['dataset_results'])
+            for variant, result in variant_results.items()
+        },
+        'dataset_rows': {
+            variant: compact_dataset_rows(result)
             for variant, result in variant_results.items()
         },
     }

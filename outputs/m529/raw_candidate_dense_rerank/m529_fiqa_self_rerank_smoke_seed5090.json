@@ -1,0 +1,423 @@
+{
+  "config": {
+    "active_dims": 128,
+    "model_name": "perplexity-ai/pplx-embed-v1-0.6B",
+    "model_revision": "2c4d510dd4a732063c31a0f70193e35067b51fd8",
+    "route_doc_limit": 4096,
+    "route_prefixes": [
+      "128",
+      "224"
+    ],
+    "route_teacher_docs_per_query": 64,
+    "shared_root": "/workspace/leask/runs/mteb-eng-v2-retrieval-history-p0-v1/_shared/tasks",
+    "tasks": [
+      "FiQA2018"
+    ],
+    "teacher_surface": "row_int8"
+  },
+  "created_at": "2026-06-29T21:53:35Z",
+  "elapsed_seconds": 163.387,
+  "summary": {
+    "source_macro": {
+      "m529_raw_denseout_route_p128": {
+        "candidate_recall_at_100": 1.0,
+        "map_at_100": 0.41696,
+        "mrr_at_20": 0.57153,
+        "ndcg_at_10": 0.46704,
+        "overlap_vs_teacher_at_100": 0.95172,
+        "recall_at_100": 0.88568,
+        "tasks": 1,
+        "touched_ratio": 0.95663
+      },
+      "m529_raw_denseout_route_p224": {
+        "candidate_recall_at_100": 1.0,
+        "map_at_100": 0.41696,
+        "mrr_at_20": 0.57153,
+        "ndcg_at_10": 0.46704,
+        "overlap_vs_teacher_at_100": 0.95172,
+        "recall_at_100": 0.88568,
+        "tasks": 1,
+        "touched_ratio": 0.99292
+      },
+      "m529_raw_denseout_self_rerank_p128": {
+        "candidate_recall_at_100": 1.0,
+        "map_at_100": 0.41427,
+        "mrr_at_20": 0.57468,
+        "ndcg_at_10": 0.46612,
+        "overlap_vs_teacher_at_100": 0.89219,
+        "recall_at_100": 0.8237,
+        "tasks": 1,
+        "touched_ratio": 0.95663
+      },
+      "m529_raw_denseout_self_rerank_p224": {
+        "candidate_recall_at_100": 1.0,
+        "map_at_100": 0.41427,
+        "mrr_at_20": 0.57468,
+        "ndcg_at_10": 0.46612,
+        "overlap_vs_teacher_at_100": 0.89203,
+        "recall_at_100": 0.8237,
+        "tasks": 1,
+        "touched_ratio": 0.99292
+      },
+      "m529_raw_denseout_teacher_rerank_p128": {
+        "candidate_recall_at_100": 1.0,
+        "map_at_100": 0.41763,
+        "mrr_at_20": 0.5638,
+        "ndcg_at_10": 0.47062,
+        "overlap_vs_teacher_at_100": 1.0,
+        "recall_at_100": 0.85703,
+        "tasks": 1,
+        "touched_ratio": 0.95663
+      },
+      "m529_raw_denseout_teacher_rerank_p224": {
+        "candidate_recall_at_100": 1.0,
+        "map_at_100": 0.41763,
+        "mrr_at_20": 0.5638,
+        "ndcg_at_10": 0.47062,
+        "overlap_vs_teacher_at_100": 1.0,
+        "recall_at_100": 0.85703,
+        "tasks": 1,
+        "touched_ratio": 0.99292
+      },
+      "route_subset_materialized_dense": {
+        "candidate_recall_at_100": 1.0,
+        "map_at_100": 0.41749,
+        "mrr_at_20": 0.5638,
+        "ndcg_at_10": 0.47054,
+        "overlap_vs_teacher_at_100": 0.99844,
+        "recall_at_100": 0.85703,
+        "tasks": 1,
+        "touched_ratio": 1.0
+      },
+      "route_subset_teacher_row_int8_dense": {
+        "candidate_recall_at_100": 1.0,
+        "map_at_100": 0.41763,
+        "mrr_at_20": 0.5638,
+        "ndcg_at_10": 0.47062,
+        "overlap_vs_teacher_at_100": 1.0,
+        "recall_at_100": 0.85703,
+        "tasks": 1,
+        "touched_ratio": 1.0
+      }
+    }
+  },
+  "training": {
+    "adapter": "none",
+    "dense_head": "identity",
+    "posting_head": "identity",
+    "trainable_parameters": 0
+  },
+  "units": [
+    {
+      "diagnostics": {
+        "doc_support_active_jaccard": 0.8828168107389436,
+        "doc_support_cosine": 0.9854388236999512,
+        "query_support_active_jaccard": 0.5336014420923718,
+        "query_support_cosine": 0.9138933420181274
+      },
+      "elapsed_seconds": 153.953,
+      "eval_queries": 64,
+      "route_docs": 4096,
+      "route_docs_total": 57638,
+      "sources": {
+        "m529_raw_denseout_route_p128": {
+          "candidate_recall_at_100": 1.0,
+          "fanout": {
+            "mean_touched_docs": 3918.36,
+            "mean_touched_ratio": 0.95663
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.67188,
+            "hit_rate_at_100": 0.96875,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.71875,
+            "map_at_10": 0.39837,
+            "map_at_100": 0.41696,
+            "map_at_1000": 0.41805,
+            "map_at_20": 0.40335,
+            "mrr_at_10": 0.56799,
+            "mrr_at_100": 0.57671,
+            "mrr_at_1000": 0.57682,
+            "mrr_at_20": 0.57153,
+            "ndcg_at_10": 0.46704,
+            "ndcg_at_100": 0.55892,
+            "ndcg_at_1000": 0.57711,
+            "ndcg_at_20": 0.48068,
+            "precision_at_10": 0.125,
+            "precision_at_100": 0.0225,
+            "precision_at_1000": 0.00258,
+            "precision_at_20": 0.06953,
+            "recall_at_10": 0.49862,
+            "recall_at_100": 0.88568,
+            "recall_at_1000": 0.99219,
+            "recall_at_20": 0.53445
+          },
+          "overlap_vs_materialized_at_100": 0.95172,
+          "overlap_vs_teacher_at_100": 0.95172,
+          "queries": 64
+        },
+        "m529_raw_denseout_route_p224": {
+          "candidate_recall_at_100": 1.0,
+          "fanout": {
+            "mean_touched_docs": 4066.98,
+            "mean_touched_ratio": 0.99292
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.67188,
+            "hit_rate_at_100": 0.96875,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.71875,
+            "map_at_10": 0.39837,
+            "map_at_100": 0.41696,
+            "map_at_1000": 0.41805,
+            "map_at_20": 0.40335,
+            "mrr_at_10": 0.56799,
+            "mrr_at_100": 0.57671,
+            "mrr_at_1000": 0.57682,
+            "mrr_at_20": 0.57153,
+            "ndcg_at_10": 0.46704,
+            "ndcg_at_100": 0.55892,
+            "ndcg_at_1000": 0.5771,
+            "ndcg_at_20": 0.48068,
+            "precision_at_10": 0.125,
+            "precision_at_100": 0.0225,
+            "precision_at_1000": 0.00258,
+            "precision_at_20": 0.06953,
+            "recall_at_10": 0.49862,
+            "recall_at_100": 0.88568,
+            "recall_at_1000": 0.99219,
+            "recall_at_20": 0.53445
+          },
+          "overlap_vs_materialized_at_100": 0.95172,
+          "overlap_vs_teacher_at_100": 0.95172,
+          "queries": 64
+        },
+        "m529_raw_denseout_self_rerank_p128": {
+          "candidate_recall_at_100": 1.0,
+          "fanout": {
+            "mean_touched_docs": 3918.36,
+            "mean_touched_ratio": 0.95663
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.70312,
+            "hit_rate_at_100": 0.90625,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.76562,
+            "map_at_10": 0.39618,
+            "map_at_100": 0.41427,
+            "map_at_1000": 0.41613,
+            "map_at_20": 0.40066,
+            "mrr_at_10": 0.56998,
+            "mrr_at_100": 0.57775,
+            "mrr_at_1000": 0.57831,
+            "mrr_at_20": 0.57468,
+            "ndcg_at_10": 0.46612,
+            "ndcg_at_100": 0.54704,
+            "ndcg_at_1000": 0.57441,
+            "ndcg_at_20": 0.48047,
+            "precision_at_10": 0.12812,
+            "precision_at_100": 0.02156,
+            "precision_at_1000": 0.00256,
+            "precision_at_20": 0.07031,
+            "recall_at_10": 0.50007,
+            "recall_at_100": 0.8237,
+            "recall_at_1000": 0.98568,
+            "recall_at_20": 0.54059
+          },
+          "overlap_vs_materialized_at_100": 0.89219,
+          "overlap_vs_teacher_at_100": 0.89219,
+          "queries": 64
+        },
+        "m529_raw_denseout_self_rerank_p224": {
+          "candidate_recall_at_100": 1.0,
+          "fanout": {
+            "mean_touched_docs": 4066.98,
+            "mean_touched_ratio": 0.99292
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.70312,
+            "hit_rate_at_100": 0.90625,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.76562,
+            "map_at_10": 0.39618,
+            "map_at_100": 0.41427,
+            "map_at_1000": 0.41613,
+            "map_at_20": 0.40066,
+            "mrr_at_10": 0.56998,
+            "mrr_at_100": 0.57775,
+            "mrr_at_1000": 0.57831,
+            "mrr_at_20": 0.57468,
+            "ndcg_at_10": 0.46612,
+            "ndcg_at_100": 0.54704,
+            "ndcg_at_1000": 0.57441,
+            "ndcg_at_20": 0.48047,
+            "precision_at_10": 0.12812,
+            "precision_at_100": 0.02156,
+            "precision_at_1000": 0.00256,
+            "precision_at_20": 0.07031,
+            "recall_at_10": 0.50007,
+            "recall_at_100": 0.8237,
+            "recall_at_1000": 0.98568,
+            "recall_at_20": 0.54059
+          },
+          "overlap_vs_materialized_at_100": 0.89203,
+          "overlap_vs_teacher_at_100": 0.89203,
+          "queries": 64
+        },
+        "m529_raw_denseout_teacher_rerank_p128": {
+          "candidate_recall_at_100": 1.0,
+          "fanout": {
+            "mean_touched_docs": 3918.36,
+            "mean_touched_ratio": 0.95663
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.71875,
+            "hit_rate_at_100": 0.9375,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.73438,
+            "map_at_10": 0.39951,
+            "map_at_100": 0.41763,
+            "map_at_1000": 0.41921,
+            "map_at_20": 0.40373,
+            "mrr_at_10": 0.5625,
+            "mrr_at_100": 0.56824,
+            "mrr_at_1000": 0.56864,
+            "mrr_at_20": 0.5638,
+            "ndcg_at_10": 0.47062,
+            "ndcg_at_100": 0.55365,
+            "ndcg_at_1000": 0.57714,
+            "ndcg_at_20": 0.48103,
+            "precision_at_10": 0.12812,
+            "precision_at_100": 0.02187,
+            "precision_at_1000": 0.00258,
+            "precision_at_20": 0.06953,
+            "recall_at_10": 0.51164,
+            "recall_at_100": 0.85703,
+            "recall_at_1000": 0.99219,
+            "recall_at_20": 0.54007
+          },
+          "overlap_vs_materialized_at_100": 0.99844,
+          "overlap_vs_teacher_at_100": 1.0,
+          "queries": 64
+        },
+        "m529_raw_denseout_teacher_rerank_p224": {
+          "candidate_recall_at_100": 1.0,
+          "fanout": {
+            "mean_touched_docs": 4066.98,
+            "mean_touched_ratio": 0.99292
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.71875,
+            "hit_rate_at_100": 0.9375,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.73438,
+            "map_at_10": 0.39951,
+            "map_at_100": 0.41763,
+            "map_at_1000": 0.41921,
+            "map_at_20": 0.40373,
+            "mrr_at_10": 0.5625,
+            "mrr_at_100": 0.56824,
+            "mrr_at_1000": 0.56864,
+            "mrr_at_20": 0.5638,
+            "ndcg_at_10": 0.47062,
+            "ndcg_at_100": 0.55365,
+            "ndcg_at_1000": 0.57714,
+            "ndcg_at_20": 0.48103,
+            "precision_at_10": 0.12812,
+            "precision_at_100": 0.02187,
+            "precision_at_1000": 0.00258,
+            "precision_at_20": 0.06953,
+            "recall_at_10": 0.51164,
+            "recall_at_100": 0.85703,
+            "recall_at_1000": 0.99219,
+            "recall_at_20": 0.54007
+          },
+          "overlap_vs_materialized_at_100": 0.99844,
+          "overlap_vs_teacher_at_100": 1.0,
+          "queries": 64
+        },
+        "route_subset_materialized_dense": {
+          "candidate_recall_at_100": 1.0,
+          "fanout": {
+            "mean_touched_docs": 4096,
+            "mean_touched_ratio": 1.0
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.71875,
+            "hit_rate_at_100": 0.9375,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.73438,
+            "map_at_10": 0.39939,
+            "map_at_100": 0.41749,
+            "map_at_1000": 0.41906,
+            "map_at_20": 0.40361,
+            "mrr_at_10": 0.5625,
+            "mrr_at_100": 0.56824,
+            "mrr_at_1000": 0.56863,
+            "mrr_at_20": 0.5638,
+            "ndcg_at_10": 0.47054,
+            "ndcg_at_100": 0.55355,
+            "ndcg_at_1000": 0.57704,
+            "ndcg_at_20": 0.48095,
+            "precision_at_10": 0.12812,
+            "precision_at_100": 0.02187,
+            "precision_at_1000": 0.00258,
+            "precision_at_20": 0.06953,
+            "recall_at_10": 0.51164,
+            "recall_at_100": 0.85703,
+            "recall_at_1000": 0.99219,
+            "recall_at_20": 0.54007
+          },
+          "overlap_vs_materialized_at_100": 1.0,
+          "overlap_vs_teacher_at_100": 0.99844,
+          "queries": 64
+        },
+        "route_subset_teacher_row_int8_dense": {
+          "candidate_recall_at_100": 1.0,
+          "fanout": {
+            "mean_touched_docs": 4096,
+            "mean_touched_ratio": 1.0
+          },
+          "metrics": {
+            "accuracy": 0.0,
+            "hit_rate_at_10": 0.71875,
+            "hit_rate_at_100": 0.9375,
+            "hit_rate_at_1000": 1.0,
+            "hit_rate_at_20": 0.73438,
+            "map_at_10": 0.39951,
+            "map_at_100": 0.41763,
+            "map_at_1000": 0.41921,
+            "map_at_20": 0.40373,
+            "mrr_at_10": 0.5625,
+            "mrr_at_100": 0.56824,
+            "mrr_at_1000": 0.56864,
+            "mrr_at_20": 0.5638,
+            "ndcg_at_10": 0.47062,
+            "ndcg_at_100": 0.55365,
+            "ndcg_at_1000": 0.57714,
+            "ndcg_at_20": 0.48103,
+            "precision_at_10": 0.12812,
+            "precision_at_100": 0.02187,
+            "precision_at_1000": 0.00258,
+            "precision_at_20": 0.06953,
+            "recall_at_10": 0.51164,
+            "recall_at_100": 0.85703,
+            "recall_at_1000": 0.99219,
+            "recall_at_20": 0.54007
+          },
+          "overlap_vs_materialized_at_100": 0.99844,
+          "overlap_vs_teacher_at_100": 1.0,
+          "queries": 64
+        }
+      },
+      "task": "FiQA2018"
+    }
+  ]
+}
