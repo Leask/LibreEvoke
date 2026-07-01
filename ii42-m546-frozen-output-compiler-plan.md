@@ -455,6 +455,27 @@ scalar can improve teacher distribution fit while staying inside the declared
 support-geometry budget.  It does not yet prove downstream retrieval quality.
 That next proof surface is M547 dense-only retrieval.
 
+## M547 Dense-Only Retrieval Verification
+
+M547 evaluated the M546 monotonic compiler on broad10 qrels before adding any
+BM25, hybrid fusion, route positives, or ranking loss.  The full run used all
+materialized documents and queries and completed on spark-1 CPU in `259.707`
+seconds.
+
+| Source | NDCG@10 | MAP@100 | R@100 | MRR@20 | O@100 | dNDCG | dR@100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `exact_dense` | 0.57263 | 0.43535 | 0.74803 | 0.65179 | 1.00000 | 0.00000 | 0.00000 |
+| `row_int8` | 0.57269 | 0.43543 | 0.74799 | 0.65187 | 0.99660 | 0.00006 | -0.00004 |
+| `m546_gamma_mean` | 0.57282 | 0.43531 | 0.74779 | 0.65188 | 0.99414 | 0.00019 | -0.00024 |
+| `m546_seed5479` | 0.57286 | 0.43531 | 0.74782 | 0.65188 | 0.99424 | 0.00023 | -0.00021 |
+
+Interpretation: M546 preserves dense retrieval behavior closely enough to keep
+as a stage-one baseline.  It does not produce a meaningful dense-beating search
+gain; its value is that teacher distribution fit improves while qrels metrics
+remain essentially neutral.  This clears the gate for the next phase to test
+BM25/fusion/ranking separately, with exact dense, row-int8 dense, and M546
+gamma as fixed baselines.
+
 ## Gate
 
 Primary teacher-fit metrics:
@@ -482,3 +503,6 @@ search concerns:
 1. run M547 dense-only retrieval using the compiler output;
 2. verify exact-dense overlap and qrels metrics before adding any BM25;
 3. then decide whether fanout, BM25 fusion, or ranking calibration is needed.
+
+Status: steps 1 and 2 are complete.  The next phase may introduce search
+optimization, but it should not reinterpret M546 as a search-trained model.

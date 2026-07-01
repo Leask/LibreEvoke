@@ -1084,6 +1084,24 @@ Interpretation: M546 gives a stable, small, dense-root-preserving compiler
 improvement.  It is not yet a search result.  The next required step before
 BM25/fusion is M547 dense-only retrieval verification against exact dense.
 
+## M547 Dense-Only Verification
+
+M547 completed the required retrieval-side check before BM25/fusion.  On full
+broad10, the M546 gamma mean surface is effectively dense-equivalent:
+
+| Source | NDCG@10 | MAP@100 | R@100 | MRR@20 | O@100 | dNDCG | dR@100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `exact_dense` | 0.57263 | 0.43535 | 0.74803 | 0.65179 | 1.00000 | 0.00000 | 0.00000 |
+| `row_int8` | 0.57269 | 0.43543 | 0.74799 | 0.65187 | 0.99660 | 0.00006 | -0.00004 |
+| `m546_gamma_mean` | 0.57282 | 0.43531 | 0.74779 | 0.65188 | 0.99414 | 0.00019 | -0.00024 |
+
+This resolves the stage-one question: the monotonic compiler is not merely a
+teacher-fit artifact; it also keeps downstream dense-only retrieval behavior
+inside a very small tolerance.  It still should not be treated as a meaningful
+search-quality improvement over dense.  The next phase should move to
+BM25/fusion/ranking experiments while keeping exact dense, row-int8 dense, and
+M546 gamma as fixed baselines.
+
 ## Artifacts
 
 - `scripts/research_sae_m533_cached_relational_product_adapter.py`
@@ -1095,9 +1113,11 @@ BM25/fusion is M547 dense-only retrieval verification against exact dense.
 - `scripts/research_sae_m539_cached_nonlinear_product_calibration.py`
 - `scripts/research_sae_m546_frozen_output_compiler.py`
 - `scripts/research_sae_m547_stage1_dense_only_retrieval.py`
+- `ii42-m547-stage1-dense-only-retrieval-report.md`
 - `outputs/m533/cached_relational_product_adapter/`
 - `outputs/m534/tied_dense_product_distill/`
 - `outputs/m535/cached_active_margin/`
 - `outputs/m537/cached_overcomplete_calibration/`
 - `outputs/m539/cached_nonlinear_product_calibration/`
 - `outputs/m546/frozen_output_compiler/`
+- `outputs/m547/stage1_dense_only_retrieval/`
