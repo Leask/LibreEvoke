@@ -325,6 +325,101 @@ calibration signal while preserving active/top-k membership, but exact
 support-cosine preservation rejects the learned calibration.  Under the strict
 three-way gate, M546 should not promote a learned output compiler yet.
 
+The bounded-geometry continuation `seed5477` relaxed the support floor by only
+0.0005 and added an explicit support-cosine loss:
+
+```text
+RUN_NAME=broad10_available_cap10k_monotonic_power_boundcos05_w05_seed5477
+SUPPORT_FLOOR_SELECTION=1
+SUPPORT_FLOOR_TOLERANCE=0.0005
+SUPPORT_COSINE_WEIGHT=0.5
+SOFT_SUPPORT_KL_WEIGHT=1.0
+LEARNING_RATE=5e-4
+```
+
+It also selected epoch0.  The learned checkpoints kept active recall exactly
+flat and compressed KL, but all exceeded the 0.0005 support-cosine budget:
+
+| Run | Checkpoint | Gamma | Support Cos | Active Recall | Soft KL | Gate |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `boundcos05_w05_seed5477` | epoch0 | 1.0000 | 0.986048 | 0.930757 | 0.19071 | selected |
+| `boundcos05_w05_seed5477` | step250 | 1.0791 | 0.984655 | 0.930757 | 0.14380 | support fail |
+| `boundcos05_w05_seed5477` | step500 | 1.0844 | 0.984509 | 0.930757 | 0.14374 | support fail |
+| `boundcos05_w05_seed5477` | step750 | 1.0802 | 0.984625 | 0.930757 | 0.14375 | support fail |
+| `boundcos05_w05_seed5477` | step1000 | 1.0796 | 0.984665 | 0.930757 | 0.14382 | support fail |
+
+This narrows the diagnosis: the useful KL reduction appears only after gamma
+has moved far enough to change support geometry by roughly 0.0014.  The next
+attempt should therefore stop using full broad10 verification as the search
+loop.  Use a short fast frontier first:
+
+```text
+RUN_NAME=broad10_available_cap10k_monotonic_power_frontier_w20_eval50_seed5478
+EVAL_DOC_ROWS=256
+EVAL_EVERY_STEPS=50
+MAX_TRAIN_STEPS=300
+LEARNING_RATE=1e-4
+SUPPORT_COSINE_WEIGHT=20.0
+SUPPORT_FLOOR_TOLERANCE=0.0005
+```
+
+If this frontier finds any learned checkpoint inside the support-cosine budget
+with lower KL than epoch0, rerun that shape as a full broad10 verification.
+If it still selects epoch0, the monotonic-power compiler should be treated as
+a diagnostic calibration tool rather than the next promoted first-stage
+encoder.
+
+The fast frontier did find such a candidate on the 256-doc broad10 surface:
+
+| Run | Checkpoint | Gamma | Support Cos | Active Recall | Soft KL | Gate |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `frontier_w20_eval50_seed5478` | epoch0 | 1.0000 | 0.987833 | 0.935544 | 0.17811 | floor |
+| `frontier_w20_eval50_seed5478` | step50 | 1.0049 | 0.987788 | 0.935544 | 0.17288 | pass |
+| `frontier_w20_eval50_seed5478` | step100 | 1.0094 | 0.987742 | 0.935544 | 0.16829 | pass |
+| `frontier_w20_eval50_seed5478` | step150 | 1.0140 | 0.987690 | 0.935544 | 0.16390 | pass |
+| `frontier_w20_eval50_seed5478` | step200 | 1.0184 | 0.987636 | 0.935544 | 0.15998 | pass |
+| `frontier_w20_eval50_seed5478` | step250 | 1.0220 | 0.987588 | 0.935544 | 0.15696 | pass |
+| `frontier_w20_eval50_seed5478` | step300 | 1.0257 | 0.987535 | 0.935544 | 0.15395 | selected |
+
+The selected step300 checkpoint reduces KL by about 13.6% while keeping active
+recall flat and support cosine within the 0.0005 budget.  Because this was a
+fast frontier with `EVAL_DOC_ROWS=256`, it is not yet a promoted result.  The
+active verification run is:
+
+```text
+RUN_NAME=broad10_available_cap10k_monotonic_power_frontier_w20_full1024_seed5478
+EVAL_DOC_ROWS=1024
+EVAL_EVERY_STEPS=100
+MAX_TRAIN_STEPS=300
+LEARNING_RATE=1e-4
+SUPPORT_COSINE_WEIGHT=20.0
+SUPPORT_FLOOR_TOLERANCE=0.0005
+```
+
+The full 1024-doc verification passed:
+
+| Run | Checkpoint | Gamma | Support Cos | Active Recall | Soft KL | Gate |
+| --- | --- | ---: | ---: | ---: | ---: | --- |
+| `frontier_w20_full1024_seed5478` | epoch0 | 1.0000 | 0.987086 | 0.933940 | 0.18349 | floor |
+| `frontier_w20_full1024_seed5478` | step100 | 1.0094 | 0.986996 | 0.933940 | 0.17360 | pass |
+| `frontier_w20_full1024_seed5478` | step200 | 1.0184 | 0.986890 | 0.933940 | 0.16521 | pass |
+| `frontier_w20_full1024_seed5478` | step300 | 1.0257 | 0.986789 | 0.933940 | 0.15913 | selected |
+
+This is the first broad10 M546 result that satisfies the intended first-stage
+constraints after review:
+
+- no BM25, no qrels, no ranking objective;
+- frozen dense root and monotonic output compiler only;
+- active recall unchanged at 0.933940;
+- support cosine drop limited to 0.000297, within the 0.0005 budget;
+- soft support KL reduced from 0.18349 to 0.15913, a 13.3% reduction.
+
+The result is modest but structurally important: large KL improvements still
+break support geometry, but a small monotonic calibration can improve teacher
+distribution fit while keeping the dense-derived posting geometry inside a
+predeclared budget.  This is the current M546 milestone before adding BM25 or
+any search/ranking optimization.
+
 ## Gate
 
 Primary teacher-fit metrics:

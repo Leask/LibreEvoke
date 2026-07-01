@@ -830,6 +830,62 @@ different value-calibration objective that does not reduce support cosine, or
 a clearly justified tolerance/bi-objective frontier if exact support cosine is
 too strict for the intended posting representation.
 
+The first bounded-geometry continuation tested the tolerance route directly:
+
+| Run | Checkpoint | Support Cos | Active Recall | Soft KL | Gate |
+| --- | --- | ---: | ---: | ---: | --- |
+| M546 boundcos05 w0.5 seed5477 | epoch0 | 0.986048 | 0.930757 | 0.19071 | selected |
+| M546 boundcos05 w0.5 seed5477 | step250 | 0.984655 | 0.930757 | 0.14380 | support fail |
+| M546 boundcos05 w0.5 seed5477 | step500 | 0.984509 | 0.930757 | 0.14374 | support fail |
+| M546 boundcos05 w0.5 seed5477 | step750 | 0.984625 | 0.930757 | 0.14375 | support fail |
+| M546 boundcos05 w0.5 seed5477 | step1000 | 0.984665 | 0.930757 | 0.14382 | support fail |
+
+That run used `SUPPORT_FLOOR_TOLERANCE=0.0005` and
+`SUPPORT_COSINE_WEIGHT=0.5`.  It still selected epoch0, so the route should be
+tightened as a fast frontier search before any BM25 or ranking objective is
+added: lower learning rate, denser eval checkpoints, and much stronger
+support-cosine pressure.  The active follow-up is
+`broad10_available_cap10k_monotonic_power_frontier_w20_eval50_seed5478`
+(`EVAL_DOC_ROWS=256`, `EVAL_EVERY_STEPS=50`, `MAX_TRAIN_STEPS=300`,
+`LEARNING_RATE=1e-4`, `SUPPORT_COSINE_WEIGHT=20.0`).  This is a search loop,
+not a promoted result; any passing checkpoint must be rerun under full broad10
+verification.
+
+That fast frontier produced the first bounded positive signal:
+
+| Run | Checkpoint | Support Cos | Active Recall | Soft KL | Gate |
+| --- | --- | ---: | ---: | ---: | --- |
+| M546 frontier w20 seed5478 | epoch0 | 0.987833 | 0.935544 | 0.17811 | floor |
+| M546 frontier w20 seed5478 | step50 | 0.987788 | 0.935544 | 0.17288 | pass |
+| M546 frontier w20 seed5478 | step100 | 0.987742 | 0.935544 | 0.16829 | pass |
+| M546 frontier w20 seed5478 | step150 | 0.987690 | 0.935544 | 0.16390 | pass |
+| M546 frontier w20 seed5478 | step200 | 0.987636 | 0.935544 | 0.15998 | pass |
+| M546 frontier w20 seed5478 | step250 | 0.987588 | 0.935544 | 0.15696 | pass |
+| M546 frontier w20 seed5478 | step300 | 0.987535 | 0.935544 | 0.15395 | selected |
+
+The selected checkpoint keeps active recall flat, stays inside the 0.0005
+support-cosine budget, and reduces soft KL by about 13.6% on the fast 256-doc
+broad10 surface.  This revives the line, but only as a candidate.  The active
+verification run is `M546 frontier w20 full1024 seed5478`, using the same
+objective with `EVAL_DOC_ROWS=1024` and `EVAL_EVERY_STEPS=100`.
+
+The full verification also passed:
+
+| Run | Checkpoint | Support Cos | Active Recall | Soft KL | Gate |
+| --- | --- | ---: | ---: | ---: | --- |
+| M546 frontier w20 full1024 seed5478 | epoch0 | 0.987086 | 0.933940 | 0.18349 | floor |
+| M546 frontier w20 full1024 seed5478 | step100 | 0.986996 | 0.933940 | 0.17360 | pass |
+| M546 frontier w20 full1024 seed5478 | step200 | 0.986890 | 0.933940 | 0.16521 | pass |
+| M546 frontier w20 full1024 seed5478 | step300 | 0.986789 | 0.933940 | 0.15913 | selected |
+
+This is now a valid first-stage milestone: no BM25, no qrels, no ranking
+objective, frozen dense root, monotonic output compiler only.  Active recall is
+unchanged, support cosine drops by only 0.000297 within the declared 0.0005
+budget, and soft support KL improves by about 13.3%.  The effect is smaller
+than the unconstrained KL-first runs, but it is the first M546 broad10 result
+that improves teacher distribution fit without violating the support-geometry
+gate.
+
 The early-stop gate is now strict: with active-floor selection enabled, any
 active-floor breach stops the run immediately instead of only preventing
 checkpoint selection.
