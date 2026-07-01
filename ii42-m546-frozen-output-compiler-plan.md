@@ -258,6 +258,54 @@ to the frozen dense route and learns only magnitude calibration.  This is the
 current first-stage stopping point before any BM25, qrels, or ranking objective
 is reintroduced.
 
+Reviewer correction: `seed5474` showed the same monotonic signal but did not
+write JSON after `stop: max train steps reached at 1000`; this was an
+experiment-finalization failure, not a metric failure.  The rerun
+`seed5475` completed normally and wrote JSON/Markdown/checkpoint.  Future
+promotion must still be stricter than KL-first: accepting a checkpoint that
+lowers KL while lowering support cosine changes support geometry and should not
+be treated as a final dense-equivalent encoder.
+
+The next formal gate is multi-constraint selection:
+
+```text
+active recall >= epoch0 active recall
+support cosine >= epoch0 support cosine
+soft support KL <= epoch0 soft support KL
+```
+
+This gate has been added to the runner via:
+
+```text
+SUPPORT_FLOOR_SELECTION=1
+SUPPORT_FLOOR_TOLERANCE=0
+KL_IMPROVEMENT_SELECTION=1
+KL_IMPROVEMENT_TOLERANCE=0
+```
+
+The next run should keep the same broad10 monotonic setup but use these
+constraints:
+
+```text
+RUN_NAME=broad10_available_cap10k_monotonic_power_multigate_seed5476
+SEED=5476
+COMPILER_MODE=monotonic_power
+SELECTION_MODE=kl_first
+ACTIVE_FLOOR_SELECTION=1
+SUPPORT_FLOOR_SELECTION=1
+KL_IMPROVEMENT_SELECTION=1
+MAX_TRAIN_STEPS=1000
+EVAL_EVERY_STEPS=250
+```
+
+Expected interpretation:
+
+- If a learned checkpoint passes all three constraints, the monotonic output
+  layer has a real first-stage teacher-fit improvement.
+- If no learned checkpoint passes and epoch0 is selected, monotonic power is
+  valuable as a diagnostic/value-calibration signal but not yet a final usable
+  dense-equivalent compiler under the stricter gate.
+
 ## Gate
 
 Primary teacher-fit metrics:

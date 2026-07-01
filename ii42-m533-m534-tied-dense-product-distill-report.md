@@ -794,6 +794,24 @@ calibration: preserve the dense-derived posting support exactly, and calibrate
 the posting magnitudes before any BM25, qrels, or ranking objective is allowed
 back into the system.
 
+Reviewer correction: the earlier `seed5474` monotonic run had the same broad10
+signal but failed to write JSON after max steps.  The rerun `seed5475` fixed
+the finalization path and produced JSON/Markdown/checkpoint, so the remaining
+issue is scientific rather than infrastructure: KL-first accepts support
+cosine degradation.  The next formal M546 run must select only checkpoints that
+meet all three constraints:
+
+```text
+active recall >= epoch0
+support cosine >= epoch0
+soft support KL <= epoch0
+```
+
+That gate tests whether the output compiler can become more teacher-faithful
+without changing support geometry.  If it selects epoch0, the correct
+conclusion is that monotonic power is a useful diagnostic and calibration
+signal, but not yet a final dense-equivalent first-stage encoder.
+
 The early-stop gate is now strict: with active-floor selection enabled, any
 active-floor breach stops the run immediately instead of only preventing
 checkpoint selection.

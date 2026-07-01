@@ -44,6 +44,10 @@ export ACTIVE_BOUNDARY_TEMPERATURE="${ACTIVE_BOUNDARY_TEMPERATURE:-0.05}"
 export ACTIVE_BOUNDARY_NEGATIVES="${ACTIVE_BOUNDARY_NEGATIVES:-32}"
 export ACTIVE_FLOOR_SELECTION="${ACTIVE_FLOOR_SELECTION:-0}"
 export ACTIVE_FLOOR_TOLERANCE="${ACTIVE_FLOOR_TOLERANCE:-0}"
+export SUPPORT_FLOOR_SELECTION="${SUPPORT_FLOOR_SELECTION:-0}"
+export SUPPORT_FLOOR_TOLERANCE="${SUPPORT_FLOOR_TOLERANCE:-0}"
+export KL_IMPROVEMENT_SELECTION="${KL_IMPROVEMENT_SELECTION:-0}"
+export KL_IMPROVEMENT_TOLERANCE="${KL_IMPROVEMENT_TOLERANCE:-0}"
 export INACTIVE_WEIGHT="${INACTIVE_WEIGHT:-0.02}"
 export SIGN_WEIGHT="${SIGN_WEIGHT:-0.25}"
 export IDENTITY_ANCHOR_WEIGHT="${IDENTITY_ANCHOR_WEIGHT:-1.0}"
@@ -112,6 +116,20 @@ if [[ "$ACTIVE_FLOOR_SELECTION" == "1" ]]; then
     ARGS+=(
         --active-floor-selection
         --active-floor-tolerance "$ACTIVE_FLOOR_TOLERANCE"
+    )
+fi
+
+if [[ "$SUPPORT_FLOOR_SELECTION" == "1" ]]; then
+    ARGS+=(
+        --support-floor-selection
+        --support-floor-tolerance "$SUPPORT_FLOOR_TOLERANCE"
+    )
+fi
+
+if [[ "$KL_IMPROVEMENT_SELECTION" == "1" ]]; then
+    ARGS+=(
+        --kl-improvement-selection
+        --kl-improvement-tolerance "$KL_IMPROVEMENT_TOLERANCE"
     )
 fi
 

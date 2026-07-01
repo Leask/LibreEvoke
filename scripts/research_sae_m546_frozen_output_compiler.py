@@ -196,6 +196,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--stop-on-initial-regression', action='store_true')
     parser.add_argument('--active-floor-selection', action='store_true')
     parser.add_argument('--active-floor-tolerance', type=float, default=0.0)
+    parser.add_argument('--support-floor-selection', action='store_true')
+    parser.add_argument('--support-floor-tolerance', type=float, default=0.0)
+    parser.add_argument('--kl-improvement-selection', action='store_true')
+    parser.add_argument('--kl-improvement-tolerance', type=float, default=0.0)
     parser.add_argument('--regression-support-cosine-drop', type=float,
                         default=0.002)
     parser.add_argument('--regression-active-recall-drop', type=float,
@@ -620,6 +624,65 @@ def passes_active_floor(
     return float(summary.get('active_recall', 0.0)) >= floor
 
 
+def passes_support_floor(
+    *,
+    args: argparse.Namespace,
+    initial: dict[str, float],
+    summary: dict[str, float],
+) -> bool:
+    if not args.support_floor_selection:
+        return True
+    floor = float(initial.get('support_cosine', 0.0))
+    floor = floor - max(0.0, args.support_floor_tolerance)
+    return float(summary.get('support_cosine', 0.0)) >= floor
+
+
+def passes_kl_improvement(
+    *,
+    args: argparse.Namespace,
+    initial: dict[str, float],
+    summary: dict[str, float],
+) -> bool:
+    if not args.kl_improvement_selection:
+        return True
+    ceiling = float(initial.get('soft_support_kl', 0.0))
+    ceiling = ceiling - max(0.0, args.kl_improvement_tolerance)
+    return float(summary.get('soft_support_kl', float('inf'))) <= ceiling
+
+
+def passes_selection_constraints(
+    *,
+    args: argparse.Namespace,
+    initial: dict[str, float],
+    summary: dict[str, float],
+) -> dict[str, bool]:
+    active_floor_ok = passes_active_floor(
+        args=args,
+        initial=initial,
+        summary=summary,
+    )
+    support_floor_ok = passes_support_floor(
+        args=args,
+        initial=initial,
+        summary=summary,
+    )
+    kl_improvement_ok = passes_kl_improvement(
+        args=args,
+        initial=initial,
+        summary=summary,
+    )
+    return {
+        'active_floor_ok': active_floor_ok,
+        'kl_improvement_ok': kl_improvement_ok,
+        'selection_constraints_ok': (
+            active_floor_ok
+            and support_floor_ok
+            and kl_improvement_ok
+        ),
+        'support_floor_ok': support_floor_ok,
+    }
+
+
 def regressed_from_initial(
     *,
     args: argparse.Namespace,
@@ -741,12 +804,13 @@ def train_model(
             for key, value in summary.items()
         })
         score = selection_score(args=args, summary=summary)
-        active_floor_ok = passes_active_floor(
+        constraints = passes_selection_constraints(
             args=args,
             initial=initial_summary,
             summary=summary,
         )
-        if score > best_score and active_floor_ok:
+        row.update(constraints)
+        if score > best_score and constraints['selection_constraints_ok']:
             best_epoch = checkpoint_epoch
             best_checkpoint = checkpoint
             best_score = score
@@ -764,7 +828,7 @@ def train_model(
         )
         active_floor_breached = (
             args.active_floor_selection
-            and not active_floor_ok
+            and not constraints['active_floor_ok']
         )
         initial_regressed = (
             best_epoch == 0
@@ -1093,6 +1157,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             'eval_every_steps': args.eval_every_steps,
             'eval_doc_rows': args.eval_doc_rows,
             'identity_anchor_weight': args.identity_anchor_weight,
+            'kl_improvement_selection':
+                bool(args.kl_improvement_selection),
+            'kl_improvement_tolerance': args.kl_improvement_tolerance,
             'max_train_steps': args.max_train_steps,
             'max_doc_rows_per_task': args.max_doc_rows_per_task,
             'model_name': args.model_name,
@@ -1108,6 +1175,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             'stop_on_initial_regression':
                 bool(args.stop_on_initial_regression),
             'support_prefix': args.support_prefix,
+            'support_floor_selection': bool(args.support_floor_selection),
+            'support_floor_tolerance': args.support_floor_tolerance,
             'target_mode': args.target_mode,
             'tasks': [task.task for task in tasks],
             'teacher_surface': args.teacher_surface,
