@@ -81,3 +81,25 @@ M546 monotonic gamma mean
 The next phase can reintroduce search optimization, but it should keep these
 three surfaces as fixed dense-only baselines.  Any BM25/fusion/ranking gain
 must be compared against all three, not only against exact dense.
+
+## M548 Frontier Follow-Up
+
+M548 reran the dense-only broad10 evaluator with a wider gamma grid:
+
+```text
+1.005, 1.010, 1.015, 1.020, 1.025, 1.02562527, 1.030, 1.040, 1.050
+```
+
+The teacher-fit selected `gamma=1.02562527` still passes the retrieval gate:
+
+| Source | NDCG@10 | MAP@100 | R@100 | MRR@20 | O@100 | dNDCG | dR@100 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `gamma_1p025625` | 0.57282 | 0.43531 | 0.74779 | 0.65188 | 0.99414 | +0.00019 | -0.00024 |
+
+Larger gamma values are not promoted for the BM25-pre stage.  They can improve
+NDCG by a few more ten-thousandths, but overlap@100 falls below the declared
+`0.994` dense-equivalence floor from `gamma=1.030` onward.
+
+M548 therefore confirms that the BM25-pre stage should stop at the bounded
+M546 monotonic gamma and move the next search gains into a separate
+BM25/search-aware phase.

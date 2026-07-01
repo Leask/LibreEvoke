@@ -504,5 +504,28 @@ search concerns:
 2. verify exact-dense overlap and qrels metrics before adding any BM25;
 3. then decide whether fanout, BM25 fusion, or ranking calibration is needed.
 
-Status: steps 1 and 2 are complete.  The next phase may introduce search
-optimization, but it should not reinterpret M546 as a search-trained model.
+Status: steps 1 and 2 are complete.  M548 then ran a BM25-pre gamma frontier
+to confirm whether the monotonic compiler should be pushed further before
+search optimization.
+
+## M548 BM25-Pre Frontier
+
+M548 expanded the dense-only retrieval check to a gamma grid from `1.005` to
+`1.050` without BM25, qrels-trained ranking loss, or route positives.
+
+The teacher-fit selected gamma remains `1.02562527`:
+
+- active drop: `0.00000000`;
+- support drop: `0.00029496`;
+- KL relative improvement: `13.23%`;
+- dense-only retrieval: NDCG@10 `+0.00019`, Recall@100 `-0.00024`,
+  overlap@100 `0.99414` versus exact dense.
+
+Higher gamma values can move NDCG slightly more, but they leave the
+dense-equivalent regime.  For example, `gamma=1.050` reaches NDCG@10
+`+0.00042`, but overlap@100 falls to `0.98944`.
+
+Decision: M546/M547/M548 define the BM25-pre floor as exact dense, row-int8,
+and M546 monotonic `gamma=1.02562527`.  Further dense-only monotonic tuning is
+not the highest-value path; the next phase should reintroduce BM25/search
+optimization as a separate stage.
