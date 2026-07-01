@@ -420,6 +420,41 @@ distribution fit while keeping the dense-derived posting geometry inside a
 predeclared budget.  This is the current M546 milestone before adding BM25 or
 any search/ranking optimization.
 
+## Seed Variance Follow-Up
+
+The same bounded monotonic-power setup was rerun with three seeds on the full
+1024-doc broad10 evaluation surface:
+
+```text
+broad10_available_cap10k_monotonic_power_frontier_w20_full1024_seed5478
+broad10_available_cap10k_monotonic_power_frontier_w20_full1024_seed5479
+broad10_available_cap10k_monotonic_power_frontier_w20_full1024_seed5480
+```
+
+All three runs selected the learned step300 checkpoint under the same
+multi-constraint gate:
+
+| Seed | Gamma | Support Drop | Active Drop | KL Before | KL After | KL Rel Improve |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 5478 | 1.025745 | 0.000298 | 0.000000 | 0.17811 | 0.15395 | 13.56% |
+| 5479 | 1.025148 | 0.000287 | 0.000000 | 0.18689 | 0.16272 | 12.93% |
+| 5480 | 1.025983 | 0.000300 | 0.000000 | 0.18309 | 0.15838 | 13.49% |
+
+Aggregate over seeds:
+
+| Metric | Mean | Std | Min | Max |
+| --- | ---: | ---: | ---: | ---: |
+| gamma | 1.025625 | 0.000351 | 1.025148 | 1.025983 |
+| support drop | 0.000295 | 0.000006 | 0.000287 | 0.000300 |
+| active drop | 0.000000 | 0.000000 | 0.000000 | 0.000000 |
+| KL relative improvement | 13.33% | 0.28% | 12.93% | 13.56% |
+
+This confirms that M546 is not a single-seed accident.  The current stage-one
+claim is still deliberately narrow: the frozen dense root plus one monotonic
+scalar can improve teacher distribution fit while staying inside the declared
+support-geometry budget.  It does not yet prove downstream retrieval quality.
+That next proof surface is M547 dense-only retrieval.
+
 ## Gate
 
 Primary teacher-fit metrics:
@@ -444,6 +479,6 @@ Promotion rule:
 Only after M546 passes teacher-fit should the project reintroduce downstream
 search concerns:
 
-1. broaden to broad10/full corpus;
-2. evaluate retrieval with the compiler output;
+1. run M547 dense-only retrieval using the compiler output;
+2. verify exact-dense overlap and qrels metrics before adding any BM25;
 3. then decide whether fanout, BM25 fusion, or ranking calibration is needed.

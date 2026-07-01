@@ -1043,6 +1043,47 @@ pure row-only continuation on broad4 is already at the local limit.  M538 may
 remain useful only if M541 shows that broad10 row pretraining improves the
 stage-one surface enough to justify revisiting staged support refinement.
 
+## M546 Current Stage-One Milestone
+
+M546 is now the cleanest version of the user's intended first-stage route:
+
+```text
+frozen dense root -> monotonic output compiler -> dense-derived posting surface
+```
+
+It excludes BM25, qrels, route positives, and ranking losses.  The useful
+shape is not a free residual or LoRA update.  Those repeatedly damaged exact
+active support on broad10.  The useful shape is a bounded monotonic power
+compiler that preserves coordinate ordering and only calibrates magnitudes.
+
+The current validated setting is:
+
+```text
+COMPILER_MODE=monotonic_power
+SELECTION_MODE=kl_first
+ACTIVE_FLOOR_SELECTION=1
+SUPPORT_FLOOR_SELECTION=1
+SUPPORT_FLOOR_TOLERANCE=0.0005
+KL_IMPROVEMENT_SELECTION=1
+SUPPORT_COSINE_WEIGHT=20.0
+SOFT_SUPPORT_KL_WEIGHT=1.0
+MAX_TRAIN_STEPS=300
+EVAL_EVERY_STEPS=100
+```
+
+Three full1024 broad10 seeds all selected step300:
+
+| Metric | Mean | Std | Min | Max |
+| --- | ---: | ---: | ---: | ---: |
+| gamma | 1.025625 | 0.000351 | 1.025148 | 1.025983 |
+| support drop | 0.000295 | 0.000006 | 0.000287 | 0.000300 |
+| active drop | 0.000000 | 0.000000 | 0.000000 | 0.000000 |
+| KL relative improvement | 13.33% | 0.28% | 12.93% | 13.56% |
+
+Interpretation: M546 gives a stable, small, dense-root-preserving compiler
+improvement.  It is not yet a search result.  The next required step before
+BM25/fusion is M547 dense-only retrieval verification against exact dense.
+
 ## Artifacts
 
 - `scripts/research_sae_m533_cached_relational_product_adapter.py`
@@ -1052,8 +1093,11 @@ stage-one surface enough to justify revisiting staged support refinement.
 - `scripts/research_sae_m537_cached_overcomplete_calibration.py`
 - `scripts/research_sae_m538_two_phase_corpus_product_distill.py`
 - `scripts/research_sae_m539_cached_nonlinear_product_calibration.py`
+- `scripts/research_sae_m546_frozen_output_compiler.py`
+- `scripts/research_sae_m547_stage1_dense_only_retrieval.py`
 - `outputs/m533/cached_relational_product_adapter/`
 - `outputs/m534/tied_dense_product_distill/`
 - `outputs/m535/cached_active_margin/`
 - `outputs/m537/cached_overcomplete_calibration/`
 - `outputs/m539/cached_nonlinear_product_calibration/`
+- `outputs/m546/frozen_output_compiler/`
