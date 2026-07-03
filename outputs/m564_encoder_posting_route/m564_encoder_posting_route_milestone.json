@@ -1,0 +1,241 @@
+{
+  "m551_promoted_summary": {
+    "dense_overlap_at_100": {
+      "max": 0.003810000000000091,
+      "mean": 0.0033733333333333393,
+      "min": 0.0025100000000000122,
+      "std": 0.0006104825049818251
+    },
+    "map_at_100": {
+      "max": 0.00921999999999995,
+      "mean": 0.006516666666666652,
+      "min": 0.0035499999999999976,
+      "std": 0.0023222450822904415
+    },
+    "mrr_at_20": {
+      "max": 0.013469999999999982,
+      "mean": 0.010796666666666677,
+      "min": 0.007839999999999958,
+      "std": 0.0023071531278949873
+    },
+    "ndcg_at_10": {
+      "max": 0.010579999999999923,
+      "mean": 0.006703333333333302,
+      "min": 0.004280000000000006,
+      "std": 0.0027696730653433994
+    },
+    "recall_at_100": {
+      "max": 0.00600999999999996,
+      "mean": 0.004793333333333353,
+      "min": 0.0024600000000000177,
+      "std": 0.001650420821756951
+    }
+  },
+  "m551_task_delta_counts": {
+    "counts": {
+      "dense_overlap_at_100": {
+        "negative": 5,
+        "positive": 25,
+        "total": 30
+      },
+      "map_at_100": {
+        "negative": 10,
+        "positive": 20,
+        "total": 30
+      },
+      "mrr_at_20": {
+        "negative": 7,
+        "positive": 23,
+        "total": 30
+      },
+      "ndcg_at_10": {
+        "negative": 13,
+        "positive": 17,
+        "total": 30
+      },
+      "recall_at_100": {
+        "negative": 13,
+        "positive": 17,
+        "total": 30
+      }
+    },
+    "worst": {
+      "dense_overlap_at_100": {
+        "delta": -0.004750000000000032,
+        "seed": 552,
+        "task": "HotpotQAHardNegatives"
+      },
+      "map_at_100": {
+        "delta": -0.010340000000000016,
+        "seed": 552,
+        "task": "HotpotQAHardNegatives"
+      },
+      "mrr_at_20": {
+        "delta": -0.008199999999999985,
+        "seed": 552,
+        "task": "CQADupstackUnixRetrieval"
+      },
+      "ndcg_at_10": {
+        "delta": -0.022659999999999902,
+        "seed": 553,
+        "task": "Touche2020Retrieval.v3"
+      },
+      "recall_at_100": {
+        "delta": -0.01750000000000007,
+        "seed": 552,
+        "task": "HotpotQAHardNegatives"
+      }
+    }
+  },
+  "m555_summary": {
+    "dense_overlap_at_100": {
+      "max": 0.0041799999999999615,
+      "mean": 0.00380999999999998,
+      "min": 0.003249999999999975,
+      "std": 0.00040274061131204564
+    },
+    "map_at_100": {
+      "max": 0.009199999999999986,
+      "mean": 0.006689999999999992,
+      "min": 0.005359999999999976,
+      "std": 0.0017758941409892614
+    },
+    "mrr_at_20": {
+      "max": 0.013149999999999995,
+      "mean": 0.011236666666666673,
+      "min": 0.010199999999999987,
+      "std": 0.0013545068803401741
+    },
+    "ndcg_at_10": {
+      "max": 0.011579999999999924,
+      "mean": 0.007203333333333321,
+      "min": 0.0049000000000000155,
+      "std": 0.0030961947972021953
+    },
+    "recall_at_100": {
+      "max": 0.006260000000000043,
+      "mean": 0.004686666666666654,
+      "min": 0.0034399999999999986,
+      "std": 0.001174204222252509
+    }
+  },
+  "m563_deltas": {
+    "M563A true injection": {
+      "dense_overlap_at_100": 0.0012499999999999734,
+      "map_at_100": -0.0008800000000000197,
+      "mrr_at_20": -0.014120000000000021,
+      "ndcg_at_10": -0.0012900000000000134,
+      "recall_at_100": 0.00040999999999996595
+    },
+    "M563B pairwise": {
+      "dense_overlap_at_100": 0.0015100000000000113,
+      "map_at_100": -0.0007100000000000162,
+      "mrr_at_20": -0.005329999999999946,
+      "ndcg_at_10": -0.00041999999999997595,
+      "recall_at_100": 0.0007800000000000029
+    },
+    "M563C top1+pairwise": {
+      "dense_overlap_at_100": -0.0015000000000000568,
+      "map_at_100": -0.0005000000000000004,
+      "mrr_at_20": -0.010209999999999941,
+      "ndcg_at_10": 0.0007800000000000029,
+      "recall_at_100": -9.00000000000345e-05
+    },
+    "M563D lowgate+pairwise": {
+      "dense_overlap_at_100": 0.0014899999999999913,
+      "map_at_100": -0.0008599999999999997,
+      "mrr_at_20": -0.005410000000000026,
+      "ndcg_at_10": -0.00037999999999999146,
+      "recall_at_100": 0.0006299999999999639
+    }
+  },
+  "per_seed": {
+    "551": {
+      "dense_topk128_sparse": {
+        "dense_overlap_at_100": 0.52768,
+        "map_at_100": 0.36104,
+        "mrr_at_20": 0.59552,
+        "ndcg_at_10": 0.50631,
+        "recall_at_100": 0.65816
+      },
+      "m551_delta": {
+        "dense_overlap_at_100": 0.0037999999999999146,
+        "map_at_100": 0.00921999999999995,
+        "mrr_at_20": 0.013469999999999982,
+        "ndcg_at_10": 0.010579999999999923,
+        "recall_at_100": 0.005910000000000082
+      },
+      "m551_promoted": {
+        "dense_overlap_at_100": 0.53148,
+        "map_at_100": 0.37026,
+        "mrr_at_20": 0.60899,
+        "ndcg_at_10": 0.51689,
+        "recall_at_100": 0.66407
+      }
+    },
+    "552": {
+      "dense_topk128_sparse": {
+        "dense_overlap_at_100": 0.52737,
+        "map_at_100": 0.35647,
+        "mrr_at_20": 0.58886,
+        "ndcg_at_10": 0.49713,
+        "recall_at_100": 0.65734
+      },
+      "m551_delta": {
+        "dense_overlap_at_100": 0.0025100000000000122,
+        "map_at_100": 0.0035499999999999976,
+        "mrr_at_20": 0.007839999999999958,
+        "ndcg_at_10": 0.004280000000000006,
+        "recall_at_100": 0.0024600000000000177
+      },
+      "m551_promoted": {
+        "dense_overlap_at_100": 0.52988,
+        "map_at_100": 0.36002,
+        "mrr_at_20": 0.5967,
+        "ndcg_at_10": 0.50141,
+        "recall_at_100": 0.6598
+      }
+    },
+    "553": {
+      "dense_topk128_sparse": {
+        "dense_overlap_at_100": 0.53436,
+        "map_at_100": 0.36196,
+        "mrr_at_20": 0.61196,
+        "ndcg_at_10": 0.50653,
+        "recall_at_100": 0.65578
+      },
+      "m551_delta": {
+        "dense_overlap_at_100": 0.003810000000000091,
+        "map_at_100": 0.006780000000000008,
+        "mrr_at_20": 0.01108000000000009,
+        "ndcg_at_10": 0.005249999999999977,
+        "recall_at_100": 0.00600999999999996
+      },
+      "m551_promoted": {
+        "dense_overlap_at_100": 0.53817,
+        "map_at_100": 0.36874,
+        "mrr_at_20": 0.62304,
+        "ndcg_at_10": 0.51178,
+        "recall_at_100": 0.66179
+      }
+    }
+  },
+  "source_files": {
+    "m551_promoted": {
+      "551": "/Users/leask/Documents/II/psql_bm25s_sae/runs/m551_promoted_resid025_seed551/m551_locked_broad10_sharp_resid025_seed551.json",
+      "552": "/Users/leask/Documents/II/psql_bm25s_sae/runs/m551_promoted_resid025_seed552/m551_locked_broad10_sharp_resid025_seed552.json",
+      "553": "/Users/leask/Documents/II/psql_bm25s_sae/runs/m551_promoted_resid025_seed553/m551_locked_broad10_sharp_resid025_seed553.json"
+    },
+    "m555": {
+      "551": "/Users/leask/Documents/II/psql_bm25s_sae/runs/m555_pairwise_broad10_seed551/m555_pairwise_w0.20_h768_s0125_broad10_seed551.json",
+      "552": "/Users/leask/Documents/II/psql_bm25s_sae/runs/m555_pairwise_broad10_seed552/m555_pairwise_w0.20_h768_s0125_broad10_seed552.json",
+      "553": "/Users/leask/Documents/II/psql_bm25s_sae/runs/m555_pairwise_broad10_seed553/m555_pairwise_w0.20_h768_s0125_broad10_seed553.json"
+    },
+    "m563": {
+      "M563A true injection": "/Users/leask/Documents/II/psql_bm25s_sae/runs/m563_distilgpt2_inject_seed563/m563_distilgpt2_inject_seed563.json",
+      "M563B pairwise": "/Users/leask/Documents/II/psql_bm25s_sae/runs/m563_distilgpt2_inject_pairwise_seed563/m563_distilgpt2_inject_pairwise_seed563.json",
+      "M563C top1+pairwise": "/Users/leask/Documents/II/psql_bm25s_sae/runs/m563_distilgpt2_inject_top1_pairwise_seed563/m563_distilgpt2_inject_top1_pairwise_seed563.json",
+      "M563D lowgate+pairwise": "/Users/leask/Documents/II/psql_bm25s_sae/runs/m563_distilgpt2_inject_lowgate_pairwise_seed563/m563_distilgpt2_inject_lowgate_pairwise_seed563.json"
+    }
+  }
+}

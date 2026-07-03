@@ -1,0 +1,157 @@
+{
+  "config": {
+    "datasets": [
+      "arguana",
+      "nfcorpus",
+      "fiqa",
+      "scidocs",
+      "scifact",
+      "trec-covid",
+      "webis-touche2020",
+      "cqadupstack"
+    ],
+    "mode": "symlink",
+    "output_root": "/home/huoju/leask/runs/ii42-m566-m551-official1024-root-v1/_shared/tasks",
+    "source_root": "/home/huoju/leask/runs/ii42-m310b-official-roots-v1"
+  },
+  "created_at": "2026-07-01T17:20:18Z",
+  "datasets": [
+    {
+      "dataset": "arguana",
+      "doc_count": 8674,
+      "embedding_dim": 1024,
+      "first_doc_id": "beir15:arguana:d:test-environment-aeghhgwpe-pro02b",
+      "first_query_id": "beir15:arguana:q:test-culture-ahrtsdlgra-con01a",
+      "qrels": {
+        "covered_pairs": 1401,
+        "covered_queries": 1401,
+        "raw_pairs": 1401,
+        "raw_queries": 1401
+      },
+      "query_count": 1401,
+      "source_dir": "/home/huoju/leask/runs/ii42-m310b-official-roots-v1/arguana",
+      "target_dir": "/home/huoju/leask/runs/ii42-m566-m551-official1024-root-v1/_shared/tasks/arguana"
+    },
+    {
+      "dataset": "nfcorpus",
+      "doc_count": 3633,
+      "embedding_dim": 1024,
+      "first_doc_id": "beir15:nfcorpus:d:MED-10",
+      "first_query_id": "beir15:nfcorpus:q:PLAIN-2",
+      "qrels": {
+        "covered_pairs": 12334,
+        "covered_queries": 323,
+        "raw_pairs": 12334,
+        "raw_queries": 323
+      },
+      "query_count": 323,
+      "source_dir": "/home/huoju/leask/runs/ii42-m310b-official-roots-v1/nfcorpus",
+      "target_dir": "/home/huoju/leask/runs/ii42-m566-m551-official1024-root-v1/_shared/tasks/nfcorpus"
+    },
+    {
+      "dataset": "fiqa",
+      "doc_count": 57638,
+      "embedding_dim": 1024,
+      "first_doc_id": "beir15:fiqa:d:3",
+      "first_query_id": "beir15:fiqa:q:4641",
+      "qrels": {
+        "covered_pairs": 1706,
+        "covered_queries": 648,
+        "raw_pairs": 1706,
+        "raw_queries": 648
+      },
+      "query_count": 648,
+      "source_dir": "/home/huoju/leask/runs/ii42-m310b-official-roots-v1/fiqa",
+      "target_dir": "/home/huoju/leask/runs/ii42-m566-m551-official1024-root-v1/_shared/tasks/fiqa"
+    },
+    {
+      "dataset": "scidocs",
+      "doc_count": 25657,
+      "embedding_dim": 1024,
+      "first_doc_id": "beir15:scidocs:d:632589828c8b9fca2c3a59e97451fde8fa7d188d",
+      "first_query_id": "beir15:scidocs:q:78495383450e02c5fe817e408726134b3084905d",
+      "qrels": {
+        "covered_pairs": 4928,
+        "covered_queries": 1000,
+        "raw_pairs": 29928,
+        "raw_queries": 1000
+      },
+      "query_count": 1000,
+      "source_dir": "/home/huoju/leask/runs/ii42-m310b-official-roots-v1/scidocs",
+      "target_dir": "/home/huoju/leask/runs/ii42-m566-m551-official1024-root-v1/_shared/tasks/scidocs"
+    },
+    {
+      "dataset": "scifact",
+      "doc_count": 5183,
+      "embedding_dim": 1024,
+      "first_doc_id": "beir15:scifact:d:4983",
+      "first_query_id": "beir15:scifact:q:1",
+      "qrels": {
+        "covered_pairs": 339,
+        "covered_queries": 300,
+        "raw_pairs": 339,
+        "raw_queries": 300
+      },
+      "query_count": 300,
+      "source_dir": "/home/huoju/leask/runs/ii42-m310b-official-roots-v1/scifact",
+      "target_dir": "/home/huoju/leask/runs/ii42-m566-m551-official1024-root-v1/_shared/tasks/scifact"
+    },
+    {
+      "dataset": "trec-covid",
+      "doc_count": 171331,
+      "embedding_dim": 1024,
+      "first_doc_id": "beir15:trec-covid:d:ug7v899j",
+      "first_query_id": "beir15:trec-covid:q:1",
+      "qrels": {
+        "covered_pairs": 24673,
+        "covered_queries": 50,
+        "raw_pairs": 24673,
+        "raw_queries": 50
+      },
+      "query_count": 50,
+      "source_dir": "/home/huoju/leask/runs/ii42-m310b-official-roots-v1/trec-covid",
+      "target_dir": "/home/huoju/leask/runs/ii42-m566-m551-official1024-root-v1/_shared/tasks/trec-covid"
+    },
+    {
+      "dataset": "webis-touche2020",
+      "doc_count": 382545,
+      "embedding_dim": 1024,
+      "first_doc_id": "beir15:webis-touche2020:d:c67482ba-2019-04-18T13:32:05Z-00000-000",
+      "first_query_id": "beir15:webis-touche2020:q:1",
+      "qrels": {
+        "covered_pairs": 932,
+        "covered_queries": 49,
+        "raw_pairs": 932,
+        "raw_queries": 49
+      },
+      "query_count": 49,
+      "source_dir": "/home/huoju/leask/runs/ii42-m310b-official-roots-v1/webis-touche2020",
+      "target_dir": "/home/huoju/leask/runs/ii42-m566-m551-official1024-root-v1/_shared/tasks/webis-touche2020"
+    },
+    {
+      "dataset": "cqadupstack",
+      "doc_count": 457199,
+      "embedding_dim": 1024,
+      "first_doc_id": "beir15:cqadupstack:d:android_51829",
+      "first_query_id": "beir15:cqadupstack:q:android_10118",
+      "qrels": {
+        "covered_pairs": 23703,
+        "covered_queries": 13145,
+        "raw_pairs": 23703,
+        "raw_queries": 13145
+      },
+      "query_count": 13145,
+      "source_dir": "/home/huoju/leask/runs/ii42-m310b-official-roots-v1/cqadupstack",
+      "target_dir": "/home/huoju/leask/runs/ii42-m566-m551-official1024-root-v1/_shared/tasks/cqadupstack"
+    }
+  ],
+  "summary": {
+    "datasets": 8,
+    "embedding_dims": [
+      1024
+    ],
+    "total_docs": 1111860,
+    "total_qrel_queries": 16916,
+    "total_queries": 16916
+  }
+}

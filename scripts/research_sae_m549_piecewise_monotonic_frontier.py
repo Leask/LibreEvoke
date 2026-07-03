@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import json
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +39,10 @@ from research_sae_m501_final_surface_compression import (
 )
 from research_sae_m536_overcomplete_corpus_product_distill import (
     support_kl_numpy,
+)
+from research_sae_m549u_encode_jsonl import (
+    apply_trained_compiler,
+    load_trained_compiler,
 )
 
 
@@ -65,6 +70,12 @@ class TransformSpec:
     params: tuple[float, ...]
 
 
+@dataclass(frozen=True)
+class CompilerSpec:
+    name: str
+    path: Path
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description='Run M549 BM25-pre piecewise monotonic frontier.',
@@ -76,8 +87,33 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--query-batch-size', type=int, default=32)
     parser.add_argument('--doc-limit', type=int, default=0)
     parser.add_argument('--query-limit', type=int, default=0)
+    parser.add_argument(
+        '--preserve-qrel-docs',
+        action=argparse.BooleanOptionalAction,
+        default=False,
+        help=(
+            'When --doc-limit is active, include positive qrel docs for the '
+            'sampled queries before filling the remaining budget randomly.'
+        ),
+    )
     parser.add_argument('--seed', type=int, default=549)
     parser.add_argument('--transforms', default=DEFAULT_TRANSFORMS)
+    parser.add_argument(
+        '--compiler-checkpoints',
+        default='',
+        help='Comma-separated diagnostic trained compiler specs: name=/path.pt.',
+    )
+    parser.add_argument(
+        '--compiler-device',
+        default='cpu',
+        help='Device used when applying trained compiler checkpoints.',
+    )
+    parser.add_argument(
+        '--compiler-batch-size',
+        type=int,
+        default=2048,
+        help='Batch size for applying trained compiler checkpoints.',
+    )
     parser.add_argument('--transform-block-size', type=int, default=4096)
     parser.add_argument('--teacher-sample-rows', type=int, default=2048)
     parser.add_argument('--active-dims', type=int, default=128)
@@ -106,6 +142,10 @@ def parse_args() -> argparse.Namespace:
 
 def log(message: str) -> None:
     print(f'[m549] {message}', flush=True)
+
+
+def read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding='utf-8'))
 
 
 def parse_transform_specs(raw: str) -> list[TransformSpec]:
@@ -138,6 +178,18 @@ def parse_transform_specs(raw: str) -> list[TransformSpec]:
     return specs
 
 
+def parse_compiler_specs(raw: str) -> list[CompilerSpec]:
+    specs = []
+    for item in parse_csv(raw):
+        if '=' not in item:
+            raise ValueError(f'invalid compiler checkpoint spec: {item}')
+        name, path = item.split('=', 1)
+        if not name.strip() or not path.strip():
+            raise ValueError(f'invalid compiler checkpoint spec: {item}')
+        specs.append(CompilerSpec(name=name.strip(), path=Path(path.strip())))
+    return specs
+
+
 def resolve_task_roots(raw_tasks: str, *, shared_root: Path) -> list[Path]:
     roots = []
     for task in parse_csv(raw_tasks):
@@ -165,6 +217,69 @@ def sample_rows(
         matrix=rows.matrix[indices].copy(),
         texts=[rows.texts[int(index)] for index in indices],
     )
+
+
+def take_rows(rows: MatrixRows, indices: np.ndarray) -> MatrixRows:
+    indices = np.asarray(indices, dtype=np.int64)
+    return MatrixRows(
+        ids=[rows.ids[int(index)] for index in indices],
+        matrix=rows.matrix[indices].copy(),
+        texts=[rows.texts[int(index)] for index in indices],
+    )
+
+
+def sample_documents_for_queries(
+    documents: MatrixRows,
+    *,
+    limit: int,
+    qrels_path: Path,
+    query_ids: set[str],
+    rng: np.random.Generator,
+) -> MatrixRows:
+    if limit <= 0 or len(documents.ids) <= limit:
+        return documents
+    doc_id_to_index = {
+        str(doc_id): index
+        for index, doc_id in enumerate(documents.ids)
+    }
+    qrels = read_json(qrels_path)
+    required: set[int] = set()
+    if isinstance(qrels, dict):
+        for query_id in query_ids:
+            rels = qrels.get(str(query_id))
+            if not isinstance(rels, dict):
+                continue
+            for doc_id, score in rels.items():
+                try:
+                    is_positive = float(score) > 0.0
+                except (TypeError, ValueError):
+                    is_positive = False
+                if not is_positive:
+                    continue
+                index = doc_id_to_index.get(str(doc_id))
+                if index is not None:
+                    required.add(int(index))
+    if len(required) >= limit:
+        selected = rng.choice(
+            np.asarray(sorted(required), dtype=np.int64),
+            size=limit,
+            replace=False,
+        )
+        return take_rows(documents, np.asarray(sorted(selected.tolist())))
+
+    remaining_budget = limit - len(required)
+    required_array = np.asarray(sorted(required), dtype=np.int64)
+    required_mask = np.zeros((len(documents.ids),), dtype=bool)
+    if len(required_array) > 0:
+        required_mask[required_array] = True
+    candidates = np.flatnonzero(~required_mask)
+    fill = rng.choice(
+        candidates,
+        size=remaining_budget,
+        replace=False,
+    )
+    selected = np.concatenate([required_array, fill.astype(np.int64)])
+    return take_rows(documents, np.asarray(sorted(selected.tolist())))
 
 
 def monotonic_power(matrix: np.ndarray, *, gamma: float) -> np.ndarray:
@@ -282,6 +397,26 @@ def source_matrix(
             spec=spec,
         )
     raise ValueError(f'unknown source: {source}')
+
+
+def compiler_source_matrix(
+    matrix: np.ndarray,
+    *,
+    args: argparse.Namespace,
+    spec: CompilerSpec,
+) -> np.ndarray:
+    compiler, _checkpoint = load_trained_compiler(
+        spec.path,
+        device_name=args.compiler_device,
+    )
+    return safe_normalize(
+        apply_trained_compiler(
+            matrix,
+            batch_size=args.compiler_batch_size,
+            compiler=compiler,
+            device_name=args.compiler_device,
+        ),
+    )
 
 
 def build_rankings(
@@ -442,6 +577,7 @@ def append_source(
     query_matrix: np.ndarray,
     source: str,
     source_rows: list[dict[str, Any]],
+    compiler_checkpoint: str | None = None,
     spec: TransformSpec | None = None,
     teacher_target: np.ndarray,
 ) -> None:
@@ -472,6 +608,8 @@ def append_source(
             'name': spec.name,
             'params': list(spec.params),
         }
+    if compiler_checkpoint is not None:
+        row['compiler_checkpoint'] = compiler_checkpoint
     source_rows.append(row)
 
 
@@ -483,10 +621,20 @@ def run_task(task_root: Path, *, args: argparse.Namespace) -> dict[str, Any]:
     log(f'{task}: load matrix rows')
     documents = load_matrix_rows(task_root / 'documents.jsonl')
     queries = load_matrix_rows(task_root / 'queries.jsonl')
-    documents = sample_rows(documents, limit=args.doc_limit, rng=rng)
     queries = sample_rows(queries, limit=args.query_limit, rng=rng)
+    qrels_path = task_root / 'quality_qrels.json'
+    if args.preserve_qrel_docs:
+        documents = sample_documents_for_queries(
+            documents,
+            limit=args.doc_limit,
+            qrels_path=qrels_path,
+            query_ids=set(queries.ids),
+            rng=rng,
+        )
+    else:
+        documents = sample_rows(documents, limit=args.doc_limit, rng=rng)
     qrels = load_qrels(
-        task_root / 'quality_qrels.json',
+        qrels_path,
         query_ids=set(queries.ids),
         doc_ids=set(documents.ids),
     )
@@ -593,6 +741,35 @@ def run_task(task_root: Path, *, args: argparse.Namespace) -> dict[str, Any]:
         del doc_matrix, query_matrix
         gc.collect()
 
+    for compiler_spec in parse_compiler_specs(args.compiler_checkpoints):
+        log(f'{task}: rank compiler {compiler_spec.name} {compiler_spec.path}')
+        doc_matrix = compiler_source_matrix(
+            exact_doc,
+            args=args,
+            spec=compiler_spec,
+        )
+        query_matrix = compiler_source_matrix(
+            exact_query,
+            args=args,
+            spec=compiler_spec,
+        )
+        append_source(
+            args=args,
+            diagnostics_rng=diag_rng,
+            doc_ids=documents.ids,
+            doc_matrix=doc_matrix,
+            exact_rankings=exact_rankings,
+            qrels=qrels,
+            query_ids=queries.ids,
+            query_matrix=query_matrix,
+            source=compiler_spec.name,
+            source_rows=source_rows,
+            compiler_checkpoint=str(compiler_spec.path),
+            teacher_target=teacher_target_doc,
+        )
+        del doc_matrix, query_matrix
+        gc.collect()
+
     return {
         'doc_count': len(documents.ids),
         'elapsed_seconds': round(time.perf_counter() - started, 3),
@@ -661,6 +838,8 @@ def summarize_sources(
         }
         if transform:
             macro[source]['transform'] = transform
+        if rows[0].get('compiler_checkpoint'):
+            macro[source]['compiler_checkpoint'] = rows[0]['compiler_checkpoint']
     exact = macro.get('exact_dense', {})
     exact_ndcg = float(exact.get('ndcg_at_10', 0.0))
     exact_recall = float(exact.get('recall_at_100', 0.0))
@@ -751,6 +930,7 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
         '',
         f"- Tasks: `{', '.join(payload['config']['tasks'])}`",
         f"- Transforms: `{payload['config']['transforms']}`",
+        f"- Compiler checkpoints: `{payload['config']['compiler_checkpoints']}`",
         f"- Teacher sample rows: `{payload['config']['teacher_sample_rows']}`",
         f"- Active dims: `{payload['config']['active_dims']}`",
         f"- Support prefix: `{payload['config']['support_prefix']}`",
@@ -864,6 +1044,9 @@ def main() -> None:
             'active_dims': int(args.active_dims),
             'active_drop_tolerance': float(args.active_drop_tolerance),
             'compressed_baselines': bool(args.compressed_baselines),
+            'compiler_batch_size': int(args.compiler_batch_size),
+            'compiler_checkpoints': args.compiler_checkpoints,
+            'compiler_device': args.compiler_device,
             'doc_limit': int(args.doc_limit),
             'max_recall_drop': float(args.max_recall_drop),
             'min_overlap_at_100': float(args.min_overlap_at_100),

@@ -1,0 +1,493 @@
+{
+  "config": {
+    "inputs": [
+      "runs/m566_m551_official1024_beir7_seed551/m551_m566_m551_resid025_official1024_beir7_seed551.json",
+      "runs/m566_m551_official1024_beir7_seed552/m551_m566_m551_resid025_official1024_beir7_seed552.json",
+      "runs/m566_m551_official1024_beir7_seed553/m551_m566_m551_resid025_official1024_beir7_seed553.json"
+    ],
+    "min_overlap_delta": 0.0
+  },
+  "seeds": [
+    {
+      "input": "runs/m566_m551_official1024_beir7_seed551/m551_m566_m551_resid025_official1024_beir7_seed551.json",
+      "macro": {
+        "dense_overlap_at_100": {
+          "baseline": 0.5458742857142858,
+          "gated": 0.5483257142857143,
+          "gated_delta": 0.002451428571428549,
+          "model": 0.5482742857142857,
+          "model_delta": 0.0023999999999999577
+        },
+        "map_at_100": {
+          "baseline": 0.2512642857142857,
+          "gated": 0.25515714285714286,
+          "gated_delta": 0.0038928571428571423,
+          "model": 0.2555085714285714,
+          "model_delta": 0.0042442857142857005
+        },
+        "mrr_at_20": {
+          "baseline": 0.5326957142857143,
+          "gated": 0.5356671428571429,
+          "gated_delta": 0.002971428571428625,
+          "model": 0.5360385714285715,
+          "model_delta": 0.003342857142857203
+        },
+        "ndcg_at_10": {
+          "baseline": 0.42618142857142854,
+          "gated": 0.43148285714285717,
+          "gated_delta": 0.0053014285714286236,
+          "model": 0.43197,
+          "model_delta": 0.005788571428571476
+        },
+        "recall_at_100": {
+          "baseline": 0.5537957142857143,
+          "gated": 0.5588885714285714,
+          "gated_delta": 0.005092857142857121,
+          "model": 0.5593985714285714,
+          "model_delta": 0.005602857142857132
+        }
+      },
+      "seed": 551,
+      "task_rows": [
+        {
+          "accepted": false,
+          "gated_delta_dense_overlap_at_100": 0.0,
+          "gated_delta_map_at_100": 0.0,
+          "gated_delta_mrr_at_20": 0.0,
+          "gated_delta_ndcg_at_10": 0.0,
+          "gated_delta_recall_at_100": 0.0,
+          "model_delta_dense_overlap_at_100": -0.00035999999999991594,
+          "model_delta_map_at_100": 0.0024600000000000177,
+          "model_delta_mrr_at_20": 0.002599999999999991,
+          "model_delta_ndcg_at_10": 0.0034099999999999686,
+          "model_delta_recall_at_100": 0.003570000000000073,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": -0.00035999999999991594,
+          "task": "arguana"
+        },
+        {
+          "accepted": true,
+          "gated_delta_dense_overlap_at_100": 0.00015999999999999348,
+          "gated_delta_map_at_100": -7.999999999999674e-05,
+          "gated_delta_mrr_at_20": -0.0015399999999999858,
+          "gated_delta_ndcg_at_10": 0.0009399999999999964,
+          "gated_delta_recall_at_100": 0.0026399999999999757,
+          "model_delta_dense_overlap_at_100": 0.00015999999999999348,
+          "model_delta_map_at_100": -7.999999999999674e-05,
+          "model_delta_mrr_at_20": -0.0015399999999999858,
+          "model_delta_ndcg_at_10": 0.0009399999999999964,
+          "model_delta_recall_at_100": 0.0026399999999999757,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": 0.00015999999999999348,
+          "task": "nfcorpus"
+        },
+        {
+          "accepted": true,
+          "gated_delta_dense_overlap_at_100": 0.00019999999999997797,
+          "gated_delta_map_at_100": 0.008680000000000021,
+          "gated_delta_mrr_at_20": 0.005610000000000004,
+          "gated_delta_ndcg_at_10": 0.009319999999999995,
+          "gated_delta_recall_at_100": 0.0042599999999999305,
+          "model_delta_dense_overlap_at_100": 0.00019999999999997797,
+          "model_delta_map_at_100": 0.008680000000000021,
+          "model_delta_mrr_at_20": 0.005610000000000004,
+          "model_delta_ndcg_at_10": 0.009319999999999995,
+          "model_delta_recall_at_100": 0.0042599999999999305,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": 0.00019999999999997797,
+          "task": "fiqa"
+        },
+        {
+          "accepted": true,
+          "gated_delta_dense_overlap_at_100": 0.0008000000000000229,
+          "gated_delta_map_at_100": -0.0004099999999999937,
+          "gated_delta_mrr_at_20": -0.0046099999999999475,
+          "gated_delta_ndcg_at_10": -0.0006399999999999739,
+          "gated_delta_recall_at_100": 0.0042099999999999915,
+          "model_delta_dense_overlap_at_100": 0.0008000000000000229,
+          "model_delta_map_at_100": -0.0004099999999999937,
+          "model_delta_mrr_at_20": -0.0046099999999999475,
+          "model_delta_ndcg_at_10": -0.0006399999999999739,
+          "model_delta_recall_at_100": 0.0042099999999999915,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": 0.0008000000000000229,
+          "task": "scidocs"
+        },
+        {
+          "accepted": true,
+          "gated_delta_dense_overlap_at_100": 0.007500000000000062,
+          "gated_delta_map_at_100": 0.013950000000000018,
+          "gated_delta_mrr_at_20": 0.014820000000000055,
+          "gated_delta_ndcg_at_10": 0.014560000000000017,
+          "gated_delta_recall_at_100": 0.012500000000000067,
+          "model_delta_dense_overlap_at_100": 0.007500000000000062,
+          "model_delta_map_at_100": 0.013950000000000018,
+          "model_delta_mrr_at_20": 0.014820000000000055,
+          "model_delta_ndcg_at_10": 0.014560000000000017,
+          "model_delta_recall_at_100": 0.012500000000000067,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": 0.007500000000000062,
+          "task": "scifact"
+        },
+        {
+          "accepted": true,
+          "gated_delta_dense_overlap_at_100": 0.0020000000000000018,
+          "gated_delta_map_at_100": 0.0010300000000000031,
+          "gated_delta_mrr_at_20": -0.00833000000000006,
+          "gated_delta_ndcg_at_10": 0.00550000000000006,
+          "gated_delta_recall_at_100": 0.00137000000000001,
+          "model_delta_dense_overlap_at_100": 0.0020000000000000018,
+          "model_delta_map_at_100": 0.0010300000000000031,
+          "model_delta_mrr_at_20": -0.00833000000000006,
+          "model_delta_ndcg_at_10": 0.00550000000000006,
+          "model_delta_recall_at_100": 0.00137000000000001,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": 0.0020000000000000018,
+          "task": "trec-covid"
+        },
+        {
+          "accepted": true,
+          "gated_delta_dense_overlap_at_100": 0.006500000000000006,
+          "gated_delta_map_at_100": 0.00408,
+          "gated_delta_mrr_at_20": 0.01485000000000003,
+          "gated_delta_ndcg_at_10": 0.007429999999999992,
+          "gated_delta_recall_at_100": 0.010669999999999957,
+          "model_delta_dense_overlap_at_100": 0.006500000000000006,
+          "model_delta_map_at_100": 0.00408,
+          "model_delta_mrr_at_20": 0.01485000000000003,
+          "model_delta_ndcg_at_10": 0.007429999999999992,
+          "model_delta_recall_at_100": 0.010669999999999957,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": 0.006500000000000006,
+          "task": "webis-touche2020"
+        }
+      ]
+    },
+    {
+      "input": "runs/m566_m551_official1024_beir7_seed552/m551_m566_m551_resid025_official1024_beir7_seed552.json",
+      "macro": {
+        "dense_overlap_at_100": {
+          "baseline": 0.5414242857142857,
+          "gated": 0.5435328571428572,
+          "gated_delta": 0.0021085714285714596,
+          "model": 0.5432957142857143,
+          "model_delta": 0.001871428571428635
+        },
+        "map_at_100": {
+          "baseline": 0.252,
+          "gated": 0.2536014285714286,
+          "gated_delta": 0.001601428571428587,
+          "model": 0.2537457142857143,
+          "model_delta": 0.0017457142857142949
+        },
+        "mrr_at_20": {
+          "baseline": 0.5228557142857143,
+          "gated": 0.5215257142857143,
+          "gated_delta": -0.0013300000000000534,
+          "model": 0.5209028571428571,
+          "model_delta": -0.0019528571428572006
+        },
+        "ndcg_at_10": {
+          "baseline": 0.42790428571428574,
+          "gated": 0.43099571428571426,
+          "gated_delta": 0.003091428571428523,
+          "model": 0.43121,
+          "model_delta": 0.003305714285714245
+        },
+        "recall_at_100": {
+          "baseline": 0.54176,
+          "gated": 0.5420942857142858,
+          "gated_delta": 0.0003342857142857314,
+          "model": 0.5415657142857143,
+          "model_delta": -0.0001942857142857024
+        }
+      },
+      "seed": 552,
+      "task_rows": [
+        {
+          "accepted": false,
+          "gated_delta_dense_overlap_at_100": 0.0,
+          "gated_delta_map_at_100": 0.0,
+          "gated_delta_mrr_at_20": 0.0,
+          "gated_delta_ndcg_at_10": 0.0,
+          "gated_delta_recall_at_100": 0.0,
+          "model_delta_dense_overlap_at_100": -0.00015999999999993797,
+          "model_delta_map_at_100": 0.0023699999999999832,
+          "model_delta_mrr_at_20": 0.002970000000000028,
+          "model_delta_ndcg_at_10": 0.004269999999999996,
+          "model_delta_recall_at_100": -0.0017800000000000038,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": -0.00015999999999993797,
+          "task": "arguana"
+        },
+        {
+          "accepted": true,
+          "gated_delta_dense_overlap_at_100": 0.0006199999999999539,
+          "gated_delta_map_at_100": -0.002569999999999989,
+          "gated_delta_mrr_at_20": 0.0031999999999999806,
+          "gated_delta_ndcg_at_10": 0.0030799999999999716,
+          "gated_delta_recall_at_100": -0.007010000000000016,
+          "model_delta_dense_overlap_at_100": 0.0006199999999999539,
+          "model_delta_map_at_100": -0.002569999999999989,
+          "model_delta_mrr_at_20": 0.0031999999999999806,
+          "model_delta_ndcg_at_10": 0.0030799999999999716,
+          "model_delta_recall_at_100": -0.007010000000000016,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": 0.0006199999999999539,
+          "task": "nfcorpus"
+        },
+        {
+          "accepted": true,
+          "gated_delta_dense_overlap_at_100": 0.0034800000000000386,
+          "gated_delta_map_at_100": 0.005810000000000037,
+          "gated_delta_mrr_at_20": -0.0001100000000000545,
+          "gated_delta_ndcg_at_10": 0.005989999999999995,
+          "gated_delta_recall_at_100": 0.0020099999999999563,
+          "model_delta_dense_overlap_at_100": 0.0034800000000000386,
+          "model_delta_map_at_100": 0.005810000000000037,
+          "model_delta_mrr_at_20": -0.0001100000000000545,
+          "model_delta_ndcg_at_10": 0.005989999999999995,
+          "model_delta_recall_at_100": 0.0020099999999999563,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": 0.0034800000000000386,
+          "task": "fiqa"
+        },
+        {
+          "accepted": true,
+          "gated_delta_dense_overlap_at_100": 0.0007400000000000739,
+          "gated_delta_map_at_100": 0.0007899999999999852,
+          "gated_delta_mrr_at_20": -0.0017100000000000448,
+          "gated_delta_ndcg_at_10": -0.0011099999999999999,
+          "gated_delta_recall_at_100": -0.0016300000000000203,
+          "model_delta_dense_overlap_at_100": 0.0007400000000000739,
+          "model_delta_map_at_100": 0.0007899999999999852,
+          "model_delta_mrr_at_20": -0.0017100000000000448,
+          "model_delta_ndcg_at_10": -0.0011099999999999999,
+          "model_delta_recall_at_100": -0.0016300000000000203,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": 0.0007400000000000739,
+          "task": "scidocs"
+        },
+        {
+          "accepted": true,
+          "gated_delta_dense_overlap_at_100": 0.00541999999999998,
+          "gated_delta_map_at_100": 0.00653999999999999,
+          "gated_delta_mrr_at_20": 0.004310000000000036,
+          "gated_delta_ndcg_at_10": 0.011109999999999953,
+          "gated_delta_recall_at_100": 0.008329999999999949,
+          "model_delta_dense_overlap_at_100": 0.00541999999999998,
+          "model_delta_map_at_100": 0.00653999999999999,
+          "model_delta_mrr_at_20": 0.004310000000000036,
+          "model_delta_ndcg_at_10": 0.011109999999999953,
+          "model_delta_recall_at_100": 0.008329999999999949,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": 0.00541999999999998,
+          "task": "scifact"
+        },
+        {
+          "accepted": true,
+          "gated_delta_dense_overlap_at_100": 0.004500000000000004,
+          "gated_delta_map_at_100": 0.0006399999999999878,
+          "gated_delta_mrr_at_20": -0.015000000000000013,
+          "gated_delta_ndcg_at_10": 0.002569999999999961,
+          "gated_delta_recall_at_100": 0.0006400000000000017,
+          "model_delta_dense_overlap_at_100": 0.004500000000000004,
+          "model_delta_map_at_100": 0.0006399999999999878,
+          "model_delta_mrr_at_20": -0.015000000000000013,
+          "model_delta_ndcg_at_10": 0.002569999999999961,
+          "model_delta_recall_at_100": 0.0006400000000000017,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": 0.004500000000000004,
+          "task": "trec-covid"
+        },
+        {
+          "accepted": false,
+          "gated_delta_dense_overlap_at_100": 0.0,
+          "gated_delta_map_at_100": 0.0,
+          "gated_delta_mrr_at_20": 0.0,
+          "gated_delta_ndcg_at_10": 0.0,
+          "gated_delta_recall_at_100": 0.0,
+          "model_delta_dense_overlap_at_100": -0.0015000000000000013,
+          "model_delta_map_at_100": -0.00136,
+          "model_delta_mrr_at_20": -0.007330000000000003,
+          "model_delta_ndcg_at_10": -0.0027699999999999947,
+          "model_delta_recall_at_100": -0.0019199999999999773,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": -0.0015000000000000013,
+          "task": "webis-touche2020"
+        }
+      ]
+    },
+    {
+      "input": "runs/m566_m551_official1024_beir7_seed553/m551_m566_m551_resid025_official1024_beir7_seed553.json",
+      "macro": {
+        "dense_overlap_at_100": {
+          "baseline": 0.5472328571428572,
+          "gated": 0.5486171428571428,
+          "gated_delta": 0.0013842857142856158,
+          "model": 0.5464085714285715,
+          "model_delta": -0.0008242857142857218
+        },
+        "map_at_100": {
+          "baseline": 0.2572885714285714,
+          "gated": 0.2610157142857143,
+          "gated_delta": 0.0037271428571428733,
+          "model": 0.26029,
+          "model_delta": 0.0030014285714285993
+        },
+        "mrr_at_20": {
+          "baseline": 0.5412642857142858,
+          "gated": 0.5423185714285714,
+          "gated_delta": 0.0010542857142856743,
+          "model": 0.5352757142857143,
+          "model_delta": -0.005988571428571454
+        },
+        "ndcg_at_10": {
+          "baseline": 0.44519,
+          "gated": 0.44738,
+          "gated_delta": 0.0021900000000000253,
+          "model": 0.4427157142857143,
+          "model_delta": -0.002474285714285651
+        },
+        "recall_at_100": {
+          "baseline": 0.5473457142857143,
+          "gated": 0.5507314285714285,
+          "gated_delta": 0.003385714285714214,
+          "model": 0.5533142857142858,
+          "model_delta": 0.005968571428571434
+        }
+      },
+      "seed": 553,
+      "task_rows": [
+        {
+          "accepted": false,
+          "gated_delta_dense_overlap_at_100": 0.0,
+          "gated_delta_map_at_100": 0.0,
+          "gated_delta_mrr_at_20": 0.0,
+          "gated_delta_ndcg_at_10": 0.0,
+          "gated_delta_recall_at_100": 0.0,
+          "model_delta_dense_overlap_at_100": -0.0019099999999999673,
+          "model_delta_map_at_100": 0.0015399999999999858,
+          "model_delta_mrr_at_20": 0.0015400000000000413,
+          "model_delta_ndcg_at_10": 0.0005300000000000304,
+          "model_delta_recall_at_100": 0.0017900000000000693,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": -0.0019099999999999673,
+          "task": "arguana"
+        },
+        {
+          "accepted": false,
+          "gated_delta_dense_overlap_at_100": 0.0,
+          "gated_delta_map_at_100": 0.0,
+          "gated_delta_mrr_at_20": 0.0,
+          "gated_delta_ndcg_at_10": 0.0,
+          "gated_delta_recall_at_100": 0.0,
+          "model_delta_dense_overlap_at_100": -0.0015499999999999958,
+          "model_delta_map_at_100": -0.0008999999999999841,
+          "model_delta_mrr_at_20": -0.005559999999999954,
+          "model_delta_ndcg_at_10": -0.0017800000000000038,
+          "model_delta_recall_at_100": 0.007360000000000033,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": -0.0015499999999999958,
+          "task": "nfcorpus"
+        },
+        {
+          "accepted": true,
+          "gated_delta_dense_overlap_at_100": 0.003510000000000013,
+          "gated_delta_map_at_100": 0.0014699999999999713,
+          "gated_delta_mrr_at_20": -0.0048400000000000665,
+          "gated_delta_ndcg_at_10": -0.0026199999999999557,
+          "gated_delta_recall_at_100": 0.00490999999999997,
+          "model_delta_dense_overlap_at_100": 0.003510000000000013,
+          "model_delta_map_at_100": 0.0014699999999999713,
+          "model_delta_mrr_at_20": -0.0048400000000000665,
+          "model_delta_ndcg_at_10": -0.0026199999999999557,
+          "model_delta_recall_at_100": 0.00490999999999997,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": 0.003510000000000013,
+          "task": "fiqa"
+        },
+        {
+          "accepted": true,
+          "gated_delta_dense_overlap_at_100": 0.0026800000000000157,
+          "gated_delta_map_at_100": -0.0023899999999999894,
+          "gated_delta_mrr_at_20": -0.015190000000000037,
+          "gated_delta_ndcg_at_10": -0.003700000000000009,
+          "gated_delta_recall_at_100": 0.0021200000000000108,
+          "model_delta_dense_overlap_at_100": 0.0026800000000000157,
+          "model_delta_map_at_100": -0.0023899999999999894,
+          "model_delta_mrr_at_20": -0.015190000000000037,
+          "model_delta_ndcg_at_10": -0.003700000000000009,
+          "model_delta_recall_at_100": 0.0021200000000000108,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": 0.0026800000000000157,
+          "task": "scidocs"
+        },
+        {
+          "accepted": true,
+          "gated_delta_dense_overlap_at_100": 0.0034999999999999476,
+          "gated_delta_map_at_100": 0.02700999999999998,
+          "gated_delta_mrr_at_20": 0.027410000000000045,
+          "gated_delta_ndcg_at_10": 0.021650000000000058,
+          "gated_delta_recall_at_100": 0.016670000000000074,
+          "model_delta_dense_overlap_at_100": 0.0034999999999999476,
+          "model_delta_map_at_100": 0.02700999999999998,
+          "model_delta_mrr_at_20": 0.027410000000000045,
+          "model_delta_ndcg_at_10": 0.021650000000000058,
+          "model_delta_recall_at_100": 0.016670000000000074,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": 0.0034999999999999476,
+          "task": "scifact"
+        },
+        {
+          "accepted": false,
+          "gated_delta_dense_overlap_at_100": 0.0,
+          "gated_delta_map_at_100": 0.0,
+          "gated_delta_mrr_at_20": 0.0,
+          "gated_delta_ndcg_at_10": 0.0,
+          "gated_delta_recall_at_100": 0.0,
+          "model_delta_dense_overlap_at_100": -0.0040000000000000036,
+          "model_delta_map_at_100": 0.0004299999999999998,
+          "model_delta_mrr_at_20": -0.00833000000000006,
+          "model_delta_ndcg_at_10": -0.003889999999999949,
+          "model_delta_recall_at_100": 0.0008299999999999974,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": -0.0040000000000000036,
+          "task": "trec-covid"
+        },
+        {
+          "accepted": false,
+          "gated_delta_dense_overlap_at_100": 0.0,
+          "gated_delta_map_at_100": 0.0,
+          "gated_delta_mrr_at_20": 0.0,
+          "gated_delta_ndcg_at_10": 0.0,
+          "gated_delta_recall_at_100": 0.0,
+          "model_delta_dense_overlap_at_100": -0.008000000000000007,
+          "model_delta_map_at_100": -0.006150000000000003,
+          "model_delta_mrr_at_20": -0.03694999999999998,
+          "model_delta_ndcg_at_10": -0.027510000000000007,
+          "model_delta_recall_at_100": 0.008099999999999996,
+          "model_source": "m551_shared_locked_support_residual_dream_lite",
+          "overlap_delta": -0.008000000000000007,
+          "task": "webis-touche2020"
+        }
+      ]
+    }
+  ],
+  "summary": {
+    "gated": {
+      "dense_overlap_at_100": 0.0019814285714285416,
+      "map_at_100": 0.003073809523809534,
+      "mrr_at_20": 0.0008985714285714153,
+      "ndcg_at_10": 0.003527619047619057,
+      "recall_at_100": 0.0029376190476190223
+    },
+    "model": {
+      "dense_overlap_at_100": 0.0011490476190476235,
+      "map_at_100": 0.002997142857142865,
+      "mrr_at_20": -0.0015328571428571507,
+      "ndcg_at_10": 0.00220666666666669,
+      "recall_at_100": 0.0037923809523809546
+    }
+  }
+}

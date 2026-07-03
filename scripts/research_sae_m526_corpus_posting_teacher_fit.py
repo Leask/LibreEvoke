@@ -43,7 +43,9 @@ from research_sae_m506_pplx_posting_adapter import (
 DEFAULT_OUTPUT_ROOT = Path('/tmp/ii42-m526-corpus-posting-teacher-fit')
 DEFAULT_TASKS = 'FiQA2018'
 DEFAULT_MODEL_NAME = 'perplexity-ai/pplx-embed-v1-0.6B'
-TARGET_MODES = ('dense_signed', 'doc_pca_signed')
+M549_TAIL_IDENTITY_DIMS = 768
+M549_TAIL_GAMMA = 1.02562527
+TARGET_MODES = ('dense_signed', 'doc_pca_signed', 'm549_tail768_signed')
 
 
 @dataclass(frozen=True)
@@ -180,6 +182,21 @@ def l2_normalize(values: np.ndarray) -> np.ndarray:
     return (values / np.maximum(norms, 1.0e-12)).astype(np.float32)
 
 
+def m549_tail768_support_target(dense: np.ndarray) -> np.ndarray:
+    matrix = dense.astype(np.float32, copy=False)
+    transformed = np.sign(matrix) * np.power(
+        np.maximum(np.abs(matrix), 1.0e-12),
+        M549_TAIL_GAMMA,
+    )
+    top_k = min(M549_TAIL_IDENTITY_DIMS, matrix.shape[1])
+    if top_k >= matrix.shape[1]:
+        return l2_normalize(matrix.copy())
+    indices = np.argpartition(np.abs(matrix), -top_k, axis=1)[:, -top_k:]
+    row_indices = np.arange(matrix.shape[0])[:, None]
+    transformed[row_indices, indices] = matrix[row_indices, indices]
+    return l2_normalize(transformed.astype(np.float32, copy=False))
+
+
 def target_active_indices(values: np.ndarray, active_dims: int) -> np.ndarray:
     if active_dims <= 0 or active_dims >= values.shape[1]:
         return np.tile(np.arange(values.shape[1]), (values.shape[0], 1))
@@ -227,6 +244,12 @@ def build_support_target(
         return (dense @ rotation).astype(np.float32), {
             'target': 'doc_pca_signed_coordinates',
             'rotation_shape': list(rotation.shape),
+        }
+    if mode == 'm549_tail768_signed':
+        return m549_tail768_support_target(dense), {
+            'target': 'm549_tail768_1p025625_signed_coordinates',
+            'tail_gamma': M549_TAIL_GAMMA,
+            'tail_identity_dims': M549_TAIL_IDENTITY_DIMS,
         }
     raise ValueError(f'unknown target mode: {mode}')
 

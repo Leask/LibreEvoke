@@ -347,6 +347,21 @@ def evaluate_posting_source(
         rankings[alpha_source] = {}
         touched[alpha_source] = []
         overlap_values[alpha_source] = []
+    scored_query_indices = np.asarray(
+        [
+            int(query_index)
+            for query_index in eval_queries.tolist()
+            if query_ids[int(query_index)] in qrels
+        ],
+        dtype=np.int64,
+    )
+    dense_top_by_query = dense_top_indices_for_queries(
+        doc_matrix=doc_matrix,
+        query_matrix=query_matrix,
+        query_indices=scored_query_indices,
+        top_k=100,
+        batch_size=getattr(args, 'query_batch_size', 32),
+    )
     for query_index in eval_queries.tolist():
         query_id = query_ids[int(query_index)]
         if query_id not in qrels:
@@ -364,10 +379,7 @@ def evaluate_posting_source(
         touched[source].append(len(selected))
         dense_top = set(
             int(index)
-            for index in top_indices(
-                doc_matrix @ query_matrix[int(query_index)],
-                top_k=100,
-            ).tolist()
+            for index in dense_top_by_query[int(query_index)].tolist()
         )
         source_top = set(
             int(index)
@@ -423,6 +435,102 @@ def evaluate_posting_source(
     return sources, rankings
 
 
+def dense_top_indices_for_queries(
+    *,
+    doc_matrix: np.ndarray,
+    query_matrix: np.ndarray,
+    query_indices: np.ndarray,
+    top_k: int,
+    batch_size: int,
+) -> dict[int, np.ndarray]:
+    limit = min(int(top_k), int(doc_matrix.shape[0]))
+    if limit <= 0 or len(query_indices) == 0:
+        return {}
+    batch_size = max(1, int(batch_size))
+    try:
+        return dense_top_indices_for_queries_torch(
+            doc_matrix=doc_matrix,
+            query_matrix=query_matrix,
+            query_indices=query_indices,
+            top_k=limit,
+            batch_size=batch_size,
+        )
+    except RuntimeError:
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+        return dense_top_indices_for_queries_numpy(
+            doc_matrix=doc_matrix,
+            query_matrix=query_matrix,
+            query_indices=query_indices,
+            top_k=limit,
+            batch_size=batch_size,
+        )
+
+
+def dense_top_indices_for_queries_torch(
+    *,
+    doc_matrix: np.ndarray,
+    query_matrix: np.ndarray,
+    query_indices: np.ndarray,
+    top_k: int,
+    batch_size: int,
+) -> dict[int, np.ndarray]:
+    device = torch.device('cuda' if torch.cuda.is_available() else 'cpu')
+    doc_tensor = torch.as_tensor(doc_matrix, dtype=torch.float32, device=device)
+    results: dict[int, np.ndarray] = {}
+    with torch.no_grad():
+        for start in range(0, len(query_indices), batch_size):
+            batch_indices = query_indices[start:start + batch_size]
+            query_tensor = torch.as_tensor(
+                query_matrix[batch_indices],
+                dtype=torch.float32,
+                device=device,
+            )
+            scores = query_tensor @ doc_tensor.T
+            values, indices = torch.topk(
+                scores,
+                k=min(int(top_k), scores.shape[1]),
+                dim=1,
+                sorted=True,
+            )
+            indices = indices.cpu().numpy()
+            for row, query_index in enumerate(batch_indices.tolist()):
+                results[int(query_index)] = indices[row].astype(np.int64)
+            del scores, values, indices
+    return results
+
+
+def dense_top_indices_for_queries_numpy(
+    *,
+    doc_matrix: np.ndarray,
+    query_matrix: np.ndarray,
+    query_indices: np.ndarray,
+    top_k: int,
+    batch_size: int,
+) -> dict[int, np.ndarray]:
+    doc_t = np.ascontiguousarray(doc_matrix.T)
+    results: dict[int, np.ndarray] = {}
+    for start in range(0, len(query_indices), batch_size):
+        batch_indices = query_indices[start:start + batch_size]
+        scores = np.asarray(query_matrix[batch_indices] @ doc_t)
+        if int(top_k) >= scores.shape[1]:
+            selected = np.tile(
+                np.arange(scores.shape[1], dtype=np.int64),
+                (scores.shape[0], 1),
+            )
+        else:
+            selected = np.argpartition(-scores, int(top_k) - 1, axis=1)
+            selected = selected[:, :int(top_k)]
+        for row, query_index in enumerate(batch_indices.tolist()):
+            row_scores = scores[row]
+            ordered = sorted(
+                (int(index) for index in selected[row].tolist()),
+                key=lambda index: (-float(row_scores[index]), index),
+            )
+            results[int(query_index)] = np.asarray(ordered, dtype=np.int64)
+    return results
+
+
 def evaluate_exact_dense(
     *,
     doc_ids: Sequence[str],
@@ -434,16 +542,30 @@ def evaluate_exact_dense(
     top_k: int,
 ) -> dict[str, Any]:
     rankings = {}
+    ranked_by_query = dense_top_indices_for_queries(
+        doc_matrix=doc_matrix,
+        query_matrix=query_matrix,
+        query_indices=np.asarray(
+            [
+                int(query_index)
+                for query_index in eval_queries.tolist()
+                if query_ids[int(query_index)] in qrels
+            ],
+            dtype=np.int64,
+        ),
+        top_k=top_k,
+        batch_size=32,
+    )
     for query_index in eval_queries.tolist():
         query_id = query_ids[int(query_index)]
         if query_id not in qrels:
             continue
-        scores = doc_matrix @ query_matrix[int(query_index)]
-        indices = top_indices(scores, top_k=top_k)
+        indices = ranked_by_query[int(query_index)]
+        scores = doc_matrix[indices] @ query_matrix[int(query_index)]
         rankings[query_id] = rows_from_scores(
             doc_ids=doc_ids,
             doc_indices=indices,
-            scores=scores[indices],
+            scores=scores,
             top_k=top_k,
         )
     scored = score_source(rankings=rankings, qrels=qrels)

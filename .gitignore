@@ -9,3 +9,5 @@
 /dist/
 /.local/
 /outputs/**/*.npz
+/runs/
+/outputs/m575_selector_gate_sweep/m575_selector_gate_sweep.json

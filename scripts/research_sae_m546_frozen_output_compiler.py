@@ -42,7 +42,7 @@ from research_sae_m506_pplx_posting_adapter import parse_csv
 DEFAULT_MODEL_NAME = 'perplexity-ai/pplx-embed-v1-0.6B'
 DEFAULT_OUTPUT_ROOT = Path('/tmp/ii42-m546-frozen-output-compiler')
 DEFAULT_TASKS = 'FiQA2018,ArguAna,SCIDOCS,TRECCOVID'
-TARGET_MODES = ('dense_signed', 'doc_pca_signed')
+TARGET_MODES = ('dense_signed', 'doc_pca_signed', 'm549_tail768_signed')
 
 
 class FrozenOutputCompiler(nn.Module):

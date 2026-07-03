@@ -12,10 +12,14 @@ export USE_DOCKER="${USE_DOCKER:-1}"
 export DOCKER_IMAGE="${DOCKER_IMAGE:-nvcr.io/nvidia/pytorch:26.03-py3}"
 export TASKS="${TASKS:-ArguAna,CQADupstackGamingRetrieval,CQADupstackUnixRetrieval,ClimateFEVERHardNegatives,FEVERHardNegatives,FiQA2018,HotpotQAHardNegatives,SCIDOCS,TRECCOVID,Touche2020Retrieval.v3}"
 export TRANSFORMS="${TRANSFORMS:-gamma_1p025625=global:1.02562527,tail128_1p04=tail:128:1.04,tail128_1p06=tail:128:1.06,tail256_1p04=tail:256:1.04,tail256_1p06=tail:256:1.06,tail512_1p06=tail:512:1.06,band128_512=band:128:1.0:512:1.02562527:1.06}"
+export COMPILER_CHECKPOINTS="${COMPILER_CHECKPOINTS:-}"
+export COMPILER_DEVICE="${COMPILER_DEVICE:-cpu}"
+export COMPILER_BATCH_SIZE="${COMPILER_BATCH_SIZE:-2048}"
 export TOP_K="${TOP_K:-1000}"
 export QUERY_BATCH_SIZE="${QUERY_BATCH_SIZE:-32}"
 export DOC_LIMIT="${DOC_LIMIT:-0}"
 export QUERY_LIMIT="${QUERY_LIMIT:-0}"
+export PRESERVE_QREL_DOCS="${PRESERVE_QREL_DOCS:-0}"
 export TRANSFORM_BLOCK_SIZE="${TRANSFORM_BLOCK_SIZE:-4096}"
 export TEACHER_SAMPLE_ROWS="${TEACHER_SAMPLE_ROWS:-2048}"
 export ACTIVE_DIMS="${ACTIVE_DIMS:-128}"
@@ -39,6 +43,9 @@ ARGS=(
     --output-root "$OUTPUT_ROOT"
     --tasks "$TASKS"
     --transforms "$TRANSFORMS"
+    --compiler-checkpoints "$COMPILER_CHECKPOINTS"
+    --compiler-device "$COMPILER_DEVICE"
+    --compiler-batch-size "$COMPILER_BATCH_SIZE"
     --top-k "$TOP_K"
     --query-batch-size "$QUERY_BATCH_SIZE"
     --doc-limit "$DOC_LIMIT"
@@ -56,6 +63,12 @@ ARGS=(
     --json-name "$JSON_NAME"
     --report-name "$REPORT_NAME"
 )
+
+if [[ "$PRESERVE_QREL_DOCS" == "1" ]]; then
+    ARGS+=(--preserve-qrel-docs)
+else
+    ARGS+=(--no-preserve-qrel-docs)
+fi
 
 if [[ "$COMPRESSED_BASELINES" == "1" ]]; then
     ARGS+=(--compressed-baselines)
