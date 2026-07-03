@@ -11,3 +11,4 @@
 /outputs/**/*.npz
 /runs/
 /outputs/m575_selector_gate_sweep/m575_selector_gate_sweep.json
+/outputs/m601_stage2_audit_rebuild/*.json
