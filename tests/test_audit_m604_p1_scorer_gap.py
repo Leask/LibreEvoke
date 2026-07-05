@@ -1,6 +1,9 @@
+from scripts.audit_m604_p1_scorer_gap import QueryAtoms
 from scripts.audit_m604_p1_scorer_gap import enrich_candidate_rows
+from scripts.audit_m604_p1_scorer_gap import filter_query_ids
 from scripts.audit_m604_p1_scorer_gap import missing_positive_rows
 from scripts.audit_m604_p1_scorer_gap import positive_gap_category
+from scripts.audit_m604_p1_scorer_gap import stable_query_sample
 from scripts.audit_m604_p1_scorer_gap import summarize_positive_gaps
 
 
@@ -135,3 +138,52 @@ def test_missing_positive_rows_emit_qrel_only_candidates() -> None:
             'source_ranks': None,
         },
     ]
+
+
+def test_stable_query_sample_is_deterministic_and_bounded() -> None:
+    queries = [
+        QueryAtoms(
+            query_id=f'q{i}',
+            text='text',
+            atom_ids=[i],
+            atom_impacts=[1.0],
+        )
+        for i in range(20)
+    ]
+
+    first = stable_query_sample(
+        queries,
+        sample_queries=5,
+        sample_salt='salt',
+    )
+    second = stable_query_sample(
+        queries,
+        sample_queries=5,
+        sample_salt='salt',
+    )
+
+    assert [query.query_id for query in first] == [
+        query.query_id for query in second
+    ]
+    assert len(first) == 5
+
+
+def test_filter_query_ids_keeps_requested_queries_only() -> None:
+    queries = [
+        QueryAtoms(
+            query_id='q1',
+            text='text',
+            atom_ids=[1],
+            atom_impacts=[1.0],
+        ),
+        QueryAtoms(
+            query_id='q2',
+            text='text',
+            atom_ids=[2],
+            atom_impacts=[1.0],
+        ),
+    ]
+
+    filtered = filter_query_ids(queries, query_ids={'q2', 'q3'})
+
+    assert [query.query_id for query in filtered] == ['q2']

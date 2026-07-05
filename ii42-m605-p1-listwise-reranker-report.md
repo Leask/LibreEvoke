@@ -72,13 +72,62 @@ The result is still insufficient for promotion because:
 - It is not yet integrated as a native reranker evaluation path.
 - It is a query-split seen-regression probe, not a full official matrix.
 
+## Target-Row Extension
+
+The second M605-A run adds the M604 `cqadupstack` stable q40 postings shard to
+the original `webis-touche2020` and `nfcorpus` rows.
+
+Additional input:
+
+- `runs/m604_p1_scorer_gap_audit_v1/cqadupstack_q40_postings/cqadupstack_m604_p1_scorer_gap.jsonl`
+
+Artifacts:
+
+- `runs/m605_p1_global_reranker_v1/m605_a_webis_nfcorpus_cq40_logistic.json`
+- `runs/m605_p1_global_reranker_v1/m605_a_webis_nfcorpus_cq40_logistic.md`
+- `runs/m605_p1_global_reranker_v1/m605_a_webis_nfcorpus_cq40_logistic_model.json`
+
+Macro eval split:
+
+| Source | NDCG@10 | MAP@100 | Recall@100 | MRR@20 | Candidate UB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P1-a0125 fixed scorer | 0.292231 | 0.132947 | 0.351368 | 0.513314 | 0.687785 |
+| M605-A logistic | 0.323288 | 0.148905 | 0.357097 | 0.511974 | 0.687785 |
+
+Per-dataset eval split:
+
+| Dataset | Source | NDCG@10 | MAP@100 | Recall@100 | MRR@20 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `cqadupstack` | P1-a0125 fixed scorer | 0.222222 | 0.243226 | 0.666667 | 0.239418 |
+| `cqadupstack` | M605-A logistic | 0.310043 | 0.255398 | 0.694444 | 0.313255 |
+| `nfcorpus` | P1-a0125 fixed scorer | 0.297396 | 0.097594 | 0.238614 | 0.534498 |
+| `nfcorpus` | M605-A logistic | 0.312996 | 0.103547 | 0.233071 | 0.510543 |
+| `webis-touche2020` | P1-a0125 fixed scorer | 0.311507 | 0.222335 | 0.658306 | 0.584444 |
+| `webis-touche2020` | M605-A logistic | 0.376523 | 0.284584 | 0.700402 | 0.637500 |
+
+Interpretation:
+
+- `cqadupstack` and `webis-touche2020` both improve on Recall@100, MAP@100,
+  NDCG@10, and MRR@20.
+- Macro Recall@100, MAP@100, and NDCG@10 improve with candidate upper bound
+  unchanged.
+- `nfcorpus` has a small Recall@100 and MRR@20 guard regression. This blocks
+  promotion but does not kill the route; it says M605 needs either stricter
+  global objective constraints or a safer rerank/blend policy.
+- `quora` is intentionally not included. M604 bounded audits did not reproduce
+  the expected under-ranking failure mode, so adding it now would train on an
+  unclear signal.
+
 ## Next Step
 
 Continue M605-A before listwise M605-B:
 
-1. Export bounded M604 shards for `cqadupstack` and `quora`.
-2. Retrain the same global logistic reranker with those rows included.
-3. Add a native reranker evaluator that consumes DB candidate rows and applies
+1. Add a native reranker evaluator that consumes DB candidate rows and applies
    the saved global scorer.
+2. Add conservative acceptance checks: candidate upper bound unchanged, macro
+   Recall@100/MAP@100 improved, and no guard-row MRR/Recall regression above a
+   small tolerance.
+3. Reconcile the `quora` M603 matrix row with M604 bounded audits before using
+   it for training.
 4. Only if M605-A remains positive, test a small listwise/LambdaRank-style
    reranker.

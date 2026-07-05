@@ -10,6 +10,7 @@ candidate misses or because positives are present but under-ranked.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -78,6 +79,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--semantic-normalizer', default='zscore')
     parser.add_argument('--rrf-k', type=float, default=60.0)
     parser.add_argument('--limit-queries', type=int, default=0)
+    parser.add_argument('--query-ids-file', type=Path)
+    parser.add_argument('--sample-queries', type=int, default=0)
+    parser.add_argument('--sample-salt', default='m604-v1')
     parser.add_argument('--output-root', type=Path, default=DEFAULT_OUTPUT_ROOT)
     parser.add_argument('--output-jsonl', type=Path)
     parser.add_argument('--output-summary-json', type=Path)
@@ -87,6 +91,48 @@ def parse_args() -> argparse.Namespace:
 
 def reciprocal_rank(rank: int | None) -> float:
     return 1.0 / rank if rank is not None and rank > 0 else 0.0
+
+
+def stable_query_sample(
+    queries: list[QueryAtoms],
+    *,
+    sample_queries: int,
+    sample_salt: str,
+) -> list[QueryAtoms]:
+    if sample_queries <= 0 or sample_queries >= len(queries):
+        return queries
+    ranked = sorted(
+        queries,
+        key=lambda query: hashlib.sha256(
+            f'{sample_salt}\0{query.query_id}'.encode('utf-8'),
+        ).hexdigest(),
+    )
+    return ranked[:sample_queries]
+
+
+def read_query_ids(path: Path | None) -> set[str]:
+    if path is None:
+        return set()
+    query_ids = set()
+    for line in path.read_text(encoding='utf-8').splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith('#'):
+            query_ids.add(stripped)
+    return query_ids
+
+
+def filter_query_ids(
+    queries: list[QueryAtoms],
+    *,
+    query_ids: set[str],
+) -> list[QueryAtoms]:
+    if not query_ids:
+        return queries
+    return [
+        query
+        for query in queries
+        if query.query_id in query_ids
+    ]
 
 
 def zscore_by_key(rows: list[dict[str, Any]], key: str) -> dict[str, float]:
@@ -835,6 +881,15 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         args.query_atoms_jsonl,
         id_field=args.query_id_field,
     )
+    queries = filter_query_ids(
+        queries,
+        query_ids=read_query_ids(args.query_ids_file),
+    )
+    queries = stable_query_sample(
+        queries,
+        sample_queries=args.sample_queries,
+        sample_salt=args.sample_salt,
+    )
     if args.limit_queries > 0:
         queries = queries[:args.limit_queries]
     generation_ids = parse_generation_ids(
@@ -919,6 +974,11 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             'postings_relation': postings_relation,
             'semantic_candidate_k': args.semantic_candidate_k,
             'semantic_weight': args.semantic_weight,
+            'sample_queries': args.sample_queries,
+            'sample_salt': args.sample_salt,
+            'query_ids_file': (
+                str(args.query_ids_file) if args.query_ids_file else None
+            ),
             'top_k': args.top_k,
         },
     })

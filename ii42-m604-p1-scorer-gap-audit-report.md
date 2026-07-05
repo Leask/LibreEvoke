@@ -113,13 +113,49 @@ top100_hit=27
 Large target rows should therefore use `--semantic-backend postings`, with the
 postings table in the `ii42_m603_betty` tablespace where needed.
 
+## Target-Row Postings Audits
+
+The exporter now supports deterministic query sampling and explicit query-id
+filters:
+
+- `--sample-queries N --sample-salt SALT` for stable bounded shards.
+- `--query-ids-file PATH` for targeted query lists, such as worst-query probes
+  from an existing matrix.
+
+New postings-backend probes:
+
+| Dataset / shard | Queries | Positives | Top100 hit | Under-ranked | Candidate miss | Semantic only | BM25 rescue only |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `cqadupstack` stable q40 | 40 | 80 | 47 (0.5875) | 21 (0.2625) | 12 (0.1500) | 23 | 2 |
+| `quora` stable q40 | 40 | 52 | 52 (1.0000) | 0 (0.0000) | 0 (0.0000) | 0 | 0 |
+| `quora` worst40 by P1-a0125 recall | 40 | 66 | 64 (0.9697) | 2 (0.0303) | 0 (0.0000) | 2 | 0 |
+
+Artifacts:
+
+- `runs/m604_p1_scorer_gap_audit_v1/cqadupstack_q40_postings/cqadupstack_m604_p1_scorer_gap.json`
+- `runs/m604_p1_scorer_gap_audit_v1/cqadupstack_q40_postings/cqadupstack_m604_p1_scorer_gap.jsonl`
+- `runs/m604_p1_scorer_gap_audit_v1/quora_q40_postings/quora_m604_p1_scorer_gap.json`
+- `runs/m604_p1_scorer_gap_audit_v1/quora_worst40_postings/quora_m604_p1_scorer_gap.json`
+- `runs/m604_p1_scorer_gap_audit_v1/query_sets/quora_worst40_p1_a0125.txt`
+
+`cqadupstack` remains a useful M605 training row: under-ranked positives are
+present and candidate misses do not dominate.
+
+`quora` is not yet explained by this positive-level top1000 audit. The official
+native matrix shows a large P1-a0125 gap despite a high candidate upper bound
+(`Recall@100=0.60185`, `Candidate UB=0.98709`), but both random and worst-query
+bounded audits are almost entirely top100 hits. Treat this as an audit
+coverage/definition warning, not as a clean M605 training signal. Before using
+`quora` to train or judge M605, reconcile the matrix denominator/query set with
+the M604 qrels and candidate extraction path.
+
 ## Next Steps
 
-1. Extend the audit run to `cqadupstack` and `quora` with bounded query shards
-   first, using the postings backend because full table-backend candidate
-   export for those rows is too slow.
-2. Build the M605-A training dataset from M604 candidate JSONL rows.
-3. Train a global logistic/linear scorer first, then a small GBDT if the
-   linear scorer shows positive movement.
-4. Add a native reranker evaluation mode that consumes native candidate rows
-   and applies the learned global scorer without changing P1 atom generation.
+1. Use `cqadupstack_q40` with `webis-touche2020` and `nfcorpus` for the next
+   M605-A guard run.
+2. Do not add `quora` to training until the M603 matrix row and M604 bounded
+   audit agree on the failure mode.
+3. Add a native reranker evaluation mode that consumes DB candidate rows and
+   applies the learned global scorer without changing P1 atom generation.
+4. Only after M605-A remains positive under guard rows, test a small
+   listwise/LambdaRank-style M605-B.
