@@ -118,12 +118,34 @@ Interpretation:
   the expected under-ranking failure mode, so adding it now would train on an
   unclear signal.
 
+## Saved-Model Replay
+
+`scripts/apply_m605_global_reranker.py` replays a saved M605 model JSON over
+M604 native candidate JSONL rows. This separates the training script from model
+application and is the first step toward a native reranker evaluation path.
+
+Replay artifact:
+
+- `runs/m605_p1_global_reranker_v1/m605_a_webis_nfcorpus_cq40_saved_replay.json`
+- `runs/m605_p1_global_reranker_v1/m605_a_webis_nfcorpus_cq40_saved_replay.md`
+
+All-query replay over the same three native candidate row sources:
+
+| Source | NDCG@10 | MAP@100 | Recall@100 | MRR@20 | Candidate UB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| P1-a0125 fixed scorer | 0.309861 | 0.165747 | 0.356395 | 0.505219 | 0.716440 |
+| Saved M605-A logistic | 0.355744 | 0.192641 | 0.363045 | 0.547037 | 0.716440 |
+
+This replay is not a promotion result because it includes rows used during
+training. Its purpose is narrower: the saved model can be applied independently
+to native-path candidate evidence, and candidate upper bound remains unchanged.
+
 ## Next Step
 
 Continue M605-A before listwise M605-B:
 
-1. Add a native reranker evaluator that consumes DB candidate rows and applies
-   the saved global scorer.
+1. Wire saved-model reranking into the M603 matrix runner, or add an equivalent
+   DB-candidate export/apply step that emits comparable matrix rows.
 2. Add conservative acceptance checks: candidate upper bound unchanged, macro
    Recall@100/MAP@100 improved, and no guard-row MRR/Recall regression above a
    small tolerance.
