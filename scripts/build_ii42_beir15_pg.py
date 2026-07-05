@@ -117,24 +117,43 @@ def vector_probes(list_count: int) -> int:
     return max(1, round(math.sqrt(list_count)))
 
 
-def dataset_plan(dataset: str) -> DatasetPlan:
-    if dataset not in EXPECTED_DOCS:
+def dataset_plan(
+    dataset: str,
+    *,
+    expected_docs: int | None = None,
+) -> DatasetPlan:
+    if expected_docs is None and dataset not in EXPECTED_DOCS:
         raise ValueError(f'unknown dataset: {dataset}')
-    lists = vector_lists(EXPECTED_DOCS[dataset])
+    row_count = EXPECTED_DOCS[dataset] if expected_docs is None else expected_docs
+    if row_count <= 0:
+        raise ValueError(f'{dataset}: expected docs must be positive')
+    lists = vector_lists(row_count)
     return DatasetPlan(
         name=dataset,
         table_name='docs_' + safe_name(dataset),
-        expected_docs=EXPECTED_DOCS[dataset],
+        expected_docs=row_count,
         vector_lists=lists,
         vector_probes=vector_probes(lists),
     )
 
 
-def selected_datasets(values: list[str]) -> list[str]:
+def dataset_plan_from_files(staging: Path, dataset: str) -> DatasetPlan:
+    root = local_dataset_dir(staging, dataset)
+    path = root / 'documents.jsonl'
+    if not path.exists():
+        raise RuntimeError(f'{dataset}: missing documents file: {path}')
+    return dataset_plan(dataset, expected_docs=count_lines(path))
+
+
+def selected_datasets(
+    values: list[str],
+    *,
+    allow_custom: bool = False,
+) -> list[str]:
     if not values or values == ['all']:
         return list(DATASETS)
     unknown = [value for value in values if value not in DATASETS]
-    if unknown:
+    if unknown and not allow_custom:
         raise SystemExit(f'unknown dataset(s): {unknown}')
     return values
 
@@ -187,6 +206,7 @@ def sync_dataset(source: str, staging: Path, dataset: str) -> None:
         '--include=queries.jsonl',
         '--include=quality_qrels.json',
         '--include=official_prepare_summary.json',
+        '--include=mteb_retrieval_prepare_summary.json',
         '--include=missing_queries.json',
         '--exclude=*',
         source_path,
@@ -284,10 +304,10 @@ def create_base_schema(conn: psycopg.Connection[Any], schema: str) -> None:
                 query_id text NOT NULL,
                 text_content text NOT NULL,
                 metadata jsonb NOT NULL DEFAULT '{{}}'::jsonb,
-                embedding halfvec(1024) NOT NULL,
+                embedding {} NOT NULL,
                 PRIMARY KEY (dataset, query_id)
             )
-        """).format(qident(schema)))
+        """).format(qident(schema), sql.SQL(f'halfvec({EMBEDDING_DIM})')))
         conn.execute(sql.SQL("""
             CREATE TABLE IF NOT EXISTS {}.qrels (
                 dataset text NOT NULL,
@@ -310,9 +330,13 @@ def create_docs_table(
                 doc_id text NOT NULL,
                 text_content text NOT NULL,
                 metadata jsonb NOT NULL DEFAULT '{{}}'::jsonb,
-                embedding halfvec(1024) NOT NULL
+                embedding {} NOT NULL
             )
-        """).format(qident(schema), qident(plan.table_name)))
+        """).format(
+            qident(schema),
+            qident(plan.table_name),
+            sql.SQL(f'halfvec({EMBEDDING_DIM})'),
+        ))
         conn.execute(sql.SQL("""
             INSERT INTO {}.dataset_manifest (
                 dataset,
@@ -454,8 +478,8 @@ def load_dataset(
     schema: str,
     staging: Path,
     dataset: str,
+    plan: DatasetPlan,
 ) -> None:
-    plan = dataset_plan(dataset)
     root = local_dataset_dir(staging, dataset)
     missing = [str(path) for path in required_files(root) if not path.exists()]
     if missing:
@@ -504,9 +528,9 @@ def create_indexes(
     schema: str,
     dataset: str,
     *,
+    plan: DatasetPlan,
     rebuild: bool,
 ) -> None:
-    plan = dataset_plan(dataset)
     table = sql.SQL('{}.{}').format(qident(schema), qident(plan.table_name))
     doc_idx = f'{plan.table_name}_doc_id_idx'
     bm25_idx = f'{plan.table_name}_bm25_idx'
@@ -566,8 +590,8 @@ def verify_dataset(
     conn: psycopg.Connection[Any],
     schema: str,
     dataset: str,
+    plan: DatasetPlan,
 ) -> None:
-    plan = dataset_plan(dataset)
     table = sql.SQL('{}.{}').format(qident(schema), qident(plan.table_name))
     bm25_regclass = f'{schema}.{plan.table_name}_bm25_idx'
     vector_index_name = f'{plan.table_name}_embedding_vchord_idx'
@@ -653,7 +677,8 @@ def show_manifest(conn: psycopg.Connection[Any], schema: str) -> None:
                    vector_lists,
                    vector_probes
             FROM {}.dataset_manifest
-            ORDER BY array_position(%s::text[], dataset)
+            ORDER BY COALESCE(array_position(%s::text[], dataset), 2147483647),
+                     dataset
         """).format(qident(schema)), (list(DATASETS),))
         for row in cur.fetchall():
             print('\t'.join('' if value is None else str(value)
@@ -680,35 +705,79 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument('--source', default=DEFAULT_REMOTE_ROOT)
     parser.add_argument('--staging', type=Path, default=DEFAULT_STAGING)
     parser.add_argument('--reindex', action='store_true')
+    parser.add_argument('--embedding-dim', type=int, default=EMBEDDING_DIM)
+    parser.add_argument(
+        '--expected-from-files',
+        action='store_true',
+        help=(
+            'Use documents.jsonl line counts from --staging instead of the '
+            'official BEIR15 row-count manifest. This keeps the same native '
+            'DB/index lifecycle for sampled shared15-style roots.'
+        ),
+    )
+    parser.add_argument(
+        '--allow-custom-datasets',
+        action='store_true',
+        help=(
+            'Allow dataset names outside the BEIR15 manifest. This is intended '
+            'for MTEB-style roots and requires --expected-from-files.'
+        ),
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str]) -> int:
+    global EMBEDDING_DIM
     args = parse_args(argv)
-    datasets = selected_datasets(args.datasets)
+    if args.embedding_dim <= 0:
+        raise SystemExit('--embedding-dim must be positive')
+    EMBEDDING_DIM = args.embedding_dim
+    if args.allow_custom_datasets and not args.expected_from_files:
+        raise SystemExit(
+            '--allow-custom-datasets requires --expected-from-files'
+        )
+    datasets = selected_datasets(
+        args.datasets,
+        allow_custom=args.allow_custom_datasets,
+    )
     if args.action == 'sync':
         for dataset in datasets:
             sync_dataset(args.source, args.staging, dataset)
         return 0
+    plans = {
+        dataset: (
+            dataset_plan_from_files(args.staging, dataset)
+            if args.expected_from_files
+            else dataset_plan(dataset)
+        )
+        for dataset in datasets
+    }
     with connect(args.dsn) as conn:
         if args.action in ('init', 'build'):
             create_base_schema(conn, args.schema)
             for dataset in datasets:
-                create_docs_table(conn, args.schema, dataset_plan(dataset))
+                create_docs_table(conn, args.schema, plans[dataset])
         if args.action in ('load', 'build'):
             for dataset in datasets:
-                load_dataset(conn, args.schema, args.staging, dataset)
+                load_dataset(
+                    conn,
+                    args.schema,
+                    args.staging,
+                    dataset,
+                    plans[dataset],
+                )
         if args.action in ('index', 'build'):
             for dataset in datasets:
                 create_indexes(
                     conn,
                     args.schema,
                     dataset,
+                    plan=plans[dataset],
                     rebuild=args.reindex,
                 )
         if args.action in ('verify', 'build'):
             for dataset in datasets:
-                verify_dataset(conn, args.schema, dataset)
+                verify_dataset(conn, args.schema, dataset, plans[dataset])
         if args.action == 'manifest':
             show_manifest(conn, args.schema)
     return 0

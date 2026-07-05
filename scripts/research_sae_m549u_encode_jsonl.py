@@ -114,6 +114,36 @@ def parse_args() -> argparse.Namespace:
         help='Also write top-|value| active indices and values; 0 disables.',
     )
     parser.add_argument(
+        '--emit-product-atoms',
+        action='store_true',
+        help=(
+            'Also write ii42 model-backed index atom arrays from the M549U '
+            'surface.  This is the bridge into the existing evidence atom '
+            'generation path, not a separate fusion evaluator.'
+        ),
+    )
+    parser.add_argument(
+        '--product-atom-active-dims',
+        type=int,
+        default=0,
+        help=(
+            'Top-|value| semantic coordinates to emit as product atoms.  '
+            'Defaults to --sparse-active-dims when set, otherwise 128.'
+        ),
+    )
+    parser.add_argument(
+        '--semantic-atom-scale',
+        type=float,
+        default=1.0,
+        help='Multiplier applied to emitted semantic atom weights.',
+    )
+    parser.add_argument(
+        '--semantic-atom-source',
+        type=int,
+        default=1,
+        help='atom_sources value for emitted M549U semantic atoms.',
+    )
+    parser.add_argument(
         '--resume',
         action='store_true',
         help='Append only rows whose id is not already present in output.',
@@ -193,6 +223,33 @@ def active_indices_and_values(
     order = np.argsort(-np.abs(vector[indices]))
     active = indices[order].astype(np.int64)
     return active.tolist(), vector[active].astype(float).tolist()
+
+
+def signed_coordinate_product_atoms(
+    vector: np.ndarray,
+    *,
+    active_dims: int,
+    scale: float,
+    source: int,
+) -> tuple[list[int], list[float], list[int]]:
+    """Compile a signed dense-like support vector into positive atom impacts.
+
+    Evidence atom generations require nonnegative impacts.  The sign is
+    therefore carried by the atom id: positive dim d maps to 2*d and negative
+    dim d maps to 2*d+1.  Query and document sides must use the same convention.
+    """
+
+    indices, values = active_indices_and_values(vector, active_dims)
+    atom_ids: list[int] = []
+    atom_weights: list[float] = []
+    atom_sources: list[int] = []
+    for index, value in zip(indices, values, strict=True):
+        if value == 0.0 or not math.isfinite(value):
+            continue
+        atom_ids.append(int(index) * 2 + (0 if value > 0.0 else 1))
+        atom_weights.append(abs(float(value)) * scale)
+        atom_sources.append(source)
+    return atom_ids, atom_weights, atom_sources
 
 
 def load_trained_compiler(
@@ -613,6 +670,7 @@ def encode_batch(
     root_matrix, support_matrix, compiler_config = encoder.encode(texts)
     applied_tail_gamma = compiler_config['tail_gamma']
     applied_tail_identity_dims = compiler_config['tail_identity_dims']
+    atom_active_dims = resolved_product_atom_active_dims(args)
 
     for row, text, root_vector, support_vector in zip(
         batch,
@@ -657,8 +715,39 @@ def encode_batch(
             )
             payload['active_indices'] = indices
             payload['active_values'] = values
+        if args.emit_product_atoms:
+            atom_ids, atom_weights, atom_sources = (
+                signed_coordinate_product_atoms(
+                    support_vector,
+                    active_dims=atom_active_dims,
+                    scale=args.semantic_atom_scale,
+                    source=args.semantic_atom_source,
+                )
+            )
+            payload['atom_ids'] = atom_ids
+            payload['atom_weights'] = atom_weights
+            payload['atom_impacts'] = atom_weights
+            payload['atom_sources'] = atom_sources
+            payload['atom_metadata'] = {
+                'active_dims': atom_active_dims,
+                'atom_id_convention': 'signed_coordinate_v1',
+                'namespace': 'm549u_signed_coordinate_v1',
+                'negative_atom_id': '2 * dim + 1',
+                'positive_atom_id': '2 * dim',
+                'semantic_atom_scale': args.semantic_atom_scale,
+                'semantic_atom_source': args.semantic_atom_source,
+                'source_name': 'm549u_semantic',
+            }
         output.write(json.dumps(payload, sort_keys=True) + '\n')
     return len(batch)
+
+
+def resolved_product_atom_active_dims(args: argparse.Namespace) -> int:
+    if args.product_atom_active_dims > 0:
+        return args.product_atom_active_dims
+    if args.sparse_active_dims > 0:
+        return args.sparse_active_dims
+    return 128
 
 
 def validate_args(args: argparse.Namespace) -> None:
@@ -674,6 +763,12 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError('--tail-identity-dims must be >= 0')
     if args.tail_gamma <= 0.0:
         raise ValueError('--tail-gamma must be positive')
+    if args.product_atom_active_dims < 0:
+        raise ValueError('--product-atom-active-dims must be >= 0')
+    if args.semantic_atom_scale <= 0.0:
+        raise ValueError('--semantic-atom-scale must be positive')
+    if not 0 <= args.semantic_atom_source <= 255:
+        raise ValueError('--semantic-atom-source must be in [0, 255]')
     if args.compiler_checkpoint is not None and not args.compiler_checkpoint.exists():
         raise FileNotFoundError(args.compiler_checkpoint)
 

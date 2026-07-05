@@ -163,6 +163,125 @@ SELECT ii42_model_generation_upsert_from_table(
 );
 ```
 
+### P1/M549U Precomputed Atom Mode
+
+P1/M549U should use the same table-backed path. The model-side adaptation is
+only the atom compiler and scoring artifact:
+
+```bash
+python3 scripts/create_p1_m549u_checkout.py \
+    --output /opt/ii42/models/ii42_p1_m549u_v1 \
+    --model-id ii42_p1_m549u_v1 \
+    --atom-space p1_m549u_signed_coordinate_v1 \
+    --bm25-weight 0.10 \
+    --sae-weight 0.90 \
+    --overwrite
+
+python3 scripts/research_sae_m549u_encode_jsonl.py \
+    --input docs.jsonl \
+    --output docs.p1_atoms.jsonl \
+    --emit-product-atoms \
+    --product-atom-active-dims 128
+```
+
+The emitted `atom_ids`, `atom_impacts`, and `atom_sources` columns are already
+compatible with `ii42_evidence_atom_table_status(...)` and
+`ii42_model_generation_upsert_from_table(...)`. The signed-coordinate semantic
+atoms use source `1` by default. Positive coordinate `d` maps to atom `2*d`,
+negative coordinate `d` maps to atom `2*d+1`, and impact is
+`abs(coordinate) * semantic_atom_scale`.
+
+Load the atom JSONL into the existing evidence-atom table contract before
+publishing. The loader only validates and stores atoms; it does not create an
+index or publish a generation:
+
+```bash
+python3 scripts/load_p1_atom_jsonl_to_pg.py \
+    --dsn dbname=postgres \
+    --schema ii42_p1 \
+    --table nfcorpus_p1_a010_atoms \
+    --input docs.p1_atoms.jsonl \
+    --create-schema \
+    --truncate
+```
+
+For BEIR-style local schemas built by `build_ii42_beir15_pg.py`, the P1
+operator wraps the existing registry, index, build-plan, and publish surfaces:
+
+```bash
+python3 scripts/publish_p1_atoms_to_ii42_pg.py \
+    --dsn dbname=postgres \
+    --dataset nfcorpus \
+    --atom-jsonl docs.p1_atoms.jsonl \
+    --alpha 0.10 \
+    --publish \
+    --output /tmp/nfcorpus-p1-a010-publish.json
+```
+
+The operator labels fixed alpha values with the same convention as the M601
+audit scripts: `0.10` becomes `a010`, and `0.125` becomes `a0125`.
+
+The generated P1 checkout is intentionally runtime-light:
+`ii42_model_generation_build_plan(...)` reports `requires_query_runtime=false`
+for this table-backed publish path. Text-first `ii42_model_search(...)` needs a
+later real runtime artifact; direct validation should use
+`ii42_model_query_atoms(...)` with query atoms produced by the same compiler.
+That direct atom path validates the semantic generation and query contract; it
+does not consume BM25 text evidence, so fixed-alpha P1/BM25 comparisons must
+use the native hybrid path described below.
+The precomputed generation builder assigns `doc_ord` as
+`row_number() OVER (ORDER BY doc_id) - 1`. Matrix evaluators must therefore
+derive result doc ids by rebuilding the same `ORDER BY doc_id` mapping for the
+published atom table instead of assuming `ctid` is present in
+`ii42_model_query_atoms(...)` output.
+
+After query atoms are generated with the same P1 compiler, evaluate the native
+index path against the database qrels table:
+
+```bash
+python3 scripts/evaluate_p1_native_atoms_pg.py \
+    --dsn dbname=postgres \
+    --dataset nfcorpus \
+    --index-regclass ii42_beir15.docs_nfcorpus_p1_a010_idx \
+    --doc-atom-table ii42_p1.nfcorpus_p1_a010_atoms \
+    --query-atoms-jsonl queries.p1_atoms.jsonl \
+    --output-json /tmp/nfcorpus-p1-a010-native-eval.json \
+    --output-md /tmp/nfcorpus-p1-a010-native-eval.md
+```
+
+This evaluator is still native-query based: it calls
+`ii42_model_query_atoms(...)` and uses PostgreSQL qrels for metrics. It does
+not scan the atom JSONL directly as a ranking substitute.
+
+For fixed-alpha P1 (`M549U + BM25`) evaluation, use hybrid mode so the BM25
+candidate surface also comes from PostgreSQL:
+
+```bash
+python3 scripts/evaluate_p1_native_atoms_pg.py \
+    --dsn dbname=postgres \
+    --dataset nfcorpus \
+    --query-mode hybrid \
+    --index-regclass ii42_beir15.docs_nfcorpus_p1_a010_idx \
+    --doc-atom-table ii42_p1.nfcorpus_p1_a010_atoms \
+    --docs-table ii42_beir15.docs_nfcorpus \
+    --bm25-index-regclass ii42_beir15.docs_nfcorpus_bm25_idx \
+    --bm25-weight 0.10 \
+    --semantic-weight 0.90 \
+    --query-atoms-jsonl queries.p1_atoms.jsonl \
+    --output-json /tmp/nfcorpus-p1-a010-hybrid-eval.json
+```
+
+The surface matrix orchestrator wraps this per-dataset flow and writes macro
+tables:
+
+```bash
+python3 scripts/run_m603_p1_native_surface_matrix.py \
+    --surface shared15 \
+    --doc-atom-root /path/to/p1_atom_root \
+    --alphas 0.10,0.125 \
+    --output-root /tmp/m603-p1-native-shared15
+```
+
 Before publishing, inspect the planned build:
 
 ```sql

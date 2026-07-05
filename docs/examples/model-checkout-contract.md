@@ -89,6 +89,14 @@ values are `cpu`, `cuda`, `coreml`, and explicit `auto`. `auto` chooses the
 best available provider in `cuda -> coreml -> cpu` order, while explicit
 `cuda` or `coreml` fails if that execution provider is unavailable.
 
+Precomputed atom-table deployments may use a runtime-light checkout when the
+document and query atoms are produced outside PostgreSQL. P1/M549U uses this
+mode first: the checkout still declares `atom_space` and `scoring_profile`
+artifacts for compatibility checks, but table-backed publish uses
+`ii42_model_generation_build_plan(...)` with
+`requires_query_runtime = false`. Text-first `ii42_model_search(...)` remains a
+separate runtime packaging task.
+
 ## Registry
 
 Create a model registry table:

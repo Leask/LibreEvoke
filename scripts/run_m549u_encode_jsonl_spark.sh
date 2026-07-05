@@ -36,6 +36,10 @@ export COMPILER_NAME="${COMPILER_NAME:-tail768_1p025625}"
 export COMPILER_CHECKPOINT="${COMPILER_CHECKPOINT:-}"
 export COMPILER_DEVICE="${COMPILER_DEVICE:-}"
 export SPARSE_ACTIVE_DIMS="${SPARSE_ACTIVE_DIMS:-0}"
+export EMIT_PRODUCT_ATOMS="${EMIT_PRODUCT_ATOMS:-0}"
+export PRODUCT_ATOM_ACTIVE_DIMS="${PRODUCT_ATOM_ACTIVE_DIMS:-0}"
+export SEMANTIC_ATOM_SCALE="${SEMANTIC_ATOM_SCALE:-1.0}"
+export SEMANTIC_ATOM_SOURCE="${SEMANTIC_ATOM_SOURCE:-1}"
 export INCLUDE_ROOT="${INCLUDE_ROOT:-0}"
 export RESUME="${RESUME:-0}"
 export PROGRESS_EVERY="${PROGRESS_EVERY:-1000}"
@@ -75,6 +79,15 @@ fi
 
 if [[ -n "$COMPILER_DEVICE" ]]; then
     ARGS+=(--compiler-device "$COMPILER_DEVICE")
+fi
+
+if [[ "$EMIT_PRODUCT_ATOMS" == "1" ]]; then
+    ARGS+=(--emit-product-atoms)
+    if [[ "$PRODUCT_ATOM_ACTIVE_DIMS" != "0" ]]; then
+        ARGS+=(--product-atom-active-dims "$PRODUCT_ATOM_ACTIVE_DIMS")
+    fi
+    ARGS+=(--semantic-atom-scale "$SEMANTIC_ATOM_SCALE")
+    ARGS+=(--semantic-atom-source "$SEMANTIC_ATOM_SOURCE")
 fi
 
 if [[ "$INCLUDE_ROOT" == "1" ]]; then
