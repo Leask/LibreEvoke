@@ -149,6 +149,13 @@ coverage/definition warning, not as a clean M605 training signal. Before using
 `quora` to train or judge M605, reconcile the matrix denominator/query set with
 the M604 qrels and candidate extraction path.
 
+A direct current table-backed rerun for
+`beir15:quora:q:100149` produced `Recall@100=1.0`, `MRR@20=0.5`,
+and `Candidate UB=1.0`, while the older M603 matrix artifact recorded
+`Recall@100=0.0` for the same query. This points to a stale or inconsistent
+M603 quora row rather than a confirmed P1 scoring failure. Re-run quora through
+the current native path before using it in M605 acceptance or training.
+
 ## Next Steps
 
 1. Use `cqadupstack_q40` with `webis-touche2020` and `nfcorpus` for the next

@@ -116,7 +116,9 @@ Interpretation:
   global objective constraints or a safer rerank/blend policy.
 - `quora` is intentionally not included. M604 bounded audits did not reproduce
   the expected under-ranking failure mode, so adding it now would train on an
-  unclear signal.
+  unclear signal. A direct current rerun for one previously zero-recall quora
+  query contradicted the old matrix artifact, so the quora row should be
+  regenerated before it is used for M605 acceptance.
 
 ## Saved-Model Replay
 
@@ -149,7 +151,7 @@ Continue M605-A before listwise M605-B:
 2. Add conservative acceptance checks: candidate upper bound unchanged, macro
    Recall@100/MAP@100 improved, and no guard-row MRR/Recall regression above a
    small tolerance.
-3. Reconcile the `quora` M603 matrix row with M604 bounded audits before using
-   it for training.
+3. Re-run the `quora` M603 native row with the current path before using it for
+   training or acceptance.
 4. Only if M605-A remains positive, test a small listwise/LambdaRank-style
    reranker.
