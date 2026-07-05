@@ -8,6 +8,7 @@ import hashlib
 import json
 import time
 from collections import defaultdict
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -41,7 +42,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--input-jsonl', type=Path, action='append', required=True)
     parser.add_argument(
         '--model-kind',
-        choices=('logistic', 'gbdt'),
+        choices=('logistic', 'gbdt', 'pairwise_linear'),
         default='logistic',
     )
     parser.add_argument('--train-fraction', type=float, default=0.8)
@@ -52,6 +53,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--gbdt-estimators', type=int, default=24)
     parser.add_argument('--gbdt-learning-rate', type=float, default=0.05)
     parser.add_argument('--gbdt-max-depth', type=int, default=2)
+    parser.add_argument('--pairwise-hard-negatives', type=int, default=32)
+    parser.add_argument('--pairwise-max-pairs-per-query', type=int, default=256)
+    parser.add_argument('--pairwise-positive-rank-min', type=int, default=0)
     parser.add_argument('--output-json', type=Path, required=True)
     parser.add_argument('--output-md', type=Path, required=True)
     parser.add_argument('--model-json', type=Path, required=True)
@@ -320,6 +324,128 @@ def evaluate_rows(
     }
 
 
+@dataclass
+class PairwiseLinearModel:
+    """Sklearn-like wrapper for pairwise-trained linear document scoring."""
+
+    coef: np.ndarray
+    scaler_mean: np.ndarray
+    scaler_scale: np.ndarray
+
+    def decision_function(self, matrix: np.ndarray) -> np.ndarray:
+        scale = np.where(self.scaler_scale == 0.0, 1.0, self.scaler_scale)
+        transformed = (matrix - self.scaler_mean) / scale
+        return transformed @ self.coef
+
+
+def row_rank(row: dict[str, Any]) -> int:
+    return int(row.get('fused_rank') or 1_000_000_000)
+
+
+def train_pairwise_linear_model(
+    rows: list[dict[str, Any]],
+    *,
+    hard_negatives: int,
+    max_iter: int,
+    max_pairs_per_query: int,
+    positive_rank_min: int,
+    positive_weight_multiplier: float,
+    regularization_c: float,
+) -> PairwiseLinearModel:
+    if hard_negatives <= 0:
+        raise ValueError('--pairwise-hard-negatives must be positive')
+    if max_pairs_per_query <= 0:
+        raise ValueError('--pairwise-max-pairs-per-query must be positive')
+    if positive_rank_min < 0:
+        raise ValueError('--pairwise-positive-rank-min must be non-negative')
+
+    train_rows = [
+        row
+        for row in rows
+        if row['split'] == 'train' and row.get('candidate_present') is not False
+    ]
+    if not train_rows:
+        raise ValueError('no train candidate rows')
+
+    scaler = StandardScaler()
+    doc_matrix = np.asarray(
+        [feature_vector(row) for row in train_rows],
+        dtype=np.float64,
+    )
+    scaled_docs = scaler.fit_transform(doc_matrix)
+
+    grouped: dict[str, list[int]] = defaultdict(list)
+    for row_index, row in enumerate(train_rows):
+        grouped[str(row['query_id'])].append(row_index)
+
+    pair_rows = []
+    pair_labels = []
+    pair_weights = []
+    for query_indices in grouped.values():
+        positives = [
+            row_index
+            for row_index in query_indices
+            if (
+                train_rows[row_index].get('label') == 1
+                and row_rank(train_rows[row_index]) >= positive_rank_min
+            )
+        ]
+        negatives = [
+            row_index
+            for row_index in query_indices
+            if train_rows[row_index].get('label') != 1
+        ]
+        negatives = sorted(
+            negatives,
+            key=lambda row_index: (
+                row_rank(train_rows[row_index]),
+                str(train_rows[row_index]['doc_id']),
+            ),
+        )
+        query_pair_count = 0
+        for positive_index in positives:
+            positive_rank = row_rank(train_rows[positive_index])
+            hard_pool = [
+                row_index
+                for row_index in negatives
+                if row_rank(train_rows[row_index]) <= positive_rank
+            ]
+            if not hard_pool:
+                hard_pool = negatives
+            for negative_index in hard_pool[:hard_negatives]:
+                if query_pair_count >= max_pairs_per_query:
+                    break
+                diff = scaled_docs[positive_index] - scaled_docs[negative_index]
+                pair_rows.append(diff)
+                pair_labels.append(1)
+                pair_weights.append(positive_weight_multiplier)
+                pair_rows.append(-diff)
+                pair_labels.append(0)
+                pair_weights.append(1.0)
+                query_pair_count += 1
+            if query_pair_count >= max_pairs_per_query:
+                break
+
+    if not pair_rows:
+        raise ValueError('no pairwise training pairs')
+
+    pair_matrix = np.asarray(pair_rows, dtype=np.float64)
+    pair_y = np.asarray(pair_labels, dtype=np.int64)
+    pair_weight = np.asarray(pair_weights, dtype=np.float64)
+    model = LogisticRegression(
+        C=regularization_c,
+        fit_intercept=False,
+        max_iter=max_iter,
+        solver='lbfgs',
+    )
+    model.fit(pair_matrix, pair_y, sample_weight=pair_weight)
+    return PairwiseLinearModel(
+        coef=np.asarray(model.coef_[0], dtype=np.float64),
+        scaler_mean=np.asarray(scaler.mean_, dtype=np.float64),
+        scaler_scale=np.asarray(scaler.scale_, dtype=np.float64),
+    )
+
+
 def train_model(
     rows: list[dict[str, Any]],
     *,
@@ -330,6 +456,9 @@ def train_model(
     model_kind: str,
     positive_weight_multiplier: float,
     regularization_c: float,
+    pairwise_hard_negatives: int = 32,
+    pairwise_max_pairs_per_query: int = 256,
+    pairwise_positive_rank_min: int = 0,
 ) -> Any:
     if regularization_c <= 0.0:
         raise ValueError('--regularization-c must be positive')
@@ -341,6 +470,16 @@ def train_model(
         raise ValueError('--gbdt-learning-rate must be positive')
     if gbdt_max_depth <= 0:
         raise ValueError('--gbdt-max-depth must be positive')
+    if model_kind == 'pairwise_linear':
+        return train_pairwise_linear_model(
+            rows,
+            hard_negatives=pairwise_hard_negatives,
+            max_iter=max_iter,
+            max_pairs_per_query=pairwise_max_pairs_per_query,
+            positive_rank_min=pairwise_positive_rank_min,
+            positive_weight_multiplier=positive_weight_multiplier,
+            regularization_c=regularization_c,
+        )
     train_rows = [
         row
         for row in rows
@@ -402,6 +541,11 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
         f"- Train queries: `{payload['train_query_count']}`",
         f"- Eval queries: `{payload['eval_query_count']}`",
         f"- Train candidate rows: `{payload['train_candidate_rows']}`",
+        f"- Pairwise hard negatives: `{payload['pairwise_hard_negatives']}`",
+        f"- Pairwise max pairs/query: "
+        f"`{payload['pairwise_max_pairs_per_query']}`",
+        f"- Pairwise positive rank min: "
+        f"`{payload['pairwise_positive_rank_min']}`",
         '',
         '| Source | NDCG@10 | MAP@100 | Recall@100 | MRR@20 | Cand UB |',
         '| --- | ---: | ---: | ---: | ---: | ---: |',
@@ -483,11 +627,38 @@ def write_gbdt_model_json(
     }
 
 
+def write_pairwise_linear_model_json(
+    *,
+    model: PairwiseLinearModel,
+    pairwise_hard_negatives: int,
+    pairwise_max_pairs_per_query: int,
+    pairwise_positive_rank_min: int,
+    positive_weight_multiplier: float,
+    regularization_c: float,
+) -> dict[str, Any]:
+    return {
+        'coef': [model.coef.tolist()],
+        'features': list(FEATURES),
+        'intercept': [0.0],
+        'model_type': 'pairwise_linear_logistic',
+        'pairwise_hard_negatives': pairwise_hard_negatives,
+        'pairwise_max_pairs_per_query': pairwise_max_pairs_per_query,
+        'pairwise_positive_rank_min': pairwise_positive_rank_min,
+        'positive_weight_multiplier': positive_weight_multiplier,
+        'regularization_c': regularization_c,
+        'scaler_mean': model.scaler_mean.tolist(),
+        'scaler_scale': model.scaler_scale.tolist(),
+    }
+
+
 def write_model_json(
     path: Path,
     model: Any,
     *,
     model_kind: str,
+    pairwise_hard_negatives: int,
+    pairwise_max_pairs_per_query: int,
+    pairwise_positive_rank_min: int,
     positive_weight_multiplier: float,
     regularization_c: float,
 ) -> None:
@@ -495,6 +666,15 @@ def write_model_json(
         payload = write_gbdt_model_json(
             model=model,
             positive_weight_multiplier=positive_weight_multiplier,
+        )
+    elif model_kind == 'pairwise_linear':
+        payload = write_pairwise_linear_model_json(
+            model=model,
+            pairwise_hard_negatives=pairwise_hard_negatives,
+            pairwise_max_pairs_per_query=pairwise_max_pairs_per_query,
+            pairwise_positive_rank_min=pairwise_positive_rank_min,
+            positive_weight_multiplier=positive_weight_multiplier,
+            regularization_c=regularization_c,
         )
     else:
         payload = write_logistic_model_json(
@@ -523,6 +703,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         gbdt_max_depth=args.gbdt_max_depth,
         max_iter=args.max_iter,
         model_kind=args.model_kind,
+        pairwise_hard_negatives=args.pairwise_hard_negatives,
+        pairwise_max_pairs_per_query=args.pairwise_max_pairs_per_query,
+        pairwise_positive_rank_min=args.pairwise_positive_rank_min,
         positive_weight_multiplier=args.positive_weight_multiplier,
         regularization_c=args.regularization_c,
     )
@@ -546,6 +729,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         'gbdt_estimators': args.gbdt_estimators,
         'gbdt_learning_rate': args.gbdt_learning_rate,
         'gbdt_max_depth': args.gbdt_max_depth,
+        'pairwise_hard_negatives': args.pairwise_hard_negatives,
+        'pairwise_max_pairs_per_query': args.pairwise_max_pairs_per_query,
+        'pairwise_positive_rank_min': args.pairwise_positive_rank_min,
         'positive_weight_multiplier': args.positive_weight_multiplier,
         'regularization_c': args.regularization_c,
         'split_salt': args.split_salt,
@@ -563,6 +749,9 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         args.model_json,
         model,
         model_kind=args.model_kind,
+        pairwise_hard_negatives=args.pairwise_hard_negatives,
+        pairwise_max_pairs_per_query=args.pairwise_max_pairs_per_query,
+        pairwise_positive_rank_min=args.pairwise_positive_rank_min,
         positive_weight_multiplier=args.positive_weight_multiplier,
         regularization_c=args.regularization_c,
     )

@@ -355,18 +355,81 @@ Recall@100-aware objective over the same native candidate rows. If that also
 fails the guarded matrix, this reranker route should stop rather than continue
 pointwise scorer tuning.
 
-## Next Step
+## M605-B Pairwise Linear Probe
 
-Continue with a stronger guarded candidate before listwise M605-B promotion:
+M605-B implemented the smallest listwise/Recall-aware proxy that still remains
+auditable and replayable:
 
-1. Keep `scripts/check_m605_guarded_matrix.py` as the M605-A acceptance gate:
-   candidate upper bound unchanged, macro Recall@100/MAP@100 improved,
-   NDCG@10/MRR@20 guarded, and no present guard dataset harmed.
-2. Do not spend more time on alpha blending or logistic C/positive-weight
-   sweeps; both are now finite negative under the guard.
-3. Move to a minimal listwise/LambdaRank-style M605-B or Recall@100-aware
-   candidate-set objective over the same native candidate rows. If it also
-   fails, stop this reranker route instead of continuing scorer micro-tuning.
-4. Regenerate the current `quora` full row before using it for training or
-   acceptance. The single-query guard is enough to block promotion but not
-   enough to define the full quora loss shape.
+- train only a global linear scorer;
+- build same-query positive-vs-hard-negative pairs from native M604 rows;
+- optionally focus positives whose fixed-union rank is outside top100;
+- serialize the model as JSON, not pickle;
+- replay through the same native eval-root and guarded matrix checker.
+
+Code path:
+
+- `scripts/train_m605_global_reranker.py --model-kind pairwise_linear`
+- `scripts/apply_m605_global_reranker.py` existing JSON replay path
+
+Target3 setup:
+
+- rows: `nfcorpus_full`, `webis_touche2020_full`,
+  `cqadupstack_q40_postings`;
+- objective focus: `pairwise_positive_rank_min=101`;
+- hard negatives/query: `32`;
+- max pairs/query: `256`.
+
+The direct pairwise scorer failed badly on the eval split. It preserved
+candidate upper bound, but moved many candidates into the wrong order:
+
+| Source | NDCG@10 | MAP@100 | Recall@100 | MRR@20 | Cand UB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| baseline | 0.282946 | 0.144224 | 0.373873 | 0.474390 | 0.733695 |
+| M605-B direct | 0.014418 | 0.006023 | 0.015635 | 0.033383 | 0.733695 |
+
+A small-alpha native replay sweep also failed. Even `alpha=0.001` harmed both
+present guard datasets:
+
+| alpha | status | dNDCG@10 | dMAP@100 | dRecall@100 | dMRR@20 | harmed guard |
+| ---: | --- | ---: | ---: | ---: | ---: | --- |
+| 0.001 | `rejected_macro_gate` | -0.319995 | -0.225549 | -0.497058 | -0.462620 | `cqadupstack`, `webis-touche2020` |
+| 0.0025 | `rejected_macro_gate` | -0.320002 | -0.225551 | -0.497038 | -0.462746 | `cqadupstack`, `webis-touche2020` |
+| 0.005 | `rejected_macro_gate` | -0.320207 | -0.225555 | -0.497038 | -0.462819 | `cqadupstack`, `webis-touche2020` |
+| 0.01 | `rejected_macro_gate` | -0.320224 | -0.225560 | -0.497038 | -0.462925 | `cqadupstack`, `webis-touche2020` |
+| 0.025 | `rejected_macro_gate` | -0.320237 | -0.225564 | -0.497038 | -0.462983 | `cqadupstack`, `webis-touche2020` |
+| 0.05 | `rejected_macro_gate` | -0.320305 | -0.225566 | -0.497038 | -0.463003 | `cqadupstack`, `webis-touche2020` |
+| 0.10 | `rejected_macro_gate` | -0.320305 | -0.225567 | -0.497038 | -0.463018 | `cqadupstack`, `webis-touche2020` |
+
+Artifacts:
+
+- training JSON:
+  `runs/m605_p1_global_reranker_v1/m605_b_pairwise_target3_train.json`
+- model JSON:
+  `runs/m605_p1_global_reranker_v1/m605_b_pairwise_target3_model.json`
+- guard checks:
+  `runs/m605_p1_global_reranker_v1/m605_b_pairwise_target3_a*_guard_check.json`
+
+Conclusion: M605-B is a finite negative for this simple pairwise-linear
+reranker family. The failure is not candidate coverage because candidate upper
+bound is unchanged. The learned score is incompatible with the fixed-union rank
+geometry and damages the guard rows immediately.
+
+## Current Recommendation
+
+Stop M605 scorer micro-tuning for now. The attempted global scorer families are
+now bounded:
+
+1. pointwise logistic: macro-positive but guard-harmful;
+2. conservative alpha/logistic grids: still guard-harmful;
+3. shallow GBDT: still guard-harmful;
+4. pairwise-linear Recall@100 proxy: macro-negative and guard-harmful.
+
+The next useful work should not be another small scorer variant. It should
+return to the native engineering path and/or upstream P1 training objective:
+make the candidate/posting representation expose a score surface that is
+already compatible with fixed-union ranking, then rerun M604/M605 only if the
+audit shows under-ranked positives remain recoverable.
+
+Keep `scripts/check_m605_guarded_matrix.py` as the acceptance gate for any
+future reranker: candidate upper bound unchanged, macro Recall@100/MAP@100
+improved, NDCG@10/MRR@20 guarded, and no present guard dataset harmed.

@@ -4,6 +4,8 @@ from scripts.train_m605_global_reranker import metrics_for_query
 from scripts.train_m605_global_reranker import stable_query_split
 from scripts.train_m605_global_reranker import train_model
 
+import numpy as np
+
 
 def test_stable_query_split_is_deterministic() -> None:
     first = stable_query_split(
@@ -119,3 +121,64 @@ def test_train_gbdt_model_has_decision_scores() -> None:
         feature_vector({'fused_rank': 2, 'p1_score': 3.0}),
     ])
     assert scores.shape == (2,)
+
+
+def test_train_pairwise_linear_prefers_positive_candidate() -> None:
+    rows = [
+        {
+            'candidate_present': True,
+            'doc_id': 'd1',
+            'fused_rank': 150,
+            'label': 1,
+            'p1_score': 3.0,
+            'query_id': 'q1',
+            'split': 'train',
+        },
+        {
+            'candidate_present': True,
+            'doc_id': 'd2',
+            'fused_rank': 1,
+            'label': 0,
+            'p1_score': 0.0,
+            'query_id': 'q1',
+            'split': 'train',
+        },
+        {
+            'candidate_present': True,
+            'doc_id': 'd3',
+            'fused_rank': 160,
+            'label': 1,
+            'p1_score': 2.5,
+            'query_id': 'q2',
+            'split': 'train',
+        },
+        {
+            'candidate_present': True,
+            'doc_id': 'd4',
+            'fused_rank': 2,
+            'label': 0,
+            'p1_score': 0.2,
+            'query_id': 'q2',
+            'split': 'train',
+        },
+    ]
+
+    model = train_model(
+        rows,
+        gbdt_estimators=2,
+        gbdt_learning_rate=0.05,
+        gbdt_max_depth=1,
+        max_iter=50,
+        model_kind='pairwise_linear',
+        pairwise_hard_negatives=2,
+        pairwise_max_pairs_per_query=4,
+        pairwise_positive_rank_min=101,
+        positive_weight_multiplier=1.0,
+        regularization_c=1.0,
+    )
+
+    scores = model.decision_function(np.asarray([
+        feature_vector({'fused_rank': 1, 'p1_score': 0.0}),
+        feature_vector({'fused_rank': 150, 'p1_score': 3.0}),
+    ], dtype=np.float64))
+    assert scores[1] > scores[0]
