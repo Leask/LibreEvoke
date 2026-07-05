@@ -1,4 +1,5 @@
 from scripts.audit_m604_p1_scorer_gap import enrich_candidate_rows
+from scripts.audit_m604_p1_scorer_gap import missing_positive_rows
 from scripts.audit_m604_p1_scorer_gap import positive_gap_category
 from scripts.audit_m604_p1_scorer_gap import summarize_positive_gaps
 
@@ -14,6 +15,10 @@ def test_positive_gap_category_distinguishes_miss_hit_and_under_rank() -> None:
         {'fused_rank': None, 'p1_rank': 9},
         top_k=100,
     ) == 'candidate_present_under_ranked'
+    assert positive_gap_category(
+        {'candidate_present': False, 'fused_rank': None},
+        top_k=100,
+    ) == 'candidate_miss'
 
 
 def test_summarize_positive_gaps_uses_complete_qrels_for_misses() -> None:
@@ -82,6 +87,7 @@ def test_enrich_candidate_rows_adds_labels_and_rank_features() -> None:
     )
 
     assert rows[0]['label'] == 0
+    assert rows[0]['candidate_present'] is True
     assert rows[0]['p1_rr'] == 0.5
     assert rows[0]['bm25_rr'] == 0.0
     assert rows[1]['label'] == 1
@@ -89,3 +95,43 @@ def test_enrich_candidate_rows_adds_labels_and_rank_features() -> None:
     assert rows[1]['p1_rr'] == 0.0
     assert rows[0]['fused_zscore'] == 1.0
     assert rows[1]['fused_zscore'] == -1.0
+
+
+def test_missing_positive_rows_emit_qrel_only_candidates() -> None:
+    rows = missing_positive_rows(
+        dataset='toy',
+        query_id='q1',
+        present_rows=[{'doc_id': 'd1'}],
+        qrels={
+            'd1': 1.0,
+            'd2': 2.0,
+        },
+    )
+
+    assert rows == [
+        {
+            'dataset': 'toy',
+            'query_id': 'q1',
+            'doc_id': 'd2',
+            'candidate_present': False,
+            'label': 1,
+            'rel_score': 2.0,
+            'fused_rank': None,
+            'fused_score': None,
+            'fused_zscore': None,
+            'p1_rank': None,
+            'p1_score': None,
+            'p1_zscore': None,
+            'p1_rr': 0.0,
+            'bm25_rank': None,
+            'bm25_score': None,
+            'bm25_zscore': None,
+            'bm25_rr': 0.0,
+            'source_count': None,
+            'source_names': None,
+            'raw_values': None,
+            'normalized_scores': None,
+            'weighted_scores': None,
+            'source_ranks': None,
+        },
+    ]

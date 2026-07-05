@@ -22,6 +22,8 @@ scan. For each query it exports the candidate union produced by:
 
 The exporter writes per-candidate JSONL rows with:
 
+- `candidate_present`; qrel-only misses are emitted as rows with
+  `candidate_present=false` so M605 can keep the correct recall denominator.
 - `label` and `rel_score` from qrels.
 - `fused_rank`, `fused_score`, and per-query fused z-score.
 - `p1_rank`, `p1_score`, reciprocal rank, and per-query z-score.

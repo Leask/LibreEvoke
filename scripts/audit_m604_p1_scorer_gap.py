@@ -127,6 +127,7 @@ def enrich_candidate_rows(
             'dataset': dataset,
             'query_id': query_id,
             'doc_id': doc_id,
+            'candidate_present': True,
             'label': 1 if doc_id in qrels else 0,
             'rel_score': float(qrels.get(doc_id, 0.0)),
             'fused_rank': fused_rank,
@@ -150,12 +151,54 @@ def enrich_candidate_rows(
     return enriched
 
 
+def missing_positive_rows(
+    *,
+    dataset: str,
+    query_id: str,
+    present_rows: list[dict[str, Any]],
+    qrels: dict[str, float],
+) -> list[dict[str, Any]]:
+    present_doc_ids = {str(row['doc_id']) for row in present_rows}
+    rows = []
+    for doc_id, rel_score in qrels.items():
+        if doc_id in present_doc_ids:
+            continue
+        rows.append({
+            'dataset': dataset,
+            'query_id': query_id,
+            'doc_id': doc_id,
+            'candidate_present': False,
+            'label': 1,
+            'rel_score': float(rel_score),
+            'fused_rank': None,
+            'fused_score': None,
+            'fused_zscore': None,
+            'p1_rank': None,
+            'p1_score': None,
+            'p1_zscore': None,
+            'p1_rr': 0.0,
+            'bm25_rank': None,
+            'bm25_score': None,
+            'bm25_zscore': None,
+            'bm25_rr': 0.0,
+            'source_count': None,
+            'source_names': None,
+            'raw_values': None,
+            'normalized_scores': None,
+            'weighted_scores': None,
+            'source_ranks': None,
+        })
+    return rows
+
+
 def positive_gap_category(
     row: dict[str, Any] | None,
     *,
     top_k: int,
 ) -> str:
     if row is None:
+        return 'candidate_miss'
+    if row.get('candidate_present') is False:
         return 'candidate_miss'
     fused_rank = row.get('fused_rank')
     if isinstance(fused_rank, int) and fused_rank <= top_k:
@@ -647,6 +690,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 query_id=query.query_id,
                 qrels=query_qrels,
             )
+            enriched.extend(missing_positive_rows(
+                dataset=args.dataset,
+                query_id=query.query_id,
+                present_rows=enriched,
+                qrels=query_qrels,
+            ))
             candidate_rows.extend(enriched)
             candidate_rows_by_query[query.query_id] = enriched
 
