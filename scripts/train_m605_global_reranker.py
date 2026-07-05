@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Iterable
 
 import numpy as np
+from sklearn.ensemble import GradientBoostingRegressor
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
@@ -35,14 +36,22 @@ FEATURES = (
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description='Train M605-A global logistic reranker from M604 JSONL.',
+        description='Train an M605-A global reranker from M604 JSONL.',
     )
     parser.add_argument('--input-jsonl', type=Path, action='append', required=True)
+    parser.add_argument(
+        '--model-kind',
+        choices=('logistic', 'gbdt'),
+        default='logistic',
+    )
     parser.add_argument('--train-fraction', type=float, default=0.8)
     parser.add_argument('--split-salt', default='m605-v1')
     parser.add_argument('--max-iter', type=int, default=500)
     parser.add_argument('--regularization-c', type=float, default=1.0)
     parser.add_argument('--positive-weight-multiplier', type=float, default=1.0)
+    parser.add_argument('--gbdt-estimators', type=int, default=24)
+    parser.add_argument('--gbdt-learning-rate', type=float, default=0.05)
+    parser.add_argument('--gbdt-max-depth', type=int, default=2)
     parser.add_argument('--output-json', type=Path, required=True)
     parser.add_argument('--output-md', type=Path, required=True)
     parser.add_argument('--model-json', type=Path, required=True)
@@ -197,7 +206,7 @@ def baseline_rank_scores(rows: list[dict[str, Any]]) -> np.ndarray:
 def reranker_scores(
     rows: list[dict[str, Any]],
     *,
-    model: Pipeline,
+    model: Any,
     model_blend_alpha: float,
 ) -> np.ndarray:
     if not 0.0 <= model_blend_alpha <= 1.0:
@@ -206,7 +215,10 @@ def reranker_scores(
         [feature_vector(row) for row in rows],
         dtype=np.float64,
     )
-    model_scores = model.decision_function(matrix)
+    if hasattr(model, 'decision_function'):
+        model_scores = model.decision_function(matrix)
+    else:
+        model_scores = model.predict(matrix)
     if model_blend_alpha >= 1.0:
         return model_scores
     baseline_scores = baseline_rank_scores(rows)
@@ -221,7 +233,7 @@ def reranker_scores(
 def evaluate_rows(
     rows: list[dict[str, Any]],
     *,
-    model: Pipeline | None,
+    model: Any | None,
     model_blend_alpha: float = 1.0,
     split: str,
 ) -> dict[str, Any]:
@@ -311,14 +323,24 @@ def evaluate_rows(
 def train_model(
     rows: list[dict[str, Any]],
     *,
+    gbdt_estimators: int,
+    gbdt_learning_rate: float,
+    gbdt_max_depth: int,
     max_iter: int,
+    model_kind: str,
     positive_weight_multiplier: float,
     regularization_c: float,
-) -> Pipeline:
+) -> Any:
     if regularization_c <= 0.0:
         raise ValueError('--regularization-c must be positive')
     if positive_weight_multiplier <= 0.0:
         raise ValueError('--positive-weight-multiplier must be positive')
+    if gbdt_estimators <= 0:
+        raise ValueError('--gbdt-estimators must be positive')
+    if gbdt_learning_rate <= 0.0:
+        raise ValueError('--gbdt-learning-rate must be positive')
+    if gbdt_max_depth <= 0:
+        raise ValueError('--gbdt-max-depth must be positive')
     train_rows = [
         row
         for row in rows
@@ -329,14 +351,35 @@ def train_model(
     y = np.asarray([int(row.get('label') == 1) for row in train_rows])
     if len(set(y.tolist())) < 2:
         raise ValueError('training rows must contain both classes')
-    sample_weight = np.asarray([
+    logistic_sample_weight = np.asarray([
         positive_weight_multiplier if label == 1 else 1.0
+        for label in y
+    ], dtype=np.float64)
+    positive_count = float(np.sum(y == 1))
+    negative_count = float(np.sum(y == 0))
+    total_count = float(len(y))
+    gbdt_sample_weight = np.asarray([
+        (
+            total_count / (2.0 * positive_count)
+            * positive_weight_multiplier
+        ) if label == 1 else total_count / (2.0 * negative_count)
         for label in y
     ], dtype=np.float64)
     x = np.asarray(
         [feature_vector(row) for row in train_rows],
         dtype=np.float64,
     )
+    if model_kind == 'gbdt':
+        model = GradientBoostingRegressor(
+            learning_rate=gbdt_learning_rate,
+            max_depth=gbdt_max_depth,
+            n_estimators=gbdt_estimators,
+            random_state=0,
+        )
+        model.fit(x, y.astype(np.float64), sample_weight=gbdt_sample_weight)
+        return model
+    if model_kind != 'logistic':
+        raise ValueError(f'unknown model kind: {model_kind}')
     model = Pipeline([
         ('scale', StandardScaler()),
         ('logistic', LogisticRegression(
@@ -346,14 +389,16 @@ def train_model(
             solver='lbfgs',
         )),
     ])
-    model.fit(x, y, logistic__sample_weight=sample_weight)
+    model.fit(x, y, logistic__sample_weight=logistic_sample_weight)
     return model
 
 
 def render_markdown(path: Path, payload: dict[str, Any]) -> None:
+    candidate_key = 'm605_reranker'
     lines = [
-        '# M605-A Global Logistic Reranker',
+        '# M605-A Global Reranker',
         '',
+        f"- Model kind: `{payload['model_kind']}`",
         f"- Train queries: `{payload['train_query_count']}`",
         f"- Eval queries: `{payload['eval_query_count']}`",
         f"- Train candidate rows: `{payload['train_candidate_rows']}`",
@@ -361,7 +406,7 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
         '| Source | NDCG@10 | MAP@100 | Recall@100 | MRR@20 | Cand UB |',
         '| --- | ---: | ---: | ---: | ---: | ---: |',
     ]
-    for source in ('baseline', 'm605_logistic'):
+    for source in ('baseline', candidate_key):
         row = payload[source]['macro']
         lines.append(
             f"| `{source}` | {row['ndcg_at_10']:.6f} | "
@@ -374,7 +419,7 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
     lines.append('| --- | --- | ---: | ---: | ---: | ---: |')
     datasets = sorted(payload['baseline']['dataset_macro'])
     for dataset in datasets:
-        for source in ('baseline', 'm605_logistic'):
+        for source in ('baseline', candidate_key):
             row = payload[source]['dataset_macro'][dataset]
             lines.append(
                 f"| `{dataset}` | `{source}` | {row['ndcg_at_10']:.6f} | "
@@ -385,16 +430,26 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
     path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
-def write_model_json(
-    path: Path,
-    model: Pipeline,
+def export_regression_tree(tree: Any) -> dict[str, Any]:
+    raw = tree.tree_
+    return {
+        'children_left': raw.children_left.tolist(),
+        'children_right': raw.children_right.tolist(),
+        'feature': raw.feature.tolist(),
+        'threshold': raw.threshold.tolist(),
+        'value': raw.value.reshape(raw.node_count, -1)[:, 0].tolist(),
+    }
+
+
+def write_logistic_model_json(
     *,
+    model: Pipeline,
     positive_weight_multiplier: float,
     regularization_c: float,
-) -> None:
+) -> dict[str, Any]:
     scaler = model.named_steps['scale']
     logistic = model.named_steps['logistic']
-    payload = {
+    return {
         'features': list(FEATURES),
         'intercept': logistic.intercept_.tolist(),
         'coef': logistic.coef_.tolist(),
@@ -404,6 +459,49 @@ def write_model_json(
         'positive_weight_multiplier': positive_weight_multiplier,
         'regularization_c': regularization_c,
     }
+
+
+def write_gbdt_model_json(
+    *,
+    model: GradientBoostingRegressor,
+    positive_weight_multiplier: float,
+) -> dict[str, Any]:
+    init_matrix = np.zeros((1, len(FEATURES)), dtype=np.float64)
+    init_raw = model._raw_predict_init(init_matrix)
+    return {
+        'features': list(FEATURES),
+        'gbdt_estimators': int(model.n_estimators),
+        'gbdt_learning_rate': float(model.learning_rate),
+        'gbdt_max_depth': int(model.max_depth),
+        'init_raw_prediction': float(init_raw[0, 0]),
+        'model_type': 'gradient_boosting_regressor',
+        'positive_weight_multiplier': positive_weight_multiplier,
+        'trees': [
+            export_regression_tree(estimator[0])
+            for estimator in model.estimators_
+        ],
+    }
+
+
+def write_model_json(
+    path: Path,
+    model: Any,
+    *,
+    model_kind: str,
+    positive_weight_multiplier: float,
+    regularization_c: float,
+) -> None:
+    if model_kind == 'gbdt':
+        payload = write_gbdt_model_json(
+            model=model,
+            positive_weight_multiplier=positive_weight_multiplier,
+        )
+    else:
+        payload = write_logistic_model_json(
+            model=model,
+            positive_weight_multiplier=positive_weight_multiplier,
+            regularization_c=regularization_c,
+        )
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
         json.dumps(payload, indent=2, sort_keys=True) + '\n',
@@ -420,7 +518,11 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     )
     model = train_model(
         rows,
+        gbdt_estimators=args.gbdt_estimators,
+        gbdt_learning_rate=args.gbdt_learning_rate,
+        gbdt_max_depth=args.gbdt_max_depth,
         max_iter=args.max_iter,
+        model_kind=args.model_kind,
         positive_weight_multiplier=args.positive_weight_multiplier,
         regularization_c=args.regularization_c,
     )
@@ -438,7 +540,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         'eval_query_count': sum(1 for split in query_splits.values() if split == 'eval'),
         'features': list(FEATURES),
         'input_jsonl': [str(path) for path in args.input_jsonl],
+        'model_kind': args.model_kind,
         'm605_logistic': reranked,
+        'm605_reranker': reranked,
+        'gbdt_estimators': args.gbdt_estimators,
+        'gbdt_learning_rate': args.gbdt_learning_rate,
+        'gbdt_max_depth': args.gbdt_max_depth,
         'positive_weight_multiplier': args.positive_weight_multiplier,
         'regularization_c': args.regularization_c,
         'split_salt': args.split_salt,
@@ -455,6 +562,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     write_model_json(
         args.model_json,
         model,
+        model_kind=args.model_kind,
         positive_weight_multiplier=args.positive_weight_multiplier,
         regularization_c=args.regularization_c,
     )
@@ -466,7 +574,7 @@ def main() -> int:
     payload = run(args)
     print(json.dumps({
         'baseline': payload['baseline']['macro'],
-        'm605_logistic': payload['m605_logistic']['macro'],
+        'm605_reranker': payload['m605_reranker']['macro'],
         'output_json': str(args.output_json),
     }, indent=2, sort_keys=True))
     return 0

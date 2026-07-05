@@ -327,6 +327,34 @@ meaningful probe needs either a stronger global model class such as GBDT or a
 true listwise objective, and it must pass the same guard checker before any
 broader native matrix is trusted.
 
+M605-A2 then tested a shallow global GBDT scorer. The model is still auditable:
+`scripts/train_m605_global_reranker.py --model-kind gbdt` exports the tree
+ensemble as JSON, and `scripts/apply_m605_global_reranker.py` replays it with a
+local tree evaluator rather than pickle.
+
+GBDT grid artifacts:
+
+- JSON:
+  `runs/m605_p1_global_reranker_v1/m605_a2_gbdt_grid_summary.json`
+- Report:
+  `runs/m605_p1_global_reranker_v1/m605_a2_gbdt_grid_summary.md`
+
+Result: all `8` tested shallow global GBDT settings are rejected. Some settings
+produce positive macro movement, but every setting is blocked by the same
+`cqadupstack` guard harm. Representative range:
+
+- NDCG@10: `+0.009407` to `+0.030332`
+- MAP@100: `+0.001619` to `+0.020753`
+- Recall@100: `-0.035355` to `+0.010052`
+- MRR@20: `+0.000981` to `+0.022581`
+- Candidate UB: `+0.000000`
+
+Conclusion: stronger pointwise scoring does not solve the current guard
+failure. The remaining meaningful M605 path is a minimal listwise or
+Recall@100-aware objective over the same native candidate rows. If that also
+fails the guarded matrix, this reranker route should stop rather than continue
+pointwise scorer tuning.
+
 ## Next Step
 
 Continue with a stronger guarded candidate before listwise M605-B promotion:
@@ -336,12 +364,9 @@ Continue with a stronger guarded candidate before listwise M605-B promotion:
    NDCG@10/MRR@20 guarded, and no present guard dataset harmed.
 2. Do not spend more time on alpha blending or logistic C/positive-weight
    sweeps; both are now finite negative under the guard.
-3. Test one stronger global, auditable candidate such as a shallow GBDT over
-   the same native features, still with no dataset id and no per-dataset
-   threshold.
-4. If the stronger M605-A candidate fails the guard, move to a minimal
-   listwise/LambdaRank-style M605-B. If it also fails, stop this reranker route
-   instead of continuing scorer micro-tuning.
-5. Regenerate the current `quora` full row before using it for training or
+3. Move to a minimal listwise/LambdaRank-style M605-B or Recall@100-aware
+   candidate-set objective over the same native candidate rows. If it also
+   fails, stop this reranker route instead of continuing scorer micro-tuning.
+4. Regenerate the current `quora` full row before using it for training or
    acceptance. The single-query guard is enough to block promotion but not
    enough to define the full quora loss shape.

@@ -78,11 +78,69 @@ class JsonLogisticModel:
         return transformed @ self.coef + self.intercept
 
 
-def load_model_json(path: Path) -> JsonLogisticModel:
+class JsonTreeEnsembleModel:
+    """Small decision_function wrapper for exported shallow GBDT JSON."""
+
+    def __init__(
+        self,
+        *,
+        init_raw_prediction: float,
+        learning_rate: float,
+        trees: list[dict[str, Any]],
+    ) -> None:
+        self.init_raw_prediction = float(init_raw_prediction)
+        self.learning_rate = float(learning_rate)
+        self.trees = trees
+
+    def decision_function(self, matrix: np.ndarray) -> np.ndarray:
+        scores = np.full(
+            matrix.shape[0],
+            self.init_raw_prediction,
+            dtype=np.float64,
+        )
+        for tree in self.trees:
+            scores += self.learning_rate * predict_tree(matrix, tree)
+        return scores
+
+
+def predict_tree(matrix: np.ndarray, tree: dict[str, Any]) -> np.ndarray:
+    return np.asarray(
+        [predict_tree_row(row, tree) for row in matrix],
+        dtype=np.float64,
+    )
+
+
+def predict_tree_row(row: np.ndarray, tree: dict[str, Any]) -> float:
+    children_left = tree['children_left']
+    children_right = tree['children_right']
+    features = tree['feature']
+    thresholds = tree['threshold']
+    values = tree['value']
+    node = 0
+    while int(children_left[node]) != -1:
+        feature = int(features[node])
+        threshold = float(thresholds[node])
+        if float(row[feature]) <= threshold:
+            node = int(children_left[node])
+        else:
+            node = int(children_right[node])
+    return float(values[node])
+
+
+def load_model_json(path: Path) -> JsonLogisticModel | JsonTreeEnsembleModel:
     payload = json.loads(path.read_text(encoding='utf-8'))
     features = payload.get('features')
     if features != list(FEATURES):
         raise ValueError('model features do not match M605 FEATURES')
+    if payload.get('model_type') in {
+        'gradient_boosting_classifier',
+        'gradient_boosting_regressor',
+    }:
+        return JsonTreeEnsembleModel(
+            init_raw_prediction=float(payload['init_raw_prediction']),
+            learning_rate=float(payload['gbdt_learning_rate']),
+            trees=list(payload['trees']),
+        )
     coef = payload.get('coef')
     intercept = payload.get('intercept')
     if not (

@@ -2,6 +2,7 @@ from scripts.train_m605_global_reranker import FEATURES
 from scripts.train_m605_global_reranker import feature_vector
 from scripts.train_m605_global_reranker import metrics_for_query
 from scripts.train_m605_global_reranker import stable_query_split
+from scripts.train_m605_global_reranker import train_model
 
 
 def test_stable_query_split_is_deterministic() -> None:
@@ -68,3 +69,53 @@ def test_metrics_for_query_counts_candidate_misses_in_denominator() -> None:
     assert metrics['recall_at_100'] == 0.5
     assert metrics['map_at_100'] == 0.5
     assert metrics['mrr_at_20'] == 1.0
+
+
+def test_train_gbdt_model_has_decision_scores() -> None:
+    rows = [
+        {
+            'candidate_present': True,
+            'fused_rank': 1,
+            'label': 0,
+            'p1_score': 0.0,
+            'split': 'train',
+        },
+        {
+            'candidate_present': True,
+            'fused_rank': 2,
+            'label': 1,
+            'p1_score': 2.0,
+            'split': 'train',
+        },
+        {
+            'candidate_present': True,
+            'fused_rank': 3,
+            'label': 0,
+            'p1_score': 0.2,
+            'split': 'train',
+        },
+        {
+            'candidate_present': True,
+            'fused_rank': 4,
+            'label': 1,
+            'p1_score': 3.0,
+            'split': 'train',
+        },
+    ]
+
+    model = train_model(
+        rows,
+        gbdt_estimators=2,
+        gbdt_learning_rate=0.05,
+        gbdt_max_depth=1,
+        max_iter=50,
+        model_kind='gbdt',
+        positive_weight_multiplier=1.0,
+        regularization_c=1.0,
+    )
+
+    scores = model.predict([
+        feature_vector({'fused_rank': 1, 'p1_score': 0.0}),
+        feature_vector({'fused_rank': 2, 'p1_score': 3.0}),
+    ])
+    assert scores.shape == (2,)
