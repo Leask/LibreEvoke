@@ -167,12 +167,38 @@ Therefore this matrix is proof of integration shape only, not an
 apples-to-apples official comparison. The next valid comparison needs M605
 candidate rows for the same query set as each baseline source.
 
+## Same-Query Native Smoke
+
+The native baseline and P1 evaluators now support `--query-ids-file`, allowing
+BM25, dense, M549U, P1-a0125, and M605 replay to be compared on the same query
+set.
+
+Single-query smoke:
+
+- Query set: `runs/m604_p1_scorer_gap_audit_v1/query_sets/quora_q100149.txt`
+- Matrix: `runs/m605_p1_global_reranker_v1/m605_quora_q100149_native_matrix.json`
+- Report: `runs/m605_p1_global_reranker_v1/m605_quora_q100149_native_matrix.md`
+
+| Source | NDCG@10 | MAP@100 | Recall@100 | MRR@20 | Candidate UB |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| BM25 | 0.000000 | 0.015625 | 1.000000 | 0.000000 | 1.000000 |
+| dense | 1.000000 | 1.000000 | 1.000000 | 1.000000 | 1.000000 |
+| M549U | 1.000000 | 1.000000 | 1.000000 | 1.000000 | 1.000000 |
+| P1-a0125 | 0.630930 | 0.500000 | 1.000000 | 0.500000 | 1.000000 |
+| P1-a0125+M605 | 0.500000 | 0.333333 | 1.000000 | 0.333333 | 1.000000 |
+
+This is intentionally tiny, so it is not a quality claim. It is useful because
+it proves the same-query native comparison path works and shows the current
+M605-A model is not safe on this quora guard query. Quora remains excluded from
+training and acceptance until regenerated full-row evidence is available.
+
 ## Next Step
 
 Continue M605-A before listwise M605-B:
 
-1. Export M604 candidate rows for a query set that matches the chosen native
-   baseline surface, then emit M605 eval-style rows for the same queries.
+1. Export M604 candidate rows for larger same-query guard subsets, then emit
+   M605 eval-style rows for the same queries and compile matrices with matching
+   BM25/dense/M549U/P1 rows.
 2. Add conservative acceptance checks: candidate upper bound unchanged, macro
    Recall@100/MAP@100 improved, and no guard-row MRR/Recall regression above a
    small tolerance.

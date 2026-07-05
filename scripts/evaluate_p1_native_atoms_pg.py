@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import sys
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -19,6 +20,10 @@ from typing import Any, Iterable
 
 import psycopg
 from psycopg import sql
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
 
 from ii42_plain_query import plain_text_to_raw_terms
 from load_p1_atom_jsonl_to_pg import normalize_atom_row
@@ -83,6 +88,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--query-id-field', default='id')
     parser.add_argument('--k', type=int, default=1000)
     parser.add_argument('--limit-queries', type=int, default=0)
+    parser.add_argument('--query-ids-file', type=Path)
     parser.add_argument('--dense-ranking-jsonl', type=Path)
     parser.add_argument('--output-json', type=Path)
     parser.add_argument('--output-md', type=Path)
@@ -139,6 +145,31 @@ def parse_doc_ids(value: Any) -> list[str]:
             if isinstance(doc_id, str):
                 doc_ids.append(doc_id)
     return doc_ids
+
+
+def read_query_ids(path: Path | None) -> set[str]:
+    if path is None:
+        return set()
+    query_ids = set()
+    for line in path.read_text(encoding='utf-8').splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith('#'):
+            query_ids.add(stripped)
+    return query_ids
+
+
+def filter_query_atoms(
+    queries: list[QueryAtoms],
+    *,
+    query_ids: set[str],
+) -> list[QueryAtoms]:
+    if not query_ids:
+        return queries
+    return [
+        query
+        for query in queries
+        if query.query_id in query_ids
+    ]
 
 
 def load_dense_rankings(path: Path | None) -> dict[str, list[str]]:
@@ -1536,6 +1567,10 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         args.query_atoms_jsonl,
         id_field=args.query_id_field,
     )
+    queries = filter_query_atoms(
+        queries,
+        query_ids=read_query_ids(args.query_ids_file),
+    )
     if args.limit_queries > 0:
         queries = queries[:args.limit_queries]
     dense_rankings = load_dense_rankings(args.dense_ranking_jsonl)
@@ -1808,6 +1843,9 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         'k': args.k,
         'query_mode': args.query_mode,
         'query_atoms_jsonl': str(args.query_atoms_jsonl),
+        'query_ids_file': (
+            str(args.query_ids_file) if args.query_ids_file else None
+        ),
         'query_rows': query_rows,
         'semantic_backend': args.semantic_backend,
         'semantic_weight': args.semantic_weight,

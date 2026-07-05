@@ -23,6 +23,10 @@ from typing import Any
 import psycopg
 from psycopg import sql
 
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
 from ii42_plain_query import plain_text_to_raw_terms
 
 
@@ -47,6 +51,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--sources', default='bm25,dense')
     parser.add_argument('--k', type=int, default=1000)
     parser.add_argument('--limit-queries', type=int, default=0)
+    parser.add_argument('--query-ids-file', type=Path)
     parser.add_argument('--progress-every', type=int, default=0)
     parser.add_argument('--dense-ranking-jsonl', type=Path)
     parser.add_argument('--dense-ranking-k', type=int, default=100)
@@ -57,6 +62,31 @@ def parse_args() -> argparse.Namespace:
 
 def parse_csv(value: str) -> list[str]:
     return [item.strip() for item in value.split(',') if item.strip()]
+
+
+def read_query_ids(path: Path | None) -> set[str]:
+    if path is None:
+        return set()
+    query_ids = set()
+    for line in path.read_text(encoding='utf-8').splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith('#'):
+            query_ids.add(stripped)
+    return query_ids
+
+
+def filter_queries(
+    queries: list[dict[str, Any]],
+    *,
+    query_ids: set[str],
+) -> list[dict[str, Any]]:
+    if not query_ids:
+        return queries
+    return [
+        query
+        for query in queries
+        if str(query['query_id']) in query_ids
+    ]
 
 
 def qident(name: str) -> sql.Identifier:
@@ -253,8 +283,14 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
             conn,
             schema=args.schema,
             dataset=args.dataset,
-            limit=args.limit_queries,
+            limit=0,
         )
+        queries = filter_queries(
+            queries,
+            query_ids=read_query_ids(args.query_ids_file),
+        )
+        if args.limit_queries > 0:
+            queries = queries[:args.limit_queries]
         qrels = load_qrels(conn, schema=args.schema, dataset=args.dataset)
 
         for source in sources:
@@ -333,6 +369,9 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         'elapsed_seconds': round(time.monotonic() - started, 3),
         'k': args.k,
         'query_limit': args.limit_queries,
+        'query_ids_file': (
+            str(args.query_ids_file) if args.query_ids_file else None
+        ),
         'dense_rankings': dense_rankings,
         'rows': rows,
         'schema': args.schema,
