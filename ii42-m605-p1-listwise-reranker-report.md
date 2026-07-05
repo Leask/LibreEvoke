@@ -212,10 +212,29 @@ Interpretation:
 
 - This is the strongest native-path evidence so far that M605-A can recover
   scorer loss without changing candidate generation.
+- It is not sufficient for M605 acceptance. A guarded matrix check rejects this
+  row because `cqadupstack` loses Recall@100 even though its MAP/NDCG/MRR
+  improve.
 - It is still a seen-regression matrix because all three datasets contributed
   to M605-A training/replay development.
 - It is not a promotion result until the same method holds on regenerated
   current `quora` evidence and broader clean/native rows.
+
+Guarded check:
+
+- JSON:
+  `runs/m605_p1_global_reranker_v1/m605_same_query_target3_guard_check.json`
+- Report:
+  `runs/m605_p1_global_reranker_v1/m605_same_query_target3_guard_check.md`
+- Status: `rejected_guard_harm`
+- Macro deltas versus `P1-a0125-fixed-union`:
+  NDCG@10 `+0.046559`, MAP@100 `+0.035754`,
+  Recall@100 `+0.012477`, MRR@20 `+0.046859`,
+  Candidate UB `+0.000000`.
+- Guard rows:
+  `webis-touche2020` repairs all protected metrics;
+  `cqadupstack` improves MAP/NDCG/MRR but drops Recall@100 by `-0.044097`;
+  `quora` is missing from this matrix.
 
 Single-query smoke:
 
@@ -236,17 +255,27 @@ it proves the same-query native comparison path works and shows the current
 M605-A model is not safe on this quora guard query. Quora remains excluded from
 training and acceptance until regenerated full-row evidence is available.
 
+The same guard checker marks this query as `rejected_macro_gate`:
+
+- JSON:
+  `runs/m605_p1_global_reranker_v1/m605_quora_q100149_guard_check.json`
+- Report:
+  `runs/m605_p1_global_reranker_v1/m605_quora_q100149_guard_check.md`
+- Deltas versus `P1-a0125`: NDCG@10 `-0.130930`,
+  MAP@100 `-0.166667`, Recall@100 `+0.000000`,
+  MRR@20 `-0.166667`, Candidate UB `+0.000000`.
+
 ## Next Step
 
-Continue M605-A before listwise M605-B:
+Continue with M605-A2 before listwise M605-B:
 
-1. Export M604 candidate rows for larger same-query guard subsets, then emit
-   M605 eval-style rows for the same queries and compile matrices with matching
-   BM25/dense/M549U/P1 rows.
-2. Add conservative acceptance checks: candidate upper bound unchanged, macro
-   Recall@100/MAP@100 improved, and no guard-row MRR/Recall regression above a
-   small tolerance.
-3. Re-run the `quora` M603 native row with the current path before using it for
-   training or acceptance.
-4. Only if M605-A remains positive, test a small listwise/LambdaRank-style
-   reranker.
+1. Keep `scripts/check_m605_guarded_matrix.py` as the M605-A acceptance gate:
+   candidate upper bound unchanged, macro Recall@100/MAP@100 improved,
+   NDCG@10/MRR@20 guarded, and no present guard dataset harmed.
+2. Re-train or select M605-A2 with guard-aware model selection. The current
+   M605-A logistic replay is rejected despite positive macro movement.
+3. Regenerate the current `quora` full row before using it for training or
+   acceptance. The single-query guard is enough to block promotion but not
+   enough to define the full quora loss shape.
+4. Only if M605-A2 passes the guarded native matrices, test a small
+   listwise/LambdaRank-style M605-B.
