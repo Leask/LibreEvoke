@@ -74,6 +74,7 @@ def test_saved_reranker_reorders_native_candidate_rows(tmp_path) -> None:
         eval_root=tmp_path / 'evals',
         input_jsonl=[rows_path],
         model_json=model_path,
+        model_blend_alpha=1.0,
         output_json=tmp_path / 'out.json',
         output_md=tmp_path / 'out.md',
         source_label='P1-a0125+M605',
@@ -112,4 +113,87 @@ def test_saved_reranker_reorders_native_candidate_rows(tmp_path) -> None:
     assert (
         baseline_payload['summary']['candidate_upper_bound']
         == eval_payload['summary']['candidate_upper_bound']
+    )
+
+
+def test_saved_reranker_alpha_zero_keeps_baseline_order(tmp_path) -> None:
+    rows_path = tmp_path / 'rows.jsonl'
+    rows = [
+        {
+            'bm25_rank': None,
+            'bm25_rr': 0.0,
+            'bm25_score': None,
+            'bm25_zscore': None,
+            'candidate_present': True,
+            'dataset': 'toy',
+            'doc_id': 'd1',
+            'fused_rank': 2,
+            'fused_score': 0.1,
+            'fused_zscore': 0.0,
+            'label': 1,
+            'p1_rank': 1,
+            'p1_rr': 1.0,
+            'p1_score': 2.0,
+            'p1_zscore': 0.0,
+            'query_id': 'q1',
+            'rel_score': 1.0,
+            'source_count': 1,
+        },
+        {
+            'bm25_rank': None,
+            'bm25_rr': 0.0,
+            'bm25_score': None,
+            'bm25_zscore': None,
+            'candidate_present': True,
+            'dataset': 'toy',
+            'doc_id': 'd2',
+            'fused_rank': 1,
+            'fused_score': 0.2,
+            'fused_zscore': 0.0,
+            'label': 0,
+            'p1_rank': 2,
+            'p1_rr': 0.5,
+            'p1_score': 0.0,
+            'p1_zscore': 0.0,
+            'query_id': 'q1',
+            'rel_score': 0.0,
+            'source_count': 1,
+        },
+    ]
+    rows_path.write_text(
+        ''.join(json.dumps(row) + '\n' for row in rows),
+        encoding='utf-8',
+    )
+
+    coef = [0.0 for _feature in FEATURES]
+    coef[FEATURES.index('p1_score')] = 1.0
+    model_path = tmp_path / 'model.json'
+    model_path.write_text(
+        json.dumps({
+            'coef': [coef],
+            'features': list(FEATURES),
+            'intercept': [0.0],
+            'model_type': 'logistic_regression_balanced',
+            'scaler_mean': [0.0 for _feature in FEATURES],
+            'scaler_scale': [1.0 for _feature in FEATURES],
+        }),
+        encoding='utf-8',
+    )
+
+    payload = run(argparse.Namespace(
+        baseline_source_label='P1-a0125-fixed-union',
+        eval_root=None,
+        input_jsonl=[rows_path],
+        model_blend_alpha=0.0,
+        model_json=model_path,
+        output_json=tmp_path / 'out.json',
+        output_md=tmp_path / 'out.md',
+        source_label='P1-a0125+M605-a0',
+        surface='smoke',
+    ))
+
+    assert payload['model_blend_alpha'] == 0.0
+    assert (
+        payload['m605_reranker']['macro']['mrr_at_20']
+        == payload['baseline']['macro']['mrr_at_20']
     )

@@ -41,6 +41,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--train-fraction', type=float, default=0.8)
     parser.add_argument('--split-salt', default='m605-v1')
     parser.add_argument('--max-iter', type=int, default=500)
+    parser.add_argument('--regularization-c', type=float, default=1.0)
+    parser.add_argument('--positive-weight-multiplier', type=float, default=1.0)
     parser.add_argument('--output-json', type=Path, required=True)
     parser.add_argument('--output-md', type=Path, required=True)
     parser.add_argument('--model-json', type=Path, required=True)
@@ -173,10 +175,54 @@ def mean_metric(rows: list[dict[str, float]], key: str) -> float:
     return sum(row[key] for row in rows) / len(rows) if rows else 0.0
 
 
+def zscores(values: np.ndarray) -> np.ndarray:
+    if values.size == 0:
+        return values
+    std = float(np.std(values))
+    if std <= 0.0:
+        return np.zeros_like(values, dtype=np.float64)
+    return (values - float(np.mean(values))) / std
+
+
+def baseline_rank_scores(rows: list[dict[str, Any]]) -> np.ndarray:
+    return np.asarray(
+        [
+            -float(row.get('fused_rank') or 1_000_000_000)
+            for row in rows
+        ],
+        dtype=np.float64,
+    )
+
+
+def reranker_scores(
+    rows: list[dict[str, Any]],
+    *,
+    model: Pipeline,
+    model_blend_alpha: float,
+) -> np.ndarray:
+    if not 0.0 <= model_blend_alpha <= 1.0:
+        raise ValueError('model_blend_alpha must be in [0, 1]')
+    matrix = np.asarray(
+        [feature_vector(row) for row in rows],
+        dtype=np.float64,
+    )
+    model_scores = model.decision_function(matrix)
+    if model_blend_alpha >= 1.0:
+        return model_scores
+    baseline_scores = baseline_rank_scores(rows)
+    if model_blend_alpha <= 0.0:
+        return baseline_scores
+    return (
+        model_blend_alpha * zscores(model_scores)
+        + (1.0 - model_blend_alpha) * zscores(baseline_scores)
+    )
+
+
 def evaluate_rows(
     rows: list[dict[str, Any]],
     *,
     model: Pipeline | None,
+    model_blend_alpha: float = 1.0,
     split: str,
 ) -> dict[str, Any]:
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
@@ -209,11 +255,11 @@ def evaluate_rows(
                 ),
             )
         else:
-            matrix = np.asarray(
-                [feature_vector(row) for row in candidate_rows],
-                dtype=np.float64,
+            scores = reranker_scores(
+                candidate_rows,
+                model=model,
+                model_blend_alpha=model_blend_alpha,
             )
-            scores = model.decision_function(matrix)
             ranked = [
                 row
                 for _score, row in sorted(
@@ -266,7 +312,13 @@ def train_model(
     rows: list[dict[str, Any]],
     *,
     max_iter: int,
+    positive_weight_multiplier: float,
+    regularization_c: float,
 ) -> Pipeline:
+    if regularization_c <= 0.0:
+        raise ValueError('--regularization-c must be positive')
+    if positive_weight_multiplier <= 0.0:
+        raise ValueError('--positive-weight-multiplier must be positive')
     train_rows = [
         row
         for row in rows
@@ -277,6 +329,10 @@ def train_model(
     y = np.asarray([int(row.get('label') == 1) for row in train_rows])
     if len(set(y.tolist())) < 2:
         raise ValueError('training rows must contain both classes')
+    sample_weight = np.asarray([
+        positive_weight_multiplier if label == 1 else 1.0
+        for label in y
+    ], dtype=np.float64)
     x = np.asarray(
         [feature_vector(row) for row in train_rows],
         dtype=np.float64,
@@ -284,12 +340,13 @@ def train_model(
     model = Pipeline([
         ('scale', StandardScaler()),
         ('logistic', LogisticRegression(
+            C=regularization_c,
             class_weight='balanced',
             max_iter=max_iter,
             solver='lbfgs',
         )),
     ])
-    model.fit(x, y)
+    model.fit(x, y, logistic__sample_weight=sample_weight)
     return model
 
 
@@ -328,7 +385,13 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
     path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
-def write_model_json(path: Path, model: Pipeline) -> None:
+def write_model_json(
+    path: Path,
+    model: Pipeline,
+    *,
+    positive_weight_multiplier: float,
+    regularization_c: float,
+) -> None:
     scaler = model.named_steps['scale']
     logistic = model.named_steps['logistic']
     payload = {
@@ -338,6 +401,8 @@ def write_model_json(path: Path, model: Pipeline) -> None:
         'scaler_mean': scaler.mean_.tolist(),
         'scaler_scale': scaler.scale_.tolist(),
         'model_type': 'logistic_regression_balanced',
+        'positive_weight_multiplier': positive_weight_multiplier,
+        'regularization_c': regularization_c,
     }
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
@@ -353,7 +418,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         split_salt=args.split_salt,
         train_fraction=args.train_fraction,
     )
-    model = train_model(rows, max_iter=args.max_iter)
+    model = train_model(
+        rows,
+        max_iter=args.max_iter,
+        positive_weight_multiplier=args.positive_weight_multiplier,
+        regularization_c=args.regularization_c,
+    )
     baseline = evaluate_rows(rows, model=None, split='eval')
     reranked = evaluate_rows(rows, model=model, split='eval')
     train_candidate_rows = sum(
@@ -369,6 +439,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         'features': list(FEATURES),
         'input_jsonl': [str(path) for path in args.input_jsonl],
         'm605_logistic': reranked,
+        'positive_weight_multiplier': args.positive_weight_multiplier,
+        'regularization_c': args.regularization_c,
         'split_salt': args.split_salt,
         'train_candidate_rows': train_candidate_rows,
         'train_fraction': args.train_fraction,
@@ -380,7 +452,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         encoding='utf-8',
     )
     render_markdown(args.output_md, payload)
-    write_model_json(args.model_json, model)
+    write_model_json(
+        args.model_json,
+        model,
+        positive_weight_multiplier=args.positive_weight_multiplier,
+        regularization_c=args.regularization_c,
+    )
     return payload
 
 

@@ -37,6 +37,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--surface', default='m605_native_replay')
     parser.add_argument('--source-label', default='P1-a0125+M605')
     parser.add_argument('--baseline-source-label', default='')
+    parser.add_argument(
+        '--model-blend-alpha',
+        type=float,
+        default=1.0,
+        help=(
+            'Global blend between fixed-union baseline rank and model score. '
+            '0 keeps baseline order, 1 uses the saved model directly.'
+        ),
+    )
     return parser.parse_args()
 
 
@@ -165,6 +174,7 @@ def write_eval_style_outputs(
                 'dataset': dataset,
                 'input_jsonl': payload['input_jsonl'],
                 'model_json': payload['model_json'],
+                'model_blend_alpha': payload['model_blend_alpha'],
                 'schema': 'm605_eval_style_summary_v1',
                 'source': source_label,
                 'summary': eval_summary,
@@ -185,7 +195,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     rows = load_eval_rows(args.input_jsonl)
     model = load_model_json(args.model_json)
     baseline = evaluate_rows(rows, model=None, split='eval')
-    reranked = evaluate_rows(rows, model=model, split='eval')
+    reranked = evaluate_rows(
+        rows,
+        model=model,
+        model_blend_alpha=float(args.model_blend_alpha),
+        split='eval',
+    )
     payload = {
         'baseline': baseline,
         'candidate_rows': sum(
@@ -197,6 +212,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         'features': list(FEATURES),
         'input_jsonl': [str(path) for path in args.input_jsonl],
         'm605_reranker': reranked,
+        'model_blend_alpha': float(args.model_blend_alpha),
         'model_json': str(args.model_json),
         'query_count': baseline['query_count'],
         'schema': 'm605_saved_reranker_eval_v1',

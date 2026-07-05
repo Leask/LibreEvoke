@@ -265,17 +265,83 @@ The same guard checker marks this query as `rejected_macro_gate`:
   MAP@100 `-0.166667`, Recall@100 `+0.000000`,
   MRR@20 `-0.166667`, Candidate UB `+0.000000`.
 
+## M605-A2 Guarded Probes
+
+M605-A2 first tried to make the saved logistic replay more conservative without
+changing the candidate pool or using dataset-specific features. The replay
+score supports a global `model_blend_alpha`:
+
+- `0.0` keeps the fixed-union baseline order.
+- `1.0` uses the saved M605-A logistic score directly.
+- Intermediate values blend query-local normalized model score and baseline
+  rank score.
+
+Alpha sweep artifacts:
+
+- JSON:
+  `runs/m605_p1_global_reranker_v1/m605_a2_target3_alpha_sweep_summary.json`
+- Report:
+  `runs/m605_p1_global_reranker_v1/m605_a2_target3_alpha_sweep_summary.md`
+
+Result:
+
+| Alpha | Status | dNDCG@10 | dMAP@100 | dRecall@100 | dMRR@20 | Harmed guard |
+| ---: | --- | ---: | ---: | ---: | ---: | --- |
+| 0.00 | `rejected_macro_gate` | 0.000000 | 0.000000 | 0.000000 | 0.000000 | - |
+| 0.10 | `rejected_guard_harm` | 0.046638 | 0.035591 | 0.011174 | 0.046871 | `cqadupstack` |
+| 0.20 | `rejected_guard_harm` | 0.046638 | 0.035591 | 0.011174 | 0.046871 | `cqadupstack` |
+| 0.30 | `rejected_guard_harm` | 0.046638 | 0.035591 | 0.011174 | 0.046871 | `cqadupstack` |
+| 0.40 | `rejected_guard_harm` | 0.046638 | 0.035611 | 0.011215 | 0.046871 | `cqadupstack` |
+| 0.50 | `rejected_guard_harm` | 0.046638 | 0.035639 | 0.011254 | 0.046871 | `cqadupstack` |
+| 0.75 | `rejected_guard_harm` | 0.046638 | 0.035724 | 0.011649 | 0.046871 | `cqadupstack` |
+| 1.00 | `rejected_guard_harm` | 0.046559 | 0.035754 | 0.012477 | 0.046859 | `cqadupstack` |
+
+Conclusion: conservative alpha blending does not solve the guard failure. Any
+non-zero model contribution that creates macro gains still harms
+`cqadupstack` Recall@100.
+
+The second M605-A2 probe retrained the same global logistic model with a small
+grid over regularization `C` and positive sample-weight multiplier. It still
+uses the same native M604 rows, no dataset id, no per-dataset threshold, and no
+candidate-pool change.
+
+Grid artifacts:
+
+- JSON:
+  `runs/m605_p1_global_reranker_v1/m605_a2_logistic_grid_summary.json`
+- Report:
+  `runs/m605_p1_global_reranker_v1/m605_a2_logistic_grid_summary.md`
+
+Result: all `12` tested global logistic settings are rejected by the same
+`cqadupstack` guard harm. Macro deltas stay positive, with approximate ranges:
+
+- NDCG@10: `+0.048037` to `+0.048133`
+- MAP@100: `+0.035837` to `+0.035887`
+- Recall@100: `+0.012981` to `+0.013004`
+- MRR@20: `+0.049038`
+- Candidate UB: `+0.000000`
+
+Conclusion: the current linear/logistic M605-A family is useful as a scorer-gap
+diagnostic, but it is not sufficient as the promoted reranker. The next
+meaningful probe needs either a stronger global model class such as GBDT or a
+true listwise objective, and it must pass the same guard checker before any
+broader native matrix is trusted.
+
 ## Next Step
 
-Continue with M605-A2 before listwise M605-B:
+Continue with a stronger guarded candidate before listwise M605-B promotion:
 
 1. Keep `scripts/check_m605_guarded_matrix.py` as the M605-A acceptance gate:
    candidate upper bound unchanged, macro Recall@100/MAP@100 improved,
    NDCG@10/MRR@20 guarded, and no present guard dataset harmed.
-2. Re-train or select M605-A2 with guard-aware model selection. The current
-   M605-A logistic replay is rejected despite positive macro movement.
-3. Regenerate the current `quora` full row before using it for training or
+2. Do not spend more time on alpha blending or logistic C/positive-weight
+   sweeps; both are now finite negative under the guard.
+3. Test one stronger global, auditable candidate such as a shallow GBDT over
+   the same native features, still with no dataset id and no per-dataset
+   threshold.
+4. If the stronger M605-A candidate fails the guard, move to a minimal
+   listwise/LambdaRank-style M605-B. If it also fails, stop this reranker route
+   instead of continuing scorer micro-tuning.
+5. Regenerate the current `quora` full row before using it for training or
    acceptance. The single-query guard is enough to block promotion but not
    enough to define the full quora loss shape.
-4. Only if M605-A2 passes the guarded native matrices, test a small
-   listwise/LambdaRank-style M605-B.
