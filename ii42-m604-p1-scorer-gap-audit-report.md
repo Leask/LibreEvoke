@@ -1,6 +1,13 @@
 # M604 / P1 Scorer Gap Audit
 
-Status: initial native audit exporter implemented and smoke-tested.
+Status: audit completed for the M605 scorer-recovery decision.
+
+This report justifies trying M605 because multiple native rows contain
+under-ranked positives that are already inside the P1/BM25 candidate pool. The
+subsequent M605 report supersedes the early "proceed" decision: tested global
+rerankers did not pass the guarded native matrix, so the current action is to
+stop scorer micro-tuning and return to the upstream P1/native score surface
+rather than continue M605 variants.
 
 M603 is frozen at official native coverage `12/15`. The remaining fixed-alpha
 matrix expansion is paused because the observed gap is now scorer/reranker
@@ -156,13 +163,23 @@ and `Candidate UB=1.0`, while the older M603 matrix artifact recorded
 M603 quora row rather than a confirmed P1 scoring failure. Re-run quora through
 the current native path before using it in M605 acceptance or training.
 
-## Next Steps
+## Final Routing
 
-1. Use `cqadupstack_q40` with `webis-touche2020` and `nfcorpus` for the next
-   M605-A guard run.
-2. Do not add `quora` to training until the M603 matrix row and M604 bounded
-   audit agree on the failure mode.
-3. Add a native reranker evaluation mode that consumes DB candidate rows and
-   applies the learned global scorer without changing P1 atom generation.
-4. Only after M605-A remains positive under guard rows, test a small
-   listwise/LambdaRank-style M605-B.
+The original next steps were executed in M605:
+
+1. `cqadupstack_q40`, `webis-touche2020`, and `nfcorpus` were used for guarded
+   target3 M605-A/M605-B runs.
+2. `quora` remained excluded from training because the bounded audit did not
+   reproduce the old matrix failure mode.
+3. Native replay and matrix integration were added through
+   `scripts/apply_m605_global_reranker.py`,
+   `scripts/compile_m603_native_surface_matrix.py`, and
+   `scripts/check_m605_guarded_matrix.py`.
+4. Logistic, alpha-blended logistic, GBDT, and pairwise-linear rerankers were
+   tested.
+
+Final decision: stop this M605 reranker route for now. The M604 audit remains
+useful as evidence that under-ranking exists, but the tested scorer families
+failed the guarded native-path acceptance rule. The next useful work is to
+change the upstream P1 score/posting surface so fixed-union ranking is more
+stable before rerunning a new M604/M605 audit cycle.

@@ -1,7 +1,18 @@
 # M605 / P1 Global Reranker
 
-Status: M605-A global logistic reranker has a positive query-split signal on
-the initial M604 audit rows. This is not yet a promotion result.
+Status: stopped under the guarded native-matrix acceptance rule.
+
+M605 confirmed the M604 scorer-gap hypothesis on a small seen-regression
+surface, but none of the tested global reranker families is promotable. The
+accepted stop condition is now active: gains either harm a guard dataset or
+collapse the ranking metrics while candidate upper bound remains unchanged.
+
+The strongest positive result remains a diagnostic, not a release candidate:
+`P1-a0125+M605` improved the target3 seen-regression macro matrix, but the
+guard checker rejected it because `cqadupstack` Recall@100 regressed. The final
+M605-B pairwise-linear probe was worse and failed immediately. Therefore no
+M605 scorer should be used as a new default, and no full official expansion is
+justified for this scorer family.
 
 ## Scope
 
