@@ -1,0 +1,104 @@
+# M604 / P1 Scorer Gap Audit
+
+Status: initial native audit exporter implemented and smoke-tested.
+
+M603 is frozen at official native coverage `12/15`. The remaining fixed-alpha
+matrix expansion is paused because the observed gap is now scorer/reranker
+dominated: P1-a0125 exposes a stronger candidate upper bound than BM25 on the
+completed official rows, but loses Recall@100 and MAP@100 when the fixed alpha
+scorer fails to promote relevant documents into the final top100.
+
+This report records the first M604 evidence used to decide whether M605 should
+proceed.
+
+## Method
+
+The audit uses the native PostgreSQL candidate path, not an offline full-corpus
+scan. For each query it exports the candidate union produced by:
+
+- P1 semantic candidates from the frozen P1-a0125 atom surface.
+- BM25 candidates from the native II-42 BM25 index.
+- The same `ii42_hybrid_fuse_candidates` fixed-alpha scorer used by M603.
+
+The exporter writes per-candidate JSONL rows with:
+
+- `label` and `rel_score` from qrels.
+- `fused_rank`, `fused_score`, and per-query fused z-score.
+- `p1_rank`, `p1_score`, reciprocal rank, and per-query z-score.
+- `bm25_rank`, `bm25_score`, reciprocal rank, and per-query z-score.
+- source arrays emitted by the native hybrid fusion function.
+
+Positive qrels are classified as:
+
+- `top100_hit`: positive appears in fused top100.
+- `candidate_present_under_ranked`: positive appears in P1/BM25/fused
+  candidate evidence but not fused top100.
+- `candidate_miss`: positive is absent from the audited candidate union.
+
+The M604 stop condition is conservative: if candidate misses are at least as
+large as under-ranked positives, do not start M605 for that surface.
+
+## Initial Native Audit Results
+
+| Dataset | Queries | Positives | Top100 hit | Under-ranked | Candidate miss | BM25 rescue only | Semantic only |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `webis-touche2020` | 49 | 932 | 410 (0.4399) | 434 (0.4657) | 88 (0.0944) | 97 | 67 |
+| `nfcorpus` | 323 | 12334 | 2094 (0.1698) | 5385 (0.4366) | 4855 (0.3936) | 1565 | 2946 |
+
+Artifacts:
+
+- `runs/m604_p1_scorer_gap_audit_v1/webis_touche2020_full/webis-touche2020_m604_p1_scorer_gap.json`
+- `runs/m604_p1_scorer_gap_audit_v1/webis_touche2020_full/webis-touche2020_m604_p1_scorer_gap.jsonl`
+- `runs/m604_p1_scorer_gap_audit_v1/nfcorpus_full/nfcorpus_m604_p1_scorer_gap.json`
+- `runs/m604_p1_scorer_gap_audit_v1/nfcorpus_full/nfcorpus_m604_p1_scorer_gap.jsonl`
+
+## Interpretation
+
+`webis-touche2020` is the stronger decision row for this audit because it was
+one of the known P1 fixed-alpha loss rows. Its candidate miss rate is low
+relative to under-ranking:
+
+```text
+under-ranked positives: 434 / 932 = 0.4657
+candidate misses:        88 / 932 = 0.0944
+```
+
+That means most recoverable loss is already inside the native P1/BM25 candidate
+pool. A global reranker has a plausible target and M605 is justified for this
+row.
+
+`nfcorpus` is less clean because candidate misses are high, but under-ranked
+positives are still the largest single category:
+
+```text
+under-ranked positives: 5385 / 12334 = 0.4366
+candidate misses:       4855 / 12334 = 0.3936
+```
+
+This does not reject M605. It says M605 should not be judged only on nfcorpus,
+and candidate-generation limitations still exist for qrels-heavy datasets.
+
+## Decision
+
+Proceed to M605-A with a global interpretable reranker over native candidate
+features. The first M605 pass should use exported candidate rows, query-level
+splits, and no dataset id feature.
+
+M605-A acceptance remains:
+
+- Improve P1-a0125 macro Recall@100 and MAP@100 on native-path evaluation.
+- Do not materially regress NDCG@10 or MRR@20.
+- Reduce losses on at least two of `quora`, `cqadupstack`, and
+  `webis-touche2020`.
+- Reject any gain that requires dataset-specific thresholds or disappears when
+  evaluated through the native DB path.
+
+## Next Steps
+
+1. Extend the audit run to `cqadupstack` and `quora` with bounded query shards
+   first, because full candidate JSONL export for those rows is large.
+2. Build the M605-A training dataset from M604 candidate JSONL rows.
+3. Train a global logistic/linear scorer first, then a small GBDT if the
+   linear scorer shows positive movement.
+4. Add a native reranker evaluation mode that consumes native candidate rows
+   and applies the learned global scorer without changing P1 atom generation.
