@@ -70,6 +70,7 @@ def test_saved_reranker_reorders_native_candidate_rows(tmp_path) -> None:
     )
 
     payload = run(argparse.Namespace(
+        baseline_source_label='P1-a0125-fixed-union',
         eval_root=tmp_path / 'evals',
         input_jsonl=[rows_path],
         model_json=model_path,
@@ -94,7 +95,21 @@ def test_saved_reranker_reorders_native_candidate_rows(tmp_path) -> None:
         / 'eval.json'
     )
     eval_payload = json.loads(eval_path.read_text(encoding='utf-8'))
+    baseline_path = (
+        tmp_path
+        / 'evals'
+        / 'smoke'
+        / 'toy'
+        / 'P1-a0125-fixed-union'
+        / 'eval.json'
+    )
+    baseline_payload = json.loads(baseline_path.read_text(encoding='utf-8'))
 
     assert eval_payload['summary']['mrr_at_20'] == 1.0
     assert eval_payload['summary']['query_count'] == 1
     assert eval_payload['source'] == 'P1-a0125+M605'
+    assert baseline_payload['summary']['mrr_at_20'] == 0.5
+    assert (
+        baseline_payload['summary']['candidate_upper_bound']
+        == eval_payload['summary']['candidate_upper_bound']
+    )

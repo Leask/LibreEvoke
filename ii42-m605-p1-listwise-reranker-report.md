@@ -173,6 +173,50 @@ The native baseline and P1 evaluators now support `--query-ids-file`, allowing
 BM25, dense, M549U, P1-a0125, and M605 replay to be compared on the same query
 set.
 
+Target3 same-query matrix:
+
+- Query sets: M604 `nfcorpus` full, `webis-touche2020` full, and
+  `cqadupstack` q40 postings audit rows.
+- Matrix:
+  `runs/m605_p1_global_reranker_v1/m605_same_query_target3_native_matrix_v2.json`
+- Report:
+  `runs/m605_p1_global_reranker_v1/m605_same_query_target3_native_matrix_v2.md`
+- All sources have the same `412` queries.
+
+Macro:
+
+| Source | Queries | NDCG@10 | MAP@100 | Recall@100 | MRR@20 | Cand UB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| BM25 | 412 | 0.321691 | 0.209712 | 0.444442 | 0.461902 | 0.641067 |
+| dense | 412 | 0.358989 | 0.245409 | 0.507843 | 0.510380 | 0.760992 |
+| M549U | 412 | 0.223414 | 0.134373 | 0.268087 | 0.365253 | 0.618330 |
+| P1-a0125 | 412 | 0.241306 | 0.147620 | 0.293025 | 0.396930 | 0.697904 |
+| P1-a0125-fixed-union | 412 | 0.326067 | 0.227166 | 0.509610 | 0.480727 | 0.832017 |
+| P1-a0125+M605 | 412 | 0.372627 | 0.262920 | 0.522086 | 0.527586 | 0.832017 |
+
+The valid reranker-only comparison is `P1-a0125-fixed-union` versus
+`P1-a0125+M605`, because both rows use the same union candidate pool and keep
+candidate upper bound unchanged at `0.832017`. On that comparison, M605-A
+improves all four ranking metrics:
+
+- Recall@100: `0.509610` -> `0.522086`
+- MAP@100: `0.227166` -> `0.262920`
+- NDCG@10: `0.326067` -> `0.372627`
+- MRR@20: `0.480727` -> `0.527586`
+
+The `P1-a0125` row is the earlier M603 fused-top1000 baseline and should not be
+used as the direct M605 reranker comparator here. Its lower candidate upper
+bound shows that it is not evaluating the same candidate pool.
+
+Interpretation:
+
+- This is the strongest native-path evidence so far that M605-A can recover
+  scorer loss without changing candidate generation.
+- It is still a seen-regression matrix because all three datasets contributed
+  to M605-A training/replay development.
+- It is not a promotion result until the same method holds on regenerated
+  current `quora` evidence and broader clean/native rows.
+
 Single-query smoke:
 
 - Query set: `runs/m604_p1_scorer_gap_audit_v1/query_sets/quora_q100149.txt`

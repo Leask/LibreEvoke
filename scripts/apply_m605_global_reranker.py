@@ -36,6 +36,7 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--surface', default='m605_native_replay')
     parser.add_argument('--source-label', default='P1-a0125+M605')
+    parser.add_argument('--baseline-source-label', default='')
     return parser.parse_args()
 
 
@@ -147,13 +148,14 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
 def write_eval_style_outputs(
     *,
     eval_root: Path,
+    metrics_key: str,
     payload: dict[str, Any],
     source_label: str,
     surface: str,
 ) -> list[str]:
     written = []
     query_counts = payload.get('dataset_query_counts', {})
-    for dataset, summary in payload['m605_reranker']['dataset_macro'].items():
+    for dataset, summary in payload[metrics_key]['dataset_macro'].items():
         eval_summary = dict(summary)
         eval_summary['query_count'] = int(query_counts.get(dataset, 0))
         output_path = eval_root / surface / dataset / source_label / 'eval.json'
@@ -177,6 +179,7 @@ def write_eval_style_outputs(
 def run(args: argparse.Namespace) -> dict[str, Any]:
     started = time.monotonic()
     eval_root = getattr(args, 'eval_root', None)
+    baseline_source_label = getattr(args, 'baseline_source_label', '')
     source_label = getattr(args, 'source_label', 'P1-a0125+M605')
     surface = getattr(args, 'surface', 'm605_native_replay')
     rows = load_eval_rows(args.input_jsonl)
@@ -202,10 +205,19 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     if eval_root is not None:
         payload['eval_style_outputs'] = write_eval_style_outputs(
             eval_root=eval_root,
+            metrics_key='m605_reranker',
             payload=payload,
             source_label=source_label,
             surface=surface,
         )
+        if baseline_source_label:
+            payload['baseline_eval_style_outputs'] = write_eval_style_outputs(
+                eval_root=eval_root,
+                metrics_key='baseline',
+                payload=payload,
+                source_label=baseline_source_label,
+                surface=surface,
+            )
     args.output_json.parent.mkdir(parents=True, exist_ok=True)
     args.output_json.write_text(
         json.dumps(payload, indent=2, sort_keys=True) + '\n',
