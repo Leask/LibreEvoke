@@ -184,6 +184,28 @@ def macro_by_split(rows: list[dict[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def query_count_consistency(
+    macro: dict[str, dict[str, Any]],
+) -> dict[str, Any]:
+    query_counts = {
+        source: int(row.get('query_count', 0))
+        for source, row in macro.items()
+    }
+    nonzero = [
+        count
+        for count in query_counts.values()
+        if count > 0
+    ]
+    min_count = min(nonzero) if nonzero else 0
+    max_count = max(nonzero) if nonzero else 0
+    return {
+        'consistent': min_count == max_count,
+        'max_query_count': max_count,
+        'min_query_count': min_count,
+        'query_counts': query_counts,
+    }
+
+
 def recommendation(macro: dict[str, dict[str, Any]]) -> str:
     a010 = macro.get('P1-a010')
     a0125 = macro.get('P1-a0125')
@@ -230,13 +252,23 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
         f"- Surface: `{payload['surface']}`",
         f"- Datasets: `{', '.join(payload['datasets'])}`",
         f"- Recommendation: {payload['recommendation']}",
+    ]
+    consistency = payload.get('query_count_consistency', {})
+    if consistency and not consistency.get('consistent', True):
+        lines.extend([
+            (
+                '- Warning: source query counts differ; this matrix is not an '
+                'apples-to-apples promotion surface.'
+            ),
+        ])
+    lines.extend([
         '',
         '## Macro',
         '',
         '| Source | Datasets | Queries | NDCG@10 | MAP@100 | R@100 | '
         'MRR@20 | O@100 | CUB |',
         '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
-    ]
+    ])
     for source, row in payload['macro'].items():
         lines.append(
             f'| `{source}` | {row["dataset_count"]} | '
@@ -355,6 +387,7 @@ def compile_surface(args: argparse.Namespace) -> dict[str, Any]:
             'native_source': 'ii42_model_query_atoms plus hybrid fusion',
             'schema': 'm603_native_surface_matrix_v2',
         },
+        'query_count_consistency': query_count_consistency(macro),
         'recommendation': recommendation(macro),
         'rows': rows,
         'surface': args.surface,

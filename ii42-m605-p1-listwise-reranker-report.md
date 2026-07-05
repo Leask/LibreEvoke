@@ -142,12 +142,37 @@ This replay is not a promotion result because it includes rows used during
 training. Its purpose is narrower: the saved model can be applied independently
 to native-path candidate evidence, and candidate upper bound remains unchanged.
 
+## Matrix Integration Smoke
+
+`scripts/apply_m605_global_reranker.py` can now emit M603-compatible per-dataset
+`eval.json` rows under an eval root. This lets
+`scripts/compile_m603_native_surface_matrix.py` include `P1-a0125+M605` as a
+matrix source without adding a separate compiler.
+
+Smoke artifacts:
+
+- `runs/m605_p1_global_reranker_v1/m605_a_webis_nfcorpus_cq40_saved_replay_v3.json`
+- `runs/m605_p1_global_reranker_v1/m605_replay_target3_native_matrix_v3.json`
+- `runs/m605_p1_global_reranker_v1/m605_replay_target3_native_matrix_v3.md`
+
+The matrix compiler now records `query_count_consistency` and prints a warning
+when source query counts differ. The target3 smoke intentionally warns:
+
+```text
+BM25/dense/M549U/P1-a0125 query_count = 13517
+P1-a0125+M605 query_count = 412
+```
+
+Therefore this matrix is proof of integration shape only, not an
+apples-to-apples official comparison. The next valid comparison needs M605
+candidate rows for the same query set as each baseline source.
+
 ## Next Step
 
 Continue M605-A before listwise M605-B:
 
-1. Wire saved-model reranking into the M603 matrix runner, or add an equivalent
-   DB-candidate export/apply step that emits comparable matrix rows.
+1. Export M604 candidate rows for a query set that matches the chosen native
+   baseline surface, then emit M605 eval-style rows for the same queries.
 2. Add conservative acceptance checks: candidate upper bound unchanged, macro
    Recall@100/MAP@100 improved, and no guard-row MRR/Recall regression above a
    small tolerance.

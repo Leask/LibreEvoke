@@ -103,6 +103,7 @@ def test_compile_surface_combines_baselines_and_native_rows(
     ] == 0.7
     assert payload['macro_by_split']['clean_heldout'] == {}
     assert payload['rows'][0]['split'] == 'seen_regression'
+    assert payload['query_count_consistency']['consistent'] is True
 
 
 def test_compile_surface_tracks_clean_heldout_split(tmp_path: Path) -> None:
@@ -164,3 +165,47 @@ def test_compile_surface_tracks_clean_heldout_split(tmp_path: Path) -> None:
     assert payload['clean_recommendation'] == (
         'promote P1-a0125 as fixed candidate on this surface.'
     )
+
+
+def test_compile_surface_flags_query_count_mismatch(tmp_path: Path) -> None:
+    baseline_root = tmp_path / 'baselines'
+    eval_root = tmp_path / 'evals'
+    dataset = 'nfcorpus'
+    surface = 'smoke'
+
+    write_json(
+        baseline_root / dataset / 'baselines.json',
+        {
+            'rows': [
+                {'source': 'bm25', 'summary': summary(
+                    ndcg=0.2,
+                    recall=0.3,
+                    mrr=0.4,
+                )},
+            ],
+        },
+    )
+    write_json(
+        eval_root / surface / dataset / 'P1-a0125' / 'eval.json',
+        {'summary': {
+            **summary(ndcg=0.3, recall=0.4, mrr=0.5),
+            'query_count': 1,
+        }},
+    )
+
+    payload = compile_surface(argparse.Namespace(
+        baseline_root=baseline_root,
+        clean_heldout_datasets='',
+        datasets=dataset,
+        default_split='seen_regression',
+        eval_root=eval_root,
+        seen_datasets=dataset,
+        sources='P1-a0125',
+        surface=surface,
+    ))
+
+    assert payload['query_count_consistency']['consistent'] is False
+    assert payload['query_count_consistency']['query_counts'] == {
+        'BM25': 2,
+        'P1-a0125': 1,
+    }

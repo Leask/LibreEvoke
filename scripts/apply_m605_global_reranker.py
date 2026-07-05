@@ -29,6 +29,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--model-json', type=Path, required=True)
     parser.add_argument('--output-json', type=Path, required=True)
     parser.add_argument('--output-md', type=Path, required=True)
+    parser.add_argument(
+        '--eval-root',
+        type=Path,
+        help='Optional M603-compatible eval root for per-dataset eval.json rows.',
+    )
+    parser.add_argument('--surface', default='m605_native_replay')
+    parser.add_argument('--source-label', default='P1-a0125+M605')
     return parser.parse_args()
 
 
@@ -93,6 +100,16 @@ def load_eval_rows(paths: list[Path]) -> list[dict[str, Any]]:
     return rows
 
 
+def dataset_query_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
+    grouped: dict[str, set[str]] = {}
+    for row in rows:
+        grouped.setdefault(str(row['dataset']), set()).add(str(row['query_id']))
+    return {
+        dataset: len(query_ids)
+        for dataset, query_ids in grouped.items()
+    }
+
+
 def render_markdown(path: Path, payload: dict[str, Any]) -> None:
     lines = [
         '# M605 Saved Reranker Evaluation',
@@ -127,8 +144,41 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
     path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
 
 
+def write_eval_style_outputs(
+    *,
+    eval_root: Path,
+    payload: dict[str, Any],
+    source_label: str,
+    surface: str,
+) -> list[str]:
+    written = []
+    query_counts = payload.get('dataset_query_counts', {})
+    for dataset, summary in payload['m605_reranker']['dataset_macro'].items():
+        eval_summary = dict(summary)
+        eval_summary['query_count'] = int(query_counts.get(dataset, 0))
+        output_path = eval_root / surface / dataset / source_label / 'eval.json'
+        output_path.parent.mkdir(parents=True, exist_ok=True)
+        output_path.write_text(
+            json.dumps({
+                'dataset': dataset,
+                'input_jsonl': payload['input_jsonl'],
+                'model_json': payload['model_json'],
+                'schema': 'm605_eval_style_summary_v1',
+                'source': source_label,
+                'summary': eval_summary,
+                'surface': surface,
+            }, indent=2, sort_keys=True) + '\n',
+            encoding='utf-8',
+        )
+        written.append(str(output_path))
+    return written
+
+
 def run(args: argparse.Namespace) -> dict[str, Any]:
     started = time.monotonic()
+    eval_root = getattr(args, 'eval_root', None)
+    source_label = getattr(args, 'source_label', 'P1-a0125+M605')
+    surface = getattr(args, 'surface', 'm605_native_replay')
     rows = load_eval_rows(args.input_jsonl)
     model = load_model_json(args.model_json)
     baseline = evaluate_rows(rows, model=None, split='eval')
@@ -139,6 +189,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             1 for row in rows if row.get('candidate_present') is not False
         ),
         'created_at_unix': time.time(),
+        'dataset_query_counts': dataset_query_counts(rows),
         'elapsed_seconds': time.monotonic() - started,
         'features': list(FEATURES),
         'input_jsonl': [str(path) for path in args.input_jsonl],
@@ -146,7 +197,15 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         'model_json': str(args.model_json),
         'query_count': baseline['query_count'],
         'schema': 'm605_saved_reranker_eval_v1',
+        'source_label': source_label,
     }
+    if eval_root is not None:
+        payload['eval_style_outputs'] = write_eval_style_outputs(
+            eval_root=eval_root,
+            payload=payload,
+            source_label=source_label,
+            surface=surface,
+        )
     args.output_json.parent.mkdir(parents=True, exist_ok=True)
     args.output_json.write_text(
         json.dumps(payload, indent=2, sort_keys=True) + '\n',
