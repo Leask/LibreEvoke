@@ -95,10 +95,29 @@ M605-A acceptance remains:
 - Reject any gain that requires dataset-specific thresholds or disappears when
   evaluated through the native DB path.
 
+## Backend Scalability Note
+
+The initial `webis-touche2020` and `nfcorpus` runs used the table backend,
+which is acceptable for small/medium audits but too slow for bounded
+`cqadupstack`/`quora` probes because it scans unnested atom arrays per query.
+The M604 exporter now also supports a `postings` backend using the existing P1
+atom postings builder. A `nfcorpus` 3-query postings smoke succeeded and
+matched the expected classification shape:
+
+```text
+candidate_miss=58
+candidate_present_under_ranked=59
+top100_hit=27
+```
+
+Large target rows should therefore use `--semantic-backend postings`, with the
+postings table in the `ii42_m603_betty` tablespace where needed.
+
 ## Next Steps
 
 1. Extend the audit run to `cqadupstack` and `quora` with bounded query shards
-   first, because full candidate JSONL export for those rows is large.
+   first, using the postings backend because full table-backend candidate
+   export for those rows is too slow.
 2. Build the M605-A training dataset from M604 candidate JSONL rows.
 3. Train a global logistic/linear scorer first, then a small GBDT if the
    linear scorer shows positive movement.

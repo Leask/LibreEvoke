@@ -27,7 +27,10 @@ if str(SCRIPT_DIR) not in sys.path:
 from evaluate_p1_native_atoms_pg import DEFAULT_BASE_SCHEMA
 from evaluate_p1_native_atoms_pg import DEFAULT_DSN
 from evaluate_p1_native_atoms_pg import QueryAtoms
+from evaluate_p1_native_atoms_pg import default_postings_doc_relation
+from evaluate_p1_native_atoms_pg import default_postings_relation
 from evaluate_p1_native_atoms_pg import ensure_temp_semantic_hits
+from evaluate_p1_native_atoms_pg import ensure_atom_postings_table
 from evaluate_p1_native_atoms_pg import load_qrels
 from evaluate_p1_native_atoms_pg import load_temp_semantic_hits
 from evaluate_p1_native_atoms_pg import parse_generation_ids
@@ -50,7 +53,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--base-schema', default=DEFAULT_BASE_SCHEMA)
     parser.add_argument(
         '--semantic-backend',
-        choices=('table', 'generation_shards'),
+        choices=('table', 'postings', 'generation_shards'),
         default='table',
     )
     parser.add_argument('--doc-atom-table', required=True)
@@ -61,6 +64,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--generation-table', default='ii42_p1.generations')
     parser.add_argument('--generation-ids', default='')
     parser.add_argument('--generation-id-file', type=Path)
+    parser.add_argument('--ensure-atom-postings-table', action='store_true')
+    parser.add_argument('--atom-postings-table', default='')
+    parser.add_argument('--atom-index-tablespace', default='')
     parser.add_argument('--bm25-weight', type=float, default=0.125)
     parser.add_argument('--semantic-weight', type=float, default=0.875)
     parser.add_argument('--bm25-candidate-k', type=int, default=1000)
@@ -545,6 +551,170 @@ def query_temp_semantic_candidate_features(
     return rows_to_candidate_dicts(rows)
 
 
+def query_postings_candidate_features(
+    conn: psycopg.Connection[Any],
+    *,
+    args: argparse.Namespace,
+    postings_relation: str,
+    query: QueryAtoms,
+) -> list[dict[str, Any]]:
+    postings_schema, postings_table = parse_relation(postings_relation)
+    postings_doc_schema, postings_doc_table = parse_relation(
+        default_postings_doc_relation(postings_relation),
+    )
+    docs_schema, docs_table = parse_relation(args.docs_table)
+    rows = conn.execute(
+        sql.SQL("""
+            WITH query_atoms AS (
+                SELECT atom_id, query_weight
+                FROM unnest(%s::int4[], %s::real[])
+                     AS q(atom_id, query_weight)
+            ),
+            semantic_scored AS (
+                SELECT
+                    p.doc_ord,
+                    sum(q.query_weight * p.impact)::float8 AS score
+                FROM {}.{} p
+                JOIN query_atoms q ON q.atom_id = p.atom_id
+                GROUP BY p.doc_ord
+            ),
+            semantic_ranked AS (
+                SELECT
+                    doc_ord,
+                    score,
+                    row_number() OVER (
+                        ORDER BY score DESC, doc_ord
+                    )::int4 AS source_rank
+                FROM semantic_scored
+                ORDER BY score DESC, doc_ord
+                LIMIT %s
+            ),
+            semantic_docs AS (
+                SELECT
+                    m.doc_id,
+                    sr.score,
+                    sr.source_rank
+                FROM semantic_ranked sr
+                JOIN {}.{} m ON m.doc_ord = sr.doc_ord
+            ),
+            semantic_candidates AS (
+                SELECT ii42_hybrid_candidate(
+                    'sae',
+                    d.ctid,
+                    sd.score::real,
+                    sd.source_rank,
+                    %s::real,
+                    %s,
+                    'higher_is_better'
+                ) AS c
+                FROM semantic_docs sd
+                JOIN {}.{} d ON d.doc_id = sd.doc_id
+            ),
+            bm25_candidates AS (
+                SELECT c
+                FROM ii42_hybrid_bm25_candidates(
+                    'bm25',
+                    {}::regclass,
+                    %s,
+                    %s::real,
+                    %s,
+                    %s
+                ) AS c
+            ),
+            bm25_ranked AS (
+                SELECT
+                    d.doc_id,
+                    (c).raw_value::float8 AS score,
+                    (c).source_rank AS source_rank
+                FROM bm25_candidates
+                JOIN {}.{} d ON d.ctid = (c).ctid
+            ),
+            fused_hits AS (
+                SELECT *
+                FROM ii42_hybrid_fuse_candidates(
+                    ARRAY(
+                        SELECT c FROM semantic_candidates
+                        UNION ALL
+                        SELECT c FROM bm25_candidates
+                    ),
+                    %s,
+                    %s,
+                    %s::real
+                )
+            ),
+            fused_ranked AS (
+                SELECT
+                    d.doc_id,
+                    f.score::float8 AS score,
+                    f.source_count,
+                    f.source_names,
+                    f.raw_values,
+                    f.normalized_scores,
+                    f.weighted_scores,
+                    f.ranks,
+                    row_number() OVER (
+                        ORDER BY f.score DESC, d.doc_id
+                    )::int4 AS fused_rank
+                FROM fused_hits f
+                JOIN {}.{} d ON d.ctid = f.ctid
+            ),
+            all_docs AS (
+                SELECT doc_id FROM semantic_docs
+                UNION
+                SELECT doc_id FROM bm25_ranked
+                UNION
+                SELECT doc_id FROM fused_ranked
+            )
+            SELECT
+                a.doc_id,
+                fr.fused_rank,
+                fr.score AS fused_score,
+                sd.source_rank AS p1_rank,
+                sd.score AS p1_score,
+                br.source_rank AS bm25_rank,
+                br.score AS bm25_score,
+                fr.source_count,
+                fr.source_names,
+                fr.raw_values,
+                fr.normalized_scores,
+                fr.weighted_scores,
+                fr.ranks
+            FROM all_docs a
+            LEFT JOIN fused_ranked fr USING (doc_id)
+            LEFT JOIN semantic_docs sd USING (doc_id)
+            LEFT JOIN bm25_ranked br USING (doc_id)
+            ORDER BY fr.fused_rank NULLS LAST, a.doc_id
+        """).format(
+            qident(postings_schema),
+            qident(postings_table),
+            qident(postings_doc_schema),
+            qident(postings_doc_table),
+            qident(docs_schema),
+            qident(docs_table),
+            sql.Literal(args.bm25_index_regclass),
+            qident(docs_schema),
+            qident(docs_table),
+            qident(docs_schema),
+            qident(docs_table),
+        ),
+        (
+            query.atom_ids,
+            query.atom_impacts,
+            args.semantic_candidate_k,
+            args.semantic_weight,
+            args.semantic_normalizer,
+            plain_text_to_raw_terms(query.text),
+            args.bm25_weight,
+            args.bm25_candidate_k,
+            args.bm25_normalizer,
+            args.candidate_k,
+            args.fusion,
+            args.rrf_k,
+        ),
+    ).fetchall()
+    return rows_to_candidate_dicts(rows)
+
+
 def rows_to_candidate_dicts(rows: Iterable[Any]) -> list[dict[str, Any]]:
     result = []
     for row in rows:
@@ -571,10 +741,18 @@ def query_candidate_features(
     *,
     args: argparse.Namespace,
     generation_ids: list[str],
+    postings_relation: str,
     query: QueryAtoms,
 ) -> list[dict[str, Any]]:
     if args.semantic_backend == 'table':
         return query_table_candidate_features(conn, args=args, query=query)
+    if args.semantic_backend == 'postings':
+        return query_postings_candidate_features(
+            conn,
+            args=args,
+            postings_relation=postings_relation,
+            query=query,
+        )
     semantic_rows = query_generation_shards_index(
         conn,
         generation_ids=generation_ids,
@@ -663,6 +841,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         generation_id_file=args.generation_id_file,
         generation_ids=args.generation_ids,
     )
+    postings_relation = (
+        args.atom_postings_table
+        or default_postings_relation(args.doc_atom_table)
+    )
     candidate_rows: list[dict[str, Any]] = []
     candidate_rows_by_query: dict[str, list[dict[str, Any]]] = {}
     complete_qrels: dict[str, dict[str, float]] = {}
@@ -672,6 +854,23 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             if not generation_ids:
                 raise ValueError('generation_shards requires generation ids')
             ensure_temp_semantic_hits(conn)
+        if args.semantic_backend == 'postings':
+            if args.ensure_atom_postings_table:
+                ensure_atom_postings_table(
+                    conn,
+                    atom_relation=args.doc_atom_table,
+                    postings_relation=postings_relation,
+                    tablespace=args.atom_index_tablespace,
+                )
+            elif conn.execute(
+                'SELECT to_regclass(%s) IS NOT NULL',
+                (postings_relation,),
+            ).fetchone()[0] is not True:
+                raise ValueError(
+                    'postings backend requires '
+                    '--ensure-atom-postings-table or existing postings table: '
+                    f'{postings_relation}'
+                )
         qrels = load_qrels(conn, schema=args.base_schema, dataset=args.dataset)
         for query in queries:
             query_qrels = qrels.get(query.query_id)
@@ -682,6 +881,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
                 conn,
                 args=args,
                 generation_ids=generation_ids,
+                postings_relation=postings_relation,
                 query=query,
             )
             enriched = enrich_candidate_rows(
@@ -716,6 +916,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             'bm25_weight': args.bm25_weight,
             'candidate_k': args.candidate_k,
             'fusion': args.fusion,
+            'postings_relation': postings_relation,
             'semantic_candidate_k': args.semantic_candidate_k,
             'semantic_weight': args.semantic_weight,
             'top_k': args.top_k,
