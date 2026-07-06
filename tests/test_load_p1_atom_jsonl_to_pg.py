@@ -48,6 +48,29 @@ def test_normalize_atom_row_rejects_bad_source() -> None:
         )
 
 
+def test_normalize_atom_row_allows_negative_query_impacts_only_when_enabled() -> None:
+    payload = {
+        'atom_ids': [1, 2],
+        'atom_impacts': [-0.2, 0.3],
+        'id': 'query-1',
+    }
+    with pytest.raises(ValueError, match='bad atom impact'):
+        normalize_atom_row(
+            payload,
+            id_field='id',
+            default_source=1,
+        )
+
+    row = normalize_atom_row(
+        payload,
+        allow_negative_impacts=True,
+        id_field='id',
+        default_source=1,
+    )
+
+    assert row.atom_impacts == [-0.2, 0.3]
+
+
 def test_has_explicit_empty_atoms_requires_empty_payload() -> None:
     assert has_explicit_empty_atoms({
         'atom_ids': [],

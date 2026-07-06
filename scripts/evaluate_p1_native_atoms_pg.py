@@ -119,6 +119,7 @@ def parse_query_atoms(
     for row in read_jsonl(path):
         normalized = normalize_atom_row(
             row,
+            allow_negative_impacts=True,
             id_field=id_field,
             default_source=1,
         )

@@ -444,3 +444,61 @@ audit shows under-ranked positives remain recoverable.
 Keep `scripts/check_m605_guarded_matrix.py` as the acceptance gate for any
 future reranker: candidate upper bound unchanged, macro Recall@100/MAP@100
 improved, NDCG@10/MRR@20 guarded, and no present guard dataset harmed.
+
+## M605.2 Replay On P1.2 Active512
+
+After M607 promoted P1.2 active512 and M604 showed that under-ranked positives
+still exceed candidate misses, I reran a bounded M605 probe on the new P1.2
+native candidate evidence.
+
+Inputs:
+
+- `runs/m608_p1p2_m604_scorer_gap_shared15_v1/*_m604_p1_scorer_gap.jsonl`
+- Frozen first-stage baseline: P1.2-a0125
+- Query split: stable hash split, 80/20
+- Dataset id remains excluded from features
+
+Code update:
+
+- `scripts/train_m605_global_reranker.py` and
+  `scripts/apply_m605_global_reranker.py` now support
+  `--preserve-top-k`.
+- Default behavior is unchanged (`--preserve-top-k 0`).
+- The new option keeps the fixed baseline top-k order and only allows the
+  model to rerank the remaining tail.  This directly tests the safer
+  admission-only role instead of a free top-rank scorer.
+
+P1.2 shared15 eval-split probes:
+
+| Probe | dCUB | dNDCG@10 | dMAP@100 | dRecall@100 | dMRR@20 | Decision |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| free logistic | +0.000000 | -0.004108 | -0.004698 | -0.023301 | -0.007156 | reject |
+| free pairwise tail | +0.000000 | -0.760783 | -0.690746 | -0.861086 | -0.840451 | reject |
+| top50 logistic alpha 0.10 | +0.000000 | +0.000000 | -0.000206 | -0.011460 | +0.000000 | reject |
+| top50 GBDT d1/e16 alpha 0.10 | +0.000000 | +0.000000 | +0.000398 | -0.000916 | +0.000000 | reject |
+
+Artifacts:
+
+- `runs/m605_p1p2_global_reranker_v1/m605p2_logistic_shared15_train.json`
+- `runs/m605_p1p2_global_reranker_v1/m605p2_pairwise_tail_shared15_train.json`
+- `runs/m605_p1p2_global_reranker_v1/m605p2_logistic_a010_top50_shared15_train.json`
+- `runs/m605_p1p2_global_reranker_v1/m605p2_gbdt_d1e16_a010_top50_shared15_train.json`
+
+Interpretation:
+
+P1.2 made the candidate pool substantially stronger, but the current M605
+feature family still does not produce a promotable global scorer.  Free
+scorers harm all metrics.  Tail-preserving scorers protect NDCG/MRR by
+construction, but still lose Recall@100; the small GBDT MAP gain is too small
+and comes with a Recall regression.
+
+Decision:
+
+Stop M605.2 for this feature family.  Do not run a larger scorer grid.  The
+next useful work is upstream again: make the P1.2 native score surface closer
+to the dense-only active512 sparse-dot geometry, especially because native
+O@100 (`0.79425`) is still far below the dense-only active512 gate (`0.94500`).
+
+The next candidate direction should be M608/P1.3 score-interface recovery:
+audit why offline signed-coordinate sparse dot and native atom scoring diverge,
+then repair normalization/impact encoding before another scorer attempt.

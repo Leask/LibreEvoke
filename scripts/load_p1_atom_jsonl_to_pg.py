@@ -100,6 +100,7 @@ def has_explicit_empty_atoms(row: dict[str, Any]) -> bool:
 def normalize_atom_row(
     row: dict[str, Any],
     *,
+    allow_negative_impacts: bool = False,
     id_field: str,
     default_source: int,
 ) -> AtomRow:
@@ -137,7 +138,9 @@ def normalize_atom_row(
         if atom_id < 0:
             raise ValueError(f'{doc_id}: negative atom id {atom_id}')
     for impact in atom_impacts:
-        if impact < 0.0 or not math.isfinite(impact):
+        if not math.isfinite(impact):
+            raise ValueError(f'{doc_id}: bad atom impact {impact}')
+        if impact < 0.0 and not allow_negative_impacts:
             raise ValueError(f'{doc_id}: bad atom impact {impact}')
     for source in atom_sources:
         if source < 0 or source > 255:

@@ -405,6 +405,64 @@ class AdaptiveCoordinateGainLayer(nn.Module):
         return F.normalize(values * gains * mask, dim=-1)
 
 
+class LocalSoftPackingLayer(nn.Module):
+    def __init__(
+        self,
+        input_dims: int,
+        hidden_dims: int,
+        gain_clip: float,
+        temperature: float,
+    ):
+        super().__init__()
+        self.gain_clip = float(gain_clip)
+        self.temperature = max(float(temperature), 1.0e-4)
+        self.norm = nn.LayerNorm(input_dims)
+        if hidden_dims <= 0:
+            self.adapter = nn.Linear(input_dims, input_dims, bias=False)
+            nn.init.zeros_(self.adapter.weight)
+        else:
+            self.adapter = nn.Sequential(
+                nn.Linear(input_dims, hidden_dims),
+                nn.GELU(),
+                nn.LayerNorm(hidden_dims),
+                nn.Linear(hidden_dims, input_dims, bias=False),
+            )
+            last = self.adapter[-1]
+            if isinstance(last, nn.Linear):
+                nn.init.zeros_(last.weight)
+
+    def local_log_gain(self, values: torch.Tensor) -> torch.Tensor:
+        return self.gain_clip * torch.tanh(self.adapter(self.norm(values)))
+
+    def forward_locked(
+        self,
+        values: torch.Tensor,
+        active_dims: int,
+        support_weights: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        active_dims = min(max(1, int(active_dims)), values.shape[-1])
+        log_rank = torch.log(torch.clamp(values.abs(), min=1.0e-12))
+        if support_weights is not None:
+            log_rank = log_rank + torch.log(
+                torch.clamp(
+                    support_weights.to(
+                        device=values.device,
+                        dtype=values.dtype,
+                    ),
+                    min=1.0e-12,
+                ),
+            )
+        log_rank = log_rank + self.local_log_gain(values)
+        if not self.training:
+            top = torch.topk(log_rank, active_dims, dim=-1).indices
+            mask = torch.zeros_like(values).scatter_(-1, top, 1.0)
+            return F.normalize(values * mask, dim=-1)
+        mask = F.softmax(log_rank / self.temperature, dim=-1)
+        mask = mask * float(active_dims)
+        mask = torch.clamp(mask, max=1.0)
+        return F.normalize(values * mask, dim=-1)
+
+
 class DreamLitePostingEncoder(nn.Module):
     def __init__(
         self,
@@ -415,6 +473,7 @@ class DreamLitePostingEncoder(nn.Module):
         active_dims: int,
         coordinate_gain_clip: float,
         support_weights: np.ndarray | None = None,
+        packing_temperature: float = 0.08,
     ):
         super().__init__()
         self.variant = variant
@@ -432,6 +491,8 @@ class DreamLitePostingEncoder(nn.Module):
             'dual_locked_coordinate_gain',
             'query_adaptive_locked_coordinate_gain',
             'dual_adaptive_locked_coordinate_gain',
+            'shared_local_soft_packing',
+            'dual_local_soft_packing',
         }
         if variant in {'shared_identity_residual', 'shared_locked_support_residual'}:
             self.doc_layer = IdentityResidualLayer(
@@ -483,6 +544,27 @@ class DreamLitePostingEncoder(nn.Module):
                 input_dims,
                 hidden_dims,
                 coordinate_gain_clip,
+            )
+        elif variant == 'shared_local_soft_packing':
+            self.doc_layer = LocalSoftPackingLayer(
+                input_dims,
+                hidden_dims,
+                coordinate_gain_clip,
+                packing_temperature,
+            )
+            self.query_layer = self.doc_layer
+        elif variant == 'dual_local_soft_packing':
+            self.doc_layer = LocalSoftPackingLayer(
+                input_dims,
+                hidden_dims,
+                coordinate_gain_clip,
+                packing_temperature,
+            )
+            self.query_layer = LocalSoftPackingLayer(
+                input_dims,
+                hidden_dims,
+                coordinate_gain_clip,
+                packing_temperature,
             )
         else:
             raise ValueError(f'unknown variant: {variant}')
@@ -601,26 +683,52 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--hidden-dims', type=int, default=384)
     parser.add_argument('--residual-scale', type=float, default=0.05)
     parser.add_argument('--coordinate-gain-clip', type=float, default=0.25)
+    parser.add_argument('--packing-temperature', type=float, default=0.08)
     parser.add_argument('--learning-rate', type=float, default=3.0e-4)
     parser.add_argument('--weight-decay', type=float, default=1.0e-5)
     parser.add_argument('--listwise-weight', type=float, default=1.0)
     parser.add_argument('--score-weight', type=float, default=0.05)
+    parser.add_argument('--baseline-score-weight', type=float, default=0.0)
     parser.add_argument(
         '--support-score-mode',
-        choices=['row_abs', 'teacher_interaction'],
+        choices=[
+            'row_abs',
+            'teacher_interaction',
+            'teacher_topk_uniform',
+        ],
         default='row_abs',
+    )
+    parser.add_argument(
+        '--support-importance-power',
+        type=float,
+        default=1.0,
+    )
+    parser.add_argument(
+        '--support-importance-clip-min',
+        type=float,
+        default=0.05,
+    )
+    parser.add_argument(
+        '--support-importance-clip-max',
+        type=float,
+        default=20.0,
     )
     parser.add_argument('--utility-weight', type=float, default=0.0)
     parser.add_argument('--top1-weight', type=float, default=0.0)
     parser.add_argument('--topk-mass-weight', type=float, default=0.0)
     parser.add_argument('--topk-mass-k', type=int, default=16)
+    parser.add_argument('--topk-recall-weight', type=float, default=0.0)
+    parser.add_argument('--topk-recall-k', type=int, default=100)
+    parser.add_argument('--topk-recall-scale', type=float, default=10.0)
     parser.add_argument('--pairwise-weight', type=float, default=0.0)
     parser.add_argument('--pairwise-winners', type=int, default=24)
     parser.add_argument('--pairwise-scale', type=float, default=10.0)
     parser.add_argument('--selection-utility-weight', type=float, default=0.0)
     parser.add_argument('--selection-top1-weight', type=float, default=0.0)
     parser.add_argument('--selection-topk-mass-weight', type=float, default=0.0)
+    parser.add_argument('--selection-topk-recall-weight', type=float, default=0.0)
     parser.add_argument('--selection-pairwise-weight', type=float, default=0.0)
+    parser.add_argument('--selection-baseline-score-weight', type=float, default=0.0)
     parser.add_argument('--support-weight', type=float, default=0.50)
     parser.add_argument('--max-support-loss', type=float, default=0.006)
     parser.add_argument('--min-active-recall', type=float, default=0.995)
@@ -659,6 +767,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--seed', type=int, default=551)
     parser.add_argument('--json-name', default='m551_dream_lite_posting.json')
     parser.add_argument('--report-name', default='m551_dream_lite_posting.md')
+    parser.add_argument('--checkpoint-root', type=Path, default=None)
     return parser.parse_args()
 
 
@@ -1064,14 +1173,24 @@ def collect_training_groups(
                 targets=targets,
                 temperature=args.teacher_temperature,
             )
+        elif args.support_score_mode == 'teacher_topk_uniform':
+            support_importance += support_topk_uniform_importance(
+                query=teacher_query_matrix[int(query_index)],
+                docs=teacher_doc_matrix[teacher_docs],
+            )
         query_rows.append(int(query_index))
         doc_rows.append(selected)
         target_rows.append(targets)
     if not doc_rows:
         raise ValueError('no training groups collected')
     support_weights = None
-    if args.support_score_mode == 'teacher_interaction':
-        support_weights = normalize_support_importance(support_importance)
+    if args.support_score_mode != 'row_abs':
+        support_weights = normalize_support_importance(
+            support_importance,
+            power=args.support_importance_power,
+            clip_min=args.support_importance_clip_min,
+            clip_max=args.support_importance_clip_max,
+        )
     return GroupBatch(
         query_indices=np.asarray(query_rows, dtype=np.int64),
         doc_indices=np.asarray(doc_rows, dtype=np.int64),
@@ -1101,17 +1220,47 @@ def support_interaction_importance(
     return (weights[:, None] * interactions).sum(axis=0)
 
 
-def normalize_support_importance(values: np.ndarray) -> np.ndarray:
+def support_topk_uniform_importance(
+    *,
+    query: np.ndarray,
+    docs: np.ndarray,
+) -> np.ndarray:
+    interactions = np.abs(docs * query[None, :]).astype(np.float64, copy=False)
+    return interactions.mean(axis=0)
+
+
+def normalize_support_importance(
+    values: np.ndarray,
+    *,
+    power: float,
+    clip_min: float,
+    clip_max: float,
+) -> np.ndarray:
     values = values.astype(np.float64, copy=False)
     if not np.isfinite(values).all() or float(np.max(values)) <= 0.0:
         return np.ones_like(values, dtype=np.float32)
+    if power <= 0.0:
+        raise ValueError(f'support importance power must be > 0: {power}')
+    if clip_min <= 0.0:
+        raise ValueError(f'support importance clip min must be > 0: {clip_min}')
+    if clip_max < clip_min:
+        raise ValueError(
+            'support importance clip max must be >= clip min: '
+            f'{clip_max} < {clip_min}',
+        )
     floor = float(np.percentile(values, 5))
     values = np.maximum(values, floor)
     mean_value = float(np.mean(values))
     if mean_value <= 0.0:
         return np.ones_like(values, dtype=np.float32)
     values = values / mean_value
-    values = np.clip(values, 0.05, 20.0)
+    if power != 1.0:
+        values = np.power(values, power)
+        powered_mean = float(np.mean(values))
+        if powered_mean <= 0.0 or not np.isfinite(powered_mean):
+            return np.ones_like(values, dtype=np.float32)
+        values = values / powered_mean
+    values = np.clip(values, clip_min, clip_max)
     return values.astype(np.float32)
 
 
@@ -1152,6 +1301,44 @@ def coordinate_gain_summary(
     }
 
 
+def save_encoder_checkpoint(
+    path: Path,
+    *,
+    args: argparse.Namespace,
+    model: DreamLitePostingEncoder,
+    task: str,
+    train_payload: dict[str, Any],
+    variant: str,
+) -> None:
+    state_dict = {
+        key: value.detach().cpu()
+        for key, value in model.state_dict().items()
+    }
+    checkpoint = {
+        'config': {
+            'active_dims': int(args.active_dims),
+            'coordinate_gain_clip': float(args.coordinate_gain_clip),
+            'hidden_dims': int(args.hidden_dims),
+            'packing_temperature': float(args.packing_temperature),
+            'residual_scale': float(args.residual_scale),
+            'support_importance_clip_max': float(
+                args.support_importance_clip_max,
+            ),
+            'support_importance_clip_min': float(
+                args.support_importance_clip_min,
+            ),
+            'support_importance_power': float(args.support_importance_power),
+            'support_score_mode': str(args.support_score_mode),
+            'task': task,
+            'variant': variant,
+        },
+        'state_dict': state_dict,
+        'training': train_payload,
+    }
+    path.parent.mkdir(parents=True, exist_ok=True)
+    torch.save(checkpoint, path)
+
+
 def train_encoder(
     *,
     doc_matrix: np.ndarray,
@@ -1170,6 +1357,7 @@ def train_encoder(
         active_dims=args.active_dims,
         coordinate_gain_clip=args.coordinate_gain_clip,
         support_weights=groups.support_weights,
+        packing_temperature=args.packing_temperature,
     ).to(device)
     optimizer = torch.optim.AdamW(
         model.parameters(),
@@ -1202,15 +1390,19 @@ def train_encoder(
     losses: list[float] = []
     listwise_losses: list[float] = []
     score_losses: list[float] = []
+    baseline_score_losses: list[float] = []
     utility_losses: list[float] = []
     top1_losses: list[float] = []
     topk_mass_losses: list[float] = []
+    topk_recall_losses: list[float] = []
     pairwise_losses: list[float] = []
     support_losses: list[float] = []
     validation_listwise_losses: list[float] = []
+    validation_baseline_score_losses: list[float] = []
     validation_utility_losses: list[float] = []
     validation_top1_losses: list[float] = []
     validation_topk_mass_losses: list[float] = []
+    validation_topk_recall_losses: list[float] = []
     validation_pairwise_losses: list[float] = []
     validation_support_losses: list[float] = []
     validation_active_recalls: list[float] = []
@@ -1233,9 +1425,11 @@ def train_encoder(
         epoch_loss = []
         epoch_listwise = []
         epoch_score = []
+        epoch_baseline_score = []
         epoch_utility = []
         epoch_top1 = []
         epoch_topk_mass = []
+        epoch_topk_recall = []
         epoch_pairwise = []
         epoch_support = []
         for query_indices, doc_indices, targets in loader:
@@ -1255,6 +1449,12 @@ def train_encoder(
                 args=args,
             )
             score_loss = standardized_score_loss(scores=scores, targets=targets)
+            baseline_score_loss = baseline_sparse_score_loss(
+                scores=scores,
+                query_rows=query_rows,
+                doc_rows=doc_rows,
+                active_dims=args.active_dims,
+            )
             utility_loss = dense_utility_attention_loss(
                 scores=scores,
                 targets=targets,
@@ -1266,6 +1466,11 @@ def train_encoder(
                 args=args,
             )
             topk_mass_loss = dense_topk_mass_loss(
+                scores=scores,
+                targets=targets,
+                args=args,
+            )
+            topk_recall_loss = dense_topk_recall_surrogate_loss(
                 scores=scores,
                 targets=targets,
                 args=args,
@@ -1284,9 +1489,11 @@ def train_encoder(
             loss = (
                 args.listwise_weight * listwise_loss
                 + args.score_weight * score_loss
+                + args.baseline_score_weight * baseline_score_loss
                 + args.utility_weight * utility_loss
                 + args.top1_weight * top1_loss
                 + args.topk_mass_weight * topk_mass_loss
+                + args.topk_recall_weight * topk_recall_loss
                 + args.pairwise_weight * pairwise_loss
                 + args.support_weight * support_loss
             )
@@ -1297,17 +1504,23 @@ def train_encoder(
             epoch_loss.append(float(loss.detach().cpu()))
             epoch_listwise.append(float(listwise_loss.detach().cpu()))
             epoch_score.append(float(score_loss.detach().cpu()))
+            epoch_baseline_score.append(
+                float(baseline_score_loss.detach().cpu()),
+            )
             epoch_utility.append(float(utility_loss.detach().cpu()))
             epoch_top1.append(float(top1_loss.detach().cpu()))
             epoch_topk_mass.append(float(topk_mass_loss.detach().cpu()))
+            epoch_topk_recall.append(float(topk_recall_loss.detach().cpu()))
             epoch_pairwise.append(float(pairwise_loss.detach().cpu()))
             epoch_support.append(float(support_loss.detach().cpu()))
         losses.append(mean(epoch_loss))
         listwise_losses.append(mean(epoch_listwise))
         score_losses.append(mean(epoch_score))
+        baseline_score_losses.append(mean(epoch_baseline_score))
         utility_losses.append(mean(epoch_utility))
         top1_losses.append(mean(epoch_top1))
         topk_mass_losses.append(mean(epoch_topk_mass))
+        topk_recall_losses.append(mean(epoch_topk_recall))
         pairwise_losses.append(mean(epoch_pairwise))
         support_losses.append(mean(epoch_support))
         validation = evaluate_objective(
@@ -1318,9 +1531,13 @@ def train_encoder(
             args=args,
         )
         validation_listwise_losses.append(validation['listwise_loss'])
+        validation_baseline_score_losses.append(
+            validation['baseline_score_loss'],
+        )
         validation_utility_losses.append(validation['utility_loss'])
         validation_top1_losses.append(validation['top1_loss'])
         validation_topk_mass_losses.append(validation['topk_mass_loss'])
+        validation_topk_recall_losses.append(validation['topk_recall_loss'])
         validation_pairwise_losses.append(validation['pairwise_loss'])
         validation_support_losses.append(validation['support_loss'])
         validation_active_recalls.append(validation['active_recall'])
@@ -1344,6 +1561,10 @@ def train_encoder(
         'coordinate_gain_summary': coordinate_gain_summary(model),
         'initial_validation_listwise_loss': round(
             initial['listwise_loss'],
+            6,
+        ),
+        'initial_validation_baseline_score_loss': round(
+            initial['baseline_score_loss'],
             6,
         ),
         'initial_validation_utility_loss': round(
@@ -1376,22 +1597,33 @@ def train_encoder(
         ),
         'listwise_losses': round_list(listwise_losses),
         'losses': round_list(losses),
+        'baseline_score_losses': round_list(baseline_score_losses),
         'pairwise_losses': round_list(pairwise_losses),
         'selected_epoch': int(best_epoch),
         'score_losses': round_list(score_losses),
+        'support_importance_clip_max': float(args.support_importance_clip_max),
+        'support_importance_clip_min': float(args.support_importance_clip_min),
+        'support_importance_power': float(args.support_importance_power),
         'support_score_mode': args.support_score_mode,
         'support_losses': round_list(support_losses),
         'support_weight_summary': support_weight_summary(groups.support_weights),
         'top1_losses': round_list(top1_losses),
         'topk_mass_losses': round_list(topk_mass_losses),
+        'topk_recall_losses': round_list(topk_recall_losses),
         'utility_losses': round_list(utility_losses),
         'train_groups': int(len(train_dataset)),
         'validation_groups': int(len(validation_dataset)),
         'validation_listwise_losses': round_list(validation_listwise_losses),
+        'validation_baseline_score_losses': round_list(
+            validation_baseline_score_losses,
+        ),
         'validation_utility_losses': round_list(validation_utility_losses),
         'validation_top1_losses': round_list(validation_top1_losses),
         'validation_topk_mass_losses': round_list(
             validation_topk_mass_losses,
+        ),
+        'validation_topk_recall_losses': round_list(
+            validation_topk_recall_losses,
         ),
         'validation_pairwise_losses': round_list(validation_pairwise_losses),
         'validation_support_losses': round_list(validation_support_losses),
@@ -1445,9 +1677,11 @@ def evaluate_objective(
     was_training = model.training
     model.eval()
     listwise_values = []
+    baseline_score_values = []
     utility_values = []
     top1_values = []
     topk_mass_values = []
+    topk_recall_values = []
     pairwise_values = []
     support_values = []
     active_values = []
@@ -1483,6 +1717,16 @@ def evaluate_objective(
                     ).detach().cpu(),
                 ),
             )
+            baseline_score_values.append(
+                float(
+                    baseline_sparse_score_loss(
+                        scores=scores,
+                        query_rows=query_rows,
+                        doc_rows=doc_rows,
+                        active_dims=args.active_dims,
+                    ).detach().cpu(),
+                ),
+            )
             utility_values.append(
                 float(
                     dense_utility_attention_loss(
@@ -1504,6 +1748,15 @@ def evaluate_objective(
             topk_mass_values.append(
                 float(
                     dense_topk_mass_loss(
+                        scores=scores,
+                        targets=targets,
+                        args=args,
+                    ).detach().cpu(),
+                ),
+            )
+            topk_recall_values.append(
+                float(
+                    dense_topk_recall_surrogate_loss(
                         scores=scores,
                         targets=targets,
                         args=args,
@@ -1551,6 +1804,7 @@ def evaluate_objective(
         model.train()
     return {
         'active_recall': mean(active_values),
+        'baseline_score_loss': mean(baseline_score_values),
         'listwise_loss': mean(listwise_values),
         'pairwise_loss': mean(pairwise_values),
         'support_loss': mean(support_values),
@@ -1558,6 +1812,7 @@ def evaluate_objective(
         'teacher_topk_recall': mean(teacher_topk_values),
         'top1_loss': mean(top1_values),
         'topk_mass_loss': mean(topk_mass_values),
+        'topk_recall_loss': mean(topk_recall_values),
         'utility_loss': mean(utility_values),
     }
 
@@ -1571,7 +1826,9 @@ def objective_selection_key(
         + args.selection_utility_weight * validation['utility_loss']
         + args.selection_top1_weight * validation['top1_loss']
         + args.selection_topk_mass_weight * validation['topk_mass_loss']
+        + args.selection_topk_recall_weight * validation['topk_recall_loss']
         + args.selection_pairwise_weight * validation['pairwise_loss']
+        + args.selection_baseline_score_weight * validation['baseline_score_loss']
     )
     return primary, validation['support_loss']
 
@@ -1660,6 +1917,46 @@ def dense_topk_mass_loss(
     return -torch.log(torch.clamp(mass, min=1.0e-8)).mean()
 
 
+def dense_topk_recall_surrogate_loss(
+    *,
+    scores: torch.Tensor,
+    targets: torch.Tensor,
+    args: argparse.Namespace,
+) -> torch.Tensor:
+    """Protect dense teacher top-k membership with a soft pairwise margin."""
+    top_k = min(max(1, int(args.topk_recall_k)), scores.shape[1] - 1)
+    if args.topk_recall_weight <= 0.0 or top_k <= 0:
+        return torch.zeros((), dtype=scores.dtype, device=scores.device)
+    target_top = torch.topk(targets, top_k, dim=1).indices
+    top_mask = torch.zeros_like(targets, dtype=torch.bool)
+    top_mask.scatter_(1, target_top, True)
+
+    top_scores = scores.gather(1, target_top)
+    top_targets = targets.gather(1, target_top)
+    tail_scores = scores.masked_fill(top_mask, float('-inf'))
+    tail_targets = targets.masked_fill(top_mask, float('-inf'))
+    tail_count = min(max(1, top_k), scores.shape[1] - top_k)
+    tail_indices = torch.topk(tail_targets, tail_count, dim=1).indices
+    tail_scores = tail_scores.gather(1, tail_indices)
+    tail_targets = tail_targets.gather(1, tail_indices)
+
+    score_delta = top_scores[:, :, None] - tail_scores[:, None, :]
+    target_delta = torch.clamp(
+        top_targets[:, :, None] - tail_targets[:, None, :],
+        min=0.0,
+    )
+    target_scale = torch.clamp(
+        target_delta.detach().mean(dim=(1, 2), keepdim=True),
+        min=1.0e-4,
+    )
+    pair_weights = torch.clamp(target_delta / target_scale, max=4.0)
+    raw_loss = F.softplus(-args.topk_recall_scale * score_delta)
+    return (raw_loss * pair_weights).sum() / torch.clamp(
+        pair_weights.sum(),
+        min=1.0,
+    )
+
+
 def dense_pairwise_order_loss(
     *,
     scores: torch.Tensor,
@@ -1732,6 +2029,30 @@ def standardized_score_loss(
     norm_scores = centered_scores / score_scale
     norm_targets = centered_targets / target_scale
     return ((norm_scores - norm_targets) ** 2).mean()
+
+
+def baseline_sparse_score_loss(
+    *,
+    scores: torch.Tensor,
+    query_rows: torch.Tensor,
+    doc_rows: torch.Tensor,
+    active_dims: int,
+) -> torch.Tensor:
+    """Anchor learned scores to the current dense-topk sparse surface."""
+    query_sparse = hard_topk_normalize(query_rows, active_dims)
+    doc_shape = doc_rows.shape
+    flat_docs = doc_rows.reshape(doc_shape[0] * doc_shape[1], doc_shape[2])
+    doc_sparse = hard_topk_normalize(flat_docs, active_dims)
+    doc_sparse = doc_sparse.reshape(
+        doc_shape[0],
+        doc_shape[1],
+        doc_shape[2],
+    )
+    baseline_scores = (query_sparse[:, None, :] * doc_sparse).sum(dim=-1)
+    return standardized_score_loss(
+        scores=scores,
+        targets=baseline_scores.detach(),
+    )
 
 
 def dense_support_loss(
@@ -2195,6 +2516,21 @@ def run_task(
             variant=variant,
             args=args,
         )
+        if args.checkpoint_root is not None:
+            checkpoint_path = (
+                args.checkpoint_root
+                / task
+                / f'{args.experiment_label}_{variant}.pt'
+            )
+            save_encoder_checkpoint(
+                checkpoint_path,
+                args=args,
+                model=model,
+                task=task,
+                train_payload=train_payload,
+                variant=variant,
+            )
+            train_payload['checkpoint'] = str(checkpoint_path)
         training[variant] = train_payload
         log(f'{task}: evaluate {variant}')
         batch_size = max(128, args.batch_size * 16)
@@ -2462,14 +2798,19 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
         ),
         f"- Active dims: `{payload['config']['active_dims']}`",
         f"- Coordinate gain clip: `{payload['config']['coordinate_gain_clip']}`",
+        f"- Packing temperature: `{payload['config']['packing_temperature']}`",
         f"- Support score mode: `{payload['config']['support_score_mode']}`",
         f"- Budget: `{payload['config']['budget']}`",
         f"- Teacher pool k: `{payload['config']['teacher_pool_k']}`",
         f"- Random negatives: `{payload['config']['random_negatives']}`",
+        f"- Baseline score weight: `{payload['config']['baseline_score_weight']}`",
         f"- Utility weight: `{payload['config']['utility_weight']}`",
         f"- Top1 weight: `{payload['config']['top1_weight']}`",
         f"- Top-k mass weight: `{payload['config']['topk_mass_weight']}`",
         f"- Top-k mass k: `{payload['config']['topk_mass_k']}`",
+        f"- Top-k recall weight: `{payload['config']['topk_recall_weight']}`",
+        f"- Top-k recall k: `{payload['config']['topk_recall_k']}`",
+        f"- Top-k recall scale: `{payload['config']['topk_recall_scale']}`",
         f"- Pairwise weight: `{payload['config']['pairwise_weight']}`",
         (
             f"- Selection utility weight: "
@@ -2484,8 +2825,16 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
             f"`{payload['config']['selection_topk_mass_weight']}`"
         ),
         (
+            f"- Selection top-k recall weight: "
+            f"`{payload['config']['selection_topk_recall_weight']}`"
+        ),
+        (
             f"- Selection pairwise weight: "
             f"`{payload['config']['selection_pairwise_weight']}`"
+        ),
+        (
+            f"- Selection baseline score weight: "
+            f"`{payload['config']['selection_baseline_score_weight']}`"
         ),
         f"- Epochs: `{payload['config']['epochs']}`",
         '',
@@ -2551,13 +2900,19 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
                 )
             lines.append(f"- losses: `{row['losses']}`")
             lines.append(f"- listwise: `{row['listwise_losses']}`")
+            lines.append(f"- baseline score: `{row['baseline_score_losses']}`")
             lines.append(f"- utility: `{row['utility_losses']}`")
             lines.append(f"- top1: `{row['top1_losses']}`")
             lines.append(f"- top-k mass: `{row['topk_mass_losses']}`")
+            lines.append(f"- top-k recall: `{row['topk_recall_losses']}`")
             lines.append(f"- pairwise: `{row['pairwise_losses']}`")
             lines.append(f"- support: `{row['support_losses']}`")
             lines.append(
                 f"- validation listwise: `{row['validation_listwise_losses']}`",
+            )
+            lines.append(
+                f"- validation baseline score: "
+                f"`{row['validation_baseline_score_losses']}`",
             )
             lines.append(
                 f"- validation utility: "
@@ -2570,6 +2925,10 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
             lines.append(
                 f"- validation top-k mass: "
                 f"`{row['validation_topk_mass_losses']}`",
+            )
+            lines.append(
+                f"- validation top-k recall: "
+                f"`{row['validation_topk_recall_losses']}`",
             )
             lines.append(
                 f"- validation pairwise: "
@@ -2590,6 +2949,8 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
                 f"- validation teacher top1 agreement: "
                 f"`{row['validation_teacher_top1_agreements']}`",
             )
+            if row.get('checkpoint') is not None:
+                lines.append(f"- checkpoint: `{row['checkpoint']}`")
             lines.append('')
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('\n'.join(lines) + '\n', encoding='utf-8')
@@ -2607,10 +2968,16 @@ def main() -> None:
     payload = {
         'config': {
             'active_dims': int(args.active_dims),
+            'baseline_score_weight': float(args.baseline_score_weight),
             'baseline_transforms': args.baseline_transforms,
             'bm25_alphas_unused': args.bm25_alphas,
             'bm25_budget_unused': float(args.bm25_budget),
             'budget': float(args.budget),
+            'checkpoint_root': (
+                None
+                if args.checkpoint_root is None
+                else str(args.checkpoint_root)
+            ),
             'coordinate_gain_clip': float(args.coordinate_gain_clip),
             'doc_limit': int(args.doc_limit),
             'epochs': int(args.epochs),
@@ -2650,6 +3017,7 @@ def main() -> None:
             'min_teacher_topk_recall': float(args.min_teacher_topk_recall),
             'negative_mode': args.negative_mode,
             'overlap_gate_min_delta': float(args.overlap_gate_min_delta),
+            'packing_temperature': float(args.packing_temperature),
             'pairwise_scale': float(args.pairwise_scale),
             'pairwise_weight': float(args.pairwise_weight),
             'pairwise_winners': int(args.pairwise_winners),
@@ -2663,7 +3031,13 @@ def main() -> None:
             'selection_topk_mass_weight': float(
                 args.selection_topk_mass_weight,
             ),
+            'selection_topk_recall_weight': float(
+                args.selection_topk_recall_weight,
+            ),
             'selection_pairwise_weight': float(args.selection_pairwise_weight),
+            'selection_baseline_score_weight': float(
+                args.selection_baseline_score_weight,
+            ),
             'selector_query_fraction': float(args.selector_query_fraction),
             'selector_coverage_gate_k': int(args.selector_coverage_gate_k),
             'selector_coverage_min_delta': float(
@@ -2687,6 +3061,13 @@ def main() -> None:
                 args.selector_utility_temperature,
             ),
             'support_weight': float(args.support_weight),
+            'support_importance_clip_max': float(
+                args.support_importance_clip_max,
+            ),
+            'support_importance_clip_min': float(
+                args.support_importance_clip_min,
+            ),
+            'support_importance_power': float(args.support_importance_power),
             'support_score_mode': args.support_score_mode,
             'tasks': tasks,
             'target_doc_rank': int(args.target_doc_rank),
@@ -2697,6 +3078,9 @@ def main() -> None:
             'top1_weight': float(args.top1_weight),
             'topk_mass_k': int(args.topk_mass_k),
             'topk_mass_weight': float(args.topk_mass_weight),
+            'topk_recall_k': int(args.topk_recall_k),
+            'topk_recall_scale': float(args.topk_recall_scale),
+            'topk_recall_weight': float(args.topk_recall_weight),
             'train_query_fraction': float(args.train_query_fraction),
             'utility_weight': float(args.utility_weight),
             'validation_fraction': float(args.validation_fraction),

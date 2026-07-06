@@ -61,6 +61,8 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--dsn', default=DEFAULT_DSN)
     parser.add_argument('--surface', default='shared15')
+    parser.add_argument('--source-prefix', default='P1')
+    parser.add_argument('--zero-source-name', default='M549U')
     parser.add_argument('--datasets', default='')
     parser.add_argument('--doc-atom-root', type=Path, required=True)
     parser.add_argument('--query-atom-root', type=Path)
@@ -123,6 +125,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--semantic-normalizer', default='zscore')
     parser.add_argument('--rrf-k', type=float, default=60.0)
     parser.add_argument('--query-id-field', default='id')
+    parser.add_argument('--query-ids-file', type=Path)
     parser.add_argument('--k', type=int, default=1000)
     parser.add_argument('--limit-queries', type=int, default=0)
     parser.add_argument('--skip-missing', action='store_true')
@@ -213,10 +216,15 @@ def format_path(
     return root / path
 
 
-def source_name(alpha: float) -> str:
+def source_name(
+    alpha: float,
+    *,
+    source_prefix: str = 'P1',
+    zero_source_name: str = 'M549U',
+) -> str:
     if abs(alpha) <= 1.0e-12:
-        return 'M549U'
-    return f'P1-{alpha_label(alpha)}'
+        return zero_source_name
+    return f'{source_prefix}-{alpha_label(alpha)}'
 
 
 def bm25_index_name(args: argparse.Namespace, dataset: str, doc_table: str) -> str:
@@ -269,9 +277,15 @@ def macro_by_source(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
     return macro
 
 
-def recommendation(macro: dict[str, dict[str, Any]]) -> str:
-    a010 = macro.get('P1-a010')
-    a0125 = macro.get('P1-a0125')
+def recommendation(
+    macro: dict[str, dict[str, Any]],
+    *,
+    source_prefix: str = 'P1',
+) -> str:
+    a010_label = f'{source_prefix}-a010'
+    a0125_label = f'{source_prefix}-a0125'
+    a010 = macro.get(a010_label)
+    a0125 = macro.get(a0125_label)
     if a010 is None or a0125 is None:
         return 'keep P1-a010 as frozen default; fixed-alpha evidence incomplete.'
 
@@ -288,8 +302,8 @@ def recommendation(macro: dict[str, dict[str, Any]]) -> str:
         >= float(a010.get('mrr_at_20') or 0.0)
     )
     if ndcg_better and recall_ok and mrr_ok:
-        return 'promote P1-a0125 as fixed candidate on this surface.'
-    return 'keep P1-a010 as frozen P1 default on this surface.'
+        return f'promote {a0125_label} as fixed candidate on this surface.'
+    return f'keep {a010_label} as frozen default on this surface.'
 
 
 def metric_cell(value: Any) -> str:
@@ -506,6 +520,7 @@ def eval_args(
         query_mode=args.query_mode,
         query_atoms_jsonl=query_atoms_jsonl,
         query_id_field=args.query_id_field,
+        query_ids_file=args.query_ids_file,
         postings_head_atom_batch_size=args.postings_head_atom_batch_size,
         postings_head_size=args.postings_head_size,
         rrf_k=args.rrf_k,
@@ -561,7 +576,11 @@ def run_dataset_alpha(
         for path in (doc_atoms, query_atoms)
         if not path.exists()
     ]
-    source = source_name(alpha)
+    source = source_name(
+        alpha,
+        source_prefix=args.source_prefix,
+        zero_source_name=args.zero_source_name,
+    )
     unit_dir = args.output_root / args.surface / dataset / source
     if args.plan_only:
         publish_payload = planned_publish_payload(
@@ -739,11 +758,17 @@ def build_payload(args: argparse.Namespace) -> dict[str, Any]:
             'query_mode': args.query_mode,
             'query_atom_pattern': args.query_atom_pattern,
             'query_atom_root': str(args.query_atom_root or args.doc_atom_root),
+            'query_ids_file': (
+                str(args.query_ids_file)
+                if args.query_ids_file is not None else None
+            ),
             'reuse_loaded_atom_table': bool(args.reuse_loaded_atom_table),
             'semantic_backend': args.semantic_backend,
+            'source_prefix': args.source_prefix,
             'postings_head_size': args.postings_head_size,
             'postings_head_atom_batch_size': args.postings_head_atom_batch_size,
             'table_backend_shared_alpha': args.table_backend_shared_alpha or None,
+            'zero_source_name': args.zero_source_name,
             'skip_build_plan': bool(args.skip_build_plan),
         },
         'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
@@ -758,7 +783,10 @@ def build_payload(args: argparse.Namespace) -> dict[str, Any]:
             'schema': 'm603_p1_native_fixed_alpha_matrix_v1',
             'source_boundary': 'fixed P1 alpha only; no learned gate',
         },
-        'recommendation': recommendation(macro),
+        'recommendation': recommendation(
+            macro,
+            source_prefix=args.source_prefix,
+        ),
         'rows': rows,
         'skipped': skipped,
         'surface': args.surface,

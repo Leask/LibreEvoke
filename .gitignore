@@ -8,6 +8,7 @@
 /upstream_bm25s/
 /dist/
 /.local/
+/data/
 /outputs/**/*.npz
 /runs/
 /outputs/m575_selector_gate_sweep/m575_selector_gate_sweep.json

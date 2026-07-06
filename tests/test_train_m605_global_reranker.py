@@ -3,6 +3,7 @@ from scripts.train_m605_global_reranker import feature_vector
 from scripts.train_m605_global_reranker import metrics_for_query
 from scripts.train_m605_global_reranker import stable_query_split
 from scripts.train_m605_global_reranker import train_model
+from scripts.train_m605_global_reranker import evaluate_rows
 
 import numpy as np
 
@@ -182,3 +183,61 @@ def test_train_pairwise_linear_prefers_positive_candidate() -> None:
         feature_vector({'fused_rank': 150, 'p1_score': 3.0}),
     ], dtype=np.float64))
     assert scores[1] > scores[0]
+
+
+def test_evaluate_rows_can_preserve_top_k_before_reranking() -> None:
+    class ScoreByP1:
+        def decision_function(self, matrix):
+            return matrix[:, FEATURES.index('p1_score')]
+
+    rows = [
+        {
+            'candidate_present': True,
+            'dataset': 'toy',
+            'doc_id': 'd1',
+            'fused_rank': 1,
+            'label': 0,
+            'p1_score': 0.0,
+            'query_id': 'q1',
+            'rel_score': 0.0,
+            'split': 'eval',
+        },
+        {
+            'candidate_present': True,
+            'dataset': 'toy',
+            'doc_id': 'd2',
+            'fused_rank': 2,
+            'label': 0,
+            'p1_score': 0.0,
+            'query_id': 'q1',
+            'rel_score': 0.0,
+            'split': 'eval',
+        },
+        {
+            'candidate_present': True,
+            'dataset': 'toy',
+            'doc_id': 'd3',
+            'fused_rank': 3,
+            'label': 1,
+            'p1_score': 10.0,
+            'query_id': 'q1',
+            'rel_score': 1.0,
+            'split': 'eval',
+        },
+    ]
+
+    free = evaluate_rows(
+        rows,
+        model=ScoreByP1(),
+        preserve_top_k=0,
+        split='eval',
+    )
+    guarded = evaluate_rows(
+        rows,
+        model=ScoreByP1(),
+        preserve_top_k=1,
+        split='eval',
+    )
+
+    assert free['macro']['mrr_at_20'] == 1.0
+    assert guarded['macro']['mrr_at_20'] == 0.5

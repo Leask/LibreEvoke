@@ -20,6 +20,7 @@ import numpy as np
 from research_sae_m549u_encode_jsonl import (
     M549_TAIL_GAMMA,
     M549_TAIL_IDENTITY_DIMS,
+    active_indices_and_values,
     apply_trained_compiler,
     l2_normalize,
     load_trained_compiler,
@@ -42,8 +43,27 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--batch-size', type=int, default=1024)
     parser.add_argument('--line-start', type=int, default=1)
     parser.add_argument('--line-end', type=int, default=0)
+    parser.add_argument(
+        '--support-mode',
+        choices=('auto', 'root_identity', 'tail_power_static', 'trained_checkpoint'),
+        default='auto',
+        help=(
+            'Support-vector source. auto preserves historical behavior: use '
+            'a trained compiler when --compiler-checkpoint is set, otherwise '
+            'use the static M549U tail-power transform.'
+        ),
+    )
     parser.add_argument('--compiler-checkpoint', type=Path)
     parser.add_argument('--compiler-device', default='cpu')
+    parser.add_argument(
+        '--compiler-projection-side',
+        choices=('doc', 'query'),
+        default='doc',
+        help=(
+            'Projection side for DreamLite-style trained checkpoints. '
+            'Historical M549U compiler checkpoints ignore this option.'
+        ),
+    )
     parser.add_argument('--compiler-name', default='m549u_active_locked')
     parser.add_argument(
         '--tail-identity-dims',
@@ -52,8 +72,21 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--tail-gamma', type=float, default=M549_TAIL_GAMMA)
     parser.add_argument('--product-atom-active-dims', type=int, default=128)
+    parser.add_argument(
+        '--atom-emission-mode',
+        choices=('matched_sign_positive', 'signed_dot_query_dual'),
+        default='matched_sign_positive',
+        help=(
+            'matched_sign_positive preserves historical nonnegative '
+            'evidence atoms. signed_dot_query_dual emits both signs per '
+            'active query coordinate so native postings match sparse signed '
+            'dot against matched-sign document atoms.'
+        ),
+    )
+    parser.add_argument('--atom-namespace', default='m549u_signed_coordinate_v1')
     parser.add_argument('--semantic-atom-scale', type=float, default=1.0)
     parser.add_argument('--semantic-atom-source', type=int, default=1)
+    parser.add_argument('--semantic-source-name', default='m549u_semantic')
     parser.add_argument('--max-text-chars', type=int, default=6000)
     parser.add_argument('--include-root', action='store_true')
     parser.add_argument('--resume', action='store_true')
@@ -90,6 +123,15 @@ def validate_args(args: argparse.Namespace) -> None:
         raise ValueError('--semantic-atom-scale must be positive')
     if not 0 <= args.semantic_atom_source <= 255:
         raise ValueError('--semantic-atom-source must be in [0, 255]')
+    if args.support_mode == 'root_identity' and args.compiler_checkpoint is not None:
+        raise ValueError('--support-mode root_identity cannot use a compiler')
+    if (
+        args.support_mode == 'tail_power_static'
+        and args.compiler_checkpoint is not None
+    ):
+        raise ValueError('--support-mode tail_power_static cannot use a compiler')
+    if args.support_mode == 'trained_checkpoint' and args.compiler_checkpoint is None:
+        raise ValueError('--support-mode trained_checkpoint requires a compiler')
     if args.compiler_checkpoint is not None and not args.compiler_checkpoint.exists():
         raise FileNotFoundError(args.compiler_checkpoint)
 
@@ -100,6 +142,7 @@ def compiler_bundle(args: argparse.Namespace) -> tuple[Any, dict[str, Any]] | No
     return load_trained_compiler(
         args.compiler_checkpoint,
         device_name=args.compiler_device,
+        projection_side=args.compiler_projection_side,
     )
 
 
@@ -110,7 +153,23 @@ def support_matrix_from_roots(
     bundle: tuple[Any, dict[str, Any]] | None,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, Any]]:
     root_matrix = l2_normalize(np.asarray(roots, dtype=np.float32))
-    if bundle is None:
+    if args.support_mode == 'auto':
+        support_mode = 'trained_checkpoint' if bundle is not None else 'tail_power_static'
+    else:
+        support_mode = args.support_mode
+
+    if support_mode == 'root_identity':
+        support = root_matrix.copy()
+        compiler_config = {
+            'checkpoint': None,
+            'input_root_field': args.root_field,
+            'mode': 'root_identity_from_precomputed_root',
+            'root_normalized': True,
+            'tail_gamma': None,
+            'tail_identity_dims': root_matrix.shape[1],
+            'transform': 'root_identity',
+        }
+    elif support_mode == 'tail_power_static':
         support = m549_tail_support_target(
             root_matrix,
             tail_gamma=args.tail_gamma,
@@ -123,8 +182,11 @@ def support_matrix_from_roots(
             'root_normalized': True,
             'tail_gamma': args.tail_gamma,
             'tail_identity_dims': args.tail_identity_dims,
+            'transform': f'tail:{args.tail_identity_dims}:{args.tail_gamma}',
         }
     else:
+        if bundle is None:
+            raise ValueError('trained support mode requires a compiler bundle')
         compiler, checkpoint = bundle
         support = apply_trained_compiler(
             root_matrix,
@@ -137,9 +199,11 @@ def support_matrix_from_roots(
             'config': dict(checkpoint.get('config') or {}),
             'input_root_field': args.root_field,
             'mode': 'trained_checkpoint_from_precomputed_root',
+            'projection_side': args.compiler_projection_side,
             'root_normalized': True,
             'tail_gamma': args.tail_gamma,
             'tail_identity_dims': args.tail_identity_dims,
+            'transform': f'trained:{args.compiler_checkpoint}',
         }
     return root_matrix, support, compiler_config
 
@@ -150,6 +214,64 @@ def row_root(row: dict[str, Any], *, args: argparse.Namespace) -> list[float]:
         row_id = row.get(args.id_field, '<missing-id>')
         raise ValueError(f'{row_id}: missing non-empty {args.root_field}')
     return [float(value) for value in root]
+
+
+def signed_dot_query_dual_atoms(
+    vector: np.ndarray,
+    *,
+    active_dims: int,
+    scale: float,
+    source: int,
+) -> tuple[list[int], list[float], list[int]]:
+    """Emit query atoms that make matched postings compute signed dot."""
+
+    indices, values = active_indices_and_values(vector, active_dims)
+    atom_ids: list[int] = []
+    atom_weights: list[float] = []
+    atom_sources: list[int] = []
+    for index, value in zip(indices, values, strict=True):
+        value = float(value)
+        if value == 0.0 or not np.isfinite(value):
+            continue
+        dim = int(index)
+        magnitude = abs(value) * scale
+        if value > 0.0:
+            signed_pairs = (
+                (2 * dim, magnitude),
+                (2 * dim + 1, -magnitude),
+            )
+        else:
+            signed_pairs = (
+                (2 * dim, -magnitude),
+                (2 * dim + 1, magnitude),
+            )
+        for atom_id, atom_weight in signed_pairs:
+            atom_ids.append(atom_id)
+            atom_weights.append(float(atom_weight))
+            atom_sources.append(source)
+    return atom_ids, atom_weights, atom_sources
+
+
+def emit_product_atoms(
+    vector: np.ndarray,
+    *,
+    args: argparse.Namespace,
+) -> tuple[list[int], list[float], list[int]]:
+    if args.atom_emission_mode == 'matched_sign_positive':
+        return signed_coordinate_product_atoms(
+            vector,
+            active_dims=args.product_atom_active_dims,
+            scale=args.semantic_atom_scale,
+            source=args.semantic_atom_source,
+        )
+    if args.atom_emission_mode == 'signed_dot_query_dual':
+        return signed_dot_query_dual_atoms(
+            vector,
+            active_dims=args.product_atom_active_dims,
+            scale=args.semantic_atom_scale,
+            source=args.semantic_atom_source,
+        )
+    raise ValueError(f'unknown atom emission mode: {args.atom_emission_mode}')
 
 
 def write_batch(
@@ -175,11 +297,9 @@ def write_batch(
         if not isinstance(metadata, dict):
             metadata = {}
         text = truncate_text(str(row.get(args.text_field) or ''), args.max_text_chars)
-        atom_ids, atom_weights, atom_sources = signed_coordinate_product_atoms(
+        atom_ids, atom_weights, atom_sources = emit_product_atoms(
             support_vector,
-            active_dims=args.product_atom_active_dims,
-            scale=args.semantic_atom_scale,
-            source=args.semantic_atom_source,
+            args=args,
         )
         payload: dict[str, Any] = {
             'atom_ids': atom_ids,
@@ -187,12 +307,13 @@ def write_batch(
             'atom_metadata': {
                 'active_dims': args.product_atom_active_dims,
                 'atom_id_convention': 'signed_coordinate_v1',
-                'namespace': 'm549u_signed_coordinate_v1',
+                'namespace': args.atom_namespace,
                 'negative_atom_id': '2 * dim + 1',
+                'emission_mode': args.atom_emission_mode,
                 'positive_atom_id': '2 * dim',
                 'semantic_atom_scale': args.semantic_atom_scale,
                 'semantic_atom_source': args.semantic_atom_source,
-                'source_name': 'm549u_semantic',
+                'source_name': args.semantic_source_name,
             },
             'atom_sources': atom_sources,
             'atom_weights': atom_weights,
@@ -208,9 +329,8 @@ def write_batch(
                     'root_source': 'precomputed_jsonl_embedding',
                     'tail_gamma': args.tail_gamma,
                     'tail_identity_dims': args.tail_identity_dims,
-                    'transform': (
-                        f'tail:{args.tail_identity_dims}:{args.tail_gamma}'
-                    ),
+                    'support_mode': compiler_config['mode'],
+                    'transform': compiler_config['transform'],
                 },
             },
             'text': text,

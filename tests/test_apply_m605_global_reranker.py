@@ -77,6 +77,7 @@ def test_saved_reranker_reorders_native_candidate_rows(tmp_path) -> None:
         model_blend_alpha=1.0,
         output_json=tmp_path / 'out.json',
         output_md=tmp_path / 'out.md',
+        preserve_top_k=0,
         source_label='P1-a0125+M605',
         surface='smoke',
     ))
@@ -188,6 +189,7 @@ def test_saved_reranker_alpha_zero_keeps_baseline_order(tmp_path) -> None:
         model_json=model_path,
         output_json=tmp_path / 'out.json',
         output_md=tmp_path / 'out.md',
+        preserve_top_k=0,
         source_label='P1-a0125+M605-a0',
         surface='smoke',
     ))

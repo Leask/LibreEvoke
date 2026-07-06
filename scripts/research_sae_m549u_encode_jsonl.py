@@ -256,6 +256,7 @@ def load_trained_compiler(
     checkpoint_path: Path,
     *,
     device_name: str,
+    projection_side: str = 'doc',
 ) -> tuple[Any, dict[str, Any]]:
     import math
 
@@ -438,10 +439,86 @@ def load_trained_compiler(
             support = root + self.delta_scale * self.net(root)
             return F.normalize(support, dim=1, eps=1.0e-12)
 
+    class DreamLiteProjectionCompiler(nn.Module):
+        def __init__(
+            self,
+            *,
+            active_dims: int,
+            coordinate_gain_clip: float,
+            dense_dims: int,
+            hidden_dims: int,
+            packing_temperature: float,
+            residual_scale: float,
+            side: str,
+            state_dict: dict[str, Any],
+            variant: str,
+        ) -> None:
+            super().__init__()
+            from research_sae_m551_dream_lite_posting import (
+                DreamLitePostingEncoder,
+            )
+
+            if side not in {'doc', 'query'}:
+                raise ValueError(
+                    'DreamLite compiler projection side must be doc or query',
+                )
+            support_weights = None
+            if 'support_weights' in state_dict:
+                support_weights = state_dict['support_weights']
+                if hasattr(support_weights, 'detach'):
+                    support_weights = support_weights.detach().cpu().numpy()
+            self.side = side
+            self.encoder = DreamLitePostingEncoder(
+                dense_dims,
+                hidden_dims,
+                residual_scale,
+                variant,
+                active_dims,
+                coordinate_gain_clip,
+                support_weights=support_weights,
+                packing_temperature=packing_temperature,
+            )
+            self.encoder.load_state_dict(state_dict)
+
+        def forward(self, dense: torch.Tensor) -> torch.Tensor:
+            root = F.normalize(dense.float(), dim=1, eps=1.0e-12)
+            if self.side == 'query':
+                return self.encoder.project_queries(root)
+            return self.encoder.project_docs(root)
+
+    def infer_dream_lite_dense_dims(state_dict: dict[str, Any]) -> int:
+        preferred_keys = [
+            'doc_layer.norm.weight',
+            'query_layer.norm.weight',
+            'doc_layer.log_gain',
+            'query_layer.log_gain',
+            'support_weights',
+        ]
+        for key in preferred_keys:
+            tensor = state_dict.get(key)
+            if tensor is not None and hasattr(tensor, 'shape') and tensor.ndim == 1:
+                return int(tensor.shape[0])
+        for tensor in state_dict.values():
+            if not hasattr(tensor, 'shape'):
+                continue
+            if tensor.ndim == 2:
+                return int(max(tensor.shape))
+            if tensor.ndim == 1:
+                return int(tensor.shape[0])
+        return 0
+
     checkpoint = torch.load(checkpoint_path, map_location='cpu')
     config = dict(checkpoint.get('config') or {})
     mode = str(config.get('compiler_mode') or '')
-    dense_dims = int(config.get('dense_dims') or 0)
+    state_dict = checkpoint['state_dict']
+    if not mode and config.get('variant'):
+        mode = 'dream_lite_projection'
+    dense_dims = int(
+        config.get('dense_dims')
+        or config.get('input_dims')
+        or infer_dream_lite_dense_dims(state_dict)
+        or 0
+    )
     if dense_dims <= 0:
         raise ValueError('compiler checkpoint is missing dense_dims')
     if mode == 'tail_power':
@@ -466,9 +543,22 @@ def load_trained_compiler(
             dropout=float(config.get('dropout') or 0.0),
             hidden_dims=int(config.get('delta_hidden_dims') or 0),
         )
+    elif mode == 'dream_lite_projection':
+        compiler = DreamLiteProjectionCompiler(
+            active_dims=int(config.get('active_dims') or 128),
+            coordinate_gain_clip=float(config.get('coordinate_gain_clip') or 0.0),
+            dense_dims=dense_dims,
+            hidden_dims=int(config.get('hidden_dims') or 0),
+            packing_temperature=float(config.get('packing_temperature') or 0.08),
+            residual_scale=float(config.get('residual_scale') or 0.0),
+            side=str(projection_side),
+            state_dict=state_dict,
+            variant=str(config.get('variant') or ''),
+        )
     else:
         raise ValueError(f'unsupported compiler mode in checkpoint: {mode}')
-    compiler.load_state_dict(checkpoint['state_dict'])
+    if mode != 'dream_lite_projection':
+        compiler.load_state_dict(state_dict)
     device = torch.device(device_name)
     compiler.to(device)
     compiler.eval()

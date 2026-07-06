@@ -46,6 +46,12 @@ def parse_args() -> argparse.Namespace:
             '0 keeps baseline order, 1 uses the saved model directly.'
         ),
     )
+    parser.add_argument(
+        '--preserve-top-k',
+        type=int,
+        default=0,
+        help='Keep the baseline top-k order fixed before reranking the tail.',
+    )
     return parser.parse_args()
 
 
@@ -257,6 +263,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         rows,
         model=model,
         model_blend_alpha=float(args.model_blend_alpha),
+        preserve_top_k=int(getattr(args, 'preserve_top_k', 0)),
         split='eval',
     )
     payload = {
@@ -272,6 +279,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         'm605_reranker': reranked,
         'model_blend_alpha': float(args.model_blend_alpha),
         'model_json': str(args.model_json),
+        'preserve_top_k': int(getattr(args, 'preserve_top_k', 0)),
         'query_count': baseline['query_count'],
         'schema': 'm605_saved_reranker_eval_v1',
         'source_label': source_label,

@@ -53,6 +53,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--gbdt-estimators', type=int, default=24)
     parser.add_argument('--gbdt-learning-rate', type=float, default=0.05)
     parser.add_argument('--gbdt-max-depth', type=int, default=2)
+    parser.add_argument(
+        '--model-blend-alpha',
+        type=float,
+        default=1.0,
+        help='Blend model score with baseline rank score during eval.',
+    )
+    parser.add_argument(
+        '--preserve-top-k',
+        type=int,
+        default=0,
+        help='Keep the baseline top-k order fixed before reranking the tail.',
+    )
     parser.add_argument('--pairwise-hard-negatives', type=int, default=32)
     parser.add_argument('--pairwise-max-pairs-per-query', type=int, default=256)
     parser.add_argument('--pairwise-positive-rank-min', type=int, default=0)
@@ -239,8 +251,11 @@ def evaluate_rows(
     *,
     model: Any | None,
     model_blend_alpha: float = 1.0,
+    preserve_top_k: int = 0,
     split: str,
 ) -> dict[str, Any]:
+    if preserve_top_k < 0:
+        raise ValueError('preserve_top_k must be non-negative')
     grouped: dict[str, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         if row['split'] == split:
@@ -261,8 +276,17 @@ def evaluate_rows(
         candidate_doc_ids = {str(row['doc_id']) for row in candidate_rows}
         if not candidate_rows:
             ranked = []
-        elif model is None:
+        elif model is None or preserve_top_k >= len(candidate_rows):
             ranked = sorted(
+                candidate_rows,
+                key=lambda row: (
+                    row.get('fused_rank') is None,
+                    int(row.get('fused_rank') or 1_000_000_000),
+                        str(row['doc_id']),
+                    ),
+            )
+        else:
+            baseline_ranked = sorted(
                 candidate_rows,
                 key=lambda row: (
                     row.get('fused_rank') is None,
@@ -270,16 +294,22 @@ def evaluate_rows(
                     str(row['doc_id']),
                 ),
             )
-        else:
+            preserved = baseline_ranked[:preserve_top_k]
+            preserved_doc_ids = {str(row['doc_id']) for row in preserved}
+            rerankable = [
+                row
+                for row in candidate_rows
+                if str(row['doc_id']) not in preserved_doc_ids
+            ]
             scores = reranker_scores(
-                candidate_rows,
+                rerankable,
                 model=model,
                 model_blend_alpha=model_blend_alpha,
             )
-            ranked = [
+            ranked = preserved + [
                 row
                 for _score, row in sorted(
-                    zip(scores, candidate_rows, strict=True),
+                    zip(scores, rerankable, strict=True),
                     key=lambda item: (
                         -float(item[0]),
                         int(item[1].get('fused_rank') or 1_000_000_000),
@@ -538,6 +568,8 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
         '# M605-A Global Reranker',
         '',
         f"- Model kind: `{payload['model_kind']}`",
+        f"- Model blend alpha: `{payload['model_blend_alpha']}`",
+        f"- Preserve top-k: `{payload['preserve_top_k']}`",
         f"- Train queries: `{payload['train_query_count']}`",
         f"- Eval queries: `{payload['eval_query_count']}`",
         f"- Train candidate rows: `{payload['train_candidate_rows']}`",
@@ -710,7 +742,13 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         regularization_c=args.regularization_c,
     )
     baseline = evaluate_rows(rows, model=None, split='eval')
-    reranked = evaluate_rows(rows, model=model, split='eval')
+    reranked = evaluate_rows(
+        rows,
+        model=model,
+        model_blend_alpha=args.model_blend_alpha,
+        preserve_top_k=args.preserve_top_k,
+        split='eval',
+    )
     train_candidate_rows = sum(
         1
         for row in rows
@@ -723,9 +761,11 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         'eval_query_count': sum(1 for split in query_splits.values() if split == 'eval'),
         'features': list(FEATURES),
         'input_jsonl': [str(path) for path in args.input_jsonl],
+        'model_blend_alpha': args.model_blend_alpha,
         'model_kind': args.model_kind,
         'm605_logistic': reranked,
         'm605_reranker': reranked,
+        'preserve_top_k': args.preserve_top_k,
         'gbdt_estimators': args.gbdt_estimators,
         'gbdt_learning_rate': args.gbdt_learning_rate,
         'gbdt_max_depth': args.gbdt_max_depth,
