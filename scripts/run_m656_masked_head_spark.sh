@@ -49,12 +49,17 @@ export WEIGHT_DECAY="${WEIGHT_DECAY:-1.0e-5}"
 export CROSSING_WEIGHT="${CROSSING_WEIGHT:-1.0}"
 export PROTECTED_DROP_WEIGHT_TRAIN="${PROTECTED_DROP_WEIGHT_TRAIN:-5.0}"
 export PROTECTED_MSE_WEIGHT="${PROTECTED_MSE_WEIGHT:-0.5}"
+export SUPPORT_RANK_WEIGHT="${SUPPORT_RANK_WEIGHT:-0.0}"
+export SUPPORT_RANK_MARGIN="${SUPPORT_RANK_MARGIN:-0.0}"
+export SUPPORT_RANK_NEGATIVES="${SUPPORT_RANK_NEGATIVES:-128}"
 export DELTA_L2_WEIGHT="${DELTA_L2_WEIGHT:-0.10}"
 export ACTIVATION_L1_WEIGHT="${ACTIVATION_L1_WEIGHT:-0.02}"
 export PAIRWISE_MARGIN="${PAIRWISE_MARGIN:-0.01}"
 export PROTECTED_MARGIN="${PROTECTED_MARGIN:-0.0}"
 export HARD_NEGATIVES="${HARD_NEGATIVES:-64}"
 export PROJECT_BATCH_SIZE="${PROJECT_BATCH_SIZE:-256}"
+export REPORT_NAME="${REPORT_NAME:-ii42-m656-masked-head-report.md}"
+export STAGE_LABEL="${STAGE_LABEL:-M656 / Retrieval-Constrained Masked Head}"
 
 mkdir -p "$RUN_DIR"
 
@@ -99,6 +104,9 @@ ARGS=(
     --crossing-weight "$CROSSING_WEIGHT"
     --protected-drop-weight-train "$PROTECTED_DROP_WEIGHT_TRAIN"
     --protected-mse-weight "$PROTECTED_MSE_WEIGHT"
+    --support-rank-weight "$SUPPORT_RANK_WEIGHT"
+    --support-rank-margin "$SUPPORT_RANK_MARGIN"
+    --support-rank-negatives "$SUPPORT_RANK_NEGATIVES"
     --delta-l2-weight "$DELTA_L2_WEIGHT"
     --activation-l1-weight "$ACTIVATION_L1_WEIGHT"
     --pairwise-margin "$PAIRWISE_MARGIN"
@@ -107,6 +115,8 @@ ARGS=(
     --project-batch-size "$PROJECT_BATCH_SIZE"
     --seed "$SEED"
     --run-name "$RUN_NAME"
+    --report-name "$REPORT_NAME"
+    --stage-label "$STAGE_LABEL"
 )
 
 if [[ "$USE_DOCKER" == "1" ]]; then

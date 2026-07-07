@@ -112,6 +112,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--crossing-weight', type=float, default=1.0)
     parser.add_argument('--protected-drop-weight-train', type=float, default=5.0)
     parser.add_argument('--protected-mse-weight', type=float, default=0.5)
+    parser.add_argument('--support-rank-weight', type=float, default=0.0)
+    parser.add_argument('--support-rank-margin', type=float, default=0.0)
+    parser.add_argument('--support-rank-negatives', type=int, default=128)
     parser.add_argument('--delta-l2-weight', type=float, default=0.10)
     parser.add_argument('--activation-l1-weight', type=float, default=0.02)
     parser.add_argument('--pairwise-margin', type=float, default=0.01)
@@ -128,6 +131,9 @@ def parse_args() -> argparse.Namespace:
                         default=0.001)
     parser.add_argument('--seed', type=int, default=6561)
     parser.add_argument('--run-name', default=DEFAULT_RUN_NAME)
+    parser.add_argument('--report-name', default='ii42-m656-masked-head-report.md')
+    parser.add_argument('--stage-label',
+                        default='M656 / Retrieval-Constrained Masked Head')
     return parser.parse_args()
 
 
@@ -211,10 +217,13 @@ def solve_indices_for_case(
     boundary: Sequence[int],
     case: QueryCase,
     protected: Sequence[int],
+    outside: Sequence[int] | None = None,
 ) -> np.ndarray:
     values = set(int(index) for index in case.candidate_indices.tolist())
     values.update(int(index) for index in baseline_order[:args.boundary_top_k].tolist())
     values.update(int(index) for index in boundary)
+    if outside is not None:
+        values.update(int(index) for index in outside)
     values.update(int(index) for index in protected)
     return np.asarray(sorted(values), dtype=np.int64)
 
@@ -353,7 +362,6 @@ def train_loss(
         risk_width=args.outside_risk_width,
         top_k=args.boundary_top_k,
     )
-    _ = outside
     if not replaceable:
         zero = next(head.parameters()).sum() * 0.0
         return {'loss': zero, 'crossing': zero, 'protected': zero,
@@ -363,6 +371,7 @@ def train_loss(
         baseline_order=baseline_order,
         boundary=boundary,
         case=case,
+        outside=outside if args.support_rank_weight > 0.0 else None,
         protected=protected,
     )
     boundary_local = local_positions(
@@ -375,6 +384,10 @@ def train_loss(
     )
     protected_local = local_positions(
         global_indices=protected,
+        solve_indices=solve_indices,
+    )
+    outside_local = local_positions(
+        global_indices=outside,
         solve_indices=solve_indices,
     )
     if not boundary_local or not replaceable_local:
@@ -429,10 +442,38 @@ def train_loss(
     delta = generated_query - base[0]
     delta_l2 = torch.mean(delta ** 2)
     activation_l1 = torch.mean(head.amplitudes(inputs))
+    if (
+        args.support_rank_weight > 0.0
+        and protected_local
+        and outside_local
+    ):
+        outside_tensor = torch.tensor(
+            outside_local,
+            dtype=torch.long,
+            device=device,
+        )
+        outside_scores = generated_scores[outside_tensor]
+        if (
+            args.support_rank_negatives > 0
+            and int(outside_scores.numel()) > args.support_rank_negatives
+        ):
+            outside_scores = torch.topk(
+                outside_scores,
+                k=args.support_rank_negatives,
+            ).values
+        protected_scores = generated_scores[protected_tensor]
+        support_rank = F.softplus(
+            args.support_rank_margin
+            + outside_scores[:, None]
+            - protected_scores[None, :],
+        ).mean()
+    else:
+        support_rank = generated_scores.sum() * 0.0
     loss = (
         args.crossing_weight * crossing
         + args.protected_drop_weight_train * protected_drop
         + args.protected_mse_weight * protected_mse
+        + args.support_rank_weight * support_rank
         + args.delta_l2_weight * delta_l2
         + args.activation_l1_weight * activation_l1
     )
@@ -443,6 +484,7 @@ def train_loss(
         'loss': loss,
         'mse': protected_mse,
         'protected': protected_drop,
+        'support_rank': support_rank,
     }
 
 
@@ -839,7 +881,7 @@ def render_reports(
     report_root: Path,
 ) -> None:
     lines = [
-        '# M656 / Retrieval-Constrained Masked Head',
+        f"# {payload['config'].get('stage_label', 'M656 / Masked Head')}",
         '',
         f"Status: `{payload['decision']['status']}`",
         '',
@@ -859,7 +901,7 @@ def render_reports(
     ]
     output_md.write_text('\n'.join(lines) + '\n', encoding='utf-8')
     report = [
-        '# M656 / Retrieval-Constrained Masked Head Report',
+        f"# {payload['config'].get('stage_label', 'M656 / Masked Head')} Report",
         '',
         f"Status: `{payload['decision']['status']}`",
         '',
@@ -891,7 +933,11 @@ def render_reports(
         '',
         conclusion(payload),
     ]
-    (report_root / 'ii42-m656-masked-head-report.md').write_text(
+    report_name = str(payload['config'].get(
+        'report_name',
+        'ii42-m656-masked-head-report.md',
+    ))
+    (report_root / report_name).write_text(
         '\n'.join(report) + '\n',
         encoding='utf-8',
     )

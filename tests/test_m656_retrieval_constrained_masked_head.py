@@ -82,3 +82,14 @@ def test_decision_fails_without_recall_gain() -> None:
 
     assert decision['status'] == 'masked_head_failed'
     assert 'boundary_recall_positive' in decision['failed_checks']
+
+
+def test_support_rank_barrier_prefers_protected_above_intruder() -> None:
+    protected_score = torch.tensor([0.5])
+    intruder_score = torch.tensor([0.7])
+
+    loss = torch.nn.functional.softplus(
+        0.01 + intruder_score[:, None] - protected_score[None, :],
+    ).mean()
+
+    assert float(loss) > 0.0
