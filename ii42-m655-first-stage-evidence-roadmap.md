@@ -51,6 +51,31 @@ learn useful ranking movement from ridge teachers.  The unresolved part is
 robust transfer of O@256 tail preservation, not whether query-side movement is
 possible.
 
+### Later Retrieval-Expansion Evidence
+
+M690-M694 are important, but they are not first-stage evidence.  They address
+retrieval-constrained generated atom proposals after dense-root posting already
+exists.
+
+Those reports narrow the second-stage blocker:
+
+- M690 showed the current atom proposal surface has far fewer strict
+  safe+Recall rows than the retrieval teacher.
+- M691 showed retrieval-teacher proposal expansion can raise strict
+  safe+Recall rows from `5` to `29`, but it is an oracle/proposal audit rather
+  than a deployable model.
+- M692 showed the recall-bearing atom target is learnable but not safely
+  deployable with the current atom source.
+- M693 showed missing target atoms exist in teacher-positive documents but are
+  suppressed by mixed atom-candidate ranking.
+- M694 showed source-aware quotas fix that truncation if a teacher-positive
+  channel is available, but inference-compatible BM25/P1/fused channels do not
+  yet expose enough target atoms.
+
+This supports a later M695 direction, but M695 belongs to retrieval-expanded
+generated-posting work.  It must not be used to select or train the current
+first-stage dense-equivalence compiler.
+
 ## Paper Signals
 
 Recent learned sparse retrieval work supports the same boundary:
@@ -135,3 +160,7 @@ The next useful action is not another speculative loss.  It is a larger,
 relative-gated M654S transfer experiment that tests whether the M653G oracle can
 be learned by a global query-side compiler when the teacher corpus is large
 enough and checkpoint selection is aligned with the actual blocker.
+
+M690-M694 should remain parked as second-stage evidence until the first-stage
+dense-equivalence question is answered.  Mixing their qrels/retrieval-expansion
+signals into M654S would make the result impossible to interpret.
