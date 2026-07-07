@@ -1,0 +1,135 @@
+# M654R Ridge-Teacher Query Compiler
+
+Status: `dense_equivalence_gate_failed`
+
+M654R trains the query-side compiler to distill the M653G `ridge_10`
+teacher.  It freezes document postings and uses no BM25, reranker,
+learned gate, or qrels-driven loss.  Qrels are used only for held-out
+metric reporting.
+
+## Example Counts
+
+```json
+{
+  "dev": 60,
+  "test": 86,
+  "train": 253
+}
+```
+
+## Test Macro
+
+| Source | CUB | O@100 | O@256 | NDCG@10 | MAP@100 | R@100 | MRR@20 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `dense_root` | 0.983333 | 1.000000 | 1.000000 | 0.659914 | 0.575559 | 0.863747 | 0.766896 |
+| `m653_dense_boundary` | 0.983333 | 0.947674 | 0.950880 | 0.661792 | 0.580396 | 0.863047 | 0.775430 |
+| `p1_native` | 0.983333 | 0.947674 | 0.950880 | 0.661792 | 0.580396 | 0.863047 | 0.775430 |
+
+## Test Deltas vs P1
+
+```json
+{
+  "accuracy": 0.0,
+  "active_support_recall": 0.0,
+  "dense_overlap_at_10": 0.0,
+  "dense_overlap_at_100": 0.0,
+  "dense_overlap_at_256": 0.0,
+  "dense_overlap_at_50": 0.0,
+  "hit_rate_at_10": 0.0,
+  "hit_rate_at_100": 0.0,
+  "hit_rate_at_1000": 0.0,
+  "hit_rate_at_20": 0.0,
+  "map_at_10": 0.0,
+  "map_at_100": 0.0,
+  "map_at_1000": 0.0,
+  "map_at_20": 0.0,
+  "mrr_at_10": 0.0,
+  "mrr_at_100": 0.0,
+  "mrr_at_1000": 0.0,
+  "mrr_at_20": 0.0,
+  "ndcg_at_10": 0.0,
+  "ndcg_at_100": 0.0,
+  "ndcg_at_1000": 0.0,
+  "ndcg_at_20": 0.0,
+  "precision_at_10": 0.0,
+  "precision_at_100": 0.0,
+  "precision_at_1000": 0.0,
+  "precision_at_20": 0.0,
+  "recall_at_10": 0.0,
+  "recall_at_100": 0.0,
+  "recall_at_1000": 0.0,
+  "recall_at_20": 0.0,
+  "support_cosine": 0.0
+}
+```
+
+## Decision
+
+```json
+{
+  "checks": {
+    "active_support_floor": true,
+    "cub_safe": true,
+    "dense_overlap_100_safe": true,
+    "dense_overlap_256_safe": true,
+    "recall_safe": true,
+    "support_cosine_floor": true,
+    "trained_checkpoint_selected": false
+  },
+  "deltas": {
+    "accuracy": 0.0,
+    "active_support_recall": 0.0,
+    "dense_overlap_at_10": 0.0,
+    "dense_overlap_at_100": 0.0,
+    "dense_overlap_at_256": 0.0,
+    "dense_overlap_at_50": 0.0,
+    "hit_rate_at_10": 0.0,
+    "hit_rate_at_100": 0.0,
+    "hit_rate_at_1000": 0.0,
+    "hit_rate_at_20": 0.0,
+    "map_at_10": 0.0,
+    "map_at_100": 0.0,
+    "map_at_1000": 0.0,
+    "map_at_20": 0.0,
+    "mrr_at_10": 0.0,
+    "mrr_at_100": 0.0,
+    "mrr_at_1000": 0.0,
+    "mrr_at_20": 0.0,
+    "ndcg_at_10": 0.0,
+    "ndcg_at_100": 0.0,
+    "ndcg_at_1000": 0.0,
+    "ndcg_at_20": 0.0,
+    "precision_at_10": 0.0,
+    "precision_at_100": 0.0,
+    "precision_at_1000": 0.0,
+    "precision_at_20": 0.0,
+    "recall_at_10": 0.0,
+    "recall_at_100": 0.0,
+    "recall_at_1000": 0.0,
+    "recall_at_20": 0.0,
+    "support_cosine": 0.0
+  },
+  "failed_checks": [
+    "trained_checkpoint_selected"
+  ],
+  "selected_epoch": 0,
+  "selected_global_step": 0,
+  "status": "dense_equivalence_gate_failed"
+}
+```
+
+## Training
+
+```json
+{
+  "best_epoch": 0,
+  "best_gate": null,
+  "best_global_step": 0,
+  "global_steps": 48,
+  "selected_trained_checkpoint": false
+}
+```
+
+## Conclusion
+
+The ridge-teacher compiler did not pass the canary first-stage gate.  This means the M653G oracle capacity has not yet transferred into the current global compiler architecture.

@@ -1,0 +1,956 @@
+#!/usr/bin/env python3
+"""Train M654R ridge-teacher query compiler.
+
+M653G showed that a per-query ridge oracle can safely improve dense overlap
+inside frozen P1 document postings and original query support.  M654R tests
+whether the existing query-side compiler can learn that safe-fit teacher.
+
+The training target uses dense scores and P1 postings only.  BM25, rerankers,
+learned gates, and qrels-driven losses are not used.  Qrels are used only by
+the held-out ranking evaluator.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import json
+import random
+import sys
+import time
+from collections import defaultdict
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Sequence
+
+import numpy as np
+import torch
+import torch.nn.functional as F
+from torch import nn
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+if str(SCRIPT_DIR) not in sys.path:
+    sys.path.insert(0, str(SCRIPT_DIR))
+
+from analyze_m653_query_side_capacity_oracle import (  # noqa: E402
+    fit_supported_query,
+    union_top_indices,
+)
+from research_sae_m393_mteb_tail_bm25_eval import (  # noqa: E402
+    score_ranking,
+    write_json,
+)
+from research_sae_m526_corpus_posting_teacher_fit import (  # noqa: E402
+    M549_TAIL_GAMMA,
+)
+from research_sae_m549u_official_root_compiler import (  # noqa: E402
+    build_compiler,
+    compiler_losses,
+)
+from train_m653_dense_boundary_compiler import (  # noqa: E402
+    DEFAULT_P1_ATOM_ROOT,
+    DEFAULT_ROWS,
+    DEFAULT_SHARED_ROOT,
+    K_VALUES,
+    TaskData,
+    active_support_recall,
+    compiler_args,
+    delta_l2,
+    gate_decision,
+    grouped_rows,
+    load_task,
+    load_rows,
+    load_tasks_for_rows,
+    make_ranking,
+    row_cosine,
+    source_metrics,
+    top_active_mask,
+    top_indices,
+)
+
+
+DEFAULT_OUTPUT_ROOT = Path('runs/m654r_ridge_teacher_compiler_v1')
+DEFAULT_RUN_NAME = 'm654r_ridge10_query_compiler_seed6541'
+
+
+@dataclass(frozen=True)
+class RidgeTeacherExample:
+    candidate_indices: np.ndarray
+    dataset: str
+    query_id: str
+    query_index: int
+    split: str
+    teacher_query: np.ndarray
+
+
+class P1SupportResidualAdapter(nn.Module):
+    """Residual output adapter constrained to original P1 query support."""
+
+    uses_p1_base = True
+
+    def __init__(
+        self,
+        *,
+        active_dims: int,
+        lock_active: bool,
+        lock_margin: float,
+        dense_dims: int,
+        dropout: float,
+        hidden_dims: int,
+        residual_scale: float,
+    ) -> None:
+        super().__init__()
+        self.active_dims = int(active_dims)
+        self.lock_active = bool(lock_active)
+        self.lock_margin = float(lock_margin)
+        self.residual_scale = float(residual_scale)
+        self.net = nn.Sequential(
+            nn.LayerNorm(dense_dims * 2),
+            nn.Dropout(dropout),
+            nn.Linear(dense_dims * 2, hidden_dims),
+            nn.GELU(),
+            nn.LayerNorm(hidden_dims),
+            nn.Dropout(dropout),
+            nn.Linear(hidden_dims, dense_dims, bias=False),
+        )
+        with torch.no_grad():
+            self.net[-1].weight.zero_()
+
+    def forward(self, root: torch.Tensor, p1_query: torch.Tensor) -> torch.Tensor:
+        features = torch.cat([root.float(), p1_query.float()], dim=1)
+        support = (p1_query != 0.0).float()
+        residual = self.net(features) * support
+        output = p1_query.float() + self.residual_scale * residual
+        if self.lock_active and 0 < self.active_dims < output.shape[1]:
+            active_indices = torch.topk(
+                p1_query.abs(),
+                k=self.active_dims,
+                dim=1,
+            ).indices
+            active_mask = torch.zeros_like(output, dtype=torch.bool)
+            active_mask = active_mask.scatter(1, active_indices, True)
+            inactive_abs = output.abs().masked_fill(active_mask, 0.0)
+            inactive_ceiling = inactive_abs.amax(dim=1, keepdim=True)
+            active_abs = output.abs().gather(1, active_indices)
+            offsets = torch.linspace(
+                self.active_dims,
+                1,
+                steps=self.active_dims,
+                dtype=output.dtype,
+                device=output.device,
+            ).unsqueeze(0)
+            floor = inactive_ceiling + max(self.lock_margin, 1.0e-8) * offsets
+            locked_abs = torch.maximum(active_abs, floor)
+            active_sign = output.gather(1, active_indices).sign()
+            p1_sign = p1_query.gather(1, active_indices).sign()
+            active_sign = torch.where(active_sign == 0.0, p1_sign, active_sign)
+            output = output.scatter(1, active_indices, active_sign * locked_abs)
+        return F.normalize(output, dim=1, eps=1.0e-12)
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description='Train M654R ridge-teacher query compiler.',
+    )
+    parser.add_argument('--shared-root', type=Path, default=DEFAULT_SHARED_ROOT)
+    parser.add_argument('--rows-jsonl', type=Path, default=DEFAULT_ROWS)
+    parser.add_argument('--p1-atom-root', type=Path, default=DEFAULT_P1_ATOM_ROOT)
+    parser.add_argument('--output-root', type=Path, default=DEFAULT_OUTPUT_ROOT)
+    parser.add_argument('--report-root', type=Path, default=Path('.'))
+    parser.add_argument('--run-name', default=DEFAULT_RUN_NAME)
+    parser.add_argument('--datasets', default='')
+    parser.add_argument('--teacher-query-source', choices=('rows', 'all_queries'),
+                        default='rows')
+    parser.add_argument('--all-query-train-fraction', type=float, default=0.80)
+    parser.add_argument('--all-query-dev-fraction', type=float, default=0.10)
+    parser.add_argument('--device', default='cpu')
+    parser.add_argument('--compiler-mode', default='active_locked_bucket_delta')
+    parser.add_argument('--adapter-hidden-dims', type=int, default=64)
+    parser.add_argument('--adapter-lock-active',
+                        action=argparse.BooleanOptionalAction,
+                        default=False)
+    parser.add_argument('--active-dims', type=int, default=128)
+    parser.add_argument('--active-bucket-count', type=int, default=8)
+    parser.add_argument('--active-lock-margin', type=float, default=1.0e-8)
+    parser.add_argument('--bucket-scale-limit', type=float, default=0.10)
+    parser.add_argument('--delta-hidden-dims', type=int, default=8)
+    parser.add_argument('--delta-scale', type=float, default=0.032)
+    parser.add_argument('--dropout', type=float, default=0.0)
+    parser.add_argument('--init-gamma', type=float, default=M549_TAIL_GAMMA)
+    parser.add_argument(
+        '--learn-gamma',
+        action=argparse.BooleanOptionalAction,
+        default=True,
+    )
+    parser.add_argument('--support-prefix', type=int, default=512)
+    parser.add_argument('--tail-identity-dims', type=int, default=432)
+    parser.add_argument('--ridge', type=float, default=10.0)
+    parser.add_argument('--teacher-candidate-k', type=int, default=256)
+    parser.add_argument('--epochs', type=int, default=12)
+    parser.add_argument('--max-train-steps', type=int, default=1200)
+    parser.add_argument('--train-batch-size', type=int, default=64)
+    parser.add_argument('--learning-rate', type=float, default=1.0e-3)
+    parser.add_argument('--weight-decay', type=float, default=1.0e-5)
+    parser.add_argument('--teacher-weight', type=float, default=1.0)
+    parser.add_argument('--score-fit-weight', type=float, default=0.25)
+    parser.add_argument('--delta-l2-weight', type=float, default=1.0e-3)
+    parser.add_argument('--support-cosine-weight', type=float, default=4.0)
+    parser.add_argument('--support-mse-weight', type=float, default=1.0)
+    parser.add_argument('--soft-support-kl-weight', type=float, default=0.5)
+    parser.add_argument('--active-magnitude-weight', type=float, default=2.0)
+    parser.add_argument('--active-margin-weight', type=float, default=0.0)
+    parser.add_argument('--active-margin', type=float, default=0.0)
+    parser.add_argument('--inactive-weight', type=float, default=0.01)
+    parser.add_argument('--root-head-preservation-weight', type=float,
+                        default=0.50)
+    parser.add_argument('--root-head-preservation-top-k-values',
+                        default='20,50,100')
+    parser.add_argument('--dense-tail-false-head-weight', type=float,
+                        default=0.10)
+    parser.add_argument('--dense-tail-false-head-margin', type=float,
+                        default=0.0)
+    parser.add_argument('--support-temperature', type=float, default=0.01)
+    parser.add_argument('--eval-top-k', type=int, default=1000)
+    parser.add_argument('--native-active-dims', type=int, default=512)
+    parser.add_argument('--project-batch-size', type=int, default=512)
+    parser.add_argument('--overlap-regression-tolerance', type=float,
+                        default=0.0)
+    parser.add_argument('--cub-regression-tolerance', type=float, default=0.0)
+    parser.add_argument('--recall-regression-tolerance', type=float,
+                        default=0.0)
+    parser.add_argument('--support-cosine-floor', type=float, default=0.9990)
+    parser.add_argument('--active-support-floor', type=float, default=1.0)
+    parser.add_argument('--seed', type=int, default=6541)
+    return parser.parse_args()
+
+
+def log(message: str) -> None:
+    print(f'[m654r] {message}', flush=True)
+
+
+def l2_normalize(row: np.ndarray) -> np.ndarray:
+    denom = max(float(np.linalg.norm(row)), 1.0e-12)
+    return (row / denom).astype(np.float32, copy=False)
+
+
+def split_query_ids(
+    rows: Sequence[dict[str, Any]],
+) -> dict[str, set[tuple[str, str]]]:
+    splits: dict[str, set[tuple[str, str]]] = defaultdict(set)
+    for row in rows:
+        splits[str(row['split'])].add((str(row['dataset']), str(row['query_id'])))
+    return {split: set(values) for split, values in splits.items()}
+
+
+def parse_datasets(args: argparse.Namespace, rows: Sequence[dict[str, Any]]) -> list[str]:
+    if args.datasets.strip():
+        return [item.strip() for item in args.datasets.split(',') if item.strip()]
+    if args.teacher_query_source == 'rows':
+        return sorted({str(row['dataset']) for row in rows})
+    return sorted(path.name for path in args.shared_root.iterdir() if path.is_dir())
+
+
+def load_tasks_for_datasets(
+    *,
+    args: argparse.Namespace,
+    datasets: Sequence[str],
+) -> dict[str, TaskData]:
+    return {
+        dataset: load_task(args.shared_root, args.p1_atom_root, dataset)
+        for dataset in datasets
+    }
+
+
+def all_query_split_keys(
+    *,
+    args: argparse.Namespace,
+    tasks: dict[str, TaskData],
+) -> dict[str, set[tuple[str, str]]]:
+    keys = [
+        (dataset, query_id)
+        for dataset, task in sorted(tasks.items())
+        for query_id in task.query_ids
+    ]
+    rng = np.random.default_rng(args.seed + 177)
+    rng.shuffle(keys)
+    train_end = int(round(len(keys) * args.all_query_train_fraction))
+    dev_end = train_end + int(round(len(keys) * args.all_query_dev_fraction))
+    train_end = max(0, min(train_end, len(keys)))
+    dev_end = max(train_end, min(dev_end, len(keys)))
+    return {
+        'dev': set(keys[train_end:dev_end]),
+        'test': set(keys[dev_end:]),
+        'train': set(keys[:train_end]),
+    }
+
+
+def evaluation_rows_from_examples(
+    *,
+    examples: dict[str, list[RidgeTeacherExample]],
+    tasks: dict[str, TaskData],
+) -> list[dict[str, Any]]:
+    rows = []
+    for split, split_examples in sorted(examples.items()):
+        for example in split_examples:
+            task = tasks[example.dataset]
+            if example.query_id not in task.qrels:
+                continue
+            rows.append({
+                'dataset': example.dataset,
+                'query_id': example.query_id,
+                'split': split,
+            })
+    return rows
+
+
+def build_ridge_teacher_examples(
+    *,
+    args: argparse.Namespace,
+    split_keys: dict[str, set[tuple[str, str]]],
+    tasks: dict[str, TaskData],
+) -> dict[str, list[RidgeTeacherExample]]:
+    examples: dict[str, list[RidgeTeacherExample]] = defaultdict(list)
+    for split, query_keys in sorted(split_keys.items()):
+        for dataset, query_id in sorted(query_keys):
+            task = tasks[dataset]
+            query_index = task.query_index.get(query_id)
+            if query_index is None:
+                continue
+            dense_scores = task.doc_root @ task.query_root[int(query_index)]
+            dense_order = top_indices(dense_scores, top_k=args.eval_top_k)
+            p1_scores = task.doc_p1 @ task.query_p1[int(query_index)]
+            p1_order = top_indices(p1_scores, top_k=args.eval_top_k)
+            candidates = union_top_indices(
+                dense_order,
+                p1_order,
+                top_k=args.teacher_candidate_k,
+            )
+            teacher_query, _ = fit_supported_query(
+                candidate_docs=candidates,
+                dense_scores=dense_scores,
+                doc_p1=task.doc_p1,
+                query_p1=task.query_p1[int(query_index)],
+                ridge=args.ridge,
+            )
+            examples[split].append(RidgeTeacherExample(
+                candidate_indices=candidates,
+                dataset=dataset,
+                query_id=query_id,
+                query_index=int(query_index),
+                split=split,
+                teacher_query=l2_normalize(teacher_query),
+            ))
+    return {split: list(items) for split, items in examples.items()}
+
+
+def build_m654r_compiler(
+    args: argparse.Namespace,
+    dense_dims: int,
+) -> torch.nn.Module:
+    if args.compiler_mode == 'p1_support_residual':
+        return P1SupportResidualAdapter(
+            active_dims=args.active_dims,
+            dense_dims=dense_dims,
+            dropout=args.dropout,
+            hidden_dims=args.adapter_hidden_dims,
+            lock_active=args.adapter_lock_active,
+            lock_margin=args.active_lock_margin,
+            residual_scale=args.delta_scale,
+        )
+    return build_compiler(compiler_args(args), dense_dims)
+
+
+def forward_compiler(
+    compiler: torch.nn.Module,
+    query_root: torch.Tensor,
+    query_p1: torch.Tensor,
+) -> torch.Tensor:
+    if getattr(compiler, 'uses_p1_base', False):
+        return compiler(query_root, query_p1)
+    return compiler(query_root)
+
+
+def project_generated_queries(
+    *,
+    args: argparse.Namespace,
+    compiler: torch.nn.Module,
+    device: torch.device,
+    task: TaskData,
+) -> np.ndarray:
+    compiler.eval()
+    rows = []
+    with torch.no_grad():
+        for start in range(0, task.query_root.shape[0], args.project_batch_size):
+            end = min(start + args.project_batch_size, task.query_root.shape[0])
+            root = torch.tensor(
+                task.query_root[start:end],
+                dtype=torch.float32,
+                device=device,
+            )
+            p1 = torch.tensor(
+                task.query_p1[start:end],
+                dtype=torch.float32,
+                device=device,
+            )
+            rows.append(forward_compiler(compiler, root, p1).cpu().numpy())
+    return np.vstack(rows).astype(np.float32, copy=False)
+
+
+def evaluate_ranking_split_local(
+    *,
+    args: argparse.Namespace,
+    compiler: torch.nn.Module,
+    device: torch.device,
+    rows_by_dataset: dict[str, list[dict[str, Any]]],
+    split: str,
+    tasks: dict[str, TaskData],
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    task_rows = []
+    query_rows = []
+    for dataset, rows in sorted(rows_by_dataset.items()):
+        task = tasks[dataset]
+        query_ids = sorted({str(row['query_id']) for row in rows})
+        query_indices = [
+            task.query_index[query_id]
+            for query_id in query_ids
+            if query_id in task.query_index and query_id in task.qrels
+        ]
+        if not query_indices:
+            continue
+        generated_queries = project_generated_queries(
+            args=args,
+            compiler=compiler,
+            device=device,
+            task=task,
+        )
+        generated_subset = generated_queries[query_indices]
+        target_subset = task.query_root[query_indices]
+        support = {
+            'active_support_recall': active_support_recall(
+                active_dims=args.active_dims,
+                predicted=generated_subset,
+                target=target_subset,
+            ),
+            'support_cosine': row_cosine(generated_subset, target_subset),
+        }
+        sources = ('dense_root', 'p1_native', 'm654r_ridge_teacher')
+        source_scores: dict[str, list[dict[str, float]]] = {
+            source: [] for source in sources
+        }
+        for query_index in query_indices:
+            query_id = task.query_ids[int(query_index)]
+            qrels = task.qrels.get(query_id)
+            if not qrels:
+                continue
+            dense_scores = task.doc_root @ task.query_root[int(query_index)]
+            dense_order = top_indices(dense_scores, top_k=args.eval_top_k)
+            p1_scores = task.doc_p1 @ task.query_p1[int(query_index)]
+            generated_query = top_active_mask(
+                generated_queries[int(query_index):int(query_index) + 1],
+                args.native_active_dims,
+            )[0]
+            candidate_scores = task.doc_p1 @ generated_query
+            score_rows = {
+                'dense_root': dense_scores,
+                'p1_native': p1_scores,
+                'm654r_ridge_teacher': candidate_scores,
+            }
+            for source, scores in score_rows.items():
+                order = top_indices(scores, top_k=args.eval_top_k)
+                metrics = score_ranking(
+                    ranking=make_ranking(
+                        doc_ids=task.doc_ids,
+                        order=order,
+                        scores=scores,
+                    ),
+                    qrels=qrels,
+                    k_values=K_VALUES,
+                )
+                metrics['dense_overlap_at_10'] = (
+                    1.0 if source == 'dense_root'
+                    else len(set(order[:10].tolist())
+                             & set(dense_order[:10].tolist())) / 10
+                )
+                for k in (50, 100, 256):
+                    limit = min(k, len(order), len(dense_order))
+                    metrics[f'dense_overlap_at_{k}'] = (
+                        1.0 if source == 'dense_root'
+                        else len(set(order[:limit].tolist())
+                                 & set(dense_order[:limit].tolist())) / limit
+                    )
+                if source != 'dense_root':
+                    metrics.update(support)
+                source_scores[source].append(metrics)
+                query_rows.append({
+                    'candidate_upper_bound': metrics['recall_at_1000'],
+                    'dataset': dataset,
+                    'dense_overlap_at_100': metrics['dense_overlap_at_100'],
+                    'dense_overlap_at_256': metrics['dense_overlap_at_256'],
+                    'map_at_100': metrics['map_at_100'],
+                    'mrr_at_20': metrics['mrr_at_20'],
+                    'ndcg_at_10': metrics['ndcg_at_10'],
+                    'query_id': query_id,
+                    'recall_at_100': metrics['recall_at_100'],
+                    'source': source,
+                    'split': split,
+                })
+        task_rows.append({
+            'dataset': dataset,
+            'metrics': {
+                source: source_metrics(values)
+                for source, values in source_scores.items()
+            },
+            'query_count': len(query_indices),
+            'split': split,
+        })
+    macro: dict[str, dict[str, float]] = {}
+    if task_rows:
+        sources = sorted(task_rows[0]['metrics'])
+        for source in sources:
+            keys = sorted(task_rows[0]['metrics'][source])
+            macro[source] = {
+                key: float(np.mean([
+                    float(row['metrics'][source].get(key, 0.0))
+                    for row in task_rows
+                ]))
+                for key in keys
+            }
+    return {'macro': macro, 'per_dataset': task_rows, 'split': split}, query_rows
+
+
+def score_fit_loss(
+    *,
+    examples: Sequence[RidgeTeacherExample],
+    predicted: torch.Tensor,
+    tasks: dict[str, TaskData],
+) -> torch.Tensor:
+    losses = []
+    for row_index, example in enumerate(examples):
+        task = tasks[example.dataset]
+        doc = torch.tensor(
+            task.doc_p1[example.candidate_indices],
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        target_query = torch.tensor(
+            example.teacher_query,
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        student = doc @ predicted[row_index]
+        target = doc @ target_query
+        student = student - student.mean()
+        target = target - target.mean()
+        student = student / torch.sqrt(torch.mean(student ** 2) + 1.0e-12)
+        target = target / torch.sqrt(torch.mean(target ** 2) + 1.0e-12)
+        losses.append(F.mse_loss(student, target))
+    if not losses:
+        return predicted.sum() * 0.0
+    return torch.stack(losses).mean()
+
+
+def tensor_teacher_batch(
+    *,
+    batch_examples: Sequence[RidgeTeacherExample],
+    device: torch.device,
+    tasks: dict[str, TaskData],
+) -> dict[str, torch.Tensor]:
+    roots = []
+    p1_queries = []
+    targets = []
+    for example in batch_examples:
+        task = tasks[example.dataset]
+        roots.append(task.query_root[example.query_index])
+        p1_queries.append(task.query_p1[example.query_index])
+        targets.append(example.teacher_query)
+    return {
+        'query_p1': torch.tensor(
+            np.asarray(p1_queries, dtype=np.float32),
+            dtype=torch.float32,
+            device=device,
+        ),
+        'query_root': torch.tensor(
+            np.asarray(roots, dtype=np.float32),
+            dtype=torch.float32,
+            device=device,
+        ),
+        'query_target': torch.tensor(
+            np.asarray(targets, dtype=np.float32),
+            dtype=torch.float32,
+            device=device,
+        ),
+    }
+
+
+def train_batch_loss(
+    *,
+    args: argparse.Namespace,
+    batch: dict[str, torch.Tensor],
+    batch_examples: Sequence[RidgeTeacherExample],
+    compiler: torch.nn.Module,
+    tasks: dict[str, TaskData],
+) -> dict[str, torch.Tensor]:
+    predicted = forward_compiler(
+        compiler,
+        batch['query_root'],
+        batch['query_p1'],
+    )
+    teacher = compiler_losses(
+        args=args,
+        predicted=predicted,
+        root=batch['query_root'],
+        target=batch['query_target'],
+    )
+    score_fit = score_fit_loss(
+        examples=batch_examples,
+        predicted=predicted,
+        tasks=tasks,
+    )
+    regularizer = delta_l2(compiler)
+    loss = (
+        args.teacher_weight * teacher['loss']
+        + args.score_fit_weight * score_fit
+        + args.delta_l2_weight * regularizer
+    )
+    return {
+        'loss': loss,
+        'regularizer': regularizer,
+        'score_fit': score_fit,
+        'teacher': teacher['loss'],
+        'teacher_active': teacher['active_magnitude'],
+        'teacher_cosine': teacher['support_cosine'],
+        'teacher_mse': teacher['support_mse'],
+    }
+
+
+def metric_deltas(
+    baseline: dict[str, float],
+    candidate: dict[str, float],
+) -> dict[str, float]:
+    return {
+        key: float(candidate.get(key, 0.0) - baseline.get(key, 0.0))
+        for key in sorted(set(baseline) | set(candidate))
+    }
+
+
+def choose_score(
+    *,
+    baseline: dict[str, float],
+    candidate: dict[str, float],
+) -> tuple[float, float, float, float]:
+    deltas = metric_deltas(baseline, candidate)
+    return (
+        float(deltas.get('dense_overlap_at_256', 0.0)),
+        float(deltas.get('dense_overlap_at_100', 0.0)),
+        float(deltas.get('recall_at_100', 0.0)),
+        float(deltas.get('map_at_100', 0.0)),
+    )
+
+
+def split_source(
+    report: dict[str, Any],
+    source: str,
+) -> dict[str, float]:
+    return report.get('macro', {}).get(source, {})
+
+
+def train(args: argparse.Namespace) -> dict[str, Any]:
+    started = time.perf_counter()
+    random.seed(args.seed)
+    np.random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    output_root = args.output_root / args.run_name
+    output_root.mkdir(parents=True, exist_ok=True)
+    rows = load_rows(args.rows_jsonl)
+    if args.teacher_query_source == 'rows':
+        tasks = load_tasks_for_rows(
+            p1_atom_root=args.p1_atom_root,
+            rows=rows,
+            shared_root=args.shared_root,
+        )
+        split_keys = split_query_ids(rows)
+    else:
+        datasets = parse_datasets(args, rows)
+        tasks = load_tasks_for_datasets(args=args, datasets=datasets)
+        split_keys = all_query_split_keys(args=args, tasks=tasks)
+    examples = build_ridge_teacher_examples(
+        args=args,
+        split_keys=split_keys,
+        tasks=tasks,
+    )
+    if args.teacher_query_source == 'rows':
+        grouped = grouped_rows(rows)
+    else:
+        grouped = grouped_rows(evaluation_rows_from_examples(
+            examples=examples,
+            tasks=tasks,
+        ))
+    example_counts = {
+        split: len(items)
+        for split, items in sorted(examples.items())
+    }
+    log(f'ridge teacher examples: {example_counts}')
+    if not examples.get('train'):
+        raise ValueError('no train ridge teacher examples')
+    dense_dims = int(next(iter(tasks.values())).doc_root.shape[1])
+    device = torch.device(args.device)
+    compiler = build_m654r_compiler(args, dense_dims).to(device)
+    optimizer = torch.optim.AdamW(
+        [param for param in compiler.parameters() if param.requires_grad],
+        lr=args.learning_rate,
+        weight_decay=args.weight_decay,
+    )
+    best_state = copy.deepcopy(compiler.state_dict())
+    best_epoch = 0
+    best_step = 0
+    best_score = (-1.0, -1.0, -1.0, -1.0)
+    best_gate: dict[str, Any] | None = None
+    global_step = 0
+    trace = []
+    train_examples = examples['train']
+    for epoch in range(1, args.epochs + 1):
+        compiler.train()
+        order = np.arange(len(train_examples), dtype=np.int64)
+        np.random.default_rng(args.seed + epoch).shuffle(order)
+        values: dict[str, list[float]] = defaultdict(list)
+        for start in range(0, len(order), args.train_batch_size):
+            global_step += 1
+            selected = order[start:start + args.train_batch_size]
+            batch_examples = [train_examples[int(index)] for index in selected]
+            batch = tensor_teacher_batch(
+                batch_examples=batch_examples,
+                device=device,
+                tasks=tasks,
+            )
+            losses = train_batch_loss(
+                args=args,
+                batch=batch,
+                batch_examples=batch_examples,
+                compiler=compiler,
+                tasks=tasks,
+            )
+            optimizer.zero_grad(set_to_none=True)
+            losses['loss'].backward()
+            torch.nn.utils.clip_grad_norm_(compiler.parameters(), 1.0)
+            optimizer.step()
+            for key, value in losses.items():
+                values[key].append(float(value.detach().cpu()))
+            if args.max_train_steps > 0 and global_step >= args.max_train_steps:
+                break
+        dev_eval, _ = evaluate_ranking_split_local(
+            args=args,
+            compiler=compiler,
+            device=device,
+            rows_by_dataset=grouped.get('dev', {}),
+            split='dev',
+            tasks=tasks,
+        )
+        baseline = split_source(dev_eval, 'p1_native')
+        candidate = split_source(dev_eval, 'm654r_ridge_teacher')
+        gate = gate_decision(
+            args=args,
+            baseline=baseline,
+            boundary={},
+            candidate=candidate,
+            selected_epoch=epoch,
+            selected_step=global_step,
+        )
+        score = choose_score(baseline=baseline, candidate=candidate)
+        if gate['status'] == 'dense_equivalence_gate_passed' and score > best_score:
+            best_state = copy.deepcopy(compiler.state_dict())
+            best_epoch = epoch
+            best_step = global_step
+            best_score = score
+            best_gate = gate
+        trace.append({
+            'dev_baseline': baseline,
+            'dev_candidate': candidate,
+            'dev_gate': gate,
+            'epoch': epoch,
+            'global_step': global_step,
+            'losses': {
+                key: round(float(np.mean(items)), 8)
+                for key, items in sorted(values.items())
+            },
+        })
+        log(
+            f'epoch={epoch} step={global_step} '
+            f"loss={trace[-1]['losses'].get('loss', 0.0):.6f} "
+            f"gate={gate['status']}",
+        )
+        if args.max_train_steps > 0 and global_step >= args.max_train_steps:
+            break
+    compiler.load_state_dict(best_state)
+    split_reports = {}
+    query_rows = []
+    for split in ('dev', 'test'):
+        report, split_query_rows = evaluate_ranking_split_local(
+            args=args,
+            compiler=compiler,
+            device=device,
+            rows_by_dataset=grouped.get(split, {}),
+            split=split,
+            tasks=tasks,
+        )
+        split_reports[split] = report
+        query_rows.extend(split_query_rows)
+    test_baseline = split_source(split_reports['test'], 'p1_native')
+    test_candidate = split_source(split_reports['test'], 'm654r_ridge_teacher')
+    decision = gate_decision(
+        args=args,
+        baseline=test_baseline,
+        boundary={},
+        candidate=test_candidate,
+        selected_epoch=best_epoch,
+        selected_step=best_step,
+    )
+    checkpoint_path = output_root / f'{args.run_name}.query_compiler.pt'
+    torch.save({
+        'config': serializable_config(args),
+        'decision': decision,
+        'state_dict': {
+            key: value.detach().cpu()
+            for key, value in compiler.state_dict().items()
+        },
+    }, checkpoint_path)
+    rows_path = output_root / f'{args.run_name}_query_rows.jsonl'
+    with rows_path.open('w', encoding='utf-8') as handle:
+        for row in query_rows:
+            handle.write(json.dumps(row, sort_keys=True) + '\n')
+    payload = {
+        'artifacts': {
+            'checkpoint': str(checkpoint_path),
+            'query_rows': str(rows_path),
+        },
+        'baseline_source': 'p1_native',
+        'config': serializable_config(args),
+        'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
+        'decision': decision,
+        'elapsed_seconds': round(time.perf_counter() - started, 3),
+        'example_counts': example_counts,
+        'schema': 'm654r_ridge_teacher_compiler_v1',
+        'splits': split_reports,
+        'tasks': sorted(tasks),
+        'trace': trace,
+        'training': {
+            'best_epoch': best_epoch,
+            'best_gate': best_gate,
+            'best_global_step': best_step,
+            'global_steps': global_step,
+            'selected_trained_checkpoint': best_step > 0,
+        },
+    }
+    write_json(output_root / f'{args.run_name}.json', payload)
+    render_report(
+        output_root / f'{args.run_name}.md',
+        payload=payload,
+    )
+    render_report(
+        args.report_root / 'ii42-m654r-ridge-teacher-compiler-report.md',
+        payload=payload,
+    )
+    return payload
+
+
+def serializable_config(args: argparse.Namespace) -> dict[str, Any]:
+    return {
+        key: str(value) if isinstance(value, Path) else value
+        for key, value in vars(args).items()
+    }
+
+
+def fmt(value: Any) -> str:
+    if value is None:
+        return 'n/a'
+    if isinstance(value, float):
+        return f'{value:.6f}'
+    return str(value)
+
+
+def metric_table(macro: dict[str, dict[str, float]]) -> list[str]:
+    rows = [
+        '| Source | CUB | O@100 | O@256 | NDCG@10 | MAP@100 | R@100 | MRR@20 |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+    ]
+    for source, row in sorted(macro.items()):
+        rows.append(
+            f"| `{source}` | {fmt(row.get('recall_at_1000'))} | "
+            f"{fmt(row.get('dense_overlap_at_100'))} | "
+            f"{fmt(row.get('dense_overlap_at_256'))} | "
+            f"{fmt(row.get('ndcg_at_10'))} | "
+            f"{fmt(row.get('map_at_100'))} | "
+            f"{fmt(row.get('recall_at_100'))} | "
+            f"{fmt(row.get('mrr_at_20'))} |"
+        )
+    return rows
+
+
+def render_report(path: Path, *, payload: dict[str, Any]) -> None:
+    decision = payload['decision']
+    deltas = decision.get('deltas', {})
+    lines = [
+        '# M654R Ridge-Teacher Query Compiler',
+        '',
+        f"Status: `{decision['status']}`",
+        '',
+        'M654R trains the query-side compiler to distill the M653G `ridge_10`',
+        'teacher.  It freezes document postings and uses no BM25, reranker,',
+        'learned gate, or qrels-driven loss.  Qrels are used only for held-out',
+        'metric reporting.',
+        '',
+        '## Example Counts',
+        '',
+        '```json',
+        json.dumps(payload['example_counts'], indent=2, sort_keys=True),
+        '```',
+        '',
+        '## Test Macro',
+        '',
+        *metric_table(payload['splits']['test']['macro']),
+        '',
+        '## Test Deltas vs P1',
+        '',
+        '```json',
+        json.dumps(deltas, indent=2, sort_keys=True),
+        '```',
+        '',
+        '## Decision',
+        '',
+        '```json',
+        json.dumps(decision, indent=2, sort_keys=True),
+        '```',
+        '',
+        '## Training',
+        '',
+        '```json',
+        json.dumps(payload['training'], indent=2, sort_keys=True),
+        '```',
+        '',
+        '## Conclusion',
+        '',
+        conclusion(payload),
+        '',
+    ]
+    path.write_text('\n'.join(lines), encoding='utf-8')
+
+
+def conclusion(payload: dict[str, Any]) -> str:
+    if payload['decision']['status'] == 'dense_equivalence_gate_passed':
+        return (
+            'The ridge-teacher compiler passed the canary first-stage gate.  '
+            'Replay this checkpoint on full shared15 before promotion.'
+        )
+    return (
+        'The ridge-teacher compiler did not pass the canary first-stage gate.  '
+        'This means the M653G oracle capacity has not yet transferred into '
+        'the current global compiler architecture.'
+    )
+
+
+def main() -> int:
+    train(parse_args())
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
