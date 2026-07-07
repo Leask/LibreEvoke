@@ -69,6 +69,24 @@ geometry also has deformation; it is not enough to guard only top100 membership.
 
 ## Next Training Implication
 
+M653-C boundary oracle adds a stronger headroom check.  On the same canary,
+raw dense scores can recover dense top100 exactly inside the existing P1 top256
+candidate surface:
+
+| Metric | Value |
+| --- | ---: |
+| Baseline O@100 | 0.946525 |
+| Dense-score oracle O@100 | 1.000000 |
+| Oracle O@100 gain | 0.053475 |
+| Dense top100 in P1 candidate | 1.000000 |
+| Missing dense top100 docs/query | 5.347500 |
+| Raw dense boundary margin | 0.008006 |
+| P1 false-vs-missing score error | 0.007686 |
+
+This is the first precise positive signal for the next first-stage objective:
+the teacher contains the correct boundary ordering, and P1 scores invert that
+ordering by a small but measurable margin.
+
 The next first-stage compiler should use:
 
 - dense top100 membership preservation;
@@ -91,6 +109,8 @@ measurable instead of rhetorical.
   `runs/m653_dense_teacher_top256_canary_v1`
 - Top256 canary audit:
   `runs/m653_dense_equivalence_audit_top256_canary_v1/m653_dense_equivalence_audit.json`
+- Boundary oracle:
+  `runs/m653_dense_boundary_oracle_canary_v1/m653_dense_boundary_oracle.json`
 - Query audit rows:
   `runs/m653_dense_equivalence_audit_top256_canary_v1/m653_dense_equivalence_query_rows.jsonl`
 - Markdown:
