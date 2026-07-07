@@ -162,8 +162,8 @@ def dataset_from_gap_path(path: Path) -> str:
 
 def load_dense_rankings(
     dense_root: Path,
-) -> dict[str, dict[str, list[str]]]:
-    rankings: dict[str, dict[str, list[str]]] = defaultdict(dict)
+) -> dict[str, dict[str, dict[str, Any]]]:
+    rankings: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
     for path in sorted(dense_root.glob('*/dense_rankings.jsonl')):
         dataset = path.parent.name
         for row in iter_jsonl(path):
@@ -171,7 +171,18 @@ def load_dense_rankings(
             doc_ids = row.get('doc_ids')
             if not isinstance(doc_ids, list):
                 raise ValueError(f'{path}: doc_ids must be a list')
-            rankings[dataset][query_id] = [str(doc_id) for doc_id in doc_ids]
+            scores = row.get('scores')
+            if scores is not None and not isinstance(scores, list):
+                raise ValueError(f'{path}: scores must be a list when present')
+            if isinstance(scores, list) and len(scores) != len(doc_ids):
+                raise ValueError(f'{path}: scores length must match doc_ids')
+            rankings[dataset][query_id] = {
+                'doc_ids': [str(doc_id) for doc_id in doc_ids],
+                'scores': [
+                    float(score)
+                    for score in scores
+                ] if isinstance(scores, list) else None,
+            }
     return dict(rankings)
 
 
@@ -281,6 +292,7 @@ def label_stats(rows: list[dict[str, Any]]) -> dict[str, int]:
 def topk_metrics(
     *,
     dense_docs: list[str],
+    dense_scores: list[float] | None,
     p1_ranks: dict[str, int],
     p1_scores: dict[str, float],
     p1_zscores: dict[str, float],
@@ -288,6 +300,14 @@ def topk_metrics(
     available_dense_k: int,
 ) -> dict[str, Any]:
     dense_slice = dense_docs[:min(requested_k, available_dense_k)]
+    dense_score_map = (
+        {
+            doc_id: float(score)
+            for doc_id, score in zip(dense_docs, dense_scores, strict=True)
+        }
+        if dense_scores is not None
+        else {}
+    )
     dense_set = set(dense_slice)
     p1_topk = {
         doc_id
@@ -312,12 +332,12 @@ def topk_metrics(
         for doc_id in p1_topk
         if doc_id not in dense_set and doc_id in p1_zscores
     ]
-    dense_scores = [
+    p1_scores_for_dense = [
         p1_scores[doc_id]
         for doc_id in dense_slice
         if doc_id in p1_scores
     ]
-    false_scores = [
+    p1_scores_for_false = [
         p1_scores[doc_id]
         for doc_id in p1_topk
         if doc_id not in dense_set and doc_id in p1_scores
@@ -326,6 +346,21 @@ def topk_metrics(
         float(p1_ranks[doc_id])
         for doc_id in dense_slice
         if doc_id in p1_ranks
+    ]
+    dense_raw_scores = [
+        dense_score_map[doc_id]
+        for doc_id in dense_slice
+        if doc_id in dense_score_map
+    ]
+    false_raw_scores = [
+        dense_score_map[doc_id]
+        for doc_id in p1_topk
+        if doc_id not in dense_set and doc_id in dense_score_map
+    ]
+    dense_tail_raw_scores = [
+        dense_score_map[doc_id]
+        for doc_id in dense_slice[max(0, requested_k - 20):]
+        if doc_id in dense_score_map
     ]
     dense_rank_values = []
     p1_rank_values = []
@@ -368,11 +403,26 @@ def topk_metrics(
             mean(dense_zscores),
             mean(false_zscores),
         ),
-        f'dense_top{requested_k}_mean_p1_score': mean(dense_scores),
-        f'p1_top{requested_k}_not_dense_mean_p1_score': mean(false_scores),
+        f'dense_top{requested_k}_mean_p1_score': mean(p1_scores_for_dense),
+        f'p1_top{requested_k}_not_dense_mean_p1_score': mean(p1_scores_for_false),
         f'dense_top{requested_k}_vs_false_score_margin': none_sub(
-            mean(dense_scores),
-            mean(false_scores),
+            mean(p1_scores_for_dense),
+            mean(p1_scores_for_false),
+        ),
+        f'dense_top{requested_k}_mean_raw_dense_score': mean(dense_raw_scores),
+        f'p1_top{requested_k}_not_dense_mean_raw_dense_score': mean(
+            false_raw_scores,
+        ),
+        f'dense_top{requested_k}_vs_false_raw_dense_margin': none_sub(
+            mean(dense_raw_scores),
+            mean(false_raw_scores),
+        ),
+        f'dense_top{requested_k}_tail20_mean_raw_dense_score': mean(
+            dense_tail_raw_scores,
+        ),
+        f'dense_top{requested_k}_tail20_vs_false_raw_dense_margin': none_sub(
+            mean(dense_tail_raw_scores),
+            mean(false_raw_scores),
         ),
     }
 
@@ -414,6 +464,10 @@ def dense_top100_gap_metrics(
                 examples['missing_p1_candidate'].append(doc_id)
     count = len(dense100)
     return {
+        'dense_top100_inside_p1_top256': safe_div(
+            preserved + outside100_inside256,
+            count,
+        ),
         'dense_top100_preserved_in_p1_top100': safe_div(preserved, count),
         'dense_top100_outside_p1_top100_inside_top256': safe_div(
             outside100_inside256,
@@ -445,12 +499,14 @@ def query_metrics(
     dataset: str,
     query_id: str,
     rows: list[dict[str, Any]],
-    dense_docs: list[str],
+    dense_ranking: dict[str, Any],
     query_metadata: dict[str, Any] | None,
     native_metrics: dict[str, Any] | None,
     top_ks: list[int],
 ) -> dict[str, Any]:
     p1_ranks, p1_scores, p1_zscores = rank_maps(rows)
+    dense_docs = list(dense_ranking['doc_ids'])
+    dense_scores = dense_ranking.get('scores')
     available_dense_k = len(dense_docs)
     output: dict[str, Any] = {
         'dataset': dataset,
@@ -468,6 +524,7 @@ def query_metrics(
         output.update(
             topk_metrics(
                 dense_docs=dense_docs,
+                dense_scores=dense_scores,
                 p1_ranks=p1_ranks,
                 p1_scores=p1_scores,
                 p1_zscores=p1_zscores,
@@ -507,6 +564,7 @@ def summarize_rows(rows: list[dict[str, Any]], top_ks: list[int]) -> dict[str, A
         'dense_top100_outside_p1_top100_inside_top256',
         'dense_top100_outside_p1_top256_inside_candidate',
         'dense_top100_missing_p1_candidate',
+        'dense_top100_inside_p1_top256',
         'dense_top100_mean_p1_rank',
     ]
     for top_k in top_ks:
@@ -525,6 +583,11 @@ def summarize_rows(rows: list[dict[str, Any]], top_ks: list[int]) -> dict[str, A
             f'dense_top{top_k}_mean_p1_score',
             f'p1_top{top_k}_not_dense_mean_p1_score',
             f'dense_top{top_k}_vs_false_score_margin',
+            f'dense_top{top_k}_mean_raw_dense_score',
+            f'p1_top{top_k}_not_dense_mean_raw_dense_score',
+            f'dense_top{top_k}_vs_false_raw_dense_margin',
+            f'dense_top{top_k}_tail20_mean_raw_dense_score',
+            f'dense_top{top_k}_tail20_vs_false_raw_dense_margin',
         ])
     summary: dict[str, Any] = {'query_count': len(rows)}
     for key in metric_keys:
@@ -603,7 +666,7 @@ def analyze(args: argparse.Namespace, top_ks: list[int]) -> dict[str, Any]:
                     dataset=dataset,
                     query_id=query_id,
                     rows=gap_queries[query_id],
-                    dense_docs=dense_queries[query_id],
+                    dense_ranking=dense_queries[query_id],
                     query_metadata=query_metadata.get(dataset, {}).get(query_id),
                     native_metrics=(
                         native_metrics.get(dataset, {})
@@ -646,7 +709,11 @@ def analyze(args: argparse.Namespace, top_ks: list[int]) -> dict[str, Any]:
             'canary_datasets': sorted(CANARY_DATASETS),
         },
         'artifact_limitations': {
-            'dense_rankings_have_raw_scores': False,
+            'dense_rankings_have_raw_scores': any(
+                query.get('scores') is not None
+                for dataset_queries in dense_rankings.values()
+                for query in dataset_queries.values()
+            ),
             'dense_rankings_max_available_k': max(
                 (
                     int(row.get('available_dense_k') or 0)
@@ -711,9 +778,11 @@ def render_matrix(
     dataset_summaries: dict[str, dict[str, Any]],
 ) -> list[str]:
     lines = [
-        '| Dataset | Q | O@10 | O@50 | O@100 | Dense100 in P1 top256 | '
-        'Missing cand | Rank corr@100 | CUB | Recall@100 | MAP@100 |',
-        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+        '| Dataset | Q | O@10 | O@50 | O@100 | O@256 | '
+        'Dense100 in P1 top256 | Raw tail margin | Rank corr@100 | '
+        'CUB | Recall@100 | MAP@100 |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | '
+        '---: | ---: | ---: | ---: |',
     ]
     for dataset, row in dataset_summaries.items():
         lines.append(
@@ -721,8 +790,9 @@ def render_matrix(
             f"{fmt(row.get('dense_top10_p1_top10_overlap'))} | "
             f"{fmt(row.get('dense_top50_p1_top50_overlap'))} | "
             f"{fmt(row.get('dense_top100_p1_top100_overlap'))} | "
-            f"{fmt(row.get('dense_available_top256_p1_top256_overlap'))} | "
-            f"{fmt(row.get('dense_top100_missing_p1_candidate'))} | "
+            f"{fmt(row.get('dense_top256_p1_top256_overlap'))} | "
+            f"{fmt(row.get('dense_top100_inside_p1_top256'))} | "
+            f"{fmt(row.get('dense_top100_tail20_vs_false_raw_dense_margin'))} | "
             f"{fmt(row.get('dense_top100_rank_corr'))} | "
             f"{fmt(row.get('native_candidate_upper_bound'))} | "
             f"{fmt(row.get('native_recall_at_100'))} | "
@@ -737,8 +807,9 @@ def render_macro_row(label: str, row: dict[str, Any]) -> str:
         f"{fmt(row.get('dense_top10_p1_top10_overlap'))} | "
         f"{fmt(row.get('dense_top50_p1_top50_overlap'))} | "
         f"{fmt(row.get('dense_top100_p1_top100_overlap'))} | "
-        f"{fmt(row.get('dense_available_top256_p1_top256_overlap'))} | "
-        f"{fmt(row.get('dense_top100_missing_p1_candidate'))} | "
+        f"{fmt(row.get('dense_top256_p1_top256_overlap'))} | "
+        f"{fmt(row.get('dense_top100_inside_p1_top256'))} | "
+        f"{fmt(row.get('dense_top100_tail20_vs_false_raw_dense_margin'))} | "
         f"{fmt(row.get('dense_top100_rank_corr'))} | "
         f"{fmt(row.get('native_candidate_upper_bound'))} | "
         f"{fmt(row.get('native_recall_at_100'))} | "
@@ -750,8 +821,10 @@ def interpretation(payload: dict[str, Any]) -> list[str]:
     macro = payload['macro_by_query']
     overlap100 = macro.get('dense_top100_p1_top100_overlap')
     top256 = macro.get('dense_available_top256_p1_top256_overlap')
+    dense100_in_top256 = macro.get('dense_top100_inside_p1_top256')
     missing = macro.get('dense_top100_missing_p1_candidate')
     rank_corr = macro.get('dense_top100_rank_corr')
+    raw_tail_margin = macro.get('dense_top100_tail20_vs_false_raw_dense_margin')
     lines: list[str] = []
 
     if missing is not None and missing > 0.02:
@@ -762,13 +835,26 @@ def interpretation(payload: dict[str, Any]) -> list[str]:
         )
     if (
         overlap100 is not None
-        and top256 is not None
-        and top256 > overlap100 + 0.03
+        and dense100_in_top256 is not None
+        and dense100_in_top256 > overlap100 + 0.03
     ):
         lines.append(
             '- Many dense top100 documents are present by P1 top256 but not '
             'top100.  This points to rank/score geometry deformation rather '
             'than pure support absence.',
+        )
+    if raw_tail_margin is not None and raw_tail_margin < 0.02:
+        lines.append(
+            '- The raw dense margin between dense ranks 80-100 and false P1 '
+            'top100 documents is very thin.  The next compiler objective '
+            'should treat this as a high-precision boundary calibration '
+            'problem, not a broad support movement problem.',
+        )
+    if top256 is not None and overlap100 is not None and top256 < overlap100:
+        lines.append(
+            '- True dense/P1 overlap@256 is not higher than overlap@100 on the '
+            'score-export surface.  Deeper rank geometry should be measured '
+            'directly before assuming top256 support is safer.',
         )
     if rank_corr is not None and rank_corr < 0.90:
         lines.append(
@@ -813,8 +899,9 @@ def render_markdown(payload: dict[str, Any], output_json: Path) -> str:
         f"- Support cosine available: `{fmt(limitations['support_cosine_available'])}`",
         f"- Active support recall available: `{fmt(limitations['active_support_recall_available'])}`",
         '',
-        '`Dense100 in P1 top256` below is not true dense top256 overlap; it is '
-        'the available dense top100 checked against the P1 top256 boundary.',
+        '`O@256` is true only when the dense root exports at least 256 docs.  '
+        '`Dense100 in P1 top256` always measures available dense top100 against '
+        'the P1 top256 boundary.',
         '',
         '## Dataset Matrix',
         '',
@@ -822,9 +909,11 @@ def render_markdown(payload: dict[str, Any], output_json: Path) -> str:
         '',
         '## Macro',
         '',
-        '| Macro | Q | O@10 | O@50 | O@100 | Dense100 in P1 top256 | '
-        'Missing cand | Rank corr@100 | CUB | Recall@100 | MAP@100 |',
-        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+        '| Macro | Q | O@10 | O@50 | O@100 | O@256 | '
+        'Dense100 in P1 top256 | Raw tail margin | Rank corr@100 | '
+        'CUB | Recall@100 | MAP@100 |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | '
+        '---: | ---: | ---: | ---: |',
         render_macro_row('Query-weighted', payload['macro_by_query']),
         render_macro_row('Dataset-weighted', payload['macro_by_dataset']),
         render_macro_row('Canary query-weighted', payload['canary_macro_by_query']),

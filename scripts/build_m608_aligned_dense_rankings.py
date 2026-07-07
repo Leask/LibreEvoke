@@ -50,6 +50,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--top-k', type=int, default=100)
     parser.add_argument('--doc-batch-size', type=int, default=4096)
     parser.add_argument('--manifest-name', default='aligned_dense_rankings_manifest.json')
+    parser.add_argument(
+        '--include-scores',
+        action='store_true',
+        help='Also write raw dense scores aligned with doc_ids.',
+    )
     return parser.parse_args()
 
 
@@ -214,6 +219,7 @@ def build_dataset_rankings(
     id_field: str,
     top_k: int,
     doc_batch_size: int,
+    include_scores: bool,
 ) -> DatasetResult:
     started = time.monotonic()
     dataset_dir = atom_root / dataset
@@ -256,13 +262,24 @@ def build_dataset_rankings(
     output_dir.mkdir(parents=True, exist_ok=True)
     output_path = output_dir / 'dense_rankings.jsonl'
     with output_path.open('w', encoding='utf-8') as handle:
-        for query_id, doc_ids in zip(query_ids, top_doc_ids, strict=True):
+        for query_id, doc_ids, scores in zip(
+            query_ids,
+            top_doc_ids,
+            top_scores,
+            strict=True,
+        ):
+            row = {
+                'query_id': query_id,
+                'doc_ids': doc_ids,
+            }
+            if include_scores:
+                row['scores'] = [
+                    float(score)
+                    for score in scores[:len(doc_ids)]
+                ]
             handle.write(
                 json.dumps(
-                    {
-                        'query_id': query_id,
-                        'doc_ids': doc_ids,
-                    },
+                    row,
                     ensure_ascii=False,
                 ) + '\n',
             )
@@ -291,6 +308,7 @@ def write_manifest(
         'id_field': args.id_field,
         'queries_file': args.queries_file,
         'results': [result.__dict__ for result in results],
+        'include_scores': args.include_scores,
         'top_k': args.top_k,
     }
     manifest_path.write_text(
@@ -318,6 +336,7 @@ def main() -> None:
             id_field=args.id_field,
             top_k=args.top_k,
             doc_batch_size=args.doc_batch_size,
+            include_scores=args.include_scores,
         )
         results.append(result)
         log(

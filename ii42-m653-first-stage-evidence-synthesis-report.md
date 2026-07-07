@@ -26,6 +26,13 @@ The primary gap is not support absence.  It is boundary score/rank
 deformation: about `5.72%` of dense top100 documents are present inside P1
 top256 but displaced below P1 top100.
 
+M653-B adds a canary top256/raw-score dense teacher export.  On
+`fiqa,arguana,scidocs,cqadupstack`, true dense/P1 O@256 is `0.950479`, dense
+top100 is still fully inside P1 top256, and the raw dense margin between dense
+ranks 80-100 and false P1 top100 documents is only about `0.009843`.  This
+turns the next compiler step into a narrow boundary-calibration problem rather
+than a broad support-recovery problem.
+
 This repeats the smaller M630 signal, where dense top100 candidate coverage was
 `1.000000` but dense top100 in P1 top100 was only `0.931600`.  M630 also showed
 non-trivial dense distribution KL, so membership alone is not enough.

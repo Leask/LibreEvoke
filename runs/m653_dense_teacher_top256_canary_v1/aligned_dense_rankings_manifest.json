@@ -1,0 +1,45 @@
+{
+  "atom_root": "runs/m608_p1p3_signed_dot_query_atoms_shared15_v1",
+  "datasets": [
+    "fiqa",
+    "arguana",
+    "scidocs",
+    "cqadupstack"
+  ],
+  "documents_file": "documents.p1_atoms.jsonl",
+  "embedding_field": "embedding",
+  "id_field": "id",
+  "include_scores": true,
+  "queries_file": "queries.p1_atoms.jsonl",
+  "results": [
+    {
+      "dataset": "fiqa",
+      "document_count": 2000,
+      "elapsed_s": 1.0591387090389617,
+      "output_path": "runs/m653_dense_teacher_top256_canary_v1/fiqa/dense_rankings.jsonl",
+      "query_count": 100
+    },
+    {
+      "dataset": "arguana",
+      "document_count": 2000,
+      "elapsed_s": 1.060214957979042,
+      "output_path": "runs/m653_dense_teacher_top256_canary_v1/arguana/dense_rankings.jsonl",
+      "query_count": 100
+    },
+    {
+      "dataset": "scidocs",
+      "document_count": 2000,
+      "elapsed_s": 1.05639666703064,
+      "output_path": "runs/m653_dense_teacher_top256_canary_v1/scidocs/dense_rankings.jsonl",
+      "query_count": 100
+    },
+    {
+      "dataset": "cqadupstack",
+      "document_count": 2000,
+      "elapsed_s": 1.0468702919897623,
+      "output_path": "runs/m653_dense_teacher_top256_canary_v1/cqadupstack/dense_rankings.jsonl",
+      "query_count": 100
+    }
+  ],
+  "top_k": 256
+}
