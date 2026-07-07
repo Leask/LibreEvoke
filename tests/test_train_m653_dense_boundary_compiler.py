@@ -10,9 +10,12 @@ if str(SCRIPT_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPT_DIR))
 
 from scripts.train_m653_dense_boundary_compiler import (  # noqa: E402
+    TailListwiseExample,
+    TaskData,
     atom_vector,
     dense_boundary_loss,
     gate_decision,
+    tail_listwise_loss,
 )
 
 
@@ -84,3 +87,52 @@ def test_gate_rejects_dense_overlap_regression() -> None:
 
     assert decision['status'] == 'dense_equivalence_gate_failed'
     assert decision['checks']['dense_overlap_100_safe'] is False
+
+
+def test_tail_listwise_loss_backpropagates_teacher_distribution() -> None:
+    args = argparse.Namespace(
+        tail_listwise_query_batch_size=1,
+        tail_listwise_temperature=0.1,
+        tail_listwise_weight=1.0,
+    )
+    compiler = torch.nn.Linear(3, 3, bias=False)
+    with torch.no_grad():
+        compiler.weight.copy_(torch.eye(3))
+    task = TaskData(
+        dataset='toy',
+        doc_ids=['d1', 'd2'],
+        doc_index={'d1': 0, 'd2': 1},
+        doc_p1=np.asarray([
+            [1.0, 0.0, 0.1],
+            [0.0, 1.0, 0.1],
+        ], dtype=np.float32),
+        doc_root=np.asarray([
+            [1.0, 0.0, 0.0],
+            [0.0, 1.0, 0.0],
+        ], dtype=np.float32),
+        qrels={},
+        query_ids=['q1'],
+        query_index={'q1': 0},
+        query_p1=np.asarray([[1.0, 1.0, 1.0]], dtype=np.float32),
+        query_root=np.asarray([[0.2, 0.1, 0.3]], dtype=np.float32),
+    )
+    example = TailListwiseExample(
+        dataset='toy',
+        dense_scores=np.asarray([0.5, 0.1], dtype=np.float32),
+        doc_indices=np.asarray([0, 1], dtype=np.int64),
+        query_index=0,
+        split='train',
+    )
+
+    loss = tail_listwise_loss(
+        args=args,
+        compiler=compiler,
+        device=torch.device('cpu'),
+        examples=[example],
+        rng=np.random.default_rng(1),
+        tasks={'toy': task},
+    )
+    loss.backward()
+
+    assert torch.isfinite(loss)
+    assert compiler.weight.grad is not None

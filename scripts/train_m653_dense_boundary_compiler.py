@@ -54,6 +54,7 @@ DEFAULT_ROWS = Path(
 DEFAULT_P1_ATOM_ROOT = Path(
     'runs/m608_p1p3_signed_dot_query_atoms_shared15_v1',
 )
+DEFAULT_DENSE_TEACHER_ROOT = Path('runs/m653_dense_teacher_top256_canary_v1')
 DEFAULT_OUTPUT_ROOT = Path(
     'runs/m653_dense_boundary_compiler_canary_v1',
 )
@@ -84,12 +85,23 @@ class BoundaryBatch:
     split: str
 
 
+@dataclass(frozen=True)
+class TailListwiseExample:
+    dataset: str
+    dense_scores: np.ndarray
+    doc_indices: np.ndarray
+    query_index: int
+    split: str
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description='Train M653-E dense-boundary query compiler canary.',
     )
     parser.add_argument('--shared-root', type=Path, default=DEFAULT_SHARED_ROOT)
     parser.add_argument('--rows-jsonl', type=Path, default=DEFAULT_ROWS)
+    parser.add_argument('--dense-teacher-root', type=Path,
+                        default=DEFAULT_DENSE_TEACHER_ROOT)
     parser.add_argument('--p1-atom-root', type=Path, default=DEFAULT_P1_ATOM_ROOT)
     parser.add_argument('--output-root', type=Path, default=DEFAULT_OUTPUT_ROOT)
     parser.add_argument('--report-root', type=Path, default=Path('.'))
@@ -121,6 +133,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--margin-fit-weight', type=float, default=0.25)
     parser.add_argument('--delta-l2-weight', type=float, default=1.0e-3)
     parser.add_argument('--pairwise-margin-scale', type=float, default=1.0)
+    parser.add_argument('--tail-listwise-weight', type=float, default=0.0)
+    parser.add_argument('--tail-listwise-temperature', type=float, default=0.02)
+    parser.add_argument('--tail-listwise-top-k', type=int, default=256)
+    parser.add_argument('--tail-listwise-candidate-k', type=int, default=256)
+    parser.add_argument('--tail-listwise-query-batch-size', type=int, default=16)
     parser.add_argument('--support-cosine-weight', type=float, default=2.0)
     parser.add_argument('--support-mse-weight', type=float, default=0.5)
     parser.add_argument('--soft-support-kl-weight', type=float, default=0.5)
@@ -241,6 +258,29 @@ def load_rows(path: Path) -> list[dict[str, Any]]:
     return rows
 
 
+def load_dense_teacher_rankings(
+    root: Path,
+) -> dict[str, dict[str, dict[str, Any]]]:
+    rankings: dict[str, dict[str, dict[str, Any]]] = defaultdict(dict)
+    if not root.exists():
+        return {}
+    for path in sorted(root.glob('*/dense_rankings.jsonl')):
+        dataset = path.parent.name
+        for row in iter_jsonl(path):
+            query_id = str(row.get('query_id'))
+            doc_ids = row.get('doc_ids')
+            scores = row.get('scores')
+            if not isinstance(doc_ids, list) or not isinstance(scores, list):
+                continue
+            if len(doc_ids) != len(scores):
+                raise ValueError(f'{path}: doc_ids/scores length mismatch')
+            rankings[dataset][query_id] = {
+                'doc_ids': [str(doc_id) for doc_id in doc_ids],
+                'scores': [float(score) for score in scores],
+            }
+    return dict(rankings)
+
+
 def atom_vector(row: dict[str, Any]) -> np.ndarray:
     """Reconstruct signed-coordinate vector from P1 atom rows."""
     atom_ids = row.get('atom_ids')
@@ -330,6 +370,59 @@ def build_batches(
             split=split,
         )
     return batches
+
+
+def query_split_map(rows: Sequence[dict[str, Any]]) -> dict[tuple[str, str], str]:
+    splits = {}
+    for row in rows:
+        splits[(str(row['dataset']), str(row['query_id']))] = str(row['split'])
+    return splits
+
+
+def build_tail_listwise_examples(
+    *,
+    args: argparse.Namespace,
+    rows: Sequence[dict[str, Any]],
+    tasks: dict[str, TaskData],
+) -> dict[str, list[TailListwiseExample]]:
+    if args.tail_listwise_weight <= 0.0:
+        return {}
+    dense_rankings = load_dense_teacher_rankings(args.dense_teacher_root)
+    splits = query_split_map(rows)
+    examples: dict[str, list[TailListwiseExample]] = defaultdict(list)
+    for dataset, by_query in sorted(dense_rankings.items()):
+        task = tasks.get(dataset)
+        if task is None:
+            continue
+        for query_id, dense_row in sorted(by_query.items()):
+            query_index = task.query_index.get(query_id)
+            split = splits.get((dataset, query_id))
+            if query_index is None or split is None:
+                continue
+            dense_doc_indices = [
+                task.doc_index[doc_id]
+                for doc_id in dense_row['doc_ids'][:args.tail_listwise_top_k]
+                if doc_id in task.doc_index
+            ]
+            if not dense_doc_indices:
+                continue
+            p1_scores = task.doc_p1 @ task.query_p1[int(query_index)]
+            p1_top = top_indices(
+                p1_scores,
+                top_k=args.tail_listwise_candidate_k,
+            )
+            union = list(dict.fromkeys(
+                dense_doc_indices + [int(index) for index in p1_top.tolist()],
+            ))
+            dense_scores = task.doc_root[union] @ task.query_root[int(query_index)]
+            examples[split].append(TailListwiseExample(
+                dataset=dataset,
+                dense_scores=np.asarray(dense_scores, dtype=np.float32),
+                doc_indices=np.asarray(union, dtype=np.int64),
+                query_index=int(query_index),
+                split=split,
+            ))
+    return {split: list(items) for split, items in examples.items()}
 
 
 def grouped_rows(rows: Sequence[dict[str, Any]]) -> dict[str, dict[str, list[dict[str, Any]]]]:
@@ -667,6 +760,66 @@ def train_batch_loss(
     }
 
 
+def tail_listwise_loss(
+    *,
+    args: argparse.Namespace,
+    compiler: torch.nn.Module,
+    device: torch.device,
+    examples: Sequence[TailListwiseExample],
+    rng: np.random.Generator,
+    tasks: dict[str, TaskData],
+) -> torch.Tensor:
+    if args.tail_listwise_weight <= 0.0 or not examples:
+        return next(compiler.parameters()).sum() * 0.0
+    sample_count = min(
+        int(args.tail_listwise_query_batch_size),
+        len(examples),
+    )
+    if sample_count <= 0:
+        return next(compiler.parameters()).sum() * 0.0
+    selected = rng.choice(
+        len(examples),
+        size=sample_count,
+        replace=len(examples) < sample_count,
+    )
+    losses = []
+    temperature = max(float(args.tail_listwise_temperature), 1.0e-6)
+    for item in selected.tolist():
+        example = examples[int(item)]
+        task = tasks[example.dataset]
+        query_root = torch.tensor(
+            task.query_root[example.query_index:example.query_index + 1],
+            dtype=torch.float32,
+            device=device,
+        )
+        query_mask = torch.tensor(
+            (task.query_p1[example.query_index:example.query_index + 1] != 0.0)
+            .astype(np.float32),
+            dtype=torch.float32,
+            device=device,
+        )
+        doc_p1 = torch.tensor(
+            task.doc_p1[example.doc_indices],
+            dtype=torch.float32,
+            device=device,
+        )
+        teacher = torch.tensor(
+            example.dense_scores,
+            dtype=torch.float32,
+            device=device,
+        )
+        predicted = compiler(query_root) * query_mask
+        student = doc_p1 @ predicted[0]
+        teacher_logits = (teacher - teacher.mean()) / temperature
+        student_logits = (student - student.mean()) / temperature
+        losses.append(F.kl_div(
+            F.log_softmax(student_logits, dim=0),
+            F.softmax(teacher_logits, dim=0),
+            reduction='sum',
+        ))
+    return torch.stack(losses).mean()
+
+
 def tensor_batch(
     *,
     batch_indices: np.ndarray,
@@ -803,6 +956,17 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
     batches = build_batches(rows=rows, tasks=tasks)
     if 'train' not in batches or batches['train'].dense_margin.size == 0:
         raise ValueError('no train boundary rows')
+    tail_examples = build_tail_listwise_examples(
+        args=args,
+        rows=rows,
+        tasks=tasks,
+    )
+    tail_example_counts = {
+        split: len(items)
+        for split, items in sorted(tail_examples.items())
+    }
+    if args.tail_listwise_weight > 0.0:
+        log(f'tail listwise examples: {tail_example_counts}')
     dense_dims = int(next(iter(tasks.values())).doc_root.shape[1])
     device = torch.device(args.device)
     compiler = build_compiler(compiler_args(args), dense_dims).to(device)
@@ -821,6 +985,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
     best_gate: dict[str, Any] | None = None
     global_step = 0
     trace = []
+    tail_rng = np.random.default_rng(args.seed + 991)
     for epoch in range(1, args.epochs + 1):
         compiler.train()
         order = np.arange(len(train_rows), dtype=np.int64)
@@ -840,6 +1005,18 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
                 args=args,
                 batch=batch,
                 compiler=compiler,
+            )
+            tail_loss = tail_listwise_loss(
+                args=args,
+                compiler=compiler,
+                device=device,
+                examples=tail_examples.get('train', []),
+                rng=tail_rng,
+                tasks=tasks,
+            )
+            losses['tail_listwise'] = tail_loss
+            losses['loss'] = losses['loss'] + (
+                args.tail_listwise_weight * tail_loss
             )
             optimizer.zero_grad(set_to_none=True)
             losses['loss'].backward()
@@ -966,6 +1143,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         'schema': 'm653_dense_boundary_compiler_canary_v1',
         'splits': split_reports,
         'boundary_splits': boundary_reports,
+        'tail_listwise_examples': tail_example_counts,
         'tasks': sorted(tasks),
         'trace': trace,
         'training': {
@@ -1070,6 +1248,16 @@ def render_report(path: Path, *, payload: dict[str, Any], title: str) -> None:
         json.dumps(payload['boundary_rows'], indent=2, sort_keys=True),
         '```',
         '',
+        '## Tail Listwise Examples',
+        '',
+        '```json',
+        json.dumps(
+            payload.get('tail_listwise_examples', {}),
+            indent=2,
+            sort_keys=True,
+        ),
+        '```',
+        '',
         '## Test Ranking Macro',
         '',
         *render_metric_table(payload['splits']['test']['macro']),
@@ -1101,11 +1289,11 @@ def render_report(path: Path, *, payload: dict[str, Any], title: str) -> None:
 def conclusion(payload: dict[str, Any]) -> str:
     if payload['decision']['status'] != 'dense_equivalence_gate_passed':
         return (
-            'No trained dense-boundary compiler passed the strict first-stage '
-            'gate.  Treat this as evidence that the current low-residual '
-            'compiler capacity/objective is insufficient until the failed '
-            'checks are analyzed.'
-        )
+        'No trained dense-boundary compiler passed the strict first-stage '
+        'gate.  Treat this as evidence that the current low-residual '
+        'compiler capacity/objective is insufficient until the failed '
+        'checks are analyzed.'
+    )
     return (
         'A trained dense-boundary compiler passed the dense-equivalence gate.  '
         'The next step is to replay it on the full shared15/native matrix '
