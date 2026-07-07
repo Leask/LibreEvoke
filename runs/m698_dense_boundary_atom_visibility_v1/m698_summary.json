@@ -1,0 +1,620 @@
+{
+  "aggregate": {
+    "source_doc_summary": {
+      "fused_le_100": 389,
+      "fused_le_256": 763,
+      "in_feature_rows": 1229,
+      "in_support_pool": 252,
+      "missing_feature_rows": 261,
+      "p1_le_100": 382,
+      "p1_le_256": 729,
+      "positive_docs": 1490
+    },
+    "source_summary": {
+      "composite_atoms192": {
+        "any_hit_rows": 399,
+        "any_hit_share": 1.0,
+        "atom_visibility_share": 0.49951022407248685,
+        "full_hit_rows": 1,
+        "full_hit_share": 0.002506265664160401,
+        "rows": 399,
+        "target_atoms": 16334,
+        "visible_target_atoms": 8159
+      },
+      "inference_heads24": {
+        "any_hit_rows": 396,
+        "any_hit_share": 0.9924812030075187,
+        "atom_visibility_share": 0.24892861515856496,
+        "full_hit_rows": 0,
+        "full_hit_share": 0.0,
+        "rows": 399,
+        "target_atoms": 16334,
+        "visible_target_atoms": 4066
+      },
+      "support_atoms192": {
+        "any_hit_rows": 399,
+        "any_hit_share": 1.0,
+        "atom_visibility_share": 0.49828578425370396,
+        "full_hit_rows": 1,
+        "full_hit_share": 0.002506265664160401,
+        "rows": 399,
+        "target_atoms": 16334,
+        "visible_target_atoms": 8139
+      },
+      "support_atoms384": {
+        "any_hit_rows": 399,
+        "any_hit_share": 1.0,
+        "atom_visibility_share": 0.6593608424145954,
+        "full_hit_rows": 5,
+        "full_hit_share": 0.012531328320802004,
+        "rows": 399,
+        "target_atoms": 16334,
+        "visible_target_atoms": 10770
+      },
+      "support_atoms48": {
+        "any_hit_rows": 398,
+        "any_hit_share": 0.9974937343358395,
+        "atom_visibility_share": 0.2728664136157708,
+        "full_hit_rows": 1,
+        "full_hit_share": 0.002506265664160401,
+        "rows": 399,
+        "target_atoms": 16334,
+        "visible_target_atoms": 4457
+      },
+      "support_atoms96": {
+        "any_hit_rows": 399,
+        "any_hit_share": 1.0,
+        "atom_visibility_share": 0.3621280764050447,
+        "full_hit_rows": 1,
+        "full_hit_share": 0.002506265664160401,
+        "rows": 399,
+        "target_atoms": 16334,
+        "visible_target_atoms": 5915
+      },
+      "support_only384": {
+        "any_hit_rows": 399,
+        "any_hit_share": 1.0,
+        "atom_visibility_share": 0.6588710664870822,
+        "full_hit_rows": 5,
+        "full_hit_share": 0.012531328320802004,
+        "rows": 399,
+        "target_atoms": 16334,
+        "visible_target_atoms": 10762
+      }
+    }
+  },
+  "config": {
+    "max_pairs_per_query": 8,
+    "quota_modes": {
+      "composite_atoms192": {
+        "corpus_composite_tail": 192,
+        "current_tail": 48
+      },
+      "inference_heads24": {
+        "current_plus_bm25_head": 24,
+        "current_plus_fused_head": 24,
+        "current_plus_p1_head": 24,
+        "current_tail": 24
+      },
+      "support_atoms192": {
+        "corpus_support_tail": 192,
+        "current_tail": 48
+      },
+      "support_atoms384": {
+        "corpus_support_tail": 384,
+        "current_tail": 48
+      },
+      "support_atoms48": {
+        "corpus_support_tail": 48,
+        "current_tail": 48
+      },
+      "support_atoms96": {
+        "corpus_support_tail": 96,
+        "current_tail": 48
+      },
+      "support_only384": {
+        "corpus_support_tail": 384
+      }
+    },
+    "target_doc_atom_head": 12,
+    "training_rows": "runs/m653_dense_boundary_training_rows_canary_v1/m653_dense_boundary_training_rows.jsonl"
+  },
+  "created_at_unix": 1783453965.13074,
+  "dataset_rows": [
+    {
+      "counter": {
+        "composite_atoms192.any_hit_rows": 100,
+        "composite_atoms192.full_hit_rows": 0,
+        "composite_atoms192.rows": 100,
+        "composite_atoms192.target_atoms": 4273,
+        "composite_atoms192.visible_target_atoms": 1843,
+        "inference_heads24.any_hit_rows": 100,
+        "inference_heads24.full_hit_rows": 0,
+        "inference_heads24.rows": 100,
+        "inference_heads24.target_atoms": 4273,
+        "inference_heads24.visible_target_atoms": 864,
+        "support_atoms192.any_hit_rows": 100,
+        "support_atoms192.full_hit_rows": 0,
+        "support_atoms192.rows": 100,
+        "support_atoms192.target_atoms": 4273,
+        "support_atoms192.visible_target_atoms": 1838,
+        "support_atoms384.any_hit_rows": 100,
+        "support_atoms384.full_hit_rows": 0,
+        "support_atoms384.rows": 100,
+        "support_atoms384.target_atoms": 4273,
+        "support_atoms384.visible_target_atoms": 2528,
+        "support_atoms48.any_hit_rows": 100,
+        "support_atoms48.full_hit_rows": 0,
+        "support_atoms48.rows": 100,
+        "support_atoms48.target_atoms": 4273,
+        "support_atoms48.visible_target_atoms": 933,
+        "support_atoms96.any_hit_rows": 100,
+        "support_atoms96.full_hit_rows": 0,
+        "support_atoms96.rows": 100,
+        "support_atoms96.target_atoms": 4273,
+        "support_atoms96.visible_target_atoms": 1295,
+        "support_only384.any_hit_rows": 100,
+        "support_only384.full_hit_rows": 0,
+        "support_only384.rows": 100,
+        "support_only384.target_atoms": 4273,
+        "support_only384.visible_target_atoms": 2523
+      },
+      "dataset": "arguana",
+      "source_doc_summary": {
+        "fused_le_100": 83,
+        "fused_le_256": 172,
+        "in_feature_rows": 305,
+        "in_support_pool": 60,
+        "missing_feature_rows": 73,
+        "p1_le_100": 81,
+        "p1_le_256": 159,
+        "positive_docs": 378
+      },
+      "source_summary": {
+        "composite_atoms192": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.43131289492160074,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 100,
+          "target_atoms": 4273,
+          "visible_target_atoms": 1843
+        },
+        "inference_heads24": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.20219985958343084,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 100,
+          "target_atoms": 4273,
+          "visible_target_atoms": 864
+        },
+        "support_atoms192": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.4301427568453077,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 100,
+          "target_atoms": 4273,
+          "visible_target_atoms": 1838
+        },
+        "support_atoms384": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.5916218113737421,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 100,
+          "target_atoms": 4273,
+          "visible_target_atoms": 2528
+        },
+        "support_atoms48": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.2183477650362743,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 100,
+          "target_atoms": 4273,
+          "visible_target_atoms": 933
+        },
+        "support_atoms96": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.30306576175988764,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 100,
+          "target_atoms": 4273,
+          "visible_target_atoms": 1295
+        },
+        "support_only384": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.5904516732974491,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 100,
+          "target_atoms": 4273,
+          "visible_target_atoms": 2523
+        }
+      }
+    },
+    {
+      "counter": {
+        "composite_atoms192.any_hit_rows": 99,
+        "composite_atoms192.full_hit_rows": 0,
+        "composite_atoms192.rows": 99,
+        "composite_atoms192.target_atoms": 3961,
+        "composite_atoms192.visible_target_atoms": 2066,
+        "inference_heads24.any_hit_rows": 98,
+        "inference_heads24.full_hit_rows": 0,
+        "inference_heads24.rows": 99,
+        "inference_heads24.target_atoms": 3961,
+        "inference_heads24.visible_target_atoms": 970,
+        "support_atoms192.any_hit_rows": 99,
+        "support_atoms192.full_hit_rows": 0,
+        "support_atoms192.rows": 99,
+        "support_atoms192.target_atoms": 3961,
+        "support_atoms192.visible_target_atoms": 2054,
+        "support_atoms384.any_hit_rows": 99,
+        "support_atoms384.full_hit_rows": 1,
+        "support_atoms384.rows": 99,
+        "support_atoms384.target_atoms": 3961,
+        "support_atoms384.visible_target_atoms": 2724,
+        "support_atoms48.any_hit_rows": 98,
+        "support_atoms48.full_hit_rows": 0,
+        "support_atoms48.rows": 99,
+        "support_atoms48.target_atoms": 3961,
+        "support_atoms48.visible_target_atoms": 1052,
+        "support_atoms96.any_hit_rows": 99,
+        "support_atoms96.full_hit_rows": 0,
+        "support_atoms96.rows": 99,
+        "support_atoms96.target_atoms": 3961,
+        "support_atoms96.visible_target_atoms": 1435,
+        "support_only384.any_hit_rows": 99,
+        "support_only384.full_hit_rows": 1,
+        "support_only384.rows": 99,
+        "support_only384.target_atoms": 3961,
+        "support_only384.visible_target_atoms": 2724
+      },
+      "dataset": "cqadupstack",
+      "source_doc_summary": {
+        "fused_le_100": 112,
+        "fused_le_256": 205,
+        "in_feature_rows": 311,
+        "in_support_pool": 69,
+        "missing_feature_rows": 43,
+        "p1_le_100": 112,
+        "p1_le_256": 199,
+        "positive_docs": 354
+      },
+      "source_summary": {
+        "composite_atoms192": {
+          "any_hit_rows": 99,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.5215854582176218,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 99,
+          "target_atoms": 3961,
+          "visible_target_atoms": 2066
+        },
+        "inference_heads24": {
+          "any_hit_rows": 98,
+          "any_hit_share": 0.98989898989899,
+          "atom_visibility_share": 0.2448876546326685,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 99,
+          "target_atoms": 3961,
+          "visible_target_atoms": 970
+        },
+        "support_atoms192": {
+          "any_hit_rows": 99,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.5185559202221661,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 99,
+          "target_atoms": 3961,
+          "visible_target_atoms": 2054
+        },
+        "support_atoms384": {
+          "any_hit_rows": 99,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.6877051249684423,
+          "full_hit_rows": 1,
+          "full_hit_share": 0.010101010101010102,
+          "rows": 99,
+          "target_atoms": 3961,
+          "visible_target_atoms": 2724
+        },
+        "support_atoms48": {
+          "any_hit_rows": 98,
+          "any_hit_share": 0.98989898989899,
+          "atom_visibility_share": 0.26558949760161576,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 99,
+          "target_atoms": 3961,
+          "visible_target_atoms": 1052
+        },
+        "support_atoms96": {
+          "any_hit_rows": 99,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.3622822519565766,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 99,
+          "target_atoms": 3961,
+          "visible_target_atoms": 1435
+        },
+        "support_only384": {
+          "any_hit_rows": 99,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.6877051249684423,
+          "full_hit_rows": 1,
+          "full_hit_share": 0.010101010101010102,
+          "rows": 99,
+          "target_atoms": 3961,
+          "visible_target_atoms": 2724
+        }
+      }
+    },
+    {
+      "counter": {
+        "composite_atoms192.any_hit_rows": 100,
+        "composite_atoms192.full_hit_rows": 0,
+        "composite_atoms192.rows": 100,
+        "composite_atoms192.target_atoms": 4107,
+        "composite_atoms192.visible_target_atoms": 2183,
+        "inference_heads24.any_hit_rows": 98,
+        "inference_heads24.full_hit_rows": 0,
+        "inference_heads24.rows": 100,
+        "inference_heads24.target_atoms": 4107,
+        "inference_heads24.visible_target_atoms": 1098,
+        "support_atoms192.any_hit_rows": 100,
+        "support_atoms192.full_hit_rows": 0,
+        "support_atoms192.rows": 100,
+        "support_atoms192.target_atoms": 4107,
+        "support_atoms192.visible_target_atoms": 2178,
+        "support_atoms384.any_hit_rows": 100,
+        "support_atoms384.full_hit_rows": 1,
+        "support_atoms384.rows": 100,
+        "support_atoms384.target_atoms": 4107,
+        "support_atoms384.visible_target_atoms": 2832,
+        "support_atoms48.any_hit_rows": 100,
+        "support_atoms48.full_hit_rows": 0,
+        "support_atoms48.rows": 100,
+        "support_atoms48.target_atoms": 4107,
+        "support_atoms48.visible_target_atoms": 1212,
+        "support_atoms96.any_hit_rows": 100,
+        "support_atoms96.full_hit_rows": 0,
+        "support_atoms96.rows": 100,
+        "support_atoms96.target_atoms": 4107,
+        "support_atoms96.visible_target_atoms": 1585,
+        "support_only384.any_hit_rows": 100,
+        "support_only384.full_hit_rows": 1,
+        "support_only384.rows": 100,
+        "support_only384.target_atoms": 4107,
+        "support_only384.visible_target_atoms": 2829
+      },
+      "dataset": "fiqa",
+      "source_doc_summary": {
+        "fused_le_100": 111,
+        "fused_le_256": 216,
+        "in_feature_rows": 317,
+        "in_support_pool": 66,
+        "missing_feature_rows": 58,
+        "p1_le_100": 109,
+        "p1_le_256": 208,
+        "positive_docs": 375
+      },
+      "source_summary": {
+        "composite_atoms192": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.5315315315315315,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 100,
+          "target_atoms": 4107,
+          "visible_target_atoms": 2183
+        },
+        "inference_heads24": {
+          "any_hit_rows": 98,
+          "any_hit_share": 0.98,
+          "atom_visibility_share": 0.2673484295105917,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 100,
+          "target_atoms": 4107,
+          "visible_target_atoms": 1098
+        },
+        "support_atoms192": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.5303140978816655,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 100,
+          "target_atoms": 4107,
+          "visible_target_atoms": 2178
+        },
+        "support_atoms384": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.6895544192841491,
+          "full_hit_rows": 1,
+          "full_hit_share": 0.01,
+          "rows": 100,
+          "target_atoms": 4107,
+          "visible_target_atoms": 2832
+        },
+        "support_atoms48": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.29510591672753833,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 100,
+          "target_atoms": 4107,
+          "visible_target_atoms": 1212
+        },
+        "support_atoms96": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.38592646700754807,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 100,
+          "target_atoms": 4107,
+          "visible_target_atoms": 1585
+        },
+        "support_only384": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.6888239590942293,
+          "full_hit_rows": 1,
+          "full_hit_share": 0.01,
+          "rows": 100,
+          "target_atoms": 4107,
+          "visible_target_atoms": 2829
+        }
+      }
+    },
+    {
+      "counter": {
+        "composite_atoms192.any_hit_rows": 100,
+        "composite_atoms192.full_hit_rows": 1,
+        "composite_atoms192.rows": 100,
+        "composite_atoms192.target_atoms": 3993,
+        "composite_atoms192.visible_target_atoms": 2067,
+        "inference_heads24.any_hit_rows": 100,
+        "inference_heads24.full_hit_rows": 0,
+        "inference_heads24.rows": 100,
+        "inference_heads24.target_atoms": 3993,
+        "inference_heads24.visible_target_atoms": 1134,
+        "support_atoms192.any_hit_rows": 100,
+        "support_atoms192.full_hit_rows": 1,
+        "support_atoms192.rows": 100,
+        "support_atoms192.target_atoms": 3993,
+        "support_atoms192.visible_target_atoms": 2069,
+        "support_atoms384.any_hit_rows": 100,
+        "support_atoms384.full_hit_rows": 3,
+        "support_atoms384.rows": 100,
+        "support_atoms384.target_atoms": 3993,
+        "support_atoms384.visible_target_atoms": 2686,
+        "support_atoms48.any_hit_rows": 100,
+        "support_atoms48.full_hit_rows": 1,
+        "support_atoms48.rows": 100,
+        "support_atoms48.target_atoms": 3993,
+        "support_atoms48.visible_target_atoms": 1260,
+        "support_atoms96.any_hit_rows": 100,
+        "support_atoms96.full_hit_rows": 1,
+        "support_atoms96.rows": 100,
+        "support_atoms96.target_atoms": 3993,
+        "support_atoms96.visible_target_atoms": 1600,
+        "support_only384.any_hit_rows": 100,
+        "support_only384.full_hit_rows": 3,
+        "support_only384.rows": 100,
+        "support_only384.target_atoms": 3993,
+        "support_only384.visible_target_atoms": 2686
+      },
+      "dataset": "scidocs",
+      "source_doc_summary": {
+        "fused_le_100": 83,
+        "fused_le_256": 170,
+        "in_feature_rows": 296,
+        "in_support_pool": 57,
+        "missing_feature_rows": 87,
+        "p1_le_100": 80,
+        "p1_le_256": 163,
+        "positive_docs": 383
+      },
+      "source_summary": {
+        "composite_atoms192": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.517655897821187,
+          "full_hit_rows": 1,
+          "full_hit_share": 0.01,
+          "rows": 100,
+          "target_atoms": 3993,
+          "visible_target_atoms": 2067
+        },
+        "inference_heads24": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.28399699474079637,
+          "full_hit_rows": 0,
+          "full_hit_share": 0.0,
+          "rows": 100,
+          "target_atoms": 3993,
+          "visible_target_atoms": 1134
+        },
+        "support_atoms192": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.5181567743551214,
+          "full_hit_rows": 1,
+          "full_hit_share": 0.01,
+          "rows": 100,
+          "target_atoms": 3993,
+          "visible_target_atoms": 2069
+        },
+        "support_atoms384": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.6726771850738793,
+          "full_hit_rows": 3,
+          "full_hit_share": 0.03,
+          "rows": 100,
+          "target_atoms": 3993,
+          "visible_target_atoms": 2686
+        },
+        "support_atoms48": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.31555221637866265,
+          "full_hit_rows": 1,
+          "full_hit_share": 0.01,
+          "rows": 100,
+          "target_atoms": 3993,
+          "visible_target_atoms": 1260
+        },
+        "support_atoms96": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.40070122714750817,
+          "full_hit_rows": 1,
+          "full_hit_share": 0.01,
+          "rows": 100,
+          "target_atoms": 3993,
+          "visible_target_atoms": 1600
+        },
+        "support_only384": {
+          "any_hit_rows": 100,
+          "any_hit_share": 1.0,
+          "atom_visibility_share": 0.6726771850738793,
+          "full_hit_rows": 3,
+          "full_hit_share": 0.03,
+          "rows": 100,
+          "target_atoms": 3993,
+          "visible_target_atoms": 2686
+        }
+      }
+    }
+  ],
+  "elapsed_seconds": 42.79680145799648,
+  "interpretation": "M698-D shows a partial dense-boundary visibility lift, but not enough to justify training without further atom admission work.",
+  "outputs": {
+    "json": "runs/m698_dense_boundary_atom_visibility_v1/m698_summary.json",
+    "markdown": "runs/m698_dense_boundary_atom_visibility_v1/m698_report.md"
+  },
+  "schema": "m698_dense_boundary_atom_visibility_v1"
+}
