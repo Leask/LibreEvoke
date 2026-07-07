@@ -1,0 +1,20 @@
+{
+  "dataset": "nq",
+  "preserve_top_k": 99,
+  "query_set": {
+    "query_count": 100,
+    "query_ids_sha256": "7d4bd090d5243e087c9a062c57d90d63fcde150953f85a2b848be0fc8e76614c"
+  },
+  "schema": "m673_native_bm25_rescue_eval_v1",
+  "source": "P1-a0125",
+  "summary": {
+    "candidate_upper_bound": 1.0,
+    "map_at_100": 0.9807692307692308,
+    "mrr_at_20": 0.9807692307692308,
+    "ndcg_at_10": 0.9826185950714291,
+    "query_count": 100,
+    "query_ids_sha256": "7d4bd090d5243e087c9a062c57d90d63fcde150953f85a2b848be0fc8e76614c",
+    "recall_at_100": 1.0
+  },
+  "surface": "m674_shared15_k99"
+}

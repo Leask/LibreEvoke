@@ -1,0 +1,20 @@
+{
+  "dataset": "nfcorpus",
+  "preserve_top_k": 97,
+  "query_set": {
+    "query_count": 100,
+    "query_ids_sha256": "61b52c804114bd6d4c6d05cfcd52dec254743d903647ab2fd4a08a13c864c55a"
+  },
+  "schema": "m673_native_bm25_rescue_eval_v1",
+  "source": "P1-a0125",
+  "summary": {
+    "candidate_upper_bound": 0.6638522902941238,
+    "map_at_100": 0.19228731231846743,
+    "mrr_at_20": 0.6396074660633484,
+    "ndcg_at_10": 0.39975767315511845,
+    "query_count": 100,
+    "query_ids_sha256": "61b52c804114bd6d4c6d05cfcd52dec254743d903647ab2fd4a08a13c864c55a",
+    "recall_at_100": 0.3398036567285711
+  },
+  "surface": "m674_shared15_k97"
+}

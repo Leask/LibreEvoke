@@ -1,0 +1,20 @@
+{
+  "dataset": "scifact",
+  "preserve_top_k": 97,
+  "query_set": {
+    "query_count": 100,
+    "query_ids_sha256": "889f16b16d168e5bd35930fe0238de7f83f6d062ba57e80e3f5099e76b125bba"
+  },
+  "schema": "m673_native_bm25_rescue_eval_v1",
+  "source": "P1-a0125",
+  "summary": {
+    "candidate_upper_bound": 0.99,
+    "map_at_100": 0.7313526837929945,
+    "mrr_at_20": 0.7403942307692307,
+    "ndcg_at_10": 0.7688809264985653,
+    "query_count": 100,
+    "query_ids_sha256": "889f16b16d168e5bd35930fe0238de7f83f6d062ba57e80e3f5099e76b125bba",
+    "recall_at_100": 0.96
+  },
+  "surface": "m674_shared15_k97"
+}

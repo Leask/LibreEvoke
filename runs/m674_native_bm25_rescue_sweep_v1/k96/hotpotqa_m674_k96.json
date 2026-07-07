@@ -1,0 +1,2270 @@
+{
+  "baseline": {
+    "query_rows": [
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8b57f25542995d1e6f1371"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8c7595554299585d9e36b6"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a85ea095542994775f606a8"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5adbf0a255429947ff17385a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6666666666666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8315546295836225,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8e3ea95542995a26add48d"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5abd94525542992ac4f382d2"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a85b2d95542997b5ce40028"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a87ab905542996e4f3088c1"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7bbb64554299042af8f7cc"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8db19d5542994ba4e3dd00"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7166395542994082a3e814"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a877e5d5542993e715abf7d"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab3b0bf5542992ade7c6e39"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab56e32554299637185c594"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab6d09255429954757d337d"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a75e05c55429976ec32bc5f"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab3e45655429976abd1bcd4"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab29c24554299449642c932"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae0d4c9554299603e418468"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8133725542995ce29dcbdb"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae7a8175542993210983ed8"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae6050f55429929b0807a5e"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5adddccd5542997dc7907069"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae2070a5542994d89d5b313"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae22b8d554299234fd0440f"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.55,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a722b8655429971e9dc9329"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5adf37a95542995ec70e8f97"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5abd259d55429924427fcf1a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a828c8355429966c78a6a50"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8a3e745542996c9b8d5e70"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ac23ff0554299636651994d"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae4a3265542995ad6573de5"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae0361155429925eb1afc2c"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5abc0a5d5542993f40c73c64"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7cc50e554299452d57ba3e"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5abf63f15542997ec76fd3ea"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8ef2a75542995a26add583"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a80721b554299485f5985ef"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab51dae5542991779162d82"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5833333333333334,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7571135542992d0ec05f98"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7a0e1e5542990783324e1a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.75,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8772153153380493,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a74106b55429979e288289e"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6666666666666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8315546295836225,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a79311755429970f5fffe67"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab2d3df554299194fa9352c"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6428571428571428,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8175295903539445,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a760ab65542994ccc918697"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7d54165542995f4f402256"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab859a955429934fafe6d7b"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5add61d65542995b365fab21"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8e068b5542995085b37384"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5abbf698554299114383a0b5"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8e1027554299653c1aa15f"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab84bf555429916710eb01f"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a77724455429972597f153e"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a87c13f5542996e4f30890c"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab96ab755429970cfb8eacd"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8a43eb5542996c9b8d5e82"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae73acb5542991e8301cc07"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7320565542991f9a20c61d"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.75,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8772153153380493,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae32e125542991a06ce9946"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5adc53f75542996e6852530a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8b20335542996c9b8d5fb3"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.625,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8065735963827293,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a85fb085542994775f606de"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7be2595542997c3ec972ac"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a77152355429966f1a36c2e"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8f4c8d554299458435d5a3"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a80840f554299485f59863b"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8361b65542992ef85e22a0"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae7ba7a5542993210983f12"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ac2acff55429921a00ab02b"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5aba7cfe554299232ef4a2fd"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae5aba0554299546bf82f17"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.527027027027027,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae1f4cb554299234fd0436d"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae7e1fc55429952e35ea9cc"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae37c765542992f92d822d4"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae33c4d5542992f92d82262"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a77cb335542997042120b3a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5192307692307693,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8979f4554299669944a52e"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.75,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8772153153380493,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a713ea95542994082a3e6e4"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a78bd9b554299078472774a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7625e8554299109176e66a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae2dd2055429928c423950d"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5abdf12255429976d4830a2f"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a88658955429938390d3f47"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a86ebac55429960ec39b6d6"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5aba5d2e55429901930fa799"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae5736e5542990ba0bbb2b3"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 0.5
+        },
+        "query_id": "5ae005b555429942ec259bec"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7759fc5542993569682d60"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a835478554299123d8c20ed"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5aba749055429901930fa7d8"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.75,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8772153153380493,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5abfb3425542990832d3a1c0"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5344827586206896,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ac3165c5542995ef918c10a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae53b545542990ba0bbb23c"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae224da554299234fd043ee"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae2b770554299495565db0f"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a80b3a9554299485f5986cc"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8e0a005542995085b373a1"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ac1b8ee5542994d76dccedc"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5adccd795542990d50227d2c"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a84c4135542994c784dda31"
+      }
+    ],
+    "summary": {
+      "candidate_upper_bound": 1.0,
+      "map_at_100": 0.938152643644023,
+      "mrr_at_20": 1.0,
+      "ndcg_at_10": 0.9599328159873799,
+      "query_count": 100,
+      "query_ids_sha256": "e47917fe59419d20684f06d0595bec90c864a307a7505924932c25df97b52f7f",
+      "recall_at_100": 0.995
+    }
+  },
+  "baseline_source_label": "P1-a0125",
+  "candidate": {
+    "query_rows": [
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8b57f25542995d1e6f1371"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8c7595554299585d9e36b6"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a85ea095542994775f606a8"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5adbf0a255429947ff17385a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6666666666666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8315546295836225,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8e3ea95542995a26add48d"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5abd94525542992ac4f382d2"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a85b2d95542997b5ce40028"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a87ab905542996e4f3088c1"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7bbb64554299042af8f7cc"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8db19d5542994ba4e3dd00"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7166395542994082a3e814"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a877e5d5542993e715abf7d"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab3b0bf5542992ade7c6e39"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab56e32554299637185c594"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab6d09255429954757d337d"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a75e05c55429976ec32bc5f"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab3e45655429976abd1bcd4"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab29c24554299449642c932"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae0d4c9554299603e418468"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8133725542995ce29dcbdb"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae7a8175542993210983ed8"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae6050f55429929b0807a5e"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5adddccd5542997dc7907069"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae2070a5542994d89d5b313"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae22b8d554299234fd0440f"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.55,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a722b8655429971e9dc9329"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5adf37a95542995ec70e8f97"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5abd259d55429924427fcf1a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a828c8355429966c78a6a50"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8a3e745542996c9b8d5e70"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ac23ff0554299636651994d"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae4a3265542995ad6573de5"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae0361155429925eb1afc2c"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5abc0a5d5542993f40c73c64"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7cc50e554299452d57ba3e"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5abf63f15542997ec76fd3ea"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8ef2a75542995a26add583"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a80721b554299485f5985ef"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab51dae5542991779162d82"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5833333333333334,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7571135542992d0ec05f98"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7a0e1e5542990783324e1a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.75,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8772153153380493,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a74106b55429979e288289e"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6666666666666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8315546295836225,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a79311755429970f5fffe67"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab2d3df554299194fa9352c"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6428571428571428,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8175295903539445,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a760ab65542994ccc918697"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7d54165542995f4f402256"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab859a955429934fafe6d7b"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5add61d65542995b365fab21"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8e068b5542995085b37384"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5abbf698554299114383a0b5"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8e1027554299653c1aa15f"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab84bf555429916710eb01f"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a77724455429972597f153e"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a87c13f5542996e4f30890c"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ab96ab755429970cfb8eacd"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8a43eb5542996c9b8d5e82"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae73acb5542991e8301cc07"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7320565542991f9a20c61d"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.75,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8772153153380493,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae32e125542991a06ce9946"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5adc53f75542996e6852530a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8b20335542996c9b8d5fb3"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.625,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8065735963827293,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a85fb085542994775f606de"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7be2595542997c3ec972ac"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a77152355429966f1a36c2e"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8f4c8d554299458435d5a3"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a80840f554299485f59863b"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8361b65542992ef85e22a0"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae7ba7a5542993210983f12"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ac2acff55429921a00ab02b"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5aba7cfe554299232ef4a2fd"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae5aba0554299546bf82f17"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.527027027027027,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae1f4cb554299234fd0436d"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae7e1fc55429952e35ea9cc"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae37c765542992f92d822d4"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae33c4d5542992f92d82262"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a77cb335542997042120b3a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5192307692307693,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8979f4554299669944a52e"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.75,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8772153153380493,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a713ea95542994082a3e6e4"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a78bd9b554299078472774a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7625e8554299109176e66a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae2dd2055429928c423950d"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5abdf12255429976d4830a2f"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a88658955429938390d3f47"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a86ebac55429960ec39b6d6"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5aba5d2e55429901930fa799"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae5736e5542990ba0bbb2b3"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 0.5
+        },
+        "query_id": "5ae005b555429942ec259bec"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a7759fc5542993569682d60"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a835478554299123d8c20ed"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5aba749055429901930fa7d8"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.75,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8772153153380493,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5abfb3425542990832d3a1c0"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5344827586206896,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ac3165c5542995ef918c10a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae53b545542990ba0bbb23c"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae224da554299234fd043ee"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ae2b770554299495565db0f"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a80b3a9554299485f5986cc"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a8e0a005542995085b373a1"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5ac1b8ee5542994d76dccedc"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5adccd795542990d50227d2c"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "5a84c4135542994c784dda31"
+      }
+    ],
+    "summary": {
+      "candidate_upper_bound": 1.0,
+      "map_at_100": 0.938152643644023,
+      "mrr_at_20": 1.0,
+      "ndcg_at_10": 0.9599328159873799,
+      "query_count": 100,
+      "query_ids_sha256": "e47917fe59419d20684f06d0595bec90c864a307a7505924932c25df97b52f7f",
+      "recall_at_100": 0.995
+    }
+  },
+  "config": {
+    "bm25_candidate_k": 1000,
+    "bm25_weight": 0.125,
+    "fusion": "score",
+    "k": 1000,
+    "preserve_top_k": 96,
+    "semantic_candidate_k": 1000,
+    "semantic_weight": 0.875
+  },
+  "created_at_unix": 1783421531.503783,
+  "dataset": "hotpotqa",
+  "elapsed_seconds": 1.4879524169955403,
+  "eval_style_outputs": [
+    "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k96/hotpotqa/P1-a0125/eval.json",
+    "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k96/hotpotqa/P1-a0125+M670-k96/eval.json"
+  ],
+  "feature_row_count": 100000,
+  "guard": {
+    "checks": {
+      "candidate_upper_bound_unchanged": true,
+      "map_non_negative": true,
+      "mrr_guard": true,
+      "ndcg_guard": true,
+      "recall_positive": false,
+      "same_query_identity": true
+    },
+    "failed_checks": [
+      "recall_positive"
+    ],
+    "macro_delta": {
+      "candidate_upper_bound": 0.0,
+      "map_at_100": 0.0,
+      "mrr_at_20": 0.0,
+      "ndcg_at_10": 0.0,
+      "recall_at_100": 0.0
+    },
+    "status": "rejected"
+  },
+  "schema": "m674_native_bm25_rescue_sweep_eval_v1",
+  "source_label": "P1-a0125+M670-k96",
+  "surface": "m674_shared15_k96"
+}

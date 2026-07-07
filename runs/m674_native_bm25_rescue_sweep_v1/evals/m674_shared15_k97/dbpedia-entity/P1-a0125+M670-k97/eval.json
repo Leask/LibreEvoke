@@ -1,0 +1,20 @@
+{
+  "dataset": "dbpedia-entity",
+  "preserve_top_k": 97,
+  "query_set": {
+    "query_count": 100,
+    "query_ids_sha256": "611d3935a46116f5b298e74dbdbdc05880fa8c710ef1c363e90ebca34293e0cd"
+  },
+  "schema": "m673_native_bm25_rescue_eval_v1",
+  "source": "P1-a0125+M670-k97",
+  "summary": {
+    "candidate_upper_bound": 0.9650878968785115,
+    "map_at_100": 0.7131706882737443,
+    "mrr_at_20": 0.975,
+    "ndcg_at_10": 0.6684059861648803,
+    "query_count": 100,
+    "query_ids_sha256": "611d3935a46116f5b298e74dbdbdc05880fa8c710ef1c363e90ebca34293e0cd",
+    "recall_at_100": 0.867265395735255
+  },
+  "surface": "m674_shared15_k97"
+}

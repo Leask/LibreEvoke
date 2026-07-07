@@ -1,0 +1,2270 @@
+{
+  "baseline": {
+    "query_rows": [
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aeghhgwpe-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aeghhgwpe-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aeghhgwpe-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aeghhgwpe-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aeghhgwpe-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aeghhgwpe-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2,
+          "mrr_at_20": 0.2,
+          "ndcg_at_10": 0.38685280723454163,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aeghhgwpe-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.125,
+          "mrr_at_20": 0.125,
+          "ndcg_at_10": 0.31546487678572877,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.07692307692307693,
+          "mrr_at_20": 0.07692307692307693,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-pro05a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.14285714285714285,
+          "mrr_at_20": 0.14285714285714285,
+          "ndcg_at_10": 0.3333333333333333,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.125,
+          "mrr_at_20": 0.125,
+          "ndcg_at_10": 0.31546487678572877,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-con05a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-con04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.05555555555555555,
+          "mrr_at_20": 0.05555555555555555,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-pro05a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-con04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-ehwsnwu-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-ehwsnwu-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-ehwsnwu-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2,
+          "mrr_at_20": 0.2,
+          "ndcg_at_10": 0.38685280723454163,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-ehwsnwu-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2,
+          "mrr_at_20": 0.2,
+          "ndcg_at_10": 0.38685280723454163,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-ehwsnwu-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-chbwtlgcc-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-chbwtlgcc-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-chbwtlgcc-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-chbwtlgcc-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-chbwtlgcc-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-chbwtlgcc-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.14285714285714285,
+          "mrr_at_20": 0.14285714285714285,
+          "ndcg_at_10": 0.3333333333333333,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-chbwtlgcc-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2,
+          "mrr_at_20": 0.2,
+          "ndcg_at_10": 0.38685280723454163,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-con04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.041666666666666664,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.125,
+          "mrr_at_20": 0.125,
+          "ndcg_at_10": 0.31546487678572877,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.1,
+          "mrr_at_20": 0.1,
+          "ndcg_at_10": 0.2890648263178879,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-con04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ppelfhwbpba-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ppelfhwbpba-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ppelfhwbpba-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ppelfhwbpba-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ppelfhwbpba-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2,
+          "mrr_at_20": 0.2,
+          "ndcg_at_10": 0.38685280723454163,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ppelfhwbpba-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ppelfhwbpba-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhgsshbesbc-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhgsshbesbc-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhgsshbesbc-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhgsshbesbc-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhgsshbesbc-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.07692307692307693,
+          "mrr_at_20": 0.07692307692307693,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhgsshbesbc-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhgsshbesbc-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhiacihwph-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhiacihwph-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhiacihwph-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhiacihwph-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhiacihwph-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhiacihwph-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhiacihwph-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.09090909090909091,
+          "mrr_at_20": 0.09090909090909091,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-pro05a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-con04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hgwhwbjfs-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hgwhwbjfs-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hgwhwbjfs-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hgwhwbjfs-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hgwhwbjfs-con04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hgwhwbjfs-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hgwhwbjfs-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-pro05a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.0625,
+          "mrr_at_20": 0.0625,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.14285714285714285,
+          "mrr_at_20": 0.14285714285714285,
+          "ndcg_at_10": 0.3333333333333333,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-con05a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-con04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-con03a"
+      }
+    ],
+    "summary": {
+      "candidate_upper_bound": 1.0,
+      "map_at_100": 0.4964138222888223,
+      "mrr_at_20": 0.4959971556221556,
+      "ndcg_at_10": 0.6009368038380578,
+      "query_count": 100,
+      "query_ids_sha256": "3f2e40877bae4d84b024ab41427d7e93218ae8b1952c79a0c97502bd431fcf5e",
+      "recall_at_100": 1.0
+    }
+  },
+  "baseline_source_label": "P1-a0125",
+  "candidate": {
+    "query_rows": [
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aeghhgwpe-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aeghhgwpe-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aeghhgwpe-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aeghhgwpe-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aeghhgwpe-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aeghhgwpe-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2,
+          "mrr_at_20": 0.2,
+          "ndcg_at_10": 0.38685280723454163,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aeghhgwpe-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.125,
+          "mrr_at_20": 0.125,
+          "ndcg_at_10": 0.31546487678572877,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.07692307692307693,
+          "mrr_at_20": 0.07692307692307693,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-pro05a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.14285714285714285,
+          "mrr_at_20": 0.14285714285714285,
+          "ndcg_at_10": 0.3333333333333333,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.125,
+          "mrr_at_20": 0.125,
+          "ndcg_at_10": 0.31546487678572877,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-con05a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-con04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.05555555555555555,
+          "mrr_at_20": 0.05555555555555555,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-assgbatj-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-pro05a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-con04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-aiahwagit-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-ehwsnwu-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-ehwsnwu-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-ehwsnwu-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2,
+          "mrr_at_20": 0.2,
+          "ndcg_at_10": 0.38685280723454163,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-ehwsnwu-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2,
+          "mrr_at_20": 0.2,
+          "ndcg_at_10": 0.38685280723454163,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-ehwsnwu-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-chbwtlgcc-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-chbwtlgcc-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-chbwtlgcc-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-chbwtlgcc-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-chbwtlgcc-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-chbwtlgcc-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.14285714285714285,
+          "mrr_at_20": 0.14285714285714285,
+          "ndcg_at_10": 0.3333333333333333,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-chbwtlgcc-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2,
+          "mrr_at_20": 0.2,
+          "ndcg_at_10": 0.38685280723454163,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-con04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.041666666666666664,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-environment-opecewiahw-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.125,
+          "mrr_at_20": 0.125,
+          "ndcg_at_10": 0.31546487678572877,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.1,
+          "mrr_at_20": 0.1,
+          "ndcg_at_10": 0.2890648263178879,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-con04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hdond-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ppelfhwbpba-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ppelfhwbpba-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ppelfhwbpba-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ppelfhwbpba-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ppelfhwbpba-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2,
+          "mrr_at_20": 0.2,
+          "ndcg_at_10": 0.38685280723454163,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ppelfhwbpba-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ppelfhwbpba-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhgsshbesbc-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhgsshbesbc-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhgsshbesbc-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhgsshbesbc-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhgsshbesbc-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.07692307692307693,
+          "mrr_at_20": 0.07692307692307693,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhgsshbesbc-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhgsshbesbc-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhiacihwph-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhiacihwph-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhiacihwph-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhiacihwph-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhiacihwph-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhiacihwph-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-dhiacihwph-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.09090909090909091,
+          "mrr_at_20": 0.09090909090909091,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-pro05a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-con04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-ahiahbgbsp-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hgwhwbjfs-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hgwhwbjfs-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hgwhwbjfs-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hgwhwbjfs-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hgwhwbjfs-con04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hgwhwbjfs-con03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6309297535714575,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hgwhwbjfs-con01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-pro02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-pro05a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.0625,
+          "mrr_at_20": 0.0625,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-pro01a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.14285714285714285,
+          "mrr_at_20": 0.14285714285714285,
+          "ndcg_at_10": 0.3333333333333333,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-pro03a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-pro04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-con02a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-con05a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-con04a"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "test-health-hpehwadvoee-con03a"
+      }
+    ],
+    "summary": {
+      "candidate_upper_bound": 1.0,
+      "map_at_100": 0.4964138222888223,
+      "mrr_at_20": 0.4959971556221556,
+      "ndcg_at_10": 0.6009368038380578,
+      "query_count": 100,
+      "query_ids_sha256": "3f2e40877bae4d84b024ab41427d7e93218ae8b1952c79a0c97502bd431fcf5e",
+      "recall_at_100": 1.0
+    }
+  },
+  "config": {
+    "bm25_candidate_k": 1000,
+    "bm25_weight": 0.125,
+    "fusion": "score",
+    "k": 1000,
+    "preserve_top_k": 95,
+    "semantic_candidate_k": 1000,
+    "semantic_weight": 0.875
+  },
+  "created_at_unix": 1783421522.389863,
+  "dataset": "arguana",
+  "elapsed_seconds": 1.5376700420165434,
+  "eval_style_outputs": [
+    "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k95/arguana/P1-a0125/eval.json",
+    "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k95/arguana/P1-a0125+M670-k95/eval.json"
+  ],
+  "feature_row_count": 100000,
+  "guard": {
+    "checks": {
+      "candidate_upper_bound_unchanged": true,
+      "map_non_negative": true,
+      "mrr_guard": true,
+      "ndcg_guard": true,
+      "recall_positive": false,
+      "same_query_identity": true
+    },
+    "failed_checks": [
+      "recall_positive"
+    ],
+    "macro_delta": {
+      "candidate_upper_bound": 0.0,
+      "map_at_100": 0.0,
+      "mrr_at_20": 0.0,
+      "ndcg_at_10": 0.0,
+      "recall_at_100": 0.0
+    },
+    "status": "rejected"
+  },
+  "schema": "m674_native_bm25_rescue_sweep_eval_v1",
+  "source_label": "P1-a0125+M670-k95",
+  "surface": "m674_shared15_k95"
+}

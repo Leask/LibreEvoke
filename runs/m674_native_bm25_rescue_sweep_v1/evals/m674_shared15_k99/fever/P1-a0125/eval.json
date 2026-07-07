@@ -1,0 +1,20 @@
+{
+  "dataset": "fever",
+  "preserve_top_k": 99,
+  "query_set": {
+    "query_count": 100,
+    "query_ids_sha256": "aaca5edda2cef2f19f3ee43ea81301fec08146e2e70ab835a1f7ef4fde96180e"
+  },
+  "schema": "m673_native_bm25_rescue_eval_v1",
+  "source": "P1-a0125",
+  "summary": {
+    "candidate_upper_bound": 1.0,
+    "map_at_100": 1.0,
+    "mrr_at_20": 1.0,
+    "ndcg_at_10": 1.0,
+    "query_count": 100,
+    "query_ids_sha256": "aaca5edda2cef2f19f3ee43ea81301fec08146e2e70ab835a1f7ef4fde96180e",
+    "recall_at_100": 1.0
+  },
+  "surface": "m674_shared15_k99"
+}

@@ -1,0 +1,1610 @@
+{
+  "clean_recommendation": "do not make a clean promotion claim: no clean-heldout native rows are present in this matrix.",
+  "created_at": "2026-07-07T10:52:21Z",
+  "datasets": [
+    "arguana",
+    "climate-fever",
+    "cqadupstack",
+    "dbpedia-entity",
+    "fever",
+    "fiqa",
+    "hotpotqa",
+    "msmarco",
+    "nfcorpus",
+    "nq",
+    "quora",
+    "scidocs",
+    "scifact",
+    "trec-covid",
+    "webis-touche2020"
+  ],
+  "evaluation_splits": {
+    "clean_heldout_datasets": [],
+    "default_split": "seen_regression",
+    "seen_datasets": [
+      "arguana",
+      "climate-fever",
+      "cqadupstack",
+      "dbpedia-entity",
+      "fever",
+      "fiqa",
+      "hotpotqa",
+      "msmarco",
+      "nfcorpus",
+      "nq",
+      "quora",
+      "scidocs",
+      "scifact",
+      "trec-covid",
+      "webis-touche2020"
+    ]
+  },
+  "macro": {
+    "BM25": {
+      "candidate_upper_bound": 0.9061672643049341,
+      "dataset_count": 15,
+      "dense_overlap_at_100": null,
+      "map_at_100": 0.5939763702171014,
+      "mrr_at_20": 0.7881082277457665,
+      "ndcg_at_10": 0.6700583472786249,
+      "query_count": 1342,
+      "recall_at_100": 0.7837183970481332
+    },
+    "P1-a0125": {
+      "candidate_upper_bound": 0.9373092355399272,
+      "dataset_count": 15,
+      "dense_overlap_at_100": null,
+      "map_at_100": 0.6627421828523031,
+      "mrr_at_20": 0.839745864767614,
+      "ndcg_at_10": 0.7449386186025048,
+      "query_count": 1342,
+      "recall_at_100": 0.8434877449975708
+    },
+    "P1-a0125+M670-k99": {
+      "candidate_upper_bound": 0.9373092355399272,
+      "dataset_count": 15,
+      "dense_overlap_at_100": null,
+      "map_at_100": 0.6629023554537562,
+      "mrr_at_20": 0.839745864767614,
+      "ndcg_at_10": 0.7449386186025048,
+      "query_count": 1342,
+      "recall_at_100": 0.8445743388446839
+    },
+    "dense": {
+      "candidate_upper_bound": 0.8689975817629197,
+      "dataset_count": 15,
+      "dense_overlap_at_100": null,
+      "map_at_100": 0.640421959486188,
+      "mrr_at_20": 0.8354116772141319,
+      "ndcg_at_10": 0.7285425613881007,
+      "query_count": 1342,
+      "recall_at_100": 0.7781663923535269
+    }
+  },
+  "macro_by_split": {
+    "all": {
+      "BM25": {
+        "candidate_upper_bound": 0.9061672643049341,
+        "dataset_count": 15,
+        "dense_overlap_at_100": null,
+        "map_at_100": 0.5939763702171014,
+        "mrr_at_20": 0.7881082277457665,
+        "ndcg_at_10": 0.6700583472786249,
+        "query_count": 1342,
+        "recall_at_100": 0.7837183970481332
+      },
+      "P1-a0125": {
+        "candidate_upper_bound": 0.9373092355399272,
+        "dataset_count": 15,
+        "dense_overlap_at_100": null,
+        "map_at_100": 0.6627421828523031,
+        "mrr_at_20": 0.839745864767614,
+        "ndcg_at_10": 0.7449386186025048,
+        "query_count": 1342,
+        "recall_at_100": 0.8434877449975708
+      },
+      "P1-a0125+M670-k99": {
+        "candidate_upper_bound": 0.9373092355399272,
+        "dataset_count": 15,
+        "dense_overlap_at_100": null,
+        "map_at_100": 0.6629023554537562,
+        "mrr_at_20": 0.839745864767614,
+        "ndcg_at_10": 0.7449386186025048,
+        "query_count": 1342,
+        "recall_at_100": 0.8445743388446839
+      },
+      "dense": {
+        "candidate_upper_bound": 0.8689975817629197,
+        "dataset_count": 15,
+        "dense_overlap_at_100": null,
+        "map_at_100": 0.640421959486188,
+        "mrr_at_20": 0.8354116772141319,
+        "ndcg_at_10": 0.7285425613881007,
+        "query_count": 1342,
+        "recall_at_100": 0.7781663923535269
+      }
+    },
+    "clean_heldout": {},
+    "seen_regression": {
+      "BM25": {
+        "candidate_upper_bound": 0.9061672643049341,
+        "dataset_count": 15,
+        "dense_overlap_at_100": null,
+        "map_at_100": 0.5939763702171014,
+        "mrr_at_20": 0.7881082277457665,
+        "ndcg_at_10": 0.6700583472786249,
+        "query_count": 1342,
+        "recall_at_100": 0.7837183970481332
+      },
+      "P1-a0125": {
+        "candidate_upper_bound": 0.9373092355399272,
+        "dataset_count": 15,
+        "dense_overlap_at_100": null,
+        "map_at_100": 0.6627421828523031,
+        "mrr_at_20": 0.839745864767614,
+        "ndcg_at_10": 0.7449386186025048,
+        "query_count": 1342,
+        "recall_at_100": 0.8434877449975708
+      },
+      "P1-a0125+M670-k99": {
+        "candidate_upper_bound": 0.9373092355399272,
+        "dataset_count": 15,
+        "dense_overlap_at_100": null,
+        "map_at_100": 0.6629023554537562,
+        "mrr_at_20": 0.839745864767614,
+        "ndcg_at_10": 0.7449386186025048,
+        "query_count": 1342,
+        "recall_at_100": 0.8445743388446839
+      },
+      "dense": {
+        "candidate_upper_bound": 0.8689975817629197,
+        "dataset_count": 15,
+        "dense_overlap_at_100": null,
+        "map_at_100": 0.640421959486188,
+        "mrr_at_20": 0.8354116772141319,
+        "ndcg_at_10": 0.7285425613881007,
+        "query_count": 1342,
+        "recall_at_100": 0.7781663923535269
+      }
+    },
+    "unknown": {}
+  },
+  "manifest": {
+    "baseline_source": "native PostgreSQL BM25 and VectorChord",
+    "native_source": "ii42_model_query_atoms plus hybrid fusion",
+    "schema": "m603_native_surface_matrix_v2"
+  },
+  "query_count_consistency": {
+    "consistent": true,
+    "max_query_count": 1342,
+    "min_query_count": 1342,
+    "query_counts": {
+      "BM25": 1342,
+      "P1-a0125": 1342,
+      "P1-a0125+M670-k99": 1342,
+      "dense": 1342
+    }
+  },
+  "query_identity_consistency": {
+    "by_dataset": {
+      "arguana": {
+        "consistent": true,
+        "missing_sources": [],
+        "query_counts": {
+          "BM25": 100,
+          "P1-a0125": 100,
+          "P1-a0125+M670-k99": 100,
+          "dense": 100
+        },
+        "query_hashes": {
+          "BM25": "3f2e40877bae4d84b024ab41427d7e93218ae8b1952c79a0c97502bd431fcf5e",
+          "P1-a0125": "3f2e40877bae4d84b024ab41427d7e93218ae8b1952c79a0c97502bd431fcf5e",
+          "P1-a0125+M670-k99": "3f2e40877bae4d84b024ab41427d7e93218ae8b1952c79a0c97502bd431fcf5e",
+          "dense": "3f2e40877bae4d84b024ab41427d7e93218ae8b1952c79a0c97502bd431fcf5e"
+        }
+      },
+      "climate-fever": {
+        "consistent": true,
+        "missing_sources": [],
+        "query_counts": {
+          "BM25": 100,
+          "P1-a0125": 100,
+          "P1-a0125+M670-k99": 100,
+          "dense": 100
+        },
+        "query_hashes": {
+          "BM25": "06e3cc6a20e7eb57c06e67b59fab612cb6a0c142c5fcec3aa1ba7b478d1e7fc1",
+          "P1-a0125": "06e3cc6a20e7eb57c06e67b59fab612cb6a0c142c5fcec3aa1ba7b478d1e7fc1",
+          "P1-a0125+M670-k99": "06e3cc6a20e7eb57c06e67b59fab612cb6a0c142c5fcec3aa1ba7b478d1e7fc1",
+          "dense": "06e3cc6a20e7eb57c06e67b59fab612cb6a0c142c5fcec3aa1ba7b478d1e7fc1"
+        }
+      },
+      "cqadupstack": {
+        "consistent": true,
+        "missing_sources": [],
+        "query_counts": {
+          "BM25": 100,
+          "P1-a0125": 100,
+          "P1-a0125+M670-k99": 100,
+          "dense": 100
+        },
+        "query_hashes": {
+          "BM25": "c4f3f7c2a10292c8a9565d194d1085fa123f6a1f0f15f8ee407afc540a5602a1",
+          "P1-a0125": "c4f3f7c2a10292c8a9565d194d1085fa123f6a1f0f15f8ee407afc540a5602a1",
+          "P1-a0125+M670-k99": "c4f3f7c2a10292c8a9565d194d1085fa123f6a1f0f15f8ee407afc540a5602a1",
+          "dense": "c4f3f7c2a10292c8a9565d194d1085fa123f6a1f0f15f8ee407afc540a5602a1"
+        }
+      },
+      "dbpedia-entity": {
+        "consistent": true,
+        "missing_sources": [],
+        "query_counts": {
+          "BM25": 100,
+          "P1-a0125": 100,
+          "P1-a0125+M670-k99": 100,
+          "dense": 100
+        },
+        "query_hashes": {
+          "BM25": "611d3935a46116f5b298e74dbdbdc05880fa8c710ef1c363e90ebca34293e0cd",
+          "P1-a0125": "611d3935a46116f5b298e74dbdbdc05880fa8c710ef1c363e90ebca34293e0cd",
+          "P1-a0125+M670-k99": "611d3935a46116f5b298e74dbdbdc05880fa8c710ef1c363e90ebca34293e0cd",
+          "dense": "611d3935a46116f5b298e74dbdbdc05880fa8c710ef1c363e90ebca34293e0cd"
+        }
+      },
+      "fever": {
+        "consistent": true,
+        "missing_sources": [],
+        "query_counts": {
+          "BM25": 100,
+          "P1-a0125": 100,
+          "P1-a0125+M670-k99": 100,
+          "dense": 100
+        },
+        "query_hashes": {
+          "BM25": "aaca5edda2cef2f19f3ee43ea81301fec08146e2e70ab835a1f7ef4fde96180e",
+          "P1-a0125": "aaca5edda2cef2f19f3ee43ea81301fec08146e2e70ab835a1f7ef4fde96180e",
+          "P1-a0125+M670-k99": "aaca5edda2cef2f19f3ee43ea81301fec08146e2e70ab835a1f7ef4fde96180e",
+          "dense": "aaca5edda2cef2f19f3ee43ea81301fec08146e2e70ab835a1f7ef4fde96180e"
+        }
+      },
+      "fiqa": {
+        "consistent": true,
+        "missing_sources": [],
+        "query_counts": {
+          "BM25": 100,
+          "P1-a0125": 100,
+          "P1-a0125+M670-k99": 100,
+          "dense": 100
+        },
+        "query_hashes": {
+          "BM25": "ed774a1bb08a1599954efc52c6289c1df50d38d2fe4ca52796a0ee5d2fffb08b",
+          "P1-a0125": "ed774a1bb08a1599954efc52c6289c1df50d38d2fe4ca52796a0ee5d2fffb08b",
+          "P1-a0125+M670-k99": "ed774a1bb08a1599954efc52c6289c1df50d38d2fe4ca52796a0ee5d2fffb08b",
+          "dense": "ed774a1bb08a1599954efc52c6289c1df50d38d2fe4ca52796a0ee5d2fffb08b"
+        }
+      },
+      "hotpotqa": {
+        "consistent": true,
+        "missing_sources": [],
+        "query_counts": {
+          "BM25": 100,
+          "P1-a0125": 100,
+          "P1-a0125+M670-k99": 100,
+          "dense": 100
+        },
+        "query_hashes": {
+          "BM25": "e47917fe59419d20684f06d0595bec90c864a307a7505924932c25df97b52f7f",
+          "P1-a0125": "e47917fe59419d20684f06d0595bec90c864a307a7505924932c25df97b52f7f",
+          "P1-a0125+M670-k99": "e47917fe59419d20684f06d0595bec90c864a307a7505924932c25df97b52f7f",
+          "dense": "e47917fe59419d20684f06d0595bec90c864a307a7505924932c25df97b52f7f"
+        }
+      },
+      "msmarco": {
+        "consistent": true,
+        "missing_sources": [],
+        "query_counts": {
+          "BM25": 43,
+          "P1-a0125": 43,
+          "P1-a0125+M670-k99": 43,
+          "dense": 43
+        },
+        "query_hashes": {
+          "BM25": "8938fefe4e76ac132df3053a3f79432a711206d2eb221a473562401cc2dde97f",
+          "P1-a0125": "8938fefe4e76ac132df3053a3f79432a711206d2eb221a473562401cc2dde97f",
+          "P1-a0125+M670-k99": "8938fefe4e76ac132df3053a3f79432a711206d2eb221a473562401cc2dde97f",
+          "dense": "8938fefe4e76ac132df3053a3f79432a711206d2eb221a473562401cc2dde97f"
+        }
+      },
+      "nfcorpus": {
+        "consistent": true,
+        "missing_sources": [],
+        "query_counts": {
+          "BM25": 100,
+          "P1-a0125": 100,
+          "P1-a0125+M670-k99": 100,
+          "dense": 100
+        },
+        "query_hashes": {
+          "BM25": "61b52c804114bd6d4c6d05cfcd52dec254743d903647ab2fd4a08a13c864c55a",
+          "P1-a0125": "61b52c804114bd6d4c6d05cfcd52dec254743d903647ab2fd4a08a13c864c55a",
+          "P1-a0125+M670-k99": "61b52c804114bd6d4c6d05cfcd52dec254743d903647ab2fd4a08a13c864c55a",
+          "dense": "61b52c804114bd6d4c6d05cfcd52dec254743d903647ab2fd4a08a13c864c55a"
+        }
+      },
+      "nq": {
+        "consistent": true,
+        "missing_sources": [],
+        "query_counts": {
+          "BM25": 100,
+          "P1-a0125": 100,
+          "P1-a0125+M670-k99": 100,
+          "dense": 100
+        },
+        "query_hashes": {
+          "BM25": "7d4bd090d5243e087c9a062c57d90d63fcde150953f85a2b848be0fc8e76614c",
+          "P1-a0125": "7d4bd090d5243e087c9a062c57d90d63fcde150953f85a2b848be0fc8e76614c",
+          "P1-a0125+M670-k99": "7d4bd090d5243e087c9a062c57d90d63fcde150953f85a2b848be0fc8e76614c",
+          "dense": "7d4bd090d5243e087c9a062c57d90d63fcde150953f85a2b848be0fc8e76614c"
+        }
+      },
+      "quora": {
+        "consistent": true,
+        "missing_sources": [],
+        "query_counts": {
+          "BM25": 100,
+          "P1-a0125": 100,
+          "P1-a0125+M670-k99": 100,
+          "dense": 100
+        },
+        "query_hashes": {
+          "BM25": "90626d1b81e479ced419f5e87d35c9d883b901c063d238afb935215371b955c3",
+          "P1-a0125": "90626d1b81e479ced419f5e87d35c9d883b901c063d238afb935215371b955c3",
+          "P1-a0125+M670-k99": "90626d1b81e479ced419f5e87d35c9d883b901c063d238afb935215371b955c3",
+          "dense": "90626d1b81e479ced419f5e87d35c9d883b901c063d238afb935215371b955c3"
+        }
+      },
+      "scidocs": {
+        "consistent": true,
+        "missing_sources": [],
+        "query_counts": {
+          "BM25": 100,
+          "P1-a0125": 100,
+          "P1-a0125+M670-k99": 100,
+          "dense": 100
+        },
+        "query_hashes": {
+          "BM25": "a66413cef8de941a269afc10f40af509b398474937ce14f0ec7a9ab6cc1b4712",
+          "P1-a0125": "a66413cef8de941a269afc10f40af509b398474937ce14f0ec7a9ab6cc1b4712",
+          "P1-a0125+M670-k99": "a66413cef8de941a269afc10f40af509b398474937ce14f0ec7a9ab6cc1b4712",
+          "dense": "a66413cef8de941a269afc10f40af509b398474937ce14f0ec7a9ab6cc1b4712"
+        }
+      },
+      "scifact": {
+        "consistent": true,
+        "missing_sources": [],
+        "query_counts": {
+          "BM25": 100,
+          "P1-a0125": 100,
+          "P1-a0125+M670-k99": 100,
+          "dense": 100
+        },
+        "query_hashes": {
+          "BM25": "889f16b16d168e5bd35930fe0238de7f83f6d062ba57e80e3f5099e76b125bba",
+          "P1-a0125": "889f16b16d168e5bd35930fe0238de7f83f6d062ba57e80e3f5099e76b125bba",
+          "P1-a0125+M670-k99": "889f16b16d168e5bd35930fe0238de7f83f6d062ba57e80e3f5099e76b125bba",
+          "dense": "889f16b16d168e5bd35930fe0238de7f83f6d062ba57e80e3f5099e76b125bba"
+        }
+      },
+      "trec-covid": {
+        "consistent": true,
+        "missing_sources": [],
+        "query_counts": {
+          "BM25": 50,
+          "P1-a0125": 50,
+          "P1-a0125+M670-k99": 50,
+          "dense": 50
+        },
+        "query_hashes": {
+          "BM25": "1791876635c4bbada159a79705c7a0d111e8b1c6a7ee95e9dcf699bd729006af",
+          "P1-a0125": "1791876635c4bbada159a79705c7a0d111e8b1c6a7ee95e9dcf699bd729006af",
+          "P1-a0125+M670-k99": "1791876635c4bbada159a79705c7a0d111e8b1c6a7ee95e9dcf699bd729006af",
+          "dense": "1791876635c4bbada159a79705c7a0d111e8b1c6a7ee95e9dcf699bd729006af"
+        }
+      },
+      "webis-touche2020": {
+        "consistent": true,
+        "missing_sources": [],
+        "query_counts": {
+          "BM25": 49,
+          "P1-a0125": 49,
+          "P1-a0125+M670-k99": 49,
+          "dense": 49
+        },
+        "query_hashes": {
+          "BM25": "0105ebfbe5e2d8e41ed0c27e09270f6682cedf8dc96ff027a4c4331a262d783a",
+          "P1-a0125": "0105ebfbe5e2d8e41ed0c27e09270f6682cedf8dc96ff027a4c4331a262d783a",
+          "P1-a0125+M670-k99": "0105ebfbe5e2d8e41ed0c27e09270f6682cedf8dc96ff027a4c4331a262d783a",
+          "dense": "0105ebfbe5e2d8e41ed0c27e09270f6682cedf8dc96ff027a4c4331a262d783a"
+        }
+      }
+    },
+    "checked": true,
+    "consistent": true,
+    "mismatched": [],
+    "missing": []
+  },
+  "recommendation": "keep P1-a010 as frozen default; fixed-alpha rows incomplete.",
+  "rows": [
+    {
+      "dataset": "arguana",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/arguana/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "3f2e40877bae4d84b024ab41427d7e93218ae8b1952c79a0c97502bd431fcf5e"
+      },
+      "source": "BM25",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 0.48569697440739396,
+        "mrr_at_20": 0.4851021468211871,
+        "ndcg_at_10": 0.5736866250403032,
+        "query_count": 100,
+        "recall_at_100": 0.97
+      }
+    },
+    {
+      "dataset": "arguana",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/arguana/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "3f2e40877bae4d84b024ab41427d7e93218ae8b1952c79a0c97502bd431fcf5e"
+      },
+      "source": "dense",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.99,
+        "map_at_100": 0.5606187978687979,
+        "mrr_at_20": 0.5606187978687979,
+        "ndcg_at_10": 0.656175843940845,
+        "query_count": 100,
+        "recall_at_100": 0.99
+      }
+    },
+    {
+      "dataset": "arguana",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/arguana/P1-a0125/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "3f2e40877bae4d84b024ab41427d7e93218ae8b1952c79a0c97502bd431fcf5e"
+      },
+      "source": "P1-a0125",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 0.4964138222888223,
+        "mrr_at_20": 0.4959971556221556,
+        "ndcg_at_10": 0.6009368038380578,
+        "query_count": 100,
+        "query_ids_sha256": "3f2e40877bae4d84b024ab41427d7e93218ae8b1952c79a0c97502bd431fcf5e",
+        "recall_at_100": 1.0
+      }
+    },
+    {
+      "dataset": "arguana",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/arguana/P1-a0125+M670-k99/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "3f2e40877bae4d84b024ab41427d7e93218ae8b1952c79a0c97502bd431fcf5e"
+      },
+      "source": "P1-a0125+M670-k99",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 0.4964138222888223,
+        "mrr_at_20": 0.4959971556221556,
+        "ndcg_at_10": 0.6009368038380578,
+        "query_count": 100,
+        "query_ids_sha256": "3f2e40877bae4d84b024ab41427d7e93218ae8b1952c79a0c97502bd431fcf5e",
+        "recall_at_100": 1.0
+      }
+    },
+    {
+      "dataset": "climate-fever",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/climate-fever/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "06e3cc6a20e7eb57c06e67b59fab612cb6a0c142c5fcec3aa1ba7b478d1e7fc1"
+      },
+      "source": "BM25",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9888333333333335,
+        "map_at_100": 0.3476579196463196,
+        "mrr_at_20": 0.5098582667332667,
+        "ndcg_at_10": 0.4189907674570278,
+        "query_count": 100,
+        "recall_at_100": 0.8534999999999999
+      }
+    },
+    {
+      "dataset": "climate-fever",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/climate-fever/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "06e3cc6a20e7eb57c06e67b59fab612cb6a0c142c5fcec3aa1ba7b478d1e7fc1"
+      },
+      "source": "dense",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.7518333333333334,
+        "map_at_100": 0.44590234904790266,
+        "mrr_at_20": 0.6634680864371266,
+        "ndcg_at_10": 0.5250614240496041,
+        "query_count": 100,
+        "recall_at_100": 0.7365
+      }
+    },
+    {
+      "dataset": "climate-fever",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/climate-fever/P1-a0125/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "06e3cc6a20e7eb57c06e67b59fab612cb6a0c142c5fcec3aa1ba7b478d1e7fc1"
+      },
+      "source": "P1-a0125",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9941666666666668,
+        "map_at_100": 0.4017150008999634,
+        "mrr_at_20": 0.5588584373143197,
+        "ndcg_at_10": 0.4820909589377251,
+        "query_count": 100,
+        "query_ids_sha256": "06e3cc6a20e7eb57c06e67b59fab612cb6a0c142c5fcec3aa1ba7b478d1e7fc1",
+        "recall_at_100": 0.9426666666666667
+      }
+    },
+    {
+      "dataset": "climate-fever",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/climate-fever/P1-a0125+M670-k99/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "06e3cc6a20e7eb57c06e67b59fab612cb6a0c142c5fcec3aa1ba7b478d1e7fc1"
+      },
+      "source": "P1-a0125+M670-k99",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9941666666666668,
+        "map_at_100": 0.4017150008999634,
+        "mrr_at_20": 0.5588584373143197,
+        "ndcg_at_10": 0.4820909589377251,
+        "query_count": 100,
+        "query_ids_sha256": "06e3cc6a20e7eb57c06e67b59fab612cb6a0c142c5fcec3aa1ba7b478d1e7fc1",
+        "recall_at_100": 0.9426666666666667
+      }
+    },
+    {
+      "dataset": "cqadupstack",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/cqadupstack/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "c4f3f7c2a10292c8a9565d194d1085fa123f6a1f0f15f8ee407afc540a5602a1"
+      },
+      "source": "BM25",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9651197313553177,
+        "map_at_100": 0.49219576147780664,
+        "mrr_at_20": 0.6484765512265512,
+        "ndcg_at_10": 0.5810245530960969,
+        "query_count": 100,
+        "recall_at_100": 0.8039052861064496
+      }
+    },
+    {
+      "dataset": "cqadupstack",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/cqadupstack/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "c4f3f7c2a10292c8a9565d194d1085fa123f6a1f0f15f8ee407afc540a5602a1"
+      },
+      "source": "dense",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9740000000000001,
+        "map_at_100": 0.7512972321047987,
+        "mrr_at_20": 0.8607896825396826,
+        "ndcg_at_10": 0.815039434643213,
+        "query_count": 100,
+        "recall_at_100": 0.9414615557856064
+      }
+    },
+    {
+      "dataset": "cqadupstack",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/cqadupstack/P1-a0125/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "c4f3f7c2a10292c8a9565d194d1085fa123f6a1f0f15f8ee407afc540a5602a1"
+      },
+      "source": "P1-a0125",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9949276420924122,
+        "map_at_100": 0.6835831005724896,
+        "mrr_at_20": 0.8253239348370927,
+        "ndcg_at_10": 0.7487457606343206,
+        "query_count": 100,
+        "query_ids_sha256": "c4f3f7c2a10292c8a9565d194d1085fa123f6a1f0f15f8ee407afc540a5602a1",
+        "recall_at_100": 0.9437546147757451
+      }
+    },
+    {
+      "dataset": "cqadupstack",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/cqadupstack/P1-a0125+M670-k99/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "c4f3f7c2a10292c8a9565d194d1085fa123f6a1f0f15f8ee407afc540a5602a1"
+      },
+      "source": "P1-a0125+M670-k99",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9949276420924122,
+        "map_at_100": 0.683574295541043,
+        "mrr_at_20": 0.8253239348370927,
+        "ndcg_at_10": 0.7487457606343206,
+        "query_count": 100,
+        "query_ids_sha256": "c4f3f7c2a10292c8a9565d194d1085fa123f6a1f0f15f8ee407afc540a5602a1",
+        "recall_at_100": 0.9446770466415733
+      }
+    },
+    {
+      "dataset": "dbpedia-entity",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/dbpedia-entity/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "611d3935a46116f5b298e74dbdbdc05880fa8c710ef1c363e90ebca34293e0cd"
+      },
+      "source": "BM25",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.8876225046704007,
+        "map_at_100": 0.6386289939584102,
+        "mrr_at_20": 0.9541666666666667,
+        "ndcg_at_10": 0.6225031371322479,
+        "query_count": 100,
+        "recall_at_100": 0.7864078766876567
+      }
+    },
+    {
+      "dataset": "dbpedia-entity",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/dbpedia-entity/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "611d3935a46116f5b298e74dbdbdc05880fa8c710ef1c363e90ebca34293e0cd"
+      },
+      "source": "dense",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.8141991238521686,
+        "map_at_100": 0.6467242304876961,
+        "mrr_at_20": 0.9616666666666667,
+        "ndcg_at_10": 0.6581147219997402,
+        "query_count": 100,
+        "recall_at_100": 0.7491059659645539
+      }
+    },
+    {
+      "dataset": "dbpedia-entity",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/dbpedia-entity/P1-a0125/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "611d3935a46116f5b298e74dbdbdc05880fa8c710ef1c363e90ebca34293e0cd"
+      },
+      "source": "P1-a0125",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9650878968785115,
+        "map_at_100": 0.7123227769728184,
+        "mrr_at_20": 0.975,
+        "ndcg_at_10": 0.6684059861648803,
+        "query_count": 100,
+        "query_ids_sha256": "611d3935a46116f5b298e74dbdbdc05880fa8c710ef1c363e90ebca34293e0cd",
+        "recall_at_100": 0.8645760759180292
+      }
+    },
+    {
+      "dataset": "dbpedia-entity",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/dbpedia-entity/P1-a0125+M670-k99/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "611d3935a46116f5b298e74dbdbdc05880fa8c710ef1c363e90ebca34293e0cd"
+      },
+      "source": "P1-a0125+M670-k99",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9650878968785115,
+        "map_at_100": 0.7131632062801928,
+        "mrr_at_20": 0.975,
+        "ndcg_at_10": 0.6684059861648803,
+        "query_count": 100,
+        "query_ids_sha256": "611d3935a46116f5b298e74dbdbdc05880fa8c710ef1c363e90ebca34293e0cd",
+        "recall_at_100": 0.8673289942008939
+      }
+    },
+    {
+      "dataset": "fever",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/fever/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "aaca5edda2cef2f19f3ee43ea81301fec08146e2e70ab835a1f7ef4fde96180e"
+      },
+      "source": "BM25",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 0.9617948717948718,
+        "mrr_at_20": 0.9675,
+        "ndcg_at_10": 0.9714410788428378,
+        "query_count": 100,
+        "recall_at_100": 1.0
+      }
+    },
+    {
+      "dataset": "fever",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/fever/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "aaca5edda2cef2f19f3ee43ea81301fec08146e2e70ab835a1f7ef4fde96180e"
+      },
+      "source": "dense",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.89,
+        "map_at_100": 0.8875,
+        "mrr_at_20": 0.89,
+        "ndcg_at_10": 0.8887721531533805,
+        "query_count": 100,
+        "recall_at_100": 0.89
+      }
+    },
+    {
+      "dataset": "fever",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/fever/P1-a0125/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "aaca5edda2cef2f19f3ee43ea81301fec08146e2e70ab835a1f7ef4fde96180e"
+      },
+      "source": "P1-a0125",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 1.0,
+        "mrr_at_20": 1.0,
+        "ndcg_at_10": 1.0,
+        "query_count": 100,
+        "query_ids_sha256": "aaca5edda2cef2f19f3ee43ea81301fec08146e2e70ab835a1f7ef4fde96180e",
+        "recall_at_100": 1.0
+      }
+    },
+    {
+      "dataset": "fever",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/fever/P1-a0125+M670-k99/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "aaca5edda2cef2f19f3ee43ea81301fec08146e2e70ab835a1f7ef4fde96180e"
+      },
+      "source": "P1-a0125+M670-k99",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 1.0,
+        "mrr_at_20": 1.0,
+        "ndcg_at_10": 1.0,
+        "query_count": 100,
+        "query_ids_sha256": "aaca5edda2cef2f19f3ee43ea81301fec08146e2e70ab835a1f7ef4fde96180e",
+        "recall_at_100": 1.0
+      }
+    },
+    {
+      "dataset": "fiqa",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/fiqa/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "ed774a1bb08a1599954efc52c6289c1df50d38d2fe4ca52796a0ee5d2fffb08b"
+      },
+      "source": "BM25",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9449484126984128,
+        "map_at_100": 0.408719104687703,
+        "mrr_at_20": 0.5333382352941176,
+        "ndcg_at_10": 0.4647205831072926,
+        "query_count": 100,
+        "recall_at_100": 0.7426746031746032
+      }
+    },
+    {
+      "dataset": "fiqa",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/fiqa/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "ed774a1bb08a1599954efc52c6289c1df50d38d2fe4ca52796a0ee5d2fffb08b"
+      },
+      "source": "dense",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9418333333333334,
+        "map_at_100": 0.6204389835254145,
+        "mrr_at_20": 0.7361764705882353,
+        "ndcg_at_10": 0.6722521208742086,
+        "query_count": 100,
+        "recall_at_100": 0.8820555555555555
+      }
+    },
+    {
+      "dataset": "fiqa",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/fiqa/P1-a0125/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "ed774a1bb08a1599954efc52c6289c1df50d38d2fe4ca52796a0ee5d2fffb08b"
+      },
+      "source": "P1-a0125",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9933333333333333,
+        "map_at_100": 0.6658737461717488,
+        "mrr_at_20": 0.7659770733652312,
+        "ndcg_at_10": 0.7151023969197311,
+        "query_count": 100,
+        "query_ids_sha256": "ed774a1bb08a1599954efc52c6289c1df50d38d2fe4ca52796a0ee5d2fffb08b",
+        "recall_at_100": 0.9448333333333333
+      }
+    },
+    {
+      "dataset": "fiqa",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/fiqa/P1-a0125+M670-k99/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "ed774a1bb08a1599954efc52c6289c1df50d38d2fe4ca52796a0ee5d2fffb08b"
+      },
+      "source": "P1-a0125+M670-k99",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9933333333333333,
+        "map_at_100": 0.6658737461717488,
+        "mrr_at_20": 0.7659770733652312,
+        "ndcg_at_10": 0.7151023969197311,
+        "query_count": 100,
+        "query_ids_sha256": "ed774a1bb08a1599954efc52c6289c1df50d38d2fe4ca52796a0ee5d2fffb08b",
+        "recall_at_100": 0.9448333333333333
+      }
+    },
+    {
+      "dataset": "hotpotqa",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/hotpotqa/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "e47917fe59419d20684f06d0595bec90c864a307a7505924932c25df97b52f7f"
+      },
+      "source": "BM25",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 0.9016360447972012,
+        "mrr_at_20": 1.0,
+        "ndcg_at_10": 0.9309140083663707,
+        "query_count": 100,
+        "recall_at_100": 0.99
+      }
+    },
+    {
+      "dataset": "hotpotqa",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/hotpotqa/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "e47917fe59419d20684f06d0595bec90c864a307a7505924932c25df97b52f7f"
+      },
+      "source": "dense",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.93,
+        "map_at_100": 0.8693176796294942,
+        "mrr_at_20": 0.995,
+        "ndcg_at_10": 0.9064433058740249,
+        "query_count": 100,
+        "recall_at_100": 0.93
+      }
+    },
+    {
+      "dataset": "hotpotqa",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/hotpotqa/P1-a0125/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "e47917fe59419d20684f06d0595bec90c864a307a7505924932c25df97b52f7f"
+      },
+      "source": "P1-a0125",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 0.938152643644023,
+        "mrr_at_20": 1.0,
+        "ndcg_at_10": 0.9599328159873799,
+        "query_count": 100,
+        "query_ids_sha256": "e47917fe59419d20684f06d0595bec90c864a307a7505924932c25df97b52f7f",
+        "recall_at_100": 0.995
+      }
+    },
+    {
+      "dataset": "hotpotqa",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/hotpotqa/P1-a0125+M670-k99/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "e47917fe59419d20684f06d0595bec90c864a307a7505924932c25df97b52f7f"
+      },
+      "source": "P1-a0125+M670-k99",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 0.938152643644023,
+        "mrr_at_20": 1.0,
+        "ndcg_at_10": 0.9599328159873799,
+        "query_count": 100,
+        "query_ids_sha256": "e47917fe59419d20684f06d0595bec90c864a307a7505924932c25df97b52f7f",
+        "recall_at_100": 0.995
+      }
+    },
+    {
+      "dataset": "msmarco",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/msmarco/baselines.json",
+      "query_set": {
+        "query_count": 43,
+        "query_ids_sha256": "8938fefe4e76ac132df3053a3f79432a711206d2eb221a473562401cc2dde97f"
+      },
+      "source": "BM25",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9219716856693725,
+        "map_at_100": 0.6865714347068502,
+        "mrr_at_20": 1.0,
+        "ndcg_at_10": 0.5742131876238463,
+        "query_count": 43,
+        "recall_at_100": 0.7364530550223968
+      }
+    },
+    {
+      "dataset": "msmarco",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/msmarco/baselines.json",
+      "query_set": {
+        "query_count": 43,
+        "query_ids_sha256": "8938fefe4e76ac132df3053a3f79432a711206d2eb221a473562401cc2dde97f"
+      },
+      "source": "dense",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9457637866293352,
+        "map_at_100": 0.7771594477593248,
+        "mrr_at_20": 1.0,
+        "ndcg_at_10": 0.7468289563806648,
+        "query_count": 43,
+        "recall_at_100": 0.7866134996923794
+      }
+    },
+    {
+      "dataset": "msmarco",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/msmarco/P1-a0125/eval.json",
+      "query_set": {
+        "query_count": 43,
+        "query_ids_sha256": "8938fefe4e76ac132df3053a3f79432a711206d2eb221a473562401cc2dde97f"
+      },
+      "source": "P1-a0125",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9695153212574081,
+        "map_at_100": 0.7903873805500155,
+        "mrr_at_20": 1.0,
+        "ndcg_at_10": 0.7210752324444112,
+        "query_count": 43,
+        "query_ids_sha256": "8938fefe4e76ac132df3053a3f79432a711206d2eb221a473562401cc2dde97f",
+        "recall_at_100": 0.804489431114498
+      }
+    },
+    {
+      "dataset": "msmarco",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/msmarco/P1-a0125+M670-k99/eval.json",
+      "query_set": {
+        "query_count": 43,
+        "query_ids_sha256": "8938fefe4e76ac132df3053a3f79432a711206d2eb221a473562401cc2dde97f"
+      },
+      "source": "P1-a0125+M670-k99",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9695153212574081,
+        "map_at_100": 0.7913970813300787,
+        "mrr_at_20": 1.0,
+        "ndcg_at_10": 0.7210752324444112,
+        "query_count": 43,
+        "query_ids_sha256": "8938fefe4e76ac132df3053a3f79432a711206d2eb221a473562401cc2dde97f",
+        "recall_at_100": 0.808045405330142
+      }
+    },
+    {
+      "dataset": "nfcorpus",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/nfcorpus/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "61b52c804114bd6d4c6d05cfcd52dec254743d903647ab2fd4a08a13c864c55a"
+      },
+      "source": "BM25",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.5610700741625522,
+        "map_at_100": 0.1816542883594624,
+        "mrr_at_20": 0.6069429824561403,
+        "ndcg_at_10": 0.3737101579721871,
+        "query_count": 100,
+        "recall_at_100": 0.2712231581258403
+      }
+    },
+    {
+      "dataset": "nfcorpus",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/nfcorpus/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "61b52c804114bd6d4c6d05cfcd52dec254743d903647ab2fd4a08a13c864c55a"
+      },
+      "source": "dense",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.6296055310869081,
+        "map_at_100": 0.17879889265730975,
+        "mrr_at_20": 0.6447539682539682,
+        "ndcg_at_10": 0.38343908442771457,
+        "query_count": 100,
+        "recall_at_100": 0.2951743557940166
+      }
+    },
+    {
+      "dataset": "nfcorpus",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/nfcorpus/P1-a0125/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "61b52c804114bd6d4c6d05cfcd52dec254743d903647ab2fd4a08a13c864c55a"
+      },
+      "source": "P1-a0125",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.6638522902941238,
+        "map_at_100": 0.19228731231846743,
+        "mrr_at_20": 0.6396074660633484,
+        "ndcg_at_10": 0.39975767315511845,
+        "query_count": 100,
+        "query_ids_sha256": "61b52c804114bd6d4c6d05cfcd52dec254743d903647ab2fd4a08a13c864c55a",
+        "recall_at_100": 0.3398036567285711
+      }
+    },
+    {
+      "dataset": "nfcorpus",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/nfcorpus/P1-a0125+M670-k99/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "61b52c804114bd6d4c6d05cfcd52dec254743d903647ab2fd4a08a13c864c55a"
+      },
+      "source": "P1-a0125+M670-k99",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.6638522902941238,
+        "map_at_100": 0.1925658322217361,
+        "mrr_at_20": 0.6396074660633484,
+        "ndcg_at_10": 0.39975767315511845,
+        "query_count": 100,
+        "query_ids_sha256": "61b52c804114bd6d4c6d05cfcd52dec254743d903647ab2fd4a08a13c864c55a",
+        "recall_at_100": 0.3434614614152121
+      }
+    },
+    {
+      "dataset": "nq",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/nq/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "7d4bd090d5243e087c9a062c57d90d63fcde150953f85a2b848be0fc8e76614c"
+      },
+      "source": "BM25",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.99,
+        "map_at_100": 0.8363758806188726,
+        "mrr_at_20": 0.853004329004329,
+        "ndcg_at_10": 0.8662491972965068,
+        "query_count": 100,
+        "recall_at_100": 0.98
+      }
+    },
+    {
+      "dataset": "nq",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/nq/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "7d4bd090d5243e087c9a062c57d90d63fcde150953f85a2b848be0fc8e76614c"
+      },
+      "source": "dense",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.875,
+        "map_at_100": 0.87,
+        "mrr_at_20": 0.875,
+        "ndcg_at_10": 0.8724407694633691,
+        "query_count": 100,
+        "recall_at_100": 0.875
+      }
+    },
+    {
+      "dataset": "nq",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/nq/P1-a0125/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "7d4bd090d5243e087c9a062c57d90d63fcde150953f85a2b848be0fc8e76614c"
+      },
+      "source": "P1-a0125",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 0.9807692307692308,
+        "mrr_at_20": 0.9807692307692308,
+        "ndcg_at_10": 0.9826185950714291,
+        "query_count": 100,
+        "query_ids_sha256": "7d4bd090d5243e087c9a062c57d90d63fcde150953f85a2b848be0fc8e76614c",
+        "recall_at_100": 1.0
+      }
+    },
+    {
+      "dataset": "nq",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/nq/P1-a0125+M670-k99/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "7d4bd090d5243e087c9a062c57d90d63fcde150953f85a2b848be0fc8e76614c"
+      },
+      "source": "P1-a0125+M670-k99",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 0.9807692307692308,
+        "mrr_at_20": 0.9807692307692308,
+        "ndcg_at_10": 0.9826185950714291,
+        "query_count": 100,
+        "query_ids_sha256": "7d4bd090d5243e087c9a062c57d90d63fcde150953f85a2b848be0fc8e76614c",
+        "recall_at_100": 1.0
+      }
+    },
+    {
+      "dataset": "quora",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/quora/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "90626d1b81e479ced419f5e87d35c9d883b901c063d238afb935215371b955c3"
+      },
+      "source": "BM25",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9957142857142857,
+        "map_at_100": 0.9442043002295416,
+        "mrr_at_20": 0.9582142857142857,
+        "ndcg_at_10": 0.9591172793370574,
+        "query_count": 100,
+        "recall_at_100": 0.9917710944026733
+      }
+    },
+    {
+      "dataset": "quora",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/quora/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "90626d1b81e479ced419f5e87d35c9d883b901c063d238afb935215371b955c3"
+      },
+      "source": "dense",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.97,
+        "map_at_100": 0.9579819506683687,
+        "mrr_at_20": 0.97,
+        "ndcg_at_10": 0.9645874632255462,
+        "query_count": 100,
+        "recall_at_100": 0.97
+      }
+    },
+    {
+      "dataset": "quora",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/quora/P1-a0125/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "90626d1b81e479ced419f5e87d35c9d883b901c063d238afb935215371b955c3"
+      },
+      "source": "P1-a0125",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 0.9862893967404918,
+        "mrr_at_20": 0.9825,
+        "ndcg_at_10": 0.9894816763299576,
+        "query_count": 100,
+        "query_ids_sha256": "90626d1b81e479ced419f5e87d35c9d883b901c063d238afb935215371b955c3",
+        "recall_at_100": 1.0
+      }
+    },
+    {
+      "dataset": "quora",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/quora/P1-a0125+M670-k99/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "90626d1b81e479ced419f5e87d35c9d883b901c063d238afb935215371b955c3"
+      },
+      "source": "P1-a0125+M670-k99",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 0.9862893967404918,
+        "mrr_at_20": 0.9825,
+        "ndcg_at_10": 0.9894816763299576,
+        "query_count": 100,
+        "query_ids_sha256": "90626d1b81e479ced419f5e87d35c9d883b901c063d238afb935215371b955c3",
+        "recall_at_100": 1.0
+      }
+    },
+    {
+      "dataset": "scidocs",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/scidocs/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "a66413cef8de941a269afc10f40af509b398474937ce14f0ec7a9ab6cc1b4712"
+      },
+      "source": "BM25",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.825,
+        "map_at_100": 0.25375774365132125,
+        "mrr_at_20": 0.5630913808413809,
+        "ndcg_at_10": 0.3481142028867885,
+        "query_count": 100,
+        "recall_at_100": 0.5760000000000001
+      }
+    },
+    {
+      "dataset": "scidocs",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/scidocs/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "a66413cef8de941a269afc10f40af509b398474937ce14f0ec7a9ab6cc1b4712"
+      },
+      "source": "dense",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.884,
+        "map_at_100": 0.3189354770743174,
+        "mrr_at_20": 0.6727857142857142,
+        "ndcg_at_10": 0.4224590885317124,
+        "query_count": 100,
+        "recall_at_100": 0.648
+      }
+    },
+    {
+      "dataset": "scidocs",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/scidocs/P1-a0125/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "a66413cef8de941a269afc10f40af509b398474937ce14f0ec7a9ab6cc1b4712"
+      },
+      "source": "P1-a0125",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.915,
+        "map_at_100": 0.3236817250312793,
+        "mrr_at_20": 0.6317604427736007,
+        "ndcg_at_10": 0.41720360653960625,
+        "query_count": 100,
+        "query_ids_sha256": "a66413cef8de941a269afc10f40af509b398474937ce14f0ec7a9ab6cc1b4712",
+        "recall_at_100": 0.6995
+      }
+    },
+    {
+      "dataset": "scidocs",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/scidocs/P1-a0125+M670-k99/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "a66413cef8de941a269afc10f40af509b398474937ce14f0ec7a9ab6cc1b4712"
+      },
+      "source": "P1-a0125+M670-k99",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.915,
+        "map_at_100": 0.3238017250312793,
+        "mrr_at_20": 0.6317604427736007,
+        "ndcg_at_10": 0.41720360653960625,
+        "query_count": 100,
+        "query_ids_sha256": "a66413cef8de941a269afc10f40af509b398474937ce14f0ec7a9ab6cc1b4712",
+        "recall_at_100": 0.7034999999999999
+      }
+    },
+    {
+      "dataset": "scifact",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/scifact/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "889f16b16d168e5bd35930fe0238de7f83f6d062ba57e80e3f5099e76b125bba"
+      },
+      "source": "BM25",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 1.0,
+        "map_at_100": 0.7741136999289275,
+        "mrr_at_20": 0.7902619047619048,
+        "ndcg_at_10": 0.8093388182426979,
+        "query_count": 100,
+        "recall_at_100": 0.9516666666666667
+      }
+    },
+    {
+      "dataset": "scifact",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/scifact/baselines.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "889f16b16d168e5bd35930fe0238de7f83f6d062ba57e80e3f5099e76b125bba"
+      },
+      "source": "dense",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.885,
+        "map_at_100": 0.7160967525075325,
+        "mrr_at_20": 0.7213239348370928,
+        "ndcg_at_10": 0.7363204368145443,
+        "query_count": 100,
+        "recall_at_100": 0.865
+      }
+    },
+    {
+      "dataset": "scifact",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/scifact/P1-a0125/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "889f16b16d168e5bd35930fe0238de7f83f6d062ba57e80e3f5099e76b125bba"
+      },
+      "source": "P1-a0125",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.99,
+        "map_at_100": 0.7313526837929945,
+        "mrr_at_20": 0.7403942307692307,
+        "ndcg_at_10": 0.7688809264985653,
+        "query_count": 100,
+        "query_ids_sha256": "889f16b16d168e5bd35930fe0238de7f83f6d062ba57e80e3f5099e76b125bba",
+        "recall_at_100": 0.96
+      }
+    },
+    {
+      "dataset": "scifact",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/scifact/P1-a0125+M670-k99/eval.json",
+      "query_set": {
+        "query_count": 100,
+        "query_ids_sha256": "889f16b16d168e5bd35930fe0238de7f83f6d062ba57e80e3f5099e76b125bba"
+      },
+      "source": "P1-a0125+M670-k99",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.99,
+        "map_at_100": 0.7313526837929945,
+        "mrr_at_20": 0.7403942307692307,
+        "ndcg_at_10": 0.7688809264985653,
+        "query_count": 100,
+        "query_ids_sha256": "889f16b16d168e5bd35930fe0238de7f83f6d062ba57e80e3f5099e76b125bba",
+        "recall_at_100": 0.96
+      }
+    },
+    {
+      "dataset": "trec-covid",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/trec-covid/baselines.json",
+      "query_set": {
+        "query_count": 50,
+        "query_ids_sha256": "1791876635c4bbada159a79705c7a0d111e8b1c6a7ee95e9dcf699bd729006af"
+      },
+      "source": "BM25",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.5289987728522576,
+        "map_at_100": 0.10845571607138077,
+        "mrr_at_20": 0.9516666666666667,
+        "ndcg_at_10": 0.6781550748061688,
+        "query_count": 50,
+        "recall_at_100": 0.14222184808075528
+      }
+    },
+    {
+      "dataset": "trec-covid",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/trec-covid/baselines.json",
+      "query_set": {
+        "query_count": 50,
+        "query_ids_sha256": "1791876635c4bbada159a79705c7a0d111e8b1c6a7ee95e9dcf699bd729006af"
+      },
+      "source": "dense",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.609719499149142,
+        "map_at_100": 0.16565095026716367,
+        "mrr_at_20": 1.0,
+        "ndcg_at_10": 0.854216972014101,
+        "query_count": 50,
+        "recall_at_100": 0.18420140743531732
+      }
+    },
+    {
+      "dataset": "trec-covid",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/trec-covid/P1-a0125/eval.json",
+      "query_set": {
+        "query_count": 50,
+        "query_ids_sha256": "1791876635c4bbada159a79705c7a0d111e8b1c6a7ee95e9dcf699bd729006af"
+      },
+      "source": "P1-a0125",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.575759755754294,
+        "map_at_100": 0.15473628361302483,
+        "mrr_at_20": 1.0,
+        "ndcg_at_10": 0.8437127672096882,
+        "query_count": 50,
+        "query_ids_sha256": "1791876635c4bbada159a79705c7a0d111e8b1c6a7ee95e9dcf699bd729006af",
+        "recall_at_100": 0.1785533737379989
+      }
+    },
+    {
+      "dataset": "trec-covid",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/trec-covid/P1-a0125+M670-k99/eval.json",
+      "query_set": {
+        "query_count": 50,
+        "query_ids_sha256": "1791876635c4bbada159a79705c7a0d111e8b1c6a7ee95e9dcf699bd729006af"
+      },
+      "source": "P1-a0125+M670-k99",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.575759755754294,
+        "map_at_100": 0.15493042484981617,
+        "mrr_at_20": 1.0,
+        "ndcg_at_10": 0.8437127672096882,
+        "query_count": 50,
+        "query_ids_sha256": "1791876635c4bbada159a79705c7a0d111e8b1c6a7ee95e9dcf699bd729006af",
+        "recall_at_100": 0.17905162152826976
+      }
+    },
+    {
+      "dataset": "webis-touche2020",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/webis-touche2020/baselines.json",
+      "query_set": {
+        "query_count": 49,
+        "query_ids_sha256": "0105ebfbe5e2d8e41ed0c27e09270f6682cedf8dc96ff027a4c4331a262d783a"
+      },
+      "source": "BM25",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.98323016411808,
+        "map_at_100": 0.8881828189204583,
+        "mrr_at_20": 1.0,
+        "ndcg_at_10": 0.8786965379719442,
+        "query_count": 49,
+        "recall_at_100": 0.9599523674549565
+      }
+    },
+    {
+      "dataset": "webis-touche2020",
+      "path": "runs/m603_p1_native_shared15_baselines_v1/webis-touche2020/baselines.json",
+      "query_set": {
+        "query_count": 49,
+        "query_ids_sha256": "0105ebfbe5e2d8e41ed0c27e09270f6682cedf8dc96ff027a4c4331a262d783a"
+      },
+      "source": "dense",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.944009119059576,
+        "map_at_100": 0.8399066486946979,
+        "mrr_at_20": 0.9795918367346939,
+        "ndcg_at_10": 0.8259866454288414,
+        "query_count": 49,
+        "recall_at_100": 0.9293835450754759
+      }
+    },
+    {
+      "dataset": "webis-touche2020",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/webis-touche2020/P1-a0125/eval.json",
+      "query_set": {
+        "query_count": 49,
+        "query_ids_sha256": "0105ebfbe5e2d8e41ed0c27e09270f6682cedf8dc96ff027a4c4331a262d783a"
+      },
+      "source": "P1-a0125",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9979956268221575,
+        "map_at_100": 0.883567639419176,
+        "mrr_at_20": 1.0,
+        "ndcg_at_10": 0.8761340793066993,
+        "query_count": 49,
+        "query_ids_sha256": "0105ebfbe5e2d8e41ed0c27e09270f6682cedf8dc96ff027a4c4331a262d783a",
+        "recall_at_100": 0.9791390226887198
+      }
+    },
+    {
+      "dataset": "webis-touche2020",
+      "path": "runs/m674_native_bm25_rescue_sweep_v1/evals/m674_shared15_k99/webis-touche2020/P1-a0125+M670-k99/eval.json",
+      "query_set": {
+        "query_count": 49,
+        "query_ids_sha256": "0105ebfbe5e2d8e41ed0c27e09270f6682cedf8dc96ff027a4c4331a262d783a"
+      },
+      "source": "P1-a0125+M670-k99",
+      "split": "seen_regression",
+      "status": "ok",
+      "summary": {
+        "candidate_upper_bound": 0.9979956268221575,
+        "map_at_100": 0.8835362422449217,
+        "mrr_at_20": 1.0,
+        "ndcg_at_10": 0.8761340793066993,
+        "query_count": 49,
+        "query_ids_sha256": "0105ebfbe5e2d8e41ed0c27e09270f6682cedf8dc96ff027a4c4331a262d783a",
+        "recall_at_100": 0.9800505535541678
+      }
+    }
+  ],
+  "surface": "m674_shared15_k99"
+}

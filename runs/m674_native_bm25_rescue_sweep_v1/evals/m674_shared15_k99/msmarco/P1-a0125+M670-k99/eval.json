@@ -1,0 +1,20 @@
+{
+  "dataset": "msmarco",
+  "preserve_top_k": 99,
+  "query_set": {
+    "query_count": 43,
+    "query_ids_sha256": "8938fefe4e76ac132df3053a3f79432a711206d2eb221a473562401cc2dde97f"
+  },
+  "schema": "m673_native_bm25_rescue_eval_v1",
+  "source": "P1-a0125+M670-k99",
+  "summary": {
+    "candidate_upper_bound": 0.9695153212574081,
+    "map_at_100": 0.7913970813300787,
+    "mrr_at_20": 1.0,
+    "ndcg_at_10": 0.7210752324444112,
+    "query_count": 43,
+    "query_ids_sha256": "8938fefe4e76ac132df3053a3f79432a711206d2eb221a473562401cc2dde97f",
+    "recall_at_100": 0.808045405330142
+  },
+  "surface": "m674_shared15_k99"
+}
