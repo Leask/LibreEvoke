@@ -226,6 +226,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--swap-negative-window-k', type=int, default=32)
     parser.add_argument('--swap-max-pairs', type=int, default=128)
     parser.add_argument('--swap-margin-slack', type=float, default=0.0)
+    parser.add_argument('--swap-gate-max-dense-hit-loss-queries', type=int,
+                        default=-1)
     parser.add_argument('--delta-l2-weight', type=float, default=1.0e-3)
     parser.add_argument('--support-cosine-weight', type=float, default=4.0)
     parser.add_argument('--support-mse-weight', type=float, default=1.0)
@@ -888,6 +890,86 @@ def evaluate_ranking_split_local(
     return {'macro': macro, 'per_dataset': task_rows, 'split': split}, query_rows
 
 
+def evaluate_swap_summary_local(
+    *,
+    args: argparse.Namespace,
+    compiler: torch.nn.Module,
+    device: torch.device,
+    rows_by_dataset: dict[str, list[dict[str, Any]]],
+    tasks: dict[str, TaskData],
+) -> dict[str, float]:
+    rows = []
+    for dataset, rows_for_dataset in sorted(rows_by_dataset.items()):
+        task = tasks[dataset]
+        query_ids = sorted({str(row['query_id']) for row in rows_for_dataset})
+        query_indices = [
+            task.query_index[query_id]
+            for query_id in query_ids
+            if query_id in task.query_index
+        ]
+        if not query_indices:
+            continue
+        generated_queries = project_generated_queries(
+            args=args,
+            compiler=compiler,
+            device=device,
+            task=task,
+        )
+        for query_index in query_indices:
+            dense_scores = task.doc_root @ task.query_root[int(query_index)]
+            dense_order = top_indices(dense_scores, top_k=args.eval_top_k)
+            p1_scores = task.doc_p1 @ task.query_p1[int(query_index)]
+            p1_order = top_indices(p1_scores, top_k=args.eval_top_k)
+            generated_query = top_active_mask(
+                generated_queries[int(query_index):int(query_index) + 1],
+                args.native_active_dims,
+            )[0]
+            candidate_scores = task.doc_p1 @ generated_query
+            candidate_order = top_indices(
+                candidate_scores,
+                top_k=args.eval_top_k,
+            )
+            dense_top100 = set(dense_order[:100].tolist())
+            p1_top100 = set(p1_order[:100].tolist())
+            candidate_top100 = set(candidate_order[:100].tolist())
+            p1_dense_hits = p1_top100 & dense_top100
+            candidate_dense_hits = candidate_top100 & dense_top100
+            lost = p1_dense_hits - candidate_dense_hits
+            gained = candidate_dense_hits - p1_dense_hits
+            rows.append({
+                'dense_hit_delta': len(gained) - len(lost),
+                'gained_dense_count': len(gained),
+                'lost_dense_count': len(lost),
+            })
+    if not rows:
+        return {
+            'dense_hit_gain_query_count': 0.0,
+            'dense_hit_loss_query_count': 0.0,
+            'query_count': 0.0,
+            'total_gained_dense_docs': 0.0,
+            'total_lost_dense_docs': 0.0,
+            'total_net_dense_hit_delta': 0.0,
+        }
+    return {
+        'dense_hit_gain_query_count': float(sum(
+            1 for row in rows if row['gained_dense_count'] > 0
+        )),
+        'dense_hit_loss_query_count': float(sum(
+            1 for row in rows if row['lost_dense_count'] > 0
+        )),
+        'query_count': float(len(rows)),
+        'total_gained_dense_docs': float(sum(
+            row['gained_dense_count'] for row in rows
+        )),
+        'total_lost_dense_docs': float(sum(
+            row['lost_dense_count'] for row in rows
+        )),
+        'total_net_dense_hit_delta': float(sum(
+            row['dense_hit_delta'] for row in rows
+        )),
+    }
+
+
 def score_fit_loss(
     *,
     examples: Sequence[RidgeTeacherExample],
@@ -1147,12 +1229,18 @@ def gate_decision(
         checks['support_cosine_floor'] = (
             candidate.get('support_cosine', 0.0) >= args.support_cosine_floor
         )
-    if boundary:
+    if 'positive_margin_rate' in boundary:
         checks['boundary_positive_margin_improved'] = (
             boundary.get('positive_margin_rate', 0.0) > 0.0
         )
+    if args.swap_gate_max_dense_hit_loss_queries >= 0:
+        checks['swap_dense_hit_loss_query_safe'] = (
+            boundary.get('dense_hit_loss_query_count', 0.0)
+            <= float(args.swap_gate_max_dense_hit_loss_queries)
+        )
     failed = [key for key, value in checks.items() if not value]
     return {
+        'boundary': boundary,
         'checks': checks,
         'deltas': deltas,
         'failed_checks': failed,
@@ -1278,10 +1366,19 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         )
         baseline = split_source(dev_eval, 'p1_native')
         candidate = split_source(dev_eval, args.candidate_source_name)
+        dev_boundary = {}
+        if args.swap_gate_max_dense_hit_loss_queries >= 0:
+            dev_boundary = evaluate_swap_summary_local(
+                args=args,
+                compiler=compiler,
+                device=device,
+                rows_by_dataset=grouped.get('dev', {}),
+                tasks=tasks,
+            )
         gate = gate_decision(
             args=args,
             baseline=baseline,
-            boundary={},
+            boundary=dev_boundary,
             candidate=candidate,
             selected_epoch=epoch,
             selected_step=global_step,
@@ -1295,6 +1392,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             best_gate = gate
         trace.append({
             'dev_baseline': baseline,
+            'dev_boundary': dev_boundary,
             'dev_candidate': candidate,
             'dev_gate': gate,
             'epoch': epoch,
@@ -1313,6 +1411,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             break
     compiler.load_state_dict(best_state)
     split_reports = {}
+    split_boundaries = {}
     query_rows = []
     for split in ('dev', 'test'):
         report, split_query_rows = evaluate_ranking_split_local(
@@ -1325,6 +1424,14 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         )
         split_reports[split] = report
         query_rows.extend(split_query_rows)
+        if args.swap_gate_max_dense_hit_loss_queries >= 0:
+            split_boundaries[split] = evaluate_swap_summary_local(
+                args=args,
+                compiler=compiler,
+                device=device,
+                rows_by_dataset=grouped.get(split, {}),
+                tasks=tasks,
+            )
     test_baseline = split_source(split_reports['test'], 'p1_native')
     test_candidate = split_source(
         split_reports['test'],
@@ -1333,7 +1440,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
     decision = gate_decision(
         args=args,
         baseline=test_baseline,
-        boundary={},
+        boundary=split_boundaries.get('test', {}),
         candidate=test_candidate,
         selected_epoch=best_epoch,
         selected_step=best_step,
@@ -1363,6 +1470,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         'elapsed_seconds': round(time.perf_counter() - started, 3),
         'example_counts': example_counts,
         'schema': args.schema_name,
+        'split_boundaries': split_boundaries,
         'splits': split_reports,
         'tasks': sorted(tasks),
         'teacher_summary': teacher_summary,
@@ -1454,6 +1562,13 @@ def render_report(path: Path, *, payload: dict[str, Any]) -> None:
         '',
         '```json',
         json.dumps(deltas, indent=2, sort_keys=True),
+        '```',
+        '',
+        '## Split Boundary Summaries',
+        '',
+        '```json',
+        json.dumps(payload.get('split_boundaries', {}),
+                   indent=2, sort_keys=True),
         '```',
         '',
         '## Decision',
