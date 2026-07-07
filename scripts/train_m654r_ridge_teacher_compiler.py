@@ -85,6 +85,9 @@ class RidgeTeacherExample:
     query_id: str
     query_index: int
     split: str
+    top100_boundary_margin_targets: np.ndarray
+    top100_boundary_negative_indices: np.ndarray
+    top100_boundary_positive_indices: np.ndarray
     swap_margin_targets: np.ndarray
     swap_negative_indices: np.ndarray
     swap_positive_indices: np.ndarray
@@ -249,6 +252,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--swap-negative-window-k', type=int, default=32)
     parser.add_argument('--swap-max-pairs', type=int, default=128)
     parser.add_argument('--swap-margin-slack', type=float, default=0.0)
+    parser.add_argument('--top100-boundary-replay-weight', type=float,
+                        default=0.0)
+    parser.add_argument('--top100-boundary-replay-window-k', type=int,
+                        default=8)
+    parser.add_argument('--top100-boundary-replay-extra-margin', type=float,
+                        default=0.0)
+    parser.add_argument('--top100-boundary-replay-max-pairs', type=int,
+                        default=8)
     parser.add_argument('--swap-gate-max-dense-hit-loss-queries', type=int,
                         default=-1)
     parser.add_argument('--delta-l2-weight', type=float, default=1.0e-3)
@@ -610,6 +621,53 @@ def swap_preservation_pairs(
     )
 
 
+def top100_boundary_replay_pairs(
+    *,
+    args: argparse.Namespace,
+    dense_order: np.ndarray,
+    p1_order: np.ndarray,
+    p1_scores: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Protect the exact P1 rank100 boundary when it is a dense hit."""
+    if p1_order.size <= 100:
+        empty_i = np.empty((0,), dtype=np.int64)
+        empty_f = np.empty((0,), dtype=np.float32)
+        return empty_i, empty_i, empty_f
+    dense_head = set(int(item) for item in dense_order[:100].tolist())
+    positive = int(p1_order[99])
+    if positive not in dense_head:
+        empty_i = np.empty((0,), dtype=np.int64)
+        empty_f = np.empty((0,), dtype=np.float32)
+        return empty_i, empty_i, empty_f
+    window_k = max(int(args.top100_boundary_replay_window_k), 1)
+    extra_margin = max(float(args.top100_boundary_replay_extra_margin), 0.0)
+    pairs = []
+    for negative in p1_order[100:100 + window_k].tolist():
+        negative = int(negative)
+        baseline_margin = float(p1_scores[positive] - p1_scores[negative])
+        if baseline_margin <= 0.0:
+            continue
+        pairs.append((
+            baseline_margin,
+            positive,
+            negative,
+            baseline_margin + extra_margin,
+        ))
+    pairs.sort(key=lambda item: item[0])
+    max_pairs = max(int(args.top100_boundary_replay_max_pairs), 0)
+    if max_pairs:
+        pairs = pairs[:max_pairs]
+    if not pairs:
+        empty_i = np.empty((0,), dtype=np.int64)
+        empty_f = np.empty((0,), dtype=np.float32)
+        return empty_i, empty_i, empty_f
+    return (
+        np.asarray([item[1] for item in pairs], dtype=np.int64),
+        np.asarray([item[2] for item in pairs], dtype=np.int64),
+        np.asarray([item[3] for item in pairs], dtype=np.float32),
+    )
+
+
 def split_query_ids(
     rows: Sequence[dict[str, Any]],
 ) -> dict[str, set[tuple[str, str]]]:
@@ -727,6 +785,14 @@ def build_ridge_teacher_examples(
                     p1_scores=p1_scores,
                 )
             )
+            top100_positive, top100_negative, top100_margin = (
+                top100_boundary_replay_pairs(
+                    args=args,
+                    dense_order=dense_order,
+                    p1_order=p1_order,
+                    p1_scores=p1_scores,
+                )
+            )
             teacher_query, _ = fit_supported_query(
                 candidate_docs=candidates,
                 dense_scores=dense_scores,
@@ -757,6 +823,9 @@ def build_ridge_teacher_examples(
                 query_id=query_id,
                 query_index=int(query_index),
                 split=split,
+                top100_boundary_margin_targets=top100_margin,
+                top100_boundary_negative_indices=top100_negative,
+                top100_boundary_positive_indices=top100_positive,
                 swap_margin_targets=swap_margin,
                 swap_negative_indices=swap_negative,
                 swap_positive_indices=swap_positive,
@@ -791,6 +860,10 @@ def summarize_teacher_examples(
             float(item.swap_positive_indices.size)
             for item in items
         ]
+        top100_pair_counts = [
+            float(item.top100_boundary_positive_indices.size)
+            for item in items
+        ]
         protected_counts = [
             float(item.protected_doc_indices.size)
             for item in items
@@ -812,6 +885,12 @@ def summarize_teacher_examples(
         summary['swap_pair_count_mean'] = float(np.mean(pair_counts))
         summary['swap_pair_query_rate'] = float(np.mean([
             1.0 if count > 0.0 else 0.0 for count in pair_counts
+        ]))
+        summary['top100_boundary_pair_count_mean'] = float(np.mean(
+            top100_pair_counts,
+        ))
+        summary['top100_boundary_pair_query_rate'] = float(np.mean([
+            1.0 if count > 0.0 else 0.0 for count in top100_pair_counts
         ]))
         summaries[split] = summary
     return summaries
@@ -1348,6 +1427,47 @@ def swap_preservation_loss(
     return torch.stack(losses).mean()
 
 
+def top100_boundary_replay_loss(
+    *,
+    args: argparse.Namespace,
+    examples: Sequence[RidgeTeacherExample],
+    predicted: torch.Tensor,
+    tasks: dict[str, TaskData],
+) -> torch.Tensor:
+    if args.top100_boundary_replay_weight <= 0.0:
+        return predicted.sum() * 0.0
+    losses = []
+    temperature = max(float(args.boundary_temperature), 1.0e-6)
+    for row_index, example in enumerate(examples):
+        if example.top100_boundary_positive_indices.size == 0:
+            continue
+        task = tasks[example.dataset]
+        positives = torch.tensor(
+            task.doc_p1[example.top100_boundary_positive_indices],
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        negatives = torch.tensor(
+            task.doc_p1[example.top100_boundary_negative_indices],
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        targets = torch.tensor(
+            example.top100_boundary_margin_targets,
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        margins = (positives @ predicted[row_index]) - (
+            negatives @ predicted[row_index]
+        )
+        losses.append(
+            temperature * F.softplus((targets - margins) / temperature).mean()
+        )
+    if not losses:
+        return predicted.sum() * 0.0
+    return torch.stack(losses).mean()
+
+
 def tensor_teacher_batch(
     *,
     batch_examples: Sequence[RidgeTeacherExample],
@@ -1435,6 +1555,12 @@ def train_batch_loss(
         predicted=predicted,
         tasks=tasks,
     )
+    top100_boundary = top100_boundary_replay_loss(
+        args=args,
+        examples=batch_examples,
+        predicted=predicted,
+        tasks=tasks,
+    )
     regularizer = delta_l2(compiler)
     loss = (
         args.teacher_weight * teacher['loss']
@@ -1444,6 +1570,7 @@ def train_batch_loss(
         + args.challenger_ceiling_weight * challenger
         + args.listwise_membership_weight * listwise
         + args.swap_preservation_weight * swap
+        + args.top100_boundary_replay_weight * top100_boundary
         + args.delta_l2_weight * regularizer
     )
     return {
@@ -1459,6 +1586,7 @@ def train_batch_loss(
         'teacher_active': teacher['active_magnitude'],
         'teacher_cosine': teacher['support_cosine'],
         'teacher_mse': teacher['support_mse'],
+        'top100_boundary': top100_boundary,
     }
 
 
