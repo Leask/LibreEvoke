@@ -231,6 +231,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--project-batch-size', type=int, default=512)
     parser.add_argument('--overlap-regression-tolerance', type=float,
                         default=0.0)
+    parser.add_argument('--overlap-gate-k-values', default='100,256')
     parser.add_argument('--cub-regression-tolerance', type=float, default=0.0)
     parser.add_argument('--recall-regression-tolerance', type=float,
                         default=0.0)
@@ -262,6 +263,17 @@ def parse_float_list(value: str) -> list[float]:
             values.append(float(stripped))
     if not values:
         raise ValueError('empty float list')
+    return values
+
+
+def parse_int_list(value: str) -> list[int]:
+    values = []
+    for item in value.split(','):
+        stripped = item.strip()
+        if stripped:
+            values.append(int(stripped))
+    if not values:
+        raise ValueError('empty int list')
     return values
 
 
@@ -886,20 +898,17 @@ def gate_decision(
             deltas.get('recall_at_1000', 0.0)
             >= -args.cub_regression_tolerance
         ),
-        'dense_overlap_100_safe': (
-            deltas.get('dense_overlap_at_100', 0.0)
-            >= -args.overlap_regression_tolerance
-        ),
-        'dense_overlap_256_safe': (
-            deltas.get('dense_overlap_at_256', 0.0)
-            >= -args.overlap_regression_tolerance
-        ),
         'recall_safe': (
             deltas.get('recall_at_100', 0.0)
             >= -args.recall_regression_tolerance
         ),
         'trained_checkpoint_selected': selected_step > 0,
     }
+    for k_value in parse_int_list(args.overlap_gate_k_values):
+        checks[f'dense_overlap_{k_value}_safe'] = (
+            deltas.get(f'dense_overlap_at_{k_value}', 0.0)
+            >= -args.overlap_regression_tolerance
+        )
     if args.relative_support_gate:
         tolerance = float(args.support_regression_tolerance)
         checks['active_support_not_regressed'] = (

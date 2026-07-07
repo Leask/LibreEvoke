@@ -1,0 +1,4434 @@
+{
+  "config": {
+    "baseline_source": "p1_native",
+    "candidate_source": "m654u_boundary_teacher",
+    "report_title": "M654U Boundary Ledger Shared15",
+    "route_name": "M654U",
+    "run_json": [
+      "runs/m654u_boundary_teacher_compiler_v1/m654u_shared15_boundary_seed6545/m654u_shared15_boundary_seed6545.json"
+    ],
+    "tolerance": 1e-12
+  },
+  "created_at": "2026-07-07T16:04:25Z",
+  "interpretation": "M654U broader shared15 does not pass the strict first-stage gate. The selected trained checkpoint preserves Recall, CUB, support, and gives tiny O@256/MAP gains, but held-out O@100 regresses by a very small amount, so it cannot be promoted.",
+  "next_step": "Inspect the O@100-loss query classes and tighten selection or checkpoint choice before any larger run. Do not promote based on MAP/O@256 while O@100 is negative.",
+  "runs": [
+    {
+      "decision": {
+        "checks": {
+          "active_support_not_regressed": true,
+          "cub_safe": true,
+          "dense_overlap_100_safe": false,
+          "dense_overlap_256_safe": true,
+          "recall_safe": true,
+          "support_cosine_not_regressed": true,
+          "trained_checkpoint_selected": true
+        },
+        "deltas": {
+          "accuracy": 0.0,
+          "active_support_recall": 0.0,
+          "dense_overlap_at_10": 0.0,
+          "dense_overlap_at_100": -4.7619047619074095e-05,
+          "dense_overlap_at_256": 2.1701388888795137e-05,
+          "dense_overlap_at_50": 0.0,
+          "hit_rate_at_10": 0.0,
+          "hit_rate_at_100": 0.0,
+          "hit_rate_at_1000": 0.0,
+          "hit_rate_at_20": 0.0,
+          "map_at_10": 0.0,
+          "map_at_100": 6.1563851847523665e-06,
+          "map_at_1000": 7.244924536298214e-06,
+          "map_at_20": 3.7037037037279674e-06,
+          "mrr_at_10": 0.0,
+          "mrr_at_100": 0.0,
+          "mrr_at_1000": 0.0,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "ndcg_at_100": 4.958906402396934e-06,
+          "ndcg_at_1000": 2.90694267490732e-06,
+          "ndcg_at_20": 3.0951466669648653e-06,
+          "precision_at_10": 0.0,
+          "precision_at_100": 0.0,
+          "precision_at_1000": 0.0,
+          "precision_at_20": 0.0,
+          "recall_at_10": 0.0,
+          "recall_at_100": 0.0,
+          "recall_at_1000": 0.0,
+          "recall_at_20": 0.0,
+          "support_cosine": -1.1523564658055818e-07
+        },
+        "failed_checks": [
+          "dense_overlap_100_safe"
+        ],
+        "selected_epoch": 11,
+        "selected_global_step": 187,
+        "status": "dense_equivalence_gate_failed"
+      },
+      "example_counts": {
+        "dev": 134,
+        "test": 134,
+        "train": 1074
+      },
+      "missing_pairs": 0,
+      "query_rows": [
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-environment-opecewiahw-con02a",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-health-hdond-pro01a",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-health-hgwhwbjfs-pro03a",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-health-hpehwadvoee-con05a",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-health-ppelfhwbpba-pro02a",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "108",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "120",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "132",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "138",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "169",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "189",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "196",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "198",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "82",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "98",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "cqadupstack",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "android_33728",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "cqadupstack",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "android_6815",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "cqadupstack",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "android_74798",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "cqadupstack",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "android_7774",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-2009053",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-20120121",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-20120321",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-2012315",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-2012333",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-2012337",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-2012345",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-2012354",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-2012359",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": -0.001202501202501205,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-2012385",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_XER-62",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_XER-81",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "117767",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "tail_gain_head_flat",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.00390625,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "121548",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "211022",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "219704",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "2961",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "52287",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "54789",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "78516",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "82580",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "10152",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "2108",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "2316",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "3830",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "3837",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "4415",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5981",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "6715",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "8102",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "9332",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5a7166395542994082a3e814",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5a78bd9b554299078472774a",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5a79311755429970f5fffe67",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5a7a0e1e5542990783324e1a",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5a7cc50e554299452d57ba3e",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5a835478554299123d8c20ed",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5a8a3e745542996c9b8d5e70",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5a8c7595554299585d9e36b6",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5a8e0a005542995085b373a1",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "tail_gain_head_flat",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.00390625,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5ab51dae5542991779162d82",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5aba5d2e55429901930fa799",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5abf63f15542997ec76fd3ea",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5ae2dd2055429928c423950d",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5ae6050f55429929b0807a5e",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "o100_flat_o256_loss",
+          "dataset": "msmarco",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": -0.00390625,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "104861",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "msmarco",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "1113437",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "msmarco",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "87181",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-1008",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-1050",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-1066",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-165",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 2.8417163967037196e-05,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-196",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-238",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": -4.1569670768210054e-05,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-248",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-593",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-731",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-817",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-946",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test2",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "tail_gain_head_flat",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.00390625,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test28",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test30",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test31",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test39",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test44",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test51",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "head_gain_tail_flat",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.009999999999999898,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test56",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "1145",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "1331",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "1504",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "187",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "2096",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "2309",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "2777",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "3390",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "3950",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "4433",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "4443",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "4755",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "616",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "370fda29c5aaff285311a87824c5f28db33da021",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "3be10c45163c61dfb9f250412699b3f8cb0ada1d",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "7707c7aac35a4d206eb061305256452051ae4dcf",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "tail_gain_head_flat",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.00390625,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "7c88a0f765ce3c9025345cf133251cb947fe6ee5",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "7db20fcc1d71edc32c365f145148d24b9f1427a5",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "a1f5c39aece58f6504e0334d96eaede32c7329cf",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "a9d7e7e918a68d1b95c6c6b29f7fabbbe01010f7",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "c2e57b2871fdfd06566820c5329815ac06f66197",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "d6b56cc6e05300426b6194dd3f6a38720678827e",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "df0ef17f63582603dafb1ac5c489dec1416ecbf4",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "f7f32e86c23a902ac55fba8b8191026f563bec5b",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "113",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "146",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "185",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "248",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "head_gain_tail_flat",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.010000000000000009,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "269",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "298",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "415",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "501",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "53",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "trec-covid",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "10",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "trec-covid",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "24",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "tail_gain_head_flat",
+          "dataset": "trec-covid",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.00390625,
+            "map_at_100": 3.295268958243558e-05,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "25",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "tail_gain_head_flat",
+          "dataset": "trec-covid",
+          "delta": {
+            "candidate_upper_bound": 0.0011778563015312216,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.00390625,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "27",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "trec-covid",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "28",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "trec-covid",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "3",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "trec-covid",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "36",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "trec-covid",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "45",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "trec-covid",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "47",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "trec-covid",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": -1.2528188423954756e-05,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "webis-touche2020",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "21",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "webis-touche2020",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "37",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "webis-touche2020",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "38",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "webis-touche2020",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "46",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "webis-touche2020",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "7",
+          "split": "dev"
+        },
+        {
+          "boundary_class": "head_gain_tail_flat",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.010000000000000009,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-environment-aeghhgwpe-pro04a",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-environment-assgbatj-con05a",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-environment-assgbatj-pro05a",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-environment-chbwtlgcc-pro03a",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-environment-opecewiahw-con01a",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-environment-opecewiahw-con04a",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-health-dhiacihwph-con01a",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-health-hdond-con01a",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-health-hdond-pro02a",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-health-hdond-pro03a",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-health-hdond-pro04a",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "arguana",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test-health-hgwhwbjfs-pro02a",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "10",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "113",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "128",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "143",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "152",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "184",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "203",
+          "split": "test"
+        },
+        {
+          "boundary_class": "o100_loss_o256_flat",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": -0.010000000000000009,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "204",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "27",
+          "split": "test"
+        },
+        {
+          "boundary_class": "o100_flat_o256_loss",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": -0.00390625,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "31",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "climate-fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "69",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "cqadupstack",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "android_16915",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "cqadupstack",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "android_23508",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "cqadupstack",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "android_37020",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "cqadupstack",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "android_46552",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "cqadupstack",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "android_48012",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "cqadupstack",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "android_50751",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "cqadupstack",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "android_56477",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "cqadupstack",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "android_65261",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "cqadupstack",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "android_9541",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-2009062",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-2010004",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": -0.0001411872865773045,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-20120232",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-2012305",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-2012309",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-2012317",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-2012318",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_LD-2012381",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "dbpedia-entity",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "INEX_XER-87",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "11538",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "163803",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "169941",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "202314",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "35804",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "44397",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "49775",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "75311",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fever",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "90291",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "1159",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "34",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "4804",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5888",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "620",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "7017",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "750",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "fiqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "7803",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5a722b8655429971e9dc9329",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5a77724455429972597f153e",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5a77cb335542997042120b3a",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5a7bbb64554299042af8f7cc",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5a828c8355429966c78a6a50",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5ab29c24554299449642c932",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5aba749055429901930fa7d8",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5abdf12255429976d4830a2f",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5adddccd5542997dc7907069",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5ae005b555429942ec259bec",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "hotpotqa",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5ae32e125542991a06ce9946",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "msmarco",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "1063750",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "msmarco",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "1112341",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "msmarco",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "1114819",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "msmarco",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.00010441574171726753,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "1124210",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "msmarco",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "182539",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-1088",
+          "split": "test"
+        },
+        {
+          "boundary_class": "tail_gain_head_flat",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.00390625,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-186",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-2",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 6.442914852536341e-06,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-23",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-441",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-468",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0006666666666666765,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-56",
+          "split": "test"
+        },
+        {
+          "boundary_class": "tail_gain_head_flat",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.00390625,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-613",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-691",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-771",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-882",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nfcorpus",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "PLAIN-892",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test13",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test34",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test4",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test48",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test59",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test62",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test76",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test78",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test84",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test87",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "nq",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "test93",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "1630",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "3770",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "3853",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "4331",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "4490",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "quora",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "4689",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "065985d4d0854c51f52ad7a7507b267d9b88ab1c",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "19115f66f6ac1c02568bbb38eceedfa3521a8cc2",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "23386571ed332e4a465c0a6fa899f310caa217c8",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "271a4077c037b86fb7daf6bff3e66682322ff7d7",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "30c9a7660281ad8e4538ff9beb20282c74fac810",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "335ad0ff82c728aca99fb0059c607cb18129526f",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "3f95e155b1c40911149fe994197a502ef44ebbbe",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "4b80771429b786ea87740738378ba1eb1504a57f",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "74bd4761b373447079c6e5cd31832c00fab2fa77",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "78495383450e02c5fe817e408726134b3084905d",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "84424eee012089dac9414979f0cb1465c97c4408",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "a22e737d38a1bc671893a7ed341aba436571097a",
+          "split": "test"
+        },
+        {
+          "boundary_class": "o100_loss_o256_flat",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": -0.010000000000000009,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "c79b88a8d8ba491cead38b431703d84015153a8f",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scidocs",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "f7bdc97a6b4c5d65c145479ae74b3a244121ae89",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "261",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "268",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "275",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "279",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "3",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "300",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "312",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "scifact",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "431",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "trec-covid",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 7.478188616533155e-05,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "11",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "trec-covid",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 4.944867618481008e-05,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "12",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "trec-covid",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "23",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "trec-covid",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "29",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "webis-touche2020",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "14",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "webis-touche2020",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "3",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "webis-touche2020",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "33",
+          "split": "test"
+        },
+        {
+          "boundary_class": "no_overlap_movement",
+          "dataset": "webis-touche2020",
+          "delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "query_id": "5",
+          "split": "test"
+        }
+      ],
+      "run_json": "runs/m654u_boundary_teacher_compiler_v1/m654u_shared15_boundary_seed6545/m654u_shared15_boundary_seed6545.json",
+      "run_name": "m654u_shared15_boundary_seed6545",
+      "summary_by_dataset": {
+        "arguana": {
+          "boundary_class_counts": {
+            "head_gain_tail_flat": 1,
+            "no_overlap_movement": 16
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0005882352941176475,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 17
+        },
+        "climate-fever": {
+          "boundary_class_counts": {
+            "no_overlap_movement": 20,
+            "o100_flat_o256_loss": 1,
+            "o100_loss_o256_flat": 1
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": -0.0004545454545454549,
+            "dense_overlap_at_256": -0.0001775568181818182,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 22
+        },
+        "cqadupstack": {
+          "boundary_class_counts": {
+            "no_overlap_movement": 13
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 13
+        },
+        "dbpedia-entity": {
+          "boundary_class_counts": {
+            "no_overlap_movement": 21
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": -6.398516614659569e-05,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 21
+        },
+        "fever": {
+          "boundary_class_counts": {
+            "no_overlap_movement": 17,
+            "tail_gain_head_flat": 1
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.00021701388888888888,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 18
+        },
+        "fiqa": {
+          "boundary_class_counts": {
+            "no_overlap_movement": 18
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 18
+        },
+        "hotpotqa": {
+          "boundary_class_counts": {
+            "no_overlap_movement": 24,
+            "tail_gain_head_flat": 1
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.00015625,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 25
+        },
+        "msmarco": {
+          "boundary_class_counts": {
+            "no_overlap_movement": 7,
+            "o100_flat_o256_loss": 1
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": -0.00048828125,
+            "map_at_100": 1.3051967714658441e-05,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 8
+        },
+        "nfcorpus": {
+          "boundary_class_counts": {
+            "no_overlap_movement": 21,
+            "tail_gain_head_flat": 2
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.00033967391304347825,
+            "map_at_100": 2.8693785857306087e-05,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 23
+        },
+        "nq": {
+          "boundary_class_counts": {
+            "head_gain_tail_flat": 1,
+            "no_overlap_movement": 17,
+            "tail_gain_head_flat": 1
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0005263157894736789,
+            "dense_overlap_at_256": 0.00020559210526315788,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 19
+        },
+        "quora": {
+          "boundary_class_counts": {
+            "no_overlap_movement": 19
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 19
+        },
+        "scidocs": {
+          "boundary_class_counts": {
+            "no_overlap_movement": 23,
+            "o100_loss_o256_flat": 1,
+            "tail_gain_head_flat": 1
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": -0.00040000000000000034,
+            "dense_overlap_at_256": 0.00015625,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 25
+        },
+        "scifact": {
+          "boundary_class_counts": {
+            "head_gain_tail_flat": 1,
+            "no_overlap_movement": 16
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0005882352941176475,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 17
+        },
+        "trec-covid": {
+          "boundary_class_counts": {
+            "no_overlap_movement": 12,
+            "tail_gain_head_flat": 2
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 8.413259296651583e-05,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0005580357142857143,
+            "map_at_100": 1.0332504536330175e-05,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 14
+        },
+        "webis-touche2020": {
+          "boundary_class_counts": {
+            "no_overlap_movement": 9
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": 0.0,
+            "dense_overlap_at_256": 0.0,
+            "map_at_100": 0.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 9
+        }
+      },
+      "summary_by_split": {
+        "dev": {
+          "boundary_class_counts": {
+            "head_gain_tail_flat": 2,
+            "no_overlap_movement": 125,
+            "o100_flat_o256_loss": 1,
+            "tail_gain_head_flat": 6
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 8.789972399486729e-06,
+            "dense_overlap_at_100": 0.00014925373134328288,
+            "dense_overlap_at_256": 0.00014575559701492536,
+            "map_at_100": -8.91962095629774e-06,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 134
+        },
+        "test": {
+          "boundary_class_counts": {
+            "head_gain_tail_flat": 1,
+            "no_overlap_movement": 128,
+            "o100_flat_o256_loss": 1,
+            "o100_loss_o256_flat": 2,
+            "tail_gain_head_flat": 2
+          },
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "dense_overlap_at_100": -7.462686567164186e-05,
+            "dense_overlap_at_256": 2.9151119402985074e-05,
+            "map_at_100": 5.675885067233713e-06,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0
+          },
+          "rows": 134
+        }
+      },
+      "training": {
+        "best_epoch": 11,
+        "best_gate": {
+          "checks": {
+            "active_support_not_regressed": true,
+            "cub_safe": true,
+            "dense_overlap_100_safe": true,
+            "dense_overlap_256_safe": true,
+            "recall_safe": true,
+            "support_cosine_not_regressed": true,
+            "trained_checkpoint_selected": true
+          },
+          "deltas": {
+            "accuracy": 0.0,
+            "active_support_recall": 0.0,
+            "dense_overlap_at_10": 0.0,
+            "dense_overlap_at_100": 0.00015740740740743941,
+            "dense_overlap_at_256": 6.904047919686906e-05,
+            "dense_overlap_at_50": -0.0001212121212121886,
+            "hit_rate_at_10": 0.0,
+            "hit_rate_at_100": 0.0,
+            "hit_rate_at_1000": 0.0,
+            "hit_rate_at_20": 0.0,
+            "map_at_10": 0.0,
+            "map_at_100": -6.624111057451643e-06,
+            "map_at_1000": -3.020528455022209e-06,
+            "map_at_20": 0.0,
+            "mrr_at_10": 0.0,
+            "mrr_at_100": 0.0,
+            "mrr_at_1000": -7.961324488547916e-09,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "ndcg_at_100": -2.3132485126309277e-06,
+            "ndcg_at_1000": 1.9395566804858433e-06,
+            "ndcg_at_20": 0.0,
+            "precision_at_10": 0.0,
+            "precision_at_100": 0.0,
+            "precision_at_1000": 6.66666666665483e-06,
+            "precision_at_20": 0.0,
+            "recall_at_10": 0.0,
+            "recall_at_100": 0.0,
+            "recall_at_1000": 7.85237534350891e-06,
+            "recall_at_20": 0.0,
+            "support_cosine": -1.5497207639381116e-07
+          },
+          "failed_checks": [],
+          "selected_epoch": 11,
+          "selected_global_step": 187,
+          "status": "dense_equivalence_gate_passed"
+        },
+        "best_global_step": 187,
+        "global_steps": 204,
+        "selected_trained_checkpoint": true
+      }
+    }
+  ],
+  "schema": "m654t_boundary_ledger_v1",
+  "status": "boundary_ledger_complete"
+}
