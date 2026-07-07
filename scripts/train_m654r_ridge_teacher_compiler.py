@@ -78,6 +78,8 @@ class RidgeTeacherExample:
     boundary_positive_indices: np.ndarray
     candidate_indices: np.ndarray
     dataset: str
+    protected_doc_indices: np.ndarray
+    protected_score_floors: np.ndarray
     query_id: str
     query_index: int
     split: str
@@ -221,6 +223,11 @@ def parse_args() -> argparse.Namespace:
                         default=256)
     parser.add_argument('--boundary-margin', type=float, default=0.0)
     parser.add_argument('--boundary-temperature', type=float, default=0.01)
+    parser.add_argument('--protected-demotion-weight', type=float, default=0.0)
+    parser.add_argument('--protected-demotion-positive-k', type=int,
+                        default=100)
+    parser.add_argument('--protected-demotion-tail-k', type=int, default=32)
+    parser.add_argument('--protected-demotion-margin', type=float, default=0.0)
     parser.add_argument('--swap-preservation-weight', type=float, default=0.0)
     parser.add_argument('--swap-positive-tail-k', type=int, default=16)
     parser.add_argument('--swap-negative-window-k', type=int, default=32)
@@ -480,6 +487,34 @@ def boundary_doc_sets(
     )
 
 
+def protected_demotion_set(
+    *,
+    args: argparse.Namespace,
+    dense_order: np.ndarray,
+    p1_order: np.ndarray,
+    p1_scores: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return dense-hit P1 docs whose baseline scores must not be demoted."""
+
+    positive_k = max(int(args.protected_demotion_positive_k), 1)
+    dense_head = set(int(item) for item in dense_order[:positive_k].tolist())
+    protected = [
+        int(item)
+        for item in p1_order[:positive_k].tolist()
+        if int(item) in dense_head
+    ]
+    tail_k = max(int(args.protected_demotion_tail_k), 0)
+    if tail_k > 0:
+        protected = protected[-tail_k:]
+    if not protected:
+        empty_i = np.empty((0,), dtype=np.int64)
+        empty_f = np.empty((0,), dtype=np.float32)
+        return empty_i, empty_f
+    indices = np.asarray(protected, dtype=np.int64)
+    floors = np.asarray(p1_scores[indices], dtype=np.float32)
+    return indices, floors
+
+
 def swap_preservation_pairs(
     *,
     args: argparse.Namespace,
@@ -623,6 +658,12 @@ def build_ridge_teacher_examples(
                 dense_order=dense_order,
                 p1_order=p1_order,
             )
+            protected_indices, protected_floors = protected_demotion_set(
+                args=args,
+                dense_order=dense_order,
+                p1_order=p1_order,
+                p1_scores=p1_scores,
+            )
             swap_positive, swap_negative, swap_margin = (
                 swap_preservation_pairs(
                     args=args,
@@ -654,6 +695,8 @@ def build_ridge_teacher_examples(
                 boundary_positive_indices=boundary_positive,
                 candidate_indices=candidates,
                 dataset=dataset,
+                protected_doc_indices=protected_indices,
+                protected_score_floors=protected_floors,
                 query_id=query_id,
                 query_index=int(query_index),
                 split=split,
@@ -691,6 +734,14 @@ def summarize_teacher_examples(
             float(item.swap_positive_indices.size)
             for item in items
         ]
+        protected_counts = [
+            float(item.protected_doc_indices.size)
+            for item in items
+        ]
+        summary['protected_doc_count_mean'] = float(np.mean(protected_counts))
+        summary['protected_doc_query_rate'] = float(np.mean([
+            1.0 if count > 0.0 else 0.0 for count in protected_counts
+        ]))
         summary['swap_pair_count_mean'] = float(np.mean(pair_counts))
         summary['swap_pair_query_rate'] = float(np.mean([
             1.0 if count > 0.0 else 0.0 for count in pair_counts
@@ -1046,6 +1097,40 @@ def boundary_preservation_loss(
     return torch.stack(losses).mean()
 
 
+def protected_demotion_loss(
+    *,
+    args: argparse.Namespace,
+    examples: Sequence[RidgeTeacherExample],
+    predicted: torch.Tensor,
+    tasks: dict[str, TaskData],
+) -> torch.Tensor:
+    if args.protected_demotion_weight <= 0.0:
+        return predicted.sum() * 0.0
+    losses = []
+    temperature = max(float(args.boundary_temperature), 1.0e-6)
+    margin = float(args.protected_demotion_margin)
+    for row_index, example in enumerate(examples):
+        if example.protected_doc_indices.size == 0:
+            continue
+        task = tasks[example.dataset]
+        protected_docs = torch.tensor(
+            task.doc_p1[example.protected_doc_indices],
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        floors = torch.tensor(
+            example.protected_score_floors,
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        scores = protected_docs @ predicted[row_index]
+        deficits = floors + margin - scores
+        losses.append(temperature * F.softplus(deficits / temperature).mean())
+    if not losses:
+        return predicted.sum() * 0.0
+    return torch.stack(losses).mean()
+
+
 def swap_preservation_loss(
     *,
     args: argparse.Namespace,
@@ -1150,6 +1235,12 @@ def train_batch_loss(
         predicted=predicted,
         tasks=tasks,
     )
+    protected = protected_demotion_loss(
+        args=args,
+        examples=batch_examples,
+        predicted=predicted,
+        tasks=tasks,
+    )
     swap = swap_preservation_loss(
         args=args,
         examples=batch_examples,
@@ -1161,12 +1252,14 @@ def train_batch_loss(
         args.teacher_weight * teacher['loss']
         + args.score_fit_weight * score_fit
         + args.boundary_preservation_weight * boundary
+        + args.protected_demotion_weight * protected
         + args.swap_preservation_weight * swap
         + args.delta_l2_weight * regularizer
     )
     return {
         'boundary': boundary,
         'loss': loss,
+        'protected': protected,
         'regularizer': regularizer,
         'score_fit': score_fit,
         'swap': swap,
