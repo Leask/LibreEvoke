@@ -218,6 +218,13 @@ def analyze_query(
                 key=lambda item: dense_rank.get(item, 10**9),
             )[:detail_limit]
         ]
+        row['gained_dense_docs'] = [
+            doc_detail(doc_index=doc_index, **detail_kwargs)
+            for doc_index in sorted(
+                gained_dense,
+                key=lambda item: candidate_rank.get(item, 10**9),
+            )[:detail_limit]
+        ]
         row['new_nondense_docs'] = [
             doc_detail(doc_index=doc_index, **detail_kwargs)
             for doc_index in sorted(
@@ -347,19 +354,21 @@ def render_report(path: Path, payload: dict[str, Any]) -> None:
         )
         loss_rows = [
             row for row in run['query_rows']
-            if int(row['dense_hit_delta']) < 0
+            if int(row['lost_dense_count']) > 0
         ]
         if loss_rows:
             lines.extend([
                 '',
-                '| Dataset | Query | Dense hit delta | Lost dense | New nondense |',
-                '| --- | --- | ---: | ---: | ---: |',
+                '| Dataset | Query | Class | Dense hit delta | Lost dense | Gained dense | New nondense |',
+                '| --- | --- | --- | ---: | ---: | ---: | ---: |',
             ])
             for row in loss_rows[:20]:
                 lines.append(
                     f"| `{row['dataset']}` | `{row['query_id']}` | "
+                    f"`{row['swap_class']}` | "
                     f"{row['dense_hit_delta']} | "
                     f"{row['lost_dense_count']} | "
+                    f"{row['gained_dense_count']} | "
                     f"{row['new_nondense_count']} |"
                 )
         lines.append('')

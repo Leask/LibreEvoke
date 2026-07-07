@@ -284,6 +284,9 @@ def parse_args() -> argparse.Namespace:
                         default=False)
     parser.add_argument('--support-regression-tolerance', type=float,
                         default=0.0)
+    parser.add_argument('--select-best-rejected-checkpoint',
+                        action=argparse.BooleanOptionalAction,
+                        default=False)
     parser.add_argument('--seed', type=int, default=6541)
     return parser.parse_args()
 
@@ -1547,6 +1550,27 @@ def choose_score(
     )
 
 
+def choose_rejected_score(gate: dict[str, Any]) -> tuple[float, ...]:
+    boundary = gate.get('boundary', {})
+    deltas = gate.get('deltas', {})
+    failed_checks = gate.get('failed_checks', [])
+    loss_queries = float(boundary.get('dense_hit_loss_query_count', 1.0e9))
+    lost_docs = float(boundary.get('total_lost_dense_docs', 1.0e9))
+    gained_docs = float(boundary.get('total_gained_dense_docs', 0.0))
+    net_delta = float(boundary.get('total_net_dense_hit_delta', 0.0))
+    return (
+        -loss_queries,
+        -lost_docs,
+        -float(len(failed_checks)),
+        float(deltas.get('dense_overlap_at_100', 0.0)),
+        float(deltas.get('dense_overlap_at_256', 0.0)),
+        float(deltas.get('recall_at_100', 0.0)),
+        float(deltas.get('map_at_100', 0.0)),
+        net_delta,
+        gained_docs,
+    )
+
+
 def split_source(
     report: dict[str, Any],
     source: str,
@@ -1606,6 +1630,11 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
     best_step = 0
     best_score = (-1.0, -1.0, -1.0, -1.0)
     best_gate: dict[str, Any] | None = None
+    best_rejected_epoch = 0
+    best_rejected_gate: dict[str, Any] | None = None
+    best_rejected_score: tuple[float, ...] | None = None
+    best_rejected_state: dict[str, torch.Tensor] | None = None
+    best_rejected_step = 0
     global_step = 0
     trace = []
     train_examples = examples['train']
@@ -1672,6 +1701,17 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             best_step = global_step
             best_score = score
             best_gate = gate
+        elif args.select_best_rejected_checkpoint:
+            rejected_score = choose_rejected_score(gate)
+            if (
+                best_rejected_score is None
+                or rejected_score > best_rejected_score
+            ):
+                best_rejected_state = copy.deepcopy(compiler.state_dict())
+                best_rejected_epoch = epoch
+                best_rejected_gate = gate
+                best_rejected_score = rejected_score
+                best_rejected_step = global_step
         trace.append({
             'dev_baseline': baseline,
             'dev_boundary': dev_boundary,
@@ -1691,6 +1731,17 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         )
         if args.max_train_steps > 0 and global_step >= args.max_train_steps:
             break
+    selected_rejected_checkpoint = False
+    if (
+        best_step == 0
+        and args.select_best_rejected_checkpoint
+        and best_rejected_state is not None
+    ):
+        best_state = best_rejected_state
+        best_epoch = best_rejected_epoch
+        best_gate = best_rejected_gate
+        best_step = best_rejected_step
+        selected_rejected_checkpoint = True
     compiler.load_state_dict(best_state)
     split_reports = {}
     split_boundaries = {}
@@ -1727,6 +1778,15 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         selected_epoch=best_epoch,
         selected_step=best_step,
     )
+    if selected_rejected_checkpoint:
+        decision['checks']['dev_gate_passed_for_selected_checkpoint'] = False
+        if 'dev_gate_passed_for_selected_checkpoint' not in decision[
+            'failed_checks'
+        ]:
+            decision['failed_checks'].append(
+                'dev_gate_passed_for_selected_checkpoint',
+            )
+        decision['status'] = 'dense_equivalence_gate_failed'
     checkpoint_path = output_root / f'{args.run_name}.query_compiler.pt'
     torch.save({
         'config': serializable_config(args),
@@ -1761,7 +1821,13 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             'best_epoch': best_epoch,
             'best_gate': best_gate,
             'best_global_step': best_step,
+            'best_rejected_epoch': best_rejected_epoch,
+            'best_rejected_gate': best_rejected_gate,
+            'best_rejected_global_step': best_rejected_step,
+            'best_rejected_score': list(best_rejected_score)
+            if best_rejected_score is not None else None,
             'global_steps': global_step,
+            'selected_rejected_checkpoint': selected_rejected_checkpoint,
             'selected_trained_checkpoint': best_step > 0,
         },
     }
