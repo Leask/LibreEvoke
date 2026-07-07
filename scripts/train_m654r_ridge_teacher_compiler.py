@@ -202,6 +202,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--output-lock-active-margin', type=float,
                         default=1.0e-8)
     parser.add_argument('--output-preserve-dense-top-k-values', default='')
+    parser.add_argument('--output-preserve-p1-top-k-values', default='')
     parser.add_argument('--dropout', type=float, default=0.0)
     parser.add_argument('--init-gamma', type=float, default=M549_TAIL_GAMMA)
     parser.add_argument(
@@ -1019,6 +1020,47 @@ def preserve_dense_topk_hits(
     return output.astype(np.float32, copy=False)
 
 
+def preserve_p1_topk_set(
+    *,
+    args: argparse.Namespace,
+    generated_queries: np.ndarray,
+    query_indices: Sequence[int] | None,
+    task: TaskData,
+) -> np.ndarray:
+    k_values = parse_optional_int_list(args.output_preserve_p1_top_k_values)
+    if not k_values:
+        return generated_queries
+    if query_indices is None:
+        indices = range(task.query_root.shape[0])
+    else:
+        indices = query_indices
+    output = generated_queries.copy()
+    max_k = min(max(k_values), int(args.eval_top_k))
+    for query_index in indices:
+        index = int(query_index)
+        p1_scores = task.doc_p1 @ task.query_p1[index]
+        p1_order = top_indices(p1_scores, top_k=max_k)
+        candidate_query = top_active_mask(
+            output[index:index + 1],
+            args.native_active_dims,
+        )[0]
+        candidate_scores = task.doc_p1 @ candidate_query
+        candidate_order = top_indices(candidate_scores, top_k=max_k)
+        unsafe = False
+        for k_value in k_values:
+            limit = min(int(k_value), len(candidate_order), len(p1_order))
+            if limit <= 0:
+                continue
+            p1_set = set(p1_order[:limit].tolist())
+            candidate_set = set(candidate_order[:limit].tolist())
+            if p1_set - candidate_set:
+                unsafe = True
+                break
+        if unsafe:
+            output[index] = task.query_p1[index]
+    return output.astype(np.float32, copy=False)
+
+
 def project_generated_queries(
     *,
     args: argparse.Namespace,
@@ -1057,7 +1099,13 @@ def project_generated_queries(
                 generated = F.normalize(generated, dim=1, eps=1.0e-12)
             rows.append(generated.cpu().numpy())
     generated_queries = np.vstack(rows).astype(np.float32, copy=False)
-    return preserve_dense_topk_hits(
+    generated_queries = preserve_dense_topk_hits(
+        args=args,
+        generated_queries=generated_queries,
+        query_indices=preserve_query_indices,
+        task=task,
+    )
+    return preserve_p1_topk_set(
         args=args,
         generated_queries=generated_queries,
         query_indices=preserve_query_indices,
