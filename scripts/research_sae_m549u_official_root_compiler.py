@@ -227,6 +227,134 @@ class ActiveLockedTailPowerCompiler(nn.Module):
         return F.normalize(transformed, dim=1, eps=1.0e-12)
 
 
+class ActiveLockedBucketScaleCompiler(ActiveLockedTailPowerCompiler):
+    """Active-locked tail compiler with trainable rank-bucket mass scales."""
+
+    def __init__(
+        self,
+        *,
+        active_dims: int,
+        bucket_count: int,
+        bucket_scale_limit: float,
+        identity_dims: int,
+        init_gamma: float,
+        learn_gamma: bool,
+        lock_margin: float,
+        target_gamma: float,
+    ) -> None:
+        super().__init__(
+            active_dims=active_dims,
+            identity_dims=identity_dims,
+            init_gamma=init_gamma,
+            learn_gamma=learn_gamma,
+            lock_margin=lock_margin,
+            target_gamma=target_gamma,
+        )
+        if bucket_count <= 0:
+            raise ValueError('bucket_count must be positive')
+        self.bucket_count = int(bucket_count)
+        self.bucket_scale_limit = float(bucket_scale_limit)
+        self.log_bucket_scales = nn.Parameter(
+            torch.zeros(self.bucket_count, dtype=torch.float32),
+        )
+
+    def _rank_bucket_indices(self, root: torch.Tensor) -> torch.Tensor:
+        order = torch.argsort(root.abs(), dim=1, descending=True)
+        positions = torch.empty_like(order)
+        ranks = torch.arange(root.shape[1], device=root.device)
+        positions.scatter_(1, order, ranks.unsqueeze(0).expand_as(order))
+        buckets = positions * self.bucket_count // root.shape[1]
+        return buckets.clamp_(0, self.bucket_count - 1)
+
+    def _tail_power(
+        self,
+        root: torch.Tensor,
+        gamma: torch.Tensor,
+        identity_indices: torch.Tensor,
+    ) -> torch.Tensor:
+        base = root.sign() * root.abs().clamp_min(1.0e-12).pow(gamma)
+        limit = max(0.0, self.bucket_scale_limit)
+        scales = torch.exp(torch.clamp(
+            self.log_bucket_scales,
+            min=-limit,
+            max=limit,
+        ))
+        bucket_indices = self._rank_bucket_indices(root)
+        transformed = base * scales[bucket_indices]
+        if identity_indices.shape[1] >= root.shape[1]:
+            transformed = root
+        elif identity_indices.shape[1] > 0:
+            transformed = transformed.scatter(
+                1,
+                identity_indices,
+                root.gather(1, identity_indices),
+            )
+        return transformed
+
+
+class ActiveLockedBucketDeltaCompiler(ActiveLockedBucketScaleCompiler):
+    """Bucket compiler plus a low-rank residual before active locking."""
+
+    def __init__(
+        self,
+        *,
+        active_dims: int,
+        bucket_count: int,
+        bucket_scale_limit: float,
+        delta_rank: int,
+        delta_scale: float,
+        dense_dims: int,
+        identity_dims: int,
+        init_gamma: float,
+        learn_gamma: bool,
+        lock_margin: float,
+        target_gamma: float,
+    ) -> None:
+        super().__init__(
+            active_dims=active_dims,
+            bucket_count=bucket_count,
+            bucket_scale_limit=bucket_scale_limit,
+            identity_dims=identity_dims,
+            init_gamma=init_gamma,
+            learn_gamma=learn_gamma,
+            lock_margin=lock_margin,
+            target_gamma=target_gamma,
+        )
+        self.delta_rank = int(max(0, delta_rank))
+        self.delta_scale = float(delta_scale)
+        if self.delta_rank > 0:
+            self.delta_in = nn.Parameter(
+                torch.empty(dense_dims, self.delta_rank, dtype=torch.float32),
+            )
+            self.delta_out = nn.Parameter(
+                torch.zeros(self.delta_rank, dense_dims, dtype=torch.float32),
+            )
+            nn.init.normal_(self.delta_in, mean=0.0, std=0.02)
+        else:
+            self.register_parameter('delta_in', None)
+            self.register_parameter('delta_out', None)
+
+    def _tail_power(
+        self,
+        root: torch.Tensor,
+        gamma: torch.Tensor,
+        identity_indices: torch.Tensor,
+    ) -> torch.Tensor:
+        transformed = super()._tail_power(root, gamma, identity_indices)
+        if self.delta_rank > 0:
+            residual = (root @ self.delta_in) @ self.delta_out
+            transformed = transformed + self.delta_scale * residual
+            if identity_indices.shape[1] >= root.shape[1]:
+                transformed = root
+            elif identity_indices.shape[1] > 0:
+                transformed = transformed.scatter(
+                    1,
+                    identity_indices,
+                    root.gather(1, identity_indices),
+                )
+        return transformed
+
+
 class DeltaCompiler(nn.Module):
     """Small residual compiler for probing whether more freedom helps."""
 
@@ -272,7 +400,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--tasks', default=DEFAULT_TASKS)
     parser.add_argument(
         '--compiler-mode',
-        choices=('tail_power', 'active_locked_tail_power', 'delta'),
+        choices=(
+            'tail_power',
+            'active_locked_tail_power',
+            'active_locked_bucket_scale',
+            'active_locked_bucket_delta',
+            'delta',
+        ),
         default='tail_power',
     )
     parser.add_argument('--device', default='cpu')
@@ -304,7 +438,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--active-margin-weight', type=float, default=0.0)
     parser.add_argument('--active-margin', type=float, default=0.0)
     parser.add_argument('--active-lock-margin', type=float, default=1.0e-8)
+    parser.add_argument('--active-bucket-count', type=int, default=8)
+    parser.add_argument('--bucket-scale-limit', type=float, default=0.2)
     parser.add_argument('--inactive-weight', type=float, default=0.01)
+    parser.add_argument('--root-head-preservation-weight', type=float,
+                        default=0.0)
+    parser.add_argument('--root-head-preservation-top-k-values',
+                        default='20,50')
+    parser.add_argument('--dense-tail-false-head-weight', type=float,
+                        default=0.0)
+    parser.add_argument('--dense-tail-false-head-margin', type=float,
+                        default=0.0)
     parser.add_argument('--support-temperature', type=float, default=0.01)
     parser.add_argument('--selection-top-k', type=int, default=100)
     parser.add_argument('--seed', type=int, default=5499)
@@ -461,12 +605,70 @@ def active_margin_loss(
     return F.relu(inactive_ceiling + margin - active_floor).mean()
 
 
+def masked_cosine_loss(
+    *,
+    mask: torch.Tensor,
+    predicted: torch.Tensor,
+    target: torch.Tensor,
+) -> torch.Tensor:
+    mask = mask.float()
+    pred_masked = predicted * mask
+    target_masked = target * mask
+    numerator = torch.sum(pred_masked * target_masked, dim=1)
+    pred_norm = torch.sqrt(torch.sum(pred_masked ** 2, dim=1) + 1.0e-12)
+    target_norm = torch.sqrt(torch.sum(target_masked ** 2, dim=1) + 1.0e-12)
+    return 1.0 - torch.mean(numerator / (pred_norm * target_norm))
+
+
+def root_head_preservation_loss(
+    *,
+    predicted: torch.Tensor,
+    root: torch.Tensor,
+    top_k_values: Sequence[int],
+) -> torch.Tensor:
+    losses = []
+    for top_k in top_k_values:
+        if top_k <= 0:
+            continue
+        mask = active_mask(root, top_k)
+        losses.append(masked_cosine_loss(
+            mask=mask,
+            predicted=predicted,
+            target=root,
+        ))
+    if not losses:
+        return predicted.new_tensor(0.0)
+    return torch.stack(losses).mean()
+
+
+def dense_tail_false_head_loss(
+    *,
+    active_dims: int,
+    margin: float,
+    predicted: torch.Tensor,
+    root: torch.Tensor,
+    support_prefix: int,
+    target: torch.Tensor,
+) -> torch.Tensor:
+    root_support = active_mask(root, support_prefix).bool()
+    target_active = active_mask(target, active_dims).bool()
+    predicted_active = active_mask(predicted.detach(), active_dims).bool()
+    dense_tail = root_support & ~target_active
+    false_head = predicted_active & ~root_support
+    predicted_abs = predicted.abs()
+    dense_tail_peak = predicted_abs.masked_fill(~dense_tail, 0.0).amax(dim=1)
+    false_head_peak = predicted_abs.masked_fill(~false_head, 0.0).amax(dim=1)
+    return F.relu(false_head_peak + margin - dense_tail_peak).mean()
+
+
 def compiler_losses(
     *,
     args: argparse.Namespace,
     predicted: torch.Tensor,
+    root: torch.Tensor,
     target: torch.Tensor,
 ) -> dict[str, torch.Tensor]:
+    root_norm = F.normalize(root, dim=1, eps=1.0e-12)
     pred_norm = F.normalize(predicted, dim=1, eps=1.0e-12)
     target_norm = F.normalize(target, dim=1, eps=1.0e-12)
     support_cosine = 1.0 - torch.sum(pred_norm * target_norm, dim=1).mean()
@@ -486,6 +688,19 @@ def compiler_losses(
         target=target_norm,
         temperature=args.support_temperature,
     )
+    root_head = root_head_preservation_loss(
+        predicted=pred_norm,
+        root=root_norm,
+        top_k_values=parse_int_csv(args.root_head_preservation_top_k_values),
+    )
+    dense_tail_guard = dense_tail_false_head_loss(
+        active_dims=args.active_dims,
+        margin=args.dense_tail_false_head_margin,
+        predicted=pred_norm,
+        root=root_norm,
+        support_prefix=args.support_prefix,
+        target=target_norm,
+    )
     loss = (
         args.support_cosine_weight * support_cosine
         + args.support_mse_weight * support_mse
@@ -493,12 +708,16 @@ def compiler_losses(
         + args.active_magnitude_weight * active_magnitude
         + args.active_margin_weight * active_margin
         + args.inactive_weight * inactive
+        + args.root_head_preservation_weight * root_head
+        + args.dense_tail_false_head_weight * dense_tail_guard
     )
     return {
         'active_margin': active_margin,
         'active_magnitude': active_magnitude,
+        'dense_tail_false_head': dense_tail_guard,
         'inactive': inactive,
         'loss': loss,
+        'root_head_preservation': root_head,
         'soft_support_kl': support_kl,
         'support_cosine': support_cosine,
         'support_mse': support_mse,
@@ -515,6 +734,31 @@ def build_compiler(args: argparse.Namespace, dense_dims: int) -> nn.Module:
     if args.compiler_mode == 'active_locked_tail_power':
         return ActiveLockedTailPowerCompiler(
             active_dims=args.active_dims,
+            identity_dims=args.tail_identity_dims,
+            init_gamma=args.init_gamma,
+            learn_gamma=args.learn_gamma,
+            lock_margin=args.active_lock_margin,
+            target_gamma=M549_TAIL_GAMMA,
+        )
+    if args.compiler_mode == 'active_locked_bucket_scale':
+        return ActiveLockedBucketScaleCompiler(
+            active_dims=args.active_dims,
+            bucket_count=args.active_bucket_count,
+            bucket_scale_limit=args.bucket_scale_limit,
+            identity_dims=args.tail_identity_dims,
+            init_gamma=args.init_gamma,
+            learn_gamma=args.learn_gamma,
+            lock_margin=args.active_lock_margin,
+            target_gamma=M549_TAIL_GAMMA,
+        )
+    if args.compiler_mode == 'active_locked_bucket_delta':
+        return ActiveLockedBucketDeltaCompiler(
+            active_dims=args.active_dims,
+            bucket_count=args.active_bucket_count,
+            bucket_scale_limit=args.bucket_scale_limit,
+            delta_rank=args.delta_hidden_dims,
+            delta_scale=args.delta_scale,
+            dense_dims=dense_dims,
             identity_dims=args.tail_identity_dims,
             init_gamma=args.init_gamma,
             learn_gamma=args.learn_gamma,
@@ -817,8 +1061,10 @@ def train(
     loss_keys = [
         'active_margin',
         'active_magnitude',
+        'dense_tail_false_head',
         'inactive',
         'loss',
+        'root_head_preservation',
         'soft_support_kl',
         'support_cosine',
         'support_mse',
@@ -833,7 +1079,12 @@ def train(
             root = root.to(device)
             target = target.to(device)
             predicted = compiler(root)
-            losses = compiler_losses(args=args, predicted=predicted, target=target)
+            losses = compiler_losses(
+                args=args,
+                predicted=predicted,
+                root=root,
+                target=target,
+            )
             optimizer.zero_grad(set_to_none=True)
             losses['loss'].backward()
             torch.nn.utils.clip_grad_norm_(compiler.parameters(), 1.0)
@@ -911,6 +1162,14 @@ def train(
         'selection_top_k': args.selection_top_k,
         'selection_top_k_values': selection_top_k_values,
         'target_gamma': M549_TAIL_GAMMA,
+        'active_bucket_count': args.active_bucket_count,
+        'bucket_scale_limit': args.bucket_scale_limit,
+        'dense_tail_false_head_margin': args.dense_tail_false_head_margin,
+        'dense_tail_false_head_weight': args.dense_tail_false_head_weight,
+        'root_head_preservation_top_k_values': (
+            args.root_head_preservation_top_k_values
+        ),
+        'root_head_preservation_weight': args.root_head_preservation_weight,
         'tail_identity_dims': args.tail_identity_dims,
         'total_parameters': int(total),
         'train_rows': int(len(rows)),
@@ -1011,7 +1270,9 @@ def save_compiler_checkpoint(
     checkpoint = {
         'config': {
             'active_dims': args.active_dims,
+            'active_bucket_count': args.active_bucket_count,
             'active_lock_margin': args.active_lock_margin,
+            'bucket_scale_limit': args.bucket_scale_limit,
             'compiler_mode': args.compiler_mode,
             'delta_hidden_dims': args.delta_hidden_dims,
             'delta_scale': args.delta_scale,
@@ -1066,11 +1327,25 @@ def main() -> int:
             'active_dims': args.active_dims,
             'active_margin': args.active_margin,
             'active_margin_weight': args.active_margin_weight,
+            'active_bucket_count': args.active_bucket_count,
             'active_tie_tolerance': args.active_tie_tolerance,
+            'bucket_scale_limit': args.bucket_scale_limit,
             'compiler_mode': args.compiler_mode,
+            'dense_tail_false_head_margin': (
+                args.dense_tail_false_head_margin
+            ),
+            'dense_tail_false_head_weight': (
+                args.dense_tail_false_head_weight
+            ),
             'eval_doc_rows': args.eval_doc_rows,
             'eval_query_rows': args.eval_query_rows,
             'max_doc_rows_per_task': args.max_doc_rows_per_task,
+            'root_head_preservation_top_k_values': (
+                args.root_head_preservation_top_k_values
+            ),
+            'root_head_preservation_weight': (
+                args.root_head_preservation_weight
+            ),
             'shared_root': str(args.shared_root),
             'support_prefix': args.support_prefix,
             'selection_top_k': args.selection_top_k,
