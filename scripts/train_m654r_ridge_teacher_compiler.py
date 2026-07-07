@@ -195,6 +195,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--bucket-scale-limit', type=float, default=0.10)
     parser.add_argument('--delta-hidden-dims', type=int, default=8)
     parser.add_argument('--delta-scale', type=float, default=0.032)
+    parser.add_argument('--output-blend-scale', type=float, default=1.0)
+    parser.add_argument('--output-lock-active',
+                        action=argparse.BooleanOptionalAction,
+                        default=False)
+    parser.add_argument('--output-lock-active-margin', type=float,
+                        default=1.0e-8)
     parser.add_argument('--dropout', type=float, default=0.0)
     parser.add_argument('--init-gamma', type=float, default=M549_TAIL_GAMMA)
     parser.add_argument(
@@ -923,6 +929,40 @@ def forward_compiler(
     return compiler(query_root)
 
 
+def lock_active_coordinates(
+    *,
+    active_dims: int,
+    margin: float,
+    output: torch.Tensor,
+    p1_query: torch.Tensor,
+) -> torch.Tensor:
+    if active_dims <= 0 or active_dims >= output.shape[1]:
+        return output
+    active_indices = torch.topk(
+        p1_query.abs(),
+        k=active_dims,
+        dim=1,
+    ).indices
+    active_mask = torch.zeros_like(output, dtype=torch.bool)
+    active_mask = active_mask.scatter(1, active_indices, True)
+    inactive_abs = output.abs().masked_fill(active_mask, 0.0)
+    inactive_ceiling = inactive_abs.amax(dim=1, keepdim=True)
+    active_abs = output.abs().gather(1, active_indices)
+    offsets = torch.linspace(
+        active_dims,
+        1,
+        steps=active_dims,
+        dtype=output.dtype,
+        device=output.device,
+    ).unsqueeze(0)
+    floor = inactive_ceiling + max(margin, 1.0e-12) * offsets
+    locked_abs = torch.maximum(active_abs, floor)
+    active_sign = output.gather(1, active_indices).sign()
+    p1_sign = p1_query.gather(1, active_indices).sign()
+    active_sign = torch.where(active_sign == 0.0, p1_sign, active_sign)
+    return output.scatter(1, active_indices, active_sign * locked_abs)
+
+
 def project_generated_queries(
     *,
     args: argparse.Namespace,
@@ -945,7 +985,20 @@ def project_generated_queries(
                 dtype=torch.float32,
                 device=device,
             )
-            rows.append(forward_compiler(compiler, root, p1).cpu().numpy())
+            generated = forward_compiler(compiler, root, p1)
+            blend_scale = float(getattr(args, 'output_blend_scale', 1.0))
+            if blend_scale != 1.0:
+                generated = p1.float() + blend_scale * (generated - p1.float())
+            if bool(getattr(args, 'output_lock_active', False)):
+                generated = lock_active_coordinates(
+                    active_dims=int(args.active_dims),
+                    margin=float(args.output_lock_active_margin),
+                    output=generated,
+                    p1_query=p1.float(),
+                )
+            if blend_scale != 1.0 or bool(getattr(args, 'output_lock_active', False)):
+                generated = F.normalize(generated, dim=1, eps=1.0e-12)
+            rows.append(generated.cpu().numpy())
     return np.vstack(rows).astype(np.float32, copy=False)
 
 
