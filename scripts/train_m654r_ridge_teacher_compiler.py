@@ -56,7 +56,6 @@ from train_m653_dense_boundary_compiler import (  # noqa: E402
     active_support_recall,
     compiler_args,
     delta_l2,
-    gate_decision,
     grouped_rows,
     load_task,
     load_rows,
@@ -158,6 +157,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--output-root', type=Path, default=DEFAULT_OUTPUT_ROOT)
     parser.add_argument('--report-root', type=Path, default=Path('.'))
     parser.add_argument('--run-name', default=DEFAULT_RUN_NAME)
+    parser.add_argument('--candidate-source-name',
+                        default='m654r_ridge_teacher')
+    parser.add_argument('--report-name',
+                        default='ii42-m654r-ridge-teacher-compiler-report.md')
+    parser.add_argument('--report-title',
+                        default='M654R Ridge-Teacher Query Compiler')
+    parser.add_argument('--schema-name',
+                        default='m654r_ridge_teacher_compiler_v1')
     parser.add_argument('--datasets', default='')
     parser.add_argument('--teacher-query-source', choices=('rows', 'all_queries'),
                         default='rows')
@@ -220,6 +227,11 @@ def parse_args() -> argparse.Namespace:
                         default=0.0)
     parser.add_argument('--support-cosine-floor', type=float, default=0.9990)
     parser.add_argument('--active-support-floor', type=float, default=1.0)
+    parser.add_argument('--relative-support-gate',
+                        action=argparse.BooleanOptionalAction,
+                        default=False)
+    parser.add_argument('--support-regression-tolerance', type=float,
+                        default=0.0)
     parser.add_argument('--seed', type=int, default=6541)
     return parser.parse_args()
 
@@ -423,17 +435,33 @@ def evaluate_ranking_split_local(
             device=device,
             task=task,
         )
-        generated_subset = generated_queries[query_indices]
         target_subset = task.query_root[query_indices]
-        support = {
-            'active_support_recall': active_support_recall(
-                active_dims=args.active_dims,
-                predicted=generated_subset,
-                target=target_subset,
-            ),
-            'support_cosine': row_cosine(generated_subset, target_subset),
+        candidate_source = str(args.candidate_source_name)
+        support_by_source = {
+            'p1_native': {
+                'active_support_recall': active_support_recall(
+                    active_dims=args.active_dims,
+                    predicted=task.query_p1[query_indices],
+                    target=target_subset,
+                ),
+                'support_cosine': row_cosine(
+                    task.query_p1[query_indices],
+                    target_subset,
+                ),
+            },
+            candidate_source: {
+                'active_support_recall': active_support_recall(
+                    active_dims=args.active_dims,
+                    predicted=generated_queries[query_indices],
+                    target=target_subset,
+                ),
+                'support_cosine': row_cosine(
+                    generated_queries[query_indices],
+                    target_subset,
+                ),
+            },
         }
-        sources = ('dense_root', 'p1_native', 'm654r_ridge_teacher')
+        sources = ('dense_root', 'p1_native', candidate_source)
         source_scores: dict[str, list[dict[str, float]]] = {
             source: [] for source in sources
         }
@@ -453,7 +481,7 @@ def evaluate_ranking_split_local(
             score_rows = {
                 'dense_root': dense_scores,
                 'p1_native': p1_scores,
-                'm654r_ridge_teacher': candidate_scores,
+                candidate_source: candidate_scores,
             }
             for source, scores in score_rows.items():
                 order = top_indices(scores, top_k=args.eval_top_k)
@@ -477,9 +505,9 @@ def evaluate_ranking_split_local(
                         1.0 if source == 'dense_root'
                         else len(set(order[:limit].tolist())
                                  & set(dense_order[:limit].tolist())) / limit
-                    )
+                )
                 if source != 'dense_root':
-                    metrics.update(support)
+                    metrics.update(support_by_source[source])
                 source_scores[source].append(metrics)
                 query_rows.append({
                     'candidate_upper_bound': metrics['recall_at_1000'],
@@ -633,6 +661,67 @@ def metric_deltas(
     }
 
 
+def gate_decision(
+    *,
+    args: argparse.Namespace,
+    baseline: dict[str, float],
+    boundary: dict[str, float],
+    candidate: dict[str, float],
+    selected_epoch: int,
+    selected_step: int,
+) -> dict[str, Any]:
+    deltas = metric_deltas(baseline, candidate)
+    checks = {
+        'cub_safe': (
+            deltas.get('recall_at_1000', 0.0)
+            >= -args.cub_regression_tolerance
+        ),
+        'dense_overlap_100_safe': (
+            deltas.get('dense_overlap_at_100', 0.0)
+            >= -args.overlap_regression_tolerance
+        ),
+        'dense_overlap_256_safe': (
+            deltas.get('dense_overlap_at_256', 0.0)
+            >= -args.overlap_regression_tolerance
+        ),
+        'recall_safe': (
+            deltas.get('recall_at_100', 0.0)
+            >= -args.recall_regression_tolerance
+        ),
+        'trained_checkpoint_selected': selected_step > 0,
+    }
+    if args.relative_support_gate:
+        tolerance = float(args.support_regression_tolerance)
+        checks['active_support_not_regressed'] = (
+            deltas.get('active_support_recall', 0.0) >= -tolerance
+        )
+        checks['support_cosine_not_regressed'] = (
+            deltas.get('support_cosine', 0.0) >= -tolerance
+        )
+    else:
+        checks['active_support_floor'] = (
+            candidate.get('active_support_recall', 0.0)
+            >= args.active_support_floor
+        )
+        checks['support_cosine_floor'] = (
+            candidate.get('support_cosine', 0.0) >= args.support_cosine_floor
+        )
+    if boundary:
+        checks['boundary_positive_margin_improved'] = (
+            boundary.get('positive_margin_rate', 0.0) > 0.0
+        )
+    failed = [key for key, value in checks.items() if not value]
+    return {
+        'checks': checks,
+        'deltas': deltas,
+        'failed_checks': failed,
+        'selected_epoch': int(selected_epoch),
+        'selected_global_step': int(selected_step),
+        'status': 'dense_equivalence_gate_passed' if not failed
+        else 'dense_equivalence_gate_failed',
+    }
+
+
 def choose_score(
     *,
     baseline: dict[str, float],
@@ -746,7 +835,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             tasks=tasks,
         )
         baseline = split_source(dev_eval, 'p1_native')
-        candidate = split_source(dev_eval, 'm654r_ridge_teacher')
+        candidate = split_source(dev_eval, args.candidate_source_name)
         gate = gate_decision(
             args=args,
             baseline=baseline,
@@ -795,7 +884,10 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         split_reports[split] = report
         query_rows.extend(split_query_rows)
     test_baseline = split_source(split_reports['test'], 'p1_native')
-    test_candidate = split_source(split_reports['test'], 'm654r_ridge_teacher')
+    test_candidate = split_source(
+        split_reports['test'],
+        args.candidate_source_name,
+    )
     decision = gate_decision(
         args=args,
         baseline=test_baseline,
@@ -828,7 +920,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         'decision': decision,
         'elapsed_seconds': round(time.perf_counter() - started, 3),
         'example_counts': example_counts,
-        'schema': 'm654r_ridge_teacher_compiler_v1',
+        'schema': args.schema_name,
         'splits': split_reports,
         'tasks': sorted(tasks),
         'trace': trace,
@@ -846,7 +938,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         payload=payload,
     )
     render_report(
-        args.report_root / 'ii42-m654r-ridge-teacher-compiler-report.md',
+        args.report_root / args.report_name,
         payload=payload,
     )
     return payload
@@ -888,15 +980,16 @@ def metric_table(macro: dict[str, dict[str, float]]) -> list[str]:
 def render_report(path: Path, *, payload: dict[str, Any]) -> None:
     decision = payload['decision']
     deltas = decision.get('deltas', {})
+    config = payload.get('config', {})
     lines = [
-        '# M654R Ridge-Teacher Query Compiler',
+        f"# {config.get('report_title', 'M654R Ridge-Teacher Query Compiler')}",
         '',
         f"Status: `{decision['status']}`",
         '',
-        'M654R trains the query-side compiler to distill the M653G `ridge_10`',
-        'teacher.  It freezes document postings and uses no BM25, reranker,',
-        'learned gate, or qrels-driven loss.  Qrels are used only for held-out',
-        'metric reporting.',
+        'This run trains the query-side compiler to distill an M653G-style',
+        'ridge teacher.  It freezes document postings and uses no BM25,',
+        'reranker, learned gate, or qrels-driven loss.  Qrels are used only',
+        'for held-out metric reporting.',
         '',
         '## Example Counts',
         '',
