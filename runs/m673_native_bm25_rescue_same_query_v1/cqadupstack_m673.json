@@ -1,0 +1,2268 @@
+{
+  "baseline": {
+    "query_rows": [
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_11546"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.253978613978614,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.3187704634136788,
+          "recall_at_100": 0.7777777777777778
+        },
+        "query_id": "android_82440"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.75,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9005471983095722,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_36706"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.6068702290076335,
+          "map_at_100": 0.23110586581312956,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 0.2595419847328244
+        },
+        "query_id": "android_19971"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_64676"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.05263157894736842,
+          "mrr_at_20": 0.05263157894736842,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_63025"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5342961800104657,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7222954974312066,
+          "recall_at_100": 0.7692307692307693
+        },
+        "query_id": "android_21616"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_45446"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.44239321512206686,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6687607038361472,
+          "recall_at_100": 0.8823529411764706
+        },
+        "query_id": "android_54175"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_20256"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8125,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9279611693743142,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_29769"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.9428571428571428,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9818483242455303,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_40963"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_23508"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_12831"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.9047619047619048,
+          "map_at_100": 0.48259047700731916,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8643145546088337,
+          "recall_at_100": 0.6190476190476191
+        },
+        "query_id": "android_12834"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_55624"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6347619047619047,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7528479435844877,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_65261"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8310457516339868,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8696762340896295,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_390"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5680929949058314,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6371523797895856,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_3742"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_15701"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6571779949616294,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9305687780632227,
+          "recall_at_100": 0.8823529411764706
+        },
+        "query_id": "android_6815"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8090772140601469,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 0.9333333333333333
+        },
+        "query_id": "android_30332"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_10702"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.9811320754716981,
+          "map_at_100": 0.4504328241093096,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.675416025555764,
+          "recall_at_100": 0.7547169811320755
+        },
+        "query_id": "android_44220"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_41548"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.023809523809523808,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_12587"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_44918"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_65069"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.06765463917525773,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.16812753627111746,
+          "recall_at_100": 0.5
+        },
+        "query_id": "android_18342"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.4477124183006536,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.46927872602275644,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_75056"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.07142857142857142,
+          "mrr_at_20": 0.07142857142857142,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_45631"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_9199"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_16915"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_10519"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_697"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.763888888888889,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8531149315090835,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_24570"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_62120"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2976190476190476,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.38685280723454163,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_55124"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_23710"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_27007"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.4373556152687568,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5199967979955745,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_56477"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.021739130434782608,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_56784"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5277777777777778,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_64944"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.02127659574468085,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_33728"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_14662"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2,
+          "mrr_at_20": 0.2,
+          "ndcg_at_10": 0.38685280723454163,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_27821"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6875,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7757386182436072,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_15138"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.42134344572591453,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.47682620352203725,
+          "recall_at_100": 0.8620689655172413
+        },
+        "query_id": "android_33894"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_78118"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_78113"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_81812"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.020833333333333332,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_10351"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6034427956661953,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7948833326720564,
+          "recall_at_100": 0.9545454545454546
+        },
+        "query_id": "android_834"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.12000948166701918,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.22009176629808017,
+          "recall_at_100": 0.5384615384615384
+        },
+        "query_id": "android_21515"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_63346"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8217261904761903,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8112689688197959,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_82179"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_7774"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.699355120582742,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7917063341896681,
+          "recall_at_100": 0.9411764705882353
+        },
+        "query_id": "android_7772"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.9761904761904762,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9930783166417602,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_46552"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5654761904761905,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7827141072039429,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_9541"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_48012"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.1970047629792117,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.1610425878239398,
+          "recall_at_100": 0.9230769230769231
+        },
+        "query_id": "android_79085"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6270370370370371,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6992148198508501,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_78682"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_25693"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8524681504712465,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9266360779006401,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_74798"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5909090909090909,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_61297"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_37417"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_14490"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_17433"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_62376"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_11872"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_82323"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_57001"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_37"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_27415"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.014705882352941176,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_27417"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_73197"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_22133"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.4855345911949685,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6508205185601091,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_51645"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_37599"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2361111111111111,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.448643819352159,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_37590"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_1931"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.4506172839506173,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6020941629041773,
+          "recall_at_100": 0.5555555555555556
+        },
+        "query_id": "android_39137"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3120089786756453,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.43629323812092147,
+          "recall_at_100": 0.5555555555555556
+        },
+        "query_id": "android_21151"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_37246"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_58623"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_29538"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8409090909090909,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8318724637288826,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_50751"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_16962"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.876923076923077,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8687949224876582,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_2466"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_2461"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_2462"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.9166666666666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9709286432396583,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_37020"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.125,
+          "mrr_at_20": 0.125,
+          "ndcg_at_10": 0.31546487678572877,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_45054"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6666666666666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7653606369886217,
+          "recall_at_100": 0.6666666666666666
+        },
+        "query_id": "android_77601"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_38409"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.0,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 0.0
+        },
+        "query_id": "android_16236"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_7081"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.75,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8772153153380493,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_6949"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_28970"
+      }
+    ],
+    "summary": {
+      "candidate_upper_bound": 0.9949276420924122,
+      "map_at_100": 0.6835831005724896,
+      "mrr_at_20": 0.8253239348370927,
+      "ndcg_at_10": 0.7487457606343206,
+      "query_count": 100,
+      "query_ids_sha256": "c4f3f7c2a10292c8a9565d194d1085fa123f6a1f0f15f8ee407afc540a5602a1",
+      "recall_at_100": 0.9437546147757451
+    }
+  },
+  "baseline_source_label": "P1-a0125",
+  "candidate": {
+    "query_rows": [
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_11546"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.253978613978614,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.3187704634136788,
+          "recall_at_100": 0.7777777777777778
+        },
+        "query_id": "android_82440"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.75,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9005471983095722,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_36706"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.6068702290076335,
+          "map_at_100": 0.23110586581312956,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 0.2595419847328244
+        },
+        "query_id": "android_19971"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_64676"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.05263157894736842,
+          "mrr_at_20": 0.05263157894736842,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_63025"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5427577184720043,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7222954974312066,
+          "recall_at_100": 0.8461538461538461
+        },
+        "query_id": "android_21616"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_45446"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.44239321512206686,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6687607038361472,
+          "recall_at_100": 0.8823529411764706
+        },
+        "query_id": "android_54175"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_20256"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8125,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9279611693743142,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_29769"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.9428571428571428,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9818483242455303,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_40963"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_23508"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_12831"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.9047619047619048,
+          "map_at_100": 0.48259047700731916,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8643145546088337,
+          "recall_at_100": 0.6190476190476191
+        },
+        "query_id": "android_12834"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_55624"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6347619047619047,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7528479435844877,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_65261"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8310457516339868,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8696762340896295,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_390"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5680929949058314,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6371523797895856,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_3742"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_15701"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6571779949616294,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9305687780632227,
+          "recall_at_100": 0.8823529411764706
+        },
+        "query_id": "android_6815"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8090772140601469,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 0.9333333333333333
+        },
+        "query_id": "android_30332"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_10702"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.9811320754716981,
+          "map_at_100": 0.44288565429798893,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.675416025555764,
+          "recall_at_100": 0.7358490566037735
+        },
+        "query_id": "android_44220"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_41548"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.023809523809523808,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_12587"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_44918"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_65069"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.06765463917525773,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.16812753627111746,
+          "recall_at_100": 0.5
+        },
+        "query_id": "android_18342"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.4477124183006536,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.46927872602275644,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_75056"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.07142857142857142,
+          "mrr_at_20": 0.07142857142857142,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_45631"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8333333333333333,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9197207891481876,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_9199"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_16915"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_10519"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_697"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.763888888888889,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8531149315090835,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_24570"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_62120"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2976190476190476,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.38685280723454163,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_55124"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_23710"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_27007"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.4373556152687568,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5199967979955745,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_56477"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.021739130434782608,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_56784"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5277777777777778,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_64944"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.02127659574468085,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_33728"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_14662"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2,
+          "mrr_at_20": 0.2,
+          "ndcg_at_10": 0.38685280723454163,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_27821"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6875,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7757386182436072,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_15138"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.42134344572591453,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.47682620352203725,
+          "recall_at_100": 0.8620689655172413
+        },
+        "query_id": "android_33894"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_78118"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_78113"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_81812"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.020833333333333332,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_10351"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6034427956661953,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7948833326720564,
+          "recall_at_100": 0.9545454545454546
+        },
+        "query_id": "android_834"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.12000948166701918,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.22009176629808017,
+          "recall_at_100": 0.5384615384615384
+        },
+        "query_id": "android_21515"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_63346"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8217261904761903,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8112689688197959,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_82179"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_7774"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.699355120582742,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7917063341896681,
+          "recall_at_100": 0.9411764705882353
+        },
+        "query_id": "android_7772"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.9761904761904762,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9930783166417602,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_46552"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5654761904761905,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7827141072039429,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_9541"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.3333333333333333,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.5,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_48012"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.1970047629792117,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.1610425878239398,
+          "recall_at_100": 0.9230769230769231
+        },
+        "query_id": "android_79085"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6270370370370371,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6992148198508501,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_78682"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_25693"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8524681504712465,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9266360779006401,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_74798"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.5909090909090909,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_61297"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_37417"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_14490"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_17433"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.25,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.43067655807339306,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_62376"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_11872"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_82323"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_57001"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_37"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.16666666666666666,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.3562071871080222,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_27415"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.014705882352941176,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_27417"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_73197"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_22133"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.4855345911949685,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6508205185601091,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_51645"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_37599"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.2361111111111111,
+          "mrr_at_20": 0.25,
+          "ndcg_at_10": 0.448643819352159,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_37590"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_1931"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.4506172839506173,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6020941629041773,
+          "recall_at_100": 0.5555555555555556
+        },
+        "query_id": "android_39137"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.32652076318742984,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.43629323812092147,
+          "recall_at_100": 0.7777777777777778
+        },
+        "query_id": "android_21151"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_37246"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_58623"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_29538"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.8409090909090909,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8318724637288826,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_50751"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_16962"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.876923076923077,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8687949224876582,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_2466"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_2461"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_2462"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.9166666666666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9709286432396583,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_37020"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.125,
+          "mrr_at_20": 0.125,
+          "ndcg_at_10": 0.31546487678572877,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_45054"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.6666666666666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7653606369886217,
+          "recall_at_100": 0.6666666666666666
+        },
+        "query_id": "android_77601"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_38409"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.0,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 0.0
+        },
+        "query_id": "android_16236"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_7081"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 0.75,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8772153153380493,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_6949"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "android_28970"
+      }
+    ],
+    "summary": {
+      "candidate_upper_bound": 0.9949276420924122,
+      "map_at_100": 0.6837373621041095,
+      "mrr_at_20": 0.8253239348370927,
+      "ndcg_at_10": 0.7487457606343206,
+      "query_count": 100,
+      "query_ids_sha256": "c4f3f7c2a10292c8a9565d194d1085fa123f6a1f0f15f8ee407afc540a5602a1",
+      "recall_at_100": 0.9465573885219151
+    }
+  },
+  "config": {
+    "bm25_candidate_k": 1000,
+    "bm25_weight": 0.125,
+    "fusion": "score",
+    "k": 1000,
+    "preserve_top_k": 98,
+    "semantic_candidate_k": 1000,
+    "semantic_weight": 0.875
+  },
+  "created_at_unix": 1783420230.827967,
+  "dataset": "cqadupstack",
+  "elapsed_seconds": 1.3536956660100259,
+  "eval_style_outputs": [
+    "runs/m673_native_bm25_rescue_same_query_v1/evals/m673_shared15_available4/cqadupstack/P1-a0125/eval.json",
+    "runs/m673_native_bm25_rescue_same_query_v1/evals/m673_shared15_available4/cqadupstack/P1-a0125+M670/eval.json"
+  ],
+  "feature_row_count": 100000,
+  "guard": {
+    "checks": {
+      "candidate_upper_bound_unchanged": true,
+      "map_non_negative": true,
+      "mrr_guard": true,
+      "ndcg_guard": true,
+      "recall_positive": true,
+      "same_query_identity": true
+    },
+    "failed_checks": [],
+    "macro_delta": {
+      "candidate_upper_bound": 0.0,
+      "map_at_100": 0.00015426153161990364,
+      "mrr_at_20": 0.0,
+      "ndcg_at_10": 0.0,
+      "recall_at_100": 0.0028027737461699953
+    },
+    "status": "accepted"
+  },
+  "schema": "m673_native_bm25_rescue_same_query_v1",
+  "source_label": "P1-a0125+M670",
+  "surface": "m673_shared15_available4"
+}

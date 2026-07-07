@@ -1,0 +1,20 @@
+{
+  "dataset": "cqadupstack",
+  "preserve_top_k": 98,
+  "query_set": {
+    "query_count": 100,
+    "query_ids_sha256": "c4f3f7c2a10292c8a9565d194d1085fa123f6a1f0f15f8ee407afc540a5602a1"
+  },
+  "schema": "m673_native_bm25_rescue_eval_v1",
+  "source": "P1-a0125+M670",
+  "summary": {
+    "candidate_upper_bound": 0.9949276420924122,
+    "map_at_100": 0.6837373621041095,
+    "mrr_at_20": 0.8253239348370927,
+    "ndcg_at_10": 0.7487457606343206,
+    "query_count": 100,
+    "query_ids_sha256": "c4f3f7c2a10292c8a9565d194d1085fa123f6a1f0f15f8ee407afc540a5602a1",
+    "recall_at_100": 0.9465573885219151
+  },
+  "surface": "m673_shared15_available4"
+}
