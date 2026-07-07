@@ -140,6 +140,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--overlap-regression-tolerance', type=float,
                         default=0.001)
     parser.add_argument('--baseline-checkpoint', type=Path, default=None)
+    parser.add_argument('--init-checkpoint', type=Path, default=None)
     parser.add_argument('--project-batch-size', type=int, default=2048)
     parser.add_argument('--seed', type=int, default=6361)
     parser.add_argument('--run-name', default='m636_p1p10_smoke_seed6361')
@@ -670,6 +671,11 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
     dense_dims = int(tasks[0].doc_root.shape[1])
     device = torch.device(args.device)
     compiler = build_compiler(compiler_args(args), dense_dims).to(device)
+    init_source = None
+    if args.init_checkpoint is not None and args.init_checkpoint.exists():
+        init_payload = torch.load(args.init_checkpoint, map_location='cpu')
+        compiler.load_state_dict(init_payload['state_dict'])
+        init_source = str(args.init_checkpoint)
     initial_compiler = copy.deepcopy(compiler).to(device)
     compilers = {'m636_initial': initial_compiler}
     if args.baseline_checkpoint is not None and args.baseline_checkpoint.exists():
@@ -860,6 +866,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             'best_global_step': best_step,
             'best_gate': best_gate,
             'global_steps': global_step,
+            'init_checkpoint': init_source,
             'selected_trained_checkpoint': best_step > 0,
         },
     }

@@ -116,9 +116,11 @@ def test_active_locked_bucket_delta_builds_and_serializes() -> None:
 
     config = serializable_config(argparse.Namespace(
         baseline_checkpoint=Path('/tmp/model.pt'),
+        init_checkpoint=Path('/tmp/init.pt'),
         run_name='toy',
     ))
 
     assert predicted.shape == root.shape
     assert trainable > 5
     assert isinstance(config['baseline_checkpoint'], str)
+    assert isinstance(config['init_checkpoint'], str)
