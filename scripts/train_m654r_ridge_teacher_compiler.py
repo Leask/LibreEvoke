@@ -77,6 +77,8 @@ class RidgeTeacherExample:
     boundary_negative_indices: np.ndarray
     boundary_positive_indices: np.ndarray
     candidate_indices: np.ndarray
+    challenger_ceiling_indices: np.ndarray
+    challenger_score_ceilings: np.ndarray
     dataset: str
     protected_doc_indices: np.ndarray
     protected_score_floors: np.ndarray
@@ -228,6 +230,11 @@ def parse_args() -> argparse.Namespace:
                         default=100)
     parser.add_argument('--protected-demotion-tail-k', type=int, default=32)
     parser.add_argument('--protected-demotion-margin', type=float, default=0.0)
+    parser.add_argument('--challenger-ceiling-weight', type=float, default=0.0)
+    parser.add_argument('--challenger-ceiling-positive-k', type=int,
+                        default=100)
+    parser.add_argument('--challenger-ceiling-window-k', type=int, default=32)
+    parser.add_argument('--challenger-ceiling-margin', type=float, default=0.0)
     parser.add_argument('--swap-preservation-weight', type=float, default=0.0)
     parser.add_argument('--swap-positive-tail-k', type=int, default=16)
     parser.add_argument('--swap-negative-window-k', type=int, default=32)
@@ -515,6 +522,36 @@ def protected_demotion_set(
     return indices, floors
 
 
+def challenger_ceiling_set(
+    *,
+    args: argparse.Namespace,
+    dense_order: np.ndarray,
+    p1_order: np.ndarray,
+    p1_scores: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return near-boundary challengers that must not rise above baseline."""
+
+    positive_k = max(int(args.challenger_ceiling_positive_k), 1)
+    window_k = max(int(args.challenger_ceiling_window_k), 0)
+    if window_k <= 0:
+        empty_i = np.empty((0,), dtype=np.int64)
+        empty_f = np.empty((0,), dtype=np.float32)
+        return empty_i, empty_f
+    dense_head = set(int(item) for item in dense_order[:positive_k].tolist())
+    challengers = [
+        int(item)
+        for item in p1_order[positive_k:positive_k + window_k].tolist()
+        if int(item) not in dense_head
+    ]
+    if not challengers:
+        empty_i = np.empty((0,), dtype=np.int64)
+        empty_f = np.empty((0,), dtype=np.float32)
+        return empty_i, empty_f
+    indices = np.asarray(challengers, dtype=np.int64)
+    ceilings = np.asarray(p1_scores[indices], dtype=np.float32)
+    return indices, ceilings
+
+
 def swap_preservation_pairs(
     *,
     args: argparse.Namespace,
@@ -664,6 +701,12 @@ def build_ridge_teacher_examples(
                 p1_order=p1_order,
                 p1_scores=p1_scores,
             )
+            challenger_indices, challenger_ceilings = challenger_ceiling_set(
+                args=args,
+                dense_order=dense_order,
+                p1_order=p1_order,
+                p1_scores=p1_scores,
+            )
             swap_positive, swap_negative, swap_margin = (
                 swap_preservation_pairs(
                     args=args,
@@ -694,6 +737,8 @@ def build_ridge_teacher_examples(
                 boundary_negative_indices=boundary_negative,
                 boundary_positive_indices=boundary_positive,
                 candidate_indices=candidates,
+                challenger_ceiling_indices=challenger_indices,
+                challenger_score_ceilings=challenger_ceilings,
                 dataset=dataset,
                 protected_doc_indices=protected_indices,
                 protected_score_floors=protected_floors,
@@ -738,6 +783,16 @@ def summarize_teacher_examples(
             float(item.protected_doc_indices.size)
             for item in items
         ]
+        challenger_counts = [
+            float(item.challenger_ceiling_indices.size)
+            for item in items
+        ]
+        summary['challenger_ceiling_count_mean'] = float(np.mean(
+            challenger_counts,
+        ))
+        summary['challenger_ceiling_query_rate'] = float(np.mean([
+            1.0 if count > 0.0 else 0.0 for count in challenger_counts
+        ]))
         summary['protected_doc_count_mean'] = float(np.mean(protected_counts))
         summary['protected_doc_query_rate'] = float(np.mean([
             1.0 if count > 0.0 else 0.0 for count in protected_counts
@@ -1131,6 +1186,40 @@ def protected_demotion_loss(
     return torch.stack(losses).mean()
 
 
+def challenger_ceiling_loss(
+    *,
+    args: argparse.Namespace,
+    examples: Sequence[RidgeTeacherExample],
+    predicted: torch.Tensor,
+    tasks: dict[str, TaskData],
+) -> torch.Tensor:
+    if args.challenger_ceiling_weight <= 0.0:
+        return predicted.sum() * 0.0
+    losses = []
+    temperature = max(float(args.boundary_temperature), 1.0e-6)
+    margin = float(args.challenger_ceiling_margin)
+    for row_index, example in enumerate(examples):
+        if example.challenger_ceiling_indices.size == 0:
+            continue
+        task = tasks[example.dataset]
+        challenger_docs = torch.tensor(
+            task.doc_p1[example.challenger_ceiling_indices],
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        ceilings = torch.tensor(
+            example.challenger_score_ceilings,
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        scores = challenger_docs @ predicted[row_index]
+        excess = scores - ceilings - margin
+        losses.append(temperature * F.softplus(excess / temperature).mean())
+    if not losses:
+        return predicted.sum() * 0.0
+    return torch.stack(losses).mean()
+
+
 def swap_preservation_loss(
     *,
     args: argparse.Namespace,
@@ -1241,6 +1330,12 @@ def train_batch_loss(
         predicted=predicted,
         tasks=tasks,
     )
+    challenger = challenger_ceiling_loss(
+        args=args,
+        examples=batch_examples,
+        predicted=predicted,
+        tasks=tasks,
+    )
     swap = swap_preservation_loss(
         args=args,
         examples=batch_examples,
@@ -1253,11 +1348,13 @@ def train_batch_loss(
         + args.score_fit_weight * score_fit
         + args.boundary_preservation_weight * boundary
         + args.protected_demotion_weight * protected
+        + args.challenger_ceiling_weight * challenger
         + args.swap_preservation_weight * swap
         + args.delta_l2_weight * regularizer
     )
     return {
         'boundary': boundary,
+        'challenger': challenger,
         'loss': loss,
         'protected': protected,
         'regularizer': regularizer,
