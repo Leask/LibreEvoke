@@ -68,6 +68,7 @@ def test_baseline_support_loss_penalizes_core_displacement() -> None:
         labels=labels,
         margin=0.0,
         min_weight=0.0,
+        rank_mode='best_positive',
         safe_slack_window=0,
         scores=preserved,
         top_k=2,
@@ -78,6 +79,7 @@ def test_baseline_support_loss_penalizes_core_displacement() -> None:
         labels=labels,
         margin=0.0,
         min_weight=0.0,
+        rank_mode='best_positive',
         safe_slack_window=0,
         scores=displaced,
         top_k=2,
@@ -100,6 +102,7 @@ def test_baseline_support_loss_downweights_far_positive() -> None:
         labels=labels,
         margin=0.0,
         min_weight=0.0,
+        rank_mode='best_positive',
         safe_slack_window=1,
         scores=scores,
         top_k=2,
@@ -107,6 +110,49 @@ def test_baseline_support_loss_downweights_far_positive() -> None:
 
     assert float(output['best_positive_baseline_rank']) == 4.0
     assert float(output['retrieval_weight']) == 0.0
+
+
+def test_missing_positive_mode_ignores_already_found_positives() -> None:
+    labels = torch.tensor([1.0, 0.0, 0.0, 0.0])
+    baseline = torch.tensor([4.0, 3.0, 2.0, 1.0])
+    scores = torch.tensor([4.0, 3.0, 2.0, 1.0])
+
+    output = baseline_support_losses(
+        baseline_scores=baseline,
+        core_k=2,
+        labels=labels,
+        margin=0.0,
+        min_weight=0.0,
+        rank_mode='missing_positive',
+        safe_slack_window=2,
+        scores=scores,
+        top_k=2,
+    )
+
+    assert float(output['best_positive_baseline_rank']) == 1.0
+    assert float(output['retrieval_weight']) == 0.0
+
+
+def test_missing_positive_mode_targets_boundary_positive() -> None:
+    labels = torch.tensor([1.0, 0.0, 0.0, 1.0])
+    baseline = torch.tensor([4.0, 3.0, 2.0, 1.0])
+    scores = torch.tensor([4.0, 3.0, 2.0, 1.0])
+
+    output = baseline_support_losses(
+        baseline_scores=baseline,
+        core_k=2,
+        labels=labels,
+        margin=0.0,
+        min_weight=0.0,
+        rank_mode='missing_positive',
+        safe_slack_window=4,
+        scores=scores,
+        top_k=2,
+    )
+
+    assert float(output['best_positive_baseline_rank']) == 1.0
+    assert float(output['missing_positive_baseline_rank']) == 4.0
+    assert 0.0 < float(output['retrieval_weight']) < 1.0
 
 
 def test_gate_decision_requires_recall_and_guards() -> None:

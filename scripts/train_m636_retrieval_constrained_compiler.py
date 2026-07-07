@@ -123,6 +123,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--support-preservation-margin', type=float, default=0.0)
     parser.add_argument('--retrieval-safe-slack-window', type=int, default=0)
     parser.add_argument('--retrieval-safe-min-weight', type=float, default=0.0)
+    parser.add_argument(
+        '--retrieval-safe-rank-mode',
+        choices=('best_positive', 'missing_positive'),
+        default='best_positive',
+    )
     parser.add_argument('--support-cosine-weight', type=float, default=2.0)
     parser.add_argument('--support-mse-weight', type=float, default=0.5)
     parser.add_argument('--soft-support-kl-weight', type=float, default=0.5)
@@ -383,6 +388,7 @@ def baseline_support_losses(
     labels: torch.Tensor,
     margin: float,
     min_weight: float,
+    rank_mode: str,
     safe_slack_window: int,
     scores: torch.Tensor,
     top_k: int,
@@ -399,6 +405,7 @@ def baseline_support_losses(
         one = zero + 1.0
         return {
             'best_positive_baseline_rank': one,
+            'missing_positive_baseline_rank': one,
             'retrieval_weight': one,
             'support_preservation': zero,
         }
@@ -407,20 +414,38 @@ def baseline_support_losses(
     ranks = torch.empty_like(order)
     ranks[order] = torch.arange(order.numel(), device=order.device)
     positive = labels > 0.0
+    has_missing = False
     if positive.any():
-        best_rank = ranks[positive].to(torch.float32).min() + 1.0
+        positive_ranks = ranks[positive].to(torch.float32) + 1.0
+        best_rank = positive_ranks.min()
+        missing_ranks = positive_ranks[positive_ranks > float(top_k)]
+        if missing_ranks.numel() > 0:
+            missing_rank = missing_ranks.min()
+            has_missing = True
+        else:
+            missing_rank = scores.sum() * 0.0 + float(scores.numel() + 1)
     else:
         best_rank = scores.sum() * 0.0 + float(scores.numel() + 1)
+        missing_rank = best_rank
+    if rank_mode == 'missing_positive':
+        safe_rank = missing_rank
+    else:
+        safe_rank = best_rank
+        has_missing = safe_rank <= float(scores.numel())
     if safe_slack_window > 0:
         boundary = float(max(1, top_k))
         slack = float(max(1, safe_slack_window))
-        raw_weight = 1.0 - ((best_rank - boundary).clamp_min(0.0) / slack)
+        raw_weight = 1.0 - ((safe_rank - boundary).clamp_min(0.0) / slack)
         retrieval_weight = raw_weight.clamp(0.0, 1.0)
         if min_weight > 0.0:
             floor = float(min(max(min_weight, 0.0), 1.0))
             retrieval_weight = floor + (1.0 - floor) * retrieval_weight
+        if rank_mode == 'missing_positive' and not has_missing:
+            retrieval_weight = retrieval_weight * 0.0
     else:
-        retrieval_weight = best_rank * 0.0 + 1.0
+        retrieval_weight = safe_rank * 0.0 + 1.0
+        if rank_mode == 'missing_positive' and not has_missing:
+            retrieval_weight = retrieval_weight * 0.0
 
     keep_count = min(max(1, core_k), int(scores.numel()))
     boundary_count = min(max(1, top_k), int(scores.numel()))
@@ -436,6 +461,7 @@ def baseline_support_losses(
         ).mean()
     return {
         'best_positive_baseline_rank': best_rank.detach(),
+        'missing_positive_baseline_rank': missing_rank.detach(),
         'retrieval_weight': retrieval_weight.detach(),
         'support_preservation': preservation,
     }
@@ -509,6 +535,7 @@ def train_query_loss(
             labels=labels,
             margin=args.support_preservation_margin,
             min_weight=args.retrieval_safe_min_weight,
+            rank_mode=args.retrieval_safe_rank_mode,
             safe_slack_window=args.retrieval_safe_slack_window,
             scores=scores,
             top_k=args.support_preservation_top_k,
@@ -517,6 +544,7 @@ def train_query_loss(
         zero = scores.sum() * 0.0
         support_losses = {
             'best_positive_baseline_rank': zero,
+            'missing_positive_baseline_rank': zero,
             'retrieval_weight': zero + 1.0,
             'support_preservation': zero,
         }
@@ -548,6 +576,9 @@ def train_query_loss(
         'faithfulness': faithfulness['loss'],
         'listwise': listwise,
         'loss': loss,
+        'missing_positive_baseline_rank': (
+            support_losses['missing_positive_baseline_rank']
+        ),
         'pairwise': pairwise,
         'regularizer': regularizer,
         'retrieval_weight': retrieval_weight,
@@ -834,6 +865,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             'faithfulness': [],
             'listwise': [],
             'loss': [],
+            'missing_positive_baseline_rank': [],
             'pairwise': [],
             'regularizer': [],
             'retrieval_weight': [],
