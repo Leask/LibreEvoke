@@ -81,6 +81,9 @@ class RidgeTeacherExample:
     query_id: str
     query_index: int
     split: str
+    swap_margin_targets: np.ndarray
+    swap_negative_indices: np.ndarray
+    swap_positive_indices: np.ndarray
     teacher_query: np.ndarray
     diagnostics: dict[str, float] = field(default_factory=dict)
 
@@ -218,6 +221,11 @@ def parse_args() -> argparse.Namespace:
                         default=256)
     parser.add_argument('--boundary-margin', type=float, default=0.0)
     parser.add_argument('--boundary-temperature', type=float, default=0.01)
+    parser.add_argument('--swap-preservation-weight', type=float, default=0.0)
+    parser.add_argument('--swap-positive-tail-k', type=int, default=16)
+    parser.add_argument('--swap-negative-window-k', type=int, default=32)
+    parser.add_argument('--swap-max-pairs', type=int, default=128)
+    parser.add_argument('--swap-margin-slack', type=float, default=0.0)
     parser.add_argument('--delta-l2-weight', type=float, default=1.0e-3)
     parser.add_argument('--support-cosine-weight', type=float, default=4.0)
     parser.add_argument('--support-mse-weight', type=float, default=1.0)
@@ -470,6 +478,52 @@ def boundary_doc_sets(
     )
 
 
+def swap_preservation_pairs(
+    *,
+    args: argparse.Namespace,
+    dense_order: np.ndarray,
+    p1_order: np.ndarray,
+    p1_scores: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    dense_head = set(int(item) for item in dense_order[:100].tolist())
+    p1_head = [int(item) for item in p1_order[:100].tolist()]
+    p1_challengers = [
+        int(item)
+        for item in p1_order[100:100 + max(int(args.swap_negative_window_k), 0)]
+        .tolist()
+        if int(item) not in dense_head
+    ]
+    protected_tail = [
+        int(item) for item in p1_head if int(item) in dense_head
+    ][-max(int(args.swap_positive_tail_k), 0):]
+    pairs = []
+    slack = float(args.swap_margin_slack)
+    for positive in protected_tail:
+        for negative in p1_challengers:
+            baseline_margin = float(p1_scores[positive] - p1_scores[negative])
+            if baseline_margin <= 0.0:
+                continue
+            pairs.append((
+                baseline_margin,
+                positive,
+                negative,
+                max(baseline_margin - slack, 0.0),
+            ))
+    pairs.sort(key=lambda item: item[0])
+    max_pairs = max(int(args.swap_max_pairs), 0)
+    if max_pairs:
+        pairs = pairs[:max_pairs]
+    if not pairs:
+        empty_i = np.empty((0,), dtype=np.int64)
+        empty_f = np.empty((0,), dtype=np.float32)
+        return empty_i, empty_i, empty_f
+    return (
+        np.asarray([item[1] for item in pairs], dtype=np.int64),
+        np.asarray([item[2] for item in pairs], dtype=np.int64),
+        np.asarray([item[3] for item in pairs], dtype=np.float32),
+    )
+
+
 def split_query_ids(
     rows: Sequence[dict[str, Any]],
 ) -> dict[str, set[tuple[str, str]]]:
@@ -567,6 +621,14 @@ def build_ridge_teacher_examples(
                 dense_order=dense_order,
                 p1_order=p1_order,
             )
+            swap_positive, swap_negative, swap_margin = (
+                swap_preservation_pairs(
+                    args=args,
+                    dense_order=dense_order,
+                    p1_order=p1_order,
+                    p1_scores=p1_scores,
+                )
+            )
             teacher_query, _ = fit_supported_query(
                 candidate_docs=candidates,
                 dense_scores=dense_scores,
@@ -593,6 +655,9 @@ def build_ridge_teacher_examples(
                 query_id=query_id,
                 query_index=int(query_index),
                 split=split,
+                swap_margin_targets=swap_margin,
+                swap_negative_indices=swap_negative,
+                swap_positive_indices=swap_positive,
                 teacher_query=l2_normalize(teacher_query),
                 diagnostics=diagnostics,
             ))
@@ -620,6 +685,14 @@ def summarize_teacher_examples(
         summary['moved_query_rate'] = (
             summary['moved_query_count'] / max(float(len(items)), 1.0)
         )
+        pair_counts = [
+            float(item.swap_positive_indices.size)
+            for item in items
+        ]
+        summary['swap_pair_count_mean'] = float(np.mean(pair_counts))
+        summary['swap_pair_query_rate'] = float(np.mean([
+            1.0 if count > 0.0 else 0.0 for count in pair_counts
+        ]))
         summaries[split] = summary
     return summaries
 
@@ -891,6 +964,47 @@ def boundary_preservation_loss(
     return torch.stack(losses).mean()
 
 
+def swap_preservation_loss(
+    *,
+    args: argparse.Namespace,
+    examples: Sequence[RidgeTeacherExample],
+    predicted: torch.Tensor,
+    tasks: dict[str, TaskData],
+) -> torch.Tensor:
+    if args.swap_preservation_weight <= 0.0:
+        return predicted.sum() * 0.0
+    losses = []
+    temperature = max(float(args.boundary_temperature), 1.0e-6)
+    for row_index, example in enumerate(examples):
+        if example.swap_positive_indices.size == 0:
+            continue
+        task = tasks[example.dataset]
+        positives = torch.tensor(
+            task.doc_p1[example.swap_positive_indices],
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        negatives = torch.tensor(
+            task.doc_p1[example.swap_negative_indices],
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        targets = torch.tensor(
+            example.swap_margin_targets,
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        margins = (positives @ predicted[row_index]) - (
+            negatives @ predicted[row_index]
+        )
+        losses.append(
+            temperature * F.softplus((targets - margins) / temperature).mean()
+        )
+    if not losses:
+        return predicted.sum() * 0.0
+    return torch.stack(losses).mean()
+
+
 def tensor_teacher_batch(
     *,
     batch_examples: Sequence[RidgeTeacherExample],
@@ -954,11 +1068,18 @@ def train_batch_loss(
         predicted=predicted,
         tasks=tasks,
     )
+    swap = swap_preservation_loss(
+        args=args,
+        examples=batch_examples,
+        predicted=predicted,
+        tasks=tasks,
+    )
     regularizer = delta_l2(compiler)
     loss = (
         args.teacher_weight * teacher['loss']
         + args.score_fit_weight * score_fit
         + args.boundary_preservation_weight * boundary
+        + args.swap_preservation_weight * swap
         + args.delta_l2_weight * regularizer
     )
     return {
@@ -966,6 +1087,7 @@ def train_batch_loss(
         'loss': loss,
         'regularizer': regularizer,
         'score_fit': score_fit,
+        'swap': swap,
         'teacher': teacher['loss'],
         'teacher_active': teacher['active_magnitude'],
         'teacher_cosine': teacher['support_cosine'],
