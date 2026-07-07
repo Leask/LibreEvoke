@@ -306,6 +306,11 @@ def parse_args() -> argparse.Namespace:
                         default=False)
     parser.add_argument('--support-regression-tolerance', type=float,
                         default=0.0)
+    parser.add_argument('--checkpoint-selection-policy',
+                        choices=('legacy', 'support_floor_overlap'),
+                        default='legacy')
+    parser.add_argument('--selection-support-regression-tolerance',
+                        type=float, default=2.0e-7)
     parser.add_argument('--select-best-rejected-checkpoint',
                         action=argparse.BooleanOptionalAction,
                         default=False)
@@ -1852,10 +1857,25 @@ def gate_decision(
 
 def choose_score(
     *,
+    args: argparse.Namespace,
     baseline: dict[str, float],
     candidate: dict[str, float],
-) -> tuple[float, float, float, float]:
+) -> tuple[float, ...]:
     deltas = metric_deltas(baseline, candidate)
+    if args.checkpoint_selection_policy == 'support_floor_overlap':
+        support_delta = float(deltas.get('support_cosine', 0.0))
+        support_ok = (
+            1.0
+            if support_delta >= -args.selection_support_regression_tolerance
+            else 0.0
+        )
+        return (
+            support_ok,
+            float(deltas.get('dense_overlap_at_100', 0.0)),
+            float(deltas.get('dense_overlap_at_256', 0.0)),
+            support_delta,
+            float(deltas.get('recall_at_100', 0.0)),
+        )
     return (
         float(deltas.get('dense_overlap_at_256', 0.0)),
         float(deltas.get('dense_overlap_at_100', 0.0)),
@@ -1946,7 +1966,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
     best_state = copy.deepcopy(compiler.state_dict())
     best_epoch = 0
     best_step = 0
-    best_score = (-1.0, -1.0, -1.0, -1.0)
+    best_score: tuple[float, ...] | None = None
     best_gate: dict[str, Any] | None = None
     best_rejected_epoch = 0
     best_rejected_gate: dict[str, Any] | None = None
@@ -2012,8 +2032,15 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             selected_epoch=epoch,
             selected_step=global_step,
         )
-        score = choose_score(baseline=baseline, candidate=candidate)
-        if gate['status'] == 'dense_equivalence_gate_passed' and score > best_score:
+        score = choose_score(
+            args=args,
+            baseline=baseline,
+            candidate=candidate,
+        )
+        if (
+            gate['status'] == 'dense_equivalence_gate_passed'
+            and (best_score is None or score > best_score)
+        ):
             best_state = copy.deepcopy(compiler.state_dict())
             best_epoch = epoch
             best_step = global_step
@@ -2035,6 +2062,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             'dev_boundary': dev_boundary,
             'dev_candidate': candidate,
             'dev_gate': gate,
+            'dev_selection_score': list(score),
             'epoch': epoch,
             'global_step': global_step,
             'losses': {
@@ -2158,6 +2186,8 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             'best_epoch': best_epoch,
             'best_gate': best_gate,
             'best_global_step': best_step,
+            'best_score': list(best_score)
+            if best_score is not None else None,
             'best_rejected_epoch': best_rejected_epoch,
             'best_rejected_gate': best_rejected_gate,
             'best_rejected_global_step': best_rejected_step,
