@@ -235,6 +235,15 @@ def parse_args() -> argparse.Namespace:
                         default=100)
     parser.add_argument('--challenger-ceiling-window-k', type=int, default=32)
     parser.add_argument('--challenger-ceiling-margin', type=float, default=0.0)
+    parser.add_argument('--listwise-membership-weight', type=float,
+                        default=0.0)
+    parser.add_argument('--listwise-membership-margin-slack', type=float,
+                        default=0.0)
+    parser.add_argument('--listwise-membership-extra-margin', type=float,
+                        default=0.0)
+    parser.add_argument('--listwise-membership-clamp-target',
+                        action=argparse.BooleanOptionalAction,
+                        default=True)
     parser.add_argument('--swap-preservation-weight', type=float, default=0.0)
     parser.add_argument('--swap-positive-tail-k', type=int, default=16)
     parser.add_argument('--swap-negative-window-k', type=int, default=32)
@@ -1220,6 +1229,81 @@ def challenger_ceiling_loss(
     return torch.stack(losses).mean()
 
 
+def listwise_membership_loss(
+    *,
+    args: argparse.Namespace,
+    examples: Sequence[RidgeTeacherExample],
+    predicted: torch.Tensor,
+    tasks: dict[str, TaskData],
+) -> torch.Tensor:
+    if args.listwise_membership_weight <= 0.0:
+        return predicted.sum() * 0.0
+    losses = []
+    temperature = max(float(args.boundary_temperature), 1.0e-6)
+    slack = float(args.listwise_membership_margin_slack)
+    extra_margin = float(args.listwise_membership_extra_margin)
+    for row_index, example in enumerate(examples):
+        if (
+            example.protected_doc_indices.size == 0
+            or example.challenger_ceiling_indices.size == 0
+        ):
+            continue
+        task = tasks[example.dataset]
+        protected_docs = torch.tensor(
+            task.doc_p1[example.protected_doc_indices],
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        challenger_docs = torch.tensor(
+            task.doc_p1[example.challenger_ceiling_indices],
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        protected_floors = torch.tensor(
+            example.protected_score_floors,
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        challenger_ceilings = torch.tensor(
+            example.challenger_score_ceilings,
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        baseline_protected_floor = -temperature * torch.logsumexp(
+            -protected_floors / temperature,
+            dim=0,
+        )
+        baseline_challenger_ceiling = temperature * torch.logsumexp(
+            challenger_ceilings / temperature,
+            dim=0,
+        )
+        target_margin = (
+            baseline_protected_floor - baseline_challenger_ceiling - slack
+        )
+        if args.listwise_membership_clamp_target:
+            target_margin = torch.clamp(target_margin, min=0.0)
+        target_margin = target_margin + extra_margin
+        protected_scores = protected_docs @ predicted[row_index]
+        challenger_scores = challenger_docs @ predicted[row_index]
+        protected_floor = -temperature * torch.logsumexp(
+            -protected_scores / temperature,
+            dim=0,
+        )
+        challenger_ceiling = temperature * torch.logsumexp(
+            challenger_scores / temperature,
+            dim=0,
+        )
+        predicted_margin = protected_floor - challenger_ceiling
+        losses.append(
+            temperature * F.softplus(
+                (target_margin - predicted_margin) / temperature,
+            )
+        )
+    if not losses:
+        return predicted.sum() * 0.0
+    return torch.stack(losses).mean()
+
+
 def swap_preservation_loss(
     *,
     args: argparse.Namespace,
@@ -1336,6 +1420,12 @@ def train_batch_loss(
         predicted=predicted,
         tasks=tasks,
     )
+    listwise = listwise_membership_loss(
+        args=args,
+        examples=batch_examples,
+        predicted=predicted,
+        tasks=tasks,
+    )
     swap = swap_preservation_loss(
         args=args,
         examples=batch_examples,
@@ -1349,12 +1439,14 @@ def train_batch_loss(
         + args.boundary_preservation_weight * boundary
         + args.protected_demotion_weight * protected
         + args.challenger_ceiling_weight * challenger
+        + args.listwise_membership_weight * listwise
         + args.swap_preservation_weight * swap
         + args.delta_l2_weight * regularizer
     )
     return {
         'boundary': boundary,
         'challenger': challenger,
+        'listwise': listwise,
         'loss': loss,
         'protected': protected,
         'regularizer': regularizer,
