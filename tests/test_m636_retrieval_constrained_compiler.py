@@ -12,6 +12,7 @@ from scripts.research_sae_m549u_official_root_compiler import build_compiler
 from scripts.train_m636_retrieval_constrained_compiler import final_gate_decision
 from scripts.train_m636_retrieval_constrained_compiler import gate_decision
 from scripts.train_m636_retrieval_constrained_compiler import baseline_support_losses
+from scripts.train_m636_retrieval_constrained_compiler import boundary_preservation_loss
 from scripts.train_m636_retrieval_constrained_compiler import retrieval_losses
 from scripts.train_m636_retrieval_constrained_compiler import serializable_config
 
@@ -89,6 +90,29 @@ def test_baseline_support_loss_penalizes_core_displacement() -> None:
         displaced_loss['support_preservation']
         > preserved_loss['support_preservation']
     )
+
+
+def test_boundary_preservation_loss_penalizes_teacher_displacement() -> None:
+    teacher = torch.tensor([4.0, 3.0, 2.0, 1.0])
+    preserved = torch.tensor([4.0, 3.0, 2.0, 1.0])
+    displaced = torch.tensor([0.0, 3.0, 2.0, 5.0])
+
+    preserved_loss = boundary_preservation_loss(
+        core_k=1,
+        margin=0.0,
+        scores=preserved,
+        teacher_scores=teacher,
+        top_k=2,
+    )
+    displaced_loss = boundary_preservation_loss(
+        core_k=1,
+        margin=0.0,
+        scores=displaced,
+        teacher_scores=teacher,
+        top_k=2,
+    )
+
+    assert displaced_loss > preserved_loss
 
 
 def test_baseline_support_loss_downweights_far_positive() -> None:

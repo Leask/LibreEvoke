@@ -128,6 +128,11 @@ def parse_args() -> argparse.Namespace:
         choices=('best_positive', 'missing_positive'),
         default='best_positive',
     )
+    parser.add_argument('--m549-boundary-preservation-weight', type=float,
+                        default=0.0)
+    parser.add_argument('--m549-boundary-core-k', type=int, default=100)
+    parser.add_argument('--m549-boundary-top-k', type=int, default=100)
+    parser.add_argument('--m549-boundary-margin', type=float, default=0.0)
     parser.add_argument('--support-cosine-weight', type=float, default=2.0)
     parser.add_argument('--support-mse-weight', type=float, default=0.5)
     parser.add_argument('--soft-support-kl-weight', type=float, default=0.5)
@@ -467,6 +472,31 @@ def baseline_support_losses(
     }
 
 
+def boundary_preservation_loss(
+    *,
+    core_k: int,
+    margin: float,
+    scores: torch.Tensor,
+    teacher_scores: torch.Tensor,
+    top_k: int,
+) -> torch.Tensor:
+    """Keep teacher topK/core documents above teacher outside-topK rows."""
+    if scores.numel() <= 1:
+        return scores.sum() * 0.0
+    order = torch.argsort(teacher_scores.detach(), descending=True)
+    keep_count = min(max(1, core_k), int(scores.numel()))
+    boundary_count = min(max(1, top_k), int(scores.numel()))
+    keep_indices = order[:keep_count]
+    outside_indices = order[boundary_count:]
+    if outside_indices.numel() == 0:
+        return scores.sum() * 0.0
+    keep_scores = scores[keep_indices]
+    outside_scores = scores[outside_indices]
+    return F.softplus(
+        float(margin) + outside_scores[:, None] - keep_scores[None, :],
+    ).mean()
+
+
 def delta_l2(compiler: torch.nn.Module) -> torch.Tensor:
     values = []
     for name, parameter in compiler.named_parameters():
@@ -511,6 +541,7 @@ def train_query_loss(
     pred_docs = compiler(root_docs)
     pred_query = compiler(root_query)
     scores = pred_docs @ pred_query[0]
+    m549_scores = target_docs @ target_query[0]
     listwise, pairwise = retrieval_losses(
         hard_negatives=args.hard_negatives,
         labels=labels,
@@ -549,6 +580,16 @@ def train_query_loss(
             'support_preservation': zero,
         }
     retrieval_weight = support_losses['retrieval_weight']
+    if args.m549_boundary_preservation_weight > 0.0:
+        m549_boundary = boundary_preservation_loss(
+            core_k=args.m549_boundary_core_k,
+            margin=args.m549_boundary_margin,
+            scores=scores,
+            teacher_scores=m549_scores,
+            top_k=args.m549_boundary_top_k,
+        )
+    else:
+        m549_boundary = scores.sum() * 0.0
     roots = torch.cat([root_query, root_docs], dim=0)
     targets = torch.cat([target_query, target_docs], dim=0)
     predicted = torch.cat([pred_query, pred_docs], dim=0)
@@ -567,6 +608,7 @@ def train_query_loss(
         + args.faithfulness_weight * faithfulness['loss']
         + args.support_preservation_weight
         * support_losses['support_preservation']
+        + args.m549_boundary_preservation_weight * m549_boundary
         + args.delta_l2_weight * regularizer
     )
     return {
@@ -576,6 +618,7 @@ def train_query_loss(
         'faithfulness': faithfulness['loss'],
         'listwise': listwise,
         'loss': loss,
+        'm549_boundary_preservation': m549_boundary,
         'missing_positive_baseline_rank': (
             support_losses['missing_positive_baseline_rank']
         ),
@@ -865,6 +908,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             'faithfulness': [],
             'listwise': [],
             'loss': [],
+            'm549_boundary_preservation': [],
             'missing_positive_baseline_rank': [],
             'pairwise': [],
             'regularizer': [],
