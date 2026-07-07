@@ -17,7 +17,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import audit_m719_pair_interaction_features as m719_features
 import psycopg
+import train_m705_budgeted_set_selector as m705_selector
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 if str(SCRIPT_DIR) not in sys.path:
@@ -26,7 +28,6 @@ if str(SCRIPT_DIR) not in sys.path:
 from audit_m700_dense_boundary_atom_admission import DEFAULT_ROWS
 from audit_m700_dense_boundary_atom_admission import parse_csv
 from audit_m700_dense_boundary_atom_admission import share
-from audit_m703_expanded_budget_native_feasibility import native_ranked_rows
 from audit_m703_expanded_budget_native_feasibility import pair_counts_for_rows
 from audit_m703_expanded_budget_native_feasibility import ranking_maps
 from audit_m703_expanded_budget_native_feasibility import top_overlap
@@ -35,10 +36,15 @@ from audit_m719_pair_interaction_features import collect_entries
 from audit_m719_pair_interaction_features import load_pair_doc_atoms
 from audit_m719_pair_interaction_features import score_records
 from audit_m719_pair_interaction_features import train_pair_models
+from evaluate_p1_native_atoms_pg import default_postings_relation
 from evaluate_p1_native_atoms_pg import load_doc_ord_map
+from evaluate_p1_native_atoms_pg import query_postings_index
+from evaluate_p1_native_atoms_pg import query_table_index
+from evaluate_p1_native_atoms_pg import query_native_index
 from run_m674_native_bm25_rescue_sweep import DEFAULT_QUERY_ATOMS_ROOT
 from run_m674_native_bm25_rescue_sweep import DEFAULT_SHARED15_SCHEMA
-from run_m674_native_bm25_rescue_sweep import build_eval_args
+from run_m674_native_bm25_rescue_sweep import build_eval_args as m674_build_eval_args
+from run_m674_native_bm25_rescue_sweep import relation_suffix
 from train_m705_budgeted_set_selector import QueryEntry
 from train_m717_risk_aware_target_set_selector import apply_selected_atoms
 
@@ -61,6 +67,20 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument('--dsn', default='dbname=postgres')
     parser.add_argument('--base-schema', default=DEFAULT_SHARED15_SCHEMA)
+    parser.add_argument(
+        '--doc-atom-table-template',
+        default='ii42_p1_shared15.{suffix}_p1_a0125_atoms',
+    )
+    parser.add_argument(
+        '--index-regclass-template',
+        default='{base_schema}.docs_{suffix}_p1_a0125_idx',
+    )
+    parser.add_argument('--atom-postings-table-template', default='')
+    parser.add_argument(
+        '--semantic-backend',
+        choices=('model', 'postings', 'table'),
+        default='model',
+    )
     parser.add_argument('--training-rows', type=Path, default=DEFAULT_ROWS)
     parser.add_argument('--datasets', default='arguana,cqadupstack,fiqa,scidocs')
     parser.add_argument('--query-atoms-root', type=Path,
@@ -105,6 +125,95 @@ def parse_ints(value: str) -> tuple[int, ...]:
 
 def parse_floats(value: str) -> tuple[float, ...]:
     return tuple(float(item) for item in parse_csv(value))
+
+
+def format_template(
+    template: str,
+    *,
+    args: argparse.Namespace,
+    dataset: str,
+) -> str:
+    suffix = relation_suffix(dataset)
+    return template.format(
+        base_schema=args.base_schema,
+        dataset=dataset,
+        suffix=suffix,
+    )
+
+
+def build_eval_args(
+    args: argparse.Namespace,
+    *,
+    dataset: str,
+    preserve_top_k: int,
+) -> argparse.Namespace:
+    eval_args = m674_build_eval_args(
+        args,
+        dataset=dataset,
+        preserve_top_k=preserve_top_k,
+    )
+    eval_args.doc_atom_table = format_template(
+        args.doc_atom_table_template,
+        args=args,
+        dataset=dataset,
+    )
+    eval_args.index_regclass = format_template(
+        args.index_regclass_template,
+        args=args,
+        dataset=dataset,
+    )
+    eval_args.semantic_backend = args.semantic_backend
+    if args.atom_postings_table_template:
+        eval_args.atom_postings_table = format_template(
+            args.atom_postings_table_template,
+            args=args,
+            dataset=dataset,
+        )
+    else:
+        eval_args.atom_postings_table = default_postings_relation(
+            eval_args.doc_atom_table,
+        )
+    return eval_args
+
+
+def native_ranked_rows(
+    conn: psycopg.Connection[Any],
+    *,
+    doc_ord_map: list[str],
+    eval_args: argparse.Namespace,
+    query: Any,
+) -> list[tuple[str, float]]:
+    if getattr(eval_args, 'semantic_backend', 'model') == 'postings':
+        return query_postings_index(
+            conn,
+            postings_relation=eval_args.atom_postings_table,
+            query=query,
+            k=eval_args.k,
+        )
+    if getattr(eval_args, 'semantic_backend', 'model') == 'table':
+        return query_table_index(
+            conn,
+            relation=eval_args.doc_atom_table,
+            query=query,
+            k=eval_args.k,
+        )
+    native_rows = query_native_index(
+        conn,
+        index_regclass=eval_args.index_regclass,
+        query=query,
+        k=eval_args.k,
+    )
+    return [
+        (doc_ord_map[doc_ord], score)
+        for doc_ord, score in native_rows
+        if 0 <= doc_ord < len(doc_ord_map)
+    ]
+
+
+def patch_imported_eval_helpers() -> None:
+    m719_features.build_eval_args = build_eval_args
+    m705_selector.build_eval_args = build_eval_args
+    m705_selector.native_ranked_rows = native_ranked_rows
 
 
 def variants(args: argparse.Namespace) -> list[Variant]:
@@ -386,6 +495,7 @@ def interpret(payload: dict[str, Any]) -> str:
 
 def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     started = time.monotonic()
+    patch_imported_eval_helpers()
     variant_rows = variants(args)
     with psycopg.connect(args.dsn) as conn:
         entries = collect_entries(conn, args)
@@ -416,11 +526,17 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     payload = {
         'config': {
             'budgets': list(parse_ints(args.budgets)),
+            'base_schema': args.base_schema,
             'datasets': parse_csv(args.datasets),
+            'doc_atom_table_template': args.doc_atom_table_template,
+            'index_regclass_template': args.index_regclass_template,
             'limit_queries': args.limit_queries,
             'pair_doc_atom_head': args.pair_doc_atom_head,
+            'query_atoms_root': str(args.query_atoms_root),
             'scales': list(parse_floats(args.scales)),
             'score_names': parse_csv(args.score_names),
+            'semantic_backend': args.semantic_backend,
+            'atom_postings_table_template': args.atom_postings_table_template,
             'training_rows': str(args.training_rows),
         },
         'created_at_unix': time.time(),
