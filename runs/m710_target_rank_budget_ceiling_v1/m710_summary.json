@@ -1,0 +1,532 @@
+{
+  "config": {
+    "budgets": [
+      24,
+      48,
+      96,
+      192,
+      384,
+      512,
+      768,
+      1024,
+      1536
+    ],
+    "datasets": [
+      "arguana",
+      "cqadupstack",
+      "fiqa",
+      "scidocs"
+    ],
+    "max_atom_candidates_per_query": 1536,
+    "training_rows": "runs/m653_dense_boundary_training_rows_canary_v1/m653_dense_boundary_training_rows.jsonl"
+  },
+  "created_at_unix": 1783459533.6138299,
+  "datasets": {
+    "arguana": {
+      "budgets": {
+        "b1024": {
+          "budget": 1024,
+          "negative_only_share": 0.031845703125,
+          "target_recall": 0.8986048829098157,
+          "visible_target_recall": 0.9185128596893303
+        },
+        "b1536": {
+          "budget": 1536,
+          "negative_only_share": 0.0231640625,
+          "target_recall": 0.9783258594917787,
+          "visible_target_recall": 1.0
+        },
+        "b192": {
+          "budget": 192,
+          "negative_only_share": 0.08135416666666667,
+          "target_recall": 0.45440956651718983,
+          "visible_target_recall": 0.4644766997708174
+        },
+        "b24": {
+          "budget": 24,
+          "negative_only_share": 0.16541666666666666,
+          "target_recall": 0.12630792227204785,
+          "visible_target_recall": 0.12910618792971734
+        },
+        "b384": {
+          "budget": 384,
+          "negative_only_share": 0.057578125,
+          "target_recall": 0.6273044344793224,
+          "visible_target_recall": 0.6412019353195824
+        },
+        "b48": {
+          "budget": 48,
+          "negative_only_share": 0.1375,
+          "target_recall": 0.19780767314399603,
+          "visible_target_recall": 0.20218996689584925
+        },
+        "b512": {
+          "budget": 512,
+          "negative_only_share": 0.04892578125,
+          "target_recall": 0.7115097159940209,
+          "visible_target_recall": 0.7272727272727273
+        },
+        "b768": {
+          "budget": 768,
+          "negative_only_share": 0.03852864583333333,
+          "target_recall": 0.817140009965122,
+          "visible_target_recall": 0.8352431881843646
+        },
+        "b96": {
+          "budget": 96,
+          "negative_only_share": 0.11,
+          "target_recall": 0.31215744892874936,
+          "visible_target_recall": 0.31907308377896615
+        }
+      },
+      "queries": 100,
+      "query_max_rank_p50": 1377.0,
+      "query_max_rank_p90": 1512.5,
+      "query_max_rank_p95": 1524.0,
+      "query_p95_rank_p50": 1087.0999999999995,
+      "query_p95_rank_p90": 1302.5149999999999,
+      "target_atoms": 4014,
+      "target_rank_p50": 226.0,
+      "target_rank_p90": 959.2000000000003,
+      "target_rank_p95": 1176.0,
+      "target_rank_p99": 1451.2199999999993,
+      "target_visibility_share": 0.9783258594917787,
+      "visible_target_atoms": 3927
+    },
+    "cqadupstack": {
+      "budgets": {
+        "b1024": {
+          "budget": 1024,
+          "negative_only_share": 0.03232520517676768,
+          "target_recall": 0.939047619047619,
+          "visible_target_recall": 0.9525255313276291
+        },
+        "b1536": {
+          "budget": 1536,
+          "negative_only_share": 0.022733848905723907,
+          "target_recall": 0.9858503401360544,
+          "visible_target_recall": 1.0
+        },
+        "b192": {
+          "budget": 192,
+          "negative_only_share": 0.09659090909090909,
+          "target_recall": 0.5444897959183673,
+          "visible_target_recall": 0.552304719845432
+        },
+        "b24": {
+          "budget": 24,
+          "negative_only_share": 0.20286195286195285,
+          "target_recall": 0.14748299319727892,
+          "visible_target_recall": 0.1495997791885178
+        },
+        "b384": {
+          "budget": 384,
+          "negative_only_share": 0.0661037457912458,
+          "target_recall": 0.724625850340136,
+          "visible_target_recall": 0.7350262213635109
+        },
+        "b48": {
+          "budget": 48,
+          "negative_only_share": 0.17297979797979798,
+          "target_recall": 0.24789115646258503,
+          "visible_target_recall": 0.2514490753519183
+        },
+        "b512": {
+          "budget": 512,
+          "negative_only_share": 0.054667771464646464,
+          "target_recall": 0.7972789115646258,
+          "visible_target_recall": 0.8087220535467844
+        },
+        "b768": {
+          "budget": 768,
+          "negative_only_share": 0.04081176346801347,
+          "target_recall": 0.8854421768707483,
+          "visible_target_recall": 0.8981507038365995
+        },
+        "b96": {
+          "budget": 96,
+          "negative_only_share": 0.13278619528619529,
+          "target_recall": 0.3768707482993197,
+          "visible_target_recall": 0.3822798785536848
+        }
+      },
+      "queries": 99,
+      "query_max_rank_p50": 1185.0,
+      "query_max_rank_p90": 1468.4,
+      "query_max_rank_p95": 1500.5,
+      "query_p95_rank_p50": 858.5,
+      "query_p95_rank_p90": 1187.86,
+      "target_atoms": 3675,
+      "target_rank_p50": 155.0,
+      "target_rank_p90": 775.2000000000007,
+      "target_rank_p95": 1013.6999999999989,
+      "target_rank_p99": 1366.8999999999987,
+      "target_visibility_share": 0.9858503401360544,
+      "visible_target_atoms": 3623
+    },
+    "fiqa": {
+      "budgets": {
+        "b1024": {
+          "budget": 1024,
+          "negative_only_share": 0.029921875,
+          "target_recall": 0.9376171352074967,
+          "visible_target_recall": 0.948537378114843
+        },
+        "b1536": {
+          "budget": 1536,
+          "negative_only_share": 0.021197916666666667,
+          "target_recall": 0.9884872824631861,
+          "visible_target_recall": 1.0
+        },
+        "b192": {
+          "budget": 192,
+          "negative_only_share": 0.0903125,
+          "target_recall": 0.5491298527443106,
+          "visible_target_recall": 0.5555254604550379
+        },
+        "b24": {
+          "budget": 24,
+          "negative_only_share": 0.18125,
+          "target_recall": 0.16519410977242302,
+          "visible_target_recall": 0.16711809317443121
+        },
+        "b384": {
+          "budget": 384,
+          "negative_only_share": 0.060807291666666666,
+          "target_recall": 0.7204819277108434,
+          "visible_target_recall": 0.7288732394366197
+        },
+        "b48": {
+          "budget": 48,
+          "negative_only_share": 0.15854166666666666,
+          "target_recall": 0.26265060240963856,
+          "visible_target_recall": 0.26570964247020584
+        },
+        "b512": {
+          "budget": 512,
+          "negative_only_share": 0.05,
+          "target_recall": 0.7975903614457831,
+          "visible_target_recall": 0.8068797399783315
+        },
+        "b768": {
+          "budget": 768,
+          "negative_only_share": 0.03735677083333333,
+          "target_recall": 0.8880856760374832,
+          "visible_target_recall": 0.8984290357529794
+        },
+        "b96": {
+          "budget": 96,
+          "negative_only_share": 0.1234375,
+          "target_recall": 0.39036144578313253,
+          "visible_target_recall": 0.394907908992416
+        }
+      },
+      "queries": 100,
+      "query_max_rank_p50": 1238.0,
+      "query_max_rank_p90": 1469.6,
+      "query_max_rank_p95": 1497.1499999999999,
+      "query_p95_rank_p50": 894.6499999999999,
+      "query_p95_rank_p90": 1232.3600000000001,
+      "target_atoms": 3735,
+      "target_rank_p50": 153.0,
+      "target_rank_p90": 772.0,
+      "target_rank_p95": 1037.4499999999998,
+      "target_rank_p99": 1391.1800000000003,
+      "target_visibility_share": 0.9884872824631861,
+      "visible_target_atoms": 3692
+    },
+    "scidocs": {
+      "budgets": {
+        "b1024": {
+          "budget": 1024,
+          "negative_only_share": 0.030908203125,
+          "target_recall": 0.9248813180675789,
+          "visible_target_recall": 0.9387755102040817
+        },
+        "b1536": {
+          "budget": 1536,
+          "negative_only_share": 0.022005208333333335,
+          "target_recall": 0.9851996648980732,
+          "visible_target_recall": 1.0
+        },
+        "b192": {
+          "budget": 192,
+          "negative_only_share": 0.08692708333333334,
+          "target_recall": 0.5269477799497347,
+          "visible_target_recall": 0.5348639455782312
+        },
+        "b24": {
+          "budget": 24,
+          "negative_only_share": 0.19375,
+          "target_recall": 0.1773247696174253,
+          "visible_target_recall": 0.17998866213151926
+        },
+        "b384": {
+          "budget": 384,
+          "negative_only_share": 0.061197916666666664,
+          "target_recall": 0.6950572465791678,
+          "visible_target_recall": 0.7054988662131519
+        },
+        "b48": {
+          "budget": 48,
+          "negative_only_share": 0.16395833333333334,
+          "target_recall": 0.2658475286232896,
+          "visible_target_recall": 0.2698412698412698
+        },
+        "b512": {
+          "budget": 512,
+          "negative_only_share": 0.050703125,
+          "target_recall": 0.7685004188774085,
+          "visible_target_recall": 0.780045351473923
+        },
+        "b768": {
+          "budget": 768,
+          "negative_only_share": 0.038450520833333335,
+          "target_recall": 0.8648422228427813,
+          "visible_target_recall": 0.8778344671201814
+        },
+        "b96": {
+          "budget": 96,
+          "negative_only_share": 0.12135416666666667,
+          "target_recall": 0.37978218374755657,
+          "visible_target_recall": 0.3854875283446712
+        }
+      },
+      "queries": 100,
+      "query_max_rank_p50": 1249.5,
+      "query_max_rank_p90": 1502.2,
+      "query_max_rank_p95": 1517.1000000000001,
+      "query_p95_rank_p50": 942.3,
+      "query_p95_rank_p90": 1278.9299999999998,
+      "target_atoms": 3581,
+      "target_rank_p50": 165.0,
+      "target_rank_p90": 821.3000000000002,
+      "target_rank_p95": 1088.0,
+      "target_rank_p99": 1421.73,
+      "target_visibility_share": 0.9851996648980732,
+      "visible_target_atoms": 3528
+    }
+  },
+  "elapsed_seconds": 28.396834667015355,
+  "interpretation": "M710 shows target atoms are present but too deep: eval b384 target recall 0.688830, b1536 0.982671, and budget 1536 is needed to reach 0.95 target recall under the current order.",
+  "outputs": {
+    "json": "runs/m710_target_rank_budget_ceiling_v1/m710_summary.json",
+    "markdown": "runs/m710_target_rank_budget_ceiling_v1/m710_report.md"
+  },
+  "schema": "m710_target_rank_budget_ceiling_v1",
+  "surfaces": {
+    "all": {
+      "budgets": {
+        "b1024": {
+          "budget": 1024,
+          "negative_only_share": 0.031247552474937344,
+          "target_recall": 0.9244918360546485,
+          "visible_target_recall": 0.9392010832769127
+        },
+        "b1536": {
+          "budget": 1536,
+          "negative_only_share": 0.02227410975355054,
+          "target_recall": 0.9843385538153949,
+          "visible_target_recall": 1.0
+        },
+        "b192": {
+          "budget": 192,
+          "negative_only_share": 0.0887766290726817,
+          "target_recall": 0.5173608797067644,
+          "visible_target_recall": 0.5255924170616114
+        },
+        "b24": {
+          "budget": 24,
+          "negative_only_share": 0.18577694235588973,
+          "target_recall": 0.1533488837054315,
+          "visible_target_recall": 0.15578876100203115
+        },
+        "b384": {
+          "budget": 384,
+          "negative_only_share": 0.06141003550543024,
+          "target_recall": 0.6905031656114629,
+          "visible_target_recall": 0.7014895057549086
+        },
+        "b48": {
+          "budget": 48,
+          "negative_only_share": 0.15820802005012533,
+          "target_recall": 0.24245251582805732,
+          "visible_target_recall": 0.24631008801624915
+        },
+        "b512": {
+          "budget": 512,
+          "negative_only_share": 0.05106516290726817,
+          "target_recall": 0.7675441519493502,
+          "visible_target_recall": 0.7797562626946514
+        },
+        "b768": {
+          "budget": 768,
+          "negative_only_share": 0.038781850459482035,
+          "target_recall": 0.862912362545818,
+          "visible_target_recall": 0.8766418415707515
+        },
+        "b96": {
+          "budget": 96,
+          "negative_only_share": 0.1218671679197995,
+          "target_recall": 0.36361212929023656,
+          "visible_target_recall": 0.36939742721733243
+        }
+      },
+      "queries": 399,
+      "query_max_rank_p50": 1275.0,
+      "query_max_rank_p90": 1494.2,
+      "query_max_rank_p95": 1515.1,
+      "query_p95_rank_p50": 966.6999999999996,
+      "query_p95_rank_p90": 1262.9999999999995,
+      "target_atoms": 15005,
+      "target_rank_p50": 174.0,
+      "target_rank_p90": 850.0,
+      "target_rank_p95": 1087.0,
+      "target_rank_p99": 1417.3099999999995,
+      "target_visibility_share": 0.9843385538153949,
+      "visible_target_atoms": 14770
+    },
+    "eval": {
+      "budgets": {
+        "b1024": {
+          "budget": 1024,
+          "negative_only_share": 0.031678082191780824,
+          "target_recall": 0.9229610096063289,
+          "visible_target_recall": 0.9392371094498754
+        },
+        "b1536": {
+          "budget": 1536,
+          "negative_only_share": 0.022652682648401826,
+          "target_recall": 0.9826709361461669,
+          "visible_target_recall": 1.0
+        },
+        "b192": {
+          "budget": 192,
+          "negative_only_share": 0.0892908105022831,
+          "target_recall": 0.5153512902618196,
+          "visible_target_recall": 0.5244393329499712
+        },
+        "b24": {
+          "budget": 24,
+          "negative_only_share": 0.19320776255707764,
+          "target_recall": 0.15313618383876437,
+          "visible_target_recall": 0.15583668775158138
+        },
+        "b384": {
+          "budget": 384,
+          "negative_only_share": 0.0617330194063927,
+          "target_recall": 0.6888302881898662,
+          "visible_target_recall": 0.7009775733179988
+        },
+        "b48": {
+          "budget": 48,
+          "negative_only_share": 0.16195776255707764,
+          "target_recall": 0.24015822188736108,
+          "visible_target_recall": 0.24439332949971249
+        },
+        "b512": {
+          "budget": 512,
+          "negative_only_share": 0.051209332191780824,
+          "target_recall": 0.7656809191938219,
+          "visible_target_recall": 0.7791834387579069
+        },
+        "b768": {
+          "budget": 768,
+          "negative_only_share": 0.03901790810502283,
+          "target_recall": 0.860048973441326,
+          "visible_target_recall": 0.875215641173088
+        },
+        "b96": {
+          "budget": 96,
+          "negative_only_share": 0.12278824200913242,
+          "target_recall": 0.36334526276134865,
+          "visible_target_recall": 0.3697527314548591
+        }
+      },
+      "queries": 146,
+      "query_max_rank_p50": 1256.0,
+      "query_max_rank_p90": 1483.5,
+      "query_max_rank_p95": 1513.75,
+      "query_p95_rank_p50": 963.6749999999997,
+      "query_p95_rank_p90": 1251.0,
+      "target_atoms": 5309,
+      "target_rank_p50": 174.0,
+      "target_rank_p90": 859.4000000000005,
+      "target_rank_p95": 1074.1999999999998,
+      "target_rank_p99": 1393.8400000000001,
+      "target_visibility_share": 0.9826709361461669,
+      "visible_target_atoms": 5217
+    },
+    "train": {
+      "budgets": {
+        "b1024": {
+          "budget": 1024,
+          "negative_only_share": 0.030999104496047432,
+          "target_recall": 0.9253300330033003,
+          "visible_target_recall": 0.9391814089814718
+        },
+        "b1536": {
+          "budget": 1536,
+          "negative_only_share": 0.022055644762845848,
+          "target_recall": 0.9852516501650165,
+          "visible_target_recall": 1.0
+        },
+        "b192": {
+          "budget": 192,
+          "negative_only_share": 0.08847990777338603,
+          "target_recall": 0.5184612211221122,
+          "visible_target_recall": 0.5262221291740814
+        },
+        "b24": {
+          "budget": 24,
+          "negative_only_share": 0.18148880105401843,
+          "target_recall": 0.15346534653465346,
+          "visible_target_recall": 0.15576258766879514
+        },
+        "b384": {
+          "budget": 384,
+          "negative_only_share": 0.06122364953886693,
+          "target_recall": 0.6914191419141914,
+          "visible_target_recall": 0.7017690777766147
+        },
+        "b48": {
+          "budget": 48,
+          "negative_only_share": 0.1560441370223979,
+          "target_recall": 0.24370874587458746,
+          "visible_target_recall": 0.24735685125091594
+        },
+        "b512": {
+          "budget": 512,
+          "negative_only_share": 0.050981966403162056,
+          "target_recall": 0.7685643564356436,
+          "visible_target_recall": 0.7800690882445305
+        },
+        "b768": {
+          "budget": 768,
+          "negative_only_share": 0.03864562747035573,
+          "target_recall": 0.864480198019802,
+          "visible_target_recall": 0.8774207055375275
+        },
+        "b96": {
+          "budget": 96,
+          "negative_only_share": 0.12133563899868248,
+          "target_recall": 0.3637582508250825,
+          "visible_target_recall": 0.3692033916047315
+        }
+      },
+      "queries": 253,
+      "query_max_rank_p50": 1277.0,
+      "query_max_rank_p90": 1495.8,
+      "query_max_rank_p95": 1515.4,
+      "query_p95_rank_p50": 969.8999999999996,
+      "query_p95_rank_p90": 1275.8999999999999,
+      "target_atoms": 9696,
+      "target_rank_p50": 175.0,
+      "target_rank_p90": 842.0,
+      "target_rank_p95": 1096.3999999999996,
+      "target_rank_p99": 1419.9599999999991,
+      "target_visibility_share": 0.9852516501650165,
+      "visible_target_atoms": 9553
+    }
+  }
+}
