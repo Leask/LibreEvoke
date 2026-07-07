@@ -1,0 +1,3442 @@
+{
+  "dataset": "dbpedia-entity",
+  "elapsed_s": 25.447330291965045,
+  "query_rows": {
+    "M721b": [
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.9156525660963533,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.4285300960240915,
+          "query_support_cosine": 0.9999554221272561,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.94
+        },
+        "query_id": "INEX_LD-20120111"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.98828125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.32602494528331855,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5353984384924988,
+          "query_support_cosine": 0.9999560086577226,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.7272727272727273
+        },
+        "query_id": "INEX_LD-20120121"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.7379734848484848,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6544118752767284,
+          "query_support_cosine": 0.9999552818579996,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-20120122"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9729916897506925,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6061818101070018,
+          "query_support_cosine": 0.9999547800146121,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9736842105263158
+        },
+        "query_id": "INEX_LD-20120131"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.984375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.940178118717318,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6108563510886634,
+          "query_support_cosine": 0.9999560599245908,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-20120211"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.8085322741142632,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5895409017362722,
+          "query_support_cosine": 0.9999567849190866,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8857142857142857
+        },
+        "query_id": "INEX_LD-20120221"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.8029365079365078,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7772035368026057,
+          "query_support_cosine": 0.9999546517875464,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-20120231"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.7666215435728904,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7309531450952436,
+          "query_support_cosine": 0.999955967848633,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9574468085106383
+        },
+        "query_id": "INEX_LD-20120232"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.6519914711056393,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.4568629314322351,
+          "query_support_cosine": 0.9999572247820102,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8928571428571429
+        },
+        "query_id": "INEX_LD-20120311"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.99,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.5602642886158617,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.48129071192663564,
+          "query_support_cosine": 0.9999565912219164,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8846153846153846
+        },
+        "query_id": "INEX_LD-20120312"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.99,
+          "dense_overlap_at_256": 0.9765625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.7405101133974807,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6894512701078088,
+          "query_support_cosine": 0.9999573621683205,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8983050847457628
+        },
+        "query_id": "INEX_LD-20120321"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 1.0,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.8061883726894815,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5641053483807129,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-20120331"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 1.0,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.6025607517076481,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8601748961820191,
+          "query_support_cosine": 0.9999566944102675,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.96875
+        },
+        "query_id": "INEX_LD-20120332"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.6521148695346061,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.4878487164452417,
+          "query_support_cosine": 0.9999564394301589,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.6842105263157895
+        },
+        "query_id": "INEX_LD-20120411"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.5395980055680354,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.4057258290649116,
+          "query_support_cosine": 0.9999558954103693,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9565217391304348
+        },
+        "query_id": "INEX_LD-20120412"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.1644353940406572,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.20610215963767675,
+          "query_support_cosine": 0.9999572257779392,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.5555555555555556
+        },
+        "query_id": "INEX_LD-20120421"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.8235294117647058,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.2880403516817642,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.3097608913364133,
+          "query_support_cosine": 0.9999564443956274,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.5294117647058824
+        },
+        "query_id": "INEX_LD-20120422"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.17424242424242425,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.21840743681816419,
+          "query_support_cosine": 0.9999552371984388,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-20120431"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.984375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.5367905710585404,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7348851780912218,
+          "query_support_cosine": 0.9999574808674146,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.5476190476190477
+        },
+        "query_id": "INEX_LD-20120511"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 1.0,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9504806550942729,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8043628744017064,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9519230769230769
+        },
+        "query_id": "INEX_LD-20120512"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.99,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 1.0,
+          "map_at_100": 0.964129065905921,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5856672792443884,
+          "query_support_cosine": 0.9999559591707856,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9726027397260274
+        },
+        "query_id": "INEX_LD-20120521"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.8557760963748071,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5917945825579618,
+          "query_support_cosine": 0.9999557470895873,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-20120522"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9435382976749777,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7411706314886725,
+          "query_support_cosine": 0.9999565191605715,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9743589743589743
+        },
+        "query_id": "INEX_LD-20120531"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9807542292953713,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8032285550939752,
+          "query_support_cosine": 0.9999536756056003,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-20120532"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.4888427989390887,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.49610201459211334,
+          "query_support_cosine": 0.9999564674166664,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8
+        },
+        "query_id": "INEX_LD-2009022"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.99,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.7194244604316546,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7471748562658067,
+          "query_support_cosine": 0.999955271701885,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.7194244604316546
+        },
+        "query_id": "INEX_LD-2009039"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 1.0,
+          "map_at_100": 0.957867630944554,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9486886739920667,
+          "query_support_cosine": 0.9999568472221102,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2009053"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9765625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.5510625457095091,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.2611546491760273,
+          "query_support_cosine": 0.9999551032290399,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.828125
+        },
+        "query_id": "INEX_LD-2009061"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.6855354199387341,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7917063341896681,
+          "query_support_cosine": 0.9999535655318881,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9473684210526315
+        },
+        "query_id": "INEX_LD-2009062"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.967741935483871,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.99,
+          "dense_overlap_at_256": 0.9765625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.33786472931785105,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6210906828122098,
+          "query_support_cosine": 0.9999560540160621,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.45161290322580644
+        },
+        "query_id": "INEX_LD-2009063"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.9523809523809523,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.8828125,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 0.9149387247213332,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.842966297909557,
+          "query_support_cosine": 0.9999555332815304,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9523809523809523
+        },
+        "query_id": "INEX_LD-2009074"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9341264745889706,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9069212362975007,
+          "query_support_cosine": 0.9999556512379436,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9787234042553191
+        },
+        "query_id": "INEX_LD-2009115"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.7177088408430948,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.36245510534019104,
+          "query_support_cosine": 0.9999568128699841,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.7404580152671756
+        },
+        "query_id": "INEX_LD-2010004"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.92,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.4436206253404895,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9056825333501716,
+          "query_support_cosine": 0.9999570011087415,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.72
+        },
+        "query_id": "INEX_LD-2010014"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.7326839826839826,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8748372574761598,
+          "query_support_cosine": 0.9999564527858358,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2010019"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.8808728518955793,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9427802064443193,
+          "query_support_cosine": 0.9999552053655623,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9545454545454546
+        },
+        "query_id": "INEX_LD-2010020"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.89,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.8352052591269843,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7714512273266395,
+          "query_support_cosine": 0.9999542048558425,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2010037"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.6472995192332487,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5809927382627267,
+          "query_support_cosine": 0.9999556082868962,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.7532467532467533
+        },
+        "query_id": "INEX_LD-2010043"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.92578125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.9422024490915505,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.725644933624645,
+          "query_support_cosine": 0.9999564556299417,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9491525423728814
+        },
+        "query_id": "INEX_LD-2010057"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.9938837920489296,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.98046875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.27857501964475495,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6723158784616012,
+          "query_support_cosine": 0.9999558908947854,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.290519877675841
+        },
+        "query_id": "INEX_LD-2010069"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.92578125,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 0.6600640551860064,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7911845009323757,
+          "query_support_cosine": 0.9999548507554921,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8888888888888888
+        },
+        "query_id": "INEX_LD-2010100"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.9,
+          "dense_overlap_at_256": 0.91015625,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9438456889605158,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999547704160028,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2010106"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.8828125,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999557390098888,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012301"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.7,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.921875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.6666666666666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7653606369886217,
+          "query_support_cosine": 0.9999562917054222,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.6666666666666666
+        },
+        "query_id": "INEX_LD-2012303"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.9296875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999543394539874,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012305"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 0.95,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9828920819566879,
+          "query_support_cosine": 0.9999557925659089,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012309"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9920227920227921,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999543597090795,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012311"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.8253787878787879,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8921122918360769,
+          "query_support_cosine": 0.9999569193852782,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012313"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.90625,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999552217256682,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012315"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.9,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999563807107421,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012317"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.8333333333333334,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.892210845475489,
+          "query_support_cosine": 0.9999555453383191,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8333333333333334
+        },
+        "query_id": "INEX_LD-2012318"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9444537180991301,
+          "query_support_cosine": 0.9999566921403232,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012319"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.87,
+          "dense_overlap_at_256": 0.9296875,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 0.76005291005291,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7713707099946513,
+          "query_support_cosine": 0.9999538353352725,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8888888888888888
+        },
+        "query_id": "INEX_LD-2012321"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 0.8857313083803021,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9520896899080846,
+          "query_support_cosine": 0.9999558661100278,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9375
+        },
+        "query_id": "INEX_LD-2012323"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 0.6006410256410256,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7495275800817669,
+          "query_support_cosine": 0.9999554903111089,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012325"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9765625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.9378445084327438,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.744771896180217,
+          "query_support_cosine": 0.9999546082594315,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012327"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.92578125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.8022320039126761,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7944338753731444,
+          "query_support_cosine": 0.999954191471786,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012329"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.8384615384615385,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8687949224876582,
+          "query_support_cosine": 0.9999554567924481,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012331"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.7769528392782377,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9539959859595427,
+          "query_support_cosine": 0.9999547155174543,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012333"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.75,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.6875,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8048099750039491,
+          "query_support_cosine": 0.9999550269235196,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.75
+        },
+        "query_id": "INEX_LD-2012335"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.88,
+          "dense_overlap_at_256": 0.9140625,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 0.8,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8687949224876582,
+          "query_support_cosine": 0.9999559517521283,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8
+        },
+        "query_id": "INEX_LD-2012337"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.88,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.4755291005291006,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6000888497238142,
+          "query_support_cosine": 0.9999557730594186,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.7777777777777778
+        },
+        "query_id": "INEX_LD-2012339"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9355095261428396,
+          "query_support_cosine": 0.999955677558406,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012341"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.91,
+          "dense_overlap_at_256": 0.921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9151785714285714,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8246000280606365,
+          "query_support_cosine": 0.9999529997340608,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9285714285714286
+        },
+        "query_id": "INEX_LD-2012345"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.921875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.9362980769230769,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9106742811053231,
+          "query_support_cosine": 0.999954006779158,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012349"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9460746542740249,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8433934288133281,
+          "query_support_cosine": 0.9999527729227758,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012353"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.5762928902510719,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6621355320365604,
+          "query_support_cosine": 0.9999573272919517,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.7530864197530864
+        },
+        "query_id": "INEX_LD-2012354"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9757085020242915,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6924564282078567,
+          "query_support_cosine": 0.9999553412044899,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012355"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.8,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7884282553641707,
+          "query_support_cosine": 0.9999556693198478,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8
+        },
+        "query_id": "INEX_LD-2012357"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.7,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.921875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999564014567678,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012359"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.5418202644572686,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7531411407950345,
+          "query_support_cosine": 0.9999578381315479,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.7837837837837838
+        },
+        "query_id": "INEX_LD-2012361"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.9,
+          "dense_overlap_at_256": 0.91796875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9355095261428396,
+          "query_support_cosine": 0.9999538319590028,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012365"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.9767491001796046,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.538983026140638,
+          "query_support_cosine": 0.999955167485798,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012367"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.822745590140097,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8973537139055003,
+          "query_support_cosine": 0.9999548893685137,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012369"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.9779574477174247,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8152500403307822,
+          "query_support_cosine": 0.999955421233495,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012371"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.9132496827309201,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.4156053110336411,
+          "query_support_cosine": 0.9999555956075,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9444444444444444
+        },
+        "query_id": "INEX_LD-2012372"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.9,
+          "dense_overlap_at_256": 0.890625,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 0.6666666666666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6732934624429354,
+          "query_support_cosine": 0.9999559336391907,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.6666666666666666
+        },
+        "query_id": "INEX_LD-2012373"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.91,
+          "dense_overlap_at_256": 0.9140625,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 0.7171536796536795,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7849818707050383,
+          "query_support_cosine": 0.999954832505427,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9
+        },
+        "query_id": "INEX_LD-2012377"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.98046875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.44749999999999995,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.3615397810385533,
+          "query_support_cosine": 0.9999562017249515,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012381"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.89,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999540793513508,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012383"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.92578125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.766478488422062,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7658048759869199,
+          "query_support_cosine": 0.9999559238653527,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9090909090909091
+        },
+        "query_id": "INEX_LD-2012385"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.8978418267891952,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8864335680588812,
+          "query_support_cosine": 0.9999549323333525,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9444444444444444
+        },
+        "query_id": "INEX_LD-2012387"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 0.9679144385026738,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7542072478881087,
+          "query_support_cosine": 0.999954121117167,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012389"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9668599987590981,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6742512645884482,
+          "query_support_cosine": 0.9999562133043703,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012390"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.4686691563184977,
+          "query_support_cosine": 0.9999540691701059,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-60"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.9647354996971458,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6044261866033769,
+          "query_support_cosine": 0.9999564458628091,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-62"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.7690018278834805,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.38224261473290666,
+          "query_support_cosine": 0.999954842792852,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8024691358024691
+        },
+        "query_id": "INEX_XER-63"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.9102790274358902,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.46451298672663255,
+          "query_support_cosine": 0.9999570825365829,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-64"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.9476067057328946,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7099267362713053,
+          "query_support_cosine": 0.9999557789860584,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-65"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9296875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9970190490039262,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6904724624669455,
+          "query_support_cosine": 0.9999569146630698,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-67"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.49917826781082547,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6715844152254471,
+          "query_support_cosine": 0.9999556115866882,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.6363636363636364
+        },
+        "query_id": "INEX_XER-72"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.91796875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 0.7012807794057793,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5976732058886347,
+          "query_support_cosine": 0.9999548309056512,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9166666666666666
+        },
+        "query_id": "INEX_XER-74"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.92578125,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.847492158111459,
+          "query_support_cosine": 0.9999563194908915,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-79"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.9752604166666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7854096142266801,
+          "query_support_cosine": 0.9999564904127042,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-81"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.98828125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.31061495703919084,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.47952363932833614,
+          "query_support_cosine": 0.9999545660608322,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.5324675324675324
+        },
+        "query_id": "INEX_XER-86"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.9523809523809523,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 1.0,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 1.0,
+          "map_at_100": 0.5505303389693613,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.4459404854346147,
+          "query_support_cosine": 0.9999552522800884,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.7619047619047619
+        },
+        "query_id": "INEX_XER-87"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.9876987415634891,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8108582970019786,
+          "query_support_cosine": 0.999954810335664,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-88"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.9183647948752897,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7965100773735324,
+          "query_support_cosine": 0.9999556129098104,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9583333333333334
+        },
+        "query_id": "INEX_XER-91"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.99,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.7855364953071833,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7196669022633795,
+          "query_support_cosine": 0.99995642362083,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9375
+        },
+        "query_id": "INEX_XER-94"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.856065008950947,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7117879118193368,
+          "query_support_cosine": 0.9999564172335124,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9473684210526315
+        },
+        "query_id": "INEX_XER-95"
+      }
+    ],
+    "P1.3": [
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.9167647455835326,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.4285300960240915,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.94
+        },
+        "query_id": "INEX_LD-20120111"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.98828125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.32659533449007133,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5353984384924988,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.7272727272727273
+        },
+        "query_id": "INEX_LD-20120121"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.7379734848484848,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6544118752767284,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-20120122"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9729916897506925,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6061818101070018,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9736842105263158
+        },
+        "query_id": "INEX_LD-20120131"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9765625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.9405169866710892,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6108563510886634,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-20120211"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.8086979055842426,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5874229027480133,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8857142857142857
+        },
+        "query_id": "INEX_LD-20120221"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.8029365079365078,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7772035368026057,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-20120231"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.7793560123899171,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7309531450952436,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9787234042553191
+        },
+        "query_id": "INEX_LD-20120232"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.6611455074115743,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.4568629314322351,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9285714285714286
+        },
+        "query_id": "INEX_LD-20120311"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.5562749029649309,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.47736451389240164,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8846153846153846
+        },
+        "query_id": "INEX_LD-20120312"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.99,
+          "dense_overlap_at_256": 0.9765625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.748910706422136,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6894512701078088,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9152542372881356
+        },
+        "query_id": "INEX_LD-20120321"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 1.0,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.8061883726894815,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5641053483807129,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-20120331"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.99,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.6038303853133326,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8601748961820191,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.96875
+        },
+        "query_id": "INEX_LD-20120332"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.6591489786452371,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.4878487164452417,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.6917293233082706
+        },
+        "query_id": "INEX_LD-20120411"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.5397208642947185,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.4057258290649116,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9565217391304348
+        },
+        "query_id": "INEX_LD-20120412"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.17215640339134317,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.20610215963767675,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.6666666666666666
+        },
+        "query_id": "INEX_LD-20120421"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.8235294117647058,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.2804897627358264,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.30683038187519923,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.5294117647058824
+        },
+        "query_id": "INEX_LD-20120422"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.17424242424242425,
+          "mrr_at_20": 0.16666666666666666,
+          "ndcg_at_10": 0.21840743681816419,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-20120431"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.98046875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.53635423224291,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7348851780912218,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.5476190476190477
+        },
+        "query_id": "INEX_LD-20120511"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 1.0,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9504806550942729,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8043628744017064,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9519230769230769
+        },
+        "query_id": "INEX_LD-20120512"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.99,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 1.0,
+          "map_at_100": 0.9639928470348107,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5856672792443884,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9726027397260274
+        },
+        "query_id": "INEX_LD-20120521"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.8559456870180819,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5917945825579618,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-20120522"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9452676625542478,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7411706314886725,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9743589743589743
+        },
+        "query_id": "INEX_LD-20120531"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9810300440550769,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8032285550939752,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-20120532"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.48757333436388023,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.49610201459211334,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8
+        },
+        "query_id": "INEX_LD-2009022"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.7122302158273381,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7471748562658067,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.7122302158273381
+        },
+        "query_id": "INEX_LD-2009039"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 1.0,
+          "map_at_100": 0.957867630944554,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9486886739920667,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2009053"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.9765625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.5501173100359474,
+          "mrr_at_20": 0.3333333333333333,
+          "ndcg_at_10": 0.2611546491760273,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.828125
+        },
+        "query_id": "INEX_LD-2009061"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.6865071346858688,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7917063341896681,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9473684210526315
+        },
+        "query_id": "INEX_LD-2009062"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.967741935483871,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.99,
+          "dense_overlap_at_256": 0.9765625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.33772324248642643,
+          "mrr_at_20": 0.5,
+          "ndcg_at_10": 0.6210906828122098,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.45161290322580644
+        },
+        "query_id": "INEX_LD-2009063"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.9523809523809523,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.91,
+          "dense_overlap_at_256": 0.88671875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 0.917584227366836,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.842966297909557,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9523809523809523
+        },
+        "query_id": "INEX_LD-2009074"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9340902369159929,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9069212362975007,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9787234042553191
+        },
+        "query_id": "INEX_LD-2009115"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.7103532931246389,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.36245510534019104,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.732824427480916
+        },
+        "query_id": "INEX_LD-2010004"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.92,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.4428263782414871,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9056825333501716,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.72
+        },
+        "query_id": "INEX_LD-2010014"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.7326839826839826,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8748372574761598,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2010019"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.8816367938359918,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9427802064443193,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9545454545454546
+        },
+        "query_id": "INEX_LD-2010020"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.89,
+          "dense_overlap_at_256": 0.92578125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.8352052591269843,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7714512273266395,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2010037"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.6393373458566978,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5809927382627267,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.7402597402597403
+        },
+        "query_id": "INEX_LD-2010043"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.921875,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.9419670441951287,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.725644933624645,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9491525423728814
+        },
+        "query_id": "INEX_LD-2010057"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.9938837920489296,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.98046875,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.27811391239304345,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6723158784616012,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.290519877675841
+        },
+        "query_id": "INEX_LD-2010069"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.92578125,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 0.6606060606060606,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7911845009323757,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8888888888888888
+        },
+        "query_id": "INEX_LD-2010100"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.91,
+          "dense_overlap_at_256": 0.91015625,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9438456889605158,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2010106"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.88671875,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012301"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.7,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.92578125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.6666666666666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7653606369886217,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.6666666666666666
+        },
+        "query_id": "INEX_LD-2012303"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.91,
+          "dense_overlap_at_256": 0.9296875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012305"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 0.95,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9828920819566879,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012309"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9920227920227921,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012311"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.8253787878787879,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8921122918360769,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012313"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.90625,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012315"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.89,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012317"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.91,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.8333333333333334,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.892210845475489,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8333333333333334
+        },
+        "query_id": "INEX_LD-2012318"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9444537180991301,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012319"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.87,
+          "dense_overlap_at_256": 0.9296875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 0.76005291005291,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7713707099946513,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8888888888888888
+        },
+        "query_id": "INEX_LD-2012321"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 0.8857313083803021,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9520896899080846,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9375
+        },
+        "query_id": "INEX_LD-2012323"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 0.6006410256410256,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7495275800817669,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012325"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9765625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.9378445084327438,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.744771896180217,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012327"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.91796875,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.8031895007325422,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7944338753731444,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012329"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.8400000000000001,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8687949224876582,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012331"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.780439655105207,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9539959859595427,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012333"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.75,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.75,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8318724637288826,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.75
+        },
+        "query_id": "INEX_LD-2012335"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.88,
+          "dense_overlap_at_256": 0.91796875,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 0.8,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8687949224876582,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8
+        },
+        "query_id": "INEX_LD-2012337"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.87,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.4784752284752285,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6000888497238142,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.7777777777777778
+        },
+        "query_id": "INEX_LD-2012339"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9355095261428396,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012341"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.9,
+          "dense_overlap_at_256": 0.921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9151785714285714,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8246000280606365,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9285714285714286
+        },
+        "query_id": "INEX_LD-2012345"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.921875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.9362980769230769,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9106742811053231,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012349"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9460746542740249,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8433934288133281,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012353"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.5732519343740174,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.657647633499978,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.7530864197530864
+        },
+        "query_id": "INEX_LD-2012354"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9757085020242915,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6924564282078567,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012355"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.8,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7884282553641707,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8
+        },
+        "query_id": "INEX_LD-2012357"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.7,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.921875,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012359"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.5423718726122979,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7531411407950345,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.7837837837837838
+        },
+        "query_id": "INEX_LD-2012361"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.9,
+          "dense_overlap_at_256": 0.91796875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9355095261428396,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012365"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.9767491001796046,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.538983026140638,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012367"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.9,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.8256107140722524,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8973537139055003,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012369"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.9779574477174247,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8152500403307822,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012371"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.915709698977912,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.4156053110336411,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9444444444444444
+        },
+        "query_id": "INEX_LD-2012372"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.9,
+          "dense_overlap_at_256": 0.890625,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 0.6666666666666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6732934624429354,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.6666666666666666
+        },
+        "query_id": "INEX_LD-2012373"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.9,
+          "dense_overlap_at_256": 0.921875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 0.7171536796536795,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7849818707050383,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9
+        },
+        "query_id": "INEX_LD-2012377"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.98046875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.44749999999999995,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.3615397810385533,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012381"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.9,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012383"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.92578125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.7688005597096506,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7658048759869199,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9090909090909091
+        },
+        "query_id": "INEX_LD-2012385"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.8986354775828461,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8864335680588812,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9444444444444444
+        },
+        "query_id": "INEX_LD-2012387"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.86,
+          "map_at_100": 0.9679144385026738,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7542072478881087,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012389"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.969533795550542,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6742512645884482,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_LD-2012390"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.4686691563184977,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-60"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.9652484955931785,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6044261866033769,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-62"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.7692774578483403,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.38224261473290666,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.8024691358024691
+        },
+        "query_id": "INEX_XER-63"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.9102790274358902,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.46451298672663255,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-64"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.9470453429764099,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7099267362713053,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-65"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9296875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 0.9970190490039262,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6904724624669455,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-67"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 0.4932772880324633,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6715844152254471,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.6136363636363636
+        },
+        "query_id": "INEX_XER-72"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.91796875,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 0.7141041124736777,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.5976732058886347,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9166666666666666
+        },
+        "query_id": "INEX_XER-74"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.921875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.847492158111459,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-79"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.9752604166666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7881475403469361,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-81"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.984375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.31029120098950125,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.47952363932833614,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.5324675324675324
+        },
+        "query_id": "INEX_XER-86"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 0.9523809523809523,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.99,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 1.0,
+          "map_at_100": 0.5508368863225696,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.4459404854346147,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.7619047619047619
+        },
+        "query_id": "INEX_XER-87"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.9876987415634891,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8108582970019786,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "INEX_XER-88"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.9202923058221972,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7965100773735324,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9583333333333334
+        },
+        "query_id": "INEX_XER-91"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.7884694398688782,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7196669022633795,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9375
+        },
+        "query_id": "INEX_XER-94"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 0.8461965878983154,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.7084316805664599,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 0.9210526315789473
+        },
+        "query_id": "INEX_XER-95"
+      }
+    ]
+  },
+  "summaries": {
+    "M721b": {
+      "candidate_upper_bound": 0.9935991704405942,
+      "dense_overlap_at_10": 0.935,
+      "dense_overlap_at_100": 0.9506,
+      "dense_overlap_at_256": 0.947890625,
+      "dense_overlap_at_50": 0.9434,
+      "map_at_100": 0.7817207576875712,
+      "mrr_at_20": 0.975,
+      "ndcg_at_10": 0.7180302171342422,
+      "query_count": 100,
+      "query_ids_sha256": "611d3935a46116f5b298e74dbdbdc05880fa8c710ef1c363e90ebca34293e0cd",
+      "query_support_cosine": 0.999956500444525,
+      "query_support_recall": 1.0,
+      "recall_at_100": 0.9005262399293287
+    },
+    "P1.3": {
+      "candidate_upper_bound": 0.9935991704405942,
+      "dense_overlap_at_10": 0.9359999999999999,
+      "dense_overlap_at_100": 0.9453999999999999,
+      "dense_overlap_at_256": 0.9476171875,
+      "dense_overlap_at_50": 0.9436,
+      "map_at_100": 0.782714684544829,
+      "mrr_at_20": 0.975,
+      "ndcg_at_10": 0.7181600329199624,
+      "query_count": 100,
+      "query_ids_sha256": "611d3935a46116f5b298e74dbdbdc05880fa8c710ef1c363e90ebca34293e0cd",
+      "query_support_cosine": 1.0,
+      "query_support_recall": 1.0,
+      "recall_at_100": 0.9016833602745925
+    }
+  }
+}
