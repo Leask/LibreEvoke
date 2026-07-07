@@ -288,6 +288,9 @@ def parse_args() -> argparse.Namespace:
                         default=0.0)
     parser.add_argument('--support-temperature', type=float, default=0.01)
     parser.add_argument('--eval-top-k', type=int, default=1000)
+    parser.add_argument('--emit-full-eval',
+                        action=argparse.BooleanOptionalAction,
+                        default=False)
     parser.add_argument('--native-active-dims', type=int, default=512)
     parser.add_argument('--project-batch-size', type=int, default=512)
     parser.add_argument('--overlap-regression-tolerance', type=float,
@@ -748,6 +751,23 @@ def evaluation_rows_from_examples(
                 'dataset': example.dataset,
                 'query_id': example.query_id,
                 'split': split,
+            })
+    return rows
+
+
+def full_evaluation_rows(
+    *,
+    tasks: dict[str, TaskData],
+) -> list[dict[str, Any]]:
+    rows = []
+    for dataset, task in sorted(tasks.items()):
+        for query_id in task.query_ids:
+            if query_id not in task.qrels:
+                continue
+            rows.append({
+                'dataset': dataset,
+                'query_id': query_id,
+                'split': 'full',
             })
     return rows
 
@@ -1903,6 +1923,10 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             examples=examples,
             tasks=tasks,
         ))
+    full_grouped = (
+        grouped_rows(full_evaluation_rows(tasks=tasks))
+        if args.emit_full_eval else {}
+    )
     example_counts = {
         split: len(items)
         for split, items in sorted(examples.items())
@@ -2059,6 +2083,25 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
                 rows_by_dataset=grouped.get(split, {}),
                 tasks=tasks,
             )
+    if args.emit_full_eval:
+        report, split_query_rows = evaluate_ranking_split_local(
+            args=args,
+            compiler=compiler,
+            device=device,
+            rows_by_dataset=full_grouped.get('full', {}),
+            split='full',
+            tasks=tasks,
+        )
+        split_reports['full'] = report
+        query_rows.extend(split_query_rows)
+        if args.swap_gate_max_dense_hit_loss_queries >= 0:
+            split_boundaries['full'] = evaluate_swap_summary_local(
+                args=args,
+                compiler=compiler,
+                device=device,
+                rows_by_dataset=full_grouped.get('full', {}),
+                tasks=tasks,
+            )
     test_baseline = split_source(split_reports['test'], 'p1_native')
     test_candidate = split_source(
         split_reports['test'],
@@ -2154,12 +2197,14 @@ def fmt(value: Any) -> str:
 
 def metric_table(macro: dict[str, dict[str, float]]) -> list[str]:
     rows = [
-        '| Source | CUB | O@100 | O@256 | NDCG@10 | MAP@100 | R@100 | MRR@20 |',
-        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
+        '| Source | CUB | O@10 | O@50 | O@100 | O@256 | NDCG@10 | MAP@100 | R@100 | MRR@20 |',
+        '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |',
     ]
     for source, row in sorted(macro.items()):
         rows.append(
             f"| `{source}` | {fmt(row.get('recall_at_1000'))} | "
+            f"{fmt(row.get('dense_overlap_at_10'))} | "
+            f"{fmt(row.get('dense_overlap_at_50'))} | "
             f"{fmt(row.get('dense_overlap_at_100'))} | "
             f"{fmt(row.get('dense_overlap_at_256'))} | "
             f"{fmt(row.get('ndcg_at_10'))} | "
@@ -2168,6 +2213,21 @@ def metric_table(macro: dict[str, dict[str, float]]) -> list[str]:
             f"{fmt(row.get('mrr_at_20'))} |"
         )
     return rows
+
+
+def split_delta_payload(
+    *,
+    payload: dict[str, Any],
+    split: str,
+) -> dict[str, float]:
+    config = payload.get('config', {})
+    candidate_source = str(config.get('candidate_source_name', ''))
+    macro = payload.get('splits', {}).get(split, {}).get('macro', {})
+    baseline = macro.get('p1_native', {})
+    candidate = macro.get(candidate_source, {})
+    if not baseline or not candidate:
+        return {}
+    return metric_deltas(baseline, candidate)
 
 
 def render_report(path: Path, *, payload: dict[str, Any]) -> None:
@@ -2206,6 +2266,25 @@ def render_report(path: Path, *, payload: dict[str, Any]) -> None:
         json.dumps(deltas, indent=2, sort_keys=True),
         '```',
         '',
+    ]
+    if 'full' in payload.get('splits', {}):
+        lines.extend([
+            '## Full Macro',
+            '',
+            *metric_table(payload['splits']['full']['macro']),
+            '',
+            '## Full Deltas vs P1',
+            '',
+            '```json',
+            json.dumps(
+                split_delta_payload(payload=payload, split='full'),
+                indent=2,
+                sort_keys=True,
+            ),
+            '```',
+            '',
+        ])
+    lines.extend([
         '## Split Boundary Summaries',
         '',
         '```json',
@@ -2229,7 +2308,7 @@ def render_report(path: Path, *, payload: dict[str, Any]) -> None:
         '',
         conclusion(payload),
         '',
-    ]
+    ])
     path.write_text('\n'.join(lines), encoding='utf-8')
 
 
