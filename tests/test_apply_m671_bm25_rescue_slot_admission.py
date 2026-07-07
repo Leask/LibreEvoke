@@ -69,5 +69,11 @@ def test_m671_writes_eval_style_outputs(tmp_path) -> None:
 
     assert eval_payload['schema'] == 'm671_eval_style_summary_v1'
     assert eval_payload['summary']['query_count'] == 1
+    assert eval_payload['query_set']['query_count'] == 1
+    assert 'query_ids_sha256' in eval_payload['query_set']
+    assert (
+        eval_payload['summary']['query_ids_sha256']
+        == eval_payload['query_set']['query_ids_sha256']
+    )
     assert eval_payload['summary']['recall_at_100'] == 1.0
     assert baseline_payload['summary']['recall_at_100'] == 0.0

@@ -28,6 +28,16 @@ def summary(
     }
 
 
+def query_rows(*query_ids: str) -> list[dict]:
+    return [
+        {
+            'metrics': {'recall_at_100': 1.0},
+            'query_id': query_id,
+        }
+        for query_id in query_ids
+    ]
+
+
 def test_compile_surface_combines_baselines_and_native_rows(
     tmp_path: Path,
 ) -> None:
@@ -44,12 +54,12 @@ def test_compile_surface_combines_baselines_and_native_rows(
                     ndcg=0.2,
                     recall=0.3,
                     mrr=0.4,
-                )},
+                ), 'query_rows': query_rows('q1', 'q2')},
                 {'source': 'dense', 'summary': summary(
                     ndcg=0.5,
                     recall=0.6,
                     mrr=0.7,
-                )},
+                ), 'query_rows': query_rows('q1', 'q2')},
             ],
         },
     )
@@ -61,12 +71,15 @@ def test_compile_surface_combines_baselines_and_native_rows(
         ndcg, recall, mrr, overlap = values
         write_json(
             eval_root / surface / dataset / source / 'eval.json',
-            {'summary': summary(
-                ndcg=ndcg,
-                recall=recall,
-                mrr=mrr,
-                overlap=overlap,
-            )},
+            {
+                'query_rows': query_rows('q1', 'q2'),
+                'summary': summary(
+                    ndcg=ndcg,
+                    recall=recall,
+                    mrr=mrr,
+                    overlap=overlap,
+                ),
+            },
         )
 
     payload = compile_surface(argparse.Namespace(
@@ -104,6 +117,7 @@ def test_compile_surface_combines_baselines_and_native_rows(
     assert payload['macro_by_split']['clean_heldout'] == {}
     assert payload['rows'][0]['split'] == 'seen_regression'
     assert payload['query_count_consistency']['consistent'] is True
+    assert payload['query_identity_consistency']['consistent'] is True
 
 
 def test_compile_surface_tracks_clean_heldout_split(tmp_path: Path) -> None:
@@ -123,7 +137,7 @@ def test_compile_surface_tracks_clean_heldout_split(tmp_path: Path) -> None:
                         ndcg=base_ndcg,
                         recall=0.3,
                         mrr=0.4,
-                    )},
+                    ), 'query_rows': query_rows('q1', 'q2')},
                 ],
             },
         )
@@ -134,12 +148,15 @@ def test_compile_surface_tracks_clean_heldout_split(tmp_path: Path) -> None:
         }.items():
             write_json(
                 eval_root / surface / dataset / source / 'eval.json',
-                {'summary': summary(
-                    ndcg=ndcg,
-                    recall=0.7,
-                    mrr=0.8,
-                    overlap=0.9,
-                )},
+                {
+                    'query_rows': query_rows('q1', 'q2'),
+                    'summary': summary(
+                        ndcg=ndcg,
+                        recall=0.7,
+                        mrr=0.8,
+                        overlap=0.9,
+                    ),
+                },
             )
 
     payload = compile_surface(argparse.Namespace(
@@ -209,3 +226,48 @@ def test_compile_surface_flags_query_count_mismatch(tmp_path: Path) -> None:
         'BM25': 2,
         'P1-a0125': 1,
     }
+
+
+def test_compile_surface_flags_query_identity_mismatch(
+    tmp_path: Path,
+) -> None:
+    baseline_root = tmp_path / 'baselines'
+    eval_root = tmp_path / 'evals'
+    dataset = 'nfcorpus'
+    surface = 'smoke'
+
+    write_json(
+        baseline_root / dataset / 'baselines.json',
+        {
+            'rows': [
+                {
+                    'query_rows': query_rows('q1', 'q2'),
+                    'source': 'bm25',
+                    'summary': summary(ndcg=0.2, recall=0.3, mrr=0.4),
+                },
+            ],
+        },
+    )
+    write_json(
+        eval_root / surface / dataset / 'P1-a0125' / 'eval.json',
+        {
+            'query_rows': query_rows('q1', 'q3'),
+            'summary': summary(ndcg=0.3, recall=0.4, mrr=0.5),
+        },
+    )
+
+    payload = compile_surface(argparse.Namespace(
+        baseline_root=baseline_root,
+        clean_heldout_datasets='',
+        datasets=dataset,
+        default_split='seen_regression',
+        eval_root=eval_root,
+        seen_datasets=dataset,
+        sources='P1-a0125',
+        surface=surface,
+    ))
+
+    identity = payload['query_identity_consistency']
+    assert identity['consistent'] is False
+    assert identity['checked'] is True
+    assert identity['mismatched'][0]['dataset'] == dataset

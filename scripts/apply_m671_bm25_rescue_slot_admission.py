@@ -10,6 +10,7 @@ not use qrels for admission.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import sys
 import time
@@ -64,6 +65,23 @@ def dataset_query_counts(rows: list[dict[str, Any]]) -> dict[str, int]:
     }
 
 
+def dataset_query_sets(rows: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    grouped: dict[str, set[str]] = {}
+    for row in rows:
+        grouped.setdefault(str(row['dataset']), set()).add(str(row['query_id']))
+    result = {}
+    for dataset, query_ids in sorted(grouped.items()):
+        digest = hashlib.sha256()
+        for query_id in sorted(query_ids):
+            digest.update(query_id.encode('utf-8'))
+            digest.update(b'\0')
+        result[dataset] = {
+            'query_count': len(query_ids),
+            'query_ids_sha256': digest.hexdigest(),
+        }
+    return result
+
+
 def write_eval_style_outputs(
     *,
     eval_root: Path,
@@ -74,16 +92,21 @@ def write_eval_style_outputs(
 ) -> list[str]:
     written = []
     query_counts = payload['dataset_query_counts']
+    query_sets = payload['dataset_query_sets']
     for dataset, summary in payload[metrics_key]['dataset_macro'].items():
         output_path = eval_root / surface / dataset / source_label / 'eval.json'
         output_path.parent.mkdir(parents=True, exist_ok=True)
         eval_summary = dict(summary)
         eval_summary['query_count'] = int(query_counts.get(dataset, 0))
+        query_set = query_sets.get(dataset)
+        if query_set:
+            eval_summary['query_ids_sha256'] = query_set['query_ids_sha256']
         output_path.write_text(
             json.dumps({
                 'admission_feature': payload['admission_feature'],
                 'input_jsonl': payload['input_jsonl'],
                 'preserve_top_k': payload['preserve_top_k'],
+                'query_set': query_set,
                 'schema': 'm671_eval_style_summary_v1',
                 'source': source_label,
                 'summary': eval_summary,
@@ -116,6 +139,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         'candidate': candidate,
         'created_at_unix': time.time(),
         'dataset_query_counts': dataset_query_counts(rows),
+        'dataset_query_sets': dataset_query_sets(rows),
         'elapsed_seconds': time.monotonic() - started,
         'guard': guard,
         'input_jsonl': [str(path) for path in args.input_jsonl],

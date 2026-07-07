@@ -10,6 +10,7 @@ lifecycle while still using native database query execution.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import sys
@@ -1525,6 +1526,18 @@ def mean(values: list[float]) -> float:
     return sum(values) / len(values) if values else 0.0
 
 
+def query_set_identity(query_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    query_ids = sorted(str(row['query_id']) for row in query_rows)
+    digest = hashlib.sha256()
+    for query_id in query_ids:
+        digest.update(query_id.encode('utf-8'))
+        digest.update(b'\0')
+    return {
+        'query_count': len(query_ids),
+        'query_ids_sha256': digest.hexdigest(),
+    }
+
+
 def render_markdown(path: Path, payload: dict[str, Any]) -> None:
     summary = payload['summary']
     lines = [
@@ -1820,6 +1833,9 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     )
     summary['elapsed_s'] = time.monotonic() - started
     summary['query_count'] = len(query_rows)
+    summary['query_ids_sha256'] = query_set_identity(
+        query_rows,
+    )['query_ids_sha256']
 
     return {
         'base_schema': args.base_schema,
@@ -1847,6 +1863,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         'query_ids_file': (
             str(args.query_ids_file) if args.query_ids_file else None
         ),
+        'query_set': query_set_identity(query_rows),
         'query_rows': query_rows,
         'semantic_backend': args.semantic_backend,
         'semantic_weight': args.semantic_weight,

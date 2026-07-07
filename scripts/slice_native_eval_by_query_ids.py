@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -32,6 +33,18 @@ def mean(values: list[float]) -> float | None:
     return sum(values) / len(values) if values else None
 
 
+def query_set_identity(query_rows: list[dict[str, Any]]) -> dict[str, Any]:
+    query_ids = sorted(str(row.get('query_id')) for row in query_rows)
+    digest = hashlib.sha256()
+    for query_id in query_ids:
+        digest.update(query_id.encode('utf-8'))
+        digest.update(b'\0')
+    return {
+        'query_count': len(query_ids),
+        'query_ids_sha256': digest.hexdigest(),
+    }
+
+
 def recompute_summary(query_rows: list[dict[str, Any]]) -> dict[str, Any]:
     metric_keys = sorted({
         key
@@ -47,7 +60,9 @@ def recompute_summary(query_rows: list[dict[str, Any]]) -> dict[str, Any]:
         ])
         for key in metric_keys
     }
-    summary['query_count'] = len(query_rows)
+    identity = query_set_identity(query_rows)
+    summary['query_count'] = identity['query_count']
+    summary['query_ids_sha256'] = identity['query_ids_sha256']
     return summary
 
 
@@ -92,6 +107,7 @@ def slice_payload(payload: dict[str, Any], *, query_ids: set[str]) -> dict[str, 
         )
         sliced['query_rows'] = query_rows
         sliced['summary'] = recompute_summary(query_rows)
+        sliced['query_set'] = query_set_identity(query_rows)
     else:
         raise ValueError('input JSON has neither rows nor query_rows')
     sliced['query_ids_file'] = None

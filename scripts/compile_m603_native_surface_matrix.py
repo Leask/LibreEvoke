@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -63,6 +64,43 @@ def read_json(path: Path) -> dict[str, Any]:
     return json.loads(path.read_text(encoding='utf-8'))
 
 
+def query_set_identity(query_rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    if not query_rows:
+        return None
+    query_ids = sorted(str(row.get('query_id')) for row in query_rows)
+    digest = hashlib.sha256()
+    for query_id in query_ids:
+        digest.update(query_id.encode('utf-8'))
+        digest.update(b'\0')
+    return {
+        'query_count': len(query_ids),
+        'query_ids_sha256': digest.hexdigest(),
+    }
+
+
+def extract_query_set(
+    payload: dict[str, Any],
+    row: dict[str, Any] | None = None,
+) -> dict[str, Any] | None:
+    source = row if row is not None else payload
+    if isinstance(source.get('query_rows'), list):
+        return query_set_identity(source['query_rows'])
+    if isinstance(source.get('query_set'), dict):
+        query_set = source['query_set']
+        if query_set.get('query_ids_sha256'):
+            return {
+                'query_count': int(query_set.get('query_count', 0)),
+                'query_ids_sha256': str(query_set['query_ids_sha256']),
+            }
+    summary = source.get('summary') if isinstance(source, dict) else None
+    if isinstance(summary, dict) and summary.get('query_ids_sha256'):
+        return {
+            'query_count': int(summary.get('query_count', 0)),
+            'query_ids_sha256': str(summary['query_ids_sha256']),
+        }
+    return None
+
+
 def source_label(source: str) -> str:
     aliases = {
         'bm25': 'BM25',
@@ -85,6 +123,7 @@ def load_baselines(
         rows.append({
             'dataset': dataset,
             'path': str(path),
+            'query_set': extract_query_set(payload, row),
             'split': split,
             'source': source,
             'status': 'ok',
@@ -108,6 +147,7 @@ def load_native_sources(
         rows.append({
             'dataset': dataset,
             'path': str(path),
+            'query_set': extract_query_set(payload),
             'split': split,
             'source': source,
             'status': 'ok',
@@ -206,6 +246,55 @@ def query_count_consistency(
     }
 
 
+def query_identity_consistency(rows: list[dict[str, Any]]) -> dict[str, Any]:
+    datasets = sorted({str(row['dataset']) for row in rows})
+    by_dataset: dict[str, Any] = {}
+    missing = []
+    mismatched = []
+    for dataset in datasets:
+        dataset_rows = [
+            row
+            for row in rows
+            if row['dataset'] == dataset
+        ]
+        source_hashes = {}
+        source_counts = {}
+        missing_sources = []
+        for row in dataset_rows:
+            query_set = row.get('query_set')
+            source = str(row['source'])
+            if not query_set:
+                missing_sources.append(source)
+                continue
+            source_hashes[source] = str(query_set['query_ids_sha256'])
+            source_counts[source] = int(query_set.get('query_count', 0))
+        unique_hashes = sorted(set(source_hashes.values()))
+        dataset_ok = not missing_sources and len(unique_hashes) <= 1
+        by_dataset[dataset] = {
+            'consistent': dataset_ok,
+            'missing_sources': missing_sources,
+            'query_counts': source_counts,
+            'query_hashes': source_hashes,
+        }
+        if missing_sources:
+            missing.append({
+                'dataset': dataset,
+                'sources': missing_sources,
+            })
+        if len(unique_hashes) > 1:
+            mismatched.append({
+                'dataset': dataset,
+                'query_hashes': source_hashes,
+            })
+    return {
+        'by_dataset': by_dataset,
+        'checked': not missing,
+        'consistent': not missing and not mismatched,
+        'missing': missing,
+        'mismatched': mismatched,
+    }
+
+
 def recommendation(macro: dict[str, dict[str, Any]]) -> str:
     a010 = macro.get('P1-a010')
     a0125 = macro.get('P1-a0125')
@@ -259,6 +348,14 @@ def render_markdown(path: Path, payload: dict[str, Any]) -> None:
             (
                 '- Warning: source query counts differ; this matrix is not an '
                 'apples-to-apples promotion surface.'
+            ),
+        ])
+    identity = payload.get('query_identity_consistency', {})
+    if identity and not identity.get('consistent', True):
+        lines.extend([
+            (
+                '- Warning: source query identities differ or are missing; '
+                'this matrix is not a same-query promotion surface.'
             ),
         ])
     lines.extend([
@@ -388,6 +485,7 @@ def compile_surface(args: argparse.Namespace) -> dict[str, Any]:
             'schema': 'm603_native_surface_matrix_v2',
         },
         'query_count_consistency': query_count_consistency(macro),
+        'query_identity_consistency': query_identity_consistency(rows),
         'recommendation': recommendation(macro),
         'rows': rows,
         'surface': args.surface,
