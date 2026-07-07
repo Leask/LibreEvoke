@@ -1,0 +1,3750 @@
+{
+  "config": {
+    "m683_oracle_rows": "runs/m683_support_safe_boundary_crossing_v1/m683_oracle_rows.jsonl",
+    "m687_summary": "runs/m687_metric_aware_atom_gate_v1/m687_summary.json",
+    "tolerance": 1e-12,
+    "top95_floors": [
+      0.97,
+      0.988,
+      0.997,
+      1.0
+    ]
+  },
+  "created_at_unix": 1783430680.467972,
+  "elapsed_seconds": 0.11113954201573506,
+  "floors": {
+    "0.97": {
+      "by_dataset": {
+        "climate-fever": {
+          "atom_recall": 0,
+          "rank_recall": 2,
+          "rows": 2,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 2
+        },
+        "cqadupstack": {
+          "atom_recall": 1,
+          "rank_recall": 10,
+          "rows": 11,
+          "safe_atom_recall": 1,
+          "safe_rank_recall": 10
+        },
+        "dbpedia-entity": {
+          "atom_recall": 1,
+          "rank_recall": 20,
+          "rows": 20,
+          "safe_atom_recall": 1,
+          "safe_rank_recall": 20
+        },
+        "fiqa": {
+          "atom_recall": 0,
+          "rank_recall": 2,
+          "rows": 2,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 2
+        },
+        "msmarco": {
+          "atom_recall": 0,
+          "rank_recall": 8,
+          "rows": 8,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 8
+        },
+        "nfcorpus": {
+          "atom_recall": 7,
+          "rank_recall": 17,
+          "rows": 20,
+          "safe_atom_recall": 6,
+          "safe_rank_recall": 17
+        },
+        "scidocs": {
+          "atom_recall": 1,
+          "rank_recall": 10,
+          "rows": 10,
+          "safe_atom_recall": 1,
+          "safe_rank_recall": 10
+        },
+        "scifact": {
+          "atom_recall": 0,
+          "rank_recall": 1,
+          "rows": 1,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 1
+        },
+        "trec-covid": {
+          "atom_recall": 4,
+          "rank_recall": 16,
+          "rows": 18,
+          "safe_atom_recall": 3,
+          "safe_rank_recall": 16
+        },
+        "webis-touche2020": {
+          "atom_recall": 0,
+          "rank_recall": 5,
+          "rows": 5,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 5
+        }
+      },
+      "event_rows": [
+        {
+          "dataset": "climate-fever",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "199"
+        },
+        {
+          "dataset": "climate-fever",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "72"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_12834"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_19971"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "android_21151"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_21515"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_33894"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_39137"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_44220"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_54175"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_6815"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_82440"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_834"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009022"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009039"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009061"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009062"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2010004"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120311"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120331"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120332"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120412"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120511"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120512"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120521"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012325"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012372"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012385"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012390"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "INEX_XER-63"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_XER-65"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_XER-72"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_XER-86"
+        },
+        {
+          "dataset": "fiqa",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "3724"
+        },
+        {
+          "dataset": "fiqa",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "8539"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1106007"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1113437"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1114646"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1117099"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1121402"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "443396"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "451602"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "833860"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "PLAIN-1050"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-1109"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "PLAIN-12"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-175"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-207"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-217"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-248"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "PLAIN-270"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-344"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-44"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-531"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-561"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-583"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "PLAIN-623"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "PLAIN-660"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-68"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "PLAIN-711"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-827"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-91"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-913"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "04e4034344bda5c97015ea634e6eb1b65ef3a898"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "281b6888d5df1dddb350fac4e9be5c8272519109"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "2bd338ef8751b62d23e53fbb44d67042d634da2f"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "370fda29c5aaff285311a87824c5f28db33da021"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "3a63667284dc8b9687ed1620406030bfe39af3c9"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "7b6652910c5cc0df9ff6bc91912a02e58a742d26"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "7db20fcc1d71edc32c365f145148d24b9f1427a5"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "8ff6581f94c366e34c6f2d55806f7781194c33c8"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "a22e737d38a1bc671893a7ed341aba436571097a"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "fd4537b92ab9fa7c653e9e5b9c4f815914a498c0"
+        },
+        {
+          "dataset": "scifact",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "128"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "10"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "11"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "12"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "15"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "18"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "2"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "23"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "3"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "32"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "33"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "35"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "41"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "42"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "43"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "49"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "7"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "9"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "10"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "13"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "26"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "29"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "49"
+        }
+      ],
+      "overlap": {
+        "atom_recall_only": 6,
+        "rank_recall_only": 83,
+        "recall_overlap": 8,
+        "safe_atom_recall_only": 4,
+        "safe_rank_recall_only": 83,
+        "safe_recall_overlap": 8
+      },
+      "sources": {
+        "m683_m674": {
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "map_at_100": 0.00034072545527322353,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.005323034015162232
+          },
+          "mean_top95_overlap": 1.0,
+          "recall_bearing_rows": 94,
+          "recall_bearing_share": 0.07004470938897168,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 94,
+          "safe_recall_bearing_share": 0.07004470938897168,
+          "safe_rows": 1342,
+          "safe_share": 1.0
+        },
+        "m683_rank_safe_oracle": {
+          "mean_delta": {
+            "candidate_upper_bound": 0.00038988041502791644,
+            "map_at_100": 0.001102014625858996,
+            "mrr_at_20": 0.00026332689061715097,
+            "ndcg_at_10": 0.0005480955707109615,
+            "recall_at_100": 0.004933979022207535
+          },
+          "mean_top95_overlap": 0.9979370931053416,
+          "recall_bearing_rows": 91,
+          "recall_bearing_share": 0.06780923994038748,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 91,
+          "safe_recall_bearing_share": 0.06780923994038748,
+          "safe_rows": 1342,
+          "safe_share": 1.0
+        },
+        "m683_support_safe_oracle": {
+          "mean_delta": {
+            "candidate_upper_bound": 0.0004449040480222538,
+            "map_at_100": 0.0011799235266281684,
+            "mrr_at_20": 0.00026332689061715097,
+            "ndcg_at_10": 0.0003447760204087604,
+            "recall_at_100": 0.00519011410553257
+          },
+          "mean_top95_overlap": 0.9977959055612206,
+          "recall_bearing_rows": 99,
+          "recall_bearing_share": 0.07377049180327869,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 89,
+          "safe_recall_bearing_share": 0.06631892697466468,
+          "safe_rows": 1328,
+          "safe_share": 0.9895678092399404
+        },
+        "m687_atom_delta_all": {
+          "mean_delta": {
+            "candidate_upper_bound": -0.00016448160346175798,
+            "map_at_100": -7.750495559502303e-05,
+            "mrr_at_20": 2.402973111748425e-05,
+            "ndcg_at_10": -0.0001379840403044332,
+            "recall_at_100": 0.0003022636644471936
+          },
+          "mean_top95_overlap": 0.9936779355243549,
+          "recall_bearing_rows": 14,
+          "recall_bearing_share": 0.010432190760059613,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 12,
+          "safe_recall_bearing_share": 0.00894187779433681,
+          "safe_rows": 1289,
+          "safe_share": 0.9605067064083458
+        }
+      }
+    },
+    "0.988": {
+      "by_dataset": {
+        "climate-fever": {
+          "atom_recall": 0,
+          "rank_recall": 2,
+          "rows": 2,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 1
+        },
+        "cqadupstack": {
+          "atom_recall": 1,
+          "rank_recall": 10,
+          "rows": 11,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 2
+        },
+        "dbpedia-entity": {
+          "atom_recall": 1,
+          "rank_recall": 20,
+          "rows": 20,
+          "safe_atom_recall": 1,
+          "safe_rank_recall": 13
+        },
+        "fiqa": {
+          "atom_recall": 0,
+          "rank_recall": 2,
+          "rows": 2,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 0
+        },
+        "msmarco": {
+          "atom_recall": 0,
+          "rank_recall": 8,
+          "rows": 8,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 3
+        },
+        "nfcorpus": {
+          "atom_recall": 7,
+          "rank_recall": 17,
+          "rows": 20,
+          "safe_atom_recall": 5,
+          "safe_rank_recall": 2
+        },
+        "scidocs": {
+          "atom_recall": 1,
+          "rank_recall": 10,
+          "rows": 10,
+          "safe_atom_recall": 1,
+          "safe_rank_recall": 4
+        },
+        "scifact": {
+          "atom_recall": 0,
+          "rank_recall": 1,
+          "rows": 1,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 0
+        },
+        "trec-covid": {
+          "atom_recall": 4,
+          "rank_recall": 16,
+          "rows": 18,
+          "safe_atom_recall": 3,
+          "safe_rank_recall": 7
+        },
+        "webis-touche2020": {
+          "atom_recall": 0,
+          "rank_recall": 5,
+          "rows": 5,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 3
+        }
+      },
+      "event_rows": [
+        {
+          "dataset": "climate-fever",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "199"
+        },
+        {
+          "dataset": "climate-fever",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "72"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_12834"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_19971"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_21151"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_21515"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_33894"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_39137"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_44220"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_54175"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_6815"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_82440"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_834"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009022"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009039"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009061"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009062"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2010004"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120311"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120331"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120332"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120412"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120511"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120512"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120521"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012325"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012372"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012385"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012390"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "INEX_XER-63"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_XER-65"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_XER-72"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_XER-86"
+        },
+        {
+          "dataset": "fiqa",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "3724"
+        },
+        {
+          "dataset": "fiqa",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "8539"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1106007"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1113437"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1114646"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1117099"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1121402"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "443396"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "451602"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "833860"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "PLAIN-1050"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-1109"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "PLAIN-12"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-175"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-207"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-217"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-248"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "PLAIN-270"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-344"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-44"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-531"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-561"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-583"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "PLAIN-623"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-660"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-68"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "PLAIN-711"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-827"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-91"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-913"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "04e4034344bda5c97015ea634e6eb1b65ef3a898"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "281b6888d5df1dddb350fac4e9be5c8272519109"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "2bd338ef8751b62d23e53fbb44d67042d634da2f"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "370fda29c5aaff285311a87824c5f28db33da021"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "3a63667284dc8b9687ed1620406030bfe39af3c9"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "7b6652910c5cc0df9ff6bc91912a02e58a742d26"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "7db20fcc1d71edc32c365f145148d24b9f1427a5"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "8ff6581f94c366e34c6f2d55806f7781194c33c8"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "a22e737d38a1bc671893a7ed341aba436571097a"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "fd4537b92ab9fa7c653e9e5b9c4f815914a498c0"
+        },
+        {
+          "dataset": "scifact",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "128"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "10"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "11"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "12"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "15"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "18"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "2"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "23"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "3"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "32"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "33"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "35"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "41"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "42"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "43"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "49"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "7"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "9"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "10"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "13"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "26"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "29"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "49"
+        }
+      ],
+      "overlap": {
+        "atom_recall_only": 6,
+        "rank_recall_only": 83,
+        "recall_overlap": 8,
+        "safe_atom_recall_only": 8,
+        "safe_rank_recall_only": 33,
+        "safe_recall_overlap": 2
+      },
+      "sources": {
+        "m683_m674": {
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "map_at_100": 0.00034072545527322353,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.005323034015162232
+          },
+          "mean_top95_overlap": 1.0,
+          "recall_bearing_rows": 94,
+          "recall_bearing_share": 0.07004470938897168,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 94,
+          "safe_recall_bearing_share": 0.07004470938897168,
+          "safe_rows": 1342,
+          "safe_share": 1.0
+        },
+        "m683_rank_safe_oracle": {
+          "mean_delta": {
+            "candidate_upper_bound": 0.00038988041502791644,
+            "map_at_100": 0.001102014625858996,
+            "mrr_at_20": 0.00026332689061715097,
+            "ndcg_at_10": 0.0005480955707109615,
+            "recall_at_100": 0.004933979022207535
+          },
+          "mean_top95_overlap": 0.9979370931053416,
+          "recall_bearing_rows": 91,
+          "recall_bearing_share": 0.06780923994038748,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 35,
+          "safe_recall_bearing_share": 0.02608047690014903,
+          "safe_rows": 1246,
+          "safe_share": 0.9284649776453056
+        },
+        "m683_support_safe_oracle": {
+          "mean_delta": {
+            "candidate_upper_bound": 0.0004449040480222538,
+            "map_at_100": 0.0011799235266281684,
+            "mrr_at_20": 0.00026332689061715097,
+            "ndcg_at_10": 0.0003447760204087604,
+            "recall_at_100": 0.00519011410553257
+          },
+          "mean_top95_overlap": 0.9977959055612206,
+          "recall_bearing_rows": 99,
+          "recall_bearing_share": 0.07377049180327869,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 33,
+          "safe_recall_bearing_share": 0.02459016393442623,
+          "safe_rows": 1232,
+          "safe_share": 0.9180327868852459
+        },
+        "m687_atom_delta_all": {
+          "mean_delta": {
+            "candidate_upper_bound": -0.00016448160346175798,
+            "map_at_100": -7.750495559502303e-05,
+            "mrr_at_20": 2.402973111748425e-05,
+            "ndcg_at_10": -0.0001379840403044332,
+            "recall_at_100": 0.0003022636644471936
+          },
+          "mean_top95_overlap": 0.9936779355243549,
+          "recall_bearing_rows": 14,
+          "recall_bearing_share": 0.010432190760059613,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 10,
+          "safe_recall_bearing_share": 0.007451564828614009,
+          "safe_rows": 1194,
+          "safe_share": 0.8897168405365127
+        }
+      }
+    },
+    "0.997": {
+      "by_dataset": {
+        "climate-fever": {
+          "atom_recall": 0,
+          "rank_recall": 2,
+          "rows": 2,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 0
+        },
+        "cqadupstack": {
+          "atom_recall": 1,
+          "rank_recall": 10,
+          "rows": 11,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 0
+        },
+        "dbpedia-entity": {
+          "atom_recall": 1,
+          "rank_recall": 20,
+          "rows": 20,
+          "safe_atom_recall": 1,
+          "safe_rank_recall": 4
+        },
+        "fiqa": {
+          "atom_recall": 0,
+          "rank_recall": 2,
+          "rows": 2,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 0
+        },
+        "msmarco": {
+          "atom_recall": 0,
+          "rank_recall": 8,
+          "rows": 8,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 0
+        },
+        "nfcorpus": {
+          "atom_recall": 7,
+          "rank_recall": 17,
+          "rows": 20,
+          "safe_atom_recall": 2,
+          "safe_rank_recall": 0
+        },
+        "scidocs": {
+          "atom_recall": 1,
+          "rank_recall": 10,
+          "rows": 10,
+          "safe_atom_recall": 1,
+          "safe_rank_recall": 0
+        },
+        "scifact": {
+          "atom_recall": 0,
+          "rank_recall": 1,
+          "rows": 1,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 0
+        },
+        "trec-covid": {
+          "atom_recall": 4,
+          "rank_recall": 16,
+          "rows": 18,
+          "safe_atom_recall": 1,
+          "safe_rank_recall": 3
+        },
+        "webis-touche2020": {
+          "atom_recall": 0,
+          "rank_recall": 5,
+          "rows": 5,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 1
+        }
+      },
+      "event_rows": [
+        {
+          "dataset": "climate-fever",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "199"
+        },
+        {
+          "dataset": "climate-fever",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "72"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_12834"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_19971"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_21151"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_21515"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_33894"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_39137"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_44220"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_54175"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_6815"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_82440"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_834"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009022"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009039"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009061"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009062"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2010004"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120311"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120331"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120332"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120412"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120511"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120512"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120521"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012325"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012372"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012385"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012390"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "INEX_XER-63"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_XER-65"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_XER-72"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_XER-86"
+        },
+        {
+          "dataset": "fiqa",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "3724"
+        },
+        {
+          "dataset": "fiqa",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "8539"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1106007"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1113437"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1114646"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1117099"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1121402"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "443396"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "451602"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "833860"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-1050"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-1109"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-12"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-175"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-207"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-217"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-248"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "PLAIN-270"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-344"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-44"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-531"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-561"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-583"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-623"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-660"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-68"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "PLAIN-711"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-827"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-91"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-913"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "04e4034344bda5c97015ea634e6eb1b65ef3a898"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "281b6888d5df1dddb350fac4e9be5c8272519109"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "2bd338ef8751b62d23e53fbb44d67042d634da2f"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "370fda29c5aaff285311a87824c5f28db33da021"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "3a63667284dc8b9687ed1620406030bfe39af3c9"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "7b6652910c5cc0df9ff6bc91912a02e58a742d26"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "7db20fcc1d71edc32c365f145148d24b9f1427a5"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "8ff6581f94c366e34c6f2d55806f7781194c33c8"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "a22e737d38a1bc671893a7ed341aba436571097a"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "fd4537b92ab9fa7c653e9e5b9c4f815914a498c0"
+        },
+        {
+          "dataset": "scifact",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "128"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "10"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "11"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "12"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "15"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "18"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "2"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "23"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "3"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "32"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "33"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "35"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "41"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "42"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "43"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "49"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "7"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "9"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "10"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "13"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "26"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "29"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "49"
+        }
+      ],
+      "overlap": {
+        "atom_recall_only": 6,
+        "rank_recall_only": 83,
+        "recall_overlap": 8,
+        "safe_atom_recall_only": 5,
+        "safe_rank_recall_only": 8,
+        "safe_recall_overlap": 0
+      },
+      "sources": {
+        "m683_m674": {
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "map_at_100": 0.00034072545527322353,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.005323034015162232
+          },
+          "mean_top95_overlap": 1.0,
+          "recall_bearing_rows": 94,
+          "recall_bearing_share": 0.07004470938897168,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 94,
+          "safe_recall_bearing_share": 0.07004470938897168,
+          "safe_rows": 1342,
+          "safe_share": 1.0
+        },
+        "m683_rank_safe_oracle": {
+          "mean_delta": {
+            "candidate_upper_bound": 0.00038988041502791644,
+            "map_at_100": 0.001102014625858996,
+            "mrr_at_20": 0.00026332689061715097,
+            "ndcg_at_10": 0.0005480955707109615,
+            "recall_at_100": 0.004933979022207535
+          },
+          "mean_top95_overlap": 0.9979370931053416,
+          "recall_bearing_rows": 91,
+          "recall_bearing_share": 0.06780923994038748,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 8,
+          "safe_recall_bearing_share": 0.005961251862891207,
+          "safe_rows": 1175,
+          "safe_share": 0.875558867362146
+        },
+        "m683_support_safe_oracle": {
+          "mean_delta": {
+            "candidate_upper_bound": 0.0004449040480222538,
+            "map_at_100": 0.0011799235266281684,
+            "mrr_at_20": 0.00026332689061715097,
+            "ndcg_at_10": 0.0003447760204087604,
+            "recall_at_100": 0.00519011410553257
+          },
+          "mean_top95_overlap": 0.9977959055612206,
+          "recall_bearing_rows": 99,
+          "recall_bearing_share": 0.07377049180327869,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 6,
+          "safe_recall_bearing_share": 0.004470938897168405,
+          "safe_rows": 1163,
+          "safe_share": 0.8666169895678092
+        },
+        "m687_atom_delta_all": {
+          "mean_delta": {
+            "candidate_upper_bound": -0.00016448160346175798,
+            "map_at_100": -7.750495559502303e-05,
+            "mrr_at_20": 2.402973111748425e-05,
+            "ndcg_at_10": -0.0001379840403044332,
+            "recall_at_100": 0.0003022636644471936
+          },
+          "mean_top95_overlap": 0.9936779355243549,
+          "recall_bearing_rows": 14,
+          "recall_bearing_share": 0.010432190760059613,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 5,
+          "safe_recall_bearing_share": 0.0037257824143070045,
+          "safe_rows": 635,
+          "safe_share": 0.4731743666169896
+        }
+      }
+    },
+    "1": {
+      "by_dataset": {
+        "climate-fever": {
+          "atom_recall": 0,
+          "rank_recall": 2,
+          "rows": 2,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 0
+        },
+        "cqadupstack": {
+          "atom_recall": 1,
+          "rank_recall": 10,
+          "rows": 11,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 0
+        },
+        "dbpedia-entity": {
+          "atom_recall": 1,
+          "rank_recall": 20,
+          "rows": 20,
+          "safe_atom_recall": 1,
+          "safe_rank_recall": 4
+        },
+        "fiqa": {
+          "atom_recall": 0,
+          "rank_recall": 2,
+          "rows": 2,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 0
+        },
+        "msmarco": {
+          "atom_recall": 0,
+          "rank_recall": 8,
+          "rows": 8,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 0
+        },
+        "nfcorpus": {
+          "atom_recall": 7,
+          "rank_recall": 17,
+          "rows": 20,
+          "safe_atom_recall": 2,
+          "safe_rank_recall": 0
+        },
+        "scidocs": {
+          "atom_recall": 1,
+          "rank_recall": 10,
+          "rows": 10,
+          "safe_atom_recall": 1,
+          "safe_rank_recall": 0
+        },
+        "scifact": {
+          "atom_recall": 0,
+          "rank_recall": 1,
+          "rows": 1,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 0
+        },
+        "trec-covid": {
+          "atom_recall": 4,
+          "rank_recall": 16,
+          "rows": 18,
+          "safe_atom_recall": 1,
+          "safe_rank_recall": 3
+        },
+        "webis-touche2020": {
+          "atom_recall": 0,
+          "rank_recall": 5,
+          "rows": 5,
+          "safe_atom_recall": 0,
+          "safe_rank_recall": 1
+        }
+      },
+      "event_rows": [
+        {
+          "dataset": "climate-fever",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "199"
+        },
+        {
+          "dataset": "climate-fever",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "72"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_12834"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_19971"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_21151"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_21515"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_33894"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_39137"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_44220"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_54175"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_6815"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_82440"
+        },
+        {
+          "dataset": "cqadupstack",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "android_834"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009022"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009039"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009061"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2009062"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2010004"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120311"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120331"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120332"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120412"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120511"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120512"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-20120521"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012325"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012372"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012385"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_LD-2012390"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "INEX_XER-63"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_XER-65"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_XER-72"
+        },
+        {
+          "dataset": "dbpedia-entity",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "INEX_XER-86"
+        },
+        {
+          "dataset": "fiqa",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "3724"
+        },
+        {
+          "dataset": "fiqa",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "8539"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1106007"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1113437"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1114646"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1117099"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1121402"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "443396"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "451602"
+        },
+        {
+          "dataset": "msmarco",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "833860"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-1050"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-1109"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-12"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-175"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-207"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-217"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-248"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "PLAIN-270"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-344"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-44"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-531"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-561"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-583"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-623"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-660"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-68"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "PLAIN-711"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-827"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-91"
+        },
+        {
+          "dataset": "nfcorpus",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "PLAIN-913"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "04e4034344bda5c97015ea634e6eb1b65ef3a898"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "281b6888d5df1dddb350fac4e9be5c8272519109"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "2bd338ef8751b62d23e53fbb44d67042d634da2f"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "370fda29c5aaff285311a87824c5f28db33da021"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "3a63667284dc8b9687ed1620406030bfe39af3c9"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "7b6652910c5cc0df9ff6bc91912a02e58a742d26"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "7db20fcc1d71edc32c365f145148d24b9f1427a5"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "8ff6581f94c366e34c6f2d55806f7781194c33c8"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "a22e737d38a1bc671893a7ed341aba436571097a"
+        },
+        {
+          "dataset": "scidocs",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "fd4537b92ab9fa7c653e9e5b9c4f815914a498c0"
+        },
+        {
+          "dataset": "scifact",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "128"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "1"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "10"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "11"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "12"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "15"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "18"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "2"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "23"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "3"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "32"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": false,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "33"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "35"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "41"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "42"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "43"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "49"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": true,
+          "in_m687_atom_safe_recall": true,
+          "query_id": "7"
+        },
+        {
+          "dataset": "trec-covid",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "9"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": true,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "10"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "13"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "26"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "29"
+        },
+        {
+          "dataset": "webis-touche2020",
+          "in_m683_rank_recall": true,
+          "in_m683_rank_safe_recall": false,
+          "in_m687_atom_recall": false,
+          "in_m687_atom_safe_recall": false,
+          "query_id": "49"
+        }
+      ],
+      "overlap": {
+        "atom_recall_only": 6,
+        "rank_recall_only": 83,
+        "recall_overlap": 8,
+        "safe_atom_recall_only": 5,
+        "safe_rank_recall_only": 8,
+        "safe_recall_overlap": 0
+      },
+      "sources": {
+        "m683_m674": {
+          "mean_delta": {
+            "candidate_upper_bound": 0.0,
+            "map_at_100": 0.00034072545527322353,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.005323034015162232
+          },
+          "mean_top95_overlap": 1.0,
+          "recall_bearing_rows": 94,
+          "recall_bearing_share": 0.07004470938897168,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 94,
+          "safe_recall_bearing_share": 0.07004470938897168,
+          "safe_rows": 1342,
+          "safe_share": 1.0
+        },
+        "m683_rank_safe_oracle": {
+          "mean_delta": {
+            "candidate_upper_bound": 0.00038988041502791644,
+            "map_at_100": 0.001102014625858996,
+            "mrr_at_20": 0.00026332689061715097,
+            "ndcg_at_10": 0.0005480955707109615,
+            "recall_at_100": 0.004933979022207535
+          },
+          "mean_top95_overlap": 0.9979370931053416,
+          "recall_bearing_rows": 91,
+          "recall_bearing_share": 0.06780923994038748,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 8,
+          "safe_recall_bearing_share": 0.005961251862891207,
+          "safe_rows": 1175,
+          "safe_share": 0.875558867362146
+        },
+        "m683_support_safe_oracle": {
+          "mean_delta": {
+            "candidate_upper_bound": 0.0004449040480222538,
+            "map_at_100": 0.0011799235266281684,
+            "mrr_at_20": 0.00026332689061715097,
+            "ndcg_at_10": 0.0003447760204087604,
+            "recall_at_100": 0.00519011410553257
+          },
+          "mean_top95_overlap": 0.9977959055612206,
+          "recall_bearing_rows": 99,
+          "recall_bearing_share": 0.07377049180327869,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 6,
+          "safe_recall_bearing_share": 0.004470938897168405,
+          "safe_rows": 1163,
+          "safe_share": 0.8666169895678092
+        },
+        "m687_atom_delta_all": {
+          "mean_delta": {
+            "candidate_upper_bound": -0.00016448160346175798,
+            "map_at_100": -7.750495559502303e-05,
+            "mrr_at_20": 2.402973111748425e-05,
+            "ndcg_at_10": -0.0001379840403044332,
+            "recall_at_100": 0.0003022636644471936
+          },
+          "mean_top95_overlap": 0.9936779355243549,
+          "recall_bearing_rows": 14,
+          "recall_bearing_share": 0.010432190760059613,
+          "rows": 1342,
+          "safe_recall_bearing_rows": 5,
+          "safe_recall_bearing_share": 0.0037257824143070045,
+          "safe_rows": 635,
+          "safe_share": 0.4731743666169896
+        }
+      }
+    }
+  },
+  "interpretation": "M690 confirms a teacher/proposal gap: M683 retrieval-oracle has 91 recall-bearing rows at top95 floor 0.97, while M687 atom proposals have only 14. The next step should build a stronger recall-bearing proposal source, not another gate.",
+  "outputs": {
+    "json": "runs/m690_teacher_proposal_gap_v1/m690_summary.json",
+    "markdown": "runs/m690_teacher_proposal_gap_v1/m690_report.md"
+  },
+  "primary_floor_key": "0.97",
+  "schema": "m690_teacher_proposal_gap_v1",
+  "source_order": [
+    "m683_rank_safe_oracle",
+    "m683_support_safe_oracle",
+    "m683_m674",
+    "m687_atom_delta_all"
+  ]
+}
