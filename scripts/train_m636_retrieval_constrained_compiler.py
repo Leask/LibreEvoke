@@ -133,6 +133,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--m549-boundary-core-k', type=int, default=100)
     parser.add_argument('--m549-boundary-top-k', type=int, default=100)
     parser.add_argument('--m549-boundary-margin', type=float, default=0.0)
+    parser.add_argument('--dense-boundary-preservation-weight', type=float,
+                        default=0.0)
+    parser.add_argument('--dense-boundary-core-k', type=int, default=100)
+    parser.add_argument('--dense-boundary-top-k', type=int, default=100)
+    parser.add_argument('--dense-boundary-margin', type=float, default=0.0)
     parser.add_argument('--support-cosine-weight', type=float, default=2.0)
     parser.add_argument('--support-mse-weight', type=float, default=0.5)
     parser.add_argument('--soft-support-kl-weight', type=float, default=0.5)
@@ -541,6 +546,7 @@ def train_query_loss(
     pred_docs = compiler(root_docs)
     pred_query = compiler(root_query)
     scores = pred_docs @ pred_query[0]
+    dense_scores = root_docs @ root_query[0]
     m549_scores = target_docs @ target_query[0]
     listwise, pairwise = retrieval_losses(
         hard_negatives=args.hard_negatives,
@@ -590,6 +596,16 @@ def train_query_loss(
         )
     else:
         m549_boundary = scores.sum() * 0.0
+    if args.dense_boundary_preservation_weight > 0.0:
+        dense_boundary = boundary_preservation_loss(
+            core_k=args.dense_boundary_core_k,
+            margin=args.dense_boundary_margin,
+            scores=scores,
+            teacher_scores=dense_scores,
+            top_k=args.dense_boundary_top_k,
+        )
+    else:
+        dense_boundary = scores.sum() * 0.0
     roots = torch.cat([root_query, root_docs], dim=0)
     targets = torch.cat([target_query, target_docs], dim=0)
     predicted = torch.cat([pred_query, pred_docs], dim=0)
@@ -609,12 +625,14 @@ def train_query_loss(
         + args.support_preservation_weight
         * support_losses['support_preservation']
         + args.m549_boundary_preservation_weight * m549_boundary
+        + args.dense_boundary_preservation_weight * dense_boundary
         + args.delta_l2_weight * regularizer
     )
     return {
         'best_positive_baseline_rank': (
             support_losses['best_positive_baseline_rank']
         ),
+        'dense_boundary_preservation': dense_boundary,
         'faithfulness': faithfulness['loss'],
         'listwise': listwise,
         'loss': loss,
@@ -905,6 +923,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         random.Random(args.seed + epoch).shuffle(train_cases)
         values: dict[str, list[float]] = {
             'best_positive_baseline_rank': [],
+            'dense_boundary_preservation': [],
             'faithfulness': [],
             'listwise': [],
             'loss': [],
