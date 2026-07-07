@@ -11,6 +11,7 @@ if str(SCRIPT_DIR) not in sys.path:
 from scripts.research_sae_m549u_official_root_compiler import build_compiler
 from scripts.train_m636_retrieval_constrained_compiler import final_gate_decision
 from scripts.train_m636_retrieval_constrained_compiler import gate_decision
+from scripts.train_m636_retrieval_constrained_compiler import baseline_support_losses
 from scripts.train_m636_retrieval_constrained_compiler import retrieval_losses
 from scripts.train_m636_retrieval_constrained_compiler import serializable_config
 
@@ -53,6 +54,59 @@ def test_retrieval_losses_prefer_positive_scores() -> None:
 
     assert good_listwise < bad_listwise
     assert good_pairwise < bad_pairwise
+
+
+def test_baseline_support_loss_penalizes_core_displacement() -> None:
+    labels = torch.tensor([0.0, 0.0, 1.0, 0.0])
+    baseline = torch.tensor([4.0, 3.0, 2.0, 1.0])
+    preserved = torch.tensor([4.0, 3.0, 2.0, 1.0])
+    displaced = torch.tensor([0.0, 3.0, 2.0, 5.0])
+
+    preserved_loss = baseline_support_losses(
+        baseline_scores=baseline,
+        core_k=1,
+        labels=labels,
+        margin=0.0,
+        min_weight=0.0,
+        safe_slack_window=0,
+        scores=preserved,
+        top_k=2,
+    )
+    displaced_loss = baseline_support_losses(
+        baseline_scores=baseline,
+        core_k=1,
+        labels=labels,
+        margin=0.0,
+        min_weight=0.0,
+        safe_slack_window=0,
+        scores=displaced,
+        top_k=2,
+    )
+
+    assert (
+        displaced_loss['support_preservation']
+        > preserved_loss['support_preservation']
+    )
+
+
+def test_baseline_support_loss_downweights_far_positive() -> None:
+    labels = torch.tensor([0.0, 0.0, 0.0, 1.0])
+    baseline = torch.tensor([4.0, 3.0, 2.0, 1.0])
+    scores = torch.tensor([4.0, 3.0, 2.0, 1.0])
+
+    output = baseline_support_losses(
+        baseline_scores=baseline,
+        core_k=1,
+        labels=labels,
+        margin=0.0,
+        min_weight=0.0,
+        safe_slack_window=1,
+        scores=scores,
+        top_k=2,
+    )
+
+    assert float(output['best_positive_baseline_rank']) == 4.0
+    assert float(output['retrieval_weight']) == 0.0
 
 
 def test_gate_decision_requires_recall_and_guards() -> None:

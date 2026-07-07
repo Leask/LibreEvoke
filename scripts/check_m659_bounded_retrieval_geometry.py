@@ -61,6 +61,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--eval-query-rows', type=int, default=64)
     parser.add_argument('--project-batch-size', type=int, default=1024)
     parser.add_argument('--floor-tolerance', type=float, default=1.0e-6)
+    parser.add_argument('--probe-name', default='M659 Bounded Retrieval')
+    parser.add_argument('--schema-name',
+                        default='m659_bounded_retrieval_geometry_gate_v1')
     parser.add_argument('--seed', type=int, default=6591)
     return parser.parse_args()
 
@@ -108,8 +111,9 @@ def build_decision(
 
 def render_report(path: Path, payload: dict[str, Any]) -> None:
     decision = payload['decision']
+    probe_name = payload['config'].get('probe_name', 'M659 Bounded Retrieval')
     lines = [
-        '# M659 Bounded Retrieval Geometry Gate',
+        f'# {probe_name} Geometry Gate',
         '',
         f"Status: `{decision['status']}`",
         '',
@@ -180,13 +184,14 @@ def main() -> int:
         'config': {
             'baseline_checkpoint': str(args.baseline_checkpoint),
             'candidate_checkpoint': str(args.candidate_checkpoint),
+            'probe_name': args.probe_name,
             'shared_root': str(args.shared_root),
             'tasks': [task.task for task in tasks],
         },
         'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
         'decision': decision,
         'elapsed_seconds': round(time.perf_counter() - started, 3),
-        'schema': 'm659_bounded_retrieval_geometry_gate_v1',
+        'schema': args.schema_name,
     }
     write_json(args.output_json, payload)
     render_report(args.report_path, payload)

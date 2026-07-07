@@ -117,6 +117,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--hard-negatives', type=int, default=48)
     parser.add_argument('--temperature', type=float, default=0.05)
     parser.add_argument('--pairwise-margin', type=float, default=0.02)
+    parser.add_argument('--support-preservation-weight', type=float, default=0.0)
+    parser.add_argument('--support-preservation-core-k', type=int, default=64)
+    parser.add_argument('--support-preservation-top-k', type=int, default=100)
+    parser.add_argument('--support-preservation-margin', type=float, default=0.0)
+    parser.add_argument('--retrieval-safe-slack-window', type=int, default=0)
+    parser.add_argument('--retrieval-safe-min-weight', type=float, default=0.0)
     parser.add_argument('--support-cosine-weight', type=float, default=2.0)
     parser.add_argument('--support-mse-weight', type=float, default=0.5)
     parser.add_argument('--soft-support-kl-weight', type=float, default=0.5)
@@ -370,6 +376,71 @@ def retrieval_losses(
     return listwise, pairwise
 
 
+def baseline_support_losses(
+    *,
+    baseline_scores: torch.Tensor,
+    core_k: int,
+    labels: torch.Tensor,
+    margin: float,
+    min_weight: float,
+    safe_slack_window: int,
+    scores: torch.Tensor,
+    top_k: int,
+) -> dict[str, torch.Tensor]:
+    """Preserve high-confidence baseline support while allowing boundary edits.
+
+    The loss protects the baseline core from being displaced by documents that
+    were outside baseline top-k.  Retrieval losses can then be downweighted for
+    positives that are far outside the baseline boundary, where promotion is
+    likely to damage dense-neighborhood geometry.
+    """
+    if scores.numel() <= 1:
+        zero = scores.sum() * 0.0
+        one = zero + 1.0
+        return {
+            'best_positive_baseline_rank': one,
+            'retrieval_weight': one,
+            'support_preservation': zero,
+        }
+    detached = baseline_scores.detach()
+    order = torch.argsort(detached, descending=True)
+    ranks = torch.empty_like(order)
+    ranks[order] = torch.arange(order.numel(), device=order.device)
+    positive = labels > 0.0
+    if positive.any():
+        best_rank = ranks[positive].to(torch.float32).min() + 1.0
+    else:
+        best_rank = scores.sum() * 0.0 + float(scores.numel() + 1)
+    if safe_slack_window > 0:
+        boundary = float(max(1, top_k))
+        slack = float(max(1, safe_slack_window))
+        raw_weight = 1.0 - ((best_rank - boundary).clamp_min(0.0) / slack)
+        retrieval_weight = raw_weight.clamp(0.0, 1.0)
+        if min_weight > 0.0:
+            floor = float(min(max(min_weight, 0.0), 1.0))
+            retrieval_weight = floor + (1.0 - floor) * retrieval_weight
+    else:
+        retrieval_weight = best_rank * 0.0 + 1.0
+
+    keep_count = min(max(1, core_k), int(scores.numel()))
+    boundary_count = min(max(1, top_k), int(scores.numel()))
+    keep_indices = order[:keep_count]
+    outside_indices = order[boundary_count:]
+    if outside_indices.numel() == 0:
+        preservation = scores.sum() * 0.0
+    else:
+        keep_scores = scores[keep_indices]
+        outside_scores = scores[outside_indices]
+        preservation = F.softplus(
+            float(margin) + outside_scores[:, None] - keep_scores[None, :],
+        ).mean()
+    return {
+        'best_positive_baseline_rank': best_rank.detach(),
+        'retrieval_weight': retrieval_weight.detach(),
+        'support_preservation': preservation,
+    }
+
+
 def delta_l2(compiler: torch.nn.Module) -> torch.Tensor:
     values = []
     for name, parameter in compiler.named_parameters():
@@ -383,6 +454,7 @@ def delta_l2(compiler: torch.nn.Module) -> torch.Tensor:
 def train_query_loss(
     *,
     args: argparse.Namespace,
+    baseline_compiler: torch.nn.Module | None,
     case: QueryCase,
     compiler: torch.nn.Module,
     device: torch.device,
@@ -420,6 +492,35 @@ def train_query_loss(
         scores=scores,
         temperature=args.temperature,
     )
+    if (
+        baseline_compiler is not None
+        and (
+            args.support_preservation_weight > 0.0
+            or args.retrieval_safe_slack_window > 0
+        )
+    ):
+        with torch.no_grad():
+            baseline_docs = baseline_compiler(root_docs)
+            baseline_query = baseline_compiler(root_query)
+            baseline_scores = baseline_docs @ baseline_query[0]
+        support_losses = baseline_support_losses(
+            baseline_scores=baseline_scores,
+            core_k=args.support_preservation_core_k,
+            labels=labels,
+            margin=args.support_preservation_margin,
+            min_weight=args.retrieval_safe_min_weight,
+            safe_slack_window=args.retrieval_safe_slack_window,
+            scores=scores,
+            top_k=args.support_preservation_top_k,
+        )
+    else:
+        zero = scores.sum() * 0.0
+        support_losses = {
+            'best_positive_baseline_rank': zero,
+            'retrieval_weight': zero + 1.0,
+            'support_preservation': zero,
+        }
+    retrieval_weight = support_losses['retrieval_weight']
     roots = torch.cat([root_query, root_docs], dim=0)
     targets = torch.cat([target_query, target_docs], dim=0)
     predicted = torch.cat([pred_query, pred_docs], dim=0)
@@ -431,17 +532,26 @@ def train_query_loss(
     )
     regularizer = delta_l2(compiler)
     loss = (
-        args.listwise_weight * listwise
-        + args.pairwise_weight * pairwise
+        retrieval_weight * (
+            args.listwise_weight * listwise
+            + args.pairwise_weight * pairwise
+        )
         + args.faithfulness_weight * faithfulness['loss']
+        + args.support_preservation_weight
+        * support_losses['support_preservation']
         + args.delta_l2_weight * regularizer
     )
     return {
+        'best_positive_baseline_rank': (
+            support_losses['best_positive_baseline_rank']
+        ),
         'faithfulness': faithfulness['loss'],
         'listwise': listwise,
         'loss': loss,
         'pairwise': pairwise,
         'regularizer': regularizer,
+        'retrieval_weight': retrieval_weight,
+        'support_preservation': support_losses['support_preservation'],
     }
 
 
@@ -684,6 +794,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
             dense_dims=dense_dims,
             device=device,
         )
+    training_baseline = compilers.get('m635_baseline', initial_compiler)
     optimizer = torch.optim.AdamW(
         [param for param in compiler.parameters() if param.requires_grad],
         lr=args.learning_rate,
@@ -719,16 +830,20 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         compiler.train()
         random.Random(args.seed + epoch).shuffle(train_cases)
         values: dict[str, list[float]] = {
+            'best_positive_baseline_rank': [],
             'faithfulness': [],
             'listwise': [],
             'loss': [],
             'pairwise': [],
             'regularizer': [],
+            'retrieval_weight': [],
+            'support_preservation': [],
         }
         for case in train_cases:
             global_step += 1
             losses = train_query_loss(
                 args=args,
+                baseline_compiler=training_baseline,
                 case=case,
                 compiler=compiler,
                 device=device,
