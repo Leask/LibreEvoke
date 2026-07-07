@@ -1,0 +1,2411 @@
+{
+  "best_result": {
+    "dataset_rows": [
+      {
+        "baseline": {
+          "candidate_upper_bound": 1.0,
+          "event_count": 2,
+          "map_at_100": 0.0,
+          "mean_top95_overlap": 1.0,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "query_count": 1,
+          "recall_at_100": 0.0,
+          "target_hit_at_100": 0.0
+        },
+        "counters": {},
+        "dataset": "climate-fever",
+        "m674": {
+          "delta_vs_baseline": {
+            "candidate_upper_bound": 0.0,
+            "map_at_100": 0.010033670033670034,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.6666666666666666
+          },
+          "summary": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 2,
+            "map_at_100": 0.010033670033670034,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "query_count": 1,
+            "recall_at_100": 0.6666666666666666,
+            "target_hit_at_100": 1.0
+          }
+        },
+        "variants": [
+          {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.0,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.0
+            },
+            "delta_vs_m674": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": -0.010033670033670034,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": -0.6666666666666666
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 2,
+              "map_at_100": 0.0,
+              "mean_top95_overlap": 0.9789473684210527,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "query_count": 1,
+              "recall_at_100": 0.0,
+              "target_hit_at_100": 0.0
+            },
+            "variant": "m677_model"
+          }
+        ]
+      },
+      {
+        "baseline": {
+          "candidate_upper_bound": 0.6068702290076335,
+          "event_count": 3,
+          "map_at_100": 0.23110586581312956,
+          "mean_top95_overlap": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_count": 1,
+          "recall_at_100": 0.2595419847328244,
+          "target_hit_at_100": 0.0
+        },
+        "counters": {},
+        "dataset": "cqadupstack",
+        "m674": {
+          "delta_vs_baseline": {
+            "candidate_upper_bound": 0.0,
+            "map_at_100": 0.008096001296655608,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.011450381679389332
+          },
+          "summary": {
+            "candidate_upper_bound": 0.6068702290076335,
+            "event_count": 3,
+            "map_at_100": 0.23920186710978517,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 1.0,
+            "query_count": 1,
+            "recall_at_100": 0.27099236641221375,
+            "target_hit_at_100": 1.0
+          }
+        },
+        "variants": [
+          {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.007633587786259555,
+              "map_at_100": -0.00033591179205660904,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.0
+            },
+            "delta_vs_m674": {
+              "candidate_upper_bound": 0.007633587786259555,
+              "map_at_100": -0.008431913088712217,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": -0.011450381679389332
+            },
+            "summary": {
+              "candidate_upper_bound": 0.6145038167938931,
+              "event_count": 3,
+              "map_at_100": 0.23076995402107295,
+              "mean_top95_overlap": 0.9894736842105263,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 1.0,
+              "query_count": 1,
+              "recall_at_100": 0.2595419847328244,
+              "target_hit_at_100": 0.0
+            },
+            "variant": "m677_model"
+          }
+        ]
+      },
+      {
+        "baseline": {
+          "candidate_upper_bound": 0.9199999999999999,
+          "event_count": 3,
+          "map_at_100": 0.5944199218793412,
+          "mean_top95_overlap": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6642756314632403,
+          "query_count": 3,
+          "recall_at_100": 0.7386111111111111,
+          "target_hit_at_100": 0.0
+        },
+        "counters": {},
+        "dataset": "dbpedia-entity",
+        "m674": {
+          "delta_vs_baseline": {
+            "candidate_upper_bound": 0.0,
+            "map_at_100": 0.008055555555555483,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.04805555555555552
+          },
+          "summary": {
+            "candidate_upper_bound": 0.9199999999999999,
+            "event_count": 3,
+            "map_at_100": 0.6024754774348967,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.6642756314632403,
+            "query_count": 3,
+            "recall_at_100": 0.7866666666666666,
+            "target_hit_at_100": 1.0
+          }
+        },
+        "variants": [
+          {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.0013644685233857867,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0014988552584324077,
+              "recall_at_100": 0.0
+            },
+            "delta_vs_m674": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": -0.006691087032169696,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0014988552584324077,
+              "recall_at_100": -0.04805555555555552
+            },
+            "summary": {
+              "candidate_upper_bound": 0.9199999999999999,
+              "event_count": 3,
+              "map_at_100": 0.595784390402727,
+              "mean_top95_overlap": 0.9964912280701754,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.6657744867216727,
+              "query_count": 3,
+              "recall_at_100": 0.7386111111111111,
+              "target_hit_at_100": 0.0
+            },
+            "variant": "m677_model"
+          }
+        ]
+      },
+      {
+        "baseline": {
+          "candidate_upper_bound": 1.0,
+          "event_count": 1,
+          "map_at_100": 0.5,
+          "mean_top95_overlap": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6131471927654584,
+          "query_count": 1,
+          "recall_at_100": 0.5,
+          "target_hit_at_100": 0.0
+        },
+        "counters": {},
+        "dataset": "hotpotqa",
+        "m674": {
+          "delta_vs_baseline": {
+            "candidate_upper_bound": 0.0,
+            "map_at_100": 0.010000000000000009,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.5
+          },
+          "summary": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 1,
+            "map_at_100": 0.51,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.6131471927654584,
+            "query_count": 1,
+            "recall_at_100": 1.0,
+            "target_hit_at_100": 1.0
+          }
+        },
+        "variants": [
+          {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.0,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.0
+            },
+            "delta_vs_m674": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": -0.010000000000000009,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": -0.5
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 1,
+              "map_at_100": 0.5,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.6131471927654584,
+              "query_count": 1,
+              "recall_at_100": 0.5,
+              "target_hit_at_100": 0.0
+            },
+            "variant": "m677_model"
+          }
+        ]
+      },
+      {
+        "baseline": {
+          "candidate_upper_bound": 1.0,
+          "event_count": 11,
+          "map_at_100": 0.6796834738503321,
+          "mean_top95_overlap": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.6485435252671445,
+          "query_count": 3,
+          "recall_at_100": 0.6822545726017171,
+          "target_hit_at_100": 0.0
+        },
+        "counters": {},
+        "dataset": "msmarco",
+        "m674": {
+          "delta_vs_baseline": {
+            "candidate_upper_bound": 0.0,
+            "map_at_100": 0.003472222222222321,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.004444444444444362
+          },
+          "summary": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 11,
+            "map_at_100": 0.6831556960725544,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.6485435252671445,
+            "query_count": 3,
+            "recall_at_100": 0.6866990170461614,
+            "target_hit_at_100": 1.0
+          }
+        },
+        "variants": [
+          {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": -0.00013368566111182645,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.0
+            },
+            "delta_vs_m674": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": -0.0036059078833341474,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": -0.004444444444444362
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 11,
+              "map_at_100": 0.6795497881892203,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.6485435252671445,
+              "query_count": 3,
+              "recall_at_100": 0.6822545726017171,
+              "target_hit_at_100": 0.0
+            },
+            "variant": "m677_model"
+          }
+        ]
+      },
+      {
+        "baseline": {
+          "candidate_upper_bound": 0.5576195390436877,
+          "event_count": 3,
+          "map_at_100": 0.005197711426620305,
+          "mean_top95_overlap": 1.0,
+          "mrr_at_20": 0.025641025641025644,
+          "ndcg_at_10": 0.0,
+          "query_count": 3,
+          "recall_at_100": 0.08015135878912968,
+          "target_hit_at_100": 0.0
+        },
+        "counters": {},
+        "dataset": "nfcorpus",
+        "m674": {
+          "delta_vs_baseline": {
+            "candidate_upper_bound": 0.0,
+            "map_at_100": 0.0011388590313749641,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.1111111111111111
+          },
+          "summary": {
+            "candidate_upper_bound": 0.5576195390436877,
+            "event_count": 3,
+            "map_at_100": 0.006336570457995269,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 0.025641025641025644,
+            "ndcg_at_10": 0.0,
+            "query_count": 3,
+            "recall_at_100": 0.1912624699002408,
+            "target_hit_at_100": 1.0
+          }
+        },
+        "variants": [
+          {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.0011724759274059186,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.011695906432748523
+            },
+            "delta_vs_m674": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 3.3616896030954496e-05,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": -0.09941520467836258
+            },
+            "summary": {
+              "candidate_upper_bound": 0.5576195390436877,
+              "event_count": 3,
+              "map_at_100": 0.0063701873540262235,
+              "mean_top95_overlap": 0.9894736842105263,
+              "mrr_at_20": 0.025641025641025644,
+              "ndcg_at_10": 0.0,
+              "query_count": 3,
+              "recall_at_100": 0.09184726522187821,
+              "target_hit_at_100": 0.0
+            },
+            "variant": "m677_model"
+          }
+        ]
+      },
+      {
+        "baseline": {
+          "candidate_upper_bound": 0.5805386909001877,
+          "event_count": 53,
+          "map_at_100": 0.15519089209143364,
+          "mean_top95_overlap": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8619033159775041,
+          "query_count": 14,
+          "recall_at_100": 0.17423705593742408,
+          "target_hit_at_100": 0.0
+        },
+        "counters": {},
+        "dataset": "trec-covid",
+        "m674": {
+          "delta_vs_baseline": {
+            "candidate_upper_bound": 0.0,
+            "map_at_100": 0.0013418649398192761,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.002777370595990758
+          },
+          "summary": {
+            "candidate_upper_bound": 0.5805386909001877,
+            "event_count": 53,
+            "map_at_100": 0.1565327570312529,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.8619033159775041,
+            "query_count": 14,
+            "recall_at_100": 0.17701442653341484,
+            "target_hit_at_100": 1.0
+          }
+        },
+        "variants": [
+          {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": -0.0004342920811751805,
+              "map_at_100": -0.0004398902353535683,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.001786806698324761,
+              "recall_at_100": -0.0005935999232888345
+            },
+            "delta_vs_m674": {
+              "candidate_upper_bound": -0.0004342920811751805,
+              "map_at_100": -0.0017817551751728444,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.001786806698324761,
+              "recall_at_100": -0.0033709705192795925
+            },
+            "summary": {
+              "candidate_upper_bound": 0.5801043988190125,
+              "event_count": 53,
+              "map_at_100": 0.15475100185608007,
+              "mean_top95_overlap": 0.9864661654135338,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.8636901226758289,
+              "query_count": 14,
+              "recall_at_100": 0.17364345601413525,
+              "target_hit_at_100": 0.0
+            },
+            "variant": "m677_model"
+          }
+        ]
+      },
+      {
+        "baseline": {
+          "candidate_upper_bound": 1.0,
+          "event_count": 1,
+          "map_at_100": 0.9402270686238078,
+          "mean_top95_overlap": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.9095430364058891,
+          "query_count": 1,
+          "recall_at_100": 0.9642857142857143,
+          "target_hit_at_100": 0.0
+        },
+        "counters": {},
+        "dataset": "webis-touche2020",
+        "m674": {
+          "delta_vs_baseline": {
+            "candidate_upper_bound": 0.0,
+            "map_at_100": 0.010101010101010055,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.0357142857142857
+          },
+          "summary": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 1,
+            "map_at_100": 0.9503280787248178,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.9095430364058891,
+            "query_count": 1,
+            "recall_at_100": 1.0,
+            "target_hit_at_100": 1.0
+          }
+        },
+        "variants": [
+          {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.0,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.0
+            },
+            "delta_vs_m674": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": -0.010101010101010055,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": -0.0357142857142857
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 1,
+              "map_at_100": 0.9402270686238078,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.9095430364058891,
+              "query_count": 1,
+              "recall_at_100": 0.9642857142857143,
+              "target_hit_at_100": 0.0
+            },
+            "variant": "m677_model"
+          }
+        ]
+      }
+    ],
+    "strength": 0.05,
+    "surface": {
+      "baseline": {
+        "candidate_upper_bound": 0.7098989081015306,
+        "map_at_100": 0.28451513871058853,
+        "mean_top95_overlap": 1.0,
+        "mrr_at_20": 0.8547008547008547,
+        "ndcg_at_10": 0.6862145971499096,
+        "query_count": 27,
+        "recall_at_100": 0.32097028183882775,
+        "target_hit_at_100": 0.0
+      },
+      "m674": {
+        "delta_vs_baseline": {
+          "candidate_upper_bound": 0.0,
+          "map_at_100": 0.0035191370746763817,
+          "mrr_at_20": 0.0,
+          "ndcg_at_10": 0.0,
+          "recall_at_100": 0.06457584650879794
+        },
+        "summary": {
+          "candidate_upper_bound": 0.7098989081015306,
+          "map_at_100": 0.2880342757852649,
+          "mean_top95_overlap": 1.0,
+          "mrr_at_20": 0.8547008547008547,
+          "ndcg_at_10": 0.6862145971499096,
+          "query_count": 27,
+          "recall_at_100": 0.3855461283476257,
+          "target_hit_at_100": 1.0
+        }
+      },
+      "variants": [
+        {
+          "delta_vs_baseline": {
+            "candidate_upper_bound": 5.753698702981591e-05,
+            "map_at_100": 2.6496343778936726e-05,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.001093031835253555,
+            "recall_at_100": 0.0009917526063778492
+          },
+          "delta_vs_m674": {
+            "candidate_upper_bound": 5.753698702981591e-05,
+            "map_at_100": -0.003492640730897445,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.001093031835253555,
+            "recall_at_100": -0.06358409390242009
+          },
+          "summary": {
+            "candidate_upper_bound": 0.7099564450885604,
+            "map_at_100": 0.28454163505436747,
+            "mean_top95_overlap": 0.9902534113060428,
+            "mrr_at_20": 0.8547008547008547,
+            "ndcg_at_10": 0.6873076289851632,
+            "query_count": 27,
+            "recall_at_100": 0.3219620344452056,
+            "target_hit_at_100": 0.0
+          },
+          "variant": "m677_model"
+        }
+      ]
+    },
+    "train_stats": {
+      "boost_atom_count": 1753,
+      "counters": {
+        "negative_doc": 657,
+        "positive_event": 263
+      },
+      "expansion_rule_count": 11416,
+      "pair_score_norm": 1.0,
+      "pair_source_count": 1427,
+      "shared_score_norm": 1.0,
+      "strength": 0.05
+    }
+  },
+  "config": {
+    "append_count": 8,
+    "boost_strengths": [
+      0.05,
+      0.1,
+      0.15
+    ],
+    "expansion_scale": 0.08,
+    "holdout_bucket": 0,
+    "negative_weight": 0.25,
+    "split_buckets": 5
+  },
+  "created_at_unix": 1783422909.2806919,
+  "elapsed_seconds": 5.359310707950499,
+  "outputs": {
+    "json": "runs/m677_bounded_atom_boost_compiler_v1/m677_summary.json",
+    "markdown": "runs/m677_bounded_atom_boost_compiler_v1/m677_report.md"
+  },
+  "results": [
+    {
+      "dataset_rows": [
+        {
+          "baseline": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 2,
+            "map_at_100": 0.0,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "query_count": 1,
+            "recall_at_100": 0.0,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "climate-fever",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.010033670033670034,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.6666666666666666
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 2,
+              "map_at_100": 0.010033670033670034,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "query_count": 1,
+              "recall_at_100": 0.6666666666666666,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": 0.0,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.010033670033670034,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.6666666666666666
+              },
+              "summary": {
+                "candidate_upper_bound": 1.0,
+                "event_count": 2,
+                "map_at_100": 0.0,
+                "mean_top95_overlap": 0.9789473684210527,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "query_count": 1,
+                "recall_at_100": 0.0,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 0.6068702290076335,
+            "event_count": 3,
+            "map_at_100": 0.23110586581312956,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 1.0,
+            "query_count": 1,
+            "recall_at_100": 0.2595419847328244,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "cqadupstack",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.008096001296655608,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.011450381679389332
+            },
+            "summary": {
+              "candidate_upper_bound": 0.6068702290076335,
+              "event_count": 3,
+              "map_at_100": 0.23920186710978517,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 1.0,
+              "query_count": 1,
+              "recall_at_100": 0.27099236641221375,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.007633587786259555,
+                "map_at_100": -0.00033591179205660904,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.007633587786259555,
+                "map_at_100": -0.008431913088712217,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.011450381679389332
+              },
+              "summary": {
+                "candidate_upper_bound": 0.6145038167938931,
+                "event_count": 3,
+                "map_at_100": 0.23076995402107295,
+                "mean_top95_overlap": 0.9894736842105263,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 1.0,
+                "query_count": 1,
+                "recall_at_100": 0.2595419847328244,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 0.9199999999999999,
+            "event_count": 3,
+            "map_at_100": 0.5944199218793412,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.6642756314632403,
+            "query_count": 3,
+            "recall_at_100": 0.7386111111111111,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "dbpedia-entity",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.008055555555555483,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.04805555555555552
+            },
+            "summary": {
+              "candidate_upper_bound": 0.9199999999999999,
+              "event_count": 3,
+              "map_at_100": 0.6024754774348967,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.6642756314632403,
+              "query_count": 3,
+              "recall_at_100": 0.7866666666666666,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": 0.0013644685233857867,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0014988552584324077,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.006691087032169696,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0014988552584324077,
+                "recall_at_100": -0.04805555555555552
+              },
+              "summary": {
+                "candidate_upper_bound": 0.9199999999999999,
+                "event_count": 3,
+                "map_at_100": 0.595784390402727,
+                "mean_top95_overlap": 0.9964912280701754,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 0.6657744867216727,
+                "query_count": 3,
+                "recall_at_100": 0.7386111111111111,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 1,
+            "map_at_100": 0.5,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.6131471927654584,
+            "query_count": 1,
+            "recall_at_100": 0.5,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "hotpotqa",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.010000000000000009,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.5
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 1,
+              "map_at_100": 0.51,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.6131471927654584,
+              "query_count": 1,
+              "recall_at_100": 1.0,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": 0.0,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.010000000000000009,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.5
+              },
+              "summary": {
+                "candidate_upper_bound": 1.0,
+                "event_count": 1,
+                "map_at_100": 0.5,
+                "mean_top95_overlap": 1.0,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 0.6131471927654584,
+                "query_count": 1,
+                "recall_at_100": 0.5,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 11,
+            "map_at_100": 0.6796834738503321,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.6485435252671445,
+            "query_count": 3,
+            "recall_at_100": 0.6822545726017171,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "msmarco",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.003472222222222321,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.004444444444444362
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 11,
+              "map_at_100": 0.6831556960725544,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.6485435252671445,
+              "query_count": 3,
+              "recall_at_100": 0.6866990170461614,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.00013368566111182645,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.0036059078833341474,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.004444444444444362
+              },
+              "summary": {
+                "candidate_upper_bound": 1.0,
+                "event_count": 11,
+                "map_at_100": 0.6795497881892203,
+                "mean_top95_overlap": 1.0,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 0.6485435252671445,
+                "query_count": 3,
+                "recall_at_100": 0.6822545726017171,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 0.5576195390436877,
+            "event_count": 3,
+            "map_at_100": 0.005197711426620305,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 0.025641025641025644,
+            "ndcg_at_10": 0.0,
+            "query_count": 3,
+            "recall_at_100": 0.08015135878912968,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "nfcorpus",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.0011388590313749641,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.1111111111111111
+            },
+            "summary": {
+              "candidate_upper_bound": 0.5576195390436877,
+              "event_count": 3,
+              "map_at_100": 0.006336570457995269,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 0.025641025641025644,
+              "ndcg_at_10": 0.0,
+              "query_count": 3,
+              "recall_at_100": 0.1912624699002408,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": 0.0011724759274059186,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": 0.011695906432748523
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": 3.3616896030954496e-05,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.09941520467836258
+              },
+              "summary": {
+                "candidate_upper_bound": 0.5576195390436877,
+                "event_count": 3,
+                "map_at_100": 0.0063701873540262235,
+                "mean_top95_overlap": 0.9894736842105263,
+                "mrr_at_20": 0.025641025641025644,
+                "ndcg_at_10": 0.0,
+                "query_count": 3,
+                "recall_at_100": 0.09184726522187821,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 0.5805386909001877,
+            "event_count": 53,
+            "map_at_100": 0.15519089209143364,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.8619033159775041,
+            "query_count": 14,
+            "recall_at_100": 0.17423705593742408,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "trec-covid",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.0013418649398192761,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.002777370595990758
+            },
+            "summary": {
+              "candidate_upper_bound": 0.5805386909001877,
+              "event_count": 53,
+              "map_at_100": 0.1565327570312529,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.8619033159775041,
+              "query_count": 14,
+              "recall_at_100": 0.17701442653341484,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": -0.0004342920811751805,
+                "map_at_100": -0.0004398902353535683,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.001786806698324761,
+                "recall_at_100": -0.0005935999232888345
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": -0.0004342920811751805,
+                "map_at_100": -0.0017817551751728444,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.001786806698324761,
+                "recall_at_100": -0.0033709705192795925
+              },
+              "summary": {
+                "candidate_upper_bound": 0.5801043988190125,
+                "event_count": 53,
+                "map_at_100": 0.15475100185608007,
+                "mean_top95_overlap": 0.9864661654135338,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 0.8636901226758289,
+                "query_count": 14,
+                "recall_at_100": 0.17364345601413525,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 1,
+            "map_at_100": 0.9402270686238078,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.9095430364058891,
+            "query_count": 1,
+            "recall_at_100": 0.9642857142857143,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "webis-touche2020",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.010101010101010055,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.0357142857142857
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 1,
+              "map_at_100": 0.9503280787248178,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.9095430364058891,
+              "query_count": 1,
+              "recall_at_100": 1.0,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": 0.0,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.010101010101010055,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.0357142857142857
+              },
+              "summary": {
+                "candidate_upper_bound": 1.0,
+                "event_count": 1,
+                "map_at_100": 0.9402270686238078,
+                "mean_top95_overlap": 1.0,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 0.9095430364058891,
+                "query_count": 1,
+                "recall_at_100": 0.9642857142857143,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        }
+      ],
+      "strength": 0.05,
+      "surface": {
+        "baseline": {
+          "candidate_upper_bound": 0.7098989081015306,
+          "map_at_100": 0.28451513871058853,
+          "mean_top95_overlap": 1.0,
+          "mrr_at_20": 0.8547008547008547,
+          "ndcg_at_10": 0.6862145971499096,
+          "query_count": 27,
+          "recall_at_100": 0.32097028183882775,
+          "target_hit_at_100": 0.0
+        },
+        "m674": {
+          "delta_vs_baseline": {
+            "candidate_upper_bound": 0.0,
+            "map_at_100": 0.0035191370746763817,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.06457584650879794
+          },
+          "summary": {
+            "candidate_upper_bound": 0.7098989081015306,
+            "map_at_100": 0.2880342757852649,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 0.8547008547008547,
+            "ndcg_at_10": 0.6862145971499096,
+            "query_count": 27,
+            "recall_at_100": 0.3855461283476257,
+            "target_hit_at_100": 1.0
+          }
+        },
+        "variants": [
+          {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 5.753698702981591e-05,
+              "map_at_100": 2.6496343778936726e-05,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.001093031835253555,
+              "recall_at_100": 0.0009917526063778492
+            },
+            "delta_vs_m674": {
+              "candidate_upper_bound": 5.753698702981591e-05,
+              "map_at_100": -0.003492640730897445,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.001093031835253555,
+              "recall_at_100": -0.06358409390242009
+            },
+            "summary": {
+              "candidate_upper_bound": 0.7099564450885604,
+              "map_at_100": 0.28454163505436747,
+              "mean_top95_overlap": 0.9902534113060428,
+              "mrr_at_20": 0.8547008547008547,
+              "ndcg_at_10": 0.6873076289851632,
+              "query_count": 27,
+              "recall_at_100": 0.3219620344452056,
+              "target_hit_at_100": 0.0
+            },
+            "variant": "m677_model"
+          }
+        ]
+      },
+      "train_stats": {
+        "boost_atom_count": 1753,
+        "counters": {
+          "negative_doc": 657,
+          "positive_event": 263
+        },
+        "expansion_rule_count": 11416,
+        "pair_score_norm": 1.0,
+        "pair_source_count": 1427,
+        "shared_score_norm": 1.0,
+        "strength": 0.05
+      }
+    },
+    {
+      "dataset_rows": [
+        {
+          "baseline": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 2,
+            "map_at_100": 0.0,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "query_count": 1,
+            "recall_at_100": 0.0,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "climate-fever",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.010033670033670034,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.6666666666666666
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 2,
+              "map_at_100": 0.010033670033670034,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "query_count": 1,
+              "recall_at_100": 0.6666666666666666,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": 0.0,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.010033670033670034,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.6666666666666666
+              },
+              "summary": {
+                "candidate_upper_bound": 1.0,
+                "event_count": 2,
+                "map_at_100": 0.0,
+                "mean_top95_overlap": 0.9789473684210527,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "query_count": 1,
+                "recall_at_100": 0.0,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 0.6068702290076335,
+            "event_count": 3,
+            "map_at_100": 0.23110586581312956,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 1.0,
+            "query_count": 1,
+            "recall_at_100": 0.2595419847328244,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "cqadupstack",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.008096001296655608,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.011450381679389332
+            },
+            "summary": {
+              "candidate_upper_bound": 0.6068702290076335,
+              "event_count": 3,
+              "map_at_100": 0.23920186710978517,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 1.0,
+              "query_count": 1,
+              "recall_at_100": 0.27099236641221375,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.007633587786259555,
+                "map_at_100": -0.0010725805397157062,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.007633587786259555,
+                "map_at_100": -0.009168581836371315,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.011450381679389332
+              },
+              "summary": {
+                "candidate_upper_bound": 0.6145038167938931,
+                "event_count": 3,
+                "map_at_100": 0.23003328527341385,
+                "mean_top95_overlap": 0.9894736842105263,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 1.0,
+                "query_count": 1,
+                "recall_at_100": 0.2595419847328244,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 0.9199999999999999,
+            "event_count": 3,
+            "map_at_100": 0.5944199218793412,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.6642756314632403,
+            "query_count": 3,
+            "recall_at_100": 0.7386111111111111,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "dbpedia-entity",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.008055555555555483,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.04805555555555552
+            },
+            "summary": {
+              "candidate_upper_bound": 0.9199999999999999,
+              "event_count": 3,
+              "map_at_100": 0.6024754774348967,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.6642756314632403,
+              "query_count": 3,
+              "recall_at_100": 0.7866666666666666,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": 0.0005290316430572872,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0014988552584324077,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.007526523912498195,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0014988552584324077,
+                "recall_at_100": -0.04805555555555552
+              },
+              "summary": {
+                "candidate_upper_bound": 0.9199999999999999,
+                "event_count": 3,
+                "map_at_100": 0.5949489535223985,
+                "mean_top95_overlap": 0.9894736842105263,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 0.6657744867216727,
+                "query_count": 3,
+                "recall_at_100": 0.7386111111111111,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 1,
+            "map_at_100": 0.5,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.6131471927654584,
+            "query_count": 1,
+            "recall_at_100": 0.5,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "hotpotqa",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.010000000000000009,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.5
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 1,
+              "map_at_100": 0.51,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.6131471927654584,
+              "query_count": 1,
+              "recall_at_100": 1.0,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": 0.0,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.010000000000000009,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.5
+              },
+              "summary": {
+                "candidate_upper_bound": 1.0,
+                "event_count": 1,
+                "map_at_100": 0.5,
+                "mean_top95_overlap": 0.9894736842105263,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 0.6131471927654584,
+                "query_count": 1,
+                "recall_at_100": 0.5,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 11,
+            "map_at_100": 0.6796834738503321,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.6485435252671445,
+            "query_count": 3,
+            "recall_at_100": 0.6822545726017171,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "msmarco",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.003472222222222321,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.004444444444444362
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 11,
+              "map_at_100": 0.6831556960725544,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.6485435252671445,
+              "query_count": 3,
+              "recall_at_100": 0.6866990170461614,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.0001825330631660682,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.003654755285388389,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.004444444444444362
+              },
+              "summary": {
+                "candidate_upper_bound": 1.0,
+                "event_count": 11,
+                "map_at_100": 0.679500940787166,
+                "mean_top95_overlap": 0.9964912280701754,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 0.6485435252671445,
+                "query_count": 3,
+                "recall_at_100": 0.6822545726017171,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 0.5576195390436877,
+            "event_count": 3,
+            "map_at_100": 0.005197711426620305,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 0.025641025641025644,
+            "ndcg_at_10": 0.0,
+            "query_count": 3,
+            "recall_at_100": 0.08015135878912968,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "nfcorpus",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.0011388590313749641,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.1111111111111111
+            },
+            "summary": {
+              "candidate_upper_bound": 0.5576195390436877,
+              "event_count": 3,
+              "map_at_100": 0.006336570457995269,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 0.025641025641025644,
+              "ndcg_at_10": 0.0,
+              "query_count": 3,
+              "recall_at_100": 0.1912624699002408,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": 0.0002359933558406706,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.0006879944960440365
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.0009028656755342935,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.11179910560715514
+              },
+              "summary": {
+                "candidate_upper_bound": 0.5576195390436877,
+                "event_count": 3,
+                "map_at_100": 0.0054337047824609755,
+                "mean_top95_overlap": 0.9789473684210526,
+                "mrr_at_20": 0.025641025641025644,
+                "ndcg_at_10": 0.0,
+                "query_count": 3,
+                "recall_at_100": 0.07946336429308565,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 0.5805386909001877,
+            "event_count": 53,
+            "map_at_100": 0.15519089209143364,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.8619033159775041,
+            "query_count": 14,
+            "recall_at_100": 0.17423705593742408,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "trec-covid",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.0013418649398192761,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.002777370595990758
+            },
+            "summary": {
+              "candidate_upper_bound": 0.5805386909001877,
+              "event_count": 53,
+              "map_at_100": 0.1565327570312529,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.8619033159775041,
+              "query_count": 14,
+              "recall_at_100": 0.17701442653341484,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": -0.0016663928206260836,
+                "map_at_100": -0.0010116786493931662,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.009360710055342891,
+                "recall_at_100": -0.001109865285001399
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": -0.0016663928206260836,
+                "map_at_100": -0.0023535435892124423,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.009360710055342891,
+                "recall_at_100": -0.003887235880992157
+              },
+              "summary": {
+                "candidate_upper_bound": 0.5788722980795616,
+                "event_count": 53,
+                "map_at_100": 0.15417921344204047,
+                "mean_top95_overlap": 0.9804511278195489,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 0.871264026032847,
+                "query_count": 14,
+                "recall_at_100": 0.17312719065242269,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 1,
+            "map_at_100": 0.9402270686238078,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.9095430364058891,
+            "query_count": 1,
+            "recall_at_100": 0.9642857142857143,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "webis-touche2020",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.010101010101010055,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.0357142857142857
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 1,
+              "map_at_100": 0.9503280787248178,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.9095430364058891,
+              "query_count": 1,
+              "recall_at_100": 1.0,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": 0.0,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.010101010101010055,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.0357142857142857
+              },
+              "summary": {
+                "candidate_upper_bound": 1.0,
+                "event_count": 1,
+                "map_at_100": 0.9402270686238078,
+                "mean_top95_overlap": 1.0,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 0.9095430364058891,
+                "query_count": 1,
+                "recall_at_100": 0.9642857142857143,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        }
+      ],
+      "strength": 0.1,
+      "surface": {
+        "baseline": {
+          "candidate_upper_bound": 0.7098989081015306,
+          "map_at_100": 0.28451513871058853,
+          "mean_top95_overlap": 1.0,
+          "mrr_at_20": 0.8547008547008547,
+          "ndcg_at_10": 0.6862145971499096,
+          "query_count": 27,
+          "recall_at_100": 0.32097028183882775,
+          "target_hit_at_100": 0.0
+        },
+        "m674": {
+          "delta_vs_baseline": {
+            "candidate_upper_bound": 0.0,
+            "map_at_100": 0.0035191370746763817,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.06457584650879794
+          },
+          "summary": {
+            "candidate_upper_bound": 0.7098989081015306,
+            "map_at_100": 0.2880342757852649,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 0.8547008547008547,
+            "ndcg_at_10": 0.6862145971499096,
+            "query_count": 27,
+            "recall_at_100": 0.3855461283476257,
+            "target_hit_at_100": 1.0
+          }
+        },
+        "variants": [
+          {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": -0.0005813300630558293,
+              "map_at_100": -0.0004995779934824363,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0050202409833369765,
+              "recall_at_100": -0.0006519295362278354
+            },
+            "delta_vs_m674": {
+              "candidate_upper_bound": -0.0005813300630558293,
+              "map_at_100": -0.004018715068158818,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0050202409833369765,
+              "recall_at_100": -0.06522777604502578
+            },
+            "summary": {
+              "candidate_upper_bound": 0.7093175780384747,
+              "map_at_100": 0.2840155607171061,
+              "mean_top95_overlap": 0.9844054580896686,
+              "mrr_at_20": 0.8547008547008547,
+              "ndcg_at_10": 0.6912348381332466,
+              "query_count": 27,
+              "recall_at_100": 0.3203183523025999,
+              "target_hit_at_100": 0.0
+            },
+            "variant": "m677_model"
+          }
+        ]
+      },
+      "train_stats": {
+        "boost_atom_count": 1753,
+        "counters": {
+          "negative_doc": 657,
+          "positive_event": 263
+        },
+        "expansion_rule_count": 11416,
+        "pair_score_norm": 1.0,
+        "pair_source_count": 1427,
+        "shared_score_norm": 1.0,
+        "strength": 0.1
+      }
+    },
+    {
+      "dataset_rows": [
+        {
+          "baseline": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 2,
+            "map_at_100": 0.0,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "query_count": 1,
+            "recall_at_100": 0.0,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "climate-fever",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.010033670033670034,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.6666666666666666
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 2,
+              "map_at_100": 0.010033670033670034,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "query_count": 1,
+              "recall_at_100": 0.6666666666666666,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": 0.0,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.010033670033670034,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.6666666666666666
+              },
+              "summary": {
+                "candidate_upper_bound": 1.0,
+                "event_count": 2,
+                "map_at_100": 0.0,
+                "mean_top95_overlap": 0.968421052631579,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "query_count": 1,
+                "recall_at_100": 0.0,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 0.6068702290076335,
+            "event_count": 3,
+            "map_at_100": 0.23110586581312956,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 1.0,
+            "query_count": 1,
+            "recall_at_100": 0.2595419847328244,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "cqadupstack",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.008096001296655608,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.011450381679389332
+            },
+            "summary": {
+              "candidate_upper_bound": 0.6068702290076335,
+              "event_count": 3,
+              "map_at_100": 0.23920186710978517,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 1.0,
+              "query_count": 1,
+              "recall_at_100": 0.27099236641221375,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.007633587786259555,
+                "map_at_100": -0.0020171861039368078,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.007633587786259555,
+                "map_at_100": -0.010113187400592416,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.011450381679389332
+              },
+              "summary": {
+                "candidate_upper_bound": 0.6145038167938931,
+                "event_count": 3,
+                "map_at_100": 0.22908867970919275,
+                "mean_top95_overlap": 0.9894736842105263,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 1.0,
+                "query_count": 1,
+                "recall_at_100": 0.2595419847328244,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 0.9199999999999999,
+            "event_count": 3,
+            "map_at_100": 0.5944199218793412,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.6642756314632403,
+            "query_count": 3,
+            "recall_at_100": 0.7386111111111111,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "dbpedia-entity",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.008055555555555483,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.04805555555555552
+            },
+            "summary": {
+              "candidate_upper_bound": 0.9199999999999999,
+              "event_count": 3,
+              "map_at_100": 0.6024754774348967,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.6642756314632403,
+              "query_count": 3,
+              "recall_at_100": 0.7866666666666666,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": 0.0004764629015787669,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.002881443460637012,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.007579092653976716,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.002881443460637012,
+                "recall_at_100": -0.04805555555555552
+              },
+              "summary": {
+                "candidate_upper_bound": 0.9199999999999999,
+                "event_count": 3,
+                "map_at_100": 0.59489638478092,
+                "mean_top95_overlap": 0.9789473684210527,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 0.6671570749238773,
+                "query_count": 3,
+                "recall_at_100": 0.7386111111111111,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 1,
+            "map_at_100": 0.5,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.6131471927654584,
+            "query_count": 1,
+            "recall_at_100": 0.5,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "hotpotqa",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.010000000000000009,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.5
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 1,
+              "map_at_100": 0.51,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.6131471927654584,
+              "query_count": 1,
+              "recall_at_100": 1.0,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": 0.0,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.010000000000000009,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.5
+              },
+              "summary": {
+                "candidate_upper_bound": 1.0,
+                "event_count": 1,
+                "map_at_100": 0.5,
+                "mean_top95_overlap": 0.9894736842105263,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 0.6131471927654584,
+                "query_count": 1,
+                "recall_at_100": 0.5,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 11,
+            "map_at_100": 0.6796834738503321,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.6485435252671445,
+            "query_count": 3,
+            "recall_at_100": 0.6822545726017171,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "msmarco",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.003472222222222321,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.004444444444444362
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 11,
+              "map_at_100": 0.6831556960725544,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.6485435252671445,
+              "query_count": 3,
+              "recall_at_100": 0.6866990170461614,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.00023020341938773115,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0005679556372942818,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.003702425641610052,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0005679556372942818,
+                "recall_at_100": -0.004444444444444362
+              },
+              "summary": {
+                "candidate_upper_bound": 1.0,
+                "event_count": 11,
+                "map_at_100": 0.6794532704309444,
+                "mean_top95_overlap": 0.9964912280701754,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 0.6491114809044388,
+                "query_count": 3,
+                "recall_at_100": 0.6822545726017171,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 0.5576195390436877,
+            "event_count": 3,
+            "map_at_100": 0.005197711426620305,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 0.025641025641025644,
+            "ndcg_at_10": 0.0,
+            "query_count": 3,
+            "recall_at_100": 0.08015135878912968,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "nfcorpus",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.0011388590313749641,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.1111111111111111
+            },
+            "summary": {
+              "candidate_upper_bound": 0.5576195390436877,
+              "event_count": 3,
+              "map_at_100": 0.006336570457995269,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 0.025641025641025644,
+              "ndcg_at_10": 0.0,
+              "query_count": 3,
+              "recall_at_100": 0.1912624699002408,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.00028574653071037574,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.006535947712418305
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.0014246055620853399,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.11764705882352941
+              },
+              "summary": {
+                "candidate_upper_bound": 0.5576195390436877,
+                "event_count": 3,
+                "map_at_100": 0.004911964895909929,
+                "mean_top95_overlap": 0.9614035087719298,
+                "mrr_at_20": 0.025641025641025644,
+                "ndcg_at_10": 0.0,
+                "query_count": 3,
+                "recall_at_100": 0.07361541107671138,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 0.5805386909001877,
+            "event_count": 53,
+            "map_at_100": 0.15519089209143364,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.8619033159775041,
+            "query_count": 14,
+            "recall_at_100": 0.17423705593742408,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "trec-covid",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.0013418649398192761,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.002777370595990758
+            },
+            "summary": {
+              "candidate_upper_bound": 0.5805386909001877,
+              "event_count": 53,
+              "map_at_100": 0.1565327570312529,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.8619033159775041,
+              "query_count": 14,
+              "recall_at_100": 0.17701442653341484,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": -0.0005704075042122225,
+                "map_at_100": -0.001119576744953804,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.009209424413324507,
+                "recall_at_100": -0.0010499527793133845
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": -0.0005704075042122225,
+                "map_at_100": -0.0024614416847730802,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.009209424413324507,
+                "recall_at_100": -0.0038273233753041425
+              },
+              "summary": {
+                "candidate_upper_bound": 0.5799682833959755,
+                "event_count": 53,
+                "map_at_100": 0.15407131534647983,
+                "mean_top95_overlap": 0.9759398496240602,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 0.8711127403908286,
+                "query_count": 14,
+                "recall_at_100": 0.1731871031581107,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        },
+        {
+          "baseline": {
+            "candidate_upper_bound": 1.0,
+            "event_count": 1,
+            "map_at_100": 0.9402270686238078,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 1.0,
+            "ndcg_at_10": 0.9095430364058891,
+            "query_count": 1,
+            "recall_at_100": 0.9642857142857143,
+            "target_hit_at_100": 0.0
+          },
+          "counters": {},
+          "dataset": "webis-touche2020",
+          "m674": {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": 0.0,
+              "map_at_100": 0.010101010101010055,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.0,
+              "recall_at_100": 0.0357142857142857
+            },
+            "summary": {
+              "candidate_upper_bound": 1.0,
+              "event_count": 1,
+              "map_at_100": 0.9503280787248178,
+              "mean_top95_overlap": 1.0,
+              "mrr_at_20": 1.0,
+              "ndcg_at_10": 0.9095430364058891,
+              "query_count": 1,
+              "recall_at_100": 1.0,
+              "target_hit_at_100": 1.0
+            }
+          },
+          "variants": [
+            {
+              "delta_vs_baseline": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": 0.0,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": 0.0
+              },
+              "delta_vs_m674": {
+                "candidate_upper_bound": 0.0,
+                "map_at_100": -0.010101010101010055,
+                "mrr_at_20": 0.0,
+                "ndcg_at_10": 0.0,
+                "recall_at_100": -0.0357142857142857
+              },
+              "summary": {
+                "candidate_upper_bound": 1.0,
+                "event_count": 1,
+                "map_at_100": 0.9402270686238078,
+                "mean_top95_overlap": 0.9894736842105263,
+                "mrr_at_20": 1.0,
+                "ndcg_at_10": 0.9095430364058891,
+                "query_count": 1,
+                "recall_at_100": 0.9642857142857143,
+                "target_hit_at_100": 0.0
+              },
+              "variant": "m677_model"
+            }
+          ]
+        }
+      ],
+      "strength": 0.15,
+      "surface": {
+        "baseline": {
+          "candidate_upper_bound": 0.7098989081015306,
+          "map_at_100": 0.28451513871058853,
+          "mean_top95_overlap": 1.0,
+          "mrr_at_20": 0.8547008547008547,
+          "ndcg_at_10": 0.6862145971499096,
+          "query_count": 27,
+          "recall_at_100": 0.32097028183882775,
+          "target_hit_at_100": 0.0
+        },
+        "m674": {
+          "delta_vs_baseline": {
+            "candidate_upper_bound": 0.0,
+            "map_at_100": 0.0035191370746763817,
+            "mrr_at_20": 0.0,
+            "ndcg_at_10": 0.0,
+            "recall_at_100": 0.06457584650879794
+          },
+          "summary": {
+            "candidate_upper_bound": 0.7098989081015306,
+            "map_at_100": 0.2880342757852649,
+            "mean_top95_overlap": 1.0,
+            "mrr_at_20": 0.8547008547008547,
+            "ndcg_at_10": 0.6862145971499096,
+            "query_count": 27,
+            "recall_at_100": 0.3855461283476257,
+            "target_hit_at_100": 1.0
+          }
+        },
+        "variants": [
+          {
+            "delta_vs_baseline": {
+              "candidate_upper_bound": -1.3041380470757424e-05,
+              "map_at_100": -0.0006596193214388757,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.00515852366964209,
+              "recall_at_100": -0.0012706363721348701
+            },
+            "delta_vs_m674": {
+              "candidate_upper_bound": -1.3041380470757424e-05,
+              "map_at_100": -0.004178756396115257,
+              "mrr_at_20": 0.0,
+              "ndcg_at_10": 0.00515852366964209,
+              "recall_at_100": -0.06584648288093281
+            },
+            "summary": {
+              "candidate_upper_bound": 0.7098858667210598,
+              "map_at_100": 0.28385551938914966,
+              "mean_top95_overlap": 0.9781676413255361,
+              "mrr_at_20": 0.8547008547008547,
+              "ndcg_at_10": 0.6913731208195517,
+              "query_count": 27,
+              "recall_at_100": 0.3196996454666929,
+              "target_hit_at_100": 0.0
+            },
+            "variant": "m677_model"
+          }
+        ]
+      },
+      "train_stats": {
+        "boost_atom_count": 1753,
+        "counters": {
+          "negative_doc": 657,
+          "positive_event": 263
+        },
+        "expansion_rule_count": 11416,
+        "pair_score_norm": 1.0,
+        "pair_source_count": 1427,
+        "shared_score_norm": 1.0,
+        "strength": 0.15
+      }
+    }
+  ],
+  "schema": "m677_bounded_atom_boost_compiler_v1"
+}
