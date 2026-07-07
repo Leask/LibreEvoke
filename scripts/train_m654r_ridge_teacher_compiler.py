@@ -74,6 +74,8 @@ DEFAULT_RUN_NAME = 'm654r_ridge10_query_compiler_seed6541'
 
 @dataclass(frozen=True)
 class RidgeTeacherExample:
+    boundary_negative_indices: np.ndarray
+    boundary_positive_indices: np.ndarray
     candidate_indices: np.ndarray
     dataset: str
     query_id: str
@@ -209,6 +211,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--weight-decay', type=float, default=1.0e-5)
     parser.add_argument('--teacher-weight', type=float, default=1.0)
     parser.add_argument('--score-fit-weight', type=float, default=0.25)
+    parser.add_argument('--boundary-preservation-weight', type=float,
+                        default=0.0)
+    parser.add_argument('--boundary-positive-k', type=int, default=100)
+    parser.add_argument('--boundary-negative-candidate-k', type=int,
+                        default=256)
+    parser.add_argument('--boundary-margin', type=float, default=0.0)
+    parser.add_argument('--boundary-temperature', type=float, default=0.01)
     parser.add_argument('--delta-l2-weight', type=float, default=1.0e-3)
     parser.add_argument('--support-cosine-weight', type=float, default=4.0)
     parser.add_argument('--support-mse-weight', type=float, default=1.0)
@@ -430,6 +439,37 @@ def choose_boundary_constrained_teacher(
     return best_query, best_diag
 
 
+def boundary_doc_sets(
+    *,
+    args: argparse.Namespace,
+    dense_order: np.ndarray,
+    p1_order: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    positive_k = max(int(args.boundary_positive_k), 1)
+    candidate_k = max(int(args.boundary_negative_candidate_k), positive_k)
+    dense_head = set(int(item) for item in dense_order[:positive_k].tolist())
+    p1_head = set(int(item) for item in p1_order[:positive_k].tolist())
+    positive = [
+        int(item)
+        for item in p1_order[:positive_k].tolist()
+        if int(item) in dense_head
+    ]
+    candidates = union_top_indices(
+        dense_order,
+        p1_order,
+        top_k=candidate_k,
+    )
+    negative = [
+        int(item)
+        for item in candidates.tolist()
+        if int(item) not in dense_head and int(item) not in p1_head
+    ]
+    return (
+        np.asarray(positive, dtype=np.int64),
+        np.asarray(negative, dtype=np.int64),
+    )
+
+
 def split_query_ids(
     rows: Sequence[dict[str, Any]],
 ) -> dict[str, set[tuple[str, str]]]:
@@ -522,6 +562,11 @@ def build_ridge_teacher_examples(
                 p1_order,
                 top_k=args.teacher_candidate_k,
             )
+            boundary_positive, boundary_negative = boundary_doc_sets(
+                args=args,
+                dense_order=dense_order,
+                p1_order=p1_order,
+            )
             teacher_query, _ = fit_supported_query(
                 candidate_docs=candidates,
                 dense_scores=dense_scores,
@@ -541,6 +586,8 @@ def build_ridge_teacher_examples(
                     query_index=int(query_index),
                 )
             examples[split].append(RidgeTeacherExample(
+                boundary_negative_indices=boundary_negative,
+                boundary_positive_indices=boundary_positive,
                 candidate_indices=candidates,
                 dataset=dataset,
                 query_id=query_id,
@@ -799,6 +846,51 @@ def score_fit_loss(
     return torch.stack(losses).mean()
 
 
+def boundary_preservation_loss(
+    *,
+    args: argparse.Namespace,
+    examples: Sequence[RidgeTeacherExample],
+    predicted: torch.Tensor,
+    tasks: dict[str, TaskData],
+) -> torch.Tensor:
+    if args.boundary_preservation_weight <= 0.0:
+        return predicted.sum() * 0.0
+    losses = []
+    temperature = max(float(args.boundary_temperature), 1.0e-6)
+    margin = float(args.boundary_margin)
+    for row_index, example in enumerate(examples):
+        if (
+            example.boundary_positive_indices.size == 0
+            or example.boundary_negative_indices.size == 0
+        ):
+            continue
+        task = tasks[example.dataset]
+        positives = torch.tensor(
+            task.doc_p1[example.boundary_positive_indices],
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        negatives = torch.tensor(
+            task.doc_p1[example.boundary_negative_indices],
+            dtype=torch.float32,
+            device=predicted.device,
+        )
+        pos_scores = positives @ predicted[row_index]
+        neg_scores = negatives @ predicted[row_index]
+        protected_floor = -temperature * torch.logsumexp(
+            -pos_scores / temperature,
+            dim=0,
+        )
+        negative_ceiling = temperature * torch.logsumexp(
+            neg_scores / temperature,
+            dim=0,
+        )
+        losses.append(F.softplus(negative_ceiling + margin - protected_floor))
+    if not losses:
+        return predicted.sum() * 0.0
+    return torch.stack(losses).mean()
+
+
 def tensor_teacher_batch(
     *,
     batch_examples: Sequence[RidgeTeacherExample],
@@ -856,13 +948,21 @@ def train_batch_loss(
         predicted=predicted,
         tasks=tasks,
     )
+    boundary = boundary_preservation_loss(
+        args=args,
+        examples=batch_examples,
+        predicted=predicted,
+        tasks=tasks,
+    )
     regularizer = delta_l2(compiler)
     loss = (
         args.teacher_weight * teacher['loss']
         + args.score_fit_weight * score_fit
+        + args.boundary_preservation_weight * boundary
         + args.delta_l2_weight * regularizer
     )
     return {
+        'boundary': boundary,
         'loss': loss,
         'regularizer': regularizer,
         'score_fit': score_fit,
