@@ -2,13 +2,13 @@
 
 Status: `boundary_ledger_complete`
 
-M654T audits query-level boundary movement for M654S canary runs.
+M654T audits query-level boundary movement for M654S runs.
 It does not train a model and does not use BM25, rerankers, learned
 gates, or qrels-driven objectives.
 
 This ledger summarizes the selected checkpoint query rows.  For runs
 where no trained checkpoint passed dev, the selected checkpoint is
-epoch0/no-op; their training-trace failures are analyzed in the
+epoch0/no-op; their training-trace failures should be read from the
 M654S synthesis report.
 
 ## Runs

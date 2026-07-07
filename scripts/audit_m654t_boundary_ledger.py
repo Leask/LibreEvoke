@@ -56,8 +56,23 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--output-root', type=Path, default=DEFAULT_OUTPUT_ROOT)
     parser.add_argument('--output-json', type=Path)
     parser.add_argument('--output-md', type=Path)
+    parser.add_argument('--root-report', type=Path,
+                        default=Path('ii42-m654t-boundary-ledger-report.md'))
     parser.add_argument('--candidate-source', default='m654s_ridge_teacher')
     parser.add_argument('--baseline-source', default='p1_native')
+    parser.add_argument('--report-title', default='M654T Boundary Ledger')
+    parser.add_argument('--route-name', default='M654S')
+    parser.add_argument('--interpretation', default=(
+        'The safe transfer window is narrow.  Scale 0.001 can pass dev '
+        'but fails held-out O@100, while neighboring scales either fail '
+        'O@256 or spend Recall/support.  The next objective needs an '
+        'explicit boundary no-loss teacher instead of another scale sweep.'
+    ))
+    parser.add_argument('--next-step', default=(
+        'Build M654U as a boundary-constrained teacher: accept only '
+        'per-query teacher deltas that preserve dense top100 before '
+        'attempting O@256 or score-distribution improvements.'
+    ))
     parser.add_argument('--tolerance', type=float, default=1.0e-12)
     return parser.parse_args()
 
@@ -217,19 +232,20 @@ def summarize_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def render_report(path: Path, payload: dict[str, Any]) -> None:
+    route_name = str(payload.get('config', {}).get('route_name', 'M654S'))
     lines = [
-        '# M654T Boundary Ledger',
+        f"# {payload.get('config', {}).get('report_title', 'M654T Boundary Ledger')}",
         '',
         f"Status: `{payload['status']}`",
         '',
-        'M654T audits query-level boundary movement for M654S canary runs.',
+        f'M654T audits query-level boundary movement for {route_name} runs.',
         'It does not train a model and does not use BM25, rerankers, learned',
         'gates, or qrels-driven objectives.',
         '',
         'This ledger summarizes the selected checkpoint query rows.  For runs',
         'where no trained checkpoint passed dev, the selected checkpoint is',
-        'epoch0/no-op; their training-trace failures are analyzed in the',
-        'M654S synthesis report.',
+        'epoch0/no-op; their training-trace failures should be read from the',
+        f'{route_name} synthesis report.',
         '',
         '## Runs',
         '',
@@ -290,21 +306,14 @@ def main() -> int:
         'config': {
             'baseline_source': args.baseline_source,
             'candidate_source': args.candidate_source,
+            'report_title': args.report_title,
+            'route_name': args.route_name,
             'run_json': [str(path) for path in run_paths],
             'tolerance': args.tolerance,
         },
         'created_at': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()),
-        'interpretation': (
-            'The safe transfer window is narrow.  Scale 0.001 can pass dev '
-            'but fails held-out O@100, while neighboring scales either fail '
-            'O@256 or spend Recall/support.  The next objective needs an '
-            'explicit boundary no-loss teacher instead of another scale sweep.'
-        ),
-        'next_step': (
-            'Build M654U as a boundary-constrained teacher: accept only '
-            'per-query teacher deltas that preserve dense top100 before '
-            'attempting O@256 or score-distribution improvements.'
-        ),
+        'interpretation': args.interpretation,
+        'next_step': args.next_step,
         'runs': runs,
         'schema': 'm654t_boundary_ledger_v1',
         'status': 'boundary_ledger_complete',
@@ -316,7 +325,7 @@ def main() -> int:
         encoding='utf-8',
     )
     render_report(output_md, payload)
-    render_report(Path('ii42-m654t-boundary-ledger-report.md'), payload)
+    render_report(args.root_report, payload)
     print(f'[m654t] wrote {output_json}')
     print(f'[m654t] wrote {output_md}')
     return 0

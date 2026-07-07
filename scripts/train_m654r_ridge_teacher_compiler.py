@@ -19,7 +19,7 @@ import random
 import sys
 import time
 from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Sequence
 
@@ -80,6 +80,7 @@ class RidgeTeacherExample:
     query_index: int
     split: str
     teacher_query: np.ndarray
+    diagnostics: dict[str, float] = field(default_factory=dict)
 
 
 class P1SupportResidualAdapter(nn.Module):
@@ -193,6 +194,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--tail-identity-dims', type=int, default=432)
     parser.add_argument('--ridge', type=float, default=10.0)
     parser.add_argument('--teacher-candidate-k', type=int, default=256)
+    parser.add_argument('--teacher-policy', choices=('ridge',
+                        'boundary_constrained'), default='ridge')
+    parser.add_argument('--teacher-blend-scales',
+                        default='0,0.00025,0.0005,0.001,0.002,0.005,0.01')
+    parser.add_argument('--teacher-boundary-overlap-tolerance', type=float,
+                        default=0.0)
+    parser.add_argument('--teacher-boundary-support-tolerance', type=float,
+                        default=1.0e-5)
     parser.add_argument('--epochs', type=int, default=12)
     parser.add_argument('--max-train-steps', type=int, default=1200)
     parser.add_argument('--train-batch-size', type=int, default=64)
@@ -243,6 +252,170 @@ def log(message: str) -> None:
 def l2_normalize(row: np.ndarray) -> np.ndarray:
     denom = max(float(np.linalg.norm(row)), 1.0e-12)
     return (row / denom).astype(np.float32, copy=False)
+
+
+def parse_float_list(value: str) -> list[float]:
+    values = []
+    for item in value.split(','):
+        stripped = item.strip()
+        if stripped:
+            values.append(float(stripped))
+    if not values:
+        raise ValueError('empty float list')
+    return values
+
+
+def dense_overlap(order: np.ndarray, dense_order: np.ndarray, *, k: int) -> float:
+    limit = min(k, len(order), len(dense_order))
+    if limit <= 0:
+        return 0.0
+    return (
+        len(set(order[:limit].tolist()) & set(dense_order[:limit].tolist()))
+        / limit
+    )
+
+
+def normalized_score_fit_mse(
+    *,
+    candidate_docs: np.ndarray,
+    dense_scores: np.ndarray,
+    doc_p1: np.ndarray,
+    query: np.ndarray,
+) -> float:
+    student = doc_p1[candidate_docs] @ query
+    target = dense_scores[candidate_docs]
+    student = student - float(np.mean(student))
+    target = target - float(np.mean(target))
+    student_norm = max(float(np.sqrt(np.mean(student ** 2))), 1.0e-12)
+    target_norm = max(float(np.sqrt(np.mean(target ** 2))), 1.0e-12)
+    student = student / student_norm
+    target = target / target_norm
+    return float(np.mean((student - target) ** 2))
+
+
+def single_support_metrics(
+    *,
+    active_dims: int,
+    predicted: np.ndarray,
+    target: np.ndarray,
+) -> dict[str, float]:
+    predicted_rows = predicted.reshape(1, -1)
+    target_rows = target.reshape(1, -1)
+    return {
+        'active_support_recall': active_support_recall(
+            active_dims=active_dims,
+            predicted=predicted_rows,
+            target=target_rows,
+        ),
+        'support_cosine': row_cosine(predicted_rows, target_rows),
+    }
+
+
+def choose_boundary_constrained_teacher(
+    *,
+    args: argparse.Namespace,
+    candidate_docs: np.ndarray,
+    dense_order: np.ndarray,
+    dense_scores: np.ndarray,
+    ridge_query: np.ndarray,
+    task: TaskData,
+    query_index: int,
+) -> tuple[np.ndarray, dict[str, float]]:
+    scales = sorted(set([0.0] + parse_float_list(args.teacher_blend_scales)))
+    query_p1 = task.query_p1[int(query_index)]
+    query_root = task.query_root[int(query_index)]
+    p1_normalized = l2_normalize(query_p1)
+    p1_scores = task.doc_p1 @ query_p1
+    p1_order = top_indices(p1_scores, top_k=args.eval_top_k)
+    p1_o100 = dense_overlap(p1_order, dense_order, k=100)
+    p1_o256 = dense_overlap(p1_order, dense_order, k=256)
+    p1_fit = normalized_score_fit_mse(
+        candidate_docs=candidate_docs,
+        dense_scores=dense_scores,
+        doc_p1=task.doc_p1,
+        query=p1_normalized,
+    )
+    p1_support = single_support_metrics(
+        active_dims=args.active_dims,
+        predicted=p1_normalized,
+        target=query_root,
+    )
+    best_query = p1_normalized
+    best_diag: dict[str, float] = {
+        'fit_mse': p1_fit,
+        'fit_mse_delta': 0.0,
+        'query_delta_l2': 0.0,
+        'safe_nonzero_count': 0.0,
+        'selected_scale': 0.0,
+        'teacher_active_support_delta': 0.0,
+        'teacher_dense_overlap_100_delta': 0.0,
+        'teacher_dense_overlap_256_delta': 0.0,
+        'teacher_support_cosine_delta': 0.0,
+    }
+    best_rank = (0.0, -p1_fit, 0.0, 0.0)
+    safe_nonzero_count = 0
+    rejected_nonzero_count = 0
+    for scale in scales:
+        if scale == 0.0:
+            query = p1_normalized
+        else:
+            query = l2_normalize(query_p1 + scale * (ridge_query - query_p1))
+        scores = task.doc_p1 @ query
+        order = top_indices(scores, top_k=args.eval_top_k)
+        o100 = dense_overlap(order, dense_order, k=100)
+        o256 = dense_overlap(order, dense_order, k=256)
+        support = single_support_metrics(
+            active_dims=args.active_dims,
+            predicted=query,
+            target=query_root,
+        )
+        fit_mse = normalized_score_fit_mse(
+            candidate_docs=candidate_docs,
+            dense_scores=dense_scores,
+            doc_p1=task.doc_p1,
+            query=query,
+        )
+        o100_delta = o100 - p1_o100
+        o256_delta = o256 - p1_o256
+        support_delta = (
+            support['support_cosine'] - p1_support['support_cosine']
+        )
+        active_delta = (
+            support['active_support_recall']
+            - p1_support['active_support_recall']
+        )
+        fit_delta = fit_mse - p1_fit
+        safe = (
+            o100_delta >= -args.teacher_boundary_overlap_tolerance
+            and support_delta >= -args.teacher_boundary_support_tolerance
+            and active_delta >= -args.teacher_boundary_support_tolerance
+        )
+        if scale != 0.0:
+            if safe:
+                safe_nonzero_count += 1
+            else:
+                rejected_nonzero_count += 1
+        if not safe:
+            continue
+        rank = (o256_delta, -fit_mse, o100_delta, -abs(scale))
+        if rank <= best_rank:
+            continue
+        best_rank = rank
+        best_query = query
+        best_diag = {
+            'fit_mse': fit_mse,
+            'fit_mse_delta': fit_delta,
+            'query_delta_l2': float(np.linalg.norm(query - p1_normalized)),
+            'safe_nonzero_count': float(safe_nonzero_count),
+            'selected_scale': float(scale),
+            'teacher_active_support_delta': active_delta,
+            'teacher_dense_overlap_100_delta': o100_delta,
+            'teacher_dense_overlap_256_delta': o256_delta,
+            'teacher_support_cosine_delta': support_delta,
+        }
+    best_diag['rejected_nonzero_count'] = float(rejected_nonzero_count)
+    best_diag['safe_nonzero_count'] = float(safe_nonzero_count)
+    return best_query, best_diag
 
 
 def split_query_ids(
@@ -344,6 +517,17 @@ def build_ridge_teacher_examples(
                 query_p1=task.query_p1[int(query_index)],
                 ridge=args.ridge,
             )
+            diagnostics: dict[str, float] = {}
+            if args.teacher_policy == 'boundary_constrained':
+                teacher_query, diagnostics = choose_boundary_constrained_teacher(
+                    args=args,
+                    candidate_docs=candidates,
+                    dense_order=dense_order,
+                    dense_scores=dense_scores,
+                    ridge_query=teacher_query,
+                    task=task,
+                    query_index=int(query_index),
+                )
             examples[split].append(RidgeTeacherExample(
                 candidate_indices=candidates,
                 dataset=dataset,
@@ -351,8 +535,34 @@ def build_ridge_teacher_examples(
                 query_index=int(query_index),
                 split=split,
                 teacher_query=l2_normalize(teacher_query),
+                diagnostics=diagnostics,
             ))
     return {split: list(items) for split, items in examples.items()}
+
+
+def summarize_teacher_examples(
+    examples: dict[str, list[RidgeTeacherExample]],
+) -> dict[str, dict[str, float]]:
+    summaries = {}
+    for split, items in sorted(examples.items()):
+        diagnostics = [item.diagnostics for item in items if item.diagnostics]
+        if not diagnostics:
+            summaries[split] = {'example_count': float(len(items))}
+            continue
+        keys = sorted({key for row in diagnostics for key in row})
+        summary = {
+            key: float(np.mean([float(row.get(key, 0.0)) for row in diagnostics]))
+            for key in keys
+        }
+        summary['example_count'] = float(len(items))
+        summary['moved_query_count'] = float(sum(
+            1 for row in diagnostics if float(row.get('selected_scale', 0.0)) != 0.0
+        ))
+        summary['moved_query_rate'] = (
+            summary['moved_query_count'] / max(float(len(items)), 1.0)
+        )
+        summaries[split] = summary
+    return summaries
 
 
 def build_m654r_compiler(
@@ -778,6 +988,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         split: len(items)
         for split, items in sorted(examples.items())
     }
+    teacher_summary = summarize_teacher_examples(examples)
     log(f'ridge teacher examples: {example_counts}')
     if not examples.get('train'):
         raise ValueError('no train ridge teacher examples')
@@ -923,6 +1134,7 @@ def train(args: argparse.Namespace) -> dict[str, Any]:
         'schema': args.schema_name,
         'splits': split_reports,
         'tasks': sorted(tasks),
+        'teacher_summary': teacher_summary,
         'trace': trace,
         'training': {
             'best_epoch': best_epoch,
@@ -997,6 +1209,12 @@ def render_report(path: Path, *, payload: dict[str, Any]) -> None:
         json.dumps(payload['example_counts'], indent=2, sort_keys=True),
         '```',
         '',
+        '## Teacher Summary',
+        '',
+        '```json',
+        json.dumps(payload.get('teacher_summary', {}), indent=2, sort_keys=True),
+        '```',
+        '',
         '## Test Macro',
         '',
         *metric_table(payload['splits']['test']['macro']),
@@ -1028,13 +1246,14 @@ def render_report(path: Path, *, payload: dict[str, Any]) -> None:
 
 
 def conclusion(payload: dict[str, Any]) -> str:
+    policy = payload.get('config', {}).get('teacher_policy', 'ridge')
     if payload['decision']['status'] == 'dense_equivalence_gate_passed':
         return (
-            'The ridge-teacher compiler passed the canary first-stage gate.  '
+            f'The {policy} teacher compiler passed the canary first-stage gate.  '
             'Replay this checkpoint on full shared15 before promotion.'
         )
     return (
-        'The ridge-teacher compiler did not pass the canary first-stage gate.  '
+        f'The {policy} teacher compiler did not pass the canary first-stage gate.  '
         'This means the M653G oracle capacity has not yet transferred into '
         'the current global compiler architecture.'
     )

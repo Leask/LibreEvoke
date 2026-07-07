@@ -2,6 +2,8 @@
   "config": {
     "baseline_source": "p1_native",
     "candidate_source": "m654s_ridge_teacher",
+    "report_title": "M654T Boundary Ledger",
+    "route_name": "M654S",
     "run_json": [
       "runs/m654s_ridge_teacher_compiler_v1/m654s_canary_ridge01_s001_seed6543/m654s_canary_ridge01_s001_seed6543.json",
       "runs/m654s_ridge_teacher_compiler_v1/m654s_canary_ridge01_s0001_seed6543/m654s_canary_ridge01_s0001_seed6543.json",
@@ -9,7 +11,7 @@
     ],
     "tolerance": 1e-12
   },
-  "created_at": "2026-07-07T15:53:23Z",
+  "created_at": "2026-07-07T16:00:52Z",
   "interpretation": "The safe transfer window is narrow.  Scale 0.001 can pass dev but fails held-out O@100, while neighboring scales either fail O@256 or spend Recall/support.  The next objective needs an explicit boundary no-loss teacher instead of another scale sweep.",
   "next_step": "Build M654U as a boundary-constrained teacher: accept only per-query teacher deltas that preserve dense top100 before attempting O@256 or score-distribution improvements.",
   "runs": [
