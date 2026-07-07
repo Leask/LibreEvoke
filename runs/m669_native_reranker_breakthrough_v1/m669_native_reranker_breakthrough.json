@@ -1,0 +1,208 @@
+{
+  "bottom_slot_oracle": {
+    "95": {
+      "candidate_recall": 0.6301686818928198,
+      "oracle_extra_hits": 1270,
+      "oracle_recall_delta": 0.09479026720406031,
+      "positive_count": 13398,
+      "top100_recall": 0.19428272876548738
+    },
+    "98": {
+      "candidate_recall": 0.6301686818928198,
+      "oracle_extra_hits": 593,
+      "oracle_recall_delta": 0.04426033736378564,
+      "positive_count": 13398,
+      "top100_recall": 0.19428272876548738
+    },
+    "99": {
+      "candidate_recall": 0.6301686818928198,
+      "oracle_extra_hits": 324,
+      "oracle_recall_delta": 0.02418271383788625,
+      "positive_count": 13398,
+      "top100_recall": 0.19428272876548738
+    }
+  },
+  "bottom_start_rank": 80,
+  "created_at_unix": 1783418865.947634,
+  "elapsed_seconds": 11.435171707998961,
+  "feature_separability": {
+    "features": {
+      "bm25_rr": {
+        "dataset_auc": {
+          "cqadupstack": 0.4744186046511628,
+          "nfcorpus": 0.5676429293772275,
+          "webis-touche2020": 0.5928694652098907
+        },
+        "pair_count": 110976,
+        "query_macro_auc": 0.5455785284272155,
+        "query_pairwise_auc": 0.5692582179930796
+      },
+      "bm25_score": {
+        "dataset_auc": {
+          "cqadupstack": 0.7368421052631579,
+          "nfcorpus": 0.4593638827714721,
+          "webis-touche2020": 0.5346570397111914
+        },
+        "pair_count": 29209,
+        "query_macro_auc": 0.5039531404373824,
+        "query_pairwise_auc": 0.47418603854976205
+      },
+      "bm25_zscore": {
+        "dataset_auc": {
+          "cqadupstack": 0.7368421052631579,
+          "nfcorpus": 0.4593638827714721,
+          "webis-touche2020": 0.5346570397111914
+        },
+        "pair_count": 29209,
+        "query_macro_auc": 0.5039531404373824,
+        "query_pairwise_auc": 0.47418603854976205
+      },
+      "fused_score": {
+        "dataset_auc": {
+          "cqadupstack": 0.0,
+          "nfcorpus": 8.332500083325001e-06,
+          "webis-touche2020": 0.0
+        },
+        "pair_count": 67217,
+        "query_macro_auc": 5.574136008918618e-06,
+        "query_pairwise_auc": 7.438594403201571e-06
+      },
+      "fused_zscore": {
+        "dataset_auc": {
+          "cqadupstack": 0.0,
+          "nfcorpus": 8.332500083325001e-06,
+          "webis-touche2020": 0.0
+        },
+        "pair_count": 67217,
+        "query_macro_auc": 5.574136008918618e-06,
+        "query_pairwise_auc": 7.438594403201571e-06
+      },
+      "p1_rr": {
+        "dataset_auc": {
+          "cqadupstack": 0.0069767441860465115,
+          "nfcorpus": 0.005056405926304111,
+          "webis-touche2020": 0.008280621046578493
+        },
+        "pair_count": 110976,
+        "query_macro_auc": 0.006108011931522611,
+        "query_pairwise_auc": 0.005316464821222606
+      },
+      "p1_score": {
+        "dataset_auc": {
+          "cqadupstack": 0.007692307692307693,
+          "nfcorpus": 0.0052405080863469145,
+          "webis-touche2020": 0.010684077756343672
+        },
+        "pair_count": 79164,
+        "query_macro_auc": 0.005462804937671096,
+        "query_pairwise_auc": 0.005715982012025668
+      },
+      "p1_zscore": {
+        "dataset_auc": {
+          "cqadupstack": 0.007692307692307693,
+          "nfcorpus": 0.0052405080863469145,
+          "webis-touche2020": 0.010684077756343672
+        },
+        "pair_count": 79164,
+        "query_macro_auc": 0.005462804937671096,
+        "query_pairwise_auc": 0.005715982012025668
+      },
+      "source_count": {
+        "dataset_auc": {
+          "cqadupstack": 0.4071969696969697,
+          "nfcorpus": 0.41903309669033095,
+          "webis-touche2020": 0.4569598387793292
+        },
+        "pair_count": 67217,
+        "query_macro_auc": 0.43108258275281947,
+        "query_pairwise_auc": 0.4229064076052189
+      }
+    },
+    "selected_feature": "bm25_rr",
+    "selected_query_pairwise_auc": 0.5692582179930796
+  },
+  "gap_summary": {
+    "dataset": {
+      "cqadupstack": {
+        "bm25_rescue_only": 2,
+        "candidate_miss": 12,
+        "candidate_miss_rate": 0.15,
+        "positive_count": 80,
+        "semantic_only": 23,
+        "top100_hit": 47,
+        "top100_hit_rate": 0.5875,
+        "under_ranked": 21,
+        "under_ranked_rate": 0.2625
+      },
+      "nfcorpus": {
+        "bm25_rescue_only": 1565,
+        "candidate_miss": 4855,
+        "candidate_miss_rate": 0.3936273714934328,
+        "positive_count": 12334,
+        "semantic_only": 2946,
+        "top100_hit": 2094,
+        "top100_hit_rate": 0.169774606778012,
+        "under_ranked": 5385,
+        "under_ranked_rate": 0.4365980217285552
+      },
+      "quora": {
+        "bm25_rescue_only": 0,
+        "candidate_miss": 0,
+        "candidate_miss_rate": 0.0,
+        "positive_count": 52,
+        "semantic_only": 0,
+        "top100_hit": 52,
+        "top100_hit_rate": 1.0,
+        "under_ranked": 0,
+        "under_ranked_rate": 0.0
+      },
+      "webis-touche2020": {
+        "bm25_rescue_only": 97,
+        "candidate_miss": 88,
+        "candidate_miss_rate": 0.0944206008583691,
+        "positive_count": 932,
+        "semantic_only": 67,
+        "top100_hit": 410,
+        "top100_hit_rate": 0.43991416309012876,
+        "under_ranked": 434,
+        "under_ranked_rate": 0.4656652360515021
+      }
+    },
+    "positive_count": 13398,
+    "weighted": {
+      "candidate_miss": 4955,
+      "candidate_miss_rate": 0.3698313181071802,
+      "top100_hit": 2603,
+      "top100_hit_rate": 0.19428272876548738,
+      "under_ranked": 5840,
+      "under_ranked_rate": 0.4358859531273324
+    }
+  },
+  "input_m604_jsonl": [
+    "runs/m604_p1_scorer_gap_audit_v1/nfcorpus_full/nfcorpus_m604_p1_scorer_gap.jsonl",
+    "runs/m604_p1_scorer_gap_audit_v1/webis_touche2020_full/webis-touche2020_m604_p1_scorer_gap.jsonl",
+    "runs/m604_p1_scorer_gap_audit_v1/cqadupstack_q40_postings/cqadupstack_m604_p1_scorer_gap.jsonl",
+    "runs/m604_p1_scorer_gap_audit_v1/quora_q40_postings/quora_m604_p1_scorer_gap.jsonl"
+  ],
+  "m605_summary": {
+    "accepted_count": 0,
+    "best_map_delta": 0.03588721311789969,
+    "best_recall_delta": 0.013003720244330497,
+    "harmed_guard_datasets": {
+      "cqadupstack": 27
+    },
+    "row_count": 28,
+    "status_counts": {
+      "rejected_guard_harm": 23,
+      "rejected_macro_gate": 5
+    }
+  },
+  "m611_summary": {
+    "recommendation": "return_to_score_calibration_low_separability",
+    "selected_feature": "bm25_rr",
+    "selected_query_pairwise_auc": 0.516989151976635
+  },
+  "recommendation": "try_strict_preserve_topk_native_reranker",
+  "schema": "m669_native_reranker_breakthrough_audit_v1",
+  "top_k": 100
+}
