@@ -1,0 +1,779 @@
+{
+  "config": {
+    "candidate_k": 256,
+    "datasets": "fiqa,arguana,scidocs,cqadupstack",
+    "dev_frac": 0.15,
+    "eval_top_k": 1000,
+    "feature_set": "root,p1",
+    "mask_reconstruction_to_support": true,
+    "max_queries_per_dataset": 0,
+    "oracle_ridge": 10.0,
+    "output_root": "runs/m732_m731_test_o100_loss_audit_v1",
+    "p1_atom_root": "runs/m608_p1p3_signed_dot_query_atoms_shared15_v1",
+    "report_root": ".",
+    "run_name": "m732_m731_test_o100_loss_audit",
+    "shared_root": "data/ii42-m599-m551-beir15-shared15-root-v1/_shared/tasks",
+    "split_salt": "m731",
+    "subspace_ranks": "64,128",
+    "train_frac": 0.7
+  },
+  "created_at": "2026-07-08T01:16:03Z",
+  "dataset_summary": {
+    "r128:arguana": {
+      "gain_queries": 6,
+      "loss_queries": 5,
+      "lost_docs": 5,
+      "mean_delta_o100": 0.0006666666666666666,
+      "mean_oracle_reconstruction_l2": 0.011976245852808157,
+      "mean_pca_delta_l2": 0.02153936792165041,
+      "net_delta_o100": 0.01,
+      "query_count": 15,
+      "ridge_loss_queries": 3
+    },
+    "r128:cqadupstack": {
+      "gain_queries": 4,
+      "loss_queries": 2,
+      "lost_docs": 2,
+      "mean_delta_o100": 0.001333333333333333,
+      "mean_oracle_reconstruction_l2": 0.011107706837356091,
+      "mean_pca_delta_l2": 0.015245371684432029,
+      "net_delta_o100": 0.019999999999999997,
+      "query_count": 15,
+      "ridge_loss_queries": 5
+    },
+    "r128:fiqa": {
+      "gain_queries": 6,
+      "loss_queries": 8,
+      "lost_docs": 10,
+      "mean_delta_o100": -0.0023529411764705885,
+      "mean_oracle_reconstruction_l2": 0.012029709075303638,
+      "mean_pca_delta_l2": 0.016802124898223317,
+      "net_delta_o100": -0.04,
+      "query_count": 17,
+      "ridge_loss_queries": 6
+    },
+    "r128:scidocs": {
+      "gain_queries": 2,
+      "loss_queries": 3,
+      "lost_docs": 3,
+      "mean_delta_o100": -0.0014285714285714286,
+      "mean_oracle_reconstruction_l2": 0.012672619628054755,
+      "mean_pca_delta_l2": 0.017949323036840985,
+      "net_delta_o100": -0.01,
+      "query_count": 7,
+      "ridge_loss_queries": 4
+    },
+    "r64:arguana": {
+      "gain_queries": 5,
+      "loss_queries": 5,
+      "lost_docs": 5,
+      "mean_delta_o100": 0.0,
+      "mean_oracle_reconstruction_l2": 0.012912091923256715,
+      "mean_pca_delta_l2": 0.020993584084014097,
+      "net_delta_o100": 0.0,
+      "query_count": 15,
+      "ridge_loss_queries": 3
+    },
+    "r64:cqadupstack": {
+      "gain_queries": 4,
+      "loss_queries": 3,
+      "lost_docs": 3,
+      "mean_delta_o100": 0.0006666666666666666,
+      "mean_oracle_reconstruction_l2": 0.011983222017685572,
+      "mean_pca_delta_l2": 0.014560263976454735,
+      "net_delta_o100": 0.01,
+      "query_count": 15,
+      "ridge_loss_queries": 5
+    },
+    "r64:fiqa": {
+      "gain_queries": 5,
+      "loss_queries": 6,
+      "lost_docs": 8,
+      "mean_delta_o100": -0.001764705882352941,
+      "mean_oracle_reconstruction_l2": 0.013026065467035068,
+      "mean_pca_delta_l2": 0.016039236229570472,
+      "net_delta_o100": -0.03,
+      "query_count": 17,
+      "ridge_loss_queries": 6
+    },
+    "r64:scidocs": {
+      "gain_queries": 2,
+      "loss_queries": 3,
+      "lost_docs": 3,
+      "mean_delta_o100": -0.0014285714285714286,
+      "mean_oracle_reconstruction_l2": 0.013583236373960972,
+      "mean_pca_delta_l2": 0.017253048717975616,
+      "net_delta_o100": -0.01,
+      "query_count": 7,
+      "ridge_loss_queries": 4
+    }
+  },
+  "decision": {
+    "loss_queries_by_rank": {
+      "r128": 18,
+      "r64": 17
+    },
+    "status": "broad_test_o100_instability"
+  },
+  "elapsed_seconds": 8.77,
+  "explained_variance": {
+    "r1": 0.1570002191073817,
+    "r128": 0.8999654141622087,
+    "r16": 0.557768560816305,
+    "r2": 0.28141387007133456,
+    "r256": 0.9956648419730091,
+    "r32": 0.6604222605006906,
+    "r4": 0.39432308784199493,
+    "r64": 0.7754202621656278,
+    "r8": 0.46768831257016014
+  },
+  "rank_summary": {
+    "r128": {
+      "gain_queries": 18,
+      "loss_queries": 18,
+      "lost_docs": 20,
+      "mean_delta_o100": -0.00037037037037037035,
+      "mean_oracle_reconstruction_l2": 0.011842086704240905,
+      "mean_pca_delta_l2": 0.017834305159609626,
+      "net_delta_o100": -0.02,
+      "query_count": 54,
+      "ridge_loss_queries": 18
+    },
+    "r64": {
+      "gain_queries": 16,
+      "loss_queries": 17,
+      "lost_docs": 19,
+      "mean_delta_o100": -0.0005555555555555556,
+      "mean_oracle_reconstruction_l2": 0.012776953271693654,
+      "mean_pca_delta_l2": 0.01716196440436222,
+      "net_delta_o100": -0.03,
+      "query_count": 54,
+      "ridge_loss_queries": 18
+    }
+  },
+  "schema": "m732_m731_test_o100_loss_audit_v1",
+  "worst_queries": [
+    {
+      "dataset": "fiqa",
+      "delta_o100": -0.02,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 2,
+      "lost_docs": [
+        {
+          "dense_rank": 78,
+          "dense_score": 0.3056182861328125,
+          "doc_index": 1457,
+          "p1_rank": 97,
+          "p1_score": 0.28616082668304443,
+          "source_rank": 104,
+          "source_score": 0.2924914062023163,
+          "source_score_delta": 0.006330579519271851
+        },
+        {
+          "dense_rank": 100,
+          "dense_score": 0.29898202419281006,
+          "doc_index": 371,
+          "p1_rank": 100,
+          "p1_score": 0.28538596630096436,
+          "source_rank": 102,
+          "source_score": 0.2926640510559082,
+          "source_score_delta": 0.007278084754943848
+        }
+      ],
+      "oracle_reconstruction_l2": 0.015118913725018501,
+      "pca_delta_l2": 0.01992742344737053,
+      "query_id": "594",
+      "rank": 64,
+      "ridge_delta_o100": 0.0,
+      "ridge_gained_count": 1,
+      "ridge_lost_count": 1,
+      "source": "pca_oracle_r64",
+      "split": "test"
+    },
+    {
+      "dataset": "fiqa",
+      "delta_o100": -0.02,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 2,
+      "lost_docs": [
+        {
+          "dense_rank": 78,
+          "dense_score": 0.3056182861328125,
+          "doc_index": 1457,
+          "p1_rank": 97,
+          "p1_score": 0.28616082668304443,
+          "source_rank": 104,
+          "source_score": 0.29300394654273987,
+          "source_score_delta": 0.006843119859695435
+        },
+        {
+          "dense_rank": 100,
+          "dense_score": 0.29898202419281006,
+          "doc_index": 371,
+          "p1_rank": 100,
+          "p1_score": 0.28538596630096436,
+          "source_rank": 101,
+          "source_score": 0.29338937997817993,
+          "source_score_delta": 0.008003413677215576
+        }
+      ],
+      "oracle_reconstruction_l2": 0.013693646527826786,
+      "pca_delta_l2": 0.020964141935110092,
+      "query_id": "594",
+      "rank": 128,
+      "ridge_delta_o100": 0.0,
+      "ridge_gained_count": 1,
+      "ridge_lost_count": 1,
+      "source": "pca_oracle_r128",
+      "split": "test"
+    },
+    {
+      "dataset": "fiqa",
+      "delta_o100": -0.01,
+      "gained_count": 1,
+      "gained_docs": [
+        {
+          "dense_rank": 98,
+          "dense_score": 0.2228948473930359,
+          "doc_index": 961,
+          "p1_rank": 101,
+          "p1_score": 0.21550719439983368,
+          "source_rank": 99,
+          "source_score": 0.22099798917770386,
+          "source_score_delta": 0.005490794777870178
+        }
+      ],
+      "lost_count": 2,
+      "lost_docs": [
+        {
+          "dense_rank": 88,
+          "dense_score": 0.22722536325454712,
+          "doc_index": 767,
+          "p1_rank": 99,
+          "p1_score": 0.2158278226852417,
+          "source_rank": 101,
+          "source_score": 0.22039511799812317,
+          "source_score_delta": 0.00456729531288147
+        },
+        {
+          "dense_rank": 94,
+          "dense_score": 0.2238600254058838,
+          "doc_index": 1793,
+          "p1_rank": 100,
+          "p1_score": 0.21567334234714508,
+          "source_rank": 104,
+          "source_score": 0.22006531059741974,
+          "source_score_delta": 0.004391968250274658
+        }
+      ],
+      "oracle_reconstruction_l2": 0.012807231396436691,
+      "pca_delta_l2": 0.014594518579542637,
+      "query_id": "4946",
+      "rank": 64,
+      "ridge_delta_o100": 0.0,
+      "ridge_gained_count": 1,
+      "ridge_lost_count": 1,
+      "source": "pca_oracle_r64",
+      "split": "test"
+    },
+    {
+      "dataset": "fiqa",
+      "delta_o100": -0.01,
+      "gained_count": 1,
+      "gained_docs": [
+        {
+          "dense_rank": 98,
+          "dense_score": 0.2228948473930359,
+          "doc_index": 961,
+          "p1_rank": 101,
+          "p1_score": 0.21550719439983368,
+          "source_rank": 99,
+          "source_score": 0.22116751968860626,
+          "source_score_delta": 0.005660325288772583
+        }
+      ],
+      "lost_count": 2,
+      "lost_docs": [
+        {
+          "dense_rank": 88,
+          "dense_score": 0.22722536325454712,
+          "doc_index": 767,
+          "p1_rank": 99,
+          "p1_score": 0.2158278226852417,
+          "source_rank": 101,
+          "source_score": 0.22065575420856476,
+          "source_score_delta": 0.004827931523323059
+        },
+        {
+          "dense_rank": 94,
+          "dense_score": 0.2238600254058838,
+          "doc_index": 1793,
+          "p1_rank": 100,
+          "p1_score": 0.21567334234714508,
+          "source_rank": 103,
+          "source_score": 0.22024953365325928,
+          "source_score_delta": 0.004576191306114197
+        }
+      ],
+      "oracle_reconstruction_l2": 0.012040388770401478,
+      "pca_delta_l2": 0.015241332352161407,
+      "query_id": "4946",
+      "rank": 128,
+      "ridge_delta_o100": 0.0,
+      "ridge_gained_count": 1,
+      "ridge_lost_count": 1,
+      "source": "pca_oracle_r128",
+      "split": "test"
+    },
+    {
+      "dataset": "arguana",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 94,
+          "dense_score": 0.3682374358177185,
+          "doc_index": 1518,
+          "p1_rank": 99,
+          "p1_score": 0.3473188877105713,
+          "source_rank": 102,
+          "source_score": 0.35821613669395447,
+          "source_score_delta": 0.010897248983383179
+        }
+      ],
+      "oracle_reconstruction_l2": 0.015732314437627792,
+      "pca_delta_l2": 0.029294349253177643,
+      "query_id": "test-environment-aiahwagit-con01a",
+      "rank": 64,
+      "ridge_delta_o100": 0.0,
+      "ridge_gained_count": 1,
+      "ridge_lost_count": 1,
+      "source": "pca_oracle_r64",
+      "split": "test"
+    },
+    {
+      "dataset": "arguana",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 73,
+          "dense_score": 0.25889816880226135,
+          "doc_index": 1787,
+          "p1_rank": 97,
+          "p1_score": 0.23833300173282623,
+          "source_rank": 101,
+          "source_score": 0.24370324611663818,
+          "source_score_delta": 0.005370244383811951
+        }
+      ],
+      "oracle_reconstruction_l2": 0.011224671266973019,
+      "pca_delta_l2": 0.017821945250034332,
+      "query_id": "test-health-dhgsshbesbc-pro02a",
+      "rank": 64,
+      "ridge_delta_o100": 0.0,
+      "ridge_gained_count": 0,
+      "ridge_lost_count": 0,
+      "source": "pca_oracle_r64",
+      "split": "test"
+    },
+    {
+      "dataset": "arguana",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 87,
+          "dense_score": 0.32838723063468933,
+          "doc_index": 1047,
+          "p1_rank": 100,
+          "p1_score": 0.3007071614265442,
+          "source_rank": 103,
+          "source_score": 0.30950605869293213,
+          "source_score_delta": 0.00879889726638794
+        }
+      ],
+      "oracle_reconstruction_l2": 0.015073957853019238,
+      "pca_delta_l2": 0.026052968576550484,
+      "query_id": "test-health-hpehwadvoee-con04a",
+      "rank": 64,
+      "ridge_delta_o100": -0.01,
+      "ridge_gained_count": 0,
+      "ridge_lost_count": 1,
+      "source": "pca_oracle_r64",
+      "split": "test"
+    },
+    {
+      "dataset": "arguana",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 94,
+          "dense_score": 0.3682374358177185,
+          "doc_index": 1518,
+          "p1_rank": 99,
+          "p1_score": 0.3473188877105713,
+          "source_rank": 102,
+          "source_score": 0.35878443717956543,
+          "source_score_delta": 0.01146554946899414
+        }
+      ],
+      "oracle_reconstruction_l2": 0.014497771859169006,
+      "pca_delta_l2": 0.029943175613880157,
+      "query_id": "test-environment-aiahwagit-con01a",
+      "rank": 128,
+      "ridge_delta_o100": 0.0,
+      "ridge_gained_count": 1,
+      "ridge_lost_count": 1,
+      "source": "pca_oracle_r128",
+      "split": "test"
+    },
+    {
+      "dataset": "arguana",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 73,
+          "dense_score": 0.25889816880226135,
+          "doc_index": 1787,
+          "p1_rank": 97,
+          "p1_score": 0.23833300173282623,
+          "source_rank": 101,
+          "source_score": 0.24415013194084167,
+          "source_score_delta": 0.005817130208015442
+        }
+      ],
+      "oracle_reconstruction_l2": 0.010455232113599777,
+      "pca_delta_l2": 0.018262580037117004,
+      "query_id": "test-health-dhgsshbesbc-pro02a",
+      "rank": 128,
+      "ridge_delta_o100": 0.0,
+      "ridge_gained_count": 0,
+      "ridge_lost_count": 0,
+      "source": "pca_oracle_r128",
+      "split": "test"
+    },
+    {
+      "dataset": "arguana",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 87,
+          "dense_score": 0.32838723063468933,
+          "doc_index": 1047,
+          "p1_rank": 100,
+          "p1_score": 0.3007071614265442,
+          "source_rank": 103,
+          "source_score": 0.31021177768707275,
+          "source_score_delta": 0.009504616260528564
+        }
+      ],
+      "oracle_reconstruction_l2": 0.014133800752460957,
+      "pca_delta_l2": 0.026557819917798042,
+      "query_id": "test-health-hpehwadvoee-con04a",
+      "rank": 128,
+      "ridge_delta_o100": -0.01,
+      "ridge_gained_count": 0,
+      "ridge_lost_count": 1,
+      "source": "pca_oracle_r128",
+      "split": "test"
+    },
+    {
+      "dataset": "cqadupstack",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 90,
+          "dense_score": 0.3027205169200897,
+          "doc_index": 774,
+          "p1_rank": 100,
+          "p1_score": 0.28536009788513184,
+          "source_rank": 101,
+          "source_score": 0.29120999574661255,
+          "source_score_delta": 0.005849897861480713
+        }
+      ],
+      "oracle_reconstruction_l2": 0.01193704642355442,
+      "pca_delta_l2": 0.016469428315758705,
+      "query_id": "android_79085",
+      "rank": 64,
+      "ridge_delta_o100": -0.01,
+      "ridge_gained_count": 1,
+      "ridge_lost_count": 2,
+      "source": "pca_oracle_r64",
+      "split": "test"
+    },
+    {
+      "dataset": "cqadupstack",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 90,
+          "dense_score": 0.3027205169200897,
+          "doc_index": 774,
+          "p1_rank": 100,
+          "p1_score": 0.28536009788513184,
+          "source_rank": 102,
+          "source_score": 0.2913176417350769,
+          "source_score_delta": 0.005957543849945068
+        }
+      ],
+      "oracle_reconstruction_l2": 0.011026989668607712,
+      "pca_delta_l2": 0.017021814361214638,
+      "query_id": "android_79085",
+      "rank": 128,
+      "ridge_delta_o100": -0.01,
+      "ridge_gained_count": 1,
+      "ridge_lost_count": 2,
+      "source": "pca_oracle_r128",
+      "split": "test"
+    },
+    {
+      "dataset": "fiqa",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 92,
+          "dense_score": 0.30357590317726135,
+          "doc_index": 774,
+          "p1_rank": 100,
+          "p1_score": 0.2931057810783386,
+          "source_rank": 106,
+          "source_score": 0.2954205870628357,
+          "source_score_delta": 0.0023148059844970703
+        }
+      ],
+      "oracle_reconstruction_l2": 0.009605072438716888,
+      "pca_delta_l2": 0.012873304076492786,
+      "query_id": "9291",
+      "rank": 64,
+      "ridge_delta_o100": 0.0,
+      "ridge_gained_count": 1,
+      "ridge_lost_count": 1,
+      "source": "pca_oracle_r64",
+      "split": "test"
+    },
+    {
+      "dataset": "fiqa",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 99,
+          "dense_score": 0.2719267010688782,
+          "doc_index": 1431,
+          "p1_rank": 99,
+          "p1_score": 0.25913020968437195,
+          "source_rank": 101,
+          "source_score": 0.26582202315330505,
+          "source_score_delta": 0.0066918134689331055
+        }
+      ],
+      "oracle_reconstruction_l2": 0.013430429622530937,
+      "pca_delta_l2": 0.019434180110692978,
+      "query_id": "8789",
+      "rank": 128,
+      "ridge_delta_o100": 0.0,
+      "ridge_gained_count": 0,
+      "ridge_lost_count": 0,
+      "source": "pca_oracle_r128",
+      "split": "test"
+    },
+    {
+      "dataset": "fiqa",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 92,
+          "dense_score": 0.30357590317726135,
+          "doc_index": 774,
+          "p1_rank": 100,
+          "p1_score": 0.2931057810783386,
+          "source_rank": 104,
+          "source_score": 0.2957075834274292,
+          "source_score_delta": 0.002601802349090576
+        }
+      ],
+      "oracle_reconstruction_l2": 0.009046100080013275,
+      "pca_delta_l2": 0.013287385925650597,
+      "query_id": "9291",
+      "rank": 128,
+      "ridge_delta_o100": 0.0,
+      "ridge_gained_count": 1,
+      "ridge_lost_count": 1,
+      "source": "pca_oracle_r128",
+      "split": "test"
+    },
+    {
+      "dataset": "scidocs",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 92,
+          "dense_score": 0.3054388463497162,
+          "doc_index": 959,
+          "p1_rank": 100,
+          "p1_score": 0.28708958625793457,
+          "source_rank": 106,
+          "source_score": 0.2941434979438782,
+          "source_score_delta": 0.0070539116859436035
+        }
+      ],
+      "oracle_reconstruction_l2": 0.014634602703154087,
+      "pca_delta_l2": 0.020929772406816483,
+      "query_id": "3a63667284dc8b9687ed1620406030bfe39af3c9",
+      "rank": 64,
+      "ridge_delta_o100": -0.01,
+      "ridge_gained_count": 0,
+      "ridge_lost_count": 1,
+      "source": "pca_oracle_r64",
+      "split": "test"
+    },
+    {
+      "dataset": "scidocs",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 95,
+          "dense_score": 0.2478448897600174,
+          "doc_index": 780,
+          "p1_rank": 100,
+          "p1_score": 0.23657777905464172,
+          "source_rank": 102,
+          "source_score": 0.2407027781009674,
+          "source_score_delta": 0.004124999046325684
+        }
+      ],
+      "oracle_reconstruction_l2": 0.011650812812149525,
+      "pca_delta_l2": 0.014145520515739918,
+      "query_id": "59e2037f5079794cb9128c7f0900a568ced14c2a",
+      "rank": 64,
+      "ridge_delta_o100": -0.01,
+      "ridge_gained_count": 0,
+      "ridge_lost_count": 1,
+      "source": "pca_oracle_r64",
+      "split": "test"
+    },
+    {
+      "dataset": "scidocs",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 71,
+          "dense_score": 0.15144699811935425,
+          "doc_index": 663,
+          "p1_rank": 100,
+          "p1_score": 0.13497218489646912,
+          "source_rank": 101,
+          "source_score": 0.13692401349544525,
+          "source_score_delta": 0.0019518285989761353
+        }
+      ],
+      "oracle_reconstruction_l2": 0.010762340389192104,
+      "pca_delta_l2": 0.007934308610856533,
+      "query_id": "ca464085b3da330f2ea895543a78c446a3af1bb6",
+      "rank": 64,
+      "ridge_delta_o100": 0.0,
+      "ridge_gained_count": 0,
+      "ridge_lost_count": 0,
+      "source": "pca_oracle_r64",
+      "split": "test"
+    },
+    {
+      "dataset": "scidocs",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 92,
+          "dense_score": 0.3054388463497162,
+          "doc_index": 959,
+          "p1_rank": 100,
+          "p1_score": 0.28708958625793457,
+          "source_rank": 108,
+          "source_score": 0.2942434549331665,
+          "source_score_delta": 0.007153868675231934
+        }
+      ],
+      "oracle_reconstruction_l2": 0.013762537389993668,
+      "pca_delta_l2": 0.02153361216187477,
+      "query_id": "3a63667284dc8b9687ed1620406030bfe39af3c9",
+      "rank": 128,
+      "ridge_delta_o100": -0.01,
+      "ridge_gained_count": 0,
+      "ridge_lost_count": 1,
+      "source": "pca_oracle_r128",
+      "split": "test"
+    },
+    {
+      "dataset": "scidocs",
+      "delta_o100": -0.01,
+      "gained_count": 0,
+      "gained_docs": [],
+      "lost_count": 1,
+      "lost_docs": [
+        {
+          "dense_rank": 95,
+          "dense_score": 0.2478448897600174,
+          "doc_index": 780,
+          "p1_rank": 100,
+          "p1_score": 0.23657777905464172,
+          "source_rank": 102,
+          "source_score": 0.24098186194896698,
+          "source_score_delta": 0.004404082894325256
+        }
+      ],
+      "oracle_reconstruction_l2": 0.010717026889324188,
+      "pca_delta_l2": 0.014874128624796867,
+      "query_id": "59e2037f5079794cb9128c7f0900a568ced14c2a",
+      "rank": 128,
+      "ridge_delta_o100": -0.01,
+      "ridge_gained_count": 0,
+      "ridge_lost_count": 1,
+      "source": "pca_oracle_r128",
+      "split": "test"
+    }
+  ]
+}
