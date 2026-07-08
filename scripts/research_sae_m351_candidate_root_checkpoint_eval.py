@@ -65,8 +65,15 @@ def checkpoint_label(path: Path, labels: list[str], index: int) -> str:
 
 def scorer_args_from_payload(payload: dict[str, Any]) -> SimpleNamespace:
     config = payload.get('config') or {}
-    profile = (payload.get('q1_protocol') or {}).get('scorer_profile') or {}
+    protocol = payload.get('q1_protocol') or {}
+    profile = protocol.get('scorer_profile') or {}
+    active_k = protocol.get('active_k_profile') or {}
+    feature_k = int(config.get('feature_k', active_k.get('feature_k', 96)))
     return SimpleNamespace(
+        doc_feature_k=int(
+            config.get('doc_feature_k', active_k.get('doc_feature_k', feature_k)),
+        ),
+        feature_k=feature_k,
         latent_bm25_b=float(
             config.get('latent_bm25_b', profile.get('latent_bm25_b', 0.75)),
         ),
@@ -99,7 +106,37 @@ def scorer_args_from_payload(payload: dict[str, Any]) -> SimpleNamespace:
                 profile.get('latent_bm25_tf_transform', 'sqrt'),
             ),
         ),
+        m310_latent_score_weight=float(
+            config.get(
+                'm310_latent_score_weight',
+                profile.get('m310_latent_score_weight', 1.0),
+            ),
+        ),
+        m310_sparse_dot_weight=float(
+            config.get(
+                'm310_sparse_dot_weight',
+                profile.get('m310_sparse_dot_weight', 0.5),
+            ),
+        ),
+        query_feature_k=int(
+            config.get(
+                'query_feature_k',
+                active_k.get('query_feature_k', feature_k),
+            ),
+        ),
         sae_score_mode=str(config.get('sae_score_mode', profile.get('sae_score_mode', 'latent_bm25'))),
+        sparse_dot_idf_gamma=float(
+            config.get(
+                'sparse_dot_idf_gamma',
+                profile.get('sparse_dot_idf_gamma', 0.0),
+            ),
+        ),
+        sparse_dot_idf_mode=str(
+            config.get(
+                'sparse_dot_idf_mode',
+                profile.get('sparse_dot_idf_mode', 'none'),
+            ),
+        ),
     )
 
 

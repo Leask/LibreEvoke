@@ -1,0 +1,88 @@
+{
+  "artifact_id": "qwen4-base-nofinetune-local20-top20-fullsplit-a0p5",
+  "generated_at": "2026-07-05T05:23:53Z",
+  "status": "active",
+  "model": {
+    "family": "Qwen3-Reranker",
+    "name": "Qwen3-Reranker-4B",
+    "path": "/data/public/models/huggingface/hub/models--Qwen--Qwen3-Reranker-4B/snapshots/22e683669bc0f0bd69640a1354a6d0aebcfeede5",
+    "training": "none"
+  },
+  "policy": {
+    "name": "local20_top20_only",
+    "score_original_top_k": 20,
+    "calibration_prior": "negative_log_rank",
+    "calibration_alpha": 0.5,
+    "calibration_depth": 20,
+    "eval_rerank_depth": 20,
+    "missing_score_action": "b800",
+    "policy_violation_action": "fail",
+    "membership_guarantee": "Only original B800 top20 receives non-baseline scores; ranks greater than 20 keep B800 order."
+  },
+  "runtime": {
+    "host": "homeai",
+    "docker_image": "q1-pplx-embed:st",
+    "docker_gpu": "--gpus device=0",
+    "cuda_visible_devices": "0",
+    "torch_dtype": "bfloat16",
+    "attention": "sdpa",
+    "batch_size": 8,
+    "max_length": 512,
+    "hf_home": "/data/public/models/huggingface",
+    "hf_hub_cache": "/data/public/models/huggingface/hub",
+    "required_mounts": [
+      "/home/huoju/leask:/home/huoju/leask",
+      "/data/public/models:/data/public/models",
+      "/data/public/models/huggingface:/data/public/models/huggingface"
+    ]
+  },
+  "artifacts": {
+    "run_root": "/home/huoju/leask/runs/rankstage-l-p4-local20-candidate-v1-fullsplit/qwen4_base_nofinetune_b800p05_bf16_20260705T025706Z/top20_local20_negative_log_rank_a0.5",
+    "serving_wrapper": "/home/huoju/leask/runs/rankstage-l-p4-local20-candidate-v1-fullsplit/qwen4_base_nofinetune_b800p05_bf16_20260705T025706Z/top20_local20_negative_log_rank_a0.5/serving_wrapper_v1",
+    "integration_smoke": "/home/huoju/leask/runs/rankstage-l-p4-local20-candidate-v1-fullsplit/qwen4_base_nofinetune_b800p05_bf16_20260705T025706Z/top20_local20_negative_log_rank_a0.5/integration_smoke_v1",
+    "validation_candidate_rows": "/home/huoju/leask/runs/rankstage-l-p4-local20-candidate-v1-fullsplit/qwen4_base_nofinetune_b800p05_bf16_20260705T025706Z/top20_local20_negative_log_rank_a0.5/serving_wrapper_v1/validation/qwen4_base_top20_local20_a0p5_serving_validation_v1_candidate_rows.jsonl",
+    "test_candidate_rows": "/home/huoju/leask/runs/rankstage-l-p4-local20-candidate-v1-fullsplit/qwen4_base_nofinetune_b800p05_bf16_20260705T025706Z/top20_local20_negative_log_rank_a0.5/serving_wrapper_v1/test/qwen4_base_top20_local20_a0p5_serving_test_v1_candidate_rows.jsonl",
+    "validation_manifest": "/home/huoju/leask/runs/rankstage-l-p4-local20-candidate-v1-fullsplit/qwen4_base_nofinetune_b800p05_bf16_20260705T025706Z/top20_local20_negative_log_rank_a0.5/integration_smoke_v1/validation/manifest/rankstage_l_qwen4_base_a0p5_serving_validation_manifest.json",
+    "test_manifest": "/home/huoju/leask/runs/rankstage-l-p4-local20-candidate-v1-fullsplit/qwen4_base_nofinetune_b800p05_bf16_20260705T025706Z/top20_local20_negative_log_rank_a0.5/integration_smoke_v1/test/manifest/rankstage_l_qwen4_base_a0p5_serving_test_manifest.json",
+    "runtime_smoke": "/home/huoju/leask/runs/rankstage-l-p8-runtime-smoke-v1/qwen4_base_a0p5_runtime_smoke_20260705T051951Z/runtime_smoke_summary.json",
+    "runtime_smoke_report": "/home/huoju/leask/runs/rankstage-l-p8-runtime-smoke-v1/qwen4_base_a0p5_runtime_smoke_20260705T051951Z/runtime_smoke_report.md"
+  },
+  "metrics": {
+    "validation": {
+      "queries": 1623,
+      "delta_ndcg_at_20": 0.03659,
+      "delta_ndcg_at_20_ci95": [0.030314, 0.043514],
+      "delta_ndcg_at_10": 0.042843,
+      "delta_mrr_at_20": 0.045015,
+      "lost_hit_at_20_50_100": [0, 0, 0]
+    },
+    "test": {
+      "queries": 1579,
+      "delta_ndcg_at_20": 0.035759,
+      "delta_ndcg_at_20_ci95": [0.029207, 0.042407],
+      "delta_ndcg_at_10": 0.04184,
+      "delta_mrr_at_20": 0.04484,
+      "lost_hit_at_20_50_100": [0, 0, 0]
+    },
+    "runtime_smoke": {
+      "split": "validation",
+      "sample_queries_per_surface": 16,
+      "scored_queries": 32,
+      "scored_pairs": 640,
+      "model_load_seconds": 21.517005103989504,
+      "scoring_loop_seconds": 33.93920669000363,
+      "queries_per_second": 0.9428623447885481,
+      "pairs_per_second": 18.857246895770963,
+      "query_seconds_p50": 1.090238643984776,
+      "query_seconds_p95": 1.7695032380288467,
+      "fallback_contract_pass": true,
+      "fallback_selected_rows": 1623,
+      "fallback_emitted_rows": 1623,
+      "fallback_local20_rows": 32,
+      "fallback_b800_missing_score_rows": 1591,
+      "fallback_policy_violation_rows": 0
+    }
+  },
+  "promotion_report": "docs/research-reports/rankstage-l-p7-promotion-handoff.zh.md",
+  "runtime_smoke_report": "docs/research-reports/rankstage-l-p8-runtime-smoke-report.zh.md"
+}

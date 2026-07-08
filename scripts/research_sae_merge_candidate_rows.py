@@ -71,6 +71,8 @@ def write_filtered_qrels(
     merged: dict[str, dict[str, float]] = {}
     for root in input_roots:
         qrels_path = root / 'quality_qrels.json'
+        if not qrels_path.is_file():
+            continue
         payload = json.loads(qrels_path.read_text(encoding='utf-8'))
         for query_id, values in payload.items():
             query_id = str(query_id)
