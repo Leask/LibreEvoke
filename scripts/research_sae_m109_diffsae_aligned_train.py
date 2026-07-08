@@ -63,9 +63,17 @@ class CandidateBank:
     splits: list[str]
     source_families: list[str]
     row_categories: list[str]
+    label_sources: list[str]
+    positive_position_buckets: list[str]
+    action_semantics: list[str]
     row_weights: torch.Tensor
     row_ids: list[str]
     query_ids: list[str]
+    base_first_positive_rank: torch.Tensor
+    teacher_first_positive_rank: torch.Tensor
+    preserve_flags: torch.Tensor
+    rescue_flags: torch.Tensor
+    teacher_conflict_flags: torch.Tensor
     teacher_pair_positive_index: torch.Tensor
     teacher_pair_negative_index: torch.Tensor
     teacher_pair_mask: torch.Tensor
@@ -164,6 +172,121 @@ def first_positive(labels: Sequence[float]) -> int | None:
     return None
 
 
+def first_positive_rank_by_score(
+    labels: Sequence[float],
+    scores: Sequence[float],
+) -> int | None:
+    ranked = sorted(range(len(scores)), key=lambda index: float(scores[index]), reverse=True)
+    for rank, index in enumerate(ranked, start=1):
+        if index < len(labels) and float(labels[index]) > 0.0:
+            return rank
+    return None
+
+
+def positive_position_bucket_from_rank(rank: int | None) -> str:
+    if rank is None:
+        return 'none'
+    if rank <= 1:
+        return 'positive@0'
+    if rank <= 5:
+        return 'positive@1-4'
+    if rank <= 10:
+        return 'positive@5-9'
+    if rank <= 20:
+        return 'positive@10-19'
+    return 'positive@20+'
+
+
+def optional_int(value: Any) -> int | None:
+    if value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def normalize_action_semantics(value: Any) -> str | None:
+    if value is None:
+        return None
+    text = str(value).strip().lower().replace('-', '_').replace(' ', '_')
+    aliases = {
+        'noop': 'preserve',
+        'no_op': 'preserve',
+        'base_teacher_agree_noop': 'preserve',
+        'move': 'rescue',
+        'teacher_rescue': 'rescue',
+        'teacher_base_conflict': 'teacher_conflict',
+        'conflict': 'teacher_conflict',
+        'ambiguous': 'unknown',
+    }
+    text = aliases.get(text, text)
+    if text in {
+        'preserve',
+        'rescue',
+        'reorder_within_topk',
+        'teacher_conflict',
+        'unknown',
+    }:
+        return text
+    return None
+
+
+def row_bool(value: Any) -> bool | None:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return None
+    text = str(value).strip().lower()
+    if text in {'1', 'true', 'yes'}:
+        return True
+    if text in {'0', 'false', 'no'}:
+        return False
+    return None
+
+
+def derive_action_semantics(
+    *,
+    row: dict[str, Any],
+    labels: Sequence[float],
+    dense_scores: Sequence[float],
+    positive_index: int,
+) -> tuple[str, int | None, int | None]:
+    base_rank = (
+        optional_int(row.get('registry_base_first_positive_rank'))
+        or optional_int(row.get('base_first_positive_rank'))
+        or int(positive_index) + 1
+    )
+    teacher_rank = (
+        optional_int(row.get('registry_teacher_first_positive_rank'))
+        or optional_int(row.get('teacher_first_positive_rank'))
+        or first_positive_rank_by_score(labels, dense_scores)
+    )
+    explicit = normalize_action_semantics(
+        row.get('action_semantics')
+        or row.get('registry_action_semantics')
+        or row.get('teacher_vs_base_action')
+        or row.get('row_action_semantics'),
+    )
+    if explicit is not None:
+        return explicit, base_rank, teacher_rank
+
+    teacher_top_is_positive = row_bool(row.get('teacher_top_is_qrel_positive'))
+    if teacher_top_is_positive is None and dense_scores:
+        top_index = max(range(len(dense_scores)), key=lambda index: float(dense_scores[index]))
+        teacher_top_is_positive = top_index < len(labels) and float(labels[top_index]) > 0.0
+
+    if teacher_top_is_positive is False or teacher_rank is None:
+        return 'teacher_conflict', base_rank, teacher_rank
+    if base_rank == 1 and teacher_rank == 1:
+        return 'preserve', base_rank, teacher_rank
+    if teacher_rank < base_rank:
+        return 'rescue', base_rank, teacher_rank
+    if base_rank <= 3 and teacher_rank <= 3:
+        return 'reorder_within_topk', base_rank, teacher_rank
+    return 'unknown', base_rank, teacher_rank
+
+
 def load_candidate_bank(
     root: Path,
     *,
@@ -203,9 +326,17 @@ def load_candidate_bank(
     splits: list[str] = []
     source_families: list[str] = []
     row_categories: list[str] = []
+    label_sources: list[str] = []
+    positive_position_buckets: list[str] = []
+    action_semantics: list[str] = []
     row_weights: list[float] = []
     row_ids: list[str] = []
     kept_query_ids: list[str] = []
+    base_first_positive_ranks: list[int] = []
+    teacher_first_positive_ranks: list[int] = []
+    preserve_flags: list[float] = []
+    rescue_flags: list[float] = []
+    teacher_conflict_flags: list[float] = []
     teacher_pair_positive_indices: list[list[int]] = []
     teacher_pair_negative_indices: list[list[int]] = []
     old_only_positive_flags: list[float] = []
@@ -276,6 +407,27 @@ def load_candidate_bank(
         splits.append(str(row.get('split') or 'unknown'))
         source_families.append(str(row.get('source_family') or 'unknown'))
         row_categories.append(str(row.get('row_category') or 'unknown'))
+        label_sources.append(
+            str(row.get('label_source') or row.get('registry_label_source') or 'unknown'),
+        )
+        position_bucket = (
+            row.get('positive_position_bucket')
+            or row.get('registry_positive_position_bucket')
+            or positive_position_bucket_from_rank(int(positive) + 1)
+        )
+        positive_position_buckets.append(str(position_bucket))
+        action, base_rank, teacher_rank = derive_action_semantics(
+            row=row,
+            labels=row_labels[:candidate_k],
+            dense_scores=[float(value) for value in dense[:candidate_k]],
+            positive_index=int(positive),
+        )
+        action_semantics.append(action)
+        base_first_positive_ranks.append(int(base_rank or 0))
+        teacher_first_positive_ranks.append(int(teacher_rank or 0))
+        preserve_flags.append(1.0 if action == 'preserve' else 0.0)
+        rescue_flags.append(1.0 if action == 'rescue' else 0.0)
+        teacher_conflict_flags.append(1.0 if action == 'teacher_conflict' else 0.0)
         row_weights.append(max(0.0, float(row.get('row_weight') or 1.0)))
         row_ids.append(str(row.get('id') or len(row_ids)))
         kept_query_ids.append(query_id)
@@ -355,9 +507,26 @@ def load_candidate_bank(
         splits=splits,
         source_families=source_families,
         row_categories=row_categories,
+        label_sources=label_sources,
+        positive_position_buckets=positive_position_buckets,
+        action_semantics=action_semantics,
         row_weights=torch.tensor(row_weights, dtype=torch.float32),
         row_ids=row_ids,
         query_ids=kept_query_ids,
+        base_first_positive_rank=torch.tensor(
+            base_first_positive_ranks,
+            dtype=torch.long,
+        ),
+        teacher_first_positive_rank=torch.tensor(
+            teacher_first_positive_ranks,
+            dtype=torch.long,
+        ),
+        preserve_flags=torch.tensor(preserve_flags, dtype=torch.float32),
+        rescue_flags=torch.tensor(rescue_flags, dtype=torch.float32),
+        teacher_conflict_flags=torch.tensor(
+            teacher_conflict_flags,
+            dtype=torch.float32,
+        ),
         teacher_pair_positive_index=torch.tensor(
             pair_positive_tensor,
             dtype=torch.long,
@@ -424,6 +593,12 @@ def group_indices(bank: CandidateBank) -> dict[str, torch.Tensor]:
         groups.setdefault(f'family:{family}', []).append(index)
     for index, category in enumerate(bank.row_categories):
         groups.setdefault(f'category:{category}', []).append(index)
+    for index, label_source in enumerate(bank.label_sources):
+        groups.setdefault(f'label_source:{label_source}', []).append(index)
+    for index, bucket in enumerate(bank.positive_position_buckets):
+        groups.setdefault(f'positive_position:{bucket}', []).append(index)
+    for index, action in enumerate(bank.action_semantics):
+        groups.setdefault(f'action:{action}', []).append(index)
     return {
         key: torch.tensor(value, dtype=torch.long)
         for key, value in groups.items()
@@ -503,12 +678,21 @@ def summarize_bank(bank: CandidateBank) -> dict[str, Any]:
     split_counts: dict[str, int] = {}
     family_counts: dict[str, int] = {}
     category_counts: dict[str, int] = {}
+    label_source_counts: dict[str, int] = {}
+    positive_position_counts: dict[str, int] = {}
+    action_counts: dict[str, int] = {}
     for split in bank.splits:
         split_counts[split] = split_counts.get(split, 0) + 1
     for family in bank.source_families:
         family_counts[family] = family_counts.get(family, 0) + 1
     for category in bank.row_categories:
         category_counts[category] = category_counts.get(category, 0) + 1
+    for label_source in bank.label_sources:
+        label_source_counts[label_source] = label_source_counts.get(label_source, 0) + 1
+    for bucket in bank.positive_position_buckets:
+        positive_position_counts[bucket] = positive_position_counts.get(bucket, 0) + 1
+    for action in bank.action_semantics:
+        action_counts[action] = action_counts.get(action, 0) + 1
     return {
         'candidate_k': int(bank.labels.shape[1]),
         'd_model': int(bank.query_embeddings.shape[1]),
@@ -526,6 +710,18 @@ def summarize_bank(bank: CandidateBank) -> dict[str, Any]:
         'bridge_score_loss_ratio_mean': float(
             bank.bridge_score_loss_ratios.mean(),
         ),
+        'preserve_rate': float(bank.preserve_flags.mean()),
+        'rescue_rate': float(bank.rescue_flags.mean()),
+        'teacher_conflict_rate': float(bank.teacher_conflict_flags.mean()),
+        'base_first_positive_rank_mean': float(
+            bank.base_first_positive_rank.float().mean(),
+        ),
+        'teacher_first_positive_rank_mean': float(
+            bank.teacher_first_positive_rank.float().mean(),
+        ),
+        'action_semantics_counts': action_counts,
+        'label_source_counts': label_source_counts,
+        'positive_position_bucket_counts': positive_position_counts,
         'row_category_counts': category_counts,
         'source_family_counts': family_counts,
         'split_counts': split_counts,
