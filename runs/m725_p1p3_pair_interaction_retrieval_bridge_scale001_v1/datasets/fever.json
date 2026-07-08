@@ -1,0 +1,3442 @@
+{
+  "dataset": "fever",
+  "elapsed_s": 16.200194042001385,
+  "query_rows": {
+    "M721b": [
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999889727922211,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "163803"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999889886466651,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "70041"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.86,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999884898920351,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "202314"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999885720685561,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "6032"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.999988990036303,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "130048"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999886406244065,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "204575"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999890722035407,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "164883"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.91,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888648407288,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "54298"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999882886427063,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "219675"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999892969955791,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "134850"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999884116164972,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "124578"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888185551893,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "134126"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999887861778857,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "125577"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999881706118231,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "46810"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888928953024,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "85923"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.999988667276336,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "1933"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999885776429359,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "88894"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999891528796705,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "58396"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999882960257218,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "150751"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.99998904777981,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "179831"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.999987944026825,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "7429"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999887848367707,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "11538"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999884317758098,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "19068"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9296875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999884265313173,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "175438"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999890017156259,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "80212"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888823807119,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "118448"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999885245811105,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "106308"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888319473231,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "83527"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999889349964903,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "119227"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999887322455704,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "8404"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999882438251865,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "85093"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888301514528,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "89521"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999883859905517,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "35804"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888758400057,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "132874"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888266095354,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "75311"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999883020501896,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "195244"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999891473480833,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "69108"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999889437086218,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "211019"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888805367024,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "44397"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999889349184201,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "52287"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999879698577844,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "2961"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.92578125,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.999988814870619,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "162206"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9765625,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888368060752,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "195202"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888898168614,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "178219"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.9,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999886003457779,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "49775"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.99,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999887710547479,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "206030"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999890766162529,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "45394"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999892623249951,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "1799"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.999988958303852,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "184285"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999889104458282,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "209109"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999889567094523,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "189867"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999891058368362,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "211022"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999890064600507,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "49169"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999886746123214,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "61136"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888833594397,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "114158"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888221070976,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "175864"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888563059381,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "117767"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888236796245,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "90291"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999892039811595,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "28788"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999886453335134,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "118395"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999882359098402,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "3483"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999878447127962,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "74648"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999889068160949,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "128004"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.999988484713514,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "129672"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999884259530231,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "219200"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999885229512161,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "195124"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999889939186525,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "89156"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999886500486511,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "47848"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.9,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.999988566785262,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "158017"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.99,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999892755390497,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "61233"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.921875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999881086557004,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "105645"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999886449915879,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "133374"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.91,
+          "dense_overlap_at_256": 0.91796875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999890067536942,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "169941"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999890805268495,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "225863"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.999988879491999,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "198544"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888595843286,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "39811"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999885250930746,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "204556"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999887272912605,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "16079"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999884549321472,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "221137"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888670340285,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "78516"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999892971136851,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "1219"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888738860365,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "94252"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999881153937954,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "82580"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.999989361049005,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "174986"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.99998870392698,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "145707"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9765625,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999890270081161,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "135212"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.9296875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888715764221,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "121548"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999889500132922,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "54789"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999887294356946,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "96401"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999886620624876,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "112137"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.9296875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999885428320637,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "219704"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999886053640359,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "182902"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999892141993044,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "48936"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999880887645759,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "131105"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.6666666666666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8315546295836225,
+          "query_support_cosine": 0.9999881819372951,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "11145"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.89,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.999988259022826,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "72519"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999888002410889,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "21190"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.999988863138997,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "183464"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999890541433587,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "144391"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9296875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 0.9999883346407502,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "22726"
+      }
+    ],
+    "P1.3": [
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "163803"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "70041"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.86,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "202314"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "6032"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "130048"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "204575"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "164883"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.9,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "54298"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "219675"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "134850"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "124578"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "134126"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "125577"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "46810"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "85923"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "1933"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "88894"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "58396"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "150751"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.91,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "179831"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "7429"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "11538"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "19068"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "175438"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "80212"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "118448"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "106308"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "83527"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "119227"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "8404"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "85093"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "89521"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "35804"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.98,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "132874"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "75311"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "195244"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "69108"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "211019"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "44397"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "52287"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "2961"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.92578125,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "162206"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.97265625,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "195202"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.94921875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "178219"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.9,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "49775"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.99,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "206030"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "45394"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "1799"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.91,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "184285"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "209109"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "189867"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "211022"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "49169"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "61136"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "114158"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "175864"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "117767"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "90291"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "28788"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "118395"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "3483"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "74648"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "128004"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "129672"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "219200"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "195124"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "89156"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "47848"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.91,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.88,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "158017"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.99,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "61233"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.921875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "105645"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "133374"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.91,
+          "dense_overlap_at_256": 0.91796875,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "169941"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "225863"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "198544"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "39811"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.93359375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "204556"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "16079"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "221137"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "78516"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.9375,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "1219"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.94140625,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "94252"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "82580"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.8,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "174986"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "145707"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.94,
+          "dense_overlap_at_256": 0.9765625,
+          "dense_overlap_at_50": 0.92,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "135212"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.92,
+          "dense_overlap_at_256": 0.9296875,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "121548"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "54789"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "96401"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.953125,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "112137"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.9296875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "219704"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "182902"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.96484375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "48936"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.96,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.96,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "131105"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.93,
+          "dense_overlap_at_256": 0.95703125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 0.6666666666666666,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 0.8315546295836225,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "11145"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.89,
+          "dense_overlap_at_256": 0.9453125,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "72519"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "21190"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.91,
+          "dense_overlap_at_256": 0.9609375,
+          "dense_overlap_at_50": 0.94,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "183464"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 1.0,
+          "dense_overlap_at_100": 0.97,
+          "dense_overlap_at_256": 0.96875,
+          "dense_overlap_at_50": 0.98,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "144391"
+      },
+      {
+        "candidate_count": 1000,
+        "metrics": {
+          "candidate_upper_bound": 1.0,
+          "dense_overlap_at_10": 0.9,
+          "dense_overlap_at_100": 0.95,
+          "dense_overlap_at_256": 0.9296875,
+          "dense_overlap_at_50": 0.9,
+          "map_at_100": 1.0,
+          "mrr_at_20": 1.0,
+          "ndcg_at_10": 1.0,
+          "query_support_cosine": 1.0,
+          "query_support_recall": 1.0,
+          "recall_at_100": 1.0
+        },
+        "query_id": "22726"
+      }
+    ]
+  },
+  "summaries": {
+    "M721b": {
+      "candidate_upper_bound": 1.0,
+      "dense_overlap_at_10": 0.91,
+      "dense_overlap_at_100": 0.948,
+      "dense_overlap_at_256": 0.95265625,
+      "dense_overlap_at_50": 0.9376000000000001,
+      "map_at_100": 0.9966666666666667,
+      "mrr_at_20": 1.0,
+      "ndcg_at_10": 0.9983155462958362,
+      "query_count": 100,
+      "query_ids_sha256": "aaca5edda2cef2f19f3ee43ea81301fec08146e2e70ab835a1f7ef4fde96180e",
+      "query_support_cosine": 0.9999887353050103,
+      "query_support_recall": 1.0,
+      "recall_at_100": 1.0
+    },
+    "P1.3": {
+      "candidate_upper_bound": 1.0,
+      "dense_overlap_at_10": 0.91,
+      "dense_overlap_at_100": 0.9451,
+      "dense_overlap_at_256": 0.9525,
+      "dense_overlap_at_50": 0.937,
+      "map_at_100": 0.9966666666666667,
+      "mrr_at_20": 1.0,
+      "ndcg_at_10": 0.9983155462958362,
+      "query_count": 100,
+      "query_ids_sha256": "aaca5edda2cef2f19f3ee43ea81301fec08146e2e70ab835a1f7ef4fde96180e",
+      "query_support_cosine": 1.0,
+      "query_support_recall": 1.0,
+      "recall_at_100": 1.0
+    }
+  }
+}
