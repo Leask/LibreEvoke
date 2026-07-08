@@ -47,6 +47,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--eval-batch-size', type=int, default=128)
     parser.add_argument('--max-rows', type=int, default=0)
     parser.add_argument('--baseline-label', default='m6e_atom')
+    parser.add_argument(
+        '--scalar-ablation',
+        default='auto',
+        help=(
+            'Comma-separated scalar feature names or groups to zero at scoring '
+            'time, or auto to use the checkpoint config. Built-in groups: '
+            'none, rank, bm25, all.'
+        ),
+    )
+    parser.add_argument(
+        '--delta-scale-override',
+        type=float,
+        default=None,
+        help='Override checkpoint delta_scale at scoring time for conservative residual sweeps.',
+    )
     parser.add_argument('--bootstrap-samples', type=int, default=1000)
     parser.add_argument('--bootstrap-seed', type=int, default=42500)
     parser.add_argument('--seed', type=int, default=42500)
@@ -57,6 +72,7 @@ def parse_args() -> argparse.Namespace:
 def load_head(
     head_checkpoint: Path,
     device: torch.device,
+    delta_scale_override: float | None = None,
 ) -> tuple[str, AtomSlateTransformer, Path, dict[str, Any]]:
     payload = torch.load(head_checkpoint, map_location='cpu', weights_only=False)
     if payload.get('kind') != 'rankstage_l2_atom_transformer_reranker':
@@ -68,6 +84,13 @@ def load_head(
         )
     arch = dict(payload.get('architecture') or {})
     config = dict(payload.get('config') or {})
+    delta_scale = arch.get('delta_scale')
+    if delta_scale is None:
+        delta_scale = config.get('delta_scale')
+    if delta_scale is None:
+        delta_scale = 1.0
+    if delta_scale_override is not None:
+        delta_scale = float(delta_scale_override)
     head = AtomSlateTransformer(
         n_features=int(arch['n_features']),
         atom_dim=int(arch['atom_dim']),
@@ -79,7 +102,7 @@ def load_head(
         dropout=float(arch['dropout']),
         base_bm25_weight=float(arch['base_bm25_weight']),
         delta_activation=str(arch.get('delta_activation') or config.get('delta_activation') or 'linear'),
-        delta_scale=float(arch.get('delta_scale') or config.get('delta_scale') or 1.0),
+        delta_scale=float(delta_scale),
     )
     head.load_state_dict(payload['head_state'])
     head.to(device)
@@ -89,6 +112,13 @@ def load_head(
     return label, head, init_checkpoint, payload
 
 
+def resolve_scalar_ablation(requested: str | None, payload: dict[str, Any]) -> str:
+    if requested is None or str(requested).strip() == 'auto':
+        config = dict(payload.get('config') or {})
+        return str(config.get('scalar_ablation') or 'none')
+    return str(requested)
+
+
 def score_bank(
     *,
     head: AtomSlateTransformer,
@@ -96,6 +126,7 @@ def score_bank(
     bank: OodEvalBank,
     batch_size: int,
     device: torch.device,
+    scalar_ablation: str | None = None,
 ) -> dict[str, torch.Tensor]:
     final_chunks: list[torch.Tensor] = []
     base_chunks: list[torch.Tensor] = []
@@ -117,6 +148,7 @@ def score_bank(
                 doc_z=out.docs.z.detach().float(),
                 atom_scores=out.scores.detach().float(),
                 bm25_scores=bank.bm25_scores[batch_rows].to(device),
+                scalar_ablation=scalar_ablation,
             )
             final_chunks.append(payload['final_scores'].detach().cpu())
             base_chunks.append(payload['base_scores'].detach().cpu())
@@ -149,9 +181,14 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
     results: dict[str, Any] = {}
 
     for head_index, checkpoint in enumerate(args.head_checkpoint):
-        head_label, head, init_checkpoint, payload = load_head(checkpoint, device)
+        head_label, head, init_checkpoint, payload = load_head(
+            checkpoint,
+            device,
+            delta_scale_override=args.delta_scale_override,
+        )
         if args.init_checkpoint is not None:
             init_checkpoint = args.init_checkpoint
+        scalar_ablation = resolve_scalar_ablation(str(args.scalar_ablation), payload)
         if not str(init_checkpoint):
             raise ValueError(f'no init checkpoint found for head {checkpoint}')
         retriever_key = str(init_checkpoint)
@@ -169,6 +206,10 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
             'head_parameters': int(sum(parameter.numel() for parameter in head.parameters())),
             'init_checkpoint': str(init_checkpoint),
             'run_name': head_label,
+            'scalar_ablation': scalar_ablation,
+            'scalar_ablation_request': str(args.scalar_ablation),
+            'delta_scale_override': args.delta_scale_override,
+            'effective_delta_scale': float(head.delta_scale),
         }
         results[safe_head_label] = {}
 
@@ -179,6 +220,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
                 bank=bank,
                 batch_size=int(args.eval_batch_size),
                 device=device,
+                scalar_ablation=scalar_ablation,
             )
             rows_by_label = {
                 'original': metric_rows_for_scores(
@@ -231,6 +273,7 @@ def evaluate(args: argparse.Namespace) -> dict[str, Any]:
         'baseline_label': str(args.baseline_label),
         'candidate_k': int(args.candidate_k),
         'candidate_roots': {bank.name: str(bank.root) for bank in banks},
+        'scalar_ablation_request': str(args.scalar_ablation),
         'device': str(device),
         'elapsed_seconds': time.perf_counter() - started,
         'generated_at': dt.datetime.now(dt.timezone.utc).isoformat(),

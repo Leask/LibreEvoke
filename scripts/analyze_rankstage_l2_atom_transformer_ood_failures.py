@@ -39,6 +39,21 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--eval-batch-size', type=int, default=128)
     parser.add_argument('--max-rows', type=int, default=0)
     parser.add_argument('--top-n', type=int, default=100)
+    parser.add_argument(
+        '--scalar-ablation',
+        default='auto',
+        help=(
+            'Comma-separated scalar feature names or groups to zero at scoring '
+            'time, or auto to use the checkpoint config. Built-in groups: '
+            'none, rank, bm25, all.'
+        ),
+    )
+    parser.add_argument(
+        '--delta-scale-override',
+        type=float,
+        default=None,
+        help='Override checkpoint delta_scale at scoring time for conservative residual sweeps.',
+    )
     parser.add_argument('--seed', type=int, default=42730)
     parser.add_argument('--device', default='cuda')
     return parser.parse_args()
@@ -78,15 +93,27 @@ def summarize_groups(rows: list[dict[str, Any]], key: str) -> list[dict[str, Any
     return output
 
 
+def resolve_scalar_ablation(requested: str | None, payload: dict[str, Any]) -> str:
+    if requested is None or str(requested).strip() == 'auto':
+        config = dict(payload.get('config') or {})
+        return str(config.get('scalar_ablation') or 'none')
+    return str(requested)
+
+
 def main() -> int:
     args = parse_args()
     started = time.perf_counter()
     args.output_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device(args.device if torch.cuda.is_available() else 'cpu')
 
-    head_label, head, init_checkpoint, payload = load_head(args.head_checkpoint, device)
+    head_label, head, init_checkpoint, payload = load_head(
+        args.head_checkpoint,
+        device,
+        delta_scale_override=args.delta_scale_override,
+    )
     if args.init_checkpoint is not None:
         init_checkpoint = args.init_checkpoint
+    scalar_ablation = resolve_scalar_ablation(str(args.scalar_ablation), payload)
     retriever = load_retriever(init_checkpoint, device=device)
     freeze_module(retriever)
 
@@ -105,6 +132,7 @@ def main() -> int:
             bank=bank,
             batch_size=int(args.eval_batch_size),
             device=device,
+            scalar_ablation=scalar_ablation,
         )
         rows_by_label = {
             'original': metric_rows_for_scores(
@@ -191,6 +219,10 @@ def main() -> int:
         'per_query_rows': len(all_rows),
         'per_query_rows_path': str(per_query_path),
         'run_name': str(args.run_name),
+        'scalar_ablation': scalar_ablation,
+        'scalar_ablation_request': str(args.scalar_ablation),
+        'delta_scale_override': args.delta_scale_override,
+        'effective_delta_scale': float(head.delta_scale),
         'source_family_summary': summarize_groups(all_rows, 'source_family'),
         'row_category_summary': summarize_groups(all_rows, 'row_category'),
         'top_n': int(args.top_n),

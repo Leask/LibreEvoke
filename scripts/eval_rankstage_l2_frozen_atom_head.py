@@ -62,6 +62,7 @@ class OodEvalBank:
     row_categories: list[str]
     row_ids: list[str]
     query_ids: list[str]
+    candidate_doc_ids: list[list[str]]
     candidate_depths: list[int]
     kept_rows: int
     dropped_rows: dict[str, int]
@@ -148,6 +149,7 @@ def load_ood_eval_bank(
     row_categories: list[str] = []
     row_ids: list[str] = []
     kept_query_ids: list[str] = []
+    kept_candidate_doc_ids: list[list[str]] = []
     candidate_depths: list[int] = []
     dropped = {
         'short_candidates': 0,
@@ -199,6 +201,7 @@ def load_ood_eval_bank(
         row_categories.append(str(row.get('row_category') or 'unknown'))
         row_ids.append(str(row.get('id') or len(row_ids)))
         kept_query_ids.append(query_id)
+        kept_candidate_doc_ids.append(doc_ids_full)
         candidate_depths.append(len(doc_ids_full))
 
     if not query_embeddings:
@@ -218,6 +221,7 @@ def load_ood_eval_bank(
         row_categories=row_categories,
         row_ids=row_ids,
         query_ids=kept_query_ids,
+        candidate_doc_ids=kept_candidate_doc_ids,
         candidate_depths=candidate_depths,
         kept_rows=len(row_ids),
         dropped_rows=dropped,

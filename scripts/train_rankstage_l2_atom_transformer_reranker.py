@@ -47,6 +47,37 @@ SCALAR_FEATURE_NAMES = [
     'doc_max_norm',
 ]
 
+SCALAR_ABLATION_GROUPS = {
+    'none': (),
+    'rank': ('original_rank_norm', 'original_recip_rank', 'original_log_rank'),
+    'bm25': ('bm25_norm', 'atom_minus_bm25'),
+    'all': tuple(SCALAR_FEATURE_NAMES),
+}
+
+
+def scalar_ablation_indices(spec: str | None) -> list[int]:
+    if spec is None or str(spec).strip() in {'', 'none'}:
+        return []
+    names: list[str] = []
+    for raw_part in str(spec).split(','):
+        part = raw_part.strip()
+        if not part or part == 'none':
+            continue
+        if part in SCALAR_ABLATION_GROUPS:
+            names.extend(SCALAR_ABLATION_GROUPS[part])
+        elif part in SCALAR_FEATURE_NAMES:
+            names.append(part)
+        else:
+            raise ValueError(f'unknown scalar ablation feature/group: {part}')
+    seen: set[int] = set()
+    indices: list[int] = []
+    for name in names:
+        index = SCALAR_FEATURE_NAMES.index(name)
+        if index not in seen:
+            indices.append(index)
+            seen.add(index)
+    return indices
+
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
@@ -74,6 +105,15 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--dropout', type=float, default=0.10)
     parser.add_argument('--base-bm25-weight', type=float, default=0.45)
     parser.add_argument(
+        '--scalar-ablation',
+        default='none',
+        help=(
+            'Comma-separated scalar feature names or groups to zero for both '
+            'training and in-run evaluation. Built-in groups: none, rank, '
+            'bm25, all.'
+        ),
+    )
+    parser.add_argument(
         '--delta-activation',
         choices=('linear', 'tanh'),
         default='linear',
@@ -86,6 +126,9 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--loss-bm25-noharm', type=float, default=0.05)
     parser.add_argument('--loss-original-noharm', type=float, default=0.02)
     parser.add_argument('--loss-delta-l1', type=float, default=0.01)
+    parser.add_argument('--loss-noop-top1-preserve', type=float, default=0.0)
+    parser.add_argument('--loss-noop-delta-l1', type=float, default=0.0)
+    parser.add_argument('--teacher-loss-noop-weight', type=float, default=1.0)
     parser.add_argument('--ce-temperature', type=float, default=0.2)
     parser.add_argument('--distill-temperature', type=float, default=1.0)
     parser.add_argument('--teacher-rank-positive-k', type=int, default=8)
@@ -94,6 +137,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument('--noharm-min-positive', type=float, default=0.75)
     parser.add_argument('--noharm-margin', type=float, default=0.05)
     parser.add_argument('--noharm-top-negatives', type=int, default=16)
+    parser.add_argument('--noop-margin', type=float, default=0.05)
+    parser.add_argument('--noop-top-negatives', type=int, default=16)
     parser.add_argument('--selection-label', default='head_model')
     parser.add_argument('--selection-metric', default='ndcg@20')
     parser.add_argument(
@@ -183,6 +228,79 @@ def score_kl_distillation_loss(
     student_logp = F.log_softmax(scores.float() / temp, dim=-1)
     teacher_prob = F.softmax(teacher_scores.float().detach() / temp, dim=-1)
     return F.kl_div(student_logp, teacher_prob, reduction='batchmean') * (temp * temp)
+
+
+def zero_like_loss(scores: torch.Tensor) -> torch.Tensor:
+    return scores.float().sum() * 0.0
+
+
+def top1_positive_mask(labels: torch.Tensor, scores: torch.Tensor) -> torch.Tensor:
+    labels = labels.to(device=scores.device, dtype=torch.bool)
+    top = scores.float().argmax(dim=-1, keepdim=True)
+    return labels.gather(dim=-1, index=top).squeeze(-1)
+
+
+def weighted_action_loss(
+    scores: torch.Tensor,
+    noop_mask: torch.Tensor,
+    noop_weight: float,
+    loss_fn: Any,
+) -> torch.Tensor:
+    noop_mask = noop_mask.to(device=scores.device, dtype=torch.bool)
+    move_mask = ~noop_mask
+    noop_weight = float(noop_weight)
+    if noop_weight >= 0.999:
+        return loss_fn(torch.ones_like(noop_mask, dtype=torch.bool))
+    pieces: list[torch.Tensor] = []
+    weights: list[float] = []
+    if bool(move_mask.any()):
+        pieces.append(loss_fn(move_mask))
+        weights.append(1.0)
+    if noop_weight > 0.0 and bool(noop_mask.any()):
+        pieces.append(loss_fn(noop_mask))
+        weights.append(noop_weight)
+    if not pieces:
+        return zero_like_loss(scores)
+    total = sum(piece * weight for piece, weight in zip(pieces, weights))
+    return total / max(sum(weights), 1.0e-6)
+
+
+def noop_top1_preservation_loss(
+    scores: torch.Tensor,
+    labels: torch.Tensor,
+    base_scores: torch.Tensor,
+    noop_mask: torch.Tensor,
+    *,
+    margin: float,
+    top_negatives: int,
+) -> torch.Tensor:
+    scores = scores.float()
+    labels = labels.to(device=scores.device, dtype=torch.bool)
+    base_scores = base_scores.to(device=scores.device, dtype=scores.dtype).detach()
+    noop_mask = noop_mask.to(device=scores.device, dtype=torch.bool)
+    base_top = base_scores.argmax(dim=-1)
+    base_top_positive = labels.gather(dim=-1, index=base_top.unsqueeze(-1)).squeeze(-1)
+    valid = noop_mask & base_top_positive
+    if not bool(valid.any()):
+        return zero_like_loss(scores)
+
+    valid_scores = scores[valid]
+    valid_top = base_top[valid]
+    anchor = valid_scores.gather(dim=-1, index=valid_top.unsqueeze(-1)).squeeze(-1)
+    other_scores = valid_scores.masked_fill(
+        F.one_hot(valid_top, num_classes=scores.shape[-1]).to(dtype=torch.bool),
+        -1.0e9,
+    )
+    k = min(max(1, int(top_negatives)), int(scores.shape[-1]) - 1)
+    hard = other_scores.topk(k=k, dim=-1).values
+    return F.softplus(hard + float(margin) - anchor.unsqueeze(-1)).mean()
+
+
+def noop_delta_l1_loss(delta: torch.Tensor, noop_mask: torch.Tensor) -> torch.Tensor:
+    noop_mask = noop_mask.to(device=delta.device, dtype=torch.bool)
+    if not bool(noop_mask.any()):
+        return zero_like_loss(delta)
+    return delta.float()[noop_mask].abs().mean()
 
 
 class AtomSlateTransformer(nn.Module):
@@ -322,6 +440,7 @@ class AtomSlateTransformer(nn.Module):
         doc_z: torch.Tensor,
         atom_scores: torch.Tensor,
         bm25_scores: torch.Tensor,
+        scalar_ablation: str | None = None,
     ) -> dict[str, torch.Tensor]:
         doc_pool = self.pool_atoms(doc_z)
         overlap_z = doc_z * (query_z > 0.0).to(dtype=doc_z.dtype).unsqueeze(1)
@@ -334,6 +453,10 @@ class AtomSlateTransformer(nn.Module):
             atom_scores=atom_scores,
             bm25_scores=bm25_scores,
         )
+        ablated = scalar_ablation_indices(scalar_ablation)
+        if ablated:
+            scalar = scalar.clone()
+            scalar[..., ablated] = 0.0
         candidate_input = torch.cat(
             [doc_pool, overlap_pool, product_pool, scalar],
             dim=-1,
@@ -362,6 +485,7 @@ def score_batch(
     bank: CandidateBank,
     rows: torch.Tensor,
     device: torch.device,
+    scalar_ablation: str | None = None,
 ) -> dict[str, torch.Tensor]:
     with torch.no_grad():
         out = retriever(
@@ -378,6 +502,7 @@ def score_batch(
         doc_z=doc_z,
         atom_scores=atom_scores,
         bm25_scores=bank.bm25_scores[rows].to(device),
+        scalar_ablation=scalar_ablation,
     )
     payload['atom_scores'] = atom_scores
     return payload
@@ -412,6 +537,7 @@ def evaluate_head(
     rows: torch.Tensor,
     batch_size: int,
     device: torch.device,
+    scalar_ablation: str | None = None,
 ) -> dict[str, dict[str, float]]:
     head.eval()
     final_chunks: list[torch.Tensor] = []
@@ -426,6 +552,7 @@ def evaluate_head(
                 bank=bank,
                 rows=batch_rows,
                 device=device,
+                scalar_ablation=scalar_ablation,
             )
             final_chunks.append(payload['final_scores'].detach().cpu())
             base_chunks.append(payload['base_scores'].detach().cpu())
@@ -459,6 +586,7 @@ def evaluate_all_groups(
     bank: CandidateBank,
     batch_size: int,
     device: torch.device,
+    scalar_ablation: str | None = None,
 ) -> dict[str, Any]:
     output: dict[str, Any] = {}
     for group, rows in group_indices(bank).items():
@@ -470,6 +598,7 @@ def evaluate_all_groups(
                 rows=rows,
                 batch_size=batch_size,
                 device=device,
+                scalar_ablation=scalar_ablation,
             ),
             'rows': int(rows.numel()),
         }
@@ -618,6 +747,10 @@ def compute_losses(
     teacher_scores = bank.dense_scores[rows].to(device)
     bm25_scores = bank.bm25_scores[rows].to(device)
     row_weight = bank.row_weights[rows].to(device)
+    noop_mask = (
+        top1_positive_mask(labels, atom_scores.detach())
+        & top1_positive_mask(labels, teacher_scores.detach())
+    )
     original_scores = -torch.arange(
         scores.shape[1],
         dtype=torch.float32,
@@ -634,14 +767,41 @@ def compute_losses(
             scores,
             teacher_scores,
             temperature=float(args.distill_temperature),
-        ),
-        'teacher_rank_pairwise': teacher_rank_pairwise_loss(
+        )
+        if float(args.teacher_loss_noop_weight) >= 0.999
+        else weighted_action_loss(
             scores,
-            teacher_scores,
-            labels,
-            positive_k=int(args.teacher_rank_positive_k),
-            negative_k=int(args.teacher_rank_negative_k),
-            margin=float(args.teacher_rank_margin),
+            noop_mask,
+            float(args.teacher_loss_noop_weight),
+            lambda mask: score_kl_distillation_loss(
+                scores[mask],
+                teacher_scores[mask],
+                temperature=float(args.distill_temperature),
+            ),
+        ),
+        'teacher_rank_pairwise': (
+            teacher_rank_pairwise_loss(
+                scores,
+                teacher_scores,
+                labels,
+                positive_k=int(args.teacher_rank_positive_k),
+                negative_k=int(args.teacher_rank_negative_k),
+                margin=float(args.teacher_rank_margin),
+            )
+            if float(args.teacher_loss_noop_weight) >= 0.999
+            else weighted_action_loss(
+                scores,
+                noop_mask,
+                float(args.teacher_loss_noop_weight),
+                lambda mask: teacher_rank_pairwise_loss(
+                    scores[mask],
+                    teacher_scores[mask],
+                    labels[mask],
+                    positive_k=int(args.teacher_rank_positive_k),
+                    negative_k=int(args.teacher_rank_negative_k),
+                    margin=float(args.teacher_rank_margin),
+                ),
+            )
         ),
         'm6e_noharm': bm25_noharm_pairwise_loss(
             scores,
@@ -668,6 +828,16 @@ def compute_losses(
             top_negatives=int(args.noharm_top_negatives),
         ),
         'delta_l1': delta.float().abs().mean(),
+        'noop_top1_preserve': noop_top1_preservation_loss(
+            scores,
+            labels,
+            atom_scores.detach(),
+            noop_mask,
+            margin=float(args.noop_margin),
+            top_negatives=int(args.noop_top_negatives),
+        ),
+        'noop_delta_l1': noop_delta_l1_loss(delta, noop_mask),
+        'noop_fraction': noop_mask.float().mean(),
     }
 
 
@@ -683,6 +853,8 @@ def weighted_total_loss(
         'bm25_noharm': float(args.loss_bm25_noharm),
         'original_noharm': float(args.loss_original_noharm),
         'delta_l1': float(args.loss_delta_l1),
+        'noop_top1_preserve': float(args.loss_noop_top1_preserve),
+        'noop_delta_l1': float(args.loss_noop_delta_l1),
     }
     total = next(iter(losses.values())) * 0.0
     for key, weight in weighted.items():
@@ -693,6 +865,7 @@ def weighted_total_loss(
 
 def main() -> int:
     args = parse_args()
+    scalar_ablation_indices(str(args.scalar_ablation))
     random.seed(int(args.seed))
     torch.manual_seed(int(args.seed))
     if torch.cuda.is_available():
@@ -776,6 +949,7 @@ def main() -> int:
             bank=eval_bank,
             batch_size=int(args.eval_batch_size),
             device=device,
+            scalar_ablation=str(args.scalar_ablation),
         )
         metric = selection_metric(
             eval_groups,
@@ -788,6 +962,7 @@ def main() -> int:
             'elapsed_seconds': time.perf_counter() - started,
             'event': 'eval',
             'run_name': str(args.run_name),
+            'scalar_ablation': str(args.scalar_ablation),
             'selection_aggregate': str(args.selection_aggregate),
             'selection_group_count': selection_group_count(
                 eval_groups,
@@ -843,6 +1018,7 @@ def main() -> int:
             bank=train,
             rows=rows,
             device=device,
+            scalar_ablation=str(args.scalar_ablation),
         )
         losses = compute_losses(
             payload=payload,
@@ -882,6 +1058,7 @@ def main() -> int:
             bank=bank,
             batch_size=int(args.eval_batch_size),
             device=device,
+            scalar_ablation=str(args.scalar_ablation),
         )
         for bank in test_banks
     }
